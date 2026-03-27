@@ -55,9 +55,9 @@ class UserContext {
     # â”€â”€ Sign-in & activity â”€â”€
     [bool]$IsDormant
     [string]$LastSignIn
-    [string]$DaysSinceSignIn
+    [object]$DaysSinceSignIn                 # [int] or "" when no sign-in data
     [string]$LastNonInteractiveSignIn
-    [string]$DaysSinceNonInteractive
+    [object]$DaysSinceNonInteractive          # [int] or "" when no non-interactive sign-in data
     [bool]$HasRecentNonInteractive
     [bool]$HasAnyActivity
     [bool]$SignInDataLoaded
@@ -188,4 +188,4 @@ class UserContext {
     [object]$UserObj                          # Raw Entra user object
 }
 
-Export-ModuleMember -Function @()
+# Classes are exported via 'using module' — no function exports needed

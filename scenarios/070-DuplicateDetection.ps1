@@ -15,6 +15,7 @@
 
         if (-not $ctx.IsLicensed) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
+        if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
         $suiteIncludes      = $tenant.SkuData.SuiteIncludes
         $skuCoverageAliases = $tenant.SkuData.SkuCoverageAliases

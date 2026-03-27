@@ -12,14 +12,14 @@
 
         $emailClients = @()
         $ea = $ctx.EmailApp
-        if ($ea.'Outlook For Windows') { $emailClients += "Outlook Windows" }
-        if ($ea.'Outlook For Mac')     { $emailClients += "Outlook Mac" }
-        if ($ea.'Outlook For Web')     { $emailClients += "OWA" }
-        if ($ea.'Outlook For Mobile')  { $emailClients += "Outlook Mobile" }
-        if ($ea.'Other For Mobile')    { $emailClients += "Other Mobile" }
-        if ($ea.'POP3 App')            { $emailClients += "POP3" }
-        if ($ea.'IMAP4 App')           { $emailClients += "IMAP4" }
-        if ($ea.'SMTP App')            { $emailClients += "SMTP" }
+        if ($ea.'Outlook For Windows' -in @('True','Yes')) { $emailClients += "Outlook Windows" }
+        if ($ea.'Outlook For Mac'     -in @('True','Yes')) { $emailClients += "Outlook Mac" }
+        if ($ea.'Outlook For Web'     -in @('True','Yes')) { $emailClients += "OWA" }
+        if ($ea.'Outlook For Mobile'  -in @('True','Yes')) { $emailClients += "Outlook Mobile" }
+        if ($ea.'Other For Mobile'    -in @('True','Yes')) { $emailClients += "Other Mobile" }
+        if ($ea.'POP3 App'            -in @('True','Yes')) { $emailClients += "POP3" }
+        if ($ea.'IMAP4 App'           -in @('True','Yes')) { $emailClients += "IMAP4" }
+        if ($ea.'SMTP App'            -in @('True','Yes')) { $emailClients += "SMTP" }
 
         $legacyOnlyProtocols = @("POP3","IMAP4","SMTP")
         $modernClients = @("Outlook Windows","Outlook Mac","OWA","Outlook Mobile","Other Mobile")

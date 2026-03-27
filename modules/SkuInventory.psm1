@@ -29,6 +29,7 @@ function Get-TenantSkuInventory {
     $useCertAuth      = $ConnectionState.UseCertAuth
     $ClientId         = $ConnectionState.ClientId
     $CertificateThumbprint = $ConnectionState.CertificateThumbprint
+    $orgDomain        = if ($ConnectionState.OrgDomain) { $ConnectionState.OrgDomain } else { $null }
 
     # ── [4/12] SKU Inventory ──
     Write-Host "`n[4/12] Loading tenant SKU inventory & subscription lifecycle ..." -ForegroundColor Cyan
@@ -568,7 +569,12 @@ function Get-TenantSkuInventory {
                     Write-Host "  EXO token expired - reconnecting ..." -ForegroundColor Yellow
                     try {
                         Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue
-                        if ($useCertAuth) { Connect-ExchangeOnline -AppId $ClientId -CertificateThumbprint $CertificateThumbprint -Organization $orgDomain -ShowBanner:$false }
+                        if ($useCertAuth) {
+                            if (-not $orgDomain) {
+                                $orgDomain = @((Get-MgOrganization).VerifiedDomains) | Where-Object { $_.IsInitial -eq $true } | Select-Object -First 1 -ExpandProperty Name
+                            }
+                            Connect-ExchangeOnline -AppId $ClientId -CertificateThumbprint $CertificateThumbprint -Organization $orgDomain -ShowBanner:$false
+                        }
                         else { Connect-ExchangeOnline -ShowBanner:$false }
                         continue exoMbxRetry
                     } catch { Write-Log "EXO reconnect failed" -Level ERROR -ErrorRecord $_ }

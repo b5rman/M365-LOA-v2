@@ -89,7 +89,23 @@ function Invoke-Scenarios {
         [StringComparer]::OrdinalIgnoreCase
     )
 
+    # Build availability set from TenantContext and UserContext
+    $availableData = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($Context.SignInDataLoaded) { [void]$availableData.Add('SignInData') }
+    if ($TenantContext.ContainsKey('AvailableData')) {
+        foreach ($d in $TenantContext.AvailableData) { [void]$availableData.Add($d) }
+    }
+
     foreach ($scenario in $Scenarios) {
+        # Gate on declared data dependencies
+        if ($scenario.DependsOn -and $scenario.DependsOn.Count -gt 0) {
+            $missingDeps = @($scenario.DependsOn | Where-Object { -not $availableData.Contains($_) })
+            if ($missingDeps.Count -gt 0) {
+                Write-Warning "Scenario '$($scenario._SourceFile)' skipped for $($Context.UPN): missing data dependencies: $($missingDeps -join ', ')"
+                continue
+            }
+        }
+
         try {
             # Invoke the Evaluate scriptblock with the user context, prior results, and tenant context
             $result = & $scenario.Evaluate $Context $priorResults $TenantContext

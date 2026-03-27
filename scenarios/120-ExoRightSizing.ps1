@@ -8,6 +8,7 @@
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+        if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
         $exoPlan2Skus = $tenant.SkuData.ExoPlan2Skus
         $hasStandaloneExo2 = @($ctx.SkuList | Where-Object { $_ -in $exoPlan2Skus }).Count -gt 0

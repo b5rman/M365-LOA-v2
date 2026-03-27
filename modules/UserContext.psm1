@@ -134,9 +134,9 @@ function Build-UserContext {
 
     # ── Email activity ──
     $em = $ctx.Email
-    $ctx.EmailSend    = if ($em) { Parse-NumericField $em.'Send Count'    } else { 0 }
-    $ctx.EmailReceive = if ($em) { Parse-NumericField $em.'Receive Count' } else { 0 }
-    $ctx.EmailRead    = if ($em) { Parse-NumericField $em.'Read Count'    } else { 0 }
+    $ctx.EmailSend    = if ($em) { ConvertTo-NumericField $em.'Send Count'    } else { 0 }
+    $ctx.EmailReceive = if ($em) { ConvertTo-NumericField $em.'Receive Count' } else { 0 }
+    $ctx.EmailRead    = if ($em) { ConvertTo-NumericField $em.'Read Count'    } else { 0 }
     $ctx.EmailTotal   = $ctx.EmailSend + $ctx.EmailReceive
     $ctx.EmailIntensity = Get-Intensity -Value $ctx.EmailTotal -Low $Thresholds.ExchangeLow -High $Thresholds.ExchangeHigh
 
@@ -144,12 +144,12 @@ function Build-UserContext {
     $tm = $ctx.Teams
     $ctx.TeamsChatMsg = 0; $ctx.TeamsPrivateMsg = 0; $ctx.TeamsCalls = 0; $ctx.TeamsMeetings = 0; $ctx.TeamsMeetingsOrganized = 0
     if ($tm) {
-        $ctx.TeamsChatMsg    = Parse-NumericField $tm.'Team Chat Message Count'
-        $ctx.TeamsPrivateMsg = Parse-NumericField $tm.'Private Chat Message Count'
-        $ctx.TeamsCalls      = Parse-NumericField $tm.'Call Count'
-        $ctx.TeamsMeetings   = Parse-NumericField $tm.'Meeting Count'
+        $ctx.TeamsChatMsg    = ConvertTo-NumericField $tm.'Team Chat Message Count'
+        $ctx.TeamsPrivateMsg = ConvertTo-NumericField $tm.'Private Chat Message Count'
+        $ctx.TeamsCalls      = ConvertTo-NumericField $tm.'Call Count'
+        $ctx.TeamsMeetings   = ConvertTo-NumericField $tm.'Meeting Count'
         $ctx.TeamsMeetingsOrganized = if ($tm.PSObject.Properties.Match('Meetings Organized Count').Count) {
-            Parse-NumericField $tm.'Meetings Organized Count'
+            ConvertTo-NumericField $tm.'Meetings Organized Count'
         } else { 0 }
     }
     $ctx.TeamsTotal     = $ctx.TeamsChatMsg + $ctx.TeamsPrivateMsg + $ctx.TeamsCalls + $ctx.TeamsMeetings
@@ -159,9 +159,9 @@ function Build-UserContext {
     $od = $ctx.OneDrive
     $ctx.ODViewed = 0; $ctx.ODSynced = 0; $ctx.ODShared = 0
     if ($od) {
-        $ctx.ODViewed = Parse-NumericField $od.'Viewed Or Edited File Count'
-        $ctx.ODSynced = Parse-NumericField $od.'Synced File Count'
-        $ctx.ODShared = (Parse-NumericField $od.'Shared Internally File Count') + (Parse-NumericField $od.'Shared Externally File Count')
+        $ctx.ODViewed = ConvertTo-NumericField $od.'Viewed Or Edited File Count'
+        $ctx.ODSynced = ConvertTo-NumericField $od.'Synced File Count'
+        $ctx.ODShared = (ConvertTo-NumericField $od.'Shared Internally File Count') + (ConvertTo-NumericField $od.'Shared Externally File Count')
     }
     $ctx.ODTotal     = $ctx.ODViewed + $ctx.ODSynced + $ctx.ODShared
     $ctx.ODIntensity = Get-Intensity -Value $ctx.ODTotal -Low $Thresholds.OneDriveLow -High $Thresholds.OneDriveHigh
@@ -170,36 +170,36 @@ function Build-UserContext {
     $sp = $ctx.SharePoint
     $ctx.SPViewed = 0; $ctx.SPShared = 0; $ctx.SPPages = 0
     if ($sp) {
-        $ctx.SPViewed = Parse-NumericField $sp.'Viewed Or Edited File Count'
-        $ctx.SPShared = (Parse-NumericField $sp.'Shared Internally File Count') + (Parse-NumericField $sp.'Shared Externally File Count')
-        $ctx.SPPages  = Parse-NumericField $sp.'Visited Page Count'
+        $ctx.SPViewed = ConvertTo-NumericField $sp.'Viewed Or Edited File Count'
+        $ctx.SPShared = (ConvertTo-NumericField $sp.'Shared Internally File Count') + (ConvertTo-NumericField $sp.'Shared Externally File Count')
+        $ctx.SPPages  = ConvertTo-NumericField $sp.'Visited Page Count'
     }
     $ctx.SPTotal     = $ctx.SPViewed + $ctx.SPShared + $ctx.SPPages
     $ctx.SPIntensity = Get-Intensity -Value $ctx.SPTotal -Low $Thresholds.SharePointLow -High $Thresholds.SharePointHigh
 
     # ── OneDrive storage ──
     $odu = $ctx.ODUsage
-    $ctx.ODStorageMB = if ($odu) { [math]::Round((Parse-DoubleField $odu.'Storage Used (Byte)') / 1MB, 1) } else { $null }
-    $ctx.ODFileCount = if ($odu) { Parse-NumericField $odu.'File Count' } else { 0 }
+    $ctx.ODStorageMB = if ($odu) { [math]::Round((ConvertTo-DoubleField $odu.'Storage Used (Byte)') / 1MB, 1) } else { $null }
+    $ctx.ODFileCount = if ($odu) { ConvertTo-NumericField $odu.'File Count' } else { 0 }
 
     # ── Mailbox usage ──
     $mb = $ctx.Mailbox
-    $ctx.MailboxSizeMB  = if ($mb) { [math]::Round((Parse-DoubleField $mb.'Storage Used (Byte)') / 1MB, 1) } else { $null }
-    $ctx.MailboxItemCount = if ($mb) { Parse-NumericField $mb.'Item Count' } else { 0 }
+    $ctx.MailboxSizeMB  = if ($mb) { [math]::Round((ConvertTo-DoubleField $mb.'Storage Used (Byte)') / 1MB, 1) } else { $null }
+    $ctx.MailboxItemCount = if ($mb) { ConvertTo-NumericField $mb.'Item Count' } else { 0 }
     $ctx.MailboxHasArchive = if ($mb) { $mb.'Has Archive' } else { "" }
 
     # ── Email app usage ──
     $ea = $ctx.EmailApp
     $emailClients = @(); $usesOutlookDesktop = $false; $usesOutlookWeb = $false
     if ($ea) {
-        if ($ea.'Outlook For Windows')       { $emailClients += "Outlook Windows"; $usesOutlookDesktop = $true }
-        if ($ea.'Outlook For Mac')           { $emailClients += "Outlook Mac"; $usesOutlookDesktop = $true }
-        if ($ea.'Outlook For Web')           { $emailClients += "OWA"; $usesOutlookWeb = $true }
-        if ($ea.'Outlook For Mobile')        { $emailClients += "Outlook Mobile" }
-        if ($ea.'Other For Mobile')          { $emailClients += "Other Mobile" }
-        if ($ea.'POP3 App')                  { $emailClients += "POP3" }
-        if ($ea.'IMAP4 App')                 { $emailClients += "IMAP4" }
-        if ($ea.'SMTP App')                  { $emailClients += "SMTP" }
+        if ($ea.'Outlook For Windows' -in @('True','Yes')) { $emailClients += "Outlook Windows"; $usesOutlookDesktop = $true }
+        if ($ea.'Outlook For Mac'   -in @('True','Yes')) { $emailClients += "Outlook Mac"; $usesOutlookDesktop = $true }
+        if ($ea.'Outlook For Web'   -in @('True','Yes')) { $emailClients += "OWA"; $usesOutlookWeb = $true }
+        if ($ea.'Outlook For Mobile' -in @('True','Yes')) { $emailClients += "Outlook Mobile" }
+        if ($ea.'Other For Mobile'  -in @('True','Yes')) { $emailClients += "Other Mobile" }
+        if ($ea.'POP3 App'          -in @('True','Yes')) { $emailClients += "POP3" }
+        if ($ea.'IMAP4 App'         -in @('True','Yes')) { $emailClients += "IMAP4" }
+        if ($ea.'SMTP App'          -in @('True','Yes')) { $emailClients += "SMTP" }
     }
     $ctx.EmailClientsStr    = ($emailClients | Sort-Object) -join "; "
     $ctx.UsesOutlookDesktop = $usesOutlookDesktop
@@ -364,6 +364,62 @@ function Build-UserContext {
     $ctx.UnknownSkus  = @($userSkuList | Where-Object { -not (Test-SkuKnown $_) })
     $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
 
+    # ── License assignment path & overlap detection ──
+    $licAssignment = if ($SkuInventoryData.LkpLicAssignment.ContainsKey($upn)) { $SkuInventoryData.LkpLicAssignment[$upn] } else { $null }
+    if ($licAssignment) {
+        $directSkus = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $groupSkus  = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $groupNames = [System.Collections.Generic.List[string]]::new()
+        $errorStates = [System.Collections.Generic.List[string]]::new()
+        $overlapPartNums = [System.Collections.Generic.List[string]]::new()
+
+        foreach ($las in $licAssignment) {
+            $skuId     = $las['skuId']
+            $partNum   = if ($SkuInventoryData.SkuIdToPartNumber.ContainsKey($skuId)) { $SkuInventoryData.SkuIdToPartNumber[$skuId] } else { $skuId }
+            $assignedBy = $las['assignedByGroup']
+            $state     = $las['state']
+            $errorCode = $las['error']
+
+            if ($errorCode -and $errorCode -ne 'None') {
+                $errorStates.Add("$partNum`: $errorCode")
+            }
+
+            if ($assignedBy) {
+                [void]$groupSkus.Add($partNum)
+                $gName = if ($SkuInventoryData.GroupNameCache.ContainsKey($assignedBy)) { $SkuInventoryData.GroupNameCache[$assignedBy] } else { $assignedBy }
+                if (-not $groupNames.Contains($gName)) { $groupNames.Add($gName) }
+            } else {
+                [void]$directSkus.Add($partNum)
+            }
+        }
+
+        # Determine assignment path
+        $hasDirect = $directSkus.Count -gt 0
+        $hasGroup  = $groupSkus.Count -gt 0
+        $ctx.LicenseAssignmentPath = if ($hasDirect -and $hasGroup) { "Both" } elseif ($hasGroup) { "Group" } else { "Direct" }
+
+        # Detect direct+group overlap (same SKU assigned both ways)
+        foreach ($sku in $directSkus) {
+            if ($groupSkus.Contains($sku)) {
+                $overlapPartNums.Add($sku)
+            }
+        }
+        $ctx.HasOverlap = ($overlapPartNums.Count -gt 0)
+        $ctx.OverlappingPartNums = $overlapPartNums
+        $ctx.OverlappingSkus = if ($overlapPartNums.Count -gt 0) {
+            ($overlapPartNums | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+        } else { "" }
+        $ctx.LicenseGroups = ($groupNames | Sort-Object) -join "; "
+        $ctx.LicenseErrors = ($errorStates | Sort-Object) -join "; "
+    } else {
+        $ctx.LicenseAssignmentPath = "Direct"
+        $ctx.HasOverlap = $false
+        $ctx.OverlappingPartNums = [System.Collections.Generic.List[string]]::new()
+        $ctx.OverlappingSkus = ""
+        $ctx.LicenseGroups = ""
+        $ctx.LicenseErrors = ""
+    }
+
     # ── Effective entitlements ──
     $effectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $disabledPlans = if ($SkuInventoryData.UserDisabledPlansMap.ContainsKey($upn)) { $SkuInventoryData.UserDisabledPlansMap[$upn] } else { $null }
@@ -396,12 +452,17 @@ function Build-UserContext {
     # ── Copilot ──
     $ctx.CopilotUsage = $Lookups.CopilotUsage[$upn]
 
+    # ── Activity flag (computed from workload totals + platform usage) ──
+    $ctx.HasAnyActivity = ($ctx.EmailTotal -gt 0 -or $ctx.TeamsTotal -gt 0 -or
+                           $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
+                           $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or
+                           $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile)
+
     # ── Per-user accumulators (initialized, populated during scenario evaluation) ──
     $ctx.EstimatedSavings  = 0
     $ctx.EstimatedCompCost = 0
     $ctx.DupAnnualWaste    = 0
     $ctx.Tier1Savings      = $false
-    $ctx.HasAnyActivity    = $false
 
     return $ctx
 }

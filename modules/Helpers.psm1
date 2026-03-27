@@ -83,7 +83,7 @@ function Invoke-GraphWithRetry {
                 $statusCode = [int]$_.Exception.Response.StatusCode
             }
             $isRetryable = ($statusCode -eq 429) -or ($statusCode -ge 500 -and $statusCode -lt 600)
-            if ($isRetryable -and $attempt -le $MaxRetries) {
+            if ($isRetryable -and $attempt -lt $MaxRetries) {
                 $retryAfter = $BaseDelaySeconds * [math]::Pow(2, $attempt - 1)
                 if ($_.Exception.Response -and $_.Exception.Response.Headers) {
                     try {
@@ -112,14 +112,14 @@ function Get-Intensity {
     else { return "Medium" }
 }
 
-function Parse-NumericField {
+function ConvertTo-NumericField {
     param([string]$Value)
     $cleaned = $Value -replace '[^\d]',''
     if ($cleaned) { return [int]$cleaned }
     return 0
 }
 
-function Parse-DoubleField {
+function ConvertTo-DoubleField {
     param([string]$Value)
     if (-not $Value) { return 0 }
     if ($Value -match ',\d{1,2}$' -and $Value -notmatch '\.\d') {
@@ -587,8 +587,8 @@ Export-ModuleMember -Function @(
     'Write-Log',
     'Invoke-GraphWithRetry',
     'Get-Intensity',
-    'Parse-NumericField',
-    'Parse-DoubleField',
+    'ConvertTo-NumericField',
+    'ConvertTo-DoubleField',
     'Import-CsvStripBom',
     'Download-GraphReport',
     'Download-GraphReportNoPeriod',

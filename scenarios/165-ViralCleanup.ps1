@@ -10,6 +10,7 @@
         $viralSkus = @("TEAMS_EXPLORATORY","POWERAPPS_VIRAL","FLOW_P2_VIRAL","TEAMS_FREE")
         $userViralSkus = @($ctx.SkuList | Where-Object { $_ -in $viralSkus })
         if ($userViralSkus.Count -eq 0) { return $null }
+        if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
         $suiteIncludes = $tenant.SkuData.SuiteIncludes
         $addOnBundles  = $tenant.SkuData.AddOnBundles

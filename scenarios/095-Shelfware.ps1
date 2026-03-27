@@ -6,6 +6,7 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
         $expensiveStandalone = $tenant.SkuData.ExpensiveStandalone
         $results = [System.Collections.Generic.List[Recommendation]]::new()

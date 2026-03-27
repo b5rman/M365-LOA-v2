@@ -7,6 +7,7 @@
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
+        if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
         $businessStandardSkus = $tenant.SkuData.BusinessStandardSkus
         $hasBizStandard = @($ctx.SkuList | Where-Object { $_ -in $businessStandardSkus }).Count -gt 0

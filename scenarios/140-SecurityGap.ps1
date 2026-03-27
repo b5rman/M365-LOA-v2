@@ -7,6 +7,7 @@
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.Capabilities) { return $null }
+        if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $userCaps = $ctx.Capabilities

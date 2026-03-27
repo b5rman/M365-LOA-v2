@@ -6,6 +6,7 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        if (-not $tenant -or -not $tenant.SkuData) { return $null }
         $e3Suites = $tenant.SkuData.E3Suites
         $e5AddOns = $tenant.SkuData.E5AddOns
         $hasE3 = $ctx.SkuList | Where-Object { $_ -in $e3Suites } | Select-Object -First 1

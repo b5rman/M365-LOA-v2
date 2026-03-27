@@ -6,6 +6,7 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
         $copilotProductivitySkus = $tenant.SkuData.CopilotProductivitySkus
         $copilotBusinessSkus     = $tenant.SkuData.CopilotBusinessSkus

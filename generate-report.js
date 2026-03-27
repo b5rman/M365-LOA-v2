@@ -38,7 +38,13 @@ if (!inputPath || !outputPath) {
   process.exit(1);
 }
 
-const data = JSON.parse(fs.readFileSync(inputPath, 'utf8'));
+let data;
+try {
+  data = JSON.parse(fs.readFileSync(inputPath, 'utf8'));
+} catch (err) {
+  console.error(`Failed to read or parse input file "${inputPath}": ${err.message}`);
+  process.exit(1);
+}
 
 // ── Helper Functions ────────────────────────────────────────────────────────
 const txt = (text, opts = {}) => new TextRun({
@@ -360,7 +366,7 @@ if (d.copilot && d.copilot.totalHolders > 0) {
   const cpWatchlist = d.copilot.watchlistCount || 0;
   const cpReclaim = d.copilot.reclaimCount || 0;
   const adoptionPct = cpTotal > 0 ? Math.round(cpActive / cpTotal * 100) : 0;
-  const annualInvest = cpTotal * 312; // €26/mo standard
+  const annualInvest = d.copilot.annualInvestment || (cpTotal * 312); // prefer data-driven, fallback €26/mo
   const costPerActive = cpActive > 0 ? Math.round(annualInvest / cpActive) : 0;
 
   coverChildren.push(new Table({

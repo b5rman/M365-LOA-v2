@@ -7,6 +7,7 @@
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
+        if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
         $teamsPhoneSkus  = $tenant.SkuData.TeamsPhoneSkus
         $callingPlanSkus = $tenant.SkuData.CallingPlanSkus

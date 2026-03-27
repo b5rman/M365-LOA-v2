@@ -75,7 +75,7 @@ function Get-GraphReports {
                         if ($_.Exception.Response) {
                             try { $statusCode = [int]$_.Exception.Response.StatusCode } catch { }
                         }
-                        $isRetryable = ($statusCode -eq 429) -or ($statusCode -ge 500 -and $statusCode -lt 600)
+                        $isRetryable = ($statusCode -eq 401) -or ($statusCode -eq 429) -or ($statusCode -ge 500 -and $statusCode -lt 600)
                         if ($isRetryable -and $attempt -lt $maxAttempts) {
                             $delay = $baseDelay * [Math]::Pow(2, $attempt - 1)
                             if ($statusCode -eq 429 -and $_.Exception.Response.Headers) {
@@ -130,7 +130,9 @@ function Get-GraphReports {
                         $reportResults[$job.VarName] = if ($flat.Count -gt 0) { $flat.ToArray() } else { $null }
                         $rsErrors = $job.Instance.Streams.Error
                         if ($rsErrors -and $rsErrors.Count -gt 0) {
-                            Write-Log "Parallel download error for $($job.VarName): $($rsErrors[0].Exception.Message)" -Level WARN
+                            foreach ($rsErr in $rsErrors) {
+                                Write-Log "Parallel download error for $($job.VarName): $($rsErr.Exception.Message)" -Level WARN
+                            }
                         }
                     } catch {
                         Write-Log "Runspace error for $($job.VarName): $($_.Exception.Message)" -Level WARN
@@ -265,6 +267,7 @@ function Get-GraphReports {
                     if ($seen.ContainsKey($bare)) {
                         $seen[$bare]++
                         $hdrs[$hi] = "`"${bare}_$($seen[$bare])`""
+                        Write-Log "Copilot CSV: deduplicated column '$bare' → '${bare}_$($seen[$bare])'" -Level INFO
                     } else {
                         $seen[$bare] = 1
                     }

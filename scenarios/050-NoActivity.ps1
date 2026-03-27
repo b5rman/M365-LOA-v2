@@ -29,9 +29,7 @@
             $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
 
         # Check for any workload activity
-        $hasAnyActivity = ($ctx.EmailTotal -gt 0 -or $ctx.TeamsTotal -gt 0 -or
-                           $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0)
-        if ($hasAnyActivity) { return $null }
+        if ($ctx.HasAnyActivity) { return $null }
 
         # No activity detected
         $rec = [Recommendation]::new()
