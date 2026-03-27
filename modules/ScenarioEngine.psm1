@@ -25,10 +25,12 @@ function Import-Scenarios {
 
     $scenarioFiles = Get-ChildItem -Path $Path -Filter '*.ps1' | Sort-Object Name
     $scenarios = [System.Collections.Generic.List[hashtable]]::new()
+    Write-Log "Loading scenarios from: $Path ($($scenarioFiles.Count) .ps1 files found)"
 
     foreach ($file in $scenarioFiles) {
         $scenario = & $file.FullName
         if ($scenario -isnot [hashtable]) {
+            Write-Log "Scenario '$($file.Name)' did not return a hashtable - skipped" -Level WARN
             Write-Warning "Scenario file '$($file.Name)' did not return a hashtable - skipped."
             continue
         }
@@ -36,10 +38,12 @@ function Import-Scenarios {
         $requiredKeys = @('Tag', 'Category', 'Tier', 'Confidence', 'Priority', 'Evaluate')
         $missing = $requiredKeys | Where-Object { -not $scenario.ContainsKey($_) }
         if ($missing) {
+            Write-Log "Scenario '$($file.Name)' missing keys: $($missing -join ', ') - skipped" -Level WARN
             Write-Warning "Scenario '$($file.Name)' missing required keys: $($missing -join ', ') - skipped."
             continue
         }
         if ($scenario['Evaluate'] -isnot [scriptblock]) {
+            Write-Log "Scenario '$($file.Name)' Evaluate is not scriptblock - skipped" -Level WARN
             Write-Warning "Scenario '$($file.Name)' Evaluate is not a scriptblock - skipped."
             continue
         }
@@ -50,10 +54,13 @@ function Import-Scenarios {
             $scenario['DependsOn'] = @()
         }
         $scenarios.Add($scenario)
+        $depsStr = if ($scenario.DependsOn.Count -gt 0) { $scenario.DependsOn -join ',' } else { 'none' }
+        Write-Log "  Loaded: $($file.Name) -> Tag=$($scenario.Tag), Priority=$($scenario.Priority), Tier=$($scenario.Tier), DependsOn=$depsStr" -Level DEBUG
     }
 
     # Sort by Priority (lower number = runs first = wins as primary category)
     $sorted = $scenarios | Sort-Object { $_.Priority }
+    Write-Log "Scenarios loaded: $($sorted.Count) valid (sorted by priority $($sorted[0].Priority)..$($sorted[-1].Priority))"
     return @($sorted)
 }
 
@@ -96,12 +103,19 @@ function Invoke-Scenarios {
         foreach ($d in $TenantContext.AvailableData) { [void]$availableData.Add($d) }
     }
 
+    $upn = $Context.UPN
+    $scenariosFired = 0; $scenariosSkipped = 0; $scenariosErrored = 0
+
+    Write-Log "  [$upn] Evaluating $($Scenarios.Count) scenarios (licensed=$($Context.IsLicensed), enabled=$($Context.IsAccountEnabled), cost=$($Context.AnnualCost), activity=$($Context.HasAnyActivity))" -Level DEBUG
+
     foreach ($scenario in $Scenarios) {
         # Gate on declared data dependencies
         if ($scenario.DependsOn -and $scenario.DependsOn.Count -gt 0) {
             $missingDeps = @($scenario.DependsOn | Where-Object { -not $availableData.Contains($_) })
             if ($missingDeps.Count -gt 0) {
-                Write-Warning "Scenario '$($scenario._SourceFile)' skipped for $($Context.UPN): missing data dependencies: $($missingDeps -join ', ')"
+                Write-Log "  [$upn] SKIP $($scenario.Tag): missing deps ($($missingDeps -join ', '))" -Level DEBUG
+                Write-Warning "Scenario '$($scenario._SourceFile)' skipped for $upn`: missing data dependencies: $($missingDeps -join ', ')"
+                $scenariosSkipped++
                 continue
             }
         }
@@ -111,7 +125,9 @@ function Invoke-Scenarios {
             $result = & $scenario.Evaluate $Context $priorResults $TenantContext
         }
         catch {
-            Write-Warning "Scenario '$($scenario._SourceFile)' threw an error for $($Context.UPN): $_"
+            $scenariosErrored++
+            Write-Log "  [$upn] ERROR $($scenario.Tag): $($_.Exception.Message)" -Level ERROR -ErrorRecord $_
+            Write-Warning "Scenario '$($scenario._SourceFile)' threw an error for $upn`: $_"
             continue
         }
 
@@ -130,6 +146,12 @@ function Invoke-Scenarios {
                 if ($rec.Priority -eq 0)  { $rec.Priority   = $scenario.Priority }
 
                 $allResults.Add($rec)
+                $scenariosFired++
+
+                # Log every recommendation with key details
+                $savingsStr = if ($rec.Savings -gt 0) { " savings=$([char]0x20AC)$($rec.Savings.ToString('N2'))" } else { "" }
+                $compStr = if ($rec.ComplianceCost -gt 0) { " compCost=$([char]0x20AC)$($rec.ComplianceCost.ToString('N2'))" } else { "" }
+                Write-Log "  [$upn] FIRED $($rec.Tag) (T$($rec.Tier)/$($rec.Confidence)$savingsStr$compStr)" -Level DEBUG
 
                 # Track in priorResults by tag
                 if (-not $priorResults.ContainsKey($rec.Tag)) {
@@ -138,8 +160,6 @@ function Invoke-Scenarios {
                 $priorResults[$rec.Tag].Add($rec)
             }
             elseif ($rec -is [string]) {
-                # Legacy compatibility: scenarios may return plain strings during migration.
-                # Wrap them in a Recommendation with scenario defaults.
                 $wrapped = [Recommendation]::new()
                 $wrapped.Tag        = $scenario.Tag
                 $wrapped.Category   = $scenario.Category
@@ -149,6 +169,8 @@ function Invoke-Scenarios {
                 $wrapped.Priority   = $scenario.Priority
 
                 $allResults.Add($wrapped)
+                $scenariosFired++
+                Write-Log "  [$upn] FIRED $($wrapped.Tag) (legacy string)" -Level DEBUG
 
                 if (-not $priorResults.ContainsKey($wrapped.Tag)) {
                     $priorResults[$wrapped.Tag] = [System.Collections.Generic.List[Recommendation]]::new()
@@ -157,9 +179,19 @@ function Invoke-Scenarios {
             }
             else {
                 $typeName = $rec.GetType().Name
+                Write-Log "  [$upn] UNEXPECTED $($scenario.Tag): returned type $typeName" -Level WARN
                 Write-Warning "Scenario '$($scenario._SourceFile)' returned unexpected type: $typeName"
             }
         }
+    }
+
+    # Summary log for this user
+    if ($allResults.Count -gt 0) {
+        $tags = ($allResults | ForEach-Object { $_.Tag }) -join ', '
+        $totalSavings = ($allResults | Measure-Object -Property Savings -Sum).Sum
+        Write-Log "  [$upn] RESULT: $($allResults.Count) rec(s) [$tags] totalSavings=$([char]0x20AC)$($totalSavings.ToString('N2')) (fired=$scenariosFired skipped=$scenariosSkipped errors=$scenariosErrored)" -Level INFO
+    } else {
+        Write-Log "  [$upn] RESULT: no recommendations (skipped=$scenariosSkipped errors=$scenariosErrored)" -Level DEBUG
     }
 
     return @($allResults)

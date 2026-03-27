@@ -28,10 +28,13 @@ function ConvertTo-CsvLine {
 function Write-Log {
     param(
         [string]$Message,
-        [ValidateSet('INFO','WARN','ERROR')]
+        [ValidateSet('INFO','WARN','ERROR','DEBUG')]
         [string]$Level = 'INFO',
         [System.Management.Automation.ErrorRecord]$ErrorRecord
     )
+    # Skip DEBUG unless verbose logging is enabled
+    if ($Level -eq 'DEBUG' -and -not $script:VerboseLog) { return }
+
     $stamp = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff')
     $entry = "[$stamp] [$Level] $Message"
     if ($ErrorRecord) {
@@ -52,6 +55,43 @@ function Write-Log {
         try { Add-Content -Path $script:logFile -Value $entry -Encoding UTF8 -ErrorAction SilentlyContinue }
         catch { }
     }
+}
+
+function Initialize-LogFile {
+    <#
+    .SYNOPSIS
+        Initializes the log file for the current run.
+    .PARAMETER OutputFolder
+        Directory where the log file will be created.
+    .PARAMETER VerboseLog
+        When set, enables DEBUG-level logging for detailed troubleshooting.
+    #>
+    param(
+        [Parameter(Mandatory)]
+        [string]$OutputFolder,
+        [switch]$VerboseLog
+    )
+    if (-not (Test-Path $OutputFolder)) {
+        New-Item -Path $OutputFolder -ItemType Directory -Force | Out-Null
+    }
+    $script:logFile    = Join-Path $OutputFolder "M365_OptimizationLog_$(Get-Date -Format 'yyyyMMdd_HHmmss').log"
+    $script:VerboseLog = $VerboseLog.IsPresent
+
+    # Write header
+    Write-Log "═══════════════════════════════════════════════════════════════"
+    Write-Log "M365-LOA v0.8 — License Optimization Audit"
+    Write-Log "═══════════════════════════════════════════════════════════════"
+    Write-Log "Run started: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
+    Write-Log "PowerShell: $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"
+    Write-Log "OS: $([System.Environment]::OSVersion.VersionString)"
+    Write-Log "Host: $($Host.Name) $($Host.Version)"
+    Write-Log "Working directory: $(Get-Location)"
+    Write-Log "Output folder: $OutputFolder"
+    Write-Log "Verbose logging: $($VerboseLog.IsPresent)"
+    Write-Log "Log file: $($script:logFile)"
+    Write-Log "───────────────────────────────────────────────────────────────"
+
+    return $script:logFile
 }
 
 function Invoke-GraphWithRetry {
@@ -585,6 +625,7 @@ function Initialize-SkuData {
 Export-ModuleMember -Function @(
     'ConvertTo-CsvLine',
     'Write-Log',
+    'Initialize-LogFile',
     'Invoke-GraphWithRetry',
     'Get-Intensity',
     'ConvertTo-NumericField',

@@ -50,9 +50,15 @@ function Build-UserContext {
 
     # Skip soft-deleted users
     $isSoftDeleted = ($au -and $au.PSObject.Properties['Is Deleted'] -and $au.'Is Deleted' -in @('True','Yes'))
-    if ($isSoftDeleted) { return $null }
+    if ($isSoftDeleted) {
+        Write-Log "  [$upn] Skipped: soft-deleted user" -Level DEBUG
+        return $null
+    }
     # Skip users not in directory
-    if (-not $SkuInventoryData.LkpUserObj.ContainsKey($upn)) { return $null }
+    if (-not $SkuInventoryData.LkpUserObj.ContainsKey($upn)) {
+        Write-Log "  [$upn] Skipped: not in directory (LkpUserObj)" -Level DEBUG
+        return $null
+    }
 
     $ctx = [UserContext]::new()
     $ctx.UPN = $upn
@@ -457,6 +463,14 @@ function Build-UserContext {
                            $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
                            $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or
                            $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile)
+
+    # ── Context build summary (DEBUG) ──
+    $missingStr = if ($ctx.MissingDataSources.Count -gt 0) { " missing=[$($ctx.MissingDataSourcesStr)]" } else { "" }
+    $adminStr   = if ($ctx.IsAdmin) { " admin=$($ctx.AdminPrivilegeLevel)" } else { "" }
+    $mbxStr     = if ($ctx.MailboxType) { " mbx=$($ctx.MailboxType)" } else { "" }
+    $overlapStr = if ($ctx.HasOverlap) { " OVERLAP=$($ctx.OverlappingSkus)" } else { "" }
+    $dormantStr = if ($ctx.IsDormant) { " DORMANT(days=$($ctx.DaysSinceSignIn))" } else { "" }
+    Write-Log "  [$upn] Context: licensed=$($ctx.IsLicensed) cost=$([char]0x20AC)$($ctx.AnnualCost.ToString('N2')) skus=$($ctx.AssignedSkus) activity=$($ctx.HasAnyActivity) email=$($ctx.EmailTotal) teams=$($ctx.TeamsTotal) od=$($ctx.ODTotal) sp=$($ctx.SPTotal)$adminStr$mbxStr$overlapStr$dormantStr$missingStr" -Level DEBUG
 
     # ── Per-user accumulators (initialized, populated during scenario evaluation) ──
     $ctx.EstimatedSavings  = 0

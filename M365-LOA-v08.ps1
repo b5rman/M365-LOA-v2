@@ -41,6 +41,13 @@ Import-Module "$PSScriptRoot\modules\EntraCollection.psm1" -Force
 # Phase 3: Per-user context builder
 Import-Module "$PSScriptRoot\modules\UserContext.psm1" -Force
 
+# == Initialize Logging ==
+# The log file captures all diagnostic output for post-run troubleshooting.
+# Use -VerboseLog to enable DEBUG-level per-user/per-scenario tracing.
+$script:OutputFolder = if ($OutputFolder) { $OutputFolder } else { $PSScriptRoot }
+$script:logFile = Initialize-LogFile -OutputFolder $script:OutputFolder -VerboseLog
+Write-Log "Module imports complete: Classes, ScenarioEngine, Helpers, Connection, GraphCollection, SkuInventory, ExoCollection, EntraCollection, UserContext"
+
 # == Load Scenarios ==
 $script:LoadedScenarios = Import-Scenarios -Path "$PSScriptRoot\scenarios"
 
