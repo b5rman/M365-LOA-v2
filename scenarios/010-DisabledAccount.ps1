@@ -1,0 +1,114 @@
+# 010-DisabledAccount.ps1 — Disabled/blocked account still licensed
+# Source: M365-LOA.ps1 lines 4355-4392 (#10b)
+# Detects: disabled accounts with active licenses, litigation hold scenarios,
+#          disabled shared mailboxes with MDO coverage.
+
+@{
+    Tag        = 'DISABLED_ACCOUNT'
+    Category   = 'Disabled Account'
+    Tier       = 1
+    Confidence = 'High'
+    Priority   = 10
+    DependsOn  = @()
+    Evaluate   = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+
+        if ($ctx.IsAccountEnabled) { return $null }
+        if (-not $ctx.IsLicensed) { return $null }
+
+        $results = [System.Collections.Generic.List[Recommendation]]::new()
+        $licenseFriendlyStr = $ctx.LicenseFriendly
+        $userAnnualCost     = $ctx.AnnualCost
+        $userMonthlyCost    = $ctx.MonthlyCost
+
+        # Litigation hold scenarios
+        if ($ctx.IsLitigationHold) {
+            if ($ctx.IsSharedMailbox) {
+                # Shared mailboxes on hold REQUIRE a license (no auto-convert to Inactive Mailbox)
+                $rec = [Recommendation]::new()
+                $rec.Tag        = 'SHARED_MAILBOX_HOLD'
+                $rec.Text       = "SHARED MAILBOX HOLD - shared mailbox is on litigation hold and requires an active license to maintain the hold. Unlike user mailboxes, shared mailboxes on hold do not auto-convert to free Inactive Mailboxes. Ensure an Exchange Online Plan 2 license remains assigned. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                $rec.Confidence = 'High'
+                $rec.Tier       = 3
+                $rec.Savings    = 0
+                $results.Add($rec)
+            } else {
+                $expensiveHoldSkus = @("SPE_E5","SPE_E3","ENTERPRISEPACK","ENTERPRISEPREMIUM","SPE_F1","DESKLESSPACK","M365_F1","SPB")
+                $hasExpensiveHoldSku = @($ctx.SkuList | Where-Object { $_ -in $expensiveHoldSkus }).Count -gt 0
+                $rec = [Recommendation]::new()
+                $rec.Tag  = 'INACTIVE_HOLD'
+                $rec.Tier = 1
+                if ($hasExpensiveHoldSku) {
+                    $rec.Text = "INACTIVE HOLD WITH LICENSE - account is disabled but retains $licenseFriendlyStr ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) because it is on litigation hold. A license is not required to maintain a hold on a departed user. Consider removing the license - Microsoft will automatically convert this to a free 'Inactive Mailbox' that retains ALL content and holds indefinitely for eDiscovery. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                } else {
+                    $rec.Text = "INACTIVE HOLD - account is disabled but retains $licenseFriendlyStr ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) because it is on litigation hold. A license is not required to maintain a hold. Consider removing the license - Microsoft will automatically convert this to a free 'Inactive Mailbox' for eDiscovery. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                }
+                $rec.Savings    = $userAnnualCost
+                $rec.Confidence = 'High'
+                $results.Add($rec)
+            }
+            return $results.ToArray()
+        }
+
+        # EXO not connected - can't verify hold status
+        $exoConnected = if ($tenant -and $tenant.ContainsKey('ExoConnected')) { $tenant.ExoConnected } else { $true }
+        if (-not $exoConnected) {
+            $rec = [Recommendation]::new()
+            $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
+            $rec.Text       = "DISABLED ACCOUNT REVIEW ($licenseFriendlyStr) - sign-in is blocked. Cannot check litigation hold status (EXO not connected). Review whether active holds exist before removing the license to avoid data loss. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Confidence = 'Review'
+            $rec.Tier       = 1
+            $rec.Savings    = $userAnnualCost
+            $results.Add($rec)
+            return $results.ToArray()
+        }
+
+        # Disabled shared mailbox with MDO coverage
+        if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn -and -not $ctx.Capabilities.DefenderForO365 -and $ctx.MdoSharedDomainOk) {
+            $mdoP1Cost = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
+            $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
+            $rec = [Recommendation]::new()
+            $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
+            $rec.Text       = "DISABLED SHARED MAILBOX ($licenseFriendlyStr) - account is disabled and converted to a shared mailbox, but is protected by Defender for Office 365 policies. A license is needed to maintain this protection. Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$($ctx.MdoUpnNote)"
+            $rec.Savings    = [math]::Max(0, $userAnnualCost - $mdoP1Annual)
+            $rec.Confidence = 'High'
+            $rec.Tier       = 1
+            $results.Add($rec)
+            return $results.ToArray()
+        }
+
+        # Disabled shared mailbox without MDO concern
+        if ($ctx.IsSharedMailbox -and ($userAnnualCost -gt 0 -or $ctx.HasUnknownSku)) {
+            $rec = [Recommendation]::new()
+            $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
+            $rec.Text       = "DISABLED SHARED MAILBOX ($licenseFriendlyStr) - account is disabled and converted to a shared mailbox. Shared mailboxes typically do not require a user license (under 50 GB). If the mailbox is still actively delegated, consider removing the paid license. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Savings    = $userAnnualCost
+            $rec.Confidence = 'High'
+            $rec.Tier       = 1
+            $results.Add($rec)
+            return $results.ToArray()
+        }
+
+        # Standard disabled account with paid license
+        if ($userAnnualCost -gt 0 -or $ctx.HasUnknownSku) {
+            $rec = [Recommendation]::new()
+            $rec.Tag        = 'DISABLED_ACCOUNT'
+            $rec.Text       = "DISABLED ACCOUNT still licensed ($licenseFriendlyStr) - account sign-in is blocked, no litigation hold detected. Review whether the license can be removed to reduce costs. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Savings    = $userAnnualCost
+            $rec.Confidence = 'High'
+            $rec.Tier       = 1
+            $results.Add($rec)
+        } else {
+            # Free SKU only
+            $rec = [Recommendation]::new()
+            $rec.Tag        = 'DISABLED_ACCOUNT'
+            $rec.Text       = "DISABLED ACCOUNT with free SKU ($licenseFriendlyStr) - sign-in is blocked. No financial waste but consider removing it for account hygiene."
+            $rec.Savings    = 0
+            $rec.Confidence = 'High'
+            $rec.Tier       = 1
+            $results.Add($rec)
+        }
+
+        return $results.ToArray()
+    }
+}
