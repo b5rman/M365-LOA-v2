@@ -22,6 +22,12 @@
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
+        # Policy dependency note (CA/MDO)
+        $policyNotes = @()
+        if ($ctx.MatchedScopedCaPolicy -or $ctx.CaPolicies) { $policyNotes += "Conditional Access policies" }
+        if ($ctx.MdoCoverageNonBuiltIn) { $policyNotes += "Defender for Office 365 policies" }
+        $policyWarning = if ($policyNotes.Count -gt 0) { " Note: this user is covered by $($policyNotes -join ' and '). Removing the license may affect security/compliance posture — review policy dependencies before acting." } else { "" }
+
         # Service account pattern detection
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
                                       ($ctx.AdminRoles -match 'Directory Synchronization Accounts'))
@@ -50,7 +56,7 @@
 
             $rec = [Recommendation]::new()
             if ($ctx.AnnualCost -gt 0) {
-                $rec.Text = "NEVER SIGNED IN - no interactive sign-in on record. Review whether the license is still needed before next renewal.$functionalNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                $rec.Text = "NEVER SIGNED IN - no interactive sign-in on record. Review whether the license is still needed before next renewal.$functionalNote$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                 $rec.Savings = $ctx.AnnualCost
             } else {
                 $rec.Text = "NEVER SIGNED IN - no interactive sign-in on record.$functionalNote No financial impact - cleanup candidate."

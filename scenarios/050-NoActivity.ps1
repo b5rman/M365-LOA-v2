@@ -31,9 +31,15 @@
         # Check for any workload activity
         if ($ctx.HasAnyActivity) { return $null }
 
+        # Policy dependency note (CA/MDO)
+        $policyNotes = @()
+        if ($ctx.MatchedScopedCaPolicy -or $ctx.CaPolicies) { $policyNotes += "Conditional Access policies" }
+        if ($ctx.MdoCoverageNonBuiltIn) { $policyNotes += "Defender for Office 365 policies" }
+        $policyWarning = if ($policyNotes.Count -gt 0) { " Note: this user is covered by $($policyNotes -join ' and '). Removing the license may affect security/compliance posture — review policy dependencies before acting." } else { "" }
+
         # No activity detected
         $rec = [Recommendation]::new()
-        $rec.Text = "NO ACTIVITY - user has a valid sign-in but shows zero activity across all M365 workloads (Exchange, Teams, OneDrive, SharePoint) in the report period. Review whether the license is still needed. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+        $rec.Text = "NO ACTIVITY - user has a valid sign-in but shows zero activity across all M365 workloads (Exchange, Teams, OneDrive, SharePoint) in the report period. Review whether the license is still needed.$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
         $rec.Savings    = $ctx.AnnualCost
         $rec.Confidence = 'High'
         $rec.Tier       = 1

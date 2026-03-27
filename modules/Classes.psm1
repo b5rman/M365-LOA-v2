@@ -163,6 +163,9 @@ class UserContext {
     [string]$PimEligibleRoles
     [string]$PimActiveRoles
 
+    # â”€â”€ Intune â”€â”€
+    [int]$ManagedDeviceCount                     # Enrolled Intune devices for this user
+
     # â”€â”€ Cloud PC â”€â”€
     [bool]$HasCpcEnterprise
     [object]$CpcUsageHours

@@ -1,0 +1,35 @@
+# 270-StaleActivation.ps1 — App activations exist but zero usage in report period
+# Matrix: M365 Apps Enterprise/Business have per-device activations
+@{
+    Tag = 'STALE_ACTIVATION'; Category = 'Stale App Activation'; Tier = 2; Confidence = 'Medium'; Priority = 270
+    DependsOn = @('ActivityData')
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        if (-not $ctx.IsLicensed) { return $null }
+        if (-not $ctx.IsAccountEnabled) { return $null }
+        if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+
+        # Must have activations
+        if (-not $ctx.ActivatedPlatforms -or $ctx.ActivatedPlatforms -eq '') { return $null }
+
+        # Must have an Apps-bearing SKU
+        $appsSkus = @('SPE_E3','SPE_E5','MICROSOFT365_E3','MICROSOFT365_E5',
+            'ENTERPRISEPACK','ENTERPRISEPREMIUM','OFFICESUBSCRIPTION',
+            'O365_BUSINESS_PREMIUM','SPB','SMB_BUSINESS')
+        $hasAppsSku = @($ctx.SkuList | Where-Object { $_ -in $appsSkus }).Count -gt 0
+        if (-not $hasAppsSku) { return $null }
+
+        # Must have ZERO app usage (not just zero email — zero M365 Apps usage specifically)
+        if ($ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile) { return $null }
+
+        # Suppress if already flagged
+        if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
+            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('FRONTLINE')) { return $null }
+
+        $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
+        $rec = [Recommendation]::new()
+        $rec.Text = "STALE APP ACTIVATION - has M365 Apps activated on $($ctx.ActivatedPlatforms) but shows zero app usage in $reportPeriod. The activations may be on devices no longer in active use. Review whether this user still requires desktop app access, or whether the license can be reassigned. If app access is no longer needed, potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+        $rec.Savings = $ctx.AnnualCost; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        return $rec
+    }
+}

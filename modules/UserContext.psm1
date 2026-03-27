@@ -449,6 +449,9 @@ function Build-UserContext {
     # ── Capabilities ──
     $ctx.Capabilities = Merge-UserCapabilities -SkuList $userSkuList
 
+    # ── Intune managed devices ──
+    $ctx.ManagedDeviceCount = if ($EntraData.ManagedDeviceCount -and $EntraData.ManagedDeviceCount.ContainsKey($upn)) { $EntraData.ManagedDeviceCount[$upn] } else { 0 }
+
     # ── Cloud PC ──
     $ctx.CpcUsageHours      = if ($SkuInventoryData.LkpCloudPcUsageHours.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcUsageHours[$upn] } else { $null }
     $ctx.CpcDaysSinceSignIn = if ($SkuInventoryData.LkpCloudPcDaysSinceSignIn.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcDaysSinceSignIn[$upn] } else { $null }

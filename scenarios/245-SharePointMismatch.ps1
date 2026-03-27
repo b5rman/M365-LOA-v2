@@ -1,0 +1,31 @@
+# 245-SharePointMismatch.ps1 — E3/E5 user with zero SharePoint activity
+# Matrix: E3/E5 include SharePoint Plan 2; supports downgrade evidence
+@{
+    Tag = 'SPO_PLAN_MISMATCH'; Category = 'SharePoint Underutilization'; Tier = 2; Confidence = 'Review'; Priority = 245
+    DependsOn = @('ActivityData')
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        if (-not $ctx.IsLicensed) { return $null }
+        if (-not $ctx.IsAccountEnabled) { return $null }
+        if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+
+        # Only E3/E5 enterprise suites with SharePoint Plan 2
+        $spPlan2Suites = @('SPE_E3','SPE_E5','MICROSOFT365_E3','MICROSOFT365_E5',
+            'ENTERPRISEPACK','ENTERPRISEPREMIUM','ENTERPRISEPREMIUM_NOPSTNCONF')
+        $hasSPPlan2 = @($ctx.SkuList | Where-Object { $_ -in $spPlan2Suites }).Count -gt 0
+        if (-not $hasSPPlan2) { return $null }
+
+        # Check for zero SharePoint activity
+        if ($ctx.SPTotal -gt 0) { return $null }
+
+        # Suppress if already flagged for Tier 1 removal or frontline
+        if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
+            $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+
+        $skuName = Resolve-SkuFriendlyName ($ctx.SkuList | Where-Object { $_ -in $spPlan2Suites } | Select-Object -First 1)
+        $rec = [Recommendation]::new()
+        $rec.Text = "SHAREPOINT UNDERUTILIZATION - holds $skuName which includes SharePoint Plan 2, but shows zero SharePoint activity (no files viewed, edited, or shared) in the report period. If SharePoint collaboration is not part of this user's workflow, a license with fewer collaboration features may be more cost-effective. This observation supports a broader right-sizing review."
+        $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+        return $rec
+    }
+}

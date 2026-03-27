@@ -1,0 +1,45 @@
+# 230-DefenderOverlap.ps1 — Standalone Defender add-on redundant with E5 suite
+# Matrix: M365 E5 includes both MDE P2 and MDO P2
+@{
+    Tag = 'DEFENDER_OVERLAP'; Category = 'Defender Overlap'; Tier = 2; Confidence = 'High'; Priority = 230
+    DependsOn = @()
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        if (-not $ctx.IsLicensed) { return $null }
+        if ($ctx.SkuList.Count -lt 2) { return $null }
+        if (-not $tenant -or -not $tenant.SkuData) { return $null }
+
+        # E5 suites that include both MDE P2 and MDO P2
+        $e5Suites = @('SPE_E5','MICROSOFT365_E5','ENTERPRISEPREMIUM','ENTERPRISEPREMIUM_NOPSTNCONF')
+        $hasE5 = @($ctx.SkuList | Where-Object { $_ -in $e5Suites }).Count -gt 0
+        if (-not $hasE5) { return $null }
+
+        # Standalone Defender add-ons that E5 already covers
+        $defenderAddOns = @{
+            'ATP_ENTERPRISE'           = 'Defender for Office 365 Plan 1'
+            'THREAT_INTELLIGENCE'      = 'Defender for Office 365 Plan 2'
+            'WIN_DEF_ATP'              = 'Defender for Endpoint Plan 2'
+            'MDATP_XPLAT'             = 'Defender for Endpoint Plan 1'
+            'ATA'                     = 'Defender for Identity'
+            'ADALLOM_S_STANDALONE'    = 'Defender for Cloud Apps'
+        }
+
+        $results = [System.Collections.Generic.List[Recommendation]]::new()
+        foreach ($sku in $ctx.SkuList) {
+            if ($defenderAddOns.ContainsKey($sku)) {
+                $addOnName = $defenderAddOns[$sku]
+                $addOnPrice = Get-SkuMonthlyPrice $sku
+                $addOnAnnual = [math]::Round($addOnPrice * 12, 2)
+                $e5Name = Resolve-SkuFriendlyName ($ctx.SkuList | Where-Object { $_ -in $e5Suites } | Select-Object -First 1)
+
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'DEFENDER_OVERLAP'
+                $rec.Text = "DEFENDER ADD-ON OVERLAP - assigned standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) alongside $e5Name which already includes this capability. The add-on appears redundant. Review whether the standalone license can be removed. Potential annual savings: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"
+                $rec.Savings = $addOnAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                $results.Add($rec)
+            }
+        }
+        if ($results.Count -gt 0) { return $results.ToArray() }
+        return $null
+    }
+}

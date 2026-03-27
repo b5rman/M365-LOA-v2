@@ -23,6 +23,12 @@
         $daysSinceSignIn = $ctx.DaysSinceSignIn
         $inactiveDays = if ($tenant -and $tenant.ContainsKey('InactiveSignInDays')) { $tenant.InactiveSignInDays } else { 30 }
 
+        # Policy dependency note (CA/MDO)
+        $policyNotes = @()
+        if ($ctx.MatchedScopedCaPolicy -or $ctx.CaPolicies) { $policyNotes += "Conditional Access policies" }
+        if ($ctx.MdoCoverageNonBuiltIn) { $policyNotes += "Defender for Office 365 policies" }
+        $policyWarning = if ($policyNotes.Count -gt 0) { " Note: this user is covered by $($policyNotes -join ' and '). Removing the license may affect security/compliance posture — review policy dependencies before acting." } else { "" }
+
         # Service account UPN pattern detection
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
                                       ($ctx.AdminRoles -match 'Directory Synchronization Accounts'))
@@ -42,7 +48,7 @@
             # Truly dormant
             $costSuffix = if ($ctx.IsAdmin) { "" } else { " Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))" }
             $rec = [Recommendation]::new()
-            $rec.Text       = "DORMANT - no interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity). Review whether the license can be removed or reassigned.$costSuffix"
+            $rec.Text       = "DORMANT - no interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity). Review whether the license can be removed or reassigned.$policyWarning$costSuffix"
             $rec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
             $rec.Confidence = 'High'
             $rec.Tier       = 1
