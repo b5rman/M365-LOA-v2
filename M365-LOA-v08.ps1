@@ -14,56 +14,217 @@
       5. Extended Data Collection  (modules/ExoCollection.psm1,
                                     modules/EntraCollection.psm1,
                                     modules/SkuInventory.psm1)
-      6. Per-User Context Build    (modules/UserContext.psm1) - Phase 3
-      7. Scenario Evaluation       (modules/ScenarioEngine.psm1) - Phase 4
-      8. Category & Finalization   (modules/CategoryEngine.psm1) - Phase 5
-      9. Output Generation         (modules/OutputWriter.psm1,
-                                    modules/ExcelWriter.psm1) - Phase 5
+      6. Per-User Context Build    (modules/UserContext.psm1)
+      7. Scenario Evaluation       (modules/ScenarioEngine.psm1)
+      8. Output Generation         (modules/OutputWriter.psm1, modules/SummaryEngine.psm1)
+      9. Post-processors           (M365-Heatmap.ps1, M365-SummaryXLS.ps1 — optional)
+
+.PARAMETER OutputFolder
+    Directory for output files. Defaults to script directory.
+.PARAMETER ReportPeriod
+    Graph usage report period: D7, D30, D90, D180. Default: D90.
+.PARAMETER InactiveSignInDays
+    Days without sign-in to flag as dormant. Default: 30.
+.PARAMETER SkipEXO
+    Skip Exchange Online data collection (no mailbox types, MDO, etc.).
+.PARAMETER VerboseLog
+    Enable DEBUG-level logging for per-user/per-scenario tracing.
+.PARAMETER NoHeatmap
+    Skip automatic heatmap HTML generation after CSV export.
 #>
 
 #Requires -Version 5.1
 
-# == Module Imports ==
-# Classes must be imported first (other modules depend on UserContext, Recommendation)
+[CmdletBinding()]
+param(
+    [string]$OutputFolder = $PSScriptRoot,
+    [ValidateSet('D7','D30','D90','D180')]
+    [string]$ReportPeriod = 'D90',
+    [int]$InactiveSignInDays = 30,
+    [switch]$SkipEXO,
+    [switch]$VerboseLog,
+    [switch]$NoHeatmap
+)
+
+# ══════════════════════════════════════════════════════════════════════════════
+# MODULE IMPORTS
+# ══════════════════════════════════════════════════════════════════════════════
 using module .\modules\Classes.psm1
 
-# Phase 1: Core infrastructure
 Import-Module "$PSScriptRoot\modules\ScenarioEngine.psm1" -Force
-
-# Phase 2: Data collection pipeline
 Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force
 Import-Module "$PSScriptRoot\modules\Connection.psm1" -Force
 Import-Module "$PSScriptRoot\modules\GraphCollection.psm1" -Force
 Import-Module "$PSScriptRoot\modules\SkuInventory.psm1" -Force
 Import-Module "$PSScriptRoot\modules\ExoCollection.psm1" -Force
 Import-Module "$PSScriptRoot\modules\EntraCollection.psm1" -Force
-
-# Phase 3: Per-user context builder
 Import-Module "$PSScriptRoot\modules\UserContext.psm1" -Force
+Import-Module "$PSScriptRoot\modules\OutputWriter.psm1" -Force
+Import-Module "$PSScriptRoot\modules\SummaryEngine.psm1" -Force
 
-# == Initialize Logging ==
-# The log file captures all diagnostic output for post-run troubleshooting.
-# Use -VerboseLog to enable DEBUG-level per-user/per-scenario tracing.
-$script:OutputFolder = if ($OutputFolder) { $OutputFolder } else { $PSScriptRoot }
-$script:logFile = Initialize-LogFile -OutputFolder $script:OutputFolder -VerboseLog
-Write-Log "Module imports complete: Classes, ScenarioEngine, Helpers, Connection, GraphCollection, SkuInventory, ExoCollection, EntraCollection, UserContext"
+# ══════════════════════════════════════════════════════════════════════════════
+# STAGE 1: INITIALIZATION
+# ══════════════════════════════════════════════════════════════════════════════
+$ts = Get-Date -Format 'yyyyMMdd_HHmmss'
+$logFile = Initialize-LogFile -OutputFolder $OutputFolder -VerboseLog:$VerboseLog
+Write-Log "Parameters: ReportPeriod=$ReportPeriod, InactiveSignInDays=$InactiveSignInDays, SkipEXO=$SkipEXO, VerboseLog=$VerboseLog"
 
-# == Load Scenarios ==
-$script:LoadedScenarios = Import-Scenarios -Path "$PSScriptRoot\scenarios"
+Write-Host "`nM365-LOA v0.8 - License Optimization Audit" -ForegroundColor Cyan
+Write-Host "═══════════════════════════════════════════" -ForegroundColor DarkGray
 
-# == Pipeline ==
-Write-Host 'M365-LOA v0.8 - Module infrastructure loaded.' -ForegroundColor Cyan
-Write-Host '  Classes:   UserContext, Recommendation' -ForegroundColor Gray
-Write-Host '  Engine:    ScenarioEngine' -ForegroundColor Gray
-Write-Host "  Scenarios: $($script:LoadedScenarios.Count) loaded from scenarios/" -ForegroundColor Gray
-Write-Host '  Modules:   Helpers, Connection, GraphCollection, SkuInventory, ExoCollection, EntraCollection' -ForegroundColor Gray
+# ── Load SKU reference data ──
+$SkuData = Initialize-SkuData -ScriptRoot $PSScriptRoot
+Write-Log "SKU data loaded: $($SkuData.FriendlyNames.Count) names, $($SkuData.MonthlyPrices.Count) prices, $($SkuData.SuiteIncludes.Count) suites"
 
-# Phase 3+: The following stages will be wired up as modules are completed:
-#   1. Initialize-SkuData (Helpers) - load pricing, SKU refs, suite mappings
-#   2. Connect-LOA (Connection) - Graph + EXO auth
-#   3. Get-GraphReports + Build-ReportLookups (GraphCollection) - download + index
-#   4. Get-TenantSkuInventory (SkuInventory) - SKU inventory + license maps
-#   5. Get-ExoData (ExoCollection) - mailbox types, MDO, forwarding
-#   6. Get-EntraData (EntraCollection) - users, sign-in, PIM, CA, admin roles
-#   7. Per-user loop: build UserContext -> Invoke-Scenarios -> Get-PrimaryCategory
-#   8. Output generation (Phase 5)
+# ── Load scenarios ──
+$LoadedScenarios = Import-Scenarios -Path "$PSScriptRoot\scenarios"
+Write-Host "  Scenarios: $($LoadedScenarios.Count) loaded" -ForegroundColor Gray
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STAGE 2: AUTHENTICATION
+# ══════════════════════════════════════════════════════════════════════════════
+$ConnectionState = Connect-LOA
+$tenantDisplayName = $ConnectionState.TenantDisplayName
+Write-Log "Connected to tenant: $tenantDisplayName (EXO=$($ConnectionState.ExoConnected))"
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STAGE 3: DATA COLLECTION
+# ══════════════════════════════════════════════════════════════════════════════
+
+# 3a. Graph reports (parallel download)
+$Reports = Get-GraphReports -ReportPeriod $ReportPeriod
+$Lookups = Build-ReportLookups -Reports $Reports
+
+# 3b. SKU inventory, license maps, sign-in, Cloud PC
+$SkuInventoryData = Get-TenantSkuInventory -SkuData $SkuData -ConnectionState $ConnectionState
+
+# 3c. Exchange Online (mailbox types, MDO, holds, forwarding)
+$ExoData = Get-ExoData -SkuInventoryData $SkuInventoryData -ConnectionState $ConnectionState
+
+# 3d. Entra ID (users, admin roles, PIM, CA policies, Intune devices)
+$EntraData = Get-EntraData -SkuInventoryData $SkuInventoryData -ConnectionState $ConnectionState
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STAGE 4: PER-USER ANALYSIS (Context Build → Scenario Evaluation)
+# ══════════════════════════════════════════════════════════════════════════════
+$allUPNs = $SkuInventoryData.AllUPNs
+Write-Host "`n[9/12] Analyzing $($allUPNs.Count) users ..." -ForegroundColor Cyan
+Write-Log "[9/12] Per-user analysis: $($allUPNs.Count) users, $($LoadedScenarios.Count) scenarios"
+
+$Thresholds = @{
+    ExchangeLow  = 5;  ExchangeHigh  = 50
+    TeamsLow     = 5;  TeamsHigh     = 50
+    OneDriveLow  = 3;  OneDriveHigh  = 30
+    SharePointLow = 3; SharePointHigh = 30
+    InactiveSignInDays = $InactiveSignInDays
+}
+
+$TenantContext = @{
+    SkuData         = $SkuData
+    ReportPeriod    = $ReportPeriod
+    ExoConnected    = $ConnectionState.ExoConnected
+    AvailableData   = @('ActivityData')  # Reports were downloaded
+    InactiveSignInDays = $InactiveSignInDays
+    MdoCoverageChecked = ($ExoData.MdoCoverageChecked -eq $true)
+    UserDisabledPlansMap = $SkuInventoryData.UserDisabledPlansMap
+}
+
+$userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
+$userCount = 0; $recCount = 0
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+
+foreach ($upn in $allUPNs) {
+    $userCount++
+
+    # Build context
+    $ctx = Build-UserContext -UPN $upn -Lookups $Lookups -SkuInventoryData $SkuInventoryData `
+        -EntraData $EntraData -ExoData $ExoData -SkuData $SkuData -Thresholds $Thresholds
+    if ($null -eq $ctx) { continue }
+
+    # Evaluate scenarios
+    $recommendations = Invoke-Scenarios -Scenarios $LoadedScenarios -Context $ctx -TenantContext $TenantContext
+    $primaryCategory = Get-PrimaryCategory -Results $recommendations
+
+    # Build output row
+    $row = Build-UserRow -Context $ctx -Recommendations $recommendations `
+        -PrimaryCategory $primaryCategory -SkuInventoryData $SkuInventoryData
+    $userRows.Add($row)
+
+    if ($recommendations.Count -gt 0) { $recCount += $recommendations.Count }
+
+    # Progress indicator
+    if ($userCount % 100 -eq 0) {
+        Write-Host "    $userCount / $($allUPNs.Count) users processed ..." -ForegroundColor DarkGray
+    }
+}
+
+$sw.Stop()
+$elapsed = $sw.Elapsed.TotalSeconds
+Write-Host "  $($userRows.Count) users analyzed ($recCount recommendations) in $([math]::Round($elapsed, 1))s" -ForegroundColor Green
+Write-Log "[9/12] Per-user analysis complete: $($userRows.Count) users, $recCount recommendations, $([math]::Round($elapsed, 1))s"
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STAGE 5: OUTPUT GENERATION
+# ══════════════════════════════════════════════════════════════════════════════
+Write-Host "`n[10/12] Generating output files ..." -ForegroundColor Cyan
+
+# 5a. Per-user CSV
+$mainCsvPath = Export-LicenseOptimizationCsv -Rows $userRows -OutputFolder $OutputFolder -Timestamp $ts
+
+# 5b. SKU Inventory CSV
+if ($SkuInventoryData.SubscribedSkus) {
+    Export-SkuInventoryCsv -SubscribedSkus $SkuInventoryData.SubscribedSkus `
+        -SkuInventoryData $SkuInventoryData -OutputFolder $OutputFolder -Timestamp $ts
+}
+
+# 5c. License Groups CSV
+if ($SkuInventoryData.GroupLicenseInventory -and $SkuInventoryData.GroupLicenseInventory.Count -gt 0) {
+    Export-LicenseGroupsCsv -GroupInventory @($SkuInventoryData.GroupLicenseInventory) `
+        -OutputFolder $OutputFolder -Timestamp $ts
+}
+
+# 5d. Executive Summary CSV
+Write-Host "`n[11/12] Generating executive summary ..." -ForegroundColor Cyan
+$summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $SkuInventoryData `
+    -SubscribedSkus @($SkuInventoryData.SubscribedSkus) -TenantDisplayName $tenantDisplayName `
+    -InactiveSignInDays $InactiveSignInDays
+Export-ExecutiveSummaryCsv -SummaryRows $summaryRows -OutputFolder $OutputFolder -Timestamp $ts
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STAGE 6: POST-PROCESSORS (optional)
+# ══════════════════════════════════════════════════════════════════════════════
+Write-Host "`n[12/12] Post-processing ..." -ForegroundColor Cyan
+
+# Heatmap HTML
+if (-not $NoHeatmap) {
+    $heatmapScript = Join-Path $PSScriptRoot "M365-Heatmap.ps1"
+    if (Test-Path $heatmapScript) {
+        Write-Host "  Generating heatmap dashboard ..." -ForegroundColor DarkGreen
+        try {
+            & $heatmapScript -OutputFolder $OutputFolder
+            Write-Log "Heatmap generated successfully"
+        } catch {
+            Write-Log "Heatmap generation failed" -Level WARN -ErrorRecord $_
+            Write-Warning "  Heatmap generation failed: $($_.Exception.Message)"
+        }
+    }
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# COMPLETION
+# ══════════════════════════════════════════════════════════════════════════════
+$totalSavings = ($userRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
+$licensedCount = @($userRows | Where-Object { $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
+
+Write-Host "`n═══════════════════════════════════════════" -ForegroundColor DarkGray
+Write-Host "  M365-LOA v0.8 Complete" -ForegroundColor Green
+Write-Host "  Tenant: $tenantDisplayName" -ForegroundColor White
+Write-Host "  Users: $($userRows.Count) analyzed ($licensedCount licensed)" -ForegroundColor White
+Write-Host "  Potential savings: $([char]0x20AC)$([math]::Round($totalSavings, 2).ToString('N2'))/yr" -ForegroundColor Yellow
+Write-Host "  Output: $OutputFolder" -ForegroundColor Gray
+if ($logFile) { Write-Host "  Log: $logFile" -ForegroundColor DarkGray }
+Write-Host "═══════════════════════════════════════════" -ForegroundColor DarkGray
+
+Write-Log "═══════════════════════════════════════════"
+Write-Log "Run complete: $($userRows.Count) users, $licensedCount licensed, savings=$([char]0x20AC)$([math]::Round($totalSavings, 2).ToString('N2'))"
+Write-Log "═══════════════════════════════════════════"

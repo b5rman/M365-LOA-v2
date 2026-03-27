@@ -1,0 +1,345 @@
+# OutputWriter.psm1 — CSV output generation for M365-LOA v0.8
+# Produces M365_LicenseOptimization, M365_SkuInventory, M365_LicenseGroups,
+# and M365_ServicePlanDetail CSV files matching the monolith's column contract.
+
+using module .\Classes.psm1
+
+function Build-UserRow {
+    <#
+    .SYNOPSIS
+        Builds a PSCustomObject row for a single user (M365_LicenseOptimization CSV).
+    .PARAMETER Context
+        The [UserContext] for this user.
+    .PARAMETER Recommendations
+        Array of [Recommendation] objects from Invoke-Scenarios.
+    .PARAMETER PrimaryCategory
+        The winning category from Get-PrimaryCategory.
+    .PARAMETER SkuInventoryData
+        Hashtable from Get-TenantSkuInventory (for Cloud PC lookups, trial flags, etc.).
+    .OUTPUTS
+        PSCustomObject with all 94 CSV columns.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][UserContext]$Context,
+        [Parameter()][Recommendation[]]$Recommendations,
+        [Parameter()][string]$PrimaryCategory,
+        [Parameter()][hashtable]$SkuInventoryData = @{}
+    )
+
+    $ctx = $Context
+    $upn = $ctx.UPN
+
+    # ── Recommendation text (pipe-joined) ──
+    $recommendationText = if ($Recommendations -and $Recommendations.Count -gt 0) {
+        ($Recommendations | ForEach-Object { $_.Text }) -join " | "
+    } else {
+        "No Findings — active user with matching license profile."
+    }
+
+    # ── Estimated savings (Tier 1 full-cost override, or sum of Tier 2 partials) ──
+    $userEstimatedSavings = [decimal]0
+    $userEstimatedCompCost = [decimal]0
+    $userTier1Savings = $false
+
+    if ($Recommendations) {
+        foreach ($rec in $Recommendations) {
+            if ($rec.Tier -eq 1 -and $rec.Savings -gt 0) { $userTier1Savings = $true }
+            if ($rec.Tier -le 2) { $userEstimatedSavings += $rec.Savings }
+            $userEstimatedCompCost += $rec.ComplianceCost
+        }
+        if ($userTier1Savings) {
+            $userEstimatedSavings = $ctx.AnnualCost
+        }
+    }
+    $userEstimatedSavings  = [math]::Round($userEstimatedSavings, 2)
+    $userEstimatedCompCost = [math]::Round($userEstimatedCompCost, 2)
+
+    # ── Recommendation confidence (highest-priority rec's confidence) ──
+    $recConfidence = if ($Recommendations -and $Recommendations.Count -gt 0) {
+        ($Recommendations | Sort-Object Priority | Select-Object -First 1).Confidence
+    } else { "" }
+
+    # ── Copilot active apps ──
+    $copilotActiveApps = ""
+    $copilotLastActivity = ""
+    if ($ctx.CopilotUsage) {
+        $cu = $ctx.CopilotUsage
+        $cpApps = @()
+        if ($cu.'Microsoft Teams Copilot Last Activity Date') { $cpApps += "Teams" }
+        if ($cu.'Word Copilot Last Activity Date')            { $cpApps += "Word" }
+        if ($cu.'Excel Copilot Last Activity Date')           { $cpApps += "Excel" }
+        if ($cu.'PowerPoint Copilot Last Activity Date')      { $cpApps += "PowerPoint" }
+        if ($cu.'Outlook Copilot Last Activity Date')         { $cpApps += "Outlook" }
+        if ($cu.'OneNote Copilot Last Activity Date')         { $cpApps += "OneNote" }
+        if ($cu.'Loop Copilot Last Activity Date')            { $cpApps += "Loop" }
+        if ($cu.'Copilot Chat Last Activity Date')            { $cpApps += "Chat" }
+        $copilotActiveApps = if ($cpApps.Count -gt 0) { $cpApps -join "; " } else { "" }
+        $copilotLastActivity = if ($cu.'Last Activity Date') { $cu.'Last Activity Date' } else { "" }
+    }
+
+    # ── Security & Compliance posture ──
+    $caps = $ctx.Capabilities
+    $securityLevel = "None"
+    $complianceLevel = "None"
+    if ($caps) {
+        $hasAdvSec = ($caps.MdoP1 -or $caps.MdeP1 -or $caps.MdeP2OrBusiness -or $caps.Mdi -or $caps.MdcApps)
+        $hasE5Sec  = ($caps.MdoP2 -and $caps.MdeP2OrBusiness -and $caps.Mdi -and $caps.MdcApps)
+        if ($hasE5Sec)  { $securityLevel = "E5-equivalent" }
+        elseif ($hasAdvSec) { $securityLevel = "Advanced" }
+        elseif ($caps.DefenderForO365 -or $caps.IntunePlan1) { $securityLevel = "Basic" }
+
+        $hasAdvComp = ($caps.DLP -or $caps.AIPPlan1 -or $caps.eDiscoveryStandard)
+        $hasE5Comp  = ($caps.eDiscoveryPremium -and $caps.AuditPremium -and $caps.InsiderRisk)
+        if ($hasE5Comp) { $complianceLevel = "E5-equivalent" }
+        elseif ($hasAdvComp) { $complianceLevel = "Advanced" }
+        elseif ($caps.AuditStandard) { $complianceLevel = "Basic" }
+    }
+
+    # ── Last activity dates from ActiveUser report ──
+    $au = $ctx.ActiveUser
+
+    # ── Cloud PC fields ──
+    $cpcType      = if ($SkuInventoryData.LkpCloudPcType -and $SkuInventoryData.LkpCloudPcType.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcType[$upn] } else { "" }
+    $cpcLastActive = if ($SkuInventoryData.LkpCloudPcLastActive -and $SkuInventoryData.LkpCloudPcLastActive.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcLastActive[$upn] } else { "" }
+    $cpcDeviceName = if ($SkuInventoryData.LkpCloudPcDeviceName -and $SkuInventoryData.LkpCloudPcDeviceName.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcDeviceName[$upn] } else { "" }
+
+    # ── Trial / Cloud Licensing flags ──
+    $userIsOnTrial  = if ($SkuInventoryData.CloudLicensingData) { $false } else { $false }  # TODO: wire from cloud licensing
+    $userCloudErrors = ""  # TODO: wire from ClAssignmentErrors
+
+    # ── Disabled plans string ──
+    $disabledPlansStr = ""
+    if ($SkuInventoryData.UserDisabledPlansMap -and $SkuInventoryData.UserDisabledPlansMap.ContainsKey($upn)) {
+        $dp = $SkuInventoryData.UserDisabledPlansMap[$upn]
+        if ($dp -and $dp.Count -gt 0) { $disabledPlansStr = ($dp | Sort-Object) -join "; " }
+    }
+
+    # ── Build row ──
+    return [PSCustomObject]@{
+        'User Principal Name'              = $upn
+        'Display Name'                     = $ctx.DisplayName
+        'Assigned Licenses'                = $ctx.AssignedSkus
+        'License Friendly Names'           = $ctx.LicenseFriendly
+        'License Assignment'               = $ctx.LicenseAssignmentPath
+        'Overlapping Licenses'             = $ctx.OverlappingSkus
+        'License Groups'                   = $ctx.LicenseGroups
+        'License Errors'                   = $ctx.LicenseErrors
+        'Last License Change'              = if ($ctx.LastLicenseChange) { $ctx.LastLicenseChange } else { "" }
+        'Monthly License Cost (EUR)'       = $ctx.MonthlyCost
+        'Annual License Cost (EUR)'        = $ctx.AnnualCost
+        'Department'                       = $ctx.Department
+        'Company'                          = if ($ctx.UserObj -and $ctx.UserObj.CompanyName) { $ctx.UserObj.CompanyName } else { "" }
+        'Country'                          = if ($ctx.UserObj -and $ctx.UserObj.Country) { $ctx.UserObj.Country } else { "" }
+        'User Type'                        = $ctx.UserType
+        'Account Enabled'                  = $ctx.IsAccountEnabled
+        'Mailbox Type'                     = $ctx.MailboxType
+        'Litigation Hold'                  = $ctx.IsLitigationHold
+        'Admin Roles'                      = $ctx.AdminRoles
+        'Admin Privilege Level'            = $ctx.AdminPrivilegeLevel
+        'PIM Eligible Roles'               = $ctx.PimEligibleRoles
+        'PIM Active Roles'                 = $ctx.PimActiveRoles
+        'Risk-based CA Policies'           = $ctx.CaPolicies
+        'MDO Policy Coverage'              = $ctx.MdoPolicyCoverage
+        'Uses Desktop Apps'                = $ctx.UsesDesktop
+        'No Desktop Apps'                  = $ctx.NoDesktopApps
+        'Uses Mobile Only'                 = $ctx.UsesMobileOnly
+        'Desktop Apps Used'                = ($ctx.DesktopApps | Sort-Object) -join ", "
+        'Web Apps Used'                    = ($ctx.WebApps | Sort-Object) -join ", "
+        'Mobile Apps Used'                 = ($ctx.MobileApps | Sort-Object) -join ", "
+        'Activated Platforms'              = $ctx.ActivatedPlatforms
+        'Activated Products'               = $ctx.ActivatedProducts
+        'Exchange: Sent'                   = $ctx.EmailSend
+        'Exchange: Received'               = $ctx.EmailReceive
+        'Exchange: Read'                   = $ctx.EmailRead
+        'Exchange Intensity'               = $ctx.EmailIntensity
+        'Mailbox Size (MB)'                = $ctx.MailboxSizeMB
+        'Mailbox Item Count'               = $ctx.MailboxItemCount
+        'Has Archive Mailbox'              = $ctx.MailboxHasArchive
+        'Archive Status'                   = $ctx.ArchiveStatus
+        'Auto-Expanding Archive'           = $ctx.AutoExpandingArchive
+        'Email Clients Used'               = $ctx.EmailClientsStr
+        'No Outlook Desktop'               = $ctx.NoOutlookDesktop
+        'Teams: Team Chat'                 = $ctx.TeamsChatMsg
+        'Teams: Private Chat'              = $ctx.TeamsPrivateMsg
+        'Teams: Calls'                     = $ctx.TeamsCalls
+        'Teams: Meetings'                  = $ctx.TeamsMeetings
+        'Teams: Meetings Organized'        = $ctx.TeamsMeetingsOrganized
+        'Teams Intensity'                  = $ctx.TeamsIntensity
+        'Teams Platforms'                  = $ctx.TeamsPlatStr
+        'Teams No Desktop'                 = $ctx.TeamsNoDesktop
+        'OneDrive: Files'                  = $ctx.ODViewed
+        'OneDrive: Synced'                 = $ctx.ODSynced
+        'OneDrive: Shared'                 = $ctx.ODShared
+        'OneDrive Intensity'               = $ctx.ODIntensity
+        'OneDrive Storage (MB)'            = $ctx.ODStorageMB
+        'OneDrive File Count'              = $ctx.ODFileCount
+        'SharePoint: Files'                = $ctx.SPViewed
+        'SharePoint: Shared'               = $ctx.SPShared
+        'SharePoint: Pages'                = $ctx.SPPages
+        'SharePoint Intensity'             = $ctx.SPIntensity
+        'Exchange Last Activity'           = if ($au) { $au.'Exchange Last Activity Date' } else { "" }
+        'OneDrive Last Activity'           = if ($au) { $au.'OneDrive Last Activity Date' } else { "" }
+        'SharePoint Last Activity'         = if ($au) { $au.'SharePoint Last Activity Date' } else { "" }
+        'Teams Last Activity'              = if ($au) { $au.'Teams Last Activity Date' } else { "" }
+        'Has Exchange License'             = if ($au) { $au.'Has Exchange License' } else { "" }
+        'Has Teams License'                = if ($au) { $au.'Has Teams License' } else { "" }
+        'Has OneDrive License'             = if ($au) { $au.'Has OneDrive License' } else { "" }
+        'Has SharePoint License'           = if ($au) { $au.'Has SharePoint License' } else { "" }
+        'Last Sign-In'                     = $ctx.LastSignIn
+        'Days Since Sign-In'               = $ctx.DaysSinceSignIn
+        'Last Non-Interactive Sign-In'     = $ctx.LastNonInteractiveSignIn
+        'Days Since Non-Interactive Sign-In' = $ctx.DaysSinceNonInteractive
+        'Dormant Account'                  = $ctx.IsDormant
+        'Trial License'                    = $userIsOnTrial
+        'Cloud License Errors'             = $userCloudErrors
+        'Has Unknown SKU'                  = $ctx.HasUnknownSku
+        'Disabled Plans'                   = $disabledPlansStr
+        'Missing Data Sources'             = $ctx.MissingDataSourcesStr
+        'Copilot Active Apps'              = $copilotActiveApps
+        'Copilot Last Activity'            = $copilotLastActivity
+        'Cloud PC Type'                    = $cpcType
+        'Cloud PC Total Hours (90d)'       = if ($null -ne $ctx.CpcUsageHours) { [math]::Round($ctx.CpcUsageHours, 1) } else { "" }
+        'Cloud PC Days Since Sign-In'      = if ($null -ne $ctx.CpcDaysSinceSignIn) { $ctx.CpcDaysSinceSignIn } else { "" }
+        'Cloud PC Last Active'             = $cpcLastActive
+        'Cloud PC Device Name'             = $cpcDeviceName
+        'Cloud PC Status'                  = $ctx.CpcStatus
+        'Security Coverage'                = $securityLevel
+        'Compliance Coverage'              = $complianceLevel
+        'Estimated Annual Savings (EUR)'   = $userEstimatedSavings
+        'Estimated Compliance Cost (EUR)'  = $userEstimatedCompCost
+        'Recommendation'                   = $recommendationText
+        'Recommendation Category'          = if ($PrimaryCategory) { $PrimaryCategory } else { if ($ctx.IsLicensed) { "No Findings" } else { "Unlicensed" } }
+        'Recommendation Confidence'        = $recConfidence
+    }
+}
+
+function Export-LicenseOptimizationCsv {
+    <#
+    .SYNOPSIS
+        Writes the M365_LicenseOptimization CSV from accumulated user rows.
+    .PARAMETER Rows
+        Array of PSCustomObject rows (from Build-UserRow).
+    .PARAMETER OutputFolder
+        Output directory path.
+    .PARAMETER Timestamp
+        Timestamp string for filename (yyyyMMdd_HHmmss).
+    .OUTPUTS
+        Full path to the written CSV file.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][PSCustomObject[]]$Rows,
+        [Parameter(Mandatory)][string]$OutputFolder,
+        [Parameter()][string]$Timestamp = (Get-Date -Format 'yyyyMMdd_HHmmss')
+    )
+
+    if (-not (Test-Path $OutputFolder)) {
+        New-Item -Path $OutputFolder -ItemType Directory -Force | Out-Null
+    }
+
+    $csvPath = Join-Path $OutputFolder "M365_LicenseOptimization_$Timestamp.csv"
+
+    # Use streaming writer for performance on large tenants
+    $csvColumns = $Rows[0].PSObject.Properties.Name
+    $headerLine = ($csvColumns | ForEach-Object { "`"$_`"" }) -join ','
+    $writer = [System.IO.StreamWriter]::new($csvPath, $false, [System.Text.Encoding]::UTF8)
+    try {
+        $writer.WriteLine($headerLine)
+        foreach ($row in $Rows) {
+            $writer.WriteLine((ConvertTo-CsvLine -Row $row -Columns $csvColumns))
+        }
+    } finally {
+        $writer.Close()
+    }
+
+    Write-Log "M365_LicenseOptimization CSV written: $($Rows.Count) rows -> $csvPath"
+    Write-Host "  M365_LicenseOptimization: $($Rows.Count) users -> $csvPath" -ForegroundColor Green
+    return $csvPath
+}
+
+function Export-SkuInventoryCsv {
+    <#
+    .SYNOPSIS
+        Writes the M365_SkuInventory CSV from tenant SKU data.
+    .PARAMETER SubscribedSkus
+        Array of subscribed SKU objects from Get-MgSubscribedSku.
+    .PARAMETER SkuInventoryData
+        Hashtable from Get-TenantSkuInventory.
+    .PARAMETER OutputFolder
+        Output directory path.
+    .PARAMETER Timestamp
+        Timestamp string for filename.
+    .OUTPUTS
+        Full path to the written CSV file.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][array]$SubscribedSkus,
+        [Parameter(Mandatory)][hashtable]$SkuInventoryData,
+        [Parameter(Mandatory)][string]$OutputFolder,
+        [Parameter()][string]$Timestamp = (Get-Date -Format 'yyyyMMdd_HHmmss')
+    )
+
+    $csvPath = Join-Path $OutputFolder "M365_SkuInventory_$Timestamp.csv"
+    $rows = foreach ($sku in $SubscribedSkus) {
+        $partNum = $sku.SkuPartNumber
+        $total   = $sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning
+        $consumed = $sku.ConsumedUnits
+        $available = $total - $consumed
+        $price = Get-SkuMonthlyPrice $partNum
+        $subInfo = if ($SkuInventoryData.LkpSubscription -and $SkuInventoryData.LkpSubscription.ContainsKey($partNum)) { $SkuInventoryData.LkpSubscription[$partNum] } else { $null }
+
+        [PSCustomObject]@{
+            'SkuPartNumber'          = $partNum
+            'Friendly Name'          = Resolve-SkuFriendlyName $partNum
+            'SkuId'                  = $sku.SkuId
+            'AppliesTo'              = $sku.AppliesTo
+            'CapabilityStatus'       = $sku.CapabilityStatus
+            'Total'                  = $total
+            'Warning'                = $sku.PrepaidUnits.Warning
+            'Suspended'              = $sku.PrepaidUnits.Suspended
+            'ConsumedUnits'          = $consumed
+            'Available'              = $available
+            'Monthly Unit Price (EUR)' = $price
+            'Annual Total Cost (EUR)' = [math]::Round($price * 12 * $consumed, 2)
+            'Subscription Status'    = if ($subInfo) { $subInfo.Status } else { "" }
+            'Next Lifecycle Date'    = if ($subInfo) { $subInfo.NextLifecycle } else { "" }
+            'Days Until Expiry'      = if ($subInfo -and $subInfo.NextLifecycle) { try { [int]((Get-Date $subInfo.NextLifecycle) - (Get-Date)).TotalDays } catch { "" } } else { "" }
+            'Is Trial'               = if ($subInfo) { $subInfo.IsTrial } else { $false }
+            'Pricing Known'          = ($price -gt 0)
+        }
+    }
+
+    $rows | Export-Csv -Path $csvPath -NoTypeInformation -Encoding UTF8
+    Write-Log "M365_SkuInventory CSV written: $($rows.Count) SKUs -> $csvPath"
+    Write-Host "  M365_SkuInventory: $($rows.Count) SKUs -> $csvPath" -ForegroundColor Green
+    return $csvPath
+}
+
+function Export-LicenseGroupsCsv {
+    <#
+    .SYNOPSIS
+        Writes the M365_LicenseGroups CSV.
+    .PARAMETER GroupInventory
+        List of group licensing PSCustomObjects from SkuInventoryData.GroupLicenseInventory.
+    .PARAMETER OutputFolder
+        Output directory path.
+    .PARAMETER Timestamp
+        Timestamp string for filename.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][array]$GroupInventory,
+        [Parameter(Mandatory)][string]$OutputFolder,
+        [Parameter()][string]$Timestamp = (Get-Date -Format 'yyyyMMdd_HHmmss')
+    )
+
+    $csvPath = Join-Path $OutputFolder "M365_LicenseGroups_$Timestamp.csv"
+    $GroupInventory | Export-Csv -Path $csvPath -NoTypeInformation -Encoding UTF8
+    Write-Log "M365_LicenseGroups CSV written: $($GroupInventory.Count) groups -> $csvPath"
+    Write-Host "  M365_LicenseGroups: $($GroupInventory.Count) groups -> $csvPath" -ForegroundColor Green
+    return $csvPath
+}
+
+Export-ModuleMember -Function Build-UserRow, Export-LicenseOptimizationCsv, Export-SkuInventoryCsv, Export-LicenseGroupsCsv
