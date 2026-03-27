@@ -1,0 +1,89 @@
+# 070-DuplicateDetection.ps1 — Duplicate suite coverage detection
+# Source: M365-LOA.ps1 lines 4564-4630
+# Detects: standalone SKUs that are already included in an assigned suite.
+# Includes: alias resolution, suite-covers-suite, disabled plan awareness.
+
+@{
+    Tag        = 'DUPLICATE'
+    Category   = 'Duplicate Coverage'
+    Tier       = 2
+    Confidence = 'High'
+    Priority   = 70
+    DependsOn  = @()
+    Evaluate   = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+
+        if (-not $ctx.IsLicensed) { return $null }
+        if ($ctx.SkuList.Count -lt 2) { return $null }
+
+        $suiteIncludes      = $tenant.SkuData.SuiteIncludes
+        $skuCoverageAliases = $tenant.SkuData.SkuCoverageAliases
+        $disabledPlans      = if ($tenant.UserDisabledPlansMap -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+
+        $duplicateHits  = [System.Collections.Generic.List[string]]::new()
+        $alreadyFlagged = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+
+        foreach ($sku in $ctx.SkuList) {
+            if (-not $suiteIncludes.ContainsKey($sku)) { continue }
+            $enabledComponents = @($suiteIncludes[$sku] | Where-Object {
+                -not $disabledPlans -or -not $disabledPlans.Contains($_)
+            })
+            if ($enabledComponents.Count -eq 0) { continue }
+            $parentComponents = [System.Collections.Generic.HashSet[string]]::new(
+                [string[]]$enabledComponents, [StringComparer]::OrdinalIgnoreCase)
+
+            foreach ($otherSku in $ctx.SkuList) {
+                if ($otherSku -eq $sku) { continue }
+                if ($alreadyFlagged.Contains($otherSku)) { continue }
+                if ((Get-SkuMonthlyPrice $otherSku) -le 0) { continue }
+
+                # Pass 1: Direct standalone match (with chained alias resolution)
+                $canonical = if ($skuCoverageAliases.ContainsKey($otherSku)) { $skuCoverageAliases[$otherSku] } else { $otherSku }
+                $canonical2 = if ($canonical -ne $otherSku -and $skuCoverageAliases.ContainsKey($canonical)) { $skuCoverageAliases[$canonical] } else { $null }
+                if ($parentComponents.Contains($otherSku) -or $parentComponents.Contains($canonical) -or ($null -ne $canonical2 -and $parentComponents.Contains($canonical2))) {
+                    $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (included in $(Resolve-SkuFriendlyName $sku))")
+                    [void]$alreadyFlagged.Add($otherSku)
+                    continue
+                }
+
+                # Pass 2: Suite-covers-suite
+                if ($suiteIncludes.ContainsKey($otherSku)) {
+                    $childComponents = $suiteIncludes[$otherSku]
+                    $allCovered = $true
+                    foreach ($comp in $childComponents) {
+                        $compCanonical = if ($skuCoverageAliases.ContainsKey($comp)) { $skuCoverageAliases[$comp] } else { $comp }
+                        $compCanonical2 = if ($compCanonical -ne $comp -and $skuCoverageAliases.ContainsKey($compCanonical)) { $skuCoverageAliases[$compCanonical] } else { $null }
+                        if (-not $parentComponents.Contains($comp) -and -not $parentComponents.Contains($compCanonical) -and ($null -eq $compCanonical2 -or -not $parentComponents.Contains($compCanonical2))) {
+                            $allCovered = $false
+                            break
+                        }
+                    }
+                    if ($allCovered) {
+                        $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (fully covered by $(Resolve-SkuFriendlyName $sku))")
+                        [void]$alreadyFlagged.Add($otherSku)
+                    }
+                }
+            }
+        }
+
+        if ($duplicateHits.Count -eq 0) { return $null }
+
+        [decimal]$dupCost = 0
+        foreach ($dupSku in $alreadyFlagged) { $dupCost += Get-SkuMonthlyPrice $dupSku }
+        $dupAnnualWaste = [math]::Round($dupCost * 12, 2)
+
+        $rec = [Recommendation]::new()
+        if ($ctx.HasUnknownSku) {
+            $rec.Tag  = 'DUPLICATE_REVIEW'
+            $rec.Text = "DUPLICATE REVIEW - likely redundant with suite: $($duplicateHits -join '; '). User also has unmapped SKU(s) - review coverage manually before removing. Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))"
+            $rec.Confidence = 'Review'
+        } else {
+            $rec.Tag  = 'DUPLICATE'
+            $rec.Text = "DUPLICATE COVERAGE - redundant with suite: $($duplicateHits -join '; '). Consider removing the redundant SKU(s). Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))"
+            $rec.Confidence = 'High'
+        }
+        $rec.Savings = $dupAnnualWaste
+        $rec.Tier    = 2
+        return $rec
+    }
+}
