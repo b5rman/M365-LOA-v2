@@ -3,7 +3,7 @@
 M365 License Optimization Audit tool. Audits Microsoft 365 license usage across a tenant via Microsoft Graph API and produces per-user optimization assessments. Targets consultants and IT admins running license reviews on large tenants.
 
 <!-- AUTO-MANAGED: project-description -->
-- Primary language: PowerShell — `M365-LOA.ps1` is the v0.7.1 monolithic baseline; `M365-LOA-v08.ps1` is the v0.8 modular orchestrator (in progress)
+- Primary language: PowerShell — `M365-LOA.ps1` is the v0.7.1 monolithic baseline; `M365-LOA-v08.ps1` is the v0.8 modular orchestrator (complete)
 - Node.js layer: `generate-report.js` — report generation
 - Database layer: Supabase Postgres (eu-central-1) accessed via Supabase JS client (`@supabase/supabase-js`)
 - Data sources: 13+ Microsoft Graph usage-report endpoints, Exchange Online, Entra ID
@@ -90,18 +90,23 @@ M365SkuData.json          # SKU reference data
 M365SkuPricing.csv        # SKU pricing data
 ```
 
-**v0.8 module pipeline order** (M365-LOA-v08.ps1 import sequence):
+**v0.8 module pipeline order** (M365-LOA-v08.ps1 execution):
 1. `Classes.psm1` — via `using module` (class resolution)
 2. `ScenarioEngine.psm1` — scenario loader/runner
 3. `Helpers.psm1` → `Connection.psm1` → `GraphCollection.psm1` → `SkuInventory.psm1` → `ExoCollection.psm1` → `EntraCollection.psm1`
-4. `UserContext.psm1` — Phase 3 per-user context builder (entry point for per-user loop)
+4. `UserContext.psm1` — per-user context builder
+5. `OutputWriter.psm1` → `SummaryEngine.psm1` — CSV output generation
+6. Per-user loop: `Build-UserContext` → CA/MDO policy matching → `Invoke-Scenarios` → `Build-UserRow`
+7. Post-processing: `M365-Heatmap.ps1` (optional HTML dashboard)
 
 **Module return contracts** (hashtable keys):
 - `Get-GraphReports` → raw report arrays keyed by report var name; `Build-ReportLookups` → indexed lookups
-- `Get-TenantSkuInventory` → `SubscribedSkus`, `SkuIdToPartNumber`, `SkuIdToServicePlans`, `KnownSkuSet`, `KnownPlanSet`, `FreeSkuSet`, `PlanNameToStringId`, `CloudPcUsageData`, `CloudPcUsageLoaded`, `SkippedWarnings`
-- `Get-ExoData` → `MailboxType`, `LitigationHold`, `ArchiveStatus`, `AutoExpandingArchive`, `ForwardingTarget`, `DeliverAndForward`, `MailboxPrimarySmtp`, `MdoCoverageByUpn`, `MdoPolicyDomains`, `MdoAllTenantSources`, `MdoCoverageChecked`
-- `Get-EntraData` → `UserObj`, `SignIn`, `AdminRoles`, `PimEligibleRoles`, `PimActiveRoles`, `SignInDataLoaded`, `HighPrivRoles`, `AllUPNs`, `CaPoliciesIncludeAll`, `CaPoliciesScoped`, `RiskPoliciesIncludeAll`, `RiskPoliciesScoped`
+- `Get-TenantSkuInventory` → `SubscribedSkus`, `SkuIdToPartNumber`, `UserLicenseMap`, `UserDisabledPlansMap`, `LkpUserObj`, `LkpSignIn`, `LkpLicAssignment`, `GroupNameCache`, `GroupDirectOverlap`, `GroupLicenseInventory`, `SignInDataLoaded`, `AllUPNs`, `HighPrivRoles`, `LkpMailboxType`, `LkpLitigationHold`, `LkpArchiveStatus`, `LkpAutoExpandingArchive`, `LkpForwardingTarget`, `LkpDeliverAndForward`, `LkpMailboxPrimarySmtp`, `LkpSmtpToUpn`, `CloudPcUsageData`, `CloudPcUsageLoaded`, `LkpCloudPcUsageHours`, `LkpCloudPcDaysSinceSignIn`, `LkpCloudPcNeverSignedIn`, `LkpCloudPcStatus`, `LkpCloudPcType`
+- `Get-ExoData` → `MdoCoverageByUpn`, `MdoPolicyDomains`, `MdoAllTenantSources`, `MdoCoverageChecked`
+- `Get-EntraData` → `PimEligibleRoles`, `PimActiveRoles`, `AdminRoles`, `RoleTemplateMembers`, `RoleDefName`, `CaPoliciesIncludeAll`, `CaPoliciesScoped`, `RiskPoliciesIncludeAll`, `RiskPoliciesScoped`, `ManagedDeviceCount`, `ManagedDevicesLoaded`
 - `Build-UserContext` → `[UserContext]` or `$null` (null when user is soft-deleted or absent from `SkuInventoryData.LkpUserObj`)
+- `Build-UserRow` → `[PSCustomObject]` with 92 CSV columns matching monolith output format
+- `Build-ExecutiveSummary` → array of `[PSCustomObject]` rows (Tier, Category, Users, Annual Amount, Pct of Spend)
 
 - **Prism MCP server**: `localhost:3000` — persistent memory for AI agents
 <!-- END AUTO-MANAGED -->
@@ -118,6 +123,9 @@ M365SkuPricing.csv        # SKU pricing data
 - **Connection.psm1 is FROZEN**: Verbatim copy from M365-LOA.ps1 lines 900-1097 — do not modify; auto-detects `LOA-Connection.json` for cert auth
 - **Module data passing**: All collection modules return a plain `@{}` hashtable; orchestrator unpacks and passes relevant keys to downstream modules
 - **Graph retry**: Use `Invoke-GraphWithRetry` (Helpers.psm1) for all Graph API calls — handles 429/5xx with exponential backoff up to 5 retries
+- **Assessment tone**: All recommendation text must be advisory ("consider whether", "review whether", "may be a candidate for") — never directive ("remove", "downgrade to"). The LOA presents options, not decisions
+- **Pester tests**: Run with `pwsh -Command "Invoke-Pester -Path ./tests"` — 95 tests across 7 files covering Classes, Helpers, ScenarioEngine, GraphCollection, UserContext, Scenarios, StubModules
+- **Logging**: `Write-Log` supports INFO/WARN/ERROR/DEBUG levels; DEBUG gated by `$script:VerboseLog`; `Initialize-LogFile` creates log with run header
 <!-- END AUTO-MANAGED -->
 
 <!-- AUTO-MANAGED: patterns -->
@@ -128,8 +136,10 @@ M365SkuPricing.csv        # SKU pricing data
 - **Scenario Evaluate signature**: `param([UserContext]$ctx, [hashtable]$priorResults, [hashtable]$tenantCtx)` — return `[Recommendation]`, `[Recommendation[]]`, or `$null`
 - **Recommendation tiers**: Tier 1 = full removal, Tier 2 = right-sizing, Tier 3 = compliance cost
 - **Primary category selection**: Lowest `Priority` integer among fired recommendations wins
-- **Stub module pattern**: When connected but full extraction is pending, emit `Write-Warning "<ModuleName>: Full extraction pending - stub module loaded."` and return the correct empty hashtable structure so the orchestrator can unpack keys without errors
 - **Build-UserContext skip conditions**: Returns `$null` (skip user) when `Is Deleted` is `True`/`Yes` in the ActiveUser report row, or when the UPN is absent from `SkuInventoryData.LkpUserObj`
+- **Per-user CA/MDO matching**: Done in orchestrator per-user loop (not in Build-UserContext) because it requires iterating tenant-wide policy lists against each user's group membership and UPN domain
+- **Savings cap**: OutputWriter caps per-user savings at AnnualCost to prevent Tier 2 accumulation exceeding total license cost; Tier 1 overrides with full AnnualCost
+- **Post-processors**: M365-Heatmap.ps1, M365-SummaryXLS.ps1, M365-AssessmentDoc.ps1 are standalone scripts that read CSVs — OutputWriter must produce columns matching their data contract
 - **Scenario DependsOn**: Declare data dependencies as `DependsOn = @('SignInData', 'ActivityData')` — engine gates evaluation when declared data is unavailable; omit or use `@()` for no dependencies
 - **Secondary recommendation tags**: Scenarios may emit multiple `[Recommendation]` objects with different tags (e.g. 040-Dormant emits both DORMANT and AUTOMATION_ACCOUNT/DORMANT_ADMIN); primary category is determined by lowest Priority among fired results
 <!-- END AUTO-MANAGED -->
