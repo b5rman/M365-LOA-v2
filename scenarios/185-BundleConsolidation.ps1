@@ -1,0 +1,50 @@
+# 185-BundleConsolidation.ps1 — A la carte → unified M365 bundle
+# Source: M365-LOA.ps1 lines 4689-4725
+@{
+    Tag = 'BUNDLE'; Category = 'Bundle Consolidation'; Tier = 2; Confidence = 'High'; Priority = 185
+    DependsOn = @()
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        if (-not $ctx.IsLicensed) { return $null }
+        # Skip if already has unified M365 suite or suite inversion already fired
+        $hasUnifiedM365 = @($ctx.SkuList | Where-Object { $_ -in @("SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features") }).Count -gt 0
+        if ($hasUnifiedM365) { return $null }
+        if ($priorResults.ContainsKey('SUITE_INVERSION')) { return $null }
+
+        $hasO365E3 = @($ctx.SkuList | Where-Object { $_ -eq "ENTERPRISEPACK" }).Count -gt 0
+        $hasEmsE3  = @($ctx.SkuList | Where-Object { $_ -eq "EMS" }).Count -gt 0
+        $hasWinE3  = @($ctx.SkuList | Where-Object { $_ -eq "WIN10_PRO_ENT_SUB" }).Count -gt 0
+        $hasO365E5 = @($ctx.SkuList | Where-Object { $_ -in @("ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF") }).Count -gt 0
+        $hasEmsE5  = @($ctx.SkuList | Where-Object { $_ -eq "EMSPREMIUM" }).Count -gt 0
+        $hasWinE5  = @($ctx.SkuList | Where-Object { $_ -eq "WIN10_VDA_E5" }).Count -gt 0
+
+        if ($hasO365E3 -and $hasEmsE3 -and $hasWinE3) {
+            $alaCarte = (Get-SkuMonthlyPrice "ENTERPRISEPACK") + (Get-SkuMonthlyPrice "EMS") + (Get-SkuMonthlyPrice "WIN10_PRO_ENT_SUB")
+            $bundleCost = Get-SkuMonthlyPrice "SPE_E3"
+            $delta = [math]::Round($alaCarte - $bundleCost, 2)
+            if ($delta -gt 0) {
+                $annSave = [math]::Round($delta * 12, 2)
+                $rec = [Recommendation]::new()
+                $rec.Text = "BUNDLE CONSOLIDATION - O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo. Save $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr)."
+                $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
+                return $rec
+            }
+        }
+
+        if ($hasO365E5 -and $hasEmsE5 -and $hasWinE5) {
+            $o365E5Sku = @($ctx.SkuList | Where-Object { $_ -in @("ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF") }) | Select-Object -First 1
+            $alaCarte = (Get-SkuMonthlyPrice $o365E5Sku) + (Get-SkuMonthlyPrice "EMSPREMIUM") + (Get-SkuMonthlyPrice "WIN10_VDA_E5")
+            $bundleCost = Get-SkuMonthlyPrice "SPE_E5"
+            $delta = [math]::Round($alaCarte - $bundleCost, 2)
+            if ($delta -gt 0) {
+                $annSave = [math]::Round($delta * 12, 2)
+                $rec = [Recommendation]::new()
+                $rec.Text = "BUNDLE CONSOLIDATION - O365 E5 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E5 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo. Save $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr)."
+                $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
+                return $rec
+            }
+        }
+
+        return $null
+    }
+}

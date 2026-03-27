@@ -1,0 +1,28 @@
+# 220-VisioSeeded.ps1 — Visio Plan 1 redundant with seeded Visio in M365
+# Source: M365-LOA.ps1 lines 4815-4829
+@{
+    Tag = 'VISIO_SEEDED'; Category = 'Visio Overlap'; Tier = 2; Confidence = 'Medium'; Priority = 220
+    DependsOn = @('ActivityData')
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        if (-not $ctx.IsLicensed) { return $null }
+
+        $hasVisioPlan1 = @($ctx.SkuList | Where-Object { $_ -eq "VISIOONLINE_PLAN1" }).Count -gt 0
+        if (-not $hasVisioPlan1) { return $null }
+
+        $visioSeededSuites = @("SPE_E3","SPE_E5","ENTERPRISEPACK","ENTERPRISEPREMIUM","STANDARDPACK")
+        $hasSeededSuite = @($ctx.SkuList | Where-Object { $_ -in $visioSeededSuites }).Count -gt 0
+        if (-not $hasSeededSuite) { return $null }
+        if ($ctx.SPViewed -ge 5) { return $null }  # Likely active Visio user
+
+        $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
+        $visioCost = Get-SkuMonthlyPrice "VISIOONLINE_PLAN1"
+        $visioAnnual = [math]::Round($visioCost * 12, 2)
+        $suiteName = Resolve-SkuFriendlyName ($ctx.SkuList | Where-Object { $_ -in $visioSeededSuites } | Select-Object -First 1)
+
+        $rec = [Recommendation]::new()
+        $rec.Text = "SEEDED VISIO OVERLAP - Visio Plan 1 ($([char]0x20AC)$($visioCost.ToString('N2'))/mo) alongside $suiteName which includes 'Visio in Microsoft 365' web app. Low SharePoint activity ($($ctx.SPViewed) files in $reportPeriod) suggests native app is sufficient. Annual savings: $([char]0x20AC)$($visioAnnual.ToString('N2'))"
+        $rec.Savings = $visioAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        return $rec
+    }
+}

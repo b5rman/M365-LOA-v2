@@ -1,0 +1,29 @@
+# 180-E5VoiceShelfware.ps1 — E5 Voice shelfware (swap to No-PSTN variant)
+# Source: M365-LOA.ps1 lines 5830-5854
+@{
+    Tag = 'E5_VOICE'; Category = 'E5 Voice Review'; Tier = 2; Confidence = 'Medium'; Priority = 180
+    DependsOn = @('ActivityData')
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        if (-not $ctx.IsLicensed) { return $null }
+
+        $e5VoiceSkus = @("SPE_E5","MICROSOFT365_E5","ENTERPRISEPREMIUM")
+        $e5NoVoiceSkus = @("SPE_E5_NOPSTNCONF","ENTERPRISEPREMIUM_NOPSTNCONF")
+        $hasE5Voice = @($ctx.SkuList | Where-Object { $_ -in $e5VoiceSkus }).Count -gt 0
+        if (-not $hasE5Voice) { return $null }
+        if ($ctx.TeamsCalls -gt 0) { return $null }  # Using voice features
+
+        $e5Sku = $ctx.SkuList | Where-Object { $_ -in $e5VoiceSkus } | Select-Object -First 1
+        $e5Price = Get-SkuMonthlyPrice $e5Sku
+        $noVoiceSku = if ($e5Sku -eq "ENTERPRISEPREMIUM") { "ENTERPRISEPREMIUM_NOPSTNCONF" } else { "SPE_E5_NOPSTNCONF" }
+        $noVoicePrice = Get-SkuMonthlyPrice $noVoiceSku
+        $savings = [math]::Round($e5Price - $noVoicePrice, 2)
+        if ($savings -le 0) { return $null }
+
+        $annSavings = [math]::Round($savings * 12, 2)
+        $rec = [Recommendation]::new()
+        $rec.Text = "E5 VOICE REVIEW - has $(Resolve-SkuFriendlyName $e5Sku) ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but 0 Teams calls in the report period. Consider the No-PSTN variant ($([char]0x20AC)$($noVoicePrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+        $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        return $rec
+    }
+}
