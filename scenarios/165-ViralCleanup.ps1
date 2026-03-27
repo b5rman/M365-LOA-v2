@@ -1,0 +1,27 @@
+# 165-ViralCleanup.ps1 — Viral/exploratory license alongside paid suite
+# Source: M365-LOA.ps1 lines 4801-4813
+@{
+    Tag = 'VIRAL_CLEANUP'; Category = 'Viral Cleanup'; Tier = 2; Confidence = 'High'; Priority = 165
+    DependsOn = @()
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        if (-not $ctx.IsLicensed) { return $null }
+
+        $viralSkus = @("TEAMS_EXPLORATORY","POWERAPPS_VIRAL","FLOW_P2_VIRAL","TEAMS_FREE")
+        $userViralSkus = @($ctx.SkuList | Where-Object { $_ -in $viralSkus })
+        if ($userViralSkus.Count -eq 0) { return $null }
+
+        $suiteIncludes = $tenant.SkuData.SuiteIncludes
+        $addOnBundles  = $tenant.SkuData.AddOnBundles
+        $hasPaidSuite = @($ctx.SkuList | Where-Object {
+            $suiteIncludes.ContainsKey($_) -and -not $addOnBundles.Contains($_) -and $_ -notin $viralSkus
+        }).Count -gt 0
+        if (-not $hasPaidSuite) { return $null }
+
+        $viralNames = ($userViralSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+        $rec = [Recommendation]::new()
+        $rec.Text = "FREE LICENSE OVERLAP - viral/exploratory license(s) ($viralNames) alongside a paid productivity suite. These can cause provisioning conflicts in Entra ID. Consider removing the viral assignment(s)."
+        $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
+        return $rec
+    }
+}
