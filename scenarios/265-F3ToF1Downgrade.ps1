@@ -10,7 +10,7 @@
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
 
         # Only F3 SKUs
-        $f3Skus = @('DESKLESSPACK','SPE_F1','M365_F1_COMM')
+        $f3Skus = @('DESKLESSPACK','SPE_F1')
         $userF3 = $ctx.SkuList | Where-Object { $_ -in $f3Skus } | Select-Object -First 1
         if (-not $userF3) { return $null }
 
@@ -26,7 +26,6 @@
 
         $f3Price = Get-SkuMonthlyPrice $userF3
         $f1Price = Get-SkuMonthlyPrice 'M365_F1'
-        if ($f1Price -eq 0) { $f1Price = Get-SkuMonthlyPrice 'SPE_F1_NOEMAIL' }
         $delta = $f3Price - $f1Price
         $annualSave = [math]::Round($delta * 12, 2)
 

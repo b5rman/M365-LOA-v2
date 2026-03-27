@@ -25,7 +25,7 @@
             if ($delta -gt 0) {
                 $annSave = [math]::Round($delta * 12, 2)
                 $rec = [Recommendation]::new()
-                $rec.Text = "BUNDLE CONSOLIDATION - O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo. Save $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr)."
+                $rec.Text = "BUNDLE CONSOLIDATION - O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr)."
                 $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
                 return $rec
             }
@@ -39,7 +39,7 @@
             if ($delta -gt 0) {
                 $annSave = [math]::Round($delta * 12, 2)
                 $rec = [Recommendation]::new()
-                $rec.Text = "BUNDLE CONSOLIDATION - O365 E5 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E5 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo. Save $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr)."
+                $rec.Text = "BUNDLE CONSOLIDATION - O365 E5 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E5 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr)."
                 $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
                 return $rec
             }

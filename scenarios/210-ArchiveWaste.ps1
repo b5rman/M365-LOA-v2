@@ -18,7 +18,7 @@
             $eoaAnnual = [math]::Round($eoaCost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'REDUNDANT_ARCHIVE'
-            $rec.Text = "REDUNDANT ARCHIVE - Shared mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes auto-expanding archives. Remove the add-on. Annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
+            $rec.Text = "REDUNDANT ARCHIVE - Shared mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes auto-expanding archives. Consider removing the add-on. Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
             $rec.Savings = $eoaAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
             return $results.ToArray()

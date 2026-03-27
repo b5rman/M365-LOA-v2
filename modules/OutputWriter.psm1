@@ -52,6 +52,8 @@ function Build-UserRow {
             $userEstimatedSavings = $ctx.AnnualCost
         }
     }
+    # Cap savings at annual cost (multiple Tier 2 recs can't exceed total license cost)
+    if ($ctx.AnnualCost -gt 0) { $userEstimatedSavings = [math]::Min($userEstimatedSavings, $ctx.AnnualCost) }
     $userEstimatedSavings  = [math]::Round($userEstimatedSavings, 2)
     $userEstimatedCompCost = [math]::Round($userEstimatedCompCost, 2)
 
@@ -101,8 +103,6 @@ function Build-UserRow {
 
     # ── Cloud PC fields ──
     $cpcType      = if ($SkuInventoryData.LkpCloudPcType -and $SkuInventoryData.LkpCloudPcType.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcType[$upn] } else { "" }
-    $cpcLastActive = if ($SkuInventoryData.LkpCloudPcLastActive -and $SkuInventoryData.LkpCloudPcLastActive.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcLastActive[$upn] } else { "" }
-    $cpcDeviceName = if ($SkuInventoryData.LkpCloudPcDeviceName -and $SkuInventoryData.LkpCloudPcDeviceName.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcDeviceName[$upn] } else { "" }
 
     # ── Trial / Cloud Licensing flags ──
     $userIsOnTrial  = if ($SkuInventoryData.CloudLicensingData) { $false } else { $false }  # TODO: wire from cloud licensing
@@ -201,8 +201,6 @@ function Build-UserRow {
         'Cloud PC Type'                    = $cpcType
         'Cloud PC Total Hours (90d)'       = if ($null -ne $ctx.CpcUsageHours) { [math]::Round($ctx.CpcUsageHours, 1) } else { "" }
         'Cloud PC Days Since Sign-In'      = if ($null -ne $ctx.CpcDaysSinceSignIn) { $ctx.CpcDaysSinceSignIn } else { "" }
-        'Cloud PC Last Active'             = $cpcLastActive
-        'Cloud PC Device Name'             = $cpcDeviceName
         'Cloud PC Status'                  = $ctx.CpcStatus
         'Security Coverage'                = $securityLevel
         'Compliance Coverage'              = $complianceLevel
@@ -239,6 +237,12 @@ function Export-LicenseOptimizationCsv {
     }
 
     $csvPath = Join-Path $OutputFolder "M365_LicenseOptimization_$Timestamp.csv"
+
+    if ($Rows.Count -eq 0) {
+        Write-Log "No user rows to export — empty CSV" -Level WARN
+        Write-Warning "No user rows to export."
+        return $null
+    }
 
     # Use streaming writer for performance on large tenants
     $csvColumns = $Rows[0].PSObject.Properties.Name

@@ -21,7 +21,7 @@
             'WIN_DEF_ATP'              = 'Defender for Endpoint Plan 2'
             'MDATP_XPLAT'             = 'Defender for Endpoint Plan 1'
             'ATA'                     = 'Defender for Identity'
-            'ADALLOM_S_STANDALONE'    = 'Defender for Cloud Apps'
+            'ADALLOM_STANDALONE'      = 'Defender for Cloud Apps'
         }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()

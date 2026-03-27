@@ -24,7 +24,7 @@
             [decimal]$nonRoomCost = 0; foreach ($nrs in $userNonRoomSkus) { $nonRoomCost += Get-SkuMonthlyPrice $nrs }
             $nonRoomAnnual = [math]::Round($nonRoomCost * 12, 2)
             $rec = [Recommendation]::new()
-            $rec.Text = "$($ctx.MailboxType) - resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) can likely be removed. Annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
+            $rec.Text = "$($ctx.MailboxType) - resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal. Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
             $rec.Savings = $nonRoomAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
             return $rec
         }

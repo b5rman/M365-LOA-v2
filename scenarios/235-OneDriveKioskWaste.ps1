@@ -9,7 +9,7 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
 
         # Only frontline SKUs with OneDrive Kiosk (2 GB)
-        $kioskSkus = @('SPE_F1','M365_F1','M365_F1_COMM','DESKLESSPACK')
+        $kioskSkus = @('SPE_F1','DESKLESSPACK')
         $hasKioskSku = @($ctx.SkuList | Where-Object { $_ -in $kioskSkus }).Count -gt 0
         if (-not $hasKioskSku) { return $null }
 

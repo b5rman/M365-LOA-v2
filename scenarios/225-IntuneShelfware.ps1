@@ -12,7 +12,7 @@
 
         # Check if user has an Intune-bearing SKU
         $intuneSkus = @('SPE_E3','SPE_E5','MICROSOFT365_E3','MICROSOFT365_E5','SPB',
-            'SPE_F1','DESKLESSPACK','M365_F1','M365_F1_COMM','ENTERPRISEPACK','ENTERPRISEPREMIUM')
+            'SPE_F1','DESKLESSPACK','M365_F1','ENTERPRISEPACK','ENTERPRISEPREMIUM','ENTERPRISEPREMIUM_NOPSTNCONF')
         $hasIntuneSku = @($ctx.SkuList | Where-Object { $_ -in $intuneSkus }).Count -gt 0
         if (-not $hasIntuneSku) { return $null }
 

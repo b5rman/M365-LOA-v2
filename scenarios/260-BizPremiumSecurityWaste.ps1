@@ -10,7 +10,7 @@
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
 
         # Only Business Premium
-        $bizPremSkus = @('SPB','MICROSOFT_BUSINESS_CENTER')
+        $bizPremSkus = @('SPB')
         $userBizPrem = $ctx.SkuList | Where-Object { $_ -in $bizPremSkus } | Select-Object -First 1
         if (-not $userBizPrem) { return $null }
 
@@ -26,7 +26,7 @@
 
         $premPrice = Get-SkuMonthlyPrice $userBizPrem
         $stdPrice  = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'  # Business Standard
-        if ($stdPrice -eq 0) { $stdPrice = Get-SkuMonthlyPrice 'SMB_BUSINESS_PREMIUM' }
+        if ($stdPrice -eq 0) { $stdPrice = Get-SkuMonthlyPrice 'M365_BUSINESS_STANDARD' }
         $delta = $premPrice - $stdPrice
         $annualSave = [math]::Round($delta * 12, 2)
 

@@ -160,10 +160,10 @@ function Build-ExecutiveSummary {
     & $addRow "Product" "Power BI Pro Overlap (included in E5)" (& $catCount "Power BI Pro Overlap") "" ""
     & $addRow "Product" "Stale App Activation (activated, zero usage)" (& $catCount "Stale App Activation") "" ""
     & $addRow "Product" "Business Premium Security Unused" (& $catCount "Business Premium Review") "" ""
-    & $addRow "Product" "F3 to F1 (empty mailbox & OneDrive)" (& $catCount "F3 to F1 Review") "" ""
 
     # ── Copilot ──
-    & $addRow "Copilot" "Total Copilot Holders" (& $catCount "Copilot Active") "" ""
+    $cpTotal = (& $catCount "Copilot Active") + (& $catCount "Copilot Watchlist") + (& $catCount "Copilot Reclaim")
+    & $addRow "Copilot" "Total Copilot Holders" $cpTotal "" ""
     & $addRow "Copilot" "Active Users (Copilot usage detected)" (& $catCount "Copilot Active") "" ""
     & $addRow "Copilot" "Watchlist (zero Copilot, active M365)" (& $catCount "Copilot Watchlist") (& $catSavings "Copilot Watchlist") ""
     & $addRow "Copilot" "Reclaim (zero Copilot, zero M365)" (& $catCount "Copilot Reclaim") (& $catSavings "Copilot Reclaim") ""

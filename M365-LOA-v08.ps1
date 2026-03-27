@@ -99,10 +99,11 @@ $Lookups = Build-ReportLookups -Reports $Reports
 $SkuInventoryData = Get-TenantSkuInventory -SkuData $SkuData -ConnectionState $ConnectionState
 
 # 3c. Exchange Online (mailbox types, MDO, holds, forwarding)
-$ExoData = Get-ExoData -SkuInventoryData $SkuInventoryData -ConnectionState $ConnectionState
+$ExoData = Get-ExoData -ExoConnected $ConnectionState.ExoConnected -SkipEXO:(-not $ConnectionState.ExoConnected) `
+    -SkuInventoryData $SkuInventoryData
 
 # 3d. Entra ID (users, admin roles, PIM, CA policies, Intune devices)
-$EntraData = Get-EntraData -SkuInventoryData $SkuInventoryData -ConnectionState $ConnectionState
+$EntraData = Get-EntraData -SkuInventoryData $SkuInventoryData
 
 # ══════════════════════════════════════════════════════════════════════════════
 # STAGE 4: PER-USER ANALYSIS (Context Build → Scenario Evaluation)
@@ -123,7 +124,7 @@ $TenantContext = @{
     SkuData         = $SkuData
     ReportPeriod    = $ReportPeriod
     ExoConnected    = $ConnectionState.ExoConnected
-    AvailableData   = @('ActivityData')  # Reports were downloaded
+    AvailableData   = @('ActivityData') + $(if ($SkuInventoryData.SignInDataLoaded) { @('SignInData') } else { @() })
     InactiveSignInDays = $InactiveSignInDays
     MdoCoverageChecked = ($ExoData.MdoCoverageChecked -eq $true)
     UserDisabledPlansMap = $SkuInventoryData.UserDisabledPlansMap

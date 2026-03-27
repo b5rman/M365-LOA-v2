@@ -19,7 +19,7 @@
                 $annSavings = [math]::Round($savings * 12, 2)
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'E1_TO_BASIC'
-                $rec.Text = "E1 TO BUSINESS BASIC - Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) can be replaced by Business Basic ($([char]0x20AC)$($bbPrice.ToString('N2'))/mo) for tenants under 300 users. Same web/mobile features. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr). Note: 300-seat limit applies."
+                $rec.Text = "E1 TO BUSINESS BASIC - Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) may be a candidate for replacement with Business Basic ($([char]0x20AC)$($bbPrice.ToString('N2'))/mo) for tenants under 300 users. Same web/mobile features. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr). Note: 300-seat limit applies."
                 $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 $results.Add($rec)
             }
@@ -35,7 +35,7 @@
                 $annSavings = [math]::Round($savings * 12, 2)
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'APPS_ARBITRAGE'
-                $rec.Text = "APPS ARBITRAGE - M365 Apps for Enterprise ($([char]0x20AC)$($appsEntPrice.ToString('N2'))/mo) can be replaced by M365 Apps for Business ($([char]0x20AC)$($appsBizPrice.ToString('N2'))/mo) for tenants under 300 users. Same desktop apps. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+                $rec.Text = "APPS ARBITRAGE - M365 Apps for Enterprise ($([char]0x20AC)$($appsEntPrice.ToString('N2'))/mo) may be a candidate for replacement with M365 Apps for Business ($([char]0x20AC)$($appsBizPrice.ToString('N2'))/mo) for tenants under 300 users. Same desktop apps. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
                 $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 $results.Add($rec)
             }

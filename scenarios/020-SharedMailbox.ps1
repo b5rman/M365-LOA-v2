@@ -79,7 +79,7 @@
             $eoaPrice  = Get-SkuMonthlyPrice "EXCHANGE_ARCHIVE"
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX'
-            $rec.Text       = "SHARED MAILBOX ($mbDisplay) - under 50 GB but has an active in-place archive. Removing the license will disable the archive. Retain an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($eoaPrice.ToString('N2'))/mo). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "SHARED MAILBOX ($mbDisplay) - under 50 GB but has an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($eoaPrice.ToString('N2'))/mo). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2

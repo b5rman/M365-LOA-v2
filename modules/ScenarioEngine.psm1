@@ -60,7 +60,11 @@ function Import-Scenarios {
 
     # Sort by Priority (lower number = runs first = wins as primary category)
     $sorted = $scenarios | Sort-Object { $_.Priority }
-    Write-Log "Scenarios loaded: $($sorted.Count) valid (sorted by priority $($sorted[0].Priority)..$($sorted[-1].Priority))"
+    if ($sorted.Count -gt 0) {
+        Write-Log "Scenarios loaded: $($sorted.Count) valid (sorted by priority $($sorted[0].Priority)..$($sorted[-1].Priority))"
+    } else {
+        Write-Log "Scenarios loaded: 0 valid scenarios found in $Path" -Level WARN
+    }
     return @($sorted)
 }
 

@@ -38,7 +38,7 @@
             $combinedAnnual = [math]::Round($p1Annual + $mdoP1Annual, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'CA_MDO_COMBINED'; $rec.Category = 'Compliance Gap'
-            $rec.Text = "LICENSING CHECK - User is covered by Conditional Access and MDO policies but has no Entra ID P1 or MDO entitlement. To ensure compliance, add Entra P1 + MDO P1 = $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr."
+            $rec.Text = "LICENSING CHECK - User is covered by Conditional Access and MDO policies but has no Entra ID P1 or MDO entitlement. To ensure compliance, consider adding Entra P1 + MDO P1 =$([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr."
             $rec.ComplianceCost = $combinedAnnual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasCaGap) {
@@ -52,7 +52,7 @@
             $mdoP1Cost = Get-SkuMonthlyPrice "ATP_ENTERPRISE"; $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'MDO_COMPLIANCE'; $rec.Category = 'Compliance Gap'
-            $rec.Text = "LICENSING CHECK - Mailbox is protected by MDO policies but no MDO license found. Add MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr).$($ctx.MdoUpnNote)"
+            $rec.Text = "LICENSING CHECK - Mailbox is protected by MDO policies but no MDO license found. Consider adding MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr).$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $mdoP1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }
