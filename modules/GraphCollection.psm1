@@ -1,0 +1,396 @@
+# GraphCollection.psm1 - Graph report downloads + lookup table building
+# Extracted from M365-LOA.ps1 Sections 3+4 (lines 1098-1510)
+
+function Get-GraphReports {
+    <#
+    .SYNOPSIS
+        Downloads all 11 Graph usage reports (parallel with sequential fallback)
+        and the beta Copilot report. Returns raw report data arrays.
+    .PARAMETER ReportPeriod
+        D7, D30, D90, or D180.
+    .PARAMETER MaxParallel
+        Maximum concurrent runspace pool downloads (1-11).
+    .PARAMETER SkippedWarnings
+        Reference to the skipped data warnings list for reporting failures.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$ReportPeriod,
+        [int]$MaxParallel = 6,
+        [System.Collections.Generic.List[string]]$SkippedWarnings
+    )
+
+    Write-Host "`n[2/12] Downloading usage reports (period=$ReportPeriod) ..." -ForegroundColor Cyan
+    Write-Log "[2/12] Downloading usage reports (period=$ReportPeriod)"
+
+    $parallelSuccess = $false
+    $dlStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+
+    # Report definitions: [VarName, ReportName, HasPeriod]
+    $reportDefs = @(
+        ,@("activeUserDetail",   "getOffice365ActiveUserDetail",   $true)
+        ,@("m365AppDetail",      "getM365AppUserDetail",           $true)
+        ,@("emailActivity",      "getEmailActivityUserDetail",     $true)
+        ,@("teamsActivity",      "getTeamsUserActivityUserDetail",  $true)
+        ,@("oneDriveActivity",   "getOneDriveActivityUserDetail",  $true)
+        ,@("sharePointActivity", "getSharePointActivityUserDetail", $true)
+        ,@("mailboxUsage",       "getMailboxUsageDetail",           $true)
+        ,@("emailAppUsage",      "getEmailAppUsageUserDetail",      $true)
+        ,@("oneDriveUsage",      "getOneDriveUsageAccountDetail",   $true)
+        ,@("teamsDeviceUsage",   "getTeamsDeviceUsageUserDetail",   $true)
+        ,@("activations",        "getOffice365ActivationsUserDetail", $false)
+    )
+
+    $reportResults = @{}
+
+    try {
+        $graphToken = $null
+        try {
+            $tokenResp  = Invoke-MgGraphRequest -Method GET -Uri "https://graph.microsoft.com/v1.0/organization" -OutputType HttpResponseMessage
+            $graphToken = $tokenResp.RequestMessage.Headers.Authorization.Parameter
+        } catch { $graphToken = $null }
+
+        if ($graphToken) {
+            Write-Host "  Downloading 11 reports ($MaxParallel concurrent) ..." -ForegroundColor DarkGreen
+
+            $downloadBlock = {
+                param([string]$ReportName, [string]$Period, [bool]$HasPeriod, [string]$Token)
+                $uri = if ($HasPeriod) {
+                    "https://graph.microsoft.com/v1.0/reports/$ReportName(period='$Period')"
+                } else {
+                    "https://graph.microsoft.com/v1.0/reports/$ReportName"
+                }
+                $headers = @{ Authorization = "Bearer $Token" }
+                $maxAttempts = 3
+                $baseDelay   = 2
+                for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+                    try {
+                        $csvText = Invoke-RestMethod -Uri $uri -Headers $headers -Method GET -ErrorAction Stop
+                        if (-not $csvText -or $csvText.Length -lt 10) { return }
+                        if ($csvText[0] -eq [char]0xFEFF) { $csvText = $csvText.Substring(1) }
+                        return ($csvText | ConvertFrom-Csv)
+                    } catch {
+                        $statusCode = 0
+                        if ($_.Exception.Response) {
+                            try { $statusCode = [int]$_.Exception.Response.StatusCode } catch { }
+                        }
+                        $isRetryable = ($statusCode -eq 429) -or ($statusCode -ge 500 -and $statusCode -lt 600)
+                        if ($isRetryable -and $attempt -lt $maxAttempts) {
+                            $delay = $baseDelay * [Math]::Pow(2, $attempt - 1)
+                            if ($statusCode -eq 429 -and $_.Exception.Response.Headers) {
+                                try {
+                                    $raHeader = $_.Exception.Response.Headers | Where-Object { $_.Key -eq 'Retry-After' }
+                                    if ($raHeader.Value) {
+                                        $parsed = [int]($raHeader.Value | Select-Object -First 1)
+                                        if ($parsed -gt 0) { $delay = $parsed }
+                                    }
+                                } catch { }
+                            }
+                            $delay = [Math]::Min($delay, 60)
+                            Start-Sleep -Seconds $delay
+                            continue
+                        }
+                        $safeMsg = "$($_.Exception.Message)" -replace '(Bearer\s+)[A-Za-z0-9\-_\.]{20,}','$1[REDACTED]' -replace '(eyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]*)','[REDACTED-JWT]'
+                        Write-Error "[$ReportName] $safeMsg (after $attempt attempt(s))"
+                        $null
+                    }
+                }
+            }
+
+            $pool = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspacePool(1, $MaxParallel)
+            $pool.Open()
+            try {
+                $jobs = [System.Collections.Generic.List[hashtable]]::new()
+                foreach ($def in $reportDefs) {
+                    $ps = [System.Management.Automation.PowerShell]::Create().AddScript($downloadBlock)
+                    $ps.AddParameter("ReportName", $def[1]) | Out-Null
+                    $ps.AddParameter("Period",     $ReportPeriod) | Out-Null
+                    $ps.AddParameter("HasPeriod",  $def[2]) | Out-Null
+                    $ps.AddParameter("Token",      $graphToken) | Out-Null
+                    $ps.RunspacePool = $pool
+                    $jobs.Add(@{
+                        VarName  = $def[0]
+                        Instance = $ps
+                        Handle   = $ps.BeginInvoke()
+                    })
+                }
+
+                foreach ($job in $jobs) {
+                    try {
+                        $result = $job.Instance.EndInvoke($job.Handle)
+                        $flat = [System.Collections.Generic.List[object]]::new()
+                        foreach ($item in $result) {
+                            if ($item -is [System.Array]) {
+                                foreach ($sub in $item) { [void]$flat.Add($sub) }
+                            } else {
+                                [void]$flat.Add($item)
+                            }
+                        }
+                        $reportResults[$job.VarName] = if ($flat.Count -gt 0) { $flat.ToArray() } else { $null }
+                        $rsErrors = $job.Instance.Streams.Error
+                        if ($rsErrors -and $rsErrors.Count -gt 0) {
+                            Write-Log "Parallel download error for $($job.VarName): $($rsErrors[0].Exception.Message)" -Level WARN
+                        }
+                    } catch {
+                        Write-Log "Runspace error for $($job.VarName): $($_.Exception.Message)" -Level WARN
+                        $reportResults[$job.VarName] = $null
+                    }
+                    $job.Instance.Dispose()
+                }
+            } finally {
+                $pool.Close()
+                $pool.Dispose()
+            }
+
+            # Retry failed reports sequentially
+            $failedReports = @($reportResults.Keys | Where-Object { $null -eq $reportResults[$_] })
+            if ($failedReports.Count -gt 0) {
+                Write-Host "    $($failedReports.Count) report(s) failed - retrying sequentially ..." -ForegroundColor Yellow
+                Write-Log "$($failedReports.Count) parallel report(s) failed, retrying: $($failedReports -join ', ')" -Level WARN
+                $defByVar = @{}
+                foreach ($def in $reportDefs) { $defByVar[$def[0]] = $def }
+
+                foreach ($varName in $failedReports) {
+                    $def = $defByVar[$varName]
+                    $retryResult = if ($def[2]) {
+                        Download-GraphReport -ReportName $def[1] -Period $ReportPeriod
+                    } else {
+                        Download-GraphReportNoPeriod -ReportName $def[1]
+                    }
+                    if ($null -ne $retryResult -and $retryResult.Count -gt 0) {
+                        $reportResults[$varName] = $retryResult
+                        Write-Log "  Retry succeeded for $varName : $($retryResult.Count) rows"
+                    } else {
+                        $reportResults[$varName] = @()
+                        Write-Log "  Retry also failed for $varName - report data will be missing" -Level WARN
+                        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("$($def[1]) report - download failed after retry") }
+                    }
+                }
+            }
+
+            foreach ($def in $reportDefs) {
+                if ($failedReports -contains $def[0]) { continue }
+                [int]$count = @($reportResults[$def[0]]).Count
+                Write-Host "    $($def[1]) : $count rows" -ForegroundColor DarkGreen
+            }
+
+            $parallelSuccess = $true
+        }
+    } catch {
+        Write-Log "Parallel download setup failed" -Level WARN -ErrorRecord $_
+        Write-Host "  Parallel download setup failed: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+
+    if (-not $parallelSuccess) {
+        Write-Host "  Falling back to sequential downloads ..." -ForegroundColor Yellow
+        $reportResults["activeUserDetail"]   = Download-GraphReport -ReportName "getOffice365ActiveUserDetail"   -Period $ReportPeriod
+        $reportResults["m365AppDetail"]      = Download-GraphReport -ReportName "getM365AppUserDetail"           -Period $ReportPeriod
+        $reportResults["emailActivity"]      = Download-GraphReport -ReportName "getEmailActivityUserDetail"     -Period $ReportPeriod
+        $reportResults["teamsActivity"]      = Download-GraphReport -ReportName "getTeamsUserActivityUserDetail"  -Period $ReportPeriod
+        $reportResults["oneDriveActivity"]   = Download-GraphReport -ReportName "getOneDriveActivityUserDetail"  -Period $ReportPeriod
+        $reportResults["sharePointActivity"] = Download-GraphReport -ReportName "getSharePointActivityUserDetail" -Period $ReportPeriod
+        $reportResults["mailboxUsage"]       = Download-GraphReport -ReportName "getMailboxUsageDetail"           -Period $ReportPeriod
+        $reportResults["emailAppUsage"]      = Download-GraphReport -ReportName "getEmailAppUsageUserDetail"      -Period $ReportPeriod
+        $reportResults["oneDriveUsage"]      = Download-GraphReport -ReportName "getOneDriveUsageAccountDetail"   -Period $ReportPeriod
+        $reportResults["teamsDeviceUsage"]   = Download-GraphReport -ReportName "getTeamsDeviceUsageUserDetail"   -Period $ReportPeriod
+        $reportResults["activations"]        = Download-GraphReportNoPeriod -ReportName "getOffice365ActivationsUserDetail"
+
+        foreach ($rptName in @('activeUserDetail','m365AppDetail','emailActivity','teamsActivity','oneDriveActivity','sharePointActivity','mailboxUsage','emailAppUsage','oneDriveUsage','teamsDeviceUsage','activations')) {
+            if ($null -eq $reportResults[$rptName] -and $SkippedWarnings) {
+                [void]$SkippedWarnings.Add("$rptName report - download failed")
+            }
+        }
+    }
+
+    $dlStopwatch.Stop()
+    $dlMode = if ($parallelSuccess) { "parallel (max $MaxParallel)" } else { "sequential" }
+    Write-Host "  Downloaded 11 reports in $([math]::Round($dlStopwatch.Elapsed.TotalSeconds, 1))s ($dlMode)" -ForegroundColor Green
+    Write-Log "Report downloads completed in $([math]::Round($dlStopwatch.Elapsed.TotalSeconds, 1))s ($dlMode)"
+
+    # Ensure all entries are arrays (not $null)
+    foreach ($key in @($reportResults.Keys)) {
+        if ($null -eq $reportResults[$key]) { $reportResults[$key] = @() }
+    }
+
+    # ── Copilot usage report (beta) ──
+    $copilotUsageDetail = @()
+    $copilotUsageLoaded = $false
+    $copilotTempFile = $null
+    try {
+        Write-Host "  Downloading Copilot usage report (beta) ..." -ForegroundColor DarkGreen
+        $copilotTempFile = Join-Path $env:TEMP "copilotUsageDetail_$((Get-Date).ToString('yyyyMMdd_HHmmss')).csv"
+        $copilotUri = "https://graph.microsoft.com/beta/reports/getMicrosoft365CopilotUsageUserDetail(period='$ReportPeriod')"
+        Invoke-GraphWithRetry -Method GET -Uri $copilotUri -OutputFilePath $copilotTempFile
+        $copilotRaw = [System.IO.File]::ReadAllText($copilotTempFile)
+        if ($copilotRaw.Length -gt 0 -and $copilotRaw[0] -eq [char]0xFEFF) { $copilotRaw = $copilotRaw.Substring(1) }
+
+        Write-Log "Copilot CSV raw size: $($copilotRaw.Length) chars"
+
+        if ($copilotRaw.TrimStart()[0] -eq '{') {
+            Write-Log "Copilot response is JSON - remapping camelCase fields"
+            $copilotJson = ConvertFrom-Json $copilotRaw
+            $copilotUsageDetail = @($copilotJson.value | ForEach-Object {
+                [PSCustomObject]@{
+                    'User Principal Name'                        = $_.userPrincipalName
+                    'Display Name'                               = $_.displayName
+                    'Last Activity Date'                         = $_.lastActivityDate
+                    'Microsoft Teams Copilot Last Activity Date' = $_.microsoftTeamsCopilotLastActivityDate
+                    'Word Copilot Last Activity Date'            = $_.wordCopilotLastActivityDate
+                    'Excel Copilot Last Activity Date'           = $_.excelCopilotLastActivityDate
+                    'PowerPoint Copilot Last Activity Date'      = $_.powerPointCopilotLastActivityDate
+                    'Outlook Copilot Last Activity Date'         = $_.outlookCopilotLastActivityDate
+                    'OneNote Copilot Last Activity Date'         = $_.oneNoteCopilotLastActivityDate
+                    'Loop Copilot Last Activity Date'            = $_.loopCopilotLastActivityDate
+                    'Copilot Chat Last Activity Date'            = $_.copilotChatLastActivityDate
+                }
+            })
+        } else {
+            $copilotLines = $copilotRaw -split "`n", 2
+            if ($copilotLines.Count -ge 2) {
+                $headerLine = $copilotLines[0].TrimEnd("`r")
+                $hdrs = [System.Collections.Generic.List[string]]::new()
+                $current = [System.Text.StringBuilder]::new()
+                $inQuotes = $false
+                foreach ($ch in $headerLine.ToCharArray()) {
+                    if ($ch -eq '"') { $inQuotes = !$inQuotes; [void]$current.Append($ch) }
+                    elseif ($ch -eq ',' -and -not $inQuotes) { [void]$hdrs.Add($current.ToString()); [void]$current.Clear() }
+                    else { [void]$current.Append($ch) }
+                }
+                if ($current.Length -gt 0) { [void]$hdrs.Add($current.ToString()) }
+
+                $seen = @{}
+                for ($hi = 0; $hi -lt $hdrs.Count; $hi++) {
+                    $bare = $hdrs[$hi].Trim('"')
+                    if ($seen.ContainsKey($bare)) {
+                        $seen[$bare]++
+                        $hdrs[$hi] = "`"${bare}_$($seen[$bare])`""
+                    } else {
+                        $seen[$bare] = 1
+                    }
+                }
+                $copilotRaw = ($hdrs -join ',') + "`n" + $copilotLines[1]
+            }
+            $copilotUsageDetail = @($copilotRaw | ConvertFrom-Csv)
+        }
+        Remove-Item $copilotTempFile -Force -ErrorAction SilentlyContinue
+        $copilotUsageLoaded = $true
+        Write-Host "    getMicrosoft365CopilotUsageUserDetail : $(@($copilotUsageDetail).Count) rows" -ForegroundColor DarkGreen
+    } catch {
+        if ($copilotTempFile) { Remove-Item $copilotTempFile -Force -ErrorAction SilentlyContinue }
+        Write-Log "Copilot usage report download failed (beta API)" -Level WARN -ErrorRecord $_
+        Write-Host "    Copilot usage report unavailable (beta API): $($_.Exception.Message)" -ForegroundColor Yellow
+        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Copilot usage report (beta) - $($_.Exception.Message)") }
+    }
+
+    $reportResults["copilotUsage"] = $copilotUsageDetail
+    $reportResults["copilotUsageLoaded"] = $copilotUsageLoaded
+
+    return $reportResults
+}
+
+function Build-UPNLookup {
+    <#
+    .SYNOPSIS
+        Builds a case-insensitive hashtable from report data, keyed by UPN.
+    #>
+    param (
+        [array]$Data,
+        [string]$UPNColumn = 'User Principal Name'
+    )
+    $ht = @{}
+    if (-not $Data -or $Data.Count -eq 0) { return $ht }
+    $firstRow = $Data[0]
+    if ($firstRow -and $UPNColumn -notin $firstRow.PSObject.Properties.Name) {
+        $actualCols = ($firstRow.PSObject.Properties.Name | Select-Object -First 3) -join ', '
+        Write-Warning "    Report missing expected column '$UPNColumn' (first cols: $actualCols). Skipping $($Data.Count) rows."
+        return $ht
+    }
+    foreach ($row in $Data) {
+        if ($null -eq $row) { continue }
+        $upn = $row.$UPNColumn
+        if ($upn) {
+            $upnKey = $upn.ToString().Trim().ToLower()
+            if ($ht.ContainsKey($upnKey)) {
+                Write-Log "Duplicate UPN '$upnKey' in report (column '$UPNColumn') - last row wins" -Level WARN
+            }
+            $ht[$upnKey] = $row
+        }
+    }
+    return $ht
+}
+
+function Build-ReportLookups {
+    <#
+    .SYNOPSIS
+        Builds all lookup hashtables from downloaded report data.
+    .PARAMETER Reports
+        Hashtable of report data arrays from Get-GraphReports.
+    .OUTPUTS
+        Hashtable of lookup tables keyed by name.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [hashtable]$Reports
+    )
+
+    Write-Host "`n[3/12] Indexing report data by UPN ..." -ForegroundColor Cyan
+    Write-Log "[3/12] Indexing report data by UPN"
+
+    $lookups = @{
+        ActiveUser   = Build-UPNLookup $Reports["activeUserDetail"]
+        M365App      = Build-UPNLookup $Reports["m365AppDetail"]
+        Email        = Build-UPNLookup $Reports["emailActivity"]
+        Teams        = Build-UPNLookup $Reports["teamsActivity"]
+        OneDrive     = Build-UPNLookup $Reports["oneDriveActivity"]
+        SharePoint   = Build-UPNLookup $Reports["sharePointActivity"]
+        Mailbox      = Build-UPNLookup $Reports["mailboxUsage"]
+        EmailApp     = Build-UPNLookup $Reports["emailAppUsage"]
+        ODUsage      = Build-UPNLookup $Reports["oneDriveUsage"] -UPNColumn 'Owner Principal Name'
+        TeamsDevice  = Build-UPNLookup $Reports["teamsDeviceUsage"]
+        CopilotUsage = Build-UPNLookup $Reports["copilotUsage"]
+    }
+
+    # M365 App report diagnostic logging
+    if ($lookups.M365App.Count -gt 0) {
+        $sampleRow  = ($lookups.M365App.GetEnumerator() | Select-Object -First 1).Value
+        $sampleCols = @($sampleRow.PSObject.Properties.Name)
+        Write-Log "M365 App report: $($lookups.M365App.Count) user(s), $($sampleCols.Count) columns"
+        $expectedCol = 'Outlook (Windows)'
+        if ($expectedCol -in $sampleCols) {
+            $sampleVal = $sampleRow.$expectedCol
+            Write-Log "  Column '$expectedCol' found - sample value: '$sampleVal'"
+        } else {
+            $outlookCols = @($sampleCols | Where-Object { $_ -match 'Outlook' })
+            Write-Log "  Column '$expectedCol' NOT FOUND - Outlook-related: $($outlookCols -join ', ')" -Level WARN
+        }
+    }
+
+    Write-Log "Lookup sizes: Email=$($lookups.Email.Count), Teams=$($lookups.Teams.Count), OneDrive=$($lookups.OneDrive.Count), SharePoint=$($lookups.SharePoint.Count), Mailbox=$($lookups.Mailbox.Count), EmailApp=$($lookups.EmailApp.Count), ODUsage=$($lookups.ODUsage.Count), TeamsDevice=$($lookups.TeamsDevice.Count), Copilot=$($lookups.CopilotUsage.Count)"
+
+    # Activations: multiple rows per user (one per product type)
+    $lkpActivations = @{}
+    $activations = $Reports["activations"]
+    $_actUPNCol = 'User Principal Name'
+    if ($activations -and $activations.Count -gt 0) {
+        if ($_actUPNCol -notin $activations[0].PSObject.Properties.Name) {
+            Write-Warning "    Activations report missing expected column '$_actUPNCol'."
+        } else {
+            foreach ($row in $activations) {
+                $upn = $row.$_actUPNCol
+                if (-not $upn) { continue }
+                $upnKey = $upn.ToString().Trim().ToLower()
+                if (-not $lkpActivations.ContainsKey($upnKey)) {
+                    $lkpActivations[$upnKey] = [System.Collections.Generic.List[PSCustomObject]]::new()
+                }
+                $lkpActivations[$upnKey].Add($row)
+            }
+        }
+    }
+    $lookups["Activations"] = $lkpActivations
+
+    return $lookups
+}
+
+Export-ModuleMember -Function Get-GraphReports, Build-UPNLookup, Build-ReportLookups

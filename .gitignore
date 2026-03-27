@@ -28,3 +28,7 @@ assets/
 
 # Audit package (contains tenant-specific data)
 M365-LOA-Audit-Package/
+
+# Environment (secrets)
+.env
+.env.*

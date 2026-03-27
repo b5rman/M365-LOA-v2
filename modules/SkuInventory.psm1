@@ -1,0 +1,635 @@
+# SkuInventory.psm1 - SKU inventory, CPC, Cloud Licensing, license maps
+# Extracted from M365-LOA.ps1 Section 5 (lines 1511-2318)
+
+function Get-TenantSkuInventory {
+    <#
+    .SYNOPSIS
+        Loads tenant SKU inventory, builds license maps, resolves per-user assignments,
+        fetches Cloud PC usage, Cloud Licensing, sign-in activity, and license assignment states.
+    .PARAMETER SkuData
+        Reference data hashtable from Initialize-SkuData.
+    .PARAMETER ConnectionState
+        Connection state hashtable from Connect-LOA.
+    .PARAMETER SkippedWarnings
+        Skipped data warnings list.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [hashtable]$SkuData,
+        [Parameter(Mandatory)]
+        [hashtable]$ConnectionState,
+        [System.Collections.Generic.List[string]]$SkippedWarnings
+    )
+
+    $suiteIncludes    = $SkuData.SuiteIncludes
+    $skuMonthlyPrices = $SkuData.MonthlyPrices
+    $exoConnected     = $ConnectionState.ExoConnected
+    $SkipEXO          = -not $exoConnected
+    $useCertAuth      = $ConnectionState.UseCertAuth
+    $ClientId         = $ConnectionState.ClientId
+    $CertificateThumbprint = $ConnectionState.CertificateThumbprint
+
+    # ── [4/12] SKU Inventory ──
+    Write-Host "`n[4/12] Loading tenant SKU inventory & subscription lifecycle ..." -ForegroundColor Cyan
+    Write-Log "[4/12] Loading tenant SKU inventory & subscription lifecycle"
+    $_rawSubscribedSkus = Get-MgSubscribedSku -All
+
+    $subscribedSkus = @(foreach ($sku in $_rawSubscribedSkus) {
+        $clone = $sku | Select-Object *
+        $clone.SkuPartNumber = $sku.SkuPartNumber -replace '[\u200B\uFEFF]', ''
+        $clone
+    })
+    $_rawSubscribedSkus = $null
+
+    $skuIdToPartNumber   = @{}
+    $skuIdToServicePlans = @{}
+    foreach ($sku in $subscribedSkus) {
+        $skuIdToPartNumber[$sku.SkuId]   = $sku.SkuPartNumber
+        $skuIdToServicePlans[$sku.SkuId] = $sku.ServicePlans
+    }
+
+    $knownSkuSet  = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $knownPlanSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($sku in $subscribedSkus) {
+        [void]$knownSkuSet.Add($sku.SkuPartNumber)
+        if ($sku.ServicePlans) {
+            foreach ($sp in $sku.ServicePlans) { [void]$knownPlanSet.Add($sp.ServicePlanName) }
+        }
+    }
+
+    # ── ServicePlanName to suiteIncludes alias map ──
+    $allSuiteIncludeValues = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($vals in $suiteIncludes.Values) {
+        foreach ($v in $vals) { [void]$allSuiteIncludeValues.Add($v) }
+    }
+    $planNameToStringId = @{}
+    foreach ($sku in $subscribedSkus) {
+        if (-not $sku.ServicePlans) { continue }
+        foreach ($sp in $sku.ServicePlans) {
+            $spName = $sp.ServicePlanName
+            if (-not $spName) { continue }
+            if ($allSuiteIncludeValues.Contains($spName)) { continue }
+            if ($planNameToStringId.ContainsKey($spName)) { continue }
+            $spNorm = ($spName -replace '_S_','_' -replace '_','').ToUpperInvariant()
+            foreach ($sid in $allSuiteIncludeValues) {
+                $sidNorm = ($sid -replace '_S_','_' -replace '_','').ToUpperInvariant()
+                if ($spNorm -eq $sidNorm) { $planNameToStringId[$spName] = $sid; break }
+            }
+        }
+    }
+
+    # ── Free SKU set ──
+    $freeSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($priceKey in $skuMonthlyPrices.Keys) {
+        if ($skuMonthlyPrices[$priceKey] -eq 0) { [void]$freeSkuSet.Add($priceKey) }
+    }
+
+    # ── Mapping validation ──
+    $suiteValidationSkipRx = [regex]'^(CPC_[EB]_|Windows_365_[SE]_|Win10_VDA|DYN365_|DYNAMICS_365_|D365_|VISIOCLIENT|Microsoft_365_Copilot|Microsoft_Security_Copilot|COPILOT_STUDIO|CCIBOTS|VIVA|SPE_E3_RPA1|PROJECTPROFESSIONAL|PROJECTPREMIUM|PROJECTESSENTIALS|EXCHANGESTANDARD|Microsoft_Teams_Premium|AAD_PREMIUM)'
+    $unmappedSuites = [System.Collections.Generic.List[string]]::new()
+    foreach ($tenantSku in $knownSkuSet) {
+        if ($freeSkuSet.Contains($tenantSku)) { continue }
+        if ($suiteValidationSkipRx.IsMatch($tenantSku)) { continue }
+        $spCount = 0
+        $skuObj = $subscribedSkus | Where-Object { $_.SkuPartNumber -eq $tenantSku } | Select-Object -First 1
+        if ($skuObj -and $skuObj.ServicePlans) { $spCount = $skuObj.ServicePlans.Count }
+        if ($spCount -ge 3 -and -not $suiteIncludes.ContainsKey($tenantSku)) {
+            $unmappedSuites.Add("$tenantSku ($spCount plans)")
+        }
+    }
+    if ($unmappedSuites.Count -gt 0) {
+        Write-Host "  Mapping validation:" -ForegroundColor DarkYellow
+        $showCount = [math]::Min(4, $unmappedSuites.Count - 1)
+        Write-Host "    $($unmappedSuites.Count) paid suite(s) not in suiteIncludes: $($unmappedSuites[0..$showCount] -join ', ')" -ForegroundColor DarkYellow
+    }
+
+    # ── Pricing coverage check ──
+    $_knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL)'
+    $_pricingGaps = [System.Collections.Generic.List[string]]::new()
+    foreach ($sku in $subscribedSkus) {
+        $skuClean = ($sku.SkuPartNumber -replace '[\u200B\uFEFF]', '').Trim()
+        if (-not $skuClean) { continue }
+        if ($_knownFreeRx.IsMatch($skuClean)) { continue }
+        if ($sku.ConsumedUnits -eq 0 -and ($sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning) -eq 0) { continue }
+        $price = Get-SkuMonthlyPrice $skuClean
+        if ($price -eq [decimal]0.00) {
+            $skuTags = @($sku.ServicePlans | ForEach-Object { $_.AppliesTo } | Select-Object -Unique)
+            $looksLikeTrial = ($skuClean -match 'TRIAL|_FREE$|_VIRAL$|DEVELOPER|FREEFLOW') -or ($skuTags -contains 'Trial')
+            if (-not $looksLikeTrial) { [void]$_pricingGaps.Add("$skuClean ($($sku.ConsumedUnits) assigned)") }
+        }
+    }
+    if ($_pricingGaps.Count -gt 0) {
+        Write-Host "  Pricing gaps: $($_pricingGaps.Count) paid SKU(s) missing from M365SkuPricing.csv" -ForegroundColor Yellow
+        foreach ($gap in $_pricingGaps) { Write-Host "    $gap" -ForegroundColor Yellow }
+        Write-Log "Pricing coverage gaps: $($_pricingGaps -join '; ')" -Level WARN
+        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("$($_pricingGaps.Count) paid SKU(s) missing from M365SkuPricing.csv") }
+    }
+
+    # ── Cloud PC usage ──
+    $cloudPcUsageData    = [System.Collections.Generic.List[PSCustomObject]]::new()
+    $cloudPcUsageLoaded  = $false
+    $_hasCpcSku = $false
+    foreach ($sku in $subscribedSkus) {
+        $skuClean = $sku.SkuPartNumber -replace '[\u200B\uFEFF]', ''
+        if ($skuClean -match '^(CPC_|Windows_365_)') { $_hasCpcSku = $true; break }
+    }
+    if ($_hasCpcSku) {
+        Write-Host "  Cloud PC SKUs detected - fetching usage data ..." -ForegroundColor DarkGray
+        $provisionedCloudPCs = @()
+        try {
+            $provisionedCloudPCs = @(Get-MgDeviceManagementVirtualEndpointCloudPc -All `
+                -Property 'id','displayName','managedDeviceName','userPrincipalName','servicePlanName','lastModifiedDateTime','provisioningType')
+        } catch {
+            Write-Host "    Cloud PC service not available - skipping ($($_.Exception.Message))" -ForegroundColor Yellow
+            Write-Log "Cloud PC pre-flight failed" -Level WARN -ErrorRecord $_
+            if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud PC usage - Virtual Endpoint service not available") }
+        }
+
+        if ($provisionedCloudPCs.Count -gt 0) {
+            Write-Host "    $($provisionedCloudPCs.Count) Cloud PC(s) provisioned - fetching usage ..." -ForegroundColor DarkGreen
+            try {
+                $cpcToken = $null
+                try {
+                    $cpcTokenResp = Invoke-MgGraphRequest -Method GET -Uri "https://graph.microsoft.com/v1.0/organization" -OutputType HttpResponseMessage
+                    $cpcToken = $cpcTokenResp.RequestMessage.Headers.Authorization.Parameter
+                } catch { }
+
+                if (-not $cpcToken) { throw [System.InvalidOperationException]::new("Could not extract bearer token") }
+
+                $cpcHeaders  = @{ Authorization = "Bearer $cpcToken" }
+                $cpcUri      = 'https://graph.microsoft.com/beta/deviceManagement/virtualEndpoint/reports/getTotalAggregatedRemoteConnectionReports'
+                $cpcSkip     = 0
+                $cpcTop      = 50
+                $cpcAllValues = [System.Collections.Generic.List[object]]::new()
+                $cpcSchema    = $null
+
+                do {
+                    $cpcBodyJson = @{
+                        select = @('CloudPcId','ManagedDeviceName','UserPrincipalName','TotalUsageInHour','LastActiveTime','CreatedDate','PcType','DaysSinceLastSignIn','NeverSignedIn','CloudPCStatus')
+                        top    = $cpcTop
+                        skip   = $cpcSkip
+                    } | ConvertTo-Json -Depth 3
+
+                    $cpcResp = Invoke-RestMethod -Method POST -Uri $cpcUri -Body $cpcBodyJson `
+                        -ContentType 'application/json' -Headers $cpcHeaders
+
+                    $schemaP = $cpcResp.PSObject.Properties['Schema']
+                    if (-not $cpcSchema -and $schemaP) { $cpcSchema = $schemaP.Value }
+                    $valsP   = $cpcResp.PSObject.Properties['Values']
+                    $cpcVals = if ($valsP) { $valsP.Value } else { $null }
+                    if ($cpcVals -and $cpcVals.Count -gt 0) {
+                        foreach ($v in $cpcVals) { $cpcAllValues.Add($v) }
+                        $cpcSkip += $cpcVals.Count
+                    }
+                } while ($cpcVals -and $cpcVals.Count -eq $cpcTop)
+
+                if ($cpcSchema -and $cpcAllValues.Count -gt 0) {
+                    $cpcColNames = @($cpcSchema | ForEach-Object { $_.Column })
+                    foreach ($valRow in $cpcAllValues) {
+                        $obj = [ordered]@{}
+                        for ($i = 0; $i -lt $cpcColNames.Count; $i++) {
+                            $obj[$cpcColNames[$i]] = if ($i -lt $valRow.Count) { $valRow[$i] } else { $null }
+                        }
+                        $cloudPcUsageData.Add([PSCustomObject]$obj)
+                    }
+                }
+                $cloudPcUsageLoaded = $true
+                Write-Host "    Cloud PC usage report: $($cloudPcUsageData.Count) Cloud PC(s)" -ForegroundColor DarkGreen
+            } catch {
+                Write-Log "Cloud PC aggregated report failed - falling back to provisioned list" -Level WARN -ErrorRecord $_
+                Write-Host "    Cloud PC usage report unavailable - using provisioned list: $($_.Exception.Message)" -ForegroundColor Yellow
+                foreach ($cpcDev in $provisionedCloudPCs) {
+                    $cloudPcUsageData.Add([PSCustomObject]@{
+                        CloudPcId = $cpcDev.Id; ManagedDeviceName = $cpcDev.ManagedDeviceName
+                        UserPrincipalName = $cpcDev.UserPrincipalName; TotalUsageInHour = $null
+                        CreatedDate = $null; LastActiveTime = $cpcDev.LastModifiedDateTime
+                        PcType = $cpcDev.ServicePlanName; DaysSinceLastSignIn = $null
+                        NeverSignedIn = $null; CloudPCStatus = if ($cpcDev.PSObject.Properties['Status']) { $cpcDev.Status } else { $null }
+                    })
+                }
+                $cloudPcUsageLoaded = $true
+            }
+        } else {
+            Write-Host "    No Cloud PCs provisioned - skipping usage report" -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "  No CPC/W365 SKUs in tenant." -ForegroundColor DarkGray
+    }
+
+    # ── Cloud PC lookups ──
+    $lkpCloudPcUsageHours      = @{}
+    $lkpCloudPcDaysSinceSignIn = @{}
+    $lkpCloudPcNeverSignedIn   = @{}
+    $lkpCloudPcStatus          = @{}
+    $lkpCloudPcType            = @{}
+    foreach ($cpc in $cloudPcUsageData) {
+        $cpcUpn = $cpc.UserPrincipalName
+        if (-not $cpcUpn) { continue }
+        $cpcUpnKey = $cpcUpn.ToString().Trim().ToLower()
+        if ($null -ne $cpc.TotalUsageInHour) {
+            $hrs = 0.0
+            try { $hrs = [double]$cpc.TotalUsageInHour } catch { }
+            if ($lkpCloudPcUsageHours.ContainsKey($cpcUpnKey)) { $lkpCloudPcUsageHours[$cpcUpnKey] += $hrs }
+            else { $lkpCloudPcUsageHours[$cpcUpnKey] = $hrs }
+        }
+        $dsls = $null
+        if ($null -ne $cpc.DaysSinceLastSignIn -and $cpc.DaysSinceLastSignIn -ne '') {
+            try { $dsls = [int]$cpc.DaysSinceLastSignIn } catch { }
+        }
+        if ($null -eq $dsls -and $cpc.LastActiveTime) {
+            try { $dsls = [int][math]::Floor(((Get-Date) - [datetime]::Parse($cpc.LastActiveTime.ToString())).TotalDays) } catch { }
+        }
+        if ($null -ne $dsls) {
+            if ($dsls -lt 0) { $dsls = 0 }
+            if (-not $lkpCloudPcDaysSinceSignIn.ContainsKey($cpcUpnKey) -or $dsls -lt $lkpCloudPcDaysSinceSignIn[$cpcUpnKey]) {
+                $lkpCloudPcDaysSinceSignIn[$cpcUpnKey] = $dsls
+            }
+        }
+        if ($null -ne $cpc.NeverSignedIn) {
+            $nsi = ($cpc.NeverSignedIn -eq $true -or $cpc.NeverSignedIn -eq 1 -or $cpc.NeverSignedIn -eq 'True')
+            if ($nsi) { $lkpCloudPcNeverSignedIn[$cpcUpnKey] = $true }
+            elseif (-not $lkpCloudPcNeverSignedIn.ContainsKey($cpcUpnKey)) { $lkpCloudPcNeverSignedIn[$cpcUpnKey] = $false }
+        }
+        $cpcSt = if ($cpc.CloudPCStatus) { $cpc.CloudPCStatus.ToString().Trim() } else { '' }
+        if ($cpcSt) {
+            if ($lkpCloudPcStatus.ContainsKey($cpcUpnKey)) { $lkpCloudPcStatus[$cpcUpnKey] += "; $cpcSt" }
+            else { $lkpCloudPcStatus[$cpcUpnKey] = $cpcSt }
+        }
+        $pt = if ($cpc.PcType) { $cpc.PcType.ToString().Trim() } else { '' }
+        if ($pt) {
+            if ($lkpCloudPcType.ContainsKey($cpcUpnKey)) { $lkpCloudPcType[$cpcUpnKey] += "; $pt" }
+            else { $lkpCloudPcType[$cpcUpnKey] = $pt }
+        }
+    }
+
+    # ── Subscription lifecycle ──
+    $lkpSubscription = @{}
+    try {
+        $subUri = "https://graph.microsoft.com/v1.0/directory/subscriptions"
+        while ($subUri) {
+            $subResp = Invoke-GraphWithRetry -Method GET -Uri $subUri
+            foreach ($sub in $subResp['value']) {
+                $sku = $sub['skuPartNumber']
+                if (-not $sku) { continue }
+                $subStatus    = $sub['status']
+                $subLifecycle = $sub['nextLifecycleDateTime']
+                if ($lkpSubscription.ContainsKey($sku)) {
+                    $existing = $lkpSubscription[$sku]
+                    $_subStateRank = @{ 'Enabled' = 0; 'Active' = 0; 'Warning' = 1; 'Suspended' = 2; 'LockedOut' = 3; 'Expired' = 4 }
+                    $_newRank = if ($_subStateRank.ContainsKey($subStatus)) { $_subStateRank[$subStatus] } else { 99 }
+                    $_curRank = if ($_subStateRank.ContainsKey($existing.Status)) { $_subStateRank[$existing.Status] } else { 99 }
+                    if ($_newRank -lt $_curRank) { $existing.Status = $subStatus }
+                    if ($subLifecycle) {
+                        if (-not $existing.NextLifecycle -or ([datetime]$subLifecycle -gt [datetime]$existing.NextLifecycle)) {
+                            $existing.NextLifecycle = $subLifecycle
+                        }
+                    }
+                    $existing.TotalLicenses += [int]($sub['totalLicenses'])
+                } else {
+                    $lkpSubscription[$sku] = @{
+                        Status = $subStatus; NextLifecycle = $subLifecycle
+                        TotalLicenses = [int]($sub['totalLicenses']); SubscriptionId = $sub['id']
+                    }
+                }
+            }
+            $subUri = $subResp['@odata.nextLink']
+        }
+        Write-Host "  $($subscribedSkus.Count) SKU(s), $($lkpSubscription.Count) subscription(s)." -ForegroundColor Green
+    } catch {
+        Write-Log "Subscription lifecycle retrieval failed" -Level ERROR -ErrorRecord $_
+        Write-Warning "  Could not retrieve subscription lifecycle: $($_.Exception.Message)"
+        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Subscription lifecycle - $($_.Exception.Message)") }
+    }
+
+    # ── Cloud Licensing API (beta) ──
+    $cloudLicensingData   = @{}
+    $clAssignmentErrors   = @{}
+    $clWaitingMembers     = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $cloudLicensingLoaded = $false
+    try {
+        Write-Host "  Loading Cloud Licensing API (beta) ..." -ForegroundColor DarkGray
+        $allotUri = "https://graph.microsoft.com/beta/admin/cloudLicensing/allotments"
+        while ($allotUri) {
+            $allotResp = Invoke-GraphWithRetry -Method GET -Uri $allotUri
+            foreach ($allot in $allotResp['value']) {
+                $skuPart = $allot['skuPartNumber']; $allotted = $allot['allottedUnits']; $consumed = $allot['consumedUnits']; $allotId = $allot['id']
+                $capacityPct = if ($allotted -gt 0) { [math]::Round(($consumed / $allotted) * 100) } else { 0 }
+                $isTrial = $false; $subState = "unknown"; $subStartDate = $null; $subNextLifecycle = $null
+                $subs = $allot['subscriptions']
+                if ($subs) {
+                    foreach ($sub in $subs) {
+                        $tags = $sub['tags']
+                        if ($tags -and ($tags -match 'trial' -or ($tags -is [System.Collections.IEnumerable] -and $tags -contains 'trial'))) { $isTrial = $true }
+                        $st = $sub['state']; if ($st) { $subState = $st }
+                        if ($sub['startDate']) { $subStartDate = $sub['startDate'] }
+                        if ($sub['nextLifecycleDate']) { $subNextLifecycle = $sub['nextLifecycleDate'] }
+                    }
+                }
+                if (-not $cloudLicensingData.ContainsKey($skuPart)) {
+                    $cloudLicensingData[$skuPart] = @{ IsTrial = $isTrial; State = $subState; StartDate = $subStartDate; NextLifecycle = $subNextLifecycle; CapacityPct = $capacityPct; AllottedUnits = $allotted; ConsumedUnits = $consumed }
+                } else {
+                    $ex = $cloudLicensingData[$skuPart]
+                    if ($isTrial) { $ex.IsTrial = $true }
+                    $ex.AllottedUnits += $allotted; $ex.ConsumedUnits += $consumed
+                    if ($ex.AllottedUnits -gt 0) { $ex.CapacityPct = [math]::Round($ex.ConsumedUnits / $ex.AllottedUnits * 100, 0) }
+                    if ($subNextLifecycle -and (-not $ex.NextLifecycle -or ([datetime]$subNextLifecycle -lt [datetime]$ex.NextLifecycle))) { $ex.NextLifecycle = $subNextLifecycle }
+                }
+                if ($consumed -ge $allotted -and $allotted -gt 0) {
+                    try {
+                        $wmUri = "https://graph.microsoft.com/beta/admin/cloudLicensing/allotments/$allotId/waitingMembers"
+                        while ($wmUri) { $wmResp = Invoke-GraphWithRetry -Method GET -Uri $wmUri; foreach ($wm in $wmResp['value']) { if ($wm['id']) { [void]$clWaitingMembers.Add($wm['id']) } }; $wmUri = $wmResp['@odata.nextLink'] }
+                    } catch { }
+                }
+            }
+            $allotUri = $allotResp['@odata.nextLink']
+        }
+        try {
+            $errUri = "https://graph.microsoft.com/beta/admin/cloudLicensing/assignmentErrors"
+            while ($errUri) {
+                $errResp = Invoke-GraphWithRetry -Method GET -Uri $errUri
+                foreach ($err in $errResp['value']) {
+                    $targetId = $err['assignedTo']
+                    if (-not $targetId) { $ab = $err['assignedTo@odata.bind']; if ($ab) { $targetId = ($ab -split '/')[-1] -replace "[()']","" } }
+                    if ($targetId) {
+                        $errMsg = $err['errorCode']; if (-not $errMsg) { $errMsg = $err['message'] }; if (-not $errMsg) { $errMsg = "Unknown" }
+                        if (-not $clAssignmentErrors.ContainsKey($targetId)) { $clAssignmentErrors[$targetId] = [System.Collections.Generic.List[string]]::new() }
+                        $clAssignmentErrors[$targetId].Add($errMsg)
+                    }
+                }
+                $errUri = $errResp['@odata.nextLink']
+            }
+        } catch { }
+        $cloudLicensingLoaded = $true
+        $trialCount = @($cloudLicensingData.GetEnumerator() | Where-Object { $_.Value.IsTrial }).Count
+        Write-Host "  Cloud Licensing: $($cloudLicensingData.Count) allotment(s), $trialCount trial(s)." -ForegroundColor Green
+    } catch {
+        Write-Log "Cloud Licensing API not available" -Level WARN -ErrorRecord $_
+        Write-Warning "  Cloud Licensing API not available: $($_.Exception.Message)"
+        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud Licensing API (beta) - $($_.Exception.Message)") }
+    }
+
+    # ── [5/12] Users ──
+    Write-Host "`n[5/12] Retrieving users ..." -ForegroundColor Cyan
+    Write-Log "[5/12] Retrieving users"
+    $userLicenseMap      = @{}
+    $selectProps = "id,userPrincipalName,displayName,accountEnabled,department,jobTitle,usageLocation,userType,assignedLicenses,companyName,country"
+    $userGraphUri = "/v1.0/users?`$select=$selectProps&`$top=999"
+    $lkpUserObj   = @{}; $idToUpn = @{}; $upnToId = @{}; $lkpAssignedLicenses = @{}
+    $totalUserCount = 0; $disabledAccountCount = 0
+
+    do {
+        $response = Invoke-GraphWithRetry -Method GET -Uri $userGraphUri
+        foreach ($u in $response['value']) {
+            $upn = $u['userPrincipalName']; if (-not $upn) { continue }
+            $upnKey = $upn.ToString().Trim().ToLower(); $totalUserCount++
+            $lkpUserObj[$upnKey] = [PSCustomObject]@{ DisplayName = $u['displayName']; UserType = $u['userType']; Department = $u['department']; CompanyName = $u['companyName']; Country = $u['country']; AccountEnabled = $u['accountEnabled'] }
+            if ($u['id']) { $idToUpn[$u['id']] = $upnKey; $upnToId[$upnKey] = $u['id'] }
+            $assigned = $u['assignedLicenses']
+            if ($assigned -and $assigned.Count -gt 0) { $lkpAssignedLicenses[$upnKey] = $assigned } else { $userLicenseMap[$upnKey] = "[UNLICENSED]" }
+            if ($u['accountEnabled'] -eq $false) { $disabledAccountCount++ }
+        }
+        $userGraphUri = $response['@odata.nextLink']
+        if ($totalUserCount % 5000 -eq 0 -and $totalUserCount -gt 0) { Write-Host "    $totalUserCount users fetched ..." -ForegroundColor DarkGray }
+    } while ($userGraphUri)
+
+    Write-Host "  $totalUserCount user(s) retrieved$(if ($disabledAccountCount -gt 0) { " ($disabledAccountCount disabled)" })." -ForegroundColor Green
+
+    # ── [6/12] Sign-in & license assignment states ──
+    Write-Host "`n[6/12] Fetching sign-in activity & license assignment states (beta) ..." -ForegroundColor Cyan
+    Write-Log "[6/12] Fetching sign-in activity & license assignment states"
+    $lkpSignIn = @{}; $lkpLicAssignment = @{}; $groupNameCache = @{}; $signInDataLoaded = $false
+    try {
+        $betaUri = "https://graph.microsoft.com/beta/users?`$select=userPrincipalName,signInActivity,licenseAssignmentStates&`$top=999"
+        $betaPageCount = 0
+        while ($betaUri) {
+            $betaPageCount++
+            $resp = Invoke-GraphWithRetry -Method GET -Uri $betaUri
+            foreach ($u in $resp['value']) {
+                $uUpn = $u['userPrincipalName']; if (-not $uUpn) { continue }
+                $uUpnKey = $uUpn.ToString().Trim().ToLower()
+                $uSia = $u['signInActivity']; if ($uSia) { $lkpSignIn[$uUpnKey] = $uSia }
+                $uLas = $u['licenseAssignmentStates']; if ($uLas) { $lkpLicAssignment[$uUpnKey] = $uLas }
+            }
+            $betaUri = $resp['@odata.nextLink']
+            if ($betaPageCount % 10 -eq 0) { Write-Host "    ... $betaPageCount pages" -ForegroundColor DarkGray }
+        }
+        $groupIds = [System.Collections.Generic.HashSet[string]]::new()
+        foreach ($states in $lkpLicAssignment.Values) { foreach ($s in $states) { $abg = $s['assignedByGroup']; if ($abg) { [void]$groupIds.Add($abg) } } }
+        foreach ($gid in $groupIds) {
+            try { $g = Invoke-GraphWithRetry -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$gid?`$select=displayName"; $groupNameCache[$gid] = $g['displayName'] }
+            catch { $groupNameCache[$gid] = $gid }
+        }
+        $signInDataLoaded = $true
+        Write-Host "  Sign-in: $($lkpSignIn.Count), Lic-assignment: $($lkpLicAssignment.Count), $($groupIds.Count) group(s). ($betaPageCount pages)" -ForegroundColor Green
+    } catch {
+        Write-Log "Failed to retrieve beta user data" -Level ERROR -ErrorRecord $_
+        Write-Warning "  Could not retrieve beta user data: $($_.Exception.Message)"
+        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Sign-in activity & license assignment - $($_.Exception.Message)") }
+    }
+
+    # ── Group license inventory ──
+    $groupLicenseInventory = [System.Collections.Generic.List[PSCustomObject]]::new()
+    $groupDirectOverlap = @{}
+    try {
+        $licensedGroups = @(Get-MgGroup -All -Property Id, DisplayName, AssignedLicenses, MembershipRule | Where-Object { $_.AssignedLicenses -and $_.AssignedLicenses.Count -gt 0 })
+        foreach ($lg in $licensedGroups) {
+            $memberCount = 0
+            try { $memberCount = (Invoke-GraphWithRetry -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$($lg.Id)/members/`$count" -Headers @{ 'ConsistencyLevel' = 'eventual' }) }
+            catch { try { $memberCount = @(Get-MgGroupMember -GroupId $lg.Id -All).Count } catch { $memberCount = -1 } }
+            $skuNames = @()
+            foreach ($alic in $lg.AssignedLicenses) {
+                $skuObj = $subscribedSkus | Where-Object { $_.SkuId -eq $alic.SkuId } | Select-Object -First 1
+                $skuName = if ($skuObj) { $skuObj.SkuPartNumber } else { $alic.SkuId }
+                $disabledCount = if ($alic.DisabledPlans) { $alic.DisabledPlans.Count } else { 0 }
+                $skuNames += if ($disabledCount -gt 0) { "$skuName ($disabledCount plans disabled)" } else { $skuName }
+            }
+            $isDynamic = if ($lg.MembershipRule) { "Dynamic" } else { "Assigned" }
+            $groupLicenseInventory.Add([PSCustomObject]@{
+                'Group Name' = $lg.DisplayName; 'Group ID' = $lg.Id; 'Membership Type' = $isDynamic
+                'Member Count' = $memberCount; 'Also Direct' = 0; 'Assigned Licenses' = ($skuNames -join "; "); 'License Count' = $lg.AssignedLicenses.Count
+            })
+        }
+        foreach ($lg in $licensedGroups) {
+            if ($lg.Id -and $lg.DisplayName -and (-not $groupNameCache.ContainsKey($lg.Id) -or $groupNameCache[$lg.Id] -eq $lg.Id)) {
+                $groupNameCache[$lg.Id] = $lg.DisplayName
+            }
+        }
+        if ($groupLicenseInventory.Count -gt 0) { Write-Host "  $($groupLicenseInventory.Count) licensing group(s) found." -ForegroundColor Green }
+    } catch {
+        Write-Log "Group licensing inventory failed" -Level ERROR -ErrorRecord $_
+        Write-Warning "  Could not retrieve group licensing inventory: $($_.Exception.Message)"
+    }
+
+    # ── Build per-user license map from assigned licenses ──
+    $userDisabledPlansMap = @{}
+    foreach ($upnKey in $lkpAssignedLicenses.Keys) {
+        $assigned = $lkpAssignedLicenses[$upnKey]
+        $skuParts = [System.Collections.Generic.List[string]]::new()
+        $disabledPlanSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($al in $assigned) {
+            $skuId = $al['skuId']
+            if ($skuId -and $skuIdToPartNumber.ContainsKey($skuId)) {
+                $skuPart = $skuIdToPartNumber[$skuId]
+                $skuParts.Add($skuPart)
+                # Collect disabled service plans
+                $dp = $al['disabledPlans']
+                if ($dp) {
+                    $spList = $skuIdToServicePlans[$skuId]
+                    if ($spList) {
+                        foreach ($sp in $spList) {
+                            if ($dp -contains $sp.ServicePlanId) {
+                                [void]$disabledPlanSet.Add($sp.ServicePlanName)
+                                # Also add the suiteIncludes alias if mapped
+                                if ($planNameToStringId.ContainsKey($sp.ServicePlanName)) {
+                                    [void]$disabledPlanSet.Add($planNameToStringId[$sp.ServicePlanName])
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if ($skuParts.Count -gt 0) {
+            $userLicenseMap[$upnKey] = ($skuParts | Sort-Object) -join "; "
+        } else {
+            $userLicenseMap[$upnKey] = "[UNLICENSED]"
+        }
+        if ($disabledPlanSet.Count -gt 0) {
+            $userDisabledPlansMap[$upnKey] = $disabledPlanSet
+        }
+    }
+
+    # ── B2B guest license ratio ──
+    $b2bGuestsCovered = $false
+    $guestCount = @($lkpUserObj.Values | Where-Object { $_.UserType -eq 'Guest' }).Count
+    if ($guestCount -gt 0) {
+        $memberCount2 = $totalUserCount - $guestCount
+        if ($memberCount2 -gt 0 -and ($guestCount / $memberCount2) -le 5) { $b2bGuestsCovered = $true }
+    }
+
+    # ── High-privilege roles set ──
+    $highPrivRoles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($r in @("Global Administrator","Privileged Role Administrator","Security Administrator",
+                      "Exchange Administrator","SharePoint Administrator","Teams Administrator",
+                      "Intune Administrator","Cloud Application Administrator","Application Administrator",
+                      "Authentication Administrator","Conditional Access Administrator",
+                      "Compliance Administrator","User Administrator","Billing Administrator",
+                      "Helpdesk Administrator","Password Administrator","License Administrator",
+                      "Groups Administrator","Directory Writers","Azure Information Protection Administrator",
+                      "Dynamics 365 Administrator","Power Platform Administrator",
+                      "Azure DevOps Administrator","Fabric Administrator",
+                      "Global Secure Access Administrator","Privileged Authentication Administrator")) {
+        [void]$highPrivRoles.Add($r)
+    }
+
+    # ── Build allUPNs set ──
+    $allUPNs = [System.Collections.Generic.List[string]]::new()
+    foreach ($upnKey in $lkpUserObj.Keys) { $allUPNs.Add($upnKey) }
+
+    # ── [7/12] EXO mailbox types ──
+    $lkpMailboxType = @{}; $lkpLitigationHold = @{}; $lkpMailboxPrimarySmtp = @{}; $lkpSmtpToUpn = @{}
+    $lkpArchiveStatus = @{}; $lkpAutoExpandingArchive = @{}; $lkpForwardingTarget = @{}; $lkpDeliverAndForward = @{}
+
+    if ($exoConnected) {
+        Write-Host "`n[7/12] Fetching mailbox types (EXO) ..." -ForegroundColor Cyan
+        Write-Log "[7/12] Fetching mailbox types (EXO)"
+        $script:_FetchMailboxTypes = {
+            $allMailboxes = @(Get-EXOMailbox -ResultSize Unlimited -Properties RecipientTypeDetails, UserPrincipalName, PrimarySmtpAddress, LitigationHoldEnabled, ArchiveStatus, AutoExpandingArchiveEnabled, ForwardingAddress, ForwardingSmtpAddress, DeliverToMailboxAndForward)
+            for ($i = 0; $i -lt $allMailboxes.Count; $i++) {
+                $mbx = $allMailboxes[$i]; if (-not $mbx.UserPrincipalName) { continue }
+                $mbxUpnLower = $mbx.UserPrincipalName.ToString().Trim().ToLower()
+                $lkpMailboxType[$mbxUpnLower] = $mbx.RecipientTypeDetails.ToString()
+                if ($mbx.LitigationHoldEnabled -eq $true) { $lkpLitigationHold[$mbxUpnLower] = $true }
+                if ($mbx.ArchiveStatus) { $lkpArchiveStatus[$mbxUpnLower] = $mbx.ArchiveStatus.ToString() }
+                $lkpAutoExpandingArchive[$mbxUpnLower] = ($mbx.AutoExpandingArchiveEnabled -eq $true)
+                $fwdTarget = $null
+                if ($mbx.ForwardingSmtpAddress) { $fwdTarget = $mbx.ForwardingSmtpAddress.ToString() -replace '^smtp:','' }
+                elseif ($mbx.ForwardingAddress) { $fwdTarget = $mbx.ForwardingAddress.ToString() }
+                if ($fwdTarget) { $lkpForwardingTarget[$mbxUpnLower] = $fwdTarget; $lkpDeliverAndForward[$mbxUpnLower] = ($mbx.DeliverToMailboxAndForward -eq $true) }
+                $mbxSmtp = if ($mbx.PrimarySmtpAddress) { $mbx.PrimarySmtpAddress.ToString() } else { $mbx.UserPrincipalName }
+                $mbxSmtpLower = $mbxSmtp.ToLower()
+                $lkpMailboxPrimarySmtp[$mbxUpnLower] = $mbxSmtpLower
+                if (-not $lkpSmtpToUpn.ContainsKey($mbxSmtpLower)) { $lkpSmtpToUpn[$mbxSmtpLower] = $mbxUpnLower }
+                $allMailboxes[$i] = $null
+            }
+            $allMailboxes = $null; [System.GC]::Collect()
+        }
+
+        $exoMbxRetried = $false
+        :exoMbxRetry while ($true) {
+            try {
+                & $script:_FetchMailboxTypes
+                Write-Host "  $($lkpMailboxType.Count) mailbox(es) typed." -ForegroundColor Green
+                break exoMbxRetry
+            } catch {
+                if (-not $exoMbxRetried -and $_.Exception.Message -match '401|Unauthorized') {
+                    $exoMbxRetried = $true
+                    Write-Host "  EXO token expired - reconnecting ..." -ForegroundColor Yellow
+                    try {
+                        Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue
+                        if ($useCertAuth) { Connect-ExchangeOnline -AppId $ClientId -CertificateThumbprint $CertificateThumbprint -Organization $orgDomain -ShowBanner:$false }
+                        else { Connect-ExchangeOnline -ShowBanner:$false }
+                        continue exoMbxRetry
+                    } catch { Write-Log "EXO reconnect failed" -Level ERROR -ErrorRecord $_ }
+                }
+                Write-Log "Mailbox type retrieval failed" -Level ERROR -ErrorRecord $_
+                Write-Warning "  Could not retrieve mailbox types: $($_.Exception.Message)"
+                if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Mailbox types (EXO) - $($_.Exception.Message)") }
+                break exoMbxRetry
+            }
+        }
+    } else {
+        Write-Host "`n[7/12] Mailbox types - skipped (EXO not connected)." -ForegroundColor DarkGray
+        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Mailbox types & Litigation Hold - skipped") }
+    }
+
+    return @{
+        SubscribedSkus        = $subscribedSkus
+        SkuIdToPartNumber     = $skuIdToPartNumber
+        SkuIdToServicePlans   = $skuIdToServicePlans
+        KnownSkuSet           = $knownSkuSet
+        KnownPlanSet          = $knownPlanSet
+        PlanNameToStringId    = $planNameToStringId
+        FreeSkuSet            = $freeSkuSet
+        UserLicenseMap        = $userLicenseMap
+        UserDisabledPlansMap  = $userDisabledPlansMap
+        LkpUserObj            = $lkpUserObj
+        IdToUpn               = $idToUpn
+        UpnToId               = $upnToId
+        LkpAssignedLicenses   = $lkpAssignedLicenses
+        LkpSignIn             = $lkpSignIn
+        LkpLicAssignment      = $lkpLicAssignment
+        GroupNameCache        = $groupNameCache
+        GroupDirectOverlap    = $groupDirectOverlap
+        GroupLicenseInventory = $groupLicenseInventory
+        SignInDataLoaded      = $signInDataLoaded
+        TotalUserCount        = $totalUserCount
+        DisabledAccountCount  = $disabledAccountCount
+        AllUPNs               = $allUPNs
+        HighPrivRoles         = $highPrivRoles
+        B2bGuestsCovered      = $b2bGuestsCovered
+        LkpSubscription       = $lkpSubscription
+        CloudLicensingData    = $cloudLicensingData
+        ClAssignmentErrors    = $clAssignmentErrors
+        ClWaitingMembers      = $clWaitingMembers
+        CloudLicensingLoaded  = $cloudLicensingLoaded
+        CloudPcUsageData      = $cloudPcUsageData
+        CloudPcUsageLoaded    = $cloudPcUsageLoaded
+        LkpCloudPcUsageHours  = $lkpCloudPcUsageHours
+        LkpCloudPcDaysSinceSignIn = $lkpCloudPcDaysSinceSignIn
+        LkpCloudPcNeverSignedIn   = $lkpCloudPcNeverSignedIn
+        LkpCloudPcStatus      = $lkpCloudPcStatus
+        LkpCloudPcType        = $lkpCloudPcType
+        LkpMailboxType        = $lkpMailboxType
+        LkpLitigationHold     = $lkpLitigationHold
+        LkpMailboxPrimarySmtp = $lkpMailboxPrimarySmtp
+        LkpSmtpToUpn          = $lkpSmtpToUpn
+        LkpArchiveStatus      = $lkpArchiveStatus
+        LkpAutoExpandingArchive = $lkpAutoExpandingArchive
+        LkpForwardingTarget   = $lkpForwardingTarget
+        LkpDeliverAndForward  = $lkpDeliverAndForward
+    }
+}
+
+Export-ModuleMember -Function Get-TenantSkuInventory

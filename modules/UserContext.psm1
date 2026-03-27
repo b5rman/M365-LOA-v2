@@ -1,0 +1,409 @@
+# UserContext.psm1 - Per-user context builder (Phase 3)
+# Extracted from M365-LOA.ps1 Section 9a (lines 3674-4188)
+# Builds a typed [UserContext] object from lookup tables, replacing 50+ loose variables.
+
+using module .\Classes.psm1
+
+function Build-UserContext {
+    <#
+    .SYNOPSIS
+        Builds a [UserContext] object for a single user from all lookup tables.
+    .PARAMETER UPN
+        The user principal name (lowercase, trimmed).
+    .PARAMETER Lookups
+        Hashtable of report lookups from Build-ReportLookups.
+    .PARAMETER SkuInventoryData
+        Hashtable from Get-TenantSkuInventory.
+    .PARAMETER EntraData
+        Hashtable from Get-EntraData.
+    .PARAMETER ExoData
+        Hashtable from Get-ExoData.
+    .PARAMETER SkuData
+        Hashtable from Initialize-SkuData.
+    .PARAMETER Thresholds
+        Hashtable of intensity thresholds (ExchangeHigh/Low, TeamsHigh/Low, etc.).
+    .OUTPUTS
+        [UserContext] or $null if user should be skipped (soft-deleted, not in directory).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$UPN,
+        [Parameter(Mandatory)]
+        [hashtable]$Lookups,
+        [Parameter(Mandatory)]
+        [hashtable]$SkuInventoryData,
+        [Parameter(Mandatory)]
+        [hashtable]$EntraData,
+        [Parameter(Mandatory)]
+        [hashtable]$ExoData,
+        [Parameter(Mandatory)]
+        [hashtable]$SkuData,
+        [Parameter(Mandatory)]
+        [hashtable]$Thresholds
+    )
+
+    $upn = $UPN
+
+    # ── Active User Detail ──
+    $au = $Lookups.ActiveUser[$upn]
+
+    # Skip soft-deleted users
+    $isSoftDeleted = ($au -and $au.PSObject.Properties['Is Deleted'] -and $au.'Is Deleted' -in @('True','Yes'))
+    if ($isSoftDeleted) { return $null }
+    # Skip users not in directory
+    if (-not $SkuInventoryData.LkpUserObj.ContainsKey($upn)) { return $null }
+
+    $ctx = [UserContext]::new()
+    $ctx.UPN = $upn
+
+    # ── User object ──
+    $userObj = $SkuInventoryData.LkpUserObj[$upn]
+    $ctx.UserObj = $userObj
+    $ctx.DisplayName = if ($userObj) { $userObj.DisplayName } else { "" }
+    $ctx.Department  = if ($userObj -and $userObj.Department)  { $userObj.Department }  else { "" }
+    $ctx.UserType    = if ($userObj) { $userObj.UserType } else { "" }
+    $ctx.IsAccountEnabled = if ($userObj) { $userObj.AccountEnabled } else { $true }
+    $ctx.IsGuest     = ($ctx.UserType -eq "Guest")
+
+    # ── License data ──
+    $assignedSkus = if ($SkuInventoryData.UserLicenseMap.ContainsKey($upn)) { $SkuInventoryData.UserLicenseMap[$upn] } else { "[NOT IN DIRECTORY]" }
+    $ctx.AssignedSkus = $assignedSkus
+    $ctx.IsLicensed = ($assignedSkus -ne "[UNLICENSED]" -and $assignedSkus -ne "[NOT IN DIRECTORY]")
+    $ctx.IsGuestWithLicense = ($ctx.IsGuest -and $ctx.IsLicensed)
+
+    # ── Raw report rows ──
+    $ctx.ActiveUser  = $au
+    $ctx.M365App     = $Lookups.M365App[$upn]
+    $ctx.Email       = $Lookups.Email[$upn]
+    $ctx.Teams       = $Lookups.Teams[$upn]
+    $ctx.OneDrive    = $Lookups.OneDrive[$upn]
+    $ctx.SharePoint  = $Lookups.SharePoint[$upn]
+    $ctx.Mailbox     = $Lookups.Mailbox[$upn]
+    $ctx.EmailApp    = $Lookups.EmailApp[$upn]
+    $ctx.ODUsage     = $Lookups.ODUsage[$upn]
+    $ctx.TeamsDevice = $Lookups.TeamsDevice[$upn]
+
+    # ── M365 Apps platform detail ──
+    $app = $ctx.M365App
+    $desktopApps = @(); $webApps = @(); $mobileApps = @()
+    $usesDesktop = $false; $usesWeb = $false; $usesMobile = $false
+
+    if ($app) {
+        $appNames = @("Outlook", "Word", "Excel", "PowerPoint", "OneNote")
+        foreach ($a in $appNames) {
+            $onWin    = $app."$a (Windows)" -in @('True','Yes')
+            $onMac    = $app."$a (Mac)"     -in @('True','Yes')
+            $onMobile = $app."$a (Mobile)"  -in @('True','Yes')
+            $onWeb    = $app."$a (Web)"     -in @('True','Yes')
+
+            if ($onWin -or $onMac) { $desktopApps += $a; $usesDesktop = $true }
+            if ($onWeb)            { $webApps += $a;     $usesWeb = $true }
+            if ($onMobile)         { $mobileApps += $a;  $usesMobile = $true }
+        }
+    }
+
+    $ctx.UsesDesktop   = $usesDesktop
+    $ctx.UsesWeb       = $usesWeb
+    $ctx.UsesMobile    = $usesMobile
+    $ctx.NoDesktopApps = ($usesWeb -and -not $usesDesktop)
+    $ctx.UsesMobileOnly = ($usesMobile -and -not $usesDesktop -and -not $usesWeb)
+    $ctx.DesktopApps   = $desktopApps
+    $ctx.WebApps       = $webApps
+    $ctx.MobileApps    = $mobileApps
+
+    # ── Activations ──
+    $activatedPlatforms = ""; $activatedProducts = ""
+    if ($Lookups.Activations.ContainsKey($upn)) {
+        $actRows = $Lookups.Activations[$upn]
+        $platforms = [System.Collections.Generic.HashSet[string]]::new()
+        $products  = [System.Collections.Generic.HashSet[string]]::new()
+        foreach ($ar in $actRows) {
+            [void]$products.Add($ar.'Product Type')
+            if ([int]($ar.'Windows' -as [int]) -gt 0)          { [void]$platforms.Add("Windows") }
+            if ([int]($ar.'Mac' -as [int]) -gt 0)              { [void]$platforms.Add("Mac") }
+            if ([int]($ar.'Windows 10 Mobile' -as [int]) -gt 0) { [void]$platforms.Add("Win10Mobile") }
+            if ([int]($ar.'iOS' -as [int]) -gt 0)              { [void]$platforms.Add("iOS") }
+            if ([int]($ar.'Android' -as [int]) -gt 0)          { [void]$platforms.Add("Android") }
+        }
+        $activatedPlatforms = ($platforms | Sort-Object) -join "; "
+        $activatedProducts  = ($products  | Sort-Object) -join "; "
+    }
+    $ctx.ActivatedPlatforms = $activatedPlatforms
+    $ctx.ActivatedProducts  = $activatedProducts
+
+    # ── Email activity ──
+    $em = $ctx.Email
+    $ctx.EmailSend    = if ($em) { Parse-NumericField $em.'Send Count'    } else { 0 }
+    $ctx.EmailReceive = if ($em) { Parse-NumericField $em.'Receive Count' } else { 0 }
+    $ctx.EmailRead    = if ($em) { Parse-NumericField $em.'Read Count'    } else { 0 }
+    $ctx.EmailTotal   = $ctx.EmailSend + $ctx.EmailReceive
+    $ctx.EmailIntensity = Get-Intensity -Value $ctx.EmailTotal -Low $Thresholds.ExchangeLow -High $Thresholds.ExchangeHigh
+
+    # ── Teams activity ──
+    $tm = $ctx.Teams
+    $ctx.TeamsChatMsg = 0; $ctx.TeamsPrivateMsg = 0; $ctx.TeamsCalls = 0; $ctx.TeamsMeetings = 0; $ctx.TeamsMeetingsOrganized = 0
+    if ($tm) {
+        $ctx.TeamsChatMsg    = Parse-NumericField $tm.'Team Chat Message Count'
+        $ctx.TeamsPrivateMsg = Parse-NumericField $tm.'Private Chat Message Count'
+        $ctx.TeamsCalls      = Parse-NumericField $tm.'Call Count'
+        $ctx.TeamsMeetings   = Parse-NumericField $tm.'Meeting Count'
+        $ctx.TeamsMeetingsOrganized = if ($tm.PSObject.Properties.Match('Meetings Organized Count').Count) {
+            Parse-NumericField $tm.'Meetings Organized Count'
+        } else { 0 }
+    }
+    $ctx.TeamsTotal     = $ctx.TeamsChatMsg + $ctx.TeamsPrivateMsg + $ctx.TeamsCalls + $ctx.TeamsMeetings
+    $ctx.TeamsIntensity = Get-Intensity -Value $ctx.TeamsTotal -Low $Thresholds.TeamsLow -High $Thresholds.TeamsHigh
+
+    # ── OneDrive activity ──
+    $od = $ctx.OneDrive
+    $ctx.ODViewed = 0; $ctx.ODSynced = 0; $ctx.ODShared = 0
+    if ($od) {
+        $ctx.ODViewed = Parse-NumericField $od.'Viewed Or Edited File Count'
+        $ctx.ODSynced = Parse-NumericField $od.'Synced File Count'
+        $ctx.ODShared = (Parse-NumericField $od.'Shared Internally File Count') + (Parse-NumericField $od.'Shared Externally File Count')
+    }
+    $ctx.ODTotal     = $ctx.ODViewed + $ctx.ODSynced + $ctx.ODShared
+    $ctx.ODIntensity = Get-Intensity -Value $ctx.ODTotal -Low $Thresholds.OneDriveLow -High $Thresholds.OneDriveHigh
+
+    # ── SharePoint activity ──
+    $sp = $ctx.SharePoint
+    $ctx.SPViewed = 0; $ctx.SPShared = 0; $ctx.SPPages = 0
+    if ($sp) {
+        $ctx.SPViewed = Parse-NumericField $sp.'Viewed Or Edited File Count'
+        $ctx.SPShared = (Parse-NumericField $sp.'Shared Internally File Count') + (Parse-NumericField $sp.'Shared Externally File Count')
+        $ctx.SPPages  = Parse-NumericField $sp.'Visited Page Count'
+    }
+    $ctx.SPTotal     = $ctx.SPViewed + $ctx.SPShared + $ctx.SPPages
+    $ctx.SPIntensity = Get-Intensity -Value $ctx.SPTotal -Low $Thresholds.SharePointLow -High $Thresholds.SharePointHigh
+
+    # ── OneDrive storage ──
+    $odu = $ctx.ODUsage
+    $ctx.ODStorageMB = if ($odu) { [math]::Round((Parse-DoubleField $odu.'Storage Used (Byte)') / 1MB, 1) } else { $null }
+    $ctx.ODFileCount = if ($odu) { Parse-NumericField $odu.'File Count' } else { 0 }
+
+    # ── Mailbox usage ──
+    $mb = $ctx.Mailbox
+    $ctx.MailboxSizeMB  = if ($mb) { [math]::Round((Parse-DoubleField $mb.'Storage Used (Byte)') / 1MB, 1) } else { $null }
+    $ctx.MailboxItemCount = if ($mb) { Parse-NumericField $mb.'Item Count' } else { 0 }
+    $ctx.MailboxHasArchive = if ($mb) { $mb.'Has Archive' } else { "" }
+
+    # ── Email app usage ──
+    $ea = $ctx.EmailApp
+    $emailClients = @(); $usesOutlookDesktop = $false; $usesOutlookWeb = $false
+    if ($ea) {
+        if ($ea.'Outlook For Windows')       { $emailClients += "Outlook Windows"; $usesOutlookDesktop = $true }
+        if ($ea.'Outlook For Mac')           { $emailClients += "Outlook Mac"; $usesOutlookDesktop = $true }
+        if ($ea.'Outlook For Web')           { $emailClients += "OWA"; $usesOutlookWeb = $true }
+        if ($ea.'Outlook For Mobile')        { $emailClients += "Outlook Mobile" }
+        if ($ea.'Other For Mobile')          { $emailClients += "Other Mobile" }
+        if ($ea.'POP3 App')                  { $emailClients += "POP3" }
+        if ($ea.'IMAP4 App')                 { $emailClients += "IMAP4" }
+        if ($ea.'SMTP App')                  { $emailClients += "SMTP" }
+    }
+    $ctx.EmailClientsStr    = ($emailClients | Sort-Object) -join "; "
+    $ctx.UsesOutlookDesktop = $usesOutlookDesktop
+    $ctx.UsesOutlookWeb     = $usesOutlookWeb
+    $ctx.NoOutlookDesktop   = ($usesOutlookWeb -and -not $usesOutlookDesktop)
+
+    # ── Teams device usage ──
+    $td = $ctx.TeamsDevice
+    $teamsPlats = @(); $teamsUsesDesktop = $false; $teamsUsesWeb = $false; $teamsUsesMobile = $false
+    if ($td) {
+        $tdProps = $td.PSObject.Properties.Name
+        if ('Used Windows'       -in $tdProps -and $td.'Used Windows'       -in @('True','Yes')) { $teamsPlats += "Windows";  $teamsUsesDesktop = $true }
+        if ('Used Mac'           -in $tdProps -and $td.'Used Mac'           -in @('True','Yes')) { $teamsPlats += "Mac";      $teamsUsesDesktop = $true }
+        if ('Used Web'           -in $tdProps -and $td.'Used Web'           -in @('True','Yes')) { $teamsPlats += "Web";      $teamsUsesWeb     = $true }
+        if ('Used iOS'           -in $tdProps -and $td.'Used iOS'           -in @('True','Yes')) { $teamsPlats += "iOS";      $teamsUsesMobile  = $true }
+        if ('Used Android Phone' -in $tdProps -and $td.'Used Android Phone' -in @('True','Yes')) { $teamsPlats += "Android";  $teamsUsesMobile  = $true }
+        if ('Used Chrome OS'     -in $tdProps -and $td.'Used Chrome OS'     -in @('True','Yes')) { $teamsPlats += "ChromeOS" }
+        if ('Used Linux'         -in $tdProps -and $td.'Used Linux'         -in @('True','Yes')) { $teamsPlats += "Linux";    $teamsUsesDesktop = $true }
+    }
+    $ctx.TeamsPlatStr     = ($teamsPlats | Sort-Object) -join "; "
+    $ctx.TeamsUsesDesktop = $teamsUsesDesktop
+    $ctx.TeamsUsesWeb     = $teamsUsesWeb
+    $ctx.TeamsUsesMobile  = $teamsUsesMobile
+    $ctx.TeamsNoDesktop   = (-not $teamsUsesDesktop -and $teamsPlats.Count -gt 0)
+
+    # ── Missing data sources ──
+    $missingDataSources = [System.Collections.Generic.List[string]]::new()
+    if (-not $au)         { $missingDataSources.Add("ActiveUserDetail") }
+    if (-not $ctx.M365App) { $missingDataSources.Add("M365AppPlatform") }
+    if (-not $em)         { $missingDataSources.Add("EmailActivity") }
+    if (-not $tm)         { $missingDataSources.Add("TeamsActivity") }
+    if (-not $ctx.OneDrive) { $missingDataSources.Add("OneDriveActivity") }
+    if (-not $sp)         { $missingDataSources.Add("SharePointActivity") }
+    if (-not $mb)         { $missingDataSources.Add("MailboxUsage") }
+    if (-not $ea)         { $missingDataSources.Add("EmailAppUsage") }
+    if (-not $odu)        { $missingDataSources.Add("OneDriveUsage") }
+    if (-not $td)         { $missingDataSources.Add("TeamsDeviceUsage") }
+    if (-not $SkuInventoryData.LkpMailboxType -or $SkuInventoryData.LkpMailboxType.Count -eq 0) { $missingDataSources.Add("EXOConfig") }
+    $ctx.MissingDataSources    = $missingDataSources.ToArray()
+    $ctx.MissingDataSourcesStr = if ($missingDataSources.Count -gt 0) { $missingDataSources -join "; " } else { "" }
+
+    # ── Mailbox type ──
+    $ctx.MailboxType       = if ($SkuInventoryData.LkpMailboxType.ContainsKey($upn)) { $SkuInventoryData.LkpMailboxType[$upn] } else { "" }
+    $ctx.IsSharedMailbox   = ($ctx.MailboxType -eq "SharedMailbox")
+    $ctx.IsRoomOrEquipment = ($ctx.MailboxType -eq "RoomMailbox" -or $ctx.MailboxType -eq "EquipmentMailbox")
+    $ctx.IsLitigationHold  = $SkuInventoryData.LkpLitigationHold.ContainsKey($upn)
+    $ctx.ArchiveStatus     = if ($SkuInventoryData.LkpArchiveStatus.ContainsKey($upn)) { $SkuInventoryData.LkpArchiveStatus[$upn] } else { "" }
+    $ctx.AutoExpandingArchive = if ($SkuInventoryData.LkpAutoExpandingArchive.ContainsKey($upn)) { $SkuInventoryData.LkpAutoExpandingArchive[$upn] } else { $false }
+    $ctx.ForwardingTarget  = if ($SkuInventoryData.LkpForwardingTarget.ContainsKey($upn)) { $SkuInventoryData.LkpForwardingTarget[$upn] } else { "" }
+    $ctx.DeliverAndForward = if ($SkuInventoryData.LkpDeliverAndForward.ContainsKey($upn)) { $SkuInventoryData.LkpDeliverAndForward[$upn] } else { $false }
+
+    # ── Admin roles ──
+    $adminRolesStr = ""; $isAdmin = $false
+    $lkpAdminRoles = $EntraData.AdminRoles
+    $lkpPimEligibleRoles = $EntraData.PimEligibleRoles
+    $lkpPimActiveRoles   = $EntraData.PimActiveRoles
+
+    if ($lkpAdminRoles.ContainsKey($upn)) {
+        $adminRolesStr = ($lkpAdminRoles[$upn] | Sort-Object) -join ", "
+        $isAdmin = $true
+    }
+    if (-not $isAdmin -and $lkpPimEligibleRoles -and $lkpPimEligibleRoles.ContainsKey($upn)) {
+        $isAdmin = $true
+        if (-not $adminRolesStr -and $lkpPimEligibleRoles[$upn]) {
+            $adminRolesStr = ($lkpPimEligibleRoles[$upn] | Sort-Object) -join ", "
+            $adminRolesStr = "$adminRolesStr (PIM-eligible)"
+        }
+    }
+    $ctx.AdminRoles = $adminRolesStr
+    $ctx.IsAdmin    = $isAdmin
+
+    # Admin display (filter GUIDs)
+    $adminRolesDisplayStr = if ($adminRolesStr) {
+        $displayParts = @($adminRolesStr -split ',\s*' | Where-Object { $_ -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' })
+        if ($displayParts.Count -gt 0) { $displayParts -join ', ' } else { '' }
+    } else { '' }
+    $ctx.AdminRolesDisplay = $adminRolesDisplayStr
+
+    # Low-privilege admin detection
+    $ctx.IsLowPrivAdmin = $false
+    if ($isAdmin) {
+        $highPrivRoles = $SkuInventoryData.HighPrivRoles
+        $userAllRoles = [System.Collections.Generic.List[string]]::new()
+        if ($lkpAdminRoles.ContainsKey($upn)) { foreach ($r in $lkpAdminRoles[$upn]) { $userAllRoles.Add($r) } }
+        if ($lkpPimEligibleRoles -and $lkpPimEligibleRoles.ContainsKey($upn)) { foreach ($r in $lkpPimEligibleRoles[$upn]) { $userAllRoles.Add($r) } }
+        if ($lkpPimActiveRoles -and $lkpPimActiveRoles.ContainsKey($upn)) { foreach ($r in $lkpPimActiveRoles[$upn]) { $userAllRoles.Add($r) } }
+        $hasHighPriv = $false
+        foreach ($r in $userAllRoles) {
+            if ($highPrivRoles.Contains($r) -or $r -match '^[0-9a-fA-F-]{36}$') { $hasHighPriv = $true; break }
+        }
+        if (-not $hasHighPriv -and $userAllRoles.Count -gt 0) { $ctx.IsLowPrivAdmin = $true }
+    }
+    $ctx.AdminPrivilegeLevel = if ($isAdmin -and -not $ctx.IsLowPrivAdmin) { "High" } elseif ($ctx.IsLowPrivAdmin) { "Low" } else { "" }
+
+    # ── PIM ──
+    $ctx.PimEligibleRoles = if ($lkpPimEligibleRoles -and $lkpPimEligibleRoles.ContainsKey($upn)) { (@($lkpPimEligibleRoles[$upn]) | Sort-Object) -join "; " } else { "" }
+    $ctx.PimActiveRoles   = if ($lkpPimActiveRoles -and $lkpPimActiveRoles.ContainsKey($upn)) { (@($lkpPimActiveRoles[$upn]) | Sort-Object) -join "; " } else { "" }
+
+    # ── Sign-in activity ──
+    $ctx.SignInDataLoaded = $SkuInventoryData.SignInDataLoaded
+    $lastSignIn = ""; $daysSinceSignIn = ""; $isDormant = $false
+    $lastNonInteractiveSignIn = ""; $daysSinceNonInteractive = ""; $hasRecentNonInteractive = $false
+
+    if ($SkuInventoryData.LkpSignIn.ContainsKey($upn)) {
+        $sia = $SkuInventoryData.LkpSignIn[$upn]
+        $rawSignIn = $sia['lastSignInDateTime']
+        if ($rawSignIn) {
+            $lastSignIn = ([datetime]$rawSignIn).ToString("yyyy-MM-dd")
+            $daysSinceSignIn = [int]((Get-Date) - [datetime]$rawSignIn).TotalDays
+            $isDormant = ($daysSinceSignIn -ge $Thresholds.InactiveSignInDays)
+        }
+        $rawNonInteractive = $sia['lastNonInteractiveSignInDateTime']
+        if ($rawNonInteractive) {
+            $lastNonInteractiveSignIn = ([datetime]$rawNonInteractive).ToString("yyyy-MM-dd")
+            $daysSinceNonInteractive  = [int]((Get-Date) - [datetime]$rawNonInteractive).TotalDays
+            $hasRecentNonInteractive  = ($daysSinceNonInteractive -lt $Thresholds.InactiveSignInDays)
+        }
+    }
+    $ctx.LastSignIn                = $lastSignIn
+    $ctx.DaysSinceSignIn           = $daysSinceSignIn
+    $ctx.IsDormant                 = $isDormant
+    $ctx.LastNonInteractiveSignIn  = $lastNonInteractiveSignIn
+    $ctx.DaysSinceNonInteractive   = $daysSinceNonInteractive
+    $ctx.HasRecentNonInteractive   = $hasRecentNonInteractive
+
+    # ── CA / Risk policies ──
+    $ctx.CaPolicies  = ""
+    $ctx.RiskPolicies = ""
+    $ctx.MatchedScopedCaPolicy   = $false
+    $ctx.MatchedScopedRiskPolicy = $false
+    # CA/Risk policy matching happens in the per-user loop (too complex for context builder)
+    # These will be populated by the orchestrator before scenario evaluation
+
+    # ── MDO coverage ──
+    $ctx.MdoPolicyCoverage    = ""
+    $ctx.MdoPolicySummary     = ""
+    $ctx.MdoCoverageNonBuiltIn = $false
+    $ctx.MdoSharedDomainOk    = $true
+    $ctx.MdoUpnNote           = ""
+    # MDO coverage computation happens in the per-user loop (references parent-scope MDO data)
+
+    # ── Per-user cost ──
+    $userSkuList = @($assignedSkus -split ";\s*" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne "[UNLICENSED]" -and $_ -ne "[NOT IN DIRECTORY]" })
+    $ctx.SkuList = $userSkuList
+    $ctx.IsPhoneResource = ($userSkuList -contains "PHONESYSTEM_VIRTUALUSER" -and @($userSkuList | Where-Object { -not $SkuData.FreeSkuSet.Contains($_) -and $_ -ne "PHONESYSTEM_VIRTUALUSER" }).Count -eq 0)
+    $ctx.HasCpcEnterprise = @($userSkuList | Where-Object { $_ -match '^(CPC_E_|Windows_365_E_)' }).Count -gt 0
+
+    [decimal]$userMonthlyCost = 0
+    foreach ($sku in $userSkuList) { $userMonthlyCost += Get-SkuMonthlyPrice $sku }
+    $ctx.AnnualCost  = [math]::Round($userMonthlyCost * 12, 2)
+    $ctx.MonthlyCost = [math]::Round($userMonthlyCost, 2)
+
+    # License friendly names
+    if ($ctx.IsLicensed) {
+        $friendlyNames = foreach ($sku in ($assignedSkus -split ";\s*")) { Resolve-SkuFriendlyName $sku.Trim() }
+        $ctx.LicenseFriendly = ($friendlyNames | Sort-Object) -join "; "
+    } else {
+        $ctx.LicenseFriendly = $assignedSkus
+    }
+
+    # Unknown SKUs
+    $ctx.UnknownSkus  = @($userSkuList | Where-Object { -not (Test-SkuKnown $_) })
+    $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
+
+    # ── Effective entitlements ──
+    $effectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $disabledPlans = if ($SkuInventoryData.UserDisabledPlansMap.ContainsKey($upn)) { $SkuInventoryData.UserDisabledPlansMap[$upn] } else { $null }
+    foreach ($sku in $userSkuList) {
+        [void]$effectiveSkuSet.Add($sku)
+        if ($SkuData.SuiteIncludes.ContainsKey($sku)) {
+            foreach ($inc in $SkuData.SuiteIncludes[$sku]) {
+                if (-not $disabledPlans -or -not $disabledPlans.Contains($inc)) {
+                    [void]$effectiveSkuSet.Add($inc)
+                }
+            }
+        }
+    }
+    $ctx.EffectiveSkuSet = $effectiveSkuSet
+
+    # Entitlement flags
+    $ctx.HasExchangeEntitlement = ($effectiveSkuSet.Contains("EXCHANGESTANDARD") -or $effectiveSkuSet.Contains("EXCHANGEENTERPRISE") -or
+                                   $effectiveSkuSet.Contains("EXCHANGEDESKLESS") -or $effectiveSkuSet.Contains("EXCHANGE_S_DESKLESS"))
+    $ctx.HasTeamsEntitlement = $effectiveSkuSet.Contains("TEAMS1")
+
+    # ── Capabilities ──
+    $ctx.Capabilities = Merge-UserCapabilities -SkuList $userSkuList
+
+    # ── Cloud PC ──
+    $ctx.CpcUsageHours      = if ($SkuInventoryData.LkpCloudPcUsageHours.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcUsageHours[$upn] } else { $null }
+    $ctx.CpcDaysSinceSignIn = if ($SkuInventoryData.LkpCloudPcDaysSinceSignIn.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcDaysSinceSignIn[$upn] } else { $null }
+    $ctx.CpcNeverSignedIn   = if ($SkuInventoryData.LkpCloudPcNeverSignedIn.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcNeverSignedIn[$upn] } else { $false }
+    $ctx.CpcStatus          = if ($SkuInventoryData.LkpCloudPcStatus.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcStatus[$upn] } else { "" }
+
+    # ── Copilot ──
+    $ctx.CopilotUsage = $Lookups.CopilotUsage[$upn]
+
+    # ── Per-user accumulators (initialized, populated during scenario evaluation) ──
+    $ctx.EstimatedSavings  = 0
+    $ctx.EstimatedCompCost = 0
+    $ctx.DupAnnualWaste    = 0
+    $ctx.Tier1Savings      = $false
+    $ctx.HasAnyActivity    = $false
+
+    return $ctx
+}
+
+Export-ModuleMember -Function Build-UserContext

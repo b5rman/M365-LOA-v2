@@ -1,0 +1,601 @@
+# Helpers.psm1 - Utility functions and static data loading (Sections 2+3)
+# Extracted verbatim from M365-LOA.ps1 lines 311-899
+
+#region Utility Functions
+
+function ConvertTo-CsvLine {
+    param (
+        [PSCustomObject]$Row,
+        [string[]]$Columns
+    )
+    $parts = [string[]]::new($Columns.Count)
+    for ($i = 0; $i -lt $Columns.Count; $i++) {
+        $val = $Row.($Columns[$i])
+        if ($null -eq $val) {
+            $parts[$i] = '""'
+        } else {
+            [string]$s = $val.ToString()
+            if ($s -match '[",\r\n]') {
+                $parts[$i] = '"' + ($s -replace '"', '""') + '"'
+            } else {
+                $parts[$i] = $s
+            }
+        }
+    }
+    return $parts -join ','
+}
+
+function Write-Log {
+    param(
+        [string]$Message,
+        [ValidateSet('INFO','WARN','ERROR')]
+        [string]$Level = 'INFO',
+        [System.Management.Automation.ErrorRecord]$ErrorRecord
+    )
+    $stamp = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff')
+    $entry = "[$stamp] [$Level] $Message"
+    if ($ErrorRecord) {
+        $entry += "`n  Exception : $($ErrorRecord.Exception.GetType().FullName): $($ErrorRecord.Exception.Message)"
+        $entry += "`n  Category  : $($ErrorRecord.CategoryInfo.Category)"
+        $entry += "`n  Target    : $($ErrorRecord.CategoryInfo.TargetName)"
+        $entry += "`n  Line      : $($ErrorRecord.InvocationInfo.ScriptLineNumber)"
+        $entry += "`n  Statement : $($ErrorRecord.InvocationInfo.Line.Trim())"
+        $entry += "`n  Stack     :`n$($ErrorRecord.ScriptStackTrace)"
+        $inner = $ErrorRecord.Exception.InnerException
+        if ($inner) {
+            $entry += "`n  Inner     : $($inner.GetType().FullName): $($inner.Message)"
+        }
+    }
+    $entry = $entry -replace '(Bearer\s+)[A-Za-z0-9\-_\.]{20,}', '$1[REDACTED]'
+    $entry = $entry -replace '(eyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]*)', '[REDACTED-JWT]'
+    if ($script:logFile) {
+        try { Add-Content -Path $script:logFile -Value $entry -Encoding UTF8 -ErrorAction SilentlyContinue }
+        catch { }
+    }
+}
+
+function Invoke-GraphWithRetry {
+    param (
+        [string]$Method = "GET",
+        [string]$Uri,
+        [string]$Body,
+        [string]$ContentType,
+        [string]$OutputFilePath,
+        [string]$OutputType,
+        [hashtable]$Headers,
+        [int]$MaxRetries = 5,
+        [int]$BaseDelaySeconds = 2
+    )
+    $attempt = 0
+    while ($true) {
+        $attempt++
+        try {
+            $params = @{ Method = $Method; Uri = $Uri }
+            if ($Body)           { $params.Body           = $Body }
+            if ($ContentType)    { $params.ContentType    = $ContentType }
+            if ($OutputFilePath) { $params.OutputFilePath = $OutputFilePath }
+            if ($OutputType)     { $params.OutputType     = $OutputType }
+            if ($Headers)        { $params.Headers        = $Headers }
+            return (Invoke-MgGraphRequest @params)
+        } catch {
+            $statusCode = $null
+            if ($_.Exception.Response) {
+                $statusCode = [int]$_.Exception.Response.StatusCode
+            }
+            $isRetryable = ($statusCode -eq 429) -or ($statusCode -ge 500 -and $statusCode -lt 600)
+            if ($isRetryable -and $attempt -le $MaxRetries) {
+                $retryAfter = $BaseDelaySeconds * [math]::Pow(2, $attempt - 1)
+                if ($_.Exception.Response -and $_.Exception.Response.Headers) {
+                    try {
+                        $raHeader = $_.Exception.Response.Headers | Where-Object { $_.Key -eq 'Retry-After' }
+                        if ($raHeader -and $raHeader.Value) {
+                            $parsedRA = [int]($raHeader.Value | Select-Object -First 1)
+                            if ($parsedRA -gt 0) { $retryAfter = $parsedRA }
+                        }
+                    } catch { }
+                }
+                $retryAfter = [math]::Min($retryAfter, 120)
+                Write-Log "Graph API throttled/error ($statusCode) on $Uri - retry $attempt/$MaxRetries in ${retryAfter}s" -Level WARN
+                Write-Host "    Graph API throttled/error ($statusCode) - retry $attempt/$MaxRetries in ${retryAfter}s ..." -ForegroundColor Yellow
+                Start-Sleep -Seconds $retryAfter
+            } else {
+                throw
+            }
+        }
+    }
+}
+
+function Get-Intensity {
+    param([int]$Value, [int]$Low, [int]$High)
+    if ($Value -ge $High) { return "High" }
+    elseif ($Value -le $Low) { return "Low" }
+    else { return "Medium" }
+}
+
+function Parse-NumericField {
+    param([string]$Value)
+    $cleaned = $Value -replace '[^\d]',''
+    if ($cleaned) { return [int]$cleaned }
+    return 0
+}
+
+function Parse-DoubleField {
+    param([string]$Value)
+    if (-not $Value) { return 0 }
+    if ($Value -match ',\d{1,2}$' -and $Value -notmatch '\.\d') {
+        $cleaned = ($Value -replace '[^\d,]','') -replace ',','.'
+    } else {
+        $cleaned = $Value -replace '[^\d.]',''
+    }
+    if ($cleaned) { return [double]$cleaned }
+    return 0
+}
+
+function Import-CsvStripBom {
+    param ([string]$Path)
+    $raw = [System.IO.File]::ReadAllText($Path)
+    if ($raw.Length -gt 0 -and $raw[0] -eq [char]0xFEFF) {
+        $raw = $raw.Substring(1)
+    }
+    return @($raw | ConvertFrom-Csv)
+}
+
+function Download-GraphReport {
+    param (
+        [string]$ReportName,
+        [string]$Period
+    )
+    $tempFile = Join-Path $env:TEMP "$ReportName`_$((Get-Date).ToString('yyyyMMdd_HHmmss')).csv"
+    try {
+        $uri = "https://graph.microsoft.com/v1.0/reports/$ReportName(period='$Period')"
+        Invoke-GraphWithRetry -Method GET -Uri $uri -OutputFilePath $tempFile
+        $data = Import-CsvStripBom -Path $tempFile
+        Remove-Item $tempFile -Force -ErrorAction SilentlyContinue
+        Write-Host "    $ReportName : $($data.Count) rows" -ForegroundColor DarkGreen
+        return $data
+    } catch {
+        Write-Log "Failed to download $ReportName" -Level ERROR -ErrorRecord $_
+        Write-Warning "    Failed to download $ReportName : $($_.Exception.Message)"
+        Remove-Item $tempFile -Force -ErrorAction SilentlyContinue
+        return $null
+    }
+}
+
+function Download-GraphReportNoPeriod {
+    param ([string]$ReportName)
+    $tempFile = Join-Path $env:TEMP "$ReportName`_$((Get-Date).ToString('yyyyMMdd_HHmmss')).csv"
+    try {
+        $uri = "https://graph.microsoft.com/v1.0/reports/$ReportName"
+        Invoke-GraphWithRetry -Method GET -Uri $uri -OutputFilePath $tempFile
+        $data = Import-CsvStripBom -Path $tempFile
+        Remove-Item $tempFile -Force -ErrorAction SilentlyContinue
+        Write-Host "    $ReportName : $($data.Count) rows" -ForegroundColor DarkGreen
+        return $data
+    } catch {
+        Write-Log "Failed to download $ReportName" -Level ERROR -ErrorRecord $_
+        Write-Warning "    Failed to download $ReportName : $($_.Exception.Message)"
+        Remove-Item $tempFile -Force -ErrorAction SilentlyContinue
+        return $null
+    }
+}
+
+#endregion
+
+#region SKU Resolution Functions
+
+function Resolve-SkuFriendlyName {
+    param([string]$SkuPartNumber)
+    $clean = $SkuPartNumber -replace '[\u200B\uFEFF]', ''
+    if ($script:SkuData.FriendlyNames.ContainsKey($clean)) { return $script:SkuData.FriendlyNames[$clean] }
+    if ($script:SkuData.FriendlyNames.ContainsKey($SkuPartNumber)) { return $script:SkuData.FriendlyNames[$SkuPartNumber] }
+    return $clean
+}
+
+function Get-SkuMonthlyPrice {
+    param([string]$SkuPartNumber)
+    if ($script:SkuData.MonthlyPrices.ContainsKey($SkuPartNumber)) { return [decimal]$script:SkuData.MonthlyPrices[$SkuPartNumber] }
+    $clean = $SkuPartNumber -replace '[\u200B\uFEFF]', ''
+    if ($clean -ne $SkuPartNumber -and $script:SkuData.MonthlyPrices.ContainsKey($clean)) { return [decimal]$script:SkuData.MonthlyPrices[$clean] }
+    return [decimal]0.00
+}
+
+function Test-SkuKnown {
+    param([string]$SkuPartNumber)
+    $clean = $SkuPartNumber -replace '[\u200B\uFEFF]', ''
+    return ($script:SkuData.FriendlyNames.ContainsKey($SkuPartNumber) -or $script:SkuData.FriendlyNames.ContainsKey($clean) -or
+            $script:SkuData.MonthlyPrices.ContainsKey($SkuPartNumber) -or $script:SkuData.MonthlyPrices.ContainsKey($clean))
+}
+
+function Get-PlanCapabilities {
+    param([string]$SkuPartNumber)
+    if ($script:SkuData.PlanCapabilities.ContainsKey($SkuPartNumber)) { return $script:SkuData.PlanCapabilities[$SkuPartNumber] }
+    if ($script:SkuData.PlanCapabilityAliases.ContainsKey($SkuPartNumber)) {
+        return $script:SkuData.PlanCapabilities[$script:SkuData.PlanCapabilityAliases[$SkuPartNumber]]
+    }
+    return $null
+}
+
+function Merge-UserCapabilities {
+    param([string[]]$SkuList)
+    $merged = @{
+        DefenderForO365 = $false; DefenderForEndpoint = $false
+        DefenderForIdentity = $false; CloudAppSecurity = $false
+        DLP = $false; AIPPlan1 = $false; AIPPlan2 = $false
+        eDiscoveryStandard = $false; eDiscoveryPremium = $false
+        AuditStandard = $false; AuditPremium = $false
+        InsiderRisk = $false; IntunePlan1 = $false
+        EntraIdTier = "Free"
+        MdoP1 = $false; MdoP2 = $false
+        MdeP1 = $false; MdeP2OrBusiness = $false
+        Mdi = $false; MdcApps = $false; Xdr = $false
+        DlpEmailFiles = $false; DlpTeams = $false; EndpointDlp = $false
+    }
+    $entraRank = @{ "Free" = 0; "P1" = 1; "P2" = 2 }
+    foreach ($sku in $SkuList) {
+        $caps = Get-PlanCapabilities $sku
+        if (-not $caps) { continue }
+        foreach ($field in @("DefenderForO365","DefenderForEndpoint","DefenderForIdentity",
+                             "CloudAppSecurity","DLP","AIPPlan1","AIPPlan2",
+                             "eDiscoveryStandard","eDiscoveryPremium",
+                             "AuditStandard","AuditPremium","InsiderRisk","IntunePlan1",
+                             "MdoP1","MdoP2","MdeP1","MdeP2OrBusiness",
+                             "Mdi","MdcApps","Xdr",
+                             "DlpEmailFiles","DlpTeams","EndpointDlp")) {
+            if ($caps.ContainsKey($field) -and $caps[$field] -eq $true) {
+                $merged[$field] = $true
+            }
+        }
+        if ($caps.ContainsKey("EntraIdTier")) {
+            $capRank = if ($entraRank.ContainsKey($caps["EntraIdTier"])) { $entraRank[$caps["EntraIdTier"]] } else { 0 }
+            $curRank = if ($entraRank.ContainsKey($merged["EntraIdTier"])) { $entraRank[$merged["EntraIdTier"]] } else { 0 }
+            if ($capRank -gt $curRank) { $merged["EntraIdTier"] = $caps["EntraIdTier"] }
+        }
+    }
+    return $merged
+}
+
+#endregion
+
+#region Static Data Initialization
+
+function Initialize-SkuData {
+    <#
+    .SYNOPSIS
+        Loads all SKU reference data (pricing, friendly names, suite mappings, capabilities).
+        Returns a hashtable containing all reference data structures.
+    .PARAMETER ScriptRoot
+        Root directory where M365SkuData.json and M365SkuPricing.csv are located.
+    .PARAMETER PricingCsvPath
+        Optional override path for SKU pricing CSV.
+    .PARAMETER SkuDataPath
+        Optional override path for M365SkuData.json.
+    .PARAMETER SkuStalenessDays
+        Days threshold for staleness warning (default: 90).
+    .PARAMETER ForceSkuRefresh
+        If set, abort when SKU data is missing or stale.
+    .PARAMETER RulePackPath
+        Optional override path for LOA_RulePack_M365.json.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$ScriptRoot,
+        [string]$PricingCsvPath,
+        [string]$SkuDataPath,
+        [int]$SkuStalenessDays = 90,
+        [switch]$ForceSkuRefresh,
+        [string]$RulePackPath
+    )
+
+    # ── Minimal fallback friendly names ──
+    $skuFriendlyNames = @{
+        "SPE_E3" = "Microsoft 365 E3"; "SPE_E5" = "Microsoft 365 E5"; "SPE_F1" = "Microsoft 365 F3"
+        "SPB" = "Microsoft 365 Business Premium"; "ENTERPRISEPACK" = "Office 365 E3"
+        "OFFICESUBSCRIPTION" = "Microsoft 365 Apps for Enterprise"
+    }
+
+    # ── Monthly EUR list prices (from CSV) ──
+    $skuMonthlyPrices = @{}
+    $pricingCsvDefault = Join-Path $ScriptRoot "M365SkuPricing.csv"
+    $_pricingCsvFile   = if ($PricingCsvPath) { $PricingCsvPath } else { $pricingCsvDefault }
+    if (Test-Path $_pricingCsvFile) {
+        $csvPrices = Import-Csv $_pricingCsvFile
+        foreach ($row in $csvPrices) {
+            if ($row.SkuPartNumber -and $row.MonthlyPriceEUR) {
+                $skuMonthlyPrices[$row.SkuPartNumber] = [decimal]$row.MonthlyPriceEUR
+            }
+        }
+        Write-Host "  Loaded $(@($csvPrices).Count) SKU price(s) from $_pricingCsvFile" -ForegroundColor Green
+    } else {
+        Write-Warning "SKU pricing CSV not found: $_pricingCsvFile - all SKUs will default to EUR 0.00."
+    }
+
+    # ── M365SkuData.json ──
+    $skuJsonPath = if ($SkuDataPath) { $SkuDataPath } else { Join-Path $ScriptRoot "M365SkuData.json" }
+    $skuDataDate = $null
+    $skuDataAge  = -1
+    $skuDataLoaded = $false
+    $jsonData = $null
+
+    if (Test-Path $skuJsonPath) {
+        try {
+            $jsonRaw  = Get-Content $skuJsonPath -Raw -ErrorAction Stop
+            $jsonData = $jsonRaw | ConvertFrom-Json
+            if ($jsonData.PSObject.Properties['skuFriendlyNames'] -and $jsonData.skuFriendlyNames) {
+                foreach ($prop in $jsonData.skuFriendlyNames.PSObject.Properties) {
+                    $skuFriendlyNames[$prop.Name] = $prop.Value
+                }
+            }
+            if ($jsonData.PSObject.Properties['skuMonthlyPricesEUR']) {
+                foreach ($prop in $jsonData.skuMonthlyPricesEUR.PSObject.Properties) {
+                    $skuMonthlyPrices[$prop.Name] = [decimal]$prop.Value
+                }
+            }
+            $skuDataLoaded = $true
+            $metaProp = $jsonData.PSObject.Properties['_meta']
+            if ($metaProp -and $metaProp.Value -match 'Last updated:\s*(?<skuDate>\d{4}-\d{2}-\d{2})') {
+                $skuDataDate = [datetime]::ParseExact($Matches['skuDate'], 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+                $skuDataAge  = [int](New-TimeSpan -Start $skuDataDate -End (Get-Date)).TotalDays
+                if ($skuDataAge -gt $SkuStalenessDays) {
+                    Write-Warning "M365SkuData.json is $skuDataAge days old (threshold: ${SkuStalenessDays}d). Re-run _extract_sku_names.ps1 to refresh."
+                }
+            }
+            $skuNameCount  = if ($jsonData.PSObject.Properties['skuFriendlyNames']) { @($jsonData.skuFriendlyNames.PSObject.Properties).Count } else { 0 }
+            $skuPriceCount = if ($jsonData.PSObject.Properties['skuMonthlyPricesEUR']) { @($jsonData.skuMonthlyPricesEUR.PSObject.Properties).Count } else { 0 }
+            Write-Host "  Loaded SKU naming/pricing from $skuJsonPath ($skuNameCount names, $skuPriceCount prices)" -ForegroundColor Green
+        } catch {
+            Write-Log "Failed to parse SKU JSON ($skuJsonPath)" -Level ERROR -ErrorRecord $_
+            Write-Warning "Failed to parse SKU JSON ($skuJsonPath): $($_.Exception.Message) - using CSV pricing only."
+        }
+    } elseif ($SkuDataPath) {
+        Write-Warning "SKU data file not found: $SkuDataPath - using CSV pricing only."
+    }
+
+    # ── ForceSkuRefresh gate ──
+    if ($ForceSkuRefresh) {
+        $abortReason = $null
+        if (-not (Test-Path $skuJsonPath)) { $abortReason = "M365SkuData.json not found at $skuJsonPath." }
+        elseif (-not $skuDataLoaded)       { $abortReason = "M365SkuData.json failed to load." }
+        elseif ($skuDataAge -lt 0)         { $abortReason = "M365SkuData.json has no 'Last updated' date in _meta." }
+        elseif ($skuDataAge -gt $SkuStalenessDays) { $abortReason = "SKU data is ${skuDataAge}d old (threshold: ${SkuStalenessDays}d)." }
+        if ($abortReason) {
+            throw "ABORT (-ForceSkuRefresh): $abortReason Re-run _extract_sku_names.ps1 to refresh."
+        }
+    }
+
+    # ── Suite includes (inline fallbacks + JSON overrides) ──
+    $suiteIncludes = @{
+        "SPE_E3" = @("EXCHANGESTANDARD","EXCHANGEENTERPRISE","EXCHANGE_ARCHIVE","SHAREPOINTSTANDARD","SHAREPOINTENTERPRISE","MCOSTANDARD","OFFICESUBSCRIPTION","INTUNE_A","AAD_PREMIUM","RIGHTSMANAGEMENT","ATP_ENTERPRISE","MDE_LITE","FLOW_FREE","POWERAPPS_VIRAL","STREAM","TEAMS1","TEAMS_EXPLORATORY")
+        "SPE_E5" = @("EXCHANGESTANDARD","EXCHANGEENTERPRISE","EXCHANGE_ARCHIVE","SHAREPOINTSTANDARD","SHAREPOINTENTERPRISE","MCOSTANDARD","OFFICESUBSCRIPTION","INTUNE_A","AAD_PREMIUM","AAD_PREMIUM_P2","EMSPREMIUM","RIGHTSMANAGEMENT","ATP_ENTERPRISE","THREAT_INTELLIGENCE","MCOEV","MCOMEETADV","INFORMATION_PROTECTION_COMPLIANCE","POWER_BI_PRO","ATA","ADALLOM_S_STANDALONE","WIN_DEF_ATP","FLOW_FREE","POWERAPPS_VIRAL","STREAM","TEAMS1","TEAMS_EXPLORATORY")
+        "SPB" = @("EXCHANGESTANDARD","EXCHANGE_ARCHIVE","SHAREPOINTSTANDARD","MCOSTANDARD","O365_BUSINESS","INTUNE_A","AAD_PREMIUM","ATP_ENTERPRISE","MDE_SMB","RIGHTSMANAGEMENT")
+        "O365_BUSINESS_ESSENTIALS" = @("EXCHANGESTANDARD","SHAREPOINTSTANDARD","MCOSTANDARD","TEAMS1")
+        "SMB_BUSINESS_ESSENTIALS"  = @("EXCHANGESTANDARD","SHAREPOINTSTANDARD","MCOSTANDARD","TEAMS1")
+        "M365_BUSINESS_BASIC"      = @("EXCHANGESTANDARD","SHAREPOINTSTANDARD","MCOSTANDARD","TEAMS1")
+        "O365_BUSINESS_PREMIUM"    = @("EXCHANGESTANDARD","SHAREPOINTSTANDARD","MCOSTANDARD","O365_BUSINESS","INTUNE_A","AAD_PREMIUM","TEAMS1")
+        "M365_BUSINESS_STANDARD"   = @("EXCHANGESTANDARD","SHAREPOINTSTANDARD","MCOSTANDARD","O365_BUSINESS","TEAMS1")
+    }
+
+    $addOnBundles = [System.Collections.Generic.HashSet[string]]::new(
+        [string[]]@("EMS","EMSPREMIUM",
+                    "IDENTITY_THREAT_PROTECTION","IDENTITY_THREAT_PROTECTION_FOR_EMS_E5",
+                    "SPE_F5_SEC","SPE_F5_SECCOMP","M365_SECURITY_COMPLIANCE_FOR_FLW",
+                    "DEFENDER_SUITE_FLW","PURVIEW_SUITE_FLW",
+                    "M365_DEFENDER_SUITE_BUSINESS","M365_PURVIEW_SUITE_BUSINESS",
+                    "ENTRA_SUITE","INTUNE_SUITE"),
+        [StringComparer]::OrdinalIgnoreCase)
+
+    $skuCoverageAliases = @{ "ADALLOM_STANDALONE"="ADALLOM_S_STANDALONE"; "DEFENDER_ENDPOINT_P1"="MDE_LITE"; "DEFENDER_ENDPOINT_P2"="WIN_DEF_ATP"; "DEFENDER_BUSINESS"="MDE_SMB"; "MDE_SMB"="WIN_DEF_ATP" }
+
+    $planCapabilities = @{}
+    $planCapabilityAliases = @{
+        "MICROSOFT365_E3" = "SPE_E3"; "MICROSOFT365_E5" = "SPE_E5"; "DEVELOPERPACK_E5" = "SPE_E5"
+        "SMB_BUSINESS_ESSENTIALS" = "O365_BUSINESS_ESSENTIALS"; "M365_BUSINESS_BASIC" = "O365_BUSINESS_ESSENTIALS"
+        "M365_BUSINESS_STANDARD" = "O365_BUSINESS_PREMIUM"; "SMB_BUSINESS_PREMIUM" = "O365_BUSINESS_PREMIUM"
+        "SMB_BUSINESS" = "O365_BUSINESS"
+    }
+
+    # ── Phase 2: Load licensing matrices from M365SkuData.json ──
+    $premiumSuites = @("SPE_E3","SPE_E5","ENTERPRISEPACK","ENTERPRISEPREMIUM","MICROSOFT365_E3","MICROSOFT365_E5",
+                        "SPE_E5_NOPSTNCONF","ENTERPRISEPREMIUM_NOPSTNCONF",
+                        "M365EDU_A3_FACULTY","M365EDU_A3_STUDENT","M365EDU_A5_FACULTY","M365EDU_A5_STUDENT","M365EDU_A5_STUUSEBNFT")
+
+    if ($skuDataLoaded -and $jsonData) {
+        if ($jsonData.PSObject.Properties['suiteIncludes']) {
+            foreach ($prop in $jsonData.suiteIncludes.PSObject.Properties) {
+                $suiteIncludes[$prop.Name] = @($prop.Value)
+            }
+        }
+        if ($jsonData.PSObject.Properties['planCapabilities']) {
+            foreach ($prop in $jsonData.planCapabilities.PSObject.Properties) {
+                $ht = @{}
+                foreach ($cap in $prop.Value.PSObject.Properties) {
+                    $val = $cap.Value
+                    if ($cap.Name -eq 'MaxUsers' -and $val -eq 0) { $val = [int]::MaxValue }
+                    $ht[$cap.Name] = $val
+                }
+                $planCapabilities[$prop.Name] = $ht
+            }
+        }
+        if ($jsonData.PSObject.Properties['planCapabilityAliases']) {
+            foreach ($prop in $jsonData.planCapabilityAliases.PSObject.Properties) {
+                $planCapabilityAliases[$prop.Name] = $prop.Value
+            }
+        }
+        if ($jsonData.PSObject.Properties['addOnBundles']) {
+            foreach ($item in $jsonData.addOnBundles) { [void]$addOnBundles.Add($item) }
+        }
+        if ($jsonData.PSObject.Properties['premiumSuites']) {
+            $premiumSuites = @($jsonData.premiumSuites)
+        }
+        if ($jsonData.PSObject.Properties['skuCoverageAliases']) {
+            foreach ($prop in $jsonData.skuCoverageAliases.PSObject.Properties) {
+                $skuCoverageAliases[$prop.Name] = $prop.Value
+            }
+        }
+        Write-Host "  Loaded licensing matrices: $($suiteIncludes.Count) suites, $($planCapabilities.Count) capability profiles, $($planCapabilityAliases.Count) aliases" -ForegroundColor Green
+    } elseif (-not $skuDataLoaded) {
+        Write-Warning "M365SkuData.json not loaded - using minimal inline fallbacks."
+    }
+
+    # ── LOA Rule Pack ──
+    $rulePackData  = $null
+    $manualRules   = @()
+    $rulePackDocs  = @{}
+    $rulePackJsonPath = if ($RulePackPath) { $RulePackPath } else { Join-Path $ScriptRoot "LOA_RulePack_M365.json" }
+    if (Test-Path $rulePackJsonPath) {
+        try {
+            $rulePackRaw  = Get-Content $rulePackJsonPath -Raw -ErrorAction Stop
+            $rulePackData = $rulePackRaw | ConvertFrom-Json
+            $manualRules  = @($rulePackData.rules | Where-Object { $_.automationLevel -eq "MANUAL" })
+            if ($rulePackData.docs) {
+                foreach ($doc in $rulePackData.docs) { $rulePackDocs[$doc.id] = $doc }
+            }
+            Write-Host "  LOA Rule Pack loaded: $($rulePackData.rules.Count) rules ($($manualRules.Count) manual audit items)." -ForegroundColor Green
+        } catch {
+            Write-Warning "  Could not load LOA Rule Pack: $($_.Exception.Message)"
+            $rulePackData = $null
+            $manualRules  = @()
+        }
+    }
+
+    # ── Static reference lists ──
+    $e5AddOns = @("THREAT_INTELLIGENCE","MCOEV","MCOMEETADV",
+                  "AAD_PREMIUM_P2","INFORMATION_PROTECTION_COMPLIANCE","POWER_BI_PRO",
+                  "WIN_DEF_ATP","DEFENDER_ENDPOINT_P2",
+                  "ATA","ADALLOM_STANDALONE",
+                  "IDENTITY_THREAT_PROTECTION","IDENTITY_THREAT_PROTECTION_FOR_EMS_E5")
+    $e3Suites = @("SPE_E3","ENTERPRISEPACK","MICROSOFT365_E3","M365EDU_A3_FACULTY","M365EDU_A3_STUDENT",
+                  "Microsoft_365_E3_(no_Teams)","O365_w/o Teams Bundle_M3",
+                  "O365_w/o_Teams_Bundle_E3","Office_365_E3_(no_Teams)")
+
+    $expensiveStandalone = @{
+        "VISIOCLIENT"         = "Visio Plan 2"
+        "VISIOONLINE_PLAN1"   = "Visio Plan 1"
+        "PROJECTPROFESSIONAL" = "Planner and Project Plan 3"
+        "PROJECTPREMIUM"      = "Planner and Project Plan 5"
+        "PROJECTESSENTIALS"   = "Project Online Essentials"
+        "POWER_BI_PRO"        = "Power BI Pro"
+        "POWER_BI_PREMIUM_P"  = "Power BI Premium Per User"
+        "Microsoft_Teams_Premium" = "Teams Premium"
+    }
+
+    $teamsPhoneSkus  = [System.Collections.Generic.HashSet[string]]::new(
+        [string[]]@("MCOEV","MCOEV_DOD","MCOEV_GOV","PHONESYSTEM_VIRTUALUSER",
+                    "MCOTEAMS_ESSENTIALS","TEAMS_PHONE_STANDARD"),
+        [System.StringComparer]::OrdinalIgnoreCase)
+    $callingPlanSkus = [System.Collections.Generic.HashSet[string]]::new(
+        [string[]]@("MCOPSTN1","MCOPSTN2","MCOPSTN5","MCOPSTN_5","MCOPSTNC",
+                    "MCOPSTN_1_GOV","MCOPSTN_2_GOV"),
+        [System.StringComparer]::OrdinalIgnoreCase)
+
+    $copilotProductivitySkus = @("MICROSOFT_COPILOT","Microsoft_365_Copilot","SPE_E3_RPA1")
+    $copilotBusinessSkus     = @("Microsoft_365_Copilot_Business")
+    $copilotSecuritySkus     = @("MICROSOFT_SECURITY_COPILOT")
+    $copilotStudioSkus       = @("COPILOT_STUDIO")
+
+    $businessFamilySkus = @("O365_BUSINESS","O365_BUSINESS_ESSENTIALS","O365_BUSINESS_PREMIUM",
+                            "SMB_BUSINESS","SMB_BUSINESS_ESSENTIALS","SMB_BUSINESS_PREMIUM",
+                            "SPB","M365_BUSINESS_BASIC","M365_BUSINESS_STANDARD")
+
+    $exoPlan2Skus = @("EXCHANGEENTERPRISE","EXCHANGE_S_ENTERPRISE")
+
+    $businessNoSecurity = @("O365_BUSINESS_ESSENTIALS","SMB_BUSINESS_ESSENTIALS",
+                            "O365_BUSINESS_PREMIUM","SMB_BUSINESS_PREMIUM",
+                            "O365_BUSINESS","SMB_BUSINESS",
+                            "M365_BUSINESS_BASIC","M365_BUSINESS_STANDARD",
+                            "Microsoft_365_Business_Basic_(no Teams)",
+                            "Microsoft_365_Business_Basic_EEA_(no_Teams)",
+                            "MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS",
+                            "Microsoft_365_Business_Standard_EEA_(no_Teams)",
+                            "Office_365_w/o_Teams_Bundle_Business_Standard")
+    $businessPremiumSkus = @("SPB","Office_365_w/o_Teams_Bundle_Business_Premium",
+                            "Microsoft_365_ Business_ Premium_(no Teams)")
+
+    $entraGovSkus   = @("ENTRA_ID_GOVERNANCE","ENTRA_ID_GOVERNANCE_P2",
+                         "ENTRA_ID_GOVERNANCE_FLW","ENTRA_ID_GOVERNANCE_P2_FLW")
+    $entraSuiteSkus = @("ENTRA_SUITE","ENTRA_SUITE_FLW")
+    $intuneSuiteSkus = @("INTUNE_SUITE","INTUNE_REMOTE_HELP","INTUNE_ADVANCED_ANALYTICS",
+                          "INTUNE_EPM","INTUNE_CLOUD_PKI")
+    $audit10YearSkus = @("COMPLIANCE_AUDIT_10YEAR","M365_COMPLIANCE_AUDIT_10YEAR")
+    $privaSkus       = @("PRIVA_RISK_MANAGEMENT","PRIVA_SUBJECT_RIGHTS_REQUEST",
+                          "PRIVACY_MANAGEMENT","PRIVACY_MANAGEMENT_RISK")
+    $flwDefenderSkus = @("DEFENDER_ENDPOINT_P1_FLW","DEFENDER_ENDPOINT_P2_FLW",
+                          "MDO_P1_FLW","MDO_P2_FLW","DEFENDER_SUITE_FLW")
+    $advancedSecCompAddons = [System.Collections.Generic.HashSet[string]]::new(
+        [string[]]($entraGovSkus + $entraSuiteSkus + $intuneSuiteSkus + $audit10YearSkus + $privaSkus),
+        [StringComparer]::OrdinalIgnoreCase)
+
+    $businessStandardSkus = @("O365_BUSINESS_PREMIUM","SMB_BUSINESS_PREMIUM",
+                              "M365_BUSINESS_STANDARD",
+                              "Microsoft_365_Business_Standard_EEA_(no_Teams)",
+                              "MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS",
+                              "Office_365_w/o_Teams_Bundle_Business_Standard")
+
+    # Build the free SKU set (SKUs with zero cost)
+    $freeSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($k in $skuMonthlyPrices.Keys) {
+        if ($skuMonthlyPrices[$k] -eq 0) { [void]$freeSkuSet.Add($k) }
+    }
+
+    # ── Store in module-scoped variable for SKU resolution functions ──
+    $script:SkuData = @{
+        FriendlyNames        = $skuFriendlyNames
+        MonthlyPrices        = $skuMonthlyPrices
+        SuiteIncludes        = $suiteIncludes
+        AddOnBundles         = $addOnBundles
+        SkuCoverageAliases   = $skuCoverageAliases
+        PlanCapabilities     = $planCapabilities
+        PlanCapabilityAliases = $planCapabilityAliases
+        PremiumSuites        = $premiumSuites
+        E5AddOns             = $e5AddOns
+        E3Suites             = $e3Suites
+        ExpensiveStandalone  = $expensiveStandalone
+        TeamsPhoneSkus       = $teamsPhoneSkus
+        CallingPlanSkus      = $callingPlanSkus
+        CopilotProductivitySkus = $copilotProductivitySkus
+        CopilotBusinessSkus  = $copilotBusinessSkus
+        CopilotSecuritySkus  = $copilotSecuritySkus
+        CopilotStudioSkus    = $copilotStudioSkus
+        BusinessFamilySkus   = $businessFamilySkus
+        ExoPlan2Skus         = $exoPlan2Skus
+        BusinessNoSecurity   = $businessNoSecurity
+        BusinessPremiumSkus  = $businessPremiumSkus
+        EntraGovSkus         = $entraGovSkus
+        EntraSuiteSkus       = $entraSuiteSkus
+        IntuneSuiteSkus      = $intuneSuiteSkus
+        Audit10YearSkus      = $audit10YearSkus
+        PrivaSkus            = $privaSkus
+        FlwDefenderSkus      = $flwDefenderSkus
+        AdvancedSecCompAddons = $advancedSecCompAddons
+        BusinessStandardSkus = $businessStandardSkus
+        FreeSkuSet           = $freeSkuSet
+        SkuDataLoaded        = $skuDataLoaded
+        SkuDataDate          = $skuDataDate
+        SkuDataAge           = $skuDataAge
+        RulePackData         = $rulePackData
+        ManualRules          = $manualRules
+        RulePackDocs         = $rulePackDocs
+    }
+
+    return $script:SkuData
+}
+
+#endregion
+
+Export-ModuleMember -Function @(
+    'ConvertTo-CsvLine',
+    'Write-Log',
+    'Invoke-GraphWithRetry',
+    'Get-Intensity',
+    'Parse-NumericField',
+    'Parse-DoubleField',
+    'Import-CsvStripBom',
+    'Download-GraphReport',
+    'Download-GraphReportNoPeriod',
+    'Resolve-SkuFriendlyName',
+    'Get-SkuMonthlyPrice',
+    'Test-SkuKnown',
+    'Get-PlanCapabilities',
+    'Merge-UserCapabilities',
+    'Initialize-SkuData'
+)

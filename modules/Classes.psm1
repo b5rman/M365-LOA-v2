@@ -1,0 +1,191 @@
+﻿# Classes.psm1 â€” Core type definitions for M365-LOA v0.8
+# UserContext replaces 50+ loose per-user variables with a single typed object.
+# Recommendation is the standard return type from scenario Evaluate blocks.
+
+class Recommendation {
+    [string]$Tag                              # e.g., 'DORMANT'
+    [string]$Category                         # e.g., 'Dormant'
+    [string]$Text                             # Human-readable description
+    [decimal]$Savings                         # Annual savings (EUR)
+    [decimal]$ComplianceCost                  # Compliance cost (EUR)
+    [string]$Confidence                       # High/Medium/Review
+    [int]$Tier                                # 1=removal, 2=right-sizing, 3=compliance
+    [int]$Priority                            # For primary category selection (lower = wins)
+}
+
+class UserContext {
+    # â”€â”€ Identity â”€â”€
+    [string]$UPN
+    [string]$DisplayName
+    [string]$Department
+    [string]$UserType                         # Member/Guest
+    [bool]$IsAccountEnabled
+    [bool]$IsGuest
+    [bool]$IsGuestWithLicense
+
+    # â”€â”€ Account classification â”€â”€
+    [bool]$IsSharedMailbox
+    [bool]$IsRoomOrEquipment
+    [bool]$IsPhoneResource
+    [bool]$IsAdmin
+    [bool]$IsLowPrivAdmin
+    [string]$AdminRoles                       # Raw role names (comma-joined)
+    [string]$AdminRolesDisplay                # Filtered for display (no GUIDs)
+    [string]$AdminPrivilegeLevel              # High/Low/''
+
+    # â”€â”€ License state â”€â”€
+    [bool]$IsLicensed
+    [string]$AssignedSkus                     # Raw semicolon-joined SKU part numbers
+    [string]$LicenseFriendly                  # Friendly name version
+    [string[]]$SkuList                        # Parsed array of SKU part numbers
+    [System.Collections.Generic.HashSet[string]]$EffectiveSkuSet  # Service-plan-level entitlements
+    [decimal]$MonthlyCost
+    [decimal]$AnnualCost
+    [string]$LicenseAssignmentPath            # Direct/Group/Both
+    [bool]$HasOverlap                         # Direct+Group overlap detected
+    [string]$OverlappingSkus                  # Friendly names of overlapping SKUs
+    [System.Collections.Generic.List[string]]$OverlappingPartNums
+    [string]$LicenseGroups                    # Group names
+    [string]$LicenseErrors                    # Assignment errors
+    [string]$LastLicenseChange                # yyyy-MM-dd
+    [bool]$HasUnknownSku
+    [string[]]$UnknownSkus
+    [hashtable]$Capabilities                  # From Merge-UserCapabilities
+
+    # â”€â”€ Sign-in & activity â”€â”€
+    [bool]$IsDormant
+    [string]$LastSignIn
+    [string]$DaysSinceSignIn
+    [string]$LastNonInteractiveSignIn
+    [string]$DaysSinceNonInteractive
+    [bool]$HasRecentNonInteractive
+    [bool]$HasAnyActivity
+    [bool]$SignInDataLoaded
+
+    # â”€â”€ Usage metrics (raw report rows) â”€â”€
+    [object]$ActiveUser                       # $lkpActiveUser row
+    [object]$M365App                          # $lkpM365App row
+    [object]$Email                            # $lkpEmail row
+    [object]$Teams                            # $lkpTeams row
+    [object]$OneDrive                         # $lkpOneDrive row
+    [object]$SharePoint                       # $lkpSharePoint row
+    [object]$Mailbox                          # $lkpMailbox row
+    [object]$EmailApp                         # $lkpEmailApp row
+    [object]$ODUsage                          # $lkpODUsage row
+    [object]$TeamsDevice                      # $lkpTeamsDevice row
+
+    # â”€â”€ Derived activity flags â”€â”€
+    [bool]$UsesDesktop
+    [bool]$UsesWeb
+    [bool]$UsesMobile
+    [bool]$NoDesktopApps                      # Web only (no desktop)
+    [bool]$UsesMobileOnly
+    [string[]]$DesktopApps
+    [string[]]$WebApps
+    [string[]]$MobileApps
+
+    # â”€â”€ Email metrics â”€â”€
+    [int]$EmailSend
+    [int]$EmailReceive
+    [int]$EmailRead
+    [int]$EmailTotal
+    [string]$EmailIntensity
+
+    # â”€â”€ Teams metrics â”€â”€
+    [int]$TeamsChatMsg
+    [int]$TeamsPrivateMsg
+    [int]$TeamsCalls
+    [int]$TeamsMeetings
+    [int]$TeamsMeetingsOrganized
+    [int]$TeamsTotal
+    [string]$TeamsIntensity
+
+    # â”€â”€ OneDrive metrics â”€â”€
+    [int]$ODViewed
+    [int]$ODSynced
+    [int]$ODShared
+    [int]$ODTotal
+    [string]$ODIntensity
+    [object]$ODStorageMB
+    [int]$ODFileCount
+
+    # â”€â”€ SharePoint metrics â”€â”€
+    [int]$SPViewed
+    [int]$SPShared
+    [int]$SPPages
+    [int]$SPTotal
+    [string]$SPIntensity
+
+    # â”€â”€ Mailbox properties â”€â”€
+    [string]$MailboxType
+    [object]$MailboxSizeMB
+    [int]$MailboxItemCount
+    [string]$MailboxHasArchive
+    [bool]$IsLitigationHold
+    [string]$ArchiveStatus
+    [bool]$AutoExpandingArchive
+    [string]$ForwardingTarget
+    [bool]$DeliverAndForward
+
+    # â”€â”€ Email client usage â”€â”€
+    [string]$EmailClientsStr
+    [bool]$UsesOutlookDesktop
+    [bool]$UsesOutlookWeb
+    [bool]$NoOutlookDesktop                   # OWA only (no desktop Outlook)
+
+    # â”€â”€ Teams device platforms â”€â”€
+    [string]$TeamsPlatStr
+    [bool]$TeamsUsesDesktop
+    [bool]$TeamsUsesWeb
+    [bool]$TeamsUsesMobile
+    [bool]$TeamsNoDesktop                     # Teams web/mobile only
+
+    # â”€â”€ Activations â”€â”€
+    [string]$ActivatedPlatforms
+    [string]$ActivatedProducts
+
+    # â”€â”€ Policy coverage â”€â”€
+    [string]$CaPolicies                       # General CA (P1)
+    [string]$RiskPolicies                     # Risk-based CA (P2)
+    [bool]$MatchedScopedCaPolicy
+    [bool]$MatchedScopedRiskPolicy
+    [string]$MdoPolicyCoverage                # Raw MDO sources
+    [string]$MdoPolicySummary                 # Customer-friendly MDO summary
+    [bool]$MdoCoverageNonBuiltIn
+    [bool]$MdoSharedDomainOk
+    [string]$MdoUpnNote
+
+    # â”€â”€ Entitlement flags â”€â”€
+    [bool]$HasExchangeEntitlement
+    [bool]$HasTeamsEntitlement
+
+    # â”€â”€ PIM â”€â”€
+    [string]$PimEligibleRoles
+    [string]$PimActiveRoles
+
+    # â”€â”€ Cloud PC â”€â”€
+    [bool]$HasCpcEnterprise
+    [object]$CpcUsageHours
+    [object]$CpcDaysSinceSignIn
+    [bool]$CpcNeverSignedIn
+    [string]$CpcStatus
+
+    # â”€â”€ Copilot â”€â”€
+    [object]$CopilotUsage
+    [string]$CopilotActiveApps
+
+    # â”€â”€ Missing data â”€â”€
+    [string[]]$MissingDataSources
+    [string]$MissingDataSourcesStr
+
+    # â”€â”€ Per-user accumulators (set during scenario evaluation) â”€â”€
+    [decimal]$EstimatedSavings
+    [decimal]$EstimatedCompCost
+    [decimal]$DupAnnualWaste
+    [bool]$Tier1Savings                       # Set true when any full-cost-removal rec fires
+
+    # â”€â”€ User object reference â”€â”€
+    [object]$UserObj                          # Raw Entra user object
+}
+
+Export-ModuleMember -Function @()
