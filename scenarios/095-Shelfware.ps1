@@ -1,0 +1,68 @@
+# 095-Shelfware.ps1 — Visio/Project/Power BI/Teams Premium shelfware
+# Source: M365-LOA.ps1 lines 4831-4916
+@{
+    Tag = 'SHELFWARE'; Category = 'Shelfware'; Tier = 2; Confidence = 'High'; Priority = 95
+    DependsOn = @('ActivityData')
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        if (-not $ctx.IsLicensed) { return $null }
+
+        $expensiveStandalone = $tenant.SkuData.ExpensiveStandalone
+        $results = [System.Collections.Generic.List[Recommendation]]::new()
+        $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
+
+        $shelfwareProductMap = @{
+            "VISIOCLIENT" = "Visio"; "PROJECTPROFESSIONAL" = "Project"; "PROJECTPREMIUM" = "Project"
+        }
+
+        foreach ($sku in $ctx.SkuList) {
+            if (-not $expensiveStandalone.ContainsKey($sku)) { continue }
+
+            # Teams Premium: organizer-driven
+            if ($sku -eq "Microsoft_Teams_Premium") {
+                if ($ctx.TeamsMeetingsOrganized -lt 3) {
+                    $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
+                    $mtgNote = if ($ctx.TeamsMeetingsOrganized -eq 0) { "organized 0 meetings" } else { "organized only $($ctx.TeamsMeetingsOrganized) meeting(s)" }
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "INACTIVE ADD-ON - $($expensiveStandalone[$sku]) license assigned but $mtgNote in $reportPeriod. Premium features are organizer-driven. Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Savings = $shelfCost; $rec.Confidence = 'High'; $rec.Tier = 2
+                    $results.Add($rec)
+                }
+                continue
+            }
+
+            # Visio/Project: check activations
+            if ($shelfwareProductMap.ContainsKey($sku)) {
+                $targetProduct = $shelfwareProductMap[$sku]
+                $hasProductActivation = $false
+                $lookups = $tenant.Lookups
+                if ($lookups -and $lookups.Activations -and $lookups.Activations.ContainsKey($ctx.UPN)) {
+                    foreach ($ar in $lookups.Activations[$ctx.UPN]) {
+                        if ($ar.'Product Type' -match $targetProduct) { $hasProductActivation = $true; break }
+                    }
+                }
+                if (-not $hasProductActivation) {
+                    $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "INACTIVE ADD-ON - $($expensiveStandalone[$sku]) license assigned but no $targetProduct activation detected. Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Savings = $shelfCost; $rec.Confidence = 'High'; $rec.Tier = 2
+                    $results.Add($rec)
+                }
+                continue
+            }
+
+            # Other expensive SKUs: generic activity check
+            $hasAnyAppActivity = $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or ($ctx.SPTotal -gt 0)
+            if (-not $hasAnyAppActivity) {
+                $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "INACTIVE ADD-ON - $($expensiveStandalone[$sku]) license assigned but no app/SharePoint activity detected. Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                $rec.Savings = $shelfCost; $rec.Confidence = 'High'; $rec.Tier = 2
+                $results.Add($rec)
+            }
+        }
+
+        if ($results.Count -eq 0) { return $null }
+        return $results.ToArray()
+    }
+}

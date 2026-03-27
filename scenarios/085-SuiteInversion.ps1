@@ -1,0 +1,35 @@
+# 085-SuiteInversion.ps1 — E3 + add-ons → E5 upgrade opportunity
+# Source: M365-LOA.ps1 lines 4662-4687
+@{
+    Tag = 'SUITE_INVERSION'; Category = 'Suite Inversion'; Tier = 2; Confidence = 'High'; Priority = 85
+    DependsOn = @()
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        if (-not $ctx.IsLicensed) { return $null }
+        $e3Suites = $tenant.SkuData.E3Suites
+        $e5AddOns = $tenant.SkuData.E5AddOns
+        $hasE3 = $ctx.SkuList | Where-Object { $_ -in $e3Suites } | Select-Object -First 1
+        if (-not $hasE3) { return $null }
+        $matchedAddons = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
+        $paidAddons = @($matchedAddons | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+        if ($paidAddons.Count -lt 1) { return $null }
+        $addonFriendly = ($matchedAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+        [decimal]$addonCostSum = 0
+        foreach ($a in $matchedAddons) { $addonCostSum += Get-SkuMonthlyPrice $a }
+        $currentCombined = (Get-SkuMonthlyPrice $hasE3) + $addonCostSum
+        $e5Cost = Get-SkuMonthlyPrice "SPE_E5"
+        $delta = [math]::Round($currentCombined - $e5Cost, 2)
+        $rec = [Recommendation]::new()
+        if ($delta -gt 0) {
+            $annualSave = [math]::Round($delta * 12, 2)
+            $rec.Text = "SUITE INVERSION - has $(Resolve-SkuFriendlyName $hasE3) + $($matchedAddons.Count) E5-included add-on(s) ($addonFriendly) totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. Full M365 E5 costs $([char]0x20AC)$($e5Cost.ToString('N2'))/mo - upgrade saves $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annualSave.ToString('N2'))/yr)."
+            $rec.Savings = $annualSave
+        } else {
+            $rec.Tag = 'E5_CONSOLIDATION'
+            $rec.Text = "E5 CONSOLIDATION - has $(Resolve-SkuFriendlyName $hasE3) + $($matchedAddons.Count) add-on(s) ($addonFriendly) at $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. E5 is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo. Not cheaper, but simplifies to 1 SKU."
+            $rec.Savings = 0
+        }
+        $rec.Confidence = 'High'; $rec.Tier = 2
+        return $rec
+    }
+}

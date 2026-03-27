@@ -1,0 +1,48 @@
+# 090-TeamsUnbundling.ps1 — Zero Teams activity on bundled suite (EEA)
+# Source: M365-LOA.ps1 lines 4727-4767
+@{
+    Tag = 'TEAMS_UNBUNDLING'; Category = 'Teams Unbundling'; Tier = 2; Confidence = 'Medium'; Priority = 90
+    DependsOn = @()
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        if (-not $ctx.IsLicensed) { return $null }
+        if (-not $ctx.HasTeamsEntitlement) { return $null }
+        if ($ctx.TeamsTotal -gt 0) { return $null }
+        if (-not $ctx.ActiveUser) { return $null }
+        # Suppress if NON-HUMAN REVIEW already fired
+        if ($priorResults.ContainsKey('NON_HUMAN_REVIEW')) { return $null }
+
+        $teamsBundledSkus = @("SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features",
+            "ENTERPRISEPACK","ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF",
+            "SPB","O365_BUSINESS_PREMIUM","O365_BUSINESS_ESSENTIALS","DESKLESSPACK","M365_F1_COMM")
+        $teamsUnbundlingMap = @{
+            'SPE_E3' = 'Microsoft_365_E3_(no_Teams)'; 'SPE_E5' = 'Microsoft_365_E5_(no_Teams)'
+            'MICROSOFT365_E3' = 'Microsoft_365_E3_(no_Teams)'; 'Microsoft_365_E3_Extra_Features' = 'Microsoft_365_E3_(no_Teams)'
+            'ENTERPRISEPACK' = 'O365_w/o_Teams_Bundle_E3'; 'ENTERPRISEPREMIUM' = 'O365_w/o_Teams_Bundle_E5'
+            'ENTERPRISEPREMIUM_NOPSTNCONF' = 'O365_w/o_Teams_Bundle_E5'
+            'SPB' = 'Microsoft_365_Business_Premium_(no_Teams)'; 'O365_BUSINESS_PREMIUM' = 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'
+            'O365_BUSINESS_ESSENTIALS' = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'
+            'DESKLESSPACK' = 'Office_365_F3_EEA_(no_Teams)'; 'M365_F1_COMM' = 'Microsoft_365_F1_EEA_(no_Teams)'
+        }
+        $tuSku = $ctx.SkuList | Where-Object { $_ -in $teamsBundledSkus } | Select-Object -First 1
+        if (-not $tuSku) { return $null }
+
+        $tuNoTeamsSku = if ($teamsUnbundlingMap.ContainsKey($tuSku)) { $teamsUnbundlingMap[$tuSku] } else { $null }
+        $tuCurrentPrice = Get-SkuMonthlyPrice $tuSku
+        $tuNoTeamsPrice = if ($tuNoTeamsSku) { Get-SkuMonthlyPrice $tuNoTeamsSku } else { [decimal]0 }
+        $tuDelta = $tuCurrentPrice - $tuNoTeamsPrice
+        $tuAnnualSave = [math]::Round($tuDelta * 12, 2)
+
+        $rec = [Recommendation]::new()
+        $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
+        if ($tuDelta -gt 0 -and $tuNoTeamsPrice -gt 0) {
+            $rec.Text = "TEAMS UNBUNDLING - holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in $reportPeriod. Consider switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr)"
+            $rec.Savings = $tuAnnualSave
+        } else {
+            $rec.Text = "TEAMS UNBUNDLING - assigned a suite that bundles Teams but shows 0 Teams activity in $reportPeriod. Consider the equivalent 'Without Teams' SKU."
+            $rec.Savings = 0
+        }
+        $rec.Confidence = 'Medium'; $rec.Tier = 2
+        return $rec
+    }
+}
