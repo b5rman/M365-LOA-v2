@@ -152,6 +152,43 @@ function Build-ExecutiveSummary {
     & $addRow "Tenant" "Intune Entitlement Unused (0 enrolled devices)" (& $catCount "Intune Shelfware") "" ""
     & $addRow "Tenant" "Inactive Teams Entitlement (Without Teams SKU)" (& $catCount "Inactive Teams Entitlement") (& $catSavings "Inactive Teams Entitlement") ""
 
+    # ── Teams Rooms Basic vs Pro optimization ──
+    $teamsRoomsProSkus   = @('Microsoft_Teams_Rooms_Pro','MEETING_ROOM','MTR_PREM')
+    $teamsRoomsBasicSkus = @('Microsoft_Teams_Rooms_Basic')
+    $teamsRoomsProConsumed = 0; $teamsRoomsBasicConsumed = 0; [decimal]$teamsRoomsProMonthly = 0
+    foreach ($sku in $SubscribedSkus) {
+        if ($sku.SkuPartNumber -in $teamsRoomsProSkus -and $sku.CapabilityStatus -eq 'Enabled') {
+            $teamsRoomsProConsumed += $sku.ConsumedUnits
+            $teamsRoomsProMonthly += (Get-SkuMonthlyPrice $sku.SkuPartNumber) * $sku.ConsumedUnits
+        }
+        if ($sku.SkuPartNumber -in $teamsRoomsBasicSkus -and $sku.CapabilityStatus -eq 'Enabled') {
+            $teamsRoomsBasicConsumed += $sku.ConsumedUnits
+        }
+    }
+    $eligibleDowngrades = [math]::Max(0, [math]::Min($teamsRoomsProConsumed, 25 - $teamsRoomsBasicConsumed))
+    if ($eligibleDowngrades -gt 0) {
+        $proPerUnit = if ($teamsRoomsProConsumed -gt 0) { $teamsRoomsProMonthly / $teamsRoomsProConsumed } else { 0 }
+        $teamsRoomsAnnualSavings = [math]::Round($proPerUnit * $eligibleDowngrades * 12, 2)
+        & $addRow "Tenant" "Teams Rooms: $eligibleDowngrades of $teamsRoomsProConsumed Pro can use free Basic ($teamsRoomsBasicConsumed/25 Basic slots used)" $eligibleDowngrades $teamsRoomsAnnualSavings ""
+    }
+
+    # ── Business 300-seat cap warning ──
+    $businessFamilySkus = @("O365_BUSINESS","O365_BUSINESS_ESSENTIALS","O365_BUSINESS_PREMIUM",
+        "SMB_BUSINESS","SMB_BUSINESS_ESSENTIALS","SMB_BUSINESS_PREMIUM","SPB",
+        "M365_BUSINESS_BASIC","M365_BUSINESS_STANDARD")
+    $bizFamilyConsumed = 0; $bizFamilyDetails = [System.Collections.Generic.List[string]]::new()
+    foreach ($sku in $SubscribedSkus) {
+        if ($sku.SkuPartNumber -in $businessFamilySkus -and $sku.ConsumedUnits -gt 0) {
+            $bizFamilyConsumed += $sku.ConsumedUnits
+            $bizFamilyDetails.Add("$(Resolve-SkuFriendlyName $sku.SkuPartNumber): $($sku.ConsumedUnits)")
+        }
+    }
+    if ($bizFamilyConsumed -ge 255) {
+        $familyPct = [math]::Round(($bizFamilyConsumed / 300) * 100)
+        $bizDetailStr = $bizFamilyDetails -join '; '
+        & $addRow "Tenant" "BUSINESS 300-SEAT WARNING: $bizFamilyConsumed/300 used (${familyPct}%) - $bizDetailStr. Plan migration to Enterprise before hitting the cap." $bizFamilyConsumed "" ""
+    }
+
     # ── Product-Specific ──
     & $addRow "Product" "Teams Phone Without Calling Plan (verify PSTN route)" (& $catCount "Teams Phone Review") "" ""
     & $addRow "Product" "Entra P2 to P1 (no admin roles, no PIM, no risk CA)" (& $catCount "Entra P2 Downgrade") "" ""

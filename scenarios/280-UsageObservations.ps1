@@ -1,0 +1,80 @@
+# 280-UsageObservations.ps1 — Per-workload usage observations for non-suite users
+# Source: M365-LOA.ps1 lines 6040-6111
+# Informational notes for standalone license users with low usage or unusual patterns.
+# Only emits for non-suite users where the observation leads to a concrete standalone action.
+# Suite users are excluded because you cannot remove a single workload from a suite.
+@{
+    Tag = 'USAGE_OBSERVATION'; Category = 'Usage Observation'; Tier = 2; Confidence = 'Review'; Priority = 280
+    DependsOn = @('ActivityData')
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+
+        if (-not $ctx.IsLicensed) { return $null }
+        if (-not $ctx.IsAccountEnabled) { return $null }
+        if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+
+        # Only fire for non-suite (standalone) licenses where per-workload notes are actionable
+        $suiteIncludes = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { @{} }
+        $isSuiteLicense = @($ctx.SkuList | Where-Object { $suiteIncludes.ContainsKey($_) }).Count -gt 0
+        if ($isSuiteLicense) { return $null }
+
+        # Identity-only license suppression
+        $identityOnlySkus = @('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
+            'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5')
+        $freeSkuSet = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+        $paidNonIdentitySkus = @($ctx.SkuList | Where-Object { -not $identityOnlySkus.Contains($_) -and -not $freeSkuSet.Contains($_) })
+        $isIdentityOnly = ($paidNonIdentitySkus.Count -eq 0 -and ($ctx.IsAdmin -or $ctx.PimEligibleRoles -or $ctx.PimActiveRoles))
+        if ($isIdentityOnly) { return $null }
+
+        $results = [System.Collections.Generic.List[Recommendation]]::new()
+
+        # No desktop apps but has desktop entitlement
+        $hasDesktopEntitlement = $false
+        if ($tenant -and $tenant.SkuData -and $tenant.SkuData.PSObject.Properties['PlanCapabilities']) {
+            foreach ($sku in $ctx.SkuList) {
+                $caps = if ($tenant.SkuData.PlanCapabilities.ContainsKey($sku)) { $tenant.SkuData.PlanCapabilities[$sku] } else { $null }
+                if ($caps -and $caps.ContainsKey('DesktopApps') -and $caps['DesktopApps'] -eq $true) {
+                    $hasDesktopEntitlement = $true; break
+                }
+            }
+        }
+
+        if (-not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
+            $ctx.ActiveUser -and $ctx.HasAnyActivity -and -not $isIdentityOnly) {
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'NO_APP_CLIENT'; $rec.Category = 'Usage Observation'
+            $rec.Text = "No M365 desktop, web, or mobile app activity detected - workload activity (email, Teams, OneDrive, SharePoint) may be occurring via delegated access, forwarding, or background sync."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $results.Add($rec)
+        } elseif ($ctx.NoDesktopApps -and $hasDesktopEntitlement) {
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'WEB_MOBILE_ONLY'; $rec.Category = 'Usage Observation'
+            $rec.Text = "No desktop apps used - uses web/mobile only. Consider whether a web-only license would be sufficient."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $results.Add($rec)
+        }
+
+        # Low workload-specific activity
+        if ($ctx.EmailIntensity -eq "Low" -and $ctx.HasExchangeEntitlement -and $ctx.EmailActivity) {
+            $mbNote = if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -ge 100) {
+                " but mailbox contains $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB of data"
+            } else { "" }
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'LOW_EXCHANGE'; $rec.Category = 'Usage Observation'
+            $rec.Text = "Low Exchange activity ($($ctx.EmailSent) sent, $($ctx.EmailReceived) received)$mbNote. Review whether the current Exchange plan is still needed."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $results.Add($rec)
+        }
+
+        if ($ctx.TeamsIntensity -eq "Low" -and $ctx.HasTeamsEntitlement -and $ctx.TeamsActivity) {
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'LOW_TEAMS'; $rec.Category = 'Usage Observation'
+            $rec.Text = "Low Teams activity ($($ctx.TeamsTotal) actions). Review whether a full Teams license is needed."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $results.Add($rec)
+        }
+
+        if ($results.Count -eq 0) { return $null }
+        return $results.ToArray()
+    }
+}
