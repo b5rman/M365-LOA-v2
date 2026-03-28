@@ -120,6 +120,31 @@ Write-Host "============================================================" -Foreg
 # Microsoft.Graph sub-modules must all be the same version.
 # A mismatch (e.g. Authentication 2.25 vs Applications 2.34) causes
 # assembly-load failures. Update all Graph modules together.
+# If Microsoft.Graph.Authentication is already loaded from a different session/profile,
+# .NET cannot replace it — the only fix is a fresh PowerShell process.
+$preloaded = [System.AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'Microsoft.Graph.Authentication' }
+if ($preloaded) {
+    Write-Host ""
+    Write-Host "  ERROR: Microsoft.Graph.Authentication v$($preloaded.GetName().Version) is already loaded in this session." -ForegroundColor Red
+    Write-Host "  .NET cannot replace an assembly once loaded. Graph commands will fail." -ForegroundColor Red
+    Write-Host ""
+    Write-Host "  FIX: Close this PowerShell window and run in a fresh session:" -ForegroundColor Yellow
+    Write-Host "    pwsh -NoProfile -File `"$($MyInvocation.MyCommand.Path)`"" -ForegroundColor White
+    Write-Host ""
+    exit 1
+}
+
+# DLLPickle pre-loads the newest MSAL assemblies so that Graph SDK and
+# ExchangeOnlineManagement share the same version — prevents both the
+# "assembly already loaded" conflict AND the WAM broker NullReferenceException.
+if (-not (Get-Module -ListAvailable -Name DLLPickle)) {
+    Write-Host "  Installing DLLPickle (MSAL conflict resolver)..." -ForegroundColor Yellow
+    Install-Module -Name DLLPickle -Force -AllowClobber -Scope CurrentUser
+}
+Import-Module DLLPickle -Force -ErrorAction Stop
+Import-DPLibrary
+Write-Host "  + DLLPickle loaded (MSAL conflicts resolved)" -ForegroundColor Green
+
 $graphModules = @('Microsoft.Graph.Authentication', 'Microsoft.Graph.Applications', 'Microsoft.Graph.Identity.DirectoryManagement')
 
 foreach ($mod in $graphModules) {
@@ -147,12 +172,20 @@ Write-Host "STEP 2: Connecting to Your Microsoft 365 Tenant" -ForegroundColor Cy
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host "Please sign in with your Global Administrator account..." -ForegroundColor Yellow
 
-# Connect to Exchange Online FIRST (before Graph) to avoid MSAL assembly conflicts
+# Connect EXO first — the WAM broker is a process singleton; whichever service
+# initializes it first owns it. EXO's broker works fine when it goes first.
+# DLLPickle (loaded in Step 1) prevents the assembly version conflict that
+# previously broke Graph cmdlets when EXO loaded first.
 Write-Host "`n  Connecting to Exchange Online..." -ForegroundColor White
 Connect-ExchangeOnline -ShowBanner:$false -ErrorAction Stop
 Write-Host "  + Exchange Online connected" -ForegroundColor Green
 
-# Connect to Microsoft Graph
+# Force a fresh Graph login prompt — prevents silently reusing a cached token
+# from a previously-authenticated tenant.
+Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
+$msalCachePath = Join-Path $env:USERPROFILE ".graph"
+if (Test-Path $msalCachePath) { Remove-Item $msalCachePath -Recurse -Force -ErrorAction SilentlyContinue }
+
 Write-Host "  Connecting to Microsoft Graph..." -ForegroundColor White
 Connect-MgGraph -Scopes "Application.ReadWrite.All", "RoleManagement.ReadWrite.Directory" -NoWelcome
 
@@ -516,14 +549,20 @@ if ($setupExchange.Trim() -match '^[Yy]') {
             $exchangeAppId = $exchangeSP.AppId
             $existingExchange = $currentPermissions | Where-Object { $_.ResourceAppId -eq $exchangeAppId }
             if ($existingExchange) {
-                # Merge role IDs into the existing block, deduplicating by Id
-                $existingIds = @($existingExchange.ResourceAccess | ForEach-Object { $_.Id })
+                # Rebuild Exchange block as a new hashtable — avoids mutating the Graph SDK object
+                # whose ResourceAccess is a typed collection that rejects plain hashtable elements
+                $existingIds = @($existingExchange.ResourceAccess | ForEach-Object { $_.Id.ToString() })
+                $mergedAccess = @($existingExchange.ResourceAccess | ForEach-Object { @{ Id = $_.Id; Type = $_.Type } })
                 foreach ($ra in $exchangeResourceAccess.ResourceAccess) {
-                    if ($ra.Id -notin $existingIds) {
-                        $existingExchange.ResourceAccess += $ra
+                    if ($ra.Id.ToString() -notin $existingIds) {
+                        $mergedAccess += $ra
                     }
                 }
-                $allPermissions = @($currentPermissions)
+                $rebuiltExchange = @{
+                    ResourceAppId  = $exchangeAppId
+                    ResourceAccess = $mergedAccess
+                }
+                $allPermissions = @($currentPermissions | Where-Object { $_.ResourceAppId -ne $exchangeAppId }) + $rebuiltExchange
             } else {
                 $allPermissions = @($currentPermissions) + $exchangeResourceAccess
             }
@@ -881,6 +920,78 @@ AUDIT DATES:
 "@
 
 $detailsContent | Out-File -FilePath "$packageDir\App-Registration-Details.txt" -Encoding UTF8
+
+# Create Quick-Start guide for the auditor
+$quickStartContent = @"
+# ========================================================
+# M365 License Optimization Audit - Quick Start Guide
+# ========================================================
+# For: External Auditor
+# Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+# ========================================================
+
+WHAT YOU RECEIVED
+-----------------
+This package contains everything needed to run the M365 License Optimization Audit
+against the customer tenant listed in LOA-Connection.json.
+
+PACKAGE CONTENTS
+----------------
+  LOA-Connection.json          Connection parameters (Tenant ID, App ID, cert thumbprint)
+  M365-LOA-Audit-Cert.pfx      Certificate with private key — KEEP SECURE
+  M365-LOA-Audit-Cert-Public.cer  Certificate public key (reference only)
+  App-Registration-Details.txt Full permission and app registration details
+  Quick-Start-Guide.txt        This file
+
+STEP 1 — INSTALL THE CERTIFICATE
+---------------------------------
+The customer should have sent the certificate password via a separate channel (phone/SMS).
+
+  Double-click M365-LOA-Audit-Cert.pfx
+  -> Select: Current User store
+  -> When prompted, enter the certificate password
+  -> Place in: Personal certificate store
+
+  OR via PowerShell:
+    `$pwd = Read-Host -AsSecureString "Certificate password"
+    Import-PfxCertificate -FilePath "M365-LOA-Audit-Cert.pfx" -CertStoreLocation "Cert:\CurrentUser\My" -Password `$pwd
+
+STEP 2 — PLACE CONNECTION FILE
+--------------------------------
+Copy LOA-Connection.json to the root of the M365-LOA repository (same folder as M365-LOA-v08.ps1).
+The audit script auto-detects this file at startup.
+
+STEP 3 — RUN THE AUDIT
+------------------------
+  pwsh -File M365-LOA-v08.ps1
+
+  Optional parameters:
+    -ReportPeriod D90          Usage report window (D7, D30, D90, D180) — default D90
+    -InactiveSignInDays 30     Days without sign-in to flag as dormant — default 30
+    -SkipEXO                   Skip Exchange Online data collection
+    -VerboseLog                Enable debug-level logging
+    -NoHeatmap                 Skip HTML heatmap generation
+
+STEP 4 — REVIEW OUTPUT
+------------------------
+Output files are written to the ./output/ folder:
+    *_LicenseOptimization.csv    Per-user recommendations
+    *_SkuInventory.csv           Tenant SKU inventory
+    *_ExecutiveSummary.csv       Tier summary with savings estimates
+    *_OptimizationHeatmap.html   Interactive heatmap dashboard
+
+CERTIFICATE EXPIRY
+------------------
+  Valid until: $($certEndDate.ToString('MMMM dd, yyyy'))
+  Request a new package from the customer before this date if needed.
+
+REVOKING ACCESS
+---------------
+The customer can revoke auditor access at any time:
+  Azure Portal > App Registrations > M365 License Optimization Audit > Delete
+"@
+
+$quickStartContent | Out-File -FilePath "$packageDir\Quick-Start-Guide.txt" -Encoding UTF8
 
 Write-Host "  + Auditor package created at: $packageDir" -ForegroundColor Green
 Write-Host "`n  Package contents:" -ForegroundColor White

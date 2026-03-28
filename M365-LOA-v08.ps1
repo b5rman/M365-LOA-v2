@@ -1,3 +1,5 @@
+using module .\modules\Classes.psm1
+
 <#
 .SYNOPSIS
     M365-LOA v0.8 Orchestrator - modular license optimization audit.
@@ -37,7 +39,7 @@
 
 [CmdletBinding()]
 param(
-    [string]$OutputFolder = $PSScriptRoot,
+    [string]$OutputFolder = (Join-Path $PSScriptRoot 'output'),
     [ValidateSet('D7','D30','D90','D180')]
     [string]$ReportPeriod = 'D90',
     [int]$InactiveSignInDays = 30,
@@ -49,7 +51,7 @@ param(
 # ══════════════════════════════════════════════════════════════════════════════
 # MODULE IMPORTS
 # ══════════════════════════════════════════════════════════════════════════════
-using module .\modules\Classes.psm1
+# using module .\modules\Classes.psm1 — moved to line 1 (PS requires it before all other statements)
 
 Import-Module "$PSScriptRoot\modules\ScenarioEngine.psm1" -Force
 Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force
@@ -83,7 +85,19 @@ Write-Host "  Scenarios: $($LoadedScenarios.Count) loaded" -ForegroundColor Gray
 # ══════════════════════════════════════════════════════════════════════════════
 # STAGE 2: AUTHENTICATION
 # ══════════════════════════════════════════════════════════════════════════════
-$ConnectionState = Connect-LOA
+
+$ConnectionState = Connect-LOA -Params @{
+    SkipEXO               = $SkipEXO
+    NoExcel               = $false
+    AutoInstallModules    = $false
+    KeepHashedUPNs        = $false
+    ClientId              = $null
+    TenantId              = $null
+    CertificateThumbprint = $null
+    CertificatePath       = $null
+    CertificatePassword   = $null
+    ScriptRoot            = $PSScriptRoot
+}
 $tenantDisplayName = $ConnectionState.TenantDisplayName
 Write-Log "Connected to tenant: $tenantDisplayName (EXO=$($ConnectionState.ExoConnected))"
 
@@ -184,6 +198,14 @@ foreach ($upn in $allUPNs) {
     }
     if ($ExoData.MdoAllTenantSources -and $ExoData.MdoAllTenantSources.Count -gt 0) {
         foreach ($s in $ExoData.MdoAllTenantSources) { [void]$mdoSrcsSet.Add($s) }
+    }
+    # Domain-based MDO coverage: if user has no per-mailbox MDO coverage,
+    # check if their UPN domain falls within MDO policy scope
+    if ($mdoSrcsSet.Count -eq 0 -and $ExoData.MdoPolicyDomains -and $ExoData.MdoPolicyDomains.Count -gt 0) {
+        $userDomain = ($upn -split '@')[-1]
+        if ($ExoData.MdoPolicyDomains.Contains($userDomain)) {
+            [void]$mdoSrcsSet.Add("DomainScope:$userDomain")
+        }
     }
     if ($mdoSrcsSet.Count -gt 0) {
         $srcs = @($mdoSrcsSet | Sort-Object)

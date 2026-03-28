@@ -1,5 +1,4 @@
-# Connection.psm1 - Auth & Connection (Section 4)
-# FROZEN: Verbatim copy from M365-LOA.ps1 lines 900-1097. DO NOT MODIFY.
+# Connection.psm1 - Auth & Connection
 
 function Connect-LOA {
     <#
@@ -100,51 +99,34 @@ function Connect-LOA {
                     Write-Host "    Tenant: $TenantId  App: $ClientId" -ForegroundColor Gray
                     break
                 } catch {
-                    Write-Warning "  LOA-Connection.json found at $cfgPath but failed to parse: $($_.Exception.Message)"
-                    Write-Warning "  Falling back to interactive login."
+                    throw "LOA-Connection.json found at '$cfgPath' but could not be parsed: $($_.Exception.Message)"
                 }
             }
         }
     }
 
-    # ── Validate certificate-auth ──
-    $useCertAuth = $false
-    if ($ClientId -or $TenantId -or $CertificateThumbprint -or $CertificatePath) {
-        if (-not $ClientId -or -not $TenantId) {
-            throw "Certificate-based auth requires both -ClientId and -TenantId."
-        }
-        if (-not $CertificateThumbprint -and -not $CertificatePath) {
-            throw "Certificate-based auth requires either -CertificateThumbprint or -CertificatePath."
-        }
-        $useCertAuth = $true
+    if (-not $ClientId -or -not $TenantId -or (-not $CertificateThumbprint -and -not $CertificatePath)) {
+        throw "LOA-Connection.json not found or incomplete. Place the file from the customer's audit package next to M365-LOA-v08.ps1. Interactive login is not permitted."
+    }
 
-        if ($CertificatePath) {
-            if (-not $CertificatePassword) {
-                $CertificatePassword = Read-Host -Prompt "Enter certificate password" -AsSecureString
-            }
-            $importedCert = Import-PfxCertificate -FilePath $CertificatePath `
-                -CertStoreLocation Cert:\CurrentUser\My -Password $CertificatePassword -ErrorAction Stop
-            $CertificateThumbprint = $importedCert.Thumbprint
-            Write-Host "  Certificate imported (thumbprint: $CertificateThumbprint)" -ForegroundColor Green
+    # ── Import PFX if path provided instead of thumbprint ──
+    if ($CertificatePath) {
+        if (-not $CertificatePassword) {
+            $CertificatePassword = Read-Host -Prompt "Enter certificate password" -AsSecureString
         }
+        $importedCert = Import-PfxCertificate -FilePath $CertificatePath `
+            -CertStoreLocation Cert:\CurrentUser\My -Password $CertificatePassword -ErrorAction Stop
+        $CertificateThumbprint = $importedCert.Thumbprint
+        Write-Host "  Certificate imported (thumbprint: $CertificateThumbprint)" -ForegroundColor Green
     }
 
     Write-Host "`n[1/12] Connecting to Microsoft Graph ..." -ForegroundColor Cyan
     Write-Log "[1/12] Connecting to Microsoft Graph"
 
-    if ($useCertAuth) {
-        Connect-MgGraph -ClientId $ClientId -TenantId $TenantId `
-                        -CertificateThumbprint $CertificateThumbprint -NoWelcome
-        $ctx = Get-MgContext
-        Write-Host "  Connected via certificate auth  App: $ClientId  Tenant: $($ctx.TenantId)" -ForegroundColor Green
-    } else {
-        $scopes = @("User.Read.All", "Reports.Read.All", "AuditLog.Read.All", "Policy.Read.All", "RoleManagement.Read.Directory", "Group.Read.All", "DeviceManagementManagedDevices.Read.All", "CloudLicensing.Read.All")
-        $scopes += "Organization.Read.All"
-        if (-not $KeepHashedUPNs) { $scopes += "ReportSettings.ReadWrite.All" }
-        Connect-MgGraph -Scopes $scopes -NoWelcome
-        $ctx = Get-MgContext
-        Write-Host "  Connected as: $($ctx.Account)  Tenant: $($ctx.TenantId)" -ForegroundColor Green
-    }
+    Connect-MgGraph -ClientId $ClientId -TenantId $TenantId `
+                    -CertificateThumbprint $CertificateThumbprint -NoWelcome
+    $ctx = Get-MgContext
+    Write-Host "  Connected via certificate auth  App: $ClientId  Tenant: $($ctx.TenantId)" -ForegroundColor Green
 
     $tenantDisplayName = ""
     try {
@@ -158,25 +140,17 @@ function Connect-LOA {
     if ($exoAvailable) {
         Write-Host "  Connecting to Exchange Online ..." -ForegroundColor Cyan
         try {
-            if ($useCertAuth) {
-                $orgDomain = @((Get-MgOrganization).VerifiedDomains) | Where-Object { $_.IsInitial -eq $true } | Select-Object -First 1 -ExpandProperty Name
-                if (-not $orgDomain) { throw "Could not determine initial domain for EXO certificate auth." }
-                Connect-ExchangeOnline -AppId $ClientId -CertificateThumbprint $CertificateThumbprint `
-                                       -Organization $orgDomain -ShowBanner:$false
-            } else {
-                Connect-ExchangeOnline -ShowBanner:$false
-            }
+            $orgDomain = @((Get-MgOrganization).VerifiedDomains) | Where-Object { $_.IsInitial -eq $true } | Select-Object -First 1 -ExpandProperty Name
+            if (-not $orgDomain) { throw "Could not determine initial domain for EXO certificate auth." }
+            Connect-ExchangeOnline -AppId $ClientId -CertificateThumbprint $CertificateThumbprint `
+                                   -Organization $orgDomain -ShowBanner:$false
             $exoConnected = $true
             Write-Host "  Exchange Online connected." -ForegroundColor Green
         } catch {
             Write-Log "Exchange Online connection failed" -Level ERROR -ErrorRecord $_
             Write-Warning "  Could not connect to Exchange Online: $($_.Exception.Message)"
             Write-Warning "  Mailbox type detection will be skipped."
-            if ($useCertAuth) {
-                Write-Warning "  TIP: Ensure Exchange.ManageAsApp is consented and RBAC roles are assigned."
-            } else {
-                Write-Warning "  TIP: Run 'Update-Module ExchangeOnlineManagement -Force' then retry."
-            }
+            Write-Warning "  TIP: Ensure Exchange.ManageAsApp is consented and RBAC roles are assigned."
         }
     }
 
@@ -207,14 +181,13 @@ function Connect-LOA {
     }
 
     return @{
-        ExoConnected        = $exoConnected
-        ExoAvailable        = $exoAvailable
-        ImportExcelAvailable = $importExcelAvailable
-        UseCertAuth         = $useCertAuth
-        PrivacyChanged      = $privacyChanged
-        TenantDisplayName   = $tenantDisplayName
-        ClientId            = $ClientId
-        TenantId            = $TenantId
+        ExoConnected          = $exoConnected
+        ExoAvailable          = $exoAvailable
+        ImportExcelAvailable  = $importExcelAvailable
+        PrivacyChanged        = $privacyChanged
+        TenantDisplayName     = $tenantDisplayName
+        ClientId              = $ClientId
+        TenantId              = $TenantId
         CertificateThumbprint = $CertificateThumbprint
     }
 }

@@ -152,7 +152,7 @@ class UserContext {
     [string]$MdoPolicyCoverage                # Raw MDO sources
     [string]$MdoPolicySummary                 # Customer-friendly MDO summary
     [bool]$MdoCoverageNonBuiltIn
-    [bool]$MdoSharedDomainOk
+    [bool]$MdoSharedDomainOk = $true
     [string]$MdoUpnNote
 
     # â”€â”€ Entitlement flags â”€â”€

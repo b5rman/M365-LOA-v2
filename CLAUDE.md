@@ -4,7 +4,7 @@ M365 License Optimization Audit tool. Audits Microsoft 365 license usage across 
 
 <!-- AUTO-MANAGED: project-description -->
 - Primary language: PowerShell — `M365-LOA.ps1` is the v0.7.1 monolithic baseline; `M365-LOA-v08.ps1` is the v0.8 modular orchestrator (complete)
-- Node.js layer: `generate-report.js` — report generation
+- Node.js layer: `generate-report.js` — EASI-branded Word document (.docx) generator from LOA summary JSON; uses `docx` npm package; CLI: `node generate-report.js <input.json> <output.docx> [--cover <img>] [--header <img>]`
 - Database layer: Supabase Postgres (eu-central-1) accessed via Supabase JS client (`@supabase/supabase-js`)
 - Data sources: 13+ Microsoft Graph usage-report endpoints, Exchange Online, Entra ID
 <!-- END AUTO-MANAGED -->
@@ -13,6 +13,8 @@ M365 License Optimization Audit tool. Audits Microsoft 365 license usage across 
 ## Commands
 
 - **Node deps**: `npm install` — requires `package.json` locally (`package.json` is gitignored, not distributed)
+- **Pester tests**: `pwsh -Command "Invoke-Pester -Path ./tests"` — 95 tests across 7 files
+- **Run audit**: `pwsh -File M365-LOA-v08.ps1 [-ReportPeriod D90] [-InactiveSignInDays 30] [-SkipEXO] [-VerboseLog] [-NoHeatmap]`
 <!-- END AUTO-MANAGED -->
 
 <!-- AUTO-MANAGED: architecture -->
@@ -26,11 +28,11 @@ modules/
   ScenarioEngine.psm1     # Import-Scenarios, Invoke-Scenarios, Get-PrimaryCategory
   Helpers.psm1            # Write-Log, Invoke-GraphWithRetry, Download-GraphReport*, SKU resolution utils [COMPLETE]
   Connection.psm1         # Connect-LOA — Graph + EXO auth, module validation, LOA-Connection.json [FROZEN]
-  GraphCollection.psm1    # Get-GraphReports, Build-ReportLookups — parallel runspace download of 11 reports [COMPLETE]
+  GraphCollection.psm1    # Get-GraphReports, Build-ReportLookups — parallel runspace download of 11 reports + beta Copilot report [COMPLETE]
   SkuInventory.psm1       # Get-TenantSkuInventory — SKU maps, Cloud PC usage, pricing gaps, license assignment states [COMPLETE]
   ExoCollection.psm1      # Get-ExoData — MDO policy coverage (Safe Links/Attachments/AntiPhish), domain scope [COMPLETE]
   EntraCollection.psm1    # Get-EntraData — PIM roles, admin roles, CA policies, Intune managed devices [COMPLETE]
-  OutputWriter.psm1       # Build-UserRow, Export-LicenseOptimizationCsv, Export-SkuInventoryCsv, Export-LicenseGroupsCsv [COMPLETE]
+  OutputWriter.psm1       # Build-UserRow, Export-LicenseOptimizationCsv, Export-SkuInventoryCsv, Export-LicenseGroupsCsv, Export-ServicePlanDetailCsv [COMPLETE]
   SummaryEngine.psm1      # Build-ExecutiveSummary, Export-ExecutiveSummaryCsv [COMPLETE]
   UserContext.psm1        # Build-UserContext — builds typed [UserContext] from all lookup tables (extracted from Section 9a) [COMPLETE]
 scenarios/                # Per-scenario .ps1 files; each returns a hashtable definition
@@ -81,13 +83,28 @@ scenarios/                # Per-scenario .ps1 files; each returns a hashtable de
   265-F3ToF1Downgrade.ps1   # Tag: F3_TO_F1 (Priority 265, Tier 2, Confidence: Medium) — F3 user with zero email + zero OneDrive; DependsOn: ActivityData
   270-StaleActivation.ps1   # Tag: STALE_ACTIVATION (Priority 270, Tier 2, Confidence: Medium) — app activations exist but zero usage; DependsOn: ActivityData
   275-StandaloneExoShelfware.ps1 # Tag: EXO_SHELFWARE (Priority 275, Tier 1, Confidence: High) — standalone EXO Plan with zero email activity; DependsOn: ActivityData
-generate-report.js        # Node.js report generator
+generate-report.js        # Node.js report generator; default assets: assets/easi-cover.jpg, assets/easi-header.jpg
 lib/
   supabase.js             # Supabase JS client singleton
 supabase-setup/           # SQL migration files (session memory, knowledge accumulation)
+App registration/
+  LOA-App-Registration-Setup.ps1  # Customer-run script: creates App Registration, cert, Graph+EXO perms, auditor package
+  LOA-Customer-Permissions-Guide.md
+  README.md
+tests/
+  Classes.Tests.ps1
+  Helpers.Tests.ps1
+  ScenarioEngine.Tests.ps1
+  GraphCollection.Tests.ps1
+  UserContext.Tests.ps1
+  Scenarios.Tests.ps1
+  StubModules.Tests.ps1
 LOA_RulePack_M365.json    # Rule definitions
 M365SkuData.json          # SKU reference data
 M365SkuPricing.csv        # SKU pricing data
+matrix/
+  Microsoft-365-Matrix.csv  # M365 SKU/plan reference matrix
+output/                   # Timestamped audit output (gitignored): *_LicenseOptimization.csv/.xlsx, *_SkuInventory.csv, *_LicenseGroups.csv, *_ServicePlanDetail.csv, *_ExecutiveSummary.csv, *_OptimizationHeatmap.html
 ```
 
 **v0.8 module pipeline order** (M365-LOA-v08.ps1 execution):
@@ -105,10 +122,8 @@ M365SkuPricing.csv        # SKU pricing data
 - `Get-ExoData` → `MdoCoverageByUpn`, `MdoPolicyDomains`, `MdoAllTenantSources`, `MdoCoverageChecked`
 - `Get-EntraData` → `PimEligibleRoles`, `PimActiveRoles`, `AdminRoles`, `RoleTemplateMembers`, `RoleDefName`, `CaPoliciesIncludeAll`, `CaPoliciesScoped`, `RiskPoliciesIncludeAll`, `RiskPoliciesScoped`, `ManagedDeviceCount`, `ManagedDevicesLoaded`
 - `Build-UserContext` → `[UserContext]` or `$null` (null when user is soft-deleted or absent from `SkuInventoryData.LkpUserObj`)
-- `Build-UserRow` → `[PSCustomObject]` with 92 CSV columns matching monolith output format
+- `Build-UserRow` → `[PSCustomObject]` with 94 CSV columns matching monolith output format
 - `Build-ExecutiveSummary` → array of `[PSCustomObject]` rows (Tier, Category, Users, Annual Amount, Pct of Spend)
-
-- **Prism MCP server**: `localhost:3000` — persistent memory for AI agents
 <!-- END AUTO-MANAGED -->
 
 <!-- AUTO-MANAGED: conventions -->
@@ -117,10 +132,11 @@ M365SkuPricing.csv        # SKU pricing data
 - **Supabase client**: Import from `lib/supabase.js` — do not instantiate directly; throws on missing env vars
 - **Env vars**: `.env` is gitignored — never commit; required vars: `SUPABASE_URL`, `SUPABASE_ANON_KEY`
 - **Node.js module format**: CommonJS (`"type": "commonjs"` in package.json)
-- **PS class imports**: Use `using module .\modules\Classes.psm1` (not `Import-Module`) — required for PowerShell class resolution at parse time
+- **PS class imports**: `using module .\modules\Classes.psm1` must be the very first statement in the file (before `param()`, `#Requires`, everything) — PowerShell resolves class types at parse time and will fail if `using module` appears after any other statement
 - **PS function imports**: Use `Import-Module "$PSScriptRoot\modules\<Name>.psm1" -Force` for function-only modules
 - **Scenario contract**: Each `scenarios/*.ps1` must return a hashtable with keys: `Tag`, `Category`, `Tier`, `Confidence`, `Priority`, `Evaluate` (scriptblock); `DependsOn` is optional
-- **Connection.psm1 is FROZEN**: Verbatim copy from M365-LOA.ps1 lines 900-1097 — do not modify; auto-detects `LOA-Connection.json` for cert auth
+- **Connection.psm1**: Cert auth only — interactive login fallback removed; throws if `LOA-Connection.json` not found in 4 candidate paths or missing `ClientId`/`TenantId`/`CertificateThumbprint`; `UseCertAuth` flag removed from return hashtable
+- **Connect-LOA call**: Always invoke with explicit `-Params @{SkipEXO=...; NoExcel=...; AutoInstallModules=...; KeepHashedUPNs=...; ClientId=...; TenantId=...; CertificateThumbprint=...; CertificatePath=...; CertificatePassword=...; ScriptRoot=...}` — bare `Connect-LOA` omits required keys and will fail at runtime
 - **Module data passing**: All collection modules return a plain `@{}` hashtable; orchestrator unpacks and passes relevant keys to downstream modules
 - **Graph retry**: Use `Invoke-GraphWithRetry` (Helpers.psm1) for all Graph API calls — handles 429/5xx with exponential backoff up to 5 retries
 - **Assessment tone**: All recommendation text must be advisory ("consider whether", "review whether", "may be a candidate for") — never directive ("remove", "downgrade to"). The LOA presents options, not decisions
@@ -132,7 +148,6 @@ M365SkuPricing.csv        # SKU pricing data
 ## Patterns
 
 - **Env loading**: `require('dotenv').config()` in JS files
-- **Prism MCP**: `localhost:3000` — persistent memory server for AI agent context across sessions
 - **Scenario Evaluate signature**: `param([UserContext]$ctx, [hashtable]$priorResults, [hashtable]$tenantCtx)` — return `[Recommendation]`, `[Recommendation[]]`, or `$null`
 - **Recommendation tiers**: Tier 1 = full removal, Tier 2 = right-sizing, Tier 3 = compliance cost
 - **Primary category selection**: Lowest `Priority` integer among fired recommendations wins

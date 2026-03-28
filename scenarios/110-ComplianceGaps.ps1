@@ -5,7 +5,6 @@
     DependsOn = @()
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
-        if (-not $ctx.IsLicensed) { return $null }
         if ($ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsPhoneResource) { return $null }
 

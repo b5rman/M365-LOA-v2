@@ -139,7 +139,8 @@ function Build-UserRow {
         'Admin Privilege Level'            = $ctx.AdminPrivilegeLevel
         'PIM Eligible Roles'               = $ctx.PimEligibleRoles
         'PIM Active Roles'                 = $ctx.PimActiveRoles
-        'Risk-based CA Policies'           = $ctx.CaPolicies
+        'CA Policies'                      = $ctx.CaPolicies
+        'Risk-based CA Policies'           = $ctx.RiskPolicies
         'MDO Policy Coverage'              = $ctx.MdoPolicyCoverage
         'Uses Desktop Apps'                = $ctx.UsesDesktop
         'No Desktop Apps'                  = $ctx.NoDesktopApps
