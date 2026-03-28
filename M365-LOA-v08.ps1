@@ -80,7 +80,12 @@ Write-Log "SKU data loaded: $($SkuData.FriendlyNames.Count) names, $($SkuData.Mo
 
 # ── Load scenarios ──
 $LoadedScenarios = Import-Scenarios -Path "$PSScriptRoot\scenarios"
-Write-Host "  Scenarios: $($LoadedScenarios.Count) loaded" -ForegroundColor Gray
+# Count sub-scenarios (unique tags/assessment paths) across all scenario files
+$subScenarioCount = 0
+foreach ($sf in Get-ChildItem "$PSScriptRoot\scenarios\*.ps1") {
+    $subScenarioCount += @(Select-String -Path $sf.FullName -Pattern '\.Tag\s*=' -AllMatches | ForEach-Object { $_.Matches } | ForEach-Object { $_.Value }).Count
+}
+Write-Host "  Scenarios: $($LoadedScenarios.Count) loaded ($subScenarioCount sub-scenarios)" -ForegroundColor Gray
 
 # ══════════════════════════════════════════════════════════════════════════════
 # STAGE 2: AUTHENTICATION
