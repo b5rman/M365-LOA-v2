@@ -8,6 +8,10 @@
         if ($ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsPhoneResource) { return $null }
 
+        # H6: Unlicensed regular users are out of scope for compliance gaps
+        # (no license to optimize; only shared/room mailboxes get unlicensed compliance checks)
+        if (-not $ctx.IsLicensed -and -not $ctx.IsSharedMailbox -and -not $ctx.IsRoomOrEquipment) { return $null }
+
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $hasEntraP1 = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM") -or $ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2"))
         $hasEntraP2 = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2") -or $ctx.EffectiveSkuSet.Contains("ENTRA_ID_GOVERNANCE") -or $ctx.EffectiveSkuSet.Contains("ENTRA_SUITE"))
@@ -24,12 +28,35 @@
             $results.Add($rec)
         }
 
-        # CA gap (P1)
+        # C2: Risk-based CA without P2 (Identity Protection requires P2)
+        # Only fire for scoped risk policies (not tenant-wide) to avoid noise
+        if ($ctx.MatchedScopedRiskPolicy -and $ctx.RiskPolicies -and -not $hasEntraP2) {
+            # Skip if PIM already recommends P2 (would be redundant)
+            $pimAlreadyNeedsP2 = (($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) -and -not $hasEntraP2)
+            if (-not $pimAlreadyNeedsP2) {
+                $p2Cost = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
+                $p2Annual = [math]::Round($p2Cost * 12, 2)
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'RISK_CA_COMPLIANCE'; $rec.Category = 'Compliance Gap'
+                $rec.Text = "LICENSING CHECK - User is targeted by risk-based Conditional Access policy ($($ctx.RiskPolicies)) but no Entra ID P2 entitlement found. Identity Protection features require P2 (standalone: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Alternatively, exclude this user from the risk-based CA policy."
+                $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
+                $results.Add($rec)
+            }
+        }
+
+        # CA gap (P1) + MDO gap
         $b2bGuestsCovered = if ($tenant -and $tenant.ContainsKey('B2bGuestsCovered')) { $tenant.B2bGuestsCovered } else { $false }
         $guestCoveredByRatio = ($ctx.IsGuest -and $b2bGuestsCovered)
         $pimAlreadyNeedsP2 = (($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) -and -not $hasEntraP2)
         $_hasCaGap = ($ctx.CaPolicies -and -not $hasEntraP1 -and -not $guestCoveredByRatio -and -not $pimAlreadyNeedsP2)
-        $_hasMdoGap = ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage -and -not $hasDefenderForO365 -and $ctx.MdoSharedDomainOk)
+
+        # C3: Suppress MDO gap when shared mailbox scenarios (010/020) already handled MDO guidance
+        $sharedMbxMdoHandled = ($ctx.IsSharedMailbox -and (
+            $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
+            $priorResults.ContainsKey('SHARED_MAILBOX') -or
+            $priorResults.ContainsKey('SHARED_MAILBOX_HOLD') -or
+            $priorResults.ContainsKey('DISABLED_SHARED_MAILBOX')))
+        $_hasMdoGap = ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage -and -not $hasDefenderForO365 -and $ctx.MdoSharedDomainOk -and -not $sharedMbxMdoHandled)
 
         if ($_hasCaGap -and $_hasMdoGap) {
             $p1Cost = Get-SkuMonthlyPrice "AAD_PREMIUM"; $p1Annual = [math]::Round($p1Cost * 12, 2)

@@ -6,6 +6,9 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # Suppress when contradictory scenarios already fired
+        if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
+        if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) { return $null }
 
         $e5VoiceSkus = @("SPE_E5","MICROSOFT365_E5","ENTERPRISEPREMIUM")
         $e5NoVoiceSkus = @("SPE_E5_NOPSTNCONF","ENTERPRISEPREMIUM_NOPSTNCONF")

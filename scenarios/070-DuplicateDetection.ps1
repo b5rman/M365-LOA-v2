@@ -85,6 +85,7 @@
         }
         $rec.Savings = $dupAnnualWaste
         $rec.Tier    = 2
+        $rec.Metadata = @{ FlaggedSkus = [string[]]@($alreadyFlagged) }
         return $rec
     }
 }

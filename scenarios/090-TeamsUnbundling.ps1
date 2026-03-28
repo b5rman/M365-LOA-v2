@@ -9,8 +9,9 @@
         if (-not $ctx.HasTeamsEntitlement) { return $null }
         if ($ctx.TeamsTotal -gt 0) { return $null }
         if (-not $ctx.ActiveUser) { return $null }
-        # Suppress for non-human account types
+        # Suppress for non-human account types or when NON_HUMAN_PREMIUM already fired (contradictory)
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+        if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
 
         $teamsBundledSkus = @("SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features",
             "ENTERPRISEPACK","ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF",

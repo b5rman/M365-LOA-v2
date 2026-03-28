@@ -127,15 +127,16 @@ Write-Host "`n[9/12] Analyzing $($allUPNs.Count) users ..." -ForegroundColor Cya
 Write-Log "[9/12] Per-user analysis: $($allUPNs.Count) users, $($LoadedScenarios.Count) scenarios"
 
 $Thresholds = @{
-    ExchangeLow  = 5;  ExchangeHigh  = 50
-    TeamsLow     = 5;  TeamsHigh     = 50
-    OneDriveLow  = 3;  OneDriveHigh  = 30
-    SharePointLow = 3; SharePointHigh = 30
+    ExchangeLow  = 50;  ExchangeHigh  = 500
+    TeamsLow     = 20;  TeamsHigh     = 200
+    OneDriveLow  = 10;  OneDriveHigh  = 100
+    SharePointLow = 10; SharePointHigh = 100
     InactiveSignInDays = $InactiveSignInDays
 }
 
 $TenantContext = @{
     SkuData         = $SkuData
+    Lookups         = $Lookups
     ReportPeriod    = $ReportPeriod
     ExoConnected    = $ConnectionState.ExoConnected
     AvailableData   = @('ActivityData') + $(if ($SkuInventoryData.SignInDataLoaded) { @('SignInData') } else { @() })

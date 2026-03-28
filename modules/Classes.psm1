@@ -11,6 +11,7 @@ class Recommendation {
     [string]$Confidence                       # High/Medium/Review
     [int]$Tier                                # 1=removal, 2=right-sizing, 3=compliance
     [int]$Priority                            # For primary category selection (lower = wins)
+    [hashtable]$Metadata = @{}                # Extensible bag for inter-scenario data (e.g., FlaggedSkus)
 }
 
 class UserContext {

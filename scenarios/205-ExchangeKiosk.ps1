@@ -12,8 +12,13 @@
 
         $hasStandaloneExoPlan1 = @($ctx.SkuList | Where-Object { $_ -eq "EXCHANGESTANDARD" }).Count -gt 0
         if (-not $hasStandaloneExoPlan1) { return $null }
-        # Skip if already flagged as duplicate
-        if ($priorResults.ContainsKey('DUPLICATE') -or $priorResults.ContainsKey('DUPLICATE_REVIEW')) { return $null }
+        # Skip if EXCHANGESTANDARD specifically was flagged as duplicate (not blanket tag check)
+        if ($priorResults.ContainsKey('DUPLICATE') -or $priorResults.ContainsKey('DUPLICATE_REVIEW')) {
+            $dupKey = if ($priorResults.ContainsKey('DUPLICATE')) { 'DUPLICATE' } else { 'DUPLICATE_REVIEW' }
+            $dupRecs = $priorResults[$dupKey]
+            $flaggedSkus = @($dupRecs | Where-Object { $_.Metadata -and $_.Metadata.FlaggedSkus } | ForEach-Object { $_.Metadata.FlaggedSkus }) | Select-Object -Unique
+            if ($flaggedSkus -contains 'EXCHANGESTANDARD') { return $null }
+        }
 
         if ($ctx.UsesOutlookDesktop) { return $null }
         $usesEmailMobile = ($ctx.EmailClientsStr -match 'Outlook Mobile|Other Mobile')

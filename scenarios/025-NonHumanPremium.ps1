@@ -1,0 +1,48 @@
+# 025-NonHumanPremium.ps1 — Shared mailbox / room with premium user suite
+# Source: M365-LOA.ps1 lines 4433-4456
+# Detects: non-human accounts (shared mailbox, room, equipment) holding E3/E5/Business Premium
+# that could be downgraded to Exchange Online Plan 2.
+@{
+    Tag = 'NON_HUMAN_PREMIUM'; Category = 'Non-Human Account Review'; Tier = 2; Confidence = 'High'; Priority = 25
+    DependsOn = @()
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+
+        # Only for shared mailboxes and room/equipment
+        if (-not $ctx.IsSharedMailbox -and -not $ctx.IsRoomOrEquipment) { return $null }
+        if (-not $ctx.IsAccountEnabled) { return $null }
+        if ($ctx.AnnualCost -le 0) { return $null }
+
+        # Skip if shared mailbox was already recommended for full license removal by 020-SharedMailbox
+        if ($priorResults.ContainsKey('SHARED_MAILBOX')) { return $null }
+
+        # Skip if room/equipment already handled by 022-RoomEquipment
+        if ($priorResults.ContainsKey('ROOM_EQUIPMENT')) { return $null }
+
+        $premiumSuites = @(
+            "SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features",
+            "ENTERPRISEPACK","ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF",
+            "SPB","O365_BUSINESS_PREMIUM","MICROSOFT365_E5",
+            "MICROSOFT_365_E5_(NO_TEAMS)","SPE_E3_RPA1"
+        )
+        $hasPremiumSuite = @($ctx.SkuList | Where-Object { $_ -in $premiumSuites }).Count -gt 0
+        if (-not $hasPremiumSuite) { return $null }
+
+        $premiumNames = ($ctx.SkuList | Where-Object { $_ -in $premiumSuites } |
+            ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+        $nhType = if ($ctx.IsSharedMailbox) { "Shared Mailbox" } else { $ctx.MailboxType }
+        $exo2Price = Get-SkuMonthlyPrice "EXCHANGEENTERPRISE"
+        $nhSavingsAnnual = [math]::Round(($ctx.MonthlyCost - $exo2Price) * 12, 2)
+
+        $rec = [Recommendation]::new()
+        if ($nhSavingsAnnual -gt 0) {
+            $rec.Text = "NON-HUMAN ACCOUNT REVIEW - $nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2'))/yr"
+            $rec.Savings = $nhSavingsAnnual
+        } else {
+            $rec.Text = "NON-HUMAN ACCOUNT REVIEW - $nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+            $rec.Savings = 0
+        }
+        $rec.Confidence = 'High'; $rec.Tier = 2
+        return $rec
+    }
+}
