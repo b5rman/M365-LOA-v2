@@ -400,7 +400,7 @@ function Get-TenantSkuInventory {
     Write-Log "[6/12] Fetching sign-in activity & license assignment states"
     $lkpSignIn = @{}; $lkpLicAssignment = @{}; $groupNameCache = @{}; $signInDataLoaded = $false
     try {
-        $betaUri = "https://graph.microsoft.com/beta/users?`$select=userPrincipalName,signInActivity,licenseAssignmentStates&`$top=999"
+        $betaUri = "https://graph.microsoft.com/v1.0/users?`$select=userPrincipalName,signInActivity,licenseAssignmentStates&`$top=999"
         $betaPageCount = 0
         while ($betaUri) {
             $betaPageCount++
