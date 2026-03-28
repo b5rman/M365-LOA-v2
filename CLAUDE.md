@@ -38,6 +38,7 @@ modules/
 scenarios/                # Per-scenario .ps1 files; each returns a hashtable definition
   010-DisabledAccount.ps1 # Tag: DISABLED_ACCOUNT (Priority 10) — disabled/blocked accounts still licensed; sub-tags: INACTIVE_HOLD, SHARED_MAILBOX_HOLD, DISABLED_ACCOUNT_REVIEW, DISABLED_SHARED_MAILBOX
   020-SharedMailbox.ps1   # Tag: SHARED_MAILBOX (Priority 20) — active shared mailboxes; sub-cases: hold, >50 GB, MDO coverage, active archive, safe removal
+  025-NonHumanPremium.ps1 # Tag: NON_HUMAN_PREMIUM (Priority 25, Tier 2, Confidence: High) — shared mailbox / room / equipment holding premium user suite (E3/E5/Business Premium); recommend Exchange Online Plan 2; defers to SHARED_MAILBOX and ROOM_EQUIPMENT; DependsOn: none
   030-NeverSignedIn.ps1   # Tag: NEVER_SIGNED_IN (Priority 30) — licensed users with no sign-in record; DependsOn: SignInData; sub-tag: AUTOMATION_ACCOUNT
   040-Dormant.ps1         # Tag: DORMANT (Priority 40) — no interactive sign-in beyond threshold; DependsOn: SignInData, ActivityData; sub-tags: STALE_SIGNIN, AUTOMATION_ACCOUNT, DORMANT_ADMIN
   050-NoActivity.ps1      # Tag: NO_ACTIVITY (Priority 50, Tier 1) — licensed user with sign-in but zero activity across all workloads; DependsOn: SignInData, ActivityData
@@ -49,7 +50,7 @@ scenarios/                # Per-scenario .ps1 files; each returns a hashtable de
   095-Shelfware.ps1         # Tag: SHELFWARE (Priority 95, Tier 2, Confidence: High) — Visio/Project/Power BI/Teams Premium add-ons with no activity; DependsOn: ActivityData
   100-CopilotAdoption.ps1   # Tag: COPILOT (Priority 100, Tier 2, Confidence: Medium) — Copilot licensed but inactive or low-use; DependsOn: ActivityData
   105-TeamsPhone.ps1        # Tag: TEAMS_PHONE (Priority 105, Tier 2, Confidence: Review) — Teams Phone PSTN entitlement or calling plan shelfware; DependsOn: none
-  110-ComplianceGaps.ps1    # Tag: COMPLIANCE_GAP (Priority 110, Tier 3, Confidence: High) — CA policy, MDO, or PIM licensing compliance gaps; DependsOn: none
+  110-ComplianceGaps.ps1    # Tag: COMPLIANCE_GAP (Priority 110, Tier 3, Confidence: High) — CA policy, MDO, or PIM licensing compliance gaps; sub-tags: PIM_COMPLIANCE, RISK_CA_COMPLIANCE (risk-based CA without P2), CA_COMPLIANCE, MDO_COMPLIANCE, CA_MDO_COMBINED; unlicensed regular users excluded (H6); MDO gap suppressed when shared mailbox scenarios already handled (C3); DependsOn: none
   115-OverlappingLicense.ps1 # Tag: OVERLAPPING (Priority 115, Tier 2, Confidence: High) — direct + group license overlap or license error states; DependsOn: none
   120-ExoRightSizing.ps1    # Tag: EXO_RIGHTSIZE (Priority 120, Tier 2, Confidence: Medium) — EXO Plan 2 → Plan 1 downgrade candidates (no archive/hold); DependsOn: none
   125-GuestReview.ps1       # Tag: GUEST_REVIEW (Priority 125, Tier 1, Confidence: High) — guest user with paid license assigned; DependsOn: none
@@ -105,6 +106,7 @@ M365SkuPricing.csv        # SKU pricing data
 matrix/
   Microsoft-365-Matrix.csv  # M365 SKU/plan reference matrix
 output/                   # Timestamped audit output (gitignored): *_LicenseOptimization.csv/.xlsx, *_SkuInventory.csv, *_LicenseGroups.csv, *_ServicePlanDetail.csv, *_ExecutiveSummary.csv, *_OptimizationHeatmap.html
+M365-Heatmap.ps1          # v1.1.0 standalone HTML heatmap post-processor; auto-discovers M365_LicenseOptimization_*.csv, M365_ExecutiveSummary_*.csv, M365_LicenseGroups_*.csv, M365_SkuInventory_*.csv from output folder
 ```
 
 **v0.8 module pipeline order** (M365-LOA-v08.ps1 execution):

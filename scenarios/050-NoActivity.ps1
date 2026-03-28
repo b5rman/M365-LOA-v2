@@ -1,9 +1,8 @@
 # 050-NoActivity.ps1 — Licensed user with no workload activity
-# Source: M365-LOA.ps1 lines 6040-6220 (approximate)
+# Source: M365-LOA.ps1 lines 6040-6220
 # Detects: users who are not dormant/never-signed-in but have zero activity across all workloads.
-# Note: This is a placeholder - the full NoActivity detection is complex and interleaved
-#       with other scenarios in the original script. Full extraction in subsequent pass.
-
+# Includes: storage warnings, Power Platform/Copilot caveats, compliance conflict notes,
+# Cloud PC/recent sign-in right-sizing, cold storage escalation, passive sync detection.
 @{
     Tag        = 'NO_ACTIVITY'
     Category   = 'No Activity'
@@ -22,27 +21,160 @@
         if ($ctx.IsDormant) { return $null }
         if ($ctx.LastSignIn -eq "" -and $ctx.SignInDataLoaded) { return $null }  # NeverSignedIn handles this
 
-        # Check if already flagged for removal by prior scenarios
+        # Skip if already flagged for removal by prior scenarios
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or
             $priorResults.ContainsKey('INACTIVE_HOLD') -or
             $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
 
+        # Identity-only license suppression: admin/PIM accounts with only identity SKUs
+        # (Entra P1/P2, EMS, ITP) have no M365 workloads to measure — license justified by role
+        $identityOnlySkus = @('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
+            'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5')
+        $freeSkuSet = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+        $paidNonIdentitySkus = @($ctx.SkuList | Where-Object { -not $identityOnlySkus.Contains($_) -and -not $freeSkuSet.Contains($_) })
+        $isIdentityOnlyLicense = ($paidNonIdentitySkus.Count -eq 0 -and ($ctx.IsAdmin -or $ctx.PimEligibleRoles -or $ctx.PimActiveRoles))
+        if ($isIdentityOnlyLicense) { return $null }
+
         # Check for any workload activity
-        if ($ctx.HasAnyActivity) { return $null }
+        if ($ctx.HasAnyActivity) {
+            # ── Passive OneDrive Sync detection ("Ghost in the Machine") ──
+            # Sync client on abandoned device syncs in background — user looks "active" but isn't
+            $isPassiveSyncOnly = ($ctx.ODSynced -gt 0 -and $ctx.ODViewed -eq 0 -and $ctx.ODShared -eq 0 -and
+                $ctx.EmailTotal -eq 0 -and $ctx.TeamsTotal -eq 0 -and $ctx.SPViewed -eq 0 -and
+                -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile)
+            if ($isPassiveSyncOnly -and $ctx.AnnualCost -gt 0 -and $ctx.ActiveUser) {
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'No Activity'
+                $rec.Text = "BACKGROUND SYNC ONLY - user shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. This usually indicates an abandoned, powered-on device. Review device status and whether the account is actively used before considering license removal. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                $rec.Savings = $ctx.AnnualCost; $rec.Confidence = 'Medium'; $rec.Tier = 1
+                return $rec
+            }
+            return $null
+        }
 
-        # Policy dependency note (CA/MDO)
-        $policyNotes = @()
-        if ($ctx.MatchedScopedCaPolicy -or $ctx.CaPolicies) { $policyNotes += "Conditional Access policies" }
-        if ($ctx.MdoCoverageNonBuiltIn) { $policyNotes += "Defender for Office 365 policies" }
-        $policyWarning = if ($policyNotes.Count -gt 0) { " Note: this user is covered by $($policyNotes -join ' and '). Removing the license may affect security/compliance posture — review policy dependencies before acting." } else { "" }
+        if (-not $ctx.ActiveUser -or $ctx.AnnualCost -le 0) { return $null }
 
-        # No activity detected
-        $rec = [Recommendation]::new()
-        $rec.Text = "NO ACTIVITY - user has a valid sign-in but shows zero activity across all M365 workloads (Exchange, Teams, OneDrive, SharePoint) in the report period. Review whether the license is still needed.$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
-        $rec.Savings    = $ctx.AnnualCost
-        $rec.Confidence = 'High'
-        $rec.Tier       = 1
-        return $rec
+        $results = [System.Collections.Generic.List[Recommendation]]::new()
+
+        # ── Build contextual notes ──
+        # Storage warning
+        $storageWarning = ""
+        if (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100) -or ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100)) {
+            $storageParts = @()
+            if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) { $storageParts += "mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
+            if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $storageParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
+            if ($storageParts.Count -gt 0) {
+                $storageWarning = " Note: user has data ($($storageParts -join ', ')) - verify data retention before removing the license."
+            }
+        }
+
+        # Power Platform caveat
+        $powerPlatSkus = @("POWERAPPS_PER_USER","POWER_AUTOMATE_PER_USER","POWER_AUTOMATE_PREMIUM","POWERAPPS_PER_APP")
+        $userPowerPlatSkus = @($ctx.SkuList | Where-Object { $_ -in $powerPlatSkus })
+        $powerPlatNote = ""
+        if ($userPowerPlatSkus.Count -gt 0) {
+            $ppNames = ($userPowerPlatSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+            $powerPlatNote = " POWER PLATFORM REVIEW: User holds $ppNames - Power Automate flows and Power Apps run server-side without generating M365 app activity. Review usage via Power Platform admin center before removing."
+        }
+
+        # Copilot caveat
+        $copilotNote = ""
+        $copilotSkuSets = if ($tenant -and $tenant.SkuData) {
+            @($tenant.SkuData.CopilotProductivitySkus) + @($tenant.SkuData.CopilotBusinessSkus)
+        } else { @() }
+        $hasCopilot = @($ctx.SkuList | Where-Object { $_ -in $copilotSkuSets }).Count -gt 0
+        if ($hasCopilot) {
+            $copilotNote = " COPILOT REVIEW: User holds a Copilot license - web-based Copilot Chat activity is NOT captured in standard app usage reports. Verify via the Copilot usage dashboard before removing."
+        }
+
+        # Compliance conflict: warn when removing license would LOSE CA/MDO coverage
+        $complianceNote = ""
+        $hasEntraP1 = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM") -or $ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2"))
+        $hasDefenderForO365 = ($ctx.EffectiveSkuSet.Contains("ATP_ENTERPRISE") -or $ctx.EffectiveSkuSet.Contains("THREAT_INTELLIGENCE"))
+        if (($ctx.CaPolicies -and $hasEntraP1) -or ($ctx.MdoCoverageNonBuiltIn -and $hasDefenderForO365)) {
+            $loseParts = @()
+            if ($ctx.CaPolicies -and $hasEntraP1) {
+                $caLabel = if ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2")) { "P2" } else { "P1" }
+                $loseParts += "Conditional Access (current license provides Entra ID $caLabel)"
+            }
+            if ($ctx.MdoCoverageNonBuiltIn -and $hasDefenderForO365) { $loseParts += "Defender for Office 365 (current license provides MDO P1)" }
+            $complianceNote = " Note: removing this license would remove $($loseParts -join ' and ') coverage. Exclude the user from these policies first, or retain the license."
+        }
+
+        # ── Cloud PC or recent sign-in: right-size instead of remove ──
+        $hasCloudPc = ($ctx.HasCpcEnterprise -or ($ctx.CloudPcType -and $ctx.CloudPcType -ne ''))
+        $hasRecentSignIn = ($null -ne $ctx.DaysSinceSignIn -and $ctx.DaysSinceSignIn -ne '' -and [int]$ctx.DaysSinceSignIn -lt 30)
+
+        if (($hasCloudPc -or $hasRecentSignIn) -and $ctx.AnnualCost -gt 0) {
+            $activityDetail = @()
+            if ($hasCloudPc) {
+                $cpcLastNote = if ($ctx.CloudPcDaysSinceSignIn) { "last Cloud PC connection $($ctx.CloudPcDaysSinceSignIn) days ago" } else { "Cloud PC provisioned" }
+                $activityDetail += $cpcLastNote
+            }
+            if ($hasRecentSignIn) { $activityDetail += "last Entra sign-in $($ctx.DaysSinceSignIn) days ago" }
+            $activityStr = $activityDetail -join '; '
+
+            $rec = [Recommendation]::new()
+            if ($ctx.HasCpcEnterprise) {
+                # CPC Enterprise: recommend E3 (minimum suite with all CPC prerequisites)
+                $e3Price = Get-SkuMonthlyPrice "SPE_E3"
+                $netSave = [math]::Round(($ctx.MonthlyCost - $e3Price) * 12, 2)
+                if ($netSave -gt 0) {
+                    $rec.Text = "NO ACTIVITY - No M365 workload activity detected in report period, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized. Consider replacing with Microsoft 365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) - E3 is the minimum suite that satisfies Windows 365 Enterprise prerequisites (Intune, Entra P1, Windows Enterprise E3) and includes MDO P1.$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                    $rec.Savings = $netSave
+                } else {
+                    $rec.Text = "NO ACTIVITY - No M365 workload activity detected in report period, but user has recent activity ($activityStr). The current license includes Windows 365 Enterprise prerequisites - review whether the usage pattern justifies the current suite.$storageWarning$powerPlatNote$copilotNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                    $rec.Savings = 0
+                }
+            } else {
+                # Standard path: suggest E1 with compliance add-on costs
+                $e1Price = Get-SkuMonthlyPrice "STANDARDPACK"
+                $compAddon = [decimal]0
+                $noActCompNote = ""
+                $needsP1 = ($ctx.CaPolicies -ne '')
+                $needsMdo = $ctx.MdoCoverageNonBuiltIn
+                if ($needsP1) { $compAddon += Get-SkuMonthlyPrice "AAD_PREMIUM" }
+                if ($needsMdo) { $compAddon += Get-SkuMonthlyPrice "ATP_ENTERPRISE" }
+                if ($compAddon -gt 0) {
+                    $noActCompNote = " Note: user is covered by$(if ($needsP1) { ' Conditional Access' })$(if ($needsP1 -and $needsMdo) { ' and' })$(if ($needsMdo) { ' MDO' }) policies - compliance add-ons required."
+                }
+                $netSave = [math]::Round(($ctx.MonthlyCost - $e1Price - $compAddon) * 12, 2)
+                if ($netSave -gt 0) {
+                    $rec.Text = "NO ACTIVITY - No M365 workload activity detected in report period, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized. Consider replacing with Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                    $rec.Savings = $netSave
+                } else {
+                    $rec.Text = "NO ACTIVITY - No M365 workload activity detected in report period, but user has recent activity ($activityStr). Review whether the current license is still needed.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                    $rec.Savings = 0
+                }
+            }
+            $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
+            $rec.Confidence = if ($powerPlatNote -or $copilotNote) { 'Review' } else { 'Medium' }
+            $rec.Tier = 1
+            $results.Add($rec)
+        } else {
+            # No recent sign-in, no Cloud PC — flat removal recommendation
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
+            $rec.Text = "NO ACTIVITY detected in report period - review whether the license can be removed or reassigned.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Savings = $ctx.AnnualCost
+            $rec.Confidence = if ($powerPlatNote -or $copilotNote) { 'Review' } else { 'High' }
+            $rec.Tier = 1
+            $results.Add($rec)
+        }
+
+        # ── Cold Storage escalation: 0 activity + significant data ──
+        if (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 10240) -or ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 51200)) {
+            $coldDetails = @()
+            if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 10240) { $coldDetails += "Mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
+            if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 51200) { $coldDetails += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
+            $rec2 = [Recommendation]::new()
+            $rec2.Tag = 'COLD_STORAGE'; $rec2.Category = 'No Activity'
+            $rec2.Text = "EXPENSIVE COLD STORAGE - 0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license."
+            $rec2.Savings = 0; $rec2.Confidence = 'High'; $rec2.Tier = 1
+            $results.Add($rec2)
+        }
+
+        return $results.ToArray()
     }
 }

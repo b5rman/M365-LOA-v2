@@ -1,8 +1,7 @@
 # 080-FrontlinePipeline.ps1 — E3/E5 to F1/F3 frontline right-sizing
 # Source: M365-LOA.ps1 lines 5230-5456
 # Detects: enterprise-licensed users who only use web/mobile and could use frontline plans.
-# This is a simplified extraction - the full frontline pipeline has many sub-cases.
-
+# Guards: archive mailbox, multi-PC activation, CPC Enterprise, storage limits.
 @{
     Tag        = 'FRONTLINE'
     Category   = 'Frontline Right-Sizing'
@@ -18,44 +17,147 @@
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsDormant) { return $null }
 
+        # Suppress if Tier 1 removal already recommended
+        $tier1Removal = (-not $ctx.HasAnyActivity -and $ctx.ActiveUser)
+        if ($tier1Removal) { return $null }
+
         # Only fire for premium suites
         $premiumSuites = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.PremiumSuites } else {
-            @("SPE_E3","SPE_E5","ENTERPRISEPACK","ENTERPRISEPREMIUM","MICROSOFT365_E3","MICROSOFT365_E5")
+            @("SPE_E3","SPE_E5","ENTERPRISEPACK","ENTERPRISEPREMIUM","MICROSOFT365_E3","MICROSOFT365_E5",
+              "Microsoft_365_E3_Extra_Features","ENTERPRISEPREMIUM_NOPSTNCONF","SPB","O365_BUSINESS_PREMIUM")
         }
         $userPremiumSku = $ctx.SkuList | Where-Object { $_ -in $premiumSuites } | Select-Object -First 1
         if (-not $userPremiumSku) { return $null }
 
-        # Core check: no desktop app usage (web/mobile only)
+        # Core check: no desktop app usage (web/mobile only) — must have SOME activity
         if ($ctx.UsesDesktop) { return $null }
-
-        # Must have some activity (not flagged as no-activity)
-        $hasActivity = ($ctx.EmailTotal -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0)
-        if (-not $hasActivity) { return $null }
+        if ($ctx.TeamsUsesDesktop) { return $null }  # Teams desktop also disqualifies
+        $hasWebMobile = ($ctx.UsesMobile -or $ctx.UsesWeb -or $ctx.TeamsUsesMobile -or $ctx.TeamsUsesWeb)
+        if (-not $hasWebMobile) { return $null }
 
         # Skip admins (need full suite capabilities)
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
 
-        # Calculate savings
-        $currentCost = Get-SkuMonthlyPrice $userPremiumSku
-        $f3Cost      = Get-SkuMonthlyPrice "SPE_F1"  # M365 F3
-        if ($f3Cost -eq 0) { $f3Cost = Get-SkuMonthlyPrice "DESKLESSPACK" }  # fallback to O365 F3
-        $savings     = [math]::Round(($currentCost - $f3Cost) * 12, 2)
+        # Skip if M365 App platform report is missing (not actionable without data)
+        if (-not $ctx.M365App) { return $null }
 
+        $currentSuiteName = Resolve-SkuFriendlyName $userPremiumSku
+        $currentPrice = Get-SkuMonthlyPrice $userPremiumSku
+
+        # ── GUARD 1: Archive mailbox → F3 Kiosk has zero archive rights ──
+        if ($ctx.HasArchiveMailbox) {
+            $mbDisp = if ($null -ne $ctx.MailboxSizeMB) { "$($ctx.MailboxSizeMB) MB primary" } else { "unknown primary size" }
+            # Check for rescue target (E1/Business Basic — both support archives)
+            if ($null -eq $ctx.MailboxSizeMB -or $ctx.MailboxSizeMB -lt 45000) {
+                $rescueSku = "STANDARDPACK"; $rescueTarget = "Office 365 E1"
+                $rescuePrice = Get-SkuMonthlyPrice $rescueSku
+                $rescueSave = [math]::Round(($currentPrice - $rescuePrice) * 12, 2)
+                if ($rescueSave -gt 0) {
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
+                    $rec.Text = "FRONTLINE RESCUE - has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports 50 GB mailbox + unlimited archive. Consider downgrading. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($rescueSave.ToString('N2'))/yr)."
+                    $rec.Savings = $rescueSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                    return $rec
+                }
+            }
+            # No rescue path — emit BLOCKED
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+            $rec.Text = "FRONTLINE BLOCKED - has $currentSuiteName and only uses web/mobile apps, but user has an active archive mailbox ($mbDisp). F3 Exchange Kiosk has zero archive rights - downgrade would permanently destroy archive data. Consider migrating or removing the archive before considering F3."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            return $rec
+        }
+
+        # ── GUARD 2: Multi-PC gate — Office activated on 2+ Windows/Mac devices ──
+        $winActTotal = 0
+        $lookups = $tenant.Lookups
+        if ($lookups -and $lookups.Activations -and $lookups.Activations.ContainsKey($ctx.UPN)) {
+            foreach ($ar in $lookups.Activations[$ctx.UPN]) {
+                if ($ar.'Product Type' -match 'Office|Microsoft 365 Apps|M365 Apps') {
+                    $winActTotal += [int]($ar.'Windows' -as [int]) + [int]($ar.'Mac' -as [int])
+                }
+            }
+        }
+        if ($winActTotal -gt 1) {
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+            $rec.Text = "FRONTLINE BLOCKED - has $currentSuiteName and only uses web/mobile apps, but Office is activated on $winActTotal Windows/Mac devices. F3 only provides VDI shared-device rights - downgrading would deactivate Office on all dedicated PCs. Consider consolidating to a single device or retaining the current license."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            return $rec
+        }
+
+        # ── GUARD 3: CPC Enterprise → recommend E3 instead of F3 ──
+        if ($ctx.HasCpcEnterprise) {
+            $e3Price = Get-SkuMonthlyPrice "SPE_E3"
+            $e3Save = [math]::Round(($currentPrice - $e3Price) * 12, 2)
+            if ($e3Save -gt 0) {
+                $cpcSkuName = ($ctx.SkuList | Where-Object { $_ -match '^(CPC_E_|Windows_365_E_)' } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
+                $rec.Text = "FRONTLINE CANDIDATE - has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a Cloud PC Enterprise license ($cpcSkuName) that requires Windows Enterprise E3, Intune, and Entra ID P1 as prerequisites - all included in M365 E3 but NOT in F3. Consider downgrading to Microsoft 365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
+                $rec.Savings = $e3Save; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                return $rec
+            }
+            return $null
+        }
+
+        # ── GUARD 4: Storage gate — F3 has 2 GB mailbox/OneDrive limits ──
+        if (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 2048) -or
+            ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 2048)) {
+            return $null  # Storage too large for F3 Kiosk limits
+        }
+
+        # ── Standard F3/F1 recommendation ──
+        $targetName = "M365 F3"
+        $targetPrice = Get-SkuMonthlyPrice "SPE_F1"
+        # Check if F1 suffices (no mailbox, no OneDrive needed)
+        $isF1Target = $false
+        if ($ctx.EmailTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.EmailActivity -and $ctx.OneDriveActivity) {
+            $targetName = "M365 F1"
+            $targetPrice = Get-SkuMonthlyPrice "M365_F1"
+            $isF1Target = $true
+        }
+
+        $savings = [math]::Round(($currentPrice - $targetPrice) * 12, 2)
         if ($savings -le 0) { return $null }
 
-        $currentFriendly = Resolve-SkuFriendlyName $userPremiumSku
-        $activitySummary = @()
-        if ($ctx.EmailTotal -gt 0)  { $activitySummary += "Exchange ($($ctx.EmailIntensity))" }
-        if ($ctx.TeamsTotal -gt 0)  { $activitySummary += "Teams ($($ctx.TeamsIntensity))" }
-        if ($ctx.ODTotal -gt 0)     { $activitySummary += "OneDrive ($($ctx.ODIntensity))" }
-        if ($ctx.SPTotal -gt 0)     { $activitySummary += "SharePoint ($($ctx.SPIntensity))" }
-        $actStr = $activitySummary -join ", "
+        # Build notes
+        $notes = [System.Collections.Generic.List[string]]::new()
+        if ($isF1Target) {
+            $notes.Add("F1 has NO mailbox rights (Exchange Kiosk only for calendar in Teams) and NO OneDrive storage")
+        } else {
+            if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) {
+                $notes.Add("mailbox $($ctx.MailboxSizeMB) MB (F3 Kiosk 2 GB limit: $(if ($ctx.MailboxSizeMB -le 2048) {'OK'} else {'OVER'}))")
+            }
+            if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) {
+                $notes.Add("OneDrive $($ctx.ODStorageMB) MB (F3 2 GB limit: $(if ($ctx.ODStorageMB -le 2048) {'OK'} else {'OVER'}))")
+            }
+        }
+        # Desktop activation warning
+        if ($winActTotal -gt 0 -and -not $isF1Target) {
+            $notes.Add("WARNING: $winActTotal desktop Office activation(s) found - F3 will deactivate Office on all PCs/Macs")
+        }
+        $notes.Add("F-series mobile apps restricted to screens under 10.9 inches")
+        $noteStr = if ($notes.Count -gt 0) { " NOTE: $($notes -join '; ')." } else { "" }
+
+        # Confidence tiering based on desktop activations
+        $confidencePrefix = "FRONTLINE CANDIDATE"
+        $confidence = 'Medium'
+        if ($winActTotal -gt 0) {
+            $confidencePrefix = "FRONTLINE REVIEW"
+            $confidence = 'Review'
+        }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "FRONTLINE CANDIDATE - holds $currentFriendly ($([char]0x20AC)$($currentCost.ToString('N2'))/mo) but shows no desktop app usage. Active workloads: $actStr (all via web/mobile). Consider M365 F3 ($([char]0x20AC)$($f3Cost.ToString('N2'))/mo) for web/mobile-only workers. Annual savings: $([char]0x20AC)$($savings.ToString('N2'))"
-        $rec.Savings    = $savings
-        $rec.Confidence = 'Medium'
-        $rec.Tier       = 2
+        $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
+        if ($confidence -eq 'Review') {
+            $rec.Text = "$confidencePrefix - has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) with no desktop Office app usage in report period, but $winActTotal desktop activation(s) found. Review whether a downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) is appropriate - F3 would deactivate Office on all PCs/Macs. Potential savings if confirmed: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr).$noteStr"
+            $rec.Savings = 0  # Don't count review items as confirmed savings
+        } else {
+            $rec.Text = "$confidencePrefix - has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps (no desktop). Consider downgrading to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo). Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr).$noteStr"
+            $rec.Savings = $savings
+        }
+        $rec.Confidence = $confidence; $rec.Tier = 2
         return $rec
     }
 }
