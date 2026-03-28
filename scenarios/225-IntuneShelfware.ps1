@@ -1,5 +1,7 @@
-# 225-IntuneShelfware.ps1 — Intune entitlement with zero enrolled devices
-# Matrix: M365 E3/E5, Business Premium, F1/F3 include Intune Plan 1
+# 225-IntuneShelfware.ps1 — Standalone Intune/EMS with zero enrolled devices
+# Source: M365-LOA.ps1 lines 5651-5670
+# Only flag STANDALONE Intune SKUs — when Intune is bundled in E3/E5/Business Premium,
+# the entitlement is not independently removable and flagging it is not actionable.
 @{
     Tag = 'INTUNE_SHELFWARE'; Category = 'Intune Shelfware'; Tier = 2; Confidence = 'Medium'; Priority = 225
     DependsOn = @()
@@ -8,24 +10,38 @@
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
-        if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
-        # Check if user has an Intune-bearing SKU
-        $intuneSkus = @('SPE_E3','SPE_E5','MICROSOFT365_E3','MICROSOFT365_E5','SPB',
-            'SPE_F1','DESKLESSPACK','M365_F1','ENTERPRISEPACK','ENTERPRISEPREMIUM','ENTERPRISEPREMIUM_NOPSTNCONF')
-        $hasIntuneSku = @($ctx.SkuList | Where-Object { $_ -in $intuneSkus }).Count -gt 0
-        if (-not $hasIntuneSku) { return $null }
+        # Only check STANDALONE Intune/EMS SKUs
+        $intuneStandaloneSkus = @("INTUNE_A","EMS","EMSPREMIUM","INTUNE_SMB","INTUNE_P1","INTUNE_EDU")
+        $hasStandaloneIntune = $false
+        foreach ($iSku in $ctx.SkuList) {
+            if ($iSku -in $intuneStandaloneSkus) { $hasStandaloneIntune = $true; break }
+        }
+        if (-not $hasStandaloneIntune) { return $null }
 
-        # Check managed device count
-        if ($ctx.ManagedDeviceCount -gt 0) { return $null }
+        # Require Intune capability to be present
+        if (-not $ctx.Capabilities -or $ctx.Capabilities['IntunePlan1'] -ne $true) { return $null }
 
-        # Suppress if already flagged for Tier 1 removal
-        if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('NO_ACTIVITY')) { return $null }
+        $results = [System.Collections.Generic.List[Recommendation]]::new()
+        $managedDevicesLoaded = if ($tenant.ContainsKey('ManagedDevicesLoaded')) { $tenant.ManagedDevicesLoaded } else { $false }
+        $userManagedDevices = $ctx.ManagedDeviceCount
 
-        $rec = [Recommendation]::new()
-        $rec.Text = "INTUNE REVIEW - holds $(Resolve-SkuFriendlyName ($ctx.SkuList | Where-Object { $_ -in $intuneSkus } | Select-Object -First 1)) which includes Intune device management, but no enrolled devices were found for this user. If mobile device management is not planned for this user, this entitlement represents unused value. Consider whether a license without Intune better aligns with this user's needs."
-        $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
-        return $rec
+        if ($managedDevicesLoaded -and $userManagedDevices -eq 0) {
+            # Tier 1: zero enrolled devices — standalone Intune/EMS is pure shelfware
+            $intuneSkuNames = @($ctx.SkuList | Where-Object { $_ -in $intuneStandaloneSkus } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ", "
+            $rec = [Recommendation]::new()
+            $rec.Text = "INTUNE REVIEW — user holds a standalone Intune/EMS license ($intuneSkuNames) but has 0 enrolled devices in Intune. The MDM/MAM capability is entirely unused. Consider removing the standalone Intune/EMS license or enrolling devices."
+            $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
+            $results.Add($rec)
+        } elseif (-not $ctx.UsesDesktop -and -not $ctx.UsesMobile -and -not $ctx.TeamsUsesDesktop -and -not $ctx.TeamsUsesMobile -and ($ctx.UsesWeb -or $ctx.TeamsUsesWeb)) {
+            # Tier 2: web-only access — devices may be enrolled but user never touches desktop/mobile apps
+            $rec = [Recommendation]::new()
+            $rec.Text = "INTUNE REVIEW — user holds a standalone Intune/EMS license but telemetry shows 100% web-only access (no desktop apps, no mobile apps, no Teams desktop/mobile). Intune device/app management is unutilized. If security is required for web access, Entra ID P1 alone (via Conditional Access) is sufficient."
+            $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
+            $results.Add($rec)
+        }
+
+        if ($results.Count -eq 0) { return $null }
+        return $results.ToArray()
     }
 }

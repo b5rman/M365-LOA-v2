@@ -85,11 +85,13 @@ function Build-ExecutiveSummary {
     }
 
     $totalMoneyOnTable = [math]::Round($totalSavings + $unassignedPoolTotal, 2)
-    $wastePercentage = if ($totalAnnualSpend -gt 0) { [math]::Round($totalMoneyOnTable / $totalAnnualSpend * 100, 1) } else { 0 }
+    # Total spend includes unassigned pool waste (matches monolith: totalMonthlySpend*12 + unassigned)
+    $totalAnnualSpendWithPool = [math]::Round($totalAnnualSpend + $unassignedPoolTotal, 2)
+    $wastePercentage = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($totalMoneyOnTable / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
 
     # ── Overview ──
     if ($TenantDisplayName) { & $addRow "Overview" "Tenant" $TenantDisplayName "" "" }
-    & $addRow "Overview" "Total Annual M365 Spend" $totalUsers $totalAnnualSpend "100.0%"
+    & $addRow "Overview" "Total Annual M365 Spend" $totalUsers $totalAnnualSpendWithPool "100.0%"
     & $addRow "Overview" "Estimated Optimization Potential" "" $totalMoneyOnTable "$wastePercentage%"
 
     # ── Tier 1 ──
@@ -102,10 +104,10 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 1" "Shared Mailbox (no license needed under 50 GB)" (& $catCount "Shared Mailbox") (& $catSavings "Shared Mailbox") ""
     & $addRow "Tier 1" "Duplicate Licenses (standalone included in suite)" ((& $catCount "Duplicate Coverage") + (& $catCount "Duplicate Assignment")) ((& $catSavings "Duplicate Coverage") + (& $catSavings "Duplicate Assignment")) ""
 
-    $tier1Savings = ($UserRows | Where-Object { $_.'Recommendation Category' -in @('Dormant','Disabled Account','No Activity','Inactive Add-On','Copilot Reclaim','Copilot Watchlist','Shared Mailbox','Duplicate Coverage','Duplicate Assignment','Never Signed In','Inactive Hold','Exchange Shelfware') } |
+    $tier1Savings = ($UserRows | Where-Object { $_.'Recommendation Category' -in @('Dormant','Disabled Account','No Activity','Inactive Add-On','Copilot Reclaim','Shared Mailbox','Duplicate Coverage','Duplicate Assignment','Never Signed In','Inactive Hold','Exchange Shelfware') } |
         Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Savings) { $tier1Savings = 0 }
-    $tier1Pct = if ($totalAnnualSpend -gt 0) { [math]::Round($tier1Savings / $totalAnnualSpend * 100, 1) } else { 0 }
+    $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
     & $addRow "Tier 1" "TIER 1 SUBTOTAL" "" ([math]::Round($tier1Savings, 2)) "$tier1Pct%"
 
     # Unassigned licenses
@@ -135,12 +137,12 @@ function Build-ExecutiveSummary {
         $_.'Recommendation Category' -notin @('Dormant','Disabled Account','No Activity','Inactive Add-On','Copilot Reclaim','Copilot Watchlist','Shared Mailbox','Duplicate Coverage','Duplicate Assignment','Never Signed In','Inactive Hold','Exchange Shelfware','No Findings','Unlicensed','Copilot Active')
     } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier2Savings) { $tier2Savings = 0 }
-    $tier2Pct = if ($totalAnnualSpend -gt 0) { [math]::Round($tier2Savings / $totalAnnualSpend * 100, 1) } else { 0 }
+    $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
     & $addRow "Tier 2" "TIER 2 SUBTOTAL" "" ([math]::Round($tier2Savings, 2)) "$tier2Pct%"
 
     # ── Pool Waste ──
     foreach ($p in $unassignedPool) {
-        $poolPct = if ($totalAnnualSpend -gt 0) { "$([math]::Round($p.AnnualWaste / $totalAnnualSpend * 100, 1))%" } else { "" }
+        $poolPct = if ($totalAnnualSpendWithPool -gt 0) { "$([math]::Round($p.AnnualWaste / $totalAnnualSpendWithPool * 100, 1))%" } else { "" }
         & $addRow "Pool" "$($p.FriendlyName) ($($p.Unassigned)/$($p.Total) unassigned)" $p.Unassigned $p.AnnualWaste $poolPct
     }
     if ($unassignedPool.Count -gt 0) {

@@ -22,14 +22,15 @@
         $mbDisplay = if ($null -ne $mbSizeMB) { "${mbSizeMB} MB" } else { "unknown" }
         $userAnnualCost = $ctx.AnnualCost
 
-        # Litigation hold on shared mailbox
+        # Litigation hold on shared mailbox — license MUST be retained
+        # Unlike user mailboxes, shared mailboxes on hold do NOT auto-convert to free Inactive Mailboxes
         if ($ctx.IsLitigationHold) {
             $rec = [Recommendation]::new()
-            $rec.Tag        = 'SHARED_MAILBOX'
-            $rec.Text       = "SHARED MAILBOX ($mbDisplay) on LITIGATION HOLD - mailbox is on hold for eDiscovery. A license is not required to maintain the hold. Consider removing the license - Microsoft will automatically convert this to a free Inactive Mailbox. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
-            $rec.Savings    = $userAnnualCost
+            $rec.Tag        = 'SHARED_MAILBOX_HOLD'
+            $rec.Text       = "SHARED MAILBOX HOLD ($mbDisplay) — mailbox is on litigation hold and requires an active license to maintain the hold. Unlike user mailboxes, shared mailboxes on hold do not auto-convert to free Inactive Mailboxes when unlicensed. Ensure an Exchange Online Plan 2 (or Plan 1 + Archive add-on) license remains assigned. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Savings    = 0
             $rec.Confidence = 'High'
-            $rec.Tier       = 1
+            $rec.Tier       = 2
             $results.Add($rec)
             return $results.ToArray()
         }

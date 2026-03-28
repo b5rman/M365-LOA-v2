@@ -122,6 +122,7 @@ class UserContext {
     [object]$MailboxSizeMB
     [int]$MailboxItemCount
     [string]$MailboxHasArchive
+    [bool]$HasArchiveMailbox                  # Derived from MailboxHasArchive (True/Yes → $true)
     [bool]$IsLitigationHold
     [string]$ArchiveStatus
     [bool]$AutoExpandingArchive

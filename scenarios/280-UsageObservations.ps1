@@ -55,18 +55,18 @@
         }
 
         # Low workload-specific activity
-        if ($ctx.EmailIntensity -eq "Low" -and $ctx.HasExchangeEntitlement -and $ctx.EmailActivity) {
+        if ($ctx.EmailIntensity -eq "Low" -and $ctx.HasExchangeEntitlement -and $ctx.Email) {
             $mbNote = if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -ge 100) {
                 " but mailbox contains $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB of data"
             } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag = 'LOW_EXCHANGE'; $rec.Category = 'Usage Observation'
-            $rec.Text = "Low Exchange activity ($($ctx.EmailSent) sent, $($ctx.EmailReceived) received)$mbNote. Review whether the current Exchange plan is still needed."
+            $rec.Text = "Low Exchange activity ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)$mbNote. Review whether the current Exchange plan is still needed."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }
 
-        if ($ctx.TeamsIntensity -eq "Low" -and $ctx.HasTeamsEntitlement -and $ctx.TeamsActivity) {
+        if ($ctx.TeamsIntensity -eq "Low" -and $ctx.HasTeamsEntitlement -and $ctx.Teams) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'LOW_TEAMS'; $rec.Category = 'Usage Observation'
             $rec.Text = "Low Teams activity ($($ctx.TeamsTotal) actions). Review whether a full Teams license is needed."

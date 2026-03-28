@@ -41,15 +41,29 @@ function Build-UserRow {
     $userEstimatedSavings = [decimal]0
     $userEstimatedCompCost = [decimal]0
     $userTier1Savings = $false
+    [decimal]$userNoActRightsizeSave = 0
 
     if ($Recommendations) {
         foreach ($rec in $Recommendations) {
-            if ($rec.Tier -eq 1 -and $rec.Savings -gt 0) { $userTier1Savings = $true }
             if ($rec.Tier -le 2) { $userEstimatedSavings += $rec.Savings }
             $userEstimatedCompCost += $rec.ComplianceCost
+            # Track NO ACTIVITY right-sizing savings (CPC→E3 or standard→E1+compliance)
+            if ($rec.Metadata -and $rec.Metadata.ContainsKey('NoActRightsizeSave')) {
+                $userNoActRightsizeSave = [decimal]$rec.Metadata['NoActRightsizeSave']
+            }
         }
+        # Detect Tier 1 tags via regex with negative lookahead (matches monolith)
+        $recJoined = ($Recommendations | ForEach-Object { $_.Text }) -join " | "
+        if ($recJoined -match '(^|\| )(DORMANT(?! CLOUD PC| ADMIN)|DISABLED ACCOUNT|DISABLED SHARED MAILBOX|NEVER SIGNED IN|NO ACTIVITY|INACTIVE HOLD|BACKGROUND SYNC ONLY|EXPENSIVE COLD STORAGE|GUEST ACCOUNT REVIEW|AUTOMATION ACCOUNT|DORMANT ADMIN REVIEW|FORWARDING MAILBOX REVIEW)') {
+            $userTier1Savings = $true
+        }
+        # Tier 1 override: use right-sizing amount when NO ACTIVITY used E1/E3 path, else full cost
         if ($userTier1Savings) {
-            $userEstimatedSavings = $ctx.AnnualCost
+            if ($userNoActRightsizeSave -gt 0) {
+                $userEstimatedSavings = $userNoActRightsizeSave
+            } else {
+                $userEstimatedSavings = $ctx.AnnualCost
+            }
         }
     }
     # Cap savings at annual cost (multiple Tier 2 recs can't exceed total license cost)
@@ -139,7 +153,6 @@ function Build-UserRow {
         'Admin Privilege Level'            = $ctx.AdminPrivilegeLevel
         'PIM Eligible Roles'               = $ctx.PimEligibleRoles
         'PIM Active Roles'                 = $ctx.PimActiveRoles
-        'CA Policies'                      = $ctx.CaPolicies
         'Risk-based CA Policies'           = $ctx.RiskPolicies
         'MDO Policy Coverage'              = $ctx.MdoPolicyCoverage
         'Uses Desktop Apps'                = $ctx.UsesDesktop

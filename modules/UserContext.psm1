@@ -193,19 +193,20 @@ function Build-UserContext {
     $ctx.MailboxSizeMB  = if ($mb) { [math]::Round((ConvertTo-DoubleField $mb.'Storage Used (Byte)') / 1MB, 1) } else { $null }
     $ctx.MailboxItemCount = if ($mb) { ConvertTo-NumericField $mb.'Item Count' } else { 0 }
     $ctx.MailboxHasArchive = if ($mb) { $mb.'Has Archive' } else { "" }
+    $ctx.HasArchiveMailbox = ($ctx.MailboxHasArchive -in @('True','Yes'))
 
     # ── Email app usage ──
     $ea = $ctx.EmailApp
     $emailClients = @(); $usesOutlookDesktop = $false; $usesOutlookWeb = $false
     if ($ea) {
-        if ($ea.'Outlook For Windows' -in @('True','Yes')) { $emailClients += "Outlook Windows"; $usesOutlookDesktop = $true }
-        if ($ea.'Outlook For Mac'   -in @('True','Yes')) { $emailClients += "Outlook Mac"; $usesOutlookDesktop = $true }
-        if ($ea.'Outlook For Web'   -in @('True','Yes')) { $emailClients += "OWA"; $usesOutlookWeb = $true }
-        if ($ea.'Outlook For Mobile' -in @('True','Yes')) { $emailClients += "Outlook Mobile" }
-        if ($ea.'Other For Mobile'  -in @('True','Yes')) { $emailClients += "Other Mobile" }
-        if ($ea.'POP3 App'          -in @('True','Yes')) { $emailClients += "POP3" }
-        if ($ea.'IMAP4 App'         -in @('True','Yes')) { $emailClients += "IMAP4" }
-        if ($ea.'SMTP App'          -in @('True','Yes')) { $emailClients += "SMTP" }
+        if ($ea.'Outlook For Windows')  { $emailClients += "Outlook Windows"; $usesOutlookDesktop = $true }
+        if ($ea.'Outlook For Mac')      { $emailClients += "Outlook Mac"; $usesOutlookDesktop = $true }
+        if ($ea.'Outlook For Web')      { $emailClients += "OWA"; $usesOutlookWeb = $true }
+        if ($ea.'Outlook For Mobile')   { $emailClients += "Outlook Mobile" }
+        if ($ea.'Other For Mobile')     { $emailClients += "Other Mobile" }
+        if ($ea.'POP3 App')             { $emailClients += "POP3" }
+        if ($ea.'IMAP4 App')            { $emailClients += "IMAP4" }
+        if ($ea.'SMTP App')             { $emailClients += "SMTP" }
     }
     $ctx.EmailClientsStr    = ($emailClients | Sort-Object) -join "; "
     $ctx.UsesOutlookDesktop = $usesOutlookDesktop

@@ -508,18 +508,44 @@ function Get-TenantSkuInventory {
         if ($memberCount2 -gt 0 -and ($guestCount / $memberCount2) -le 5) { $b2bGuestsCovered = $true }
     }
 
-    # ── High-privilege roles set ──
+    # ── High-privilege roles set (~54 roles matching golden image) ──
     $highPrivRoles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($r in @("Global Administrator","Privileged Role Administrator","Security Administrator",
-                      "Exchange Administrator","SharePoint Administrator","Teams Administrator",
-                      "Intune Administrator","Cloud Application Administrator","Application Administrator",
-                      "Authentication Administrator","Conditional Access Administrator",
-                      "Compliance Administrator","User Administrator","Billing Administrator",
-                      "Helpdesk Administrator","Password Administrator","License Administrator",
-                      "Groups Administrator","Directory Writers","Azure Information Protection Administrator",
-                      "Dynamics 365 Administrator","Power Platform Administrator",
-                      "Azure DevOps Administrator","Fabric Administrator",
-                      "Global Secure Access Administrator","Privileged Authentication Administrator")) {
+    foreach ($r in @(
+        # Identity & Access Management
+        "Global Administrator","Privileged Role Administrator","Privileged Authentication Administrator",
+        "Authentication Administrator","Authentication Extensibility Administrator",
+        "Authentication Extensibility Password Administrator","Authentication Policy Administrator",
+        "Conditional Access Administrator","Identity Governance Administrator",
+        "User Administrator","Password Administrator","Helpdesk Administrator",
+        "Groups Administrator","Hybrid Identity Administrator",
+        "External Identity Provider Administrator","External ID User Flow Administrator",
+        "External ID User Flow Attribute Administrator",
+        "B2C IEF Keyset Administrator","B2C IEF Policy Administrator",
+        "Permissions Management Administrator","Cloud Device Administrator",
+        "Directory Writers","Domain Name Administrator","Directory Synchronization Accounts",
+        # Application & Cloud
+        "Application Administrator","Cloud Application Administrator",
+        "Cloud App Security Administrator","Azure DevOps Administrator",
+        "Microsoft Graph Data Connect Administrator",
+        # Security & Compliance
+        "Security Administrator","Security Operator",
+        "Compliance Administrator","Compliance Data Administrator",
+        "Azure Information Protection Administrator","Attack Simulation Administrator",
+        "Customer Lockbox Access Approver","Global Secure Access Administrator","Global Reader",
+        # Workload Admins (write access to Exchange/SharePoint/Teams/Intune)
+        "Exchange Administrator","SharePoint Administrator",
+        "SharePoint Advanced Management Administrator",
+        "Teams Administrator","Teams Communications Administrator",
+        "Intune Administrator","Skype for Business Administrator",
+        # Finance & Licensing
+        "Billing Administrator","License Administrator",
+        # Backup & Data
+        "Exchange Backup Administrator","SharePoint Backup Administrator",
+        "Microsoft 365 Backup Administrator",
+        # Attribute & Provisioning (write)
+        "Attribute Assignment Administrator","Attribute Definition Administrator",
+        "Attribute Log Administrator","Attribute Provisioning Administrator"
+    )) {
         [void]$highPrivRoles.Add($r)
     }
 

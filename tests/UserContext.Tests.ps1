@@ -144,10 +144,10 @@ Describe 'Build-UserContext' {
             $lookups = New-MockLookups
             $lookups.EmailApp['user@contoso.com'] = [PSCustomObject]@{
                 'User Principal Name' = 'user@contoso.com'
-                'Outlook For Windows' = 'True'; 'Outlook For Mac' = 'No'
-                'Outlook For Web' = 'False'; 'Outlook For Mobile' = ''
-                'Other For Mobile' = ''; 'POP3 App' = 'Yes'
-                'IMAP4 App' = ''; 'SMTP App' = 'True'
+                'Outlook For Windows' = 'Outlook for Microsoft 365'; 'Outlook For Mac' = ''
+                'Outlook For Web' = ''; 'Outlook For Mobile' = ''
+                'Other For Mobile' = ''; 'POP3 App' = 'POP3'
+                'IMAP4 App' = ''; 'SMTP App' = 'SMTP'
             }
             $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups $lookups `
                 -SkuInventoryData (New-MockSkuInventoryData) -EntraData (New-MockEntraData) `

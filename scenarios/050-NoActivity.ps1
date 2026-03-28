@@ -103,13 +103,13 @@
         }
 
         # ── Cloud PC or recent sign-in: right-size instead of remove ──
-        $hasCloudPc = ($ctx.HasCpcEnterprise -or ($ctx.CloudPcType -and $ctx.CloudPcType -ne ''))
+        $hasCloudPc = ($ctx.HasCpcEnterprise -or ($ctx.CpcStatus -and $ctx.CpcStatus -ne ''))
         $hasRecentSignIn = ($null -ne $ctx.DaysSinceSignIn -and $ctx.DaysSinceSignIn -ne '' -and [int]$ctx.DaysSinceSignIn -lt 30)
 
         if (($hasCloudPc -or $hasRecentSignIn) -and $ctx.AnnualCost -gt 0) {
             $activityDetail = @()
             if ($hasCloudPc) {
-                $cpcLastNote = if ($ctx.CloudPcDaysSinceSignIn) { "last Cloud PC connection $($ctx.CloudPcDaysSinceSignIn) days ago" } else { "Cloud PC provisioned" }
+                $cpcLastNote = if ($ctx.CpcDaysSinceSignIn) { "last Cloud PC connection $($ctx.CpcDaysSinceSignIn) days ago" } else { "Cloud PC provisioned" }
                 $activityDetail += $cpcLastNote
             }
             if ($hasRecentSignIn) { $activityDetail += "last Entra sign-in $($ctx.DaysSinceSignIn) days ago" }
@@ -123,6 +123,7 @@
                 if ($netSave -gt 0) {
                     $rec.Text = "NO ACTIVITY - No M365 workload activity detected in report period, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized. Consider replacing with Microsoft 365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) - E3 is the minimum suite that satisfies Windows 365 Enterprise prerequisites (Intune, Entra P1, Windows Enterprise E3) and includes MDO P1.$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                     $rec.Savings = $netSave
+                    $rec.Metadata['NoActRightsizeSave'] = $netSave
                 } else {
                     $rec.Text = "NO ACTIVITY - No M365 workload activity detected in report period, but user has recent activity ($activityStr). The current license includes Windows 365 Enterprise prerequisites - review whether the usage pattern justifies the current suite.$storageWarning$powerPlatNote$copilotNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                     $rec.Savings = 0
@@ -143,6 +144,7 @@
                 if ($netSave -gt 0) {
                     $rec.Text = "NO ACTIVITY - No M365 workload activity detected in report period, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized. Consider replacing with Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                     $rec.Savings = $netSave
+                    $rec.Metadata['NoActRightsizeSave'] = $netSave
                 } else {
                     $rec.Text = "NO ACTIVITY - No M365 workload activity detected in report period, but user has recent activity ($activityStr). Review whether the current license is still needed.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                     $rec.Savings = 0

@@ -123,7 +123,7 @@ function Invoke-GraphWithRetry {
                 $statusCode = [int]$_.Exception.Response.StatusCode
             }
             $isRetryable = ($statusCode -eq 429) -or ($statusCode -ge 500 -and $statusCode -lt 600)
-            if ($isRetryable -and $attempt -lt $MaxRetries) {
+            if ($isRetryable -and $attempt -le $MaxRetries) {
                 $retryAfter = $BaseDelaySeconds * [math]::Pow(2, $attempt - 1)
                 if ($_.Exception.Response -and $_.Exception.Response.Headers) {
                     try {

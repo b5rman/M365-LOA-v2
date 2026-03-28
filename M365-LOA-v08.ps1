@@ -139,6 +139,33 @@ $Thresholds = @{
     InactiveSignInDays = $InactiveSignInDays
 }
 
+# ── Tenant-level pre-computations for scenario context ──
+# TenantFamily detection (Enterprise/Business/Mixed)
+$_hasEnterpriseSku = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -match 'SPE_E[35]|SPE_F|M365_F1|ENTERPRISEPACK|ENTERPRISEPREMIUM|ENTERPRISEWITHSCAL|STANDARDPACK|DESKLESSPACK|OFFICESUBSCRIPTION' -and $_.ConsumedUnits -gt 0 }).Count -gt 0
+$_hasBusinessSku   = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -match '^SPB$|^O365_BUSINESS|^SMB_BUSINESS|^MICROSOFT_BUSINESS' -and $_.ConsumedUnits -gt 0 }).Count -gt 0
+$_tenantFamily     = if ($_hasEnterpriseSku -and -not $_hasBusinessSku) { 'Enterprise' }
+                     elseif ($_hasBusinessSku -and -not $_hasEnterpriseSku) { 'Business' }
+                     else { 'Mixed' }
+
+# Business-family seat cap tracking
+$_bizFamilyConsumed = 0
+foreach ($sku in $SkuInventoryData.SubscribedSkus) {
+    if ($sku.SkuPartNumber -match '^SPB$|^O365_BUSINESS|^SMB_BUSINESS|^MICROSOFT_BUSINESS|^M365_BUSINESS' -and $sku.ConsumedUnits -gt 0) {
+        $_bizFamilyConsumed += $sku.ConsumedUnits
+    }
+}
+$_stdpackConsumed = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -eq 'STANDARDPACK' -and $_.ConsumedUnits -gt 0 } | ForEach-Object { $_.ConsumedUnits } | Measure-Object -Sum).Sum
+$_speE3Consumed = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -eq 'SPE_E3' -and $_.ConsumedUnits -gt 0 } | ForEach-Object { $_.ConsumedUnits } | Measure-Object -Sum).Sum
+$_appsEntConsumed = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -eq 'OFFICESUBSCRIPTION' -and $_.ConsumedUnits -gt 0 } | ForEach-Object { $_.ConsumedUnits } | Measure-Object -Sum).Sum
+
+# Power BI Premium Capacity detection
+$_hasPbiPremiumCapacity = $false
+foreach ($sku in $SkuInventoryData.SubscribedSkus) {
+    if ($sku.SkuPartNumber -match '^(PBI_PREMIUM|BI_AZURE_P|POWER_BI_PREMIUM)' -and $sku.CapabilityStatus -eq 'Enabled') {
+        $_hasPbiPremiumCapacity = $true; break
+    }
+}
+
 $TenantContext = @{
     SkuData         = $SkuData
     Lookups         = $Lookups
@@ -148,6 +175,22 @@ $TenantContext = @{
     InactiveSignInDays = $InactiveSignInDays
     MdoCoverageChecked = ($ExoData.MdoCoverageChecked -eq $true)
     UserDisabledPlansMap = $SkuInventoryData.UserDisabledPlansMap
+    # Tenant family & cross-family gates
+    TenantFamily    = $_tenantFamily
+    E1ToBasicEligible    = ($_stdpackConsumed -gt 0 -and ($_bizFamilyConsumed + $_stdpackConsumed) -le 250)
+    E3ToBpEligible       = ($_speE3Consumed -gt 0 -and ($_bizFamilyConsumed + $_speE3Consumed) -le 250)
+    AppsEntToBizEligible = ($_appsEntConsumed -gt 0 -and ($_bizFamilyConsumed + $_appsEntConsumed) -le 250)
+    BusinessFamilySeatInfo = "$($_bizFamilyConsumed)/300"
+    # Power BI Premium Capacity
+    HasPbiPremiumCapacity = $_hasPbiPremiumCapacity
+    # B2B guest coverage
+    B2bGuestsCovered = $SkuInventoryData.B2bGuestsCovered
+    # Cloud PC data availability
+    CloudPcUsageLoaded = $SkuInventoryData.CloudPcUsageLoaded
+    LkpCloudPcUsageHours = $SkuInventoryData.LkpCloudPcUsageHours
+    LkpCloudPcDaysSinceSignIn = $SkuInventoryData.LkpCloudPcDaysSinceSignIn
+    # Intune device data
+    ManagedDevicesLoaded = if ($EntraData.ManagedDevicesLoaded) { $true } else { $false }
 }
 
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()

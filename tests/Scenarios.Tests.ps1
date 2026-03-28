@@ -11,8 +11,8 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 48 scenario files load successfully' {
-        $script:allScenarios.Count | Should -Be 48
+    It 'All 49 scenario files load successfully' {
+        $script:allScenarios.Count | Should -Be 49
     }
 
     It 'All scenarios have required keys' {

@@ -47,20 +47,43 @@
         # ── GUARD 1: Archive mailbox → F3 Kiosk has zero archive rights ──
         if ($ctx.HasArchiveMailbox) {
             $mbDisp = if ($null -ne $ctx.MailboxSizeMB) { "$($ctx.MailboxSizeMB) MB primary" } else { "unknown primary size" }
-            # Check for rescue target (E1/Business Basic — both support archives)
+            # Check for rescue target (E1/Business Basic — both support archives with 50 GB + 50 GB archive)
             if ($null -eq $ctx.MailboxSizeMB -or $ctx.MailboxSizeMB -lt 45000) {
-                $rescueSku = "STANDARDPACK"; $rescueTarget = "Office 365 E1"
+                $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
+                if ($tenantFamily -ne 'Enterprise') {
+                    $rescueSku = "O365_BUSINESS_ESSENTIALS"; $rescueTarget = "M365 Business Basic"
+                } else {
+                    $rescueSku = "STANDARDPACK"; $rescueTarget = "Office 365 E1"
+                }
                 $rescuePrice = Get-SkuMonthlyPrice $rescueSku
-                $rescueSave = [math]::Round(($currentPrice - $rescuePrice) * 12, 2)
-                if ($rescueSave -gt 0) {
+                # Compliance add-on netting: neither E1 nor Business Basic includes Entra P1 or MDO P1
+                [decimal]$compAddon = 0; $complianceNote = ""
+                if ($ctx.CaPolicies -and $ctx.CaPolicies -ne '') {
+                    $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"; $compAddon += $p1Price
+                }
+                if ($ctx.MdoCoverageNonBuiltIn) {
+                    $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"; $compAddon += $mdoPrice
+                }
+                $netSave = [math]::Round(($currentPrice - $rescuePrice - $compAddon) * 12, 2)
+                if ($compAddon -gt 0) {
+                    $complianceNote = " Note: compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) factored in for CA/MDO policy coverage."
+                }
+                if ($netSave -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                    $rec.Text = "FRONTLINE RESCUE - has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports 50 GB mailbox + unlimited archive. Consider downgrading. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($rescueSave.ToString('N2'))/yr)."
-                    $rec.Savings = $rescueSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                    $rec.Text = "FRONTLINE RESCUE — has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports 50 GB mailbox + 50 GB archive. Consider downgrading.$complianceNote Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                    $rec.Savings = $netSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                    return $rec
+                } else {
+                    # Savings negated by compliance add-ons — emit review instead of blocked
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                    $rec.Text = "FRONTLINE BLOCKED — has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable. Downgrading to $rescueTarget would also require compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo for CA/MDO coverage), negating the cost benefit."
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return $rec
                 }
             }
-            # No rescue path — emit BLOCKED
+            # No rescue path (mailbox too large) — emit BLOCKED
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
             $rec.Text = "FRONTLINE BLOCKED - has $currentSuiteName and only uses web/mobile apps, but user has an active archive mailbox ($mbDisp). F3 Exchange Kiosk has zero archive rights - downgrade would permanently destroy archive data. Consider migrating or removing the archive before considering F3."
@@ -112,7 +135,7 @@
         $targetPrice = Get-SkuMonthlyPrice "SPE_F1"
         # Check if F1 suffices (no mailbox, no OneDrive needed)
         $isF1Target = $false
-        if ($ctx.EmailTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.EmailActivity -and $ctx.OneDriveActivity) {
+        if ($ctx.EmailTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive) {
             $targetName = "M365 F1"
             $targetPrice = Get-SkuMonthlyPrice "M365_F1"
             $isF1Target = $true
