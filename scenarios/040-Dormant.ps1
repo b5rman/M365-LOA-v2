@@ -38,7 +38,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag        = 'STALE_SIGNIN'
             $rec.Category   = 'Stale Sign-In'
-            $rec.Text       = "STALE SIGN-IN - no interactive sign-in for $daysSinceSignIn days, however M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) was detected. The account is likely active via cached credentials or mobile apps. Review sign-in hygiene; license removal is not recommended in this scenario."
+            $rec.Text       = "STALE SIGN-IN — no interactive sign-in for $daysSinceSignIn days, however M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) was detected. Review sign-in hygiene but do not remove the license."
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 2

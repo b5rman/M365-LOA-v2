@@ -12,7 +12,7 @@
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
-        $e5AddOns = if ($tenant.SkuData -and $tenant.SkuData.PSObject.Properties['E5AddOns']) { $tenant.SkuData.E5AddOns } else {
+        $e5AddOns = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('E5AddOns')) { $tenant.SkuData.E5AddOns } else {
             @("THREAT_INTELLIGENCE","MCOEV","MCOMEETADV","AAD_PREMIUM_P2","INFORMATION_PROTECTION_COMPLIANCE",
               "POWER_BI_PRO","WIN_DEF_ATP","DEFENDER_ENDPOINT_P2","ATA","ADALLOM_STANDALONE",
               "IDENTITY_THREAT_PROTECTION","IDENTITY_THREAT_PROTECTION_FOR_EMS_E5")

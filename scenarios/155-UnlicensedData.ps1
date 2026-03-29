@@ -27,7 +27,7 @@
             if ($hasOrphanedOD) {
                 $rec2 = [Recommendation]::new()
                 $rec2.Tag = 'UNLICENSED_OD_DATA'
-                $rec2.Text = "UNLICENSED WITH DATA - OneDrive: ${odStorageMB} MB. Litigation Hold protects the mailbox but NOT OneDrive. Microsoft purges unlicensed OneDrive data after 30 days."
+                $rec2.Text = "UNLICENSED WITH DATA - OneDrive: ${odStorageMB} MB. Litigation Hold protects the mailbox but NOT OneDrive. Microsoft deletes unlicensed OneDrive data after the tenant retention period (default: 30 days)."
                 $rec2.Savings = 0; $rec2.Confidence = 'High'; $rec2.Tier = 1
                 $results.Add($rec2)
             }
@@ -37,7 +37,7 @@
         $dataDetails = @()
         if ($hasOrphanedMail) { $dataDetails += "Mailbox: ${mbSizeMB} MB" }
         if ($hasOrphanedOD)   { $dataDetails += "OneDrive: ${odStorageMB} MB" }
-        $rec.Text = "UNLICENSED WITH DATA - $($dataDetails -join '; '). Microsoft purges unlicensed mailbox and OneDrive data after 30 days. Consider backing up, converting to a Shared Mailbox, or re-licensing."
+        $rec.Text = "UNLICENSED WITH DATA - $($dataDetails -join '; '). Microsoft deletes unlicensed mailbox and OneDrive data after the tenant retention period (default: 30 days). Consider backing up, converting to a Shared Mailbox, or re-licensing."
         $rec.Savings = 0
         return $rec
     }

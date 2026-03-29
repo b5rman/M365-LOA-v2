@@ -12,8 +12,8 @@
 
         $copilotProductivitySkus = $tenant.SkuData.CopilotProductivitySkus
         $copilotBusinessSkus     = $tenant.SkuData.CopilotBusinessSkus
-        $copilotSecuritySkus     = if ($tenant.SkuData.PSObject.Properties['CopilotSecuritySkus']) { $tenant.SkuData.CopilotSecuritySkus } else { @('Microsoft_Security_Copilot') }
-        $copilotStudioSkus       = if ($tenant.SkuData.PSObject.Properties['CopilotStudioSkus']) { $tenant.SkuData.CopilotStudioSkus } else { @('COPILOT_STUDIO','COPILOT_STUDIO_VIRAL') }
+        $copilotSecuritySkus     = if ($tenant.SkuData.ContainsKey('CopilotSecuritySkus')) { $tenant.SkuData.CopilotSecuritySkus } else { @('Microsoft_Security_Copilot') }
+        $copilotStudioSkus       = if ($tenant.SkuData.ContainsKey('CopilotStudioSkus')) { $tenant.SkuData.CopilotStudioSkus } else { @('COPILOT_STUDIO','COPILOT_STUDIO_VIRAL') }
 
         $hasCopilotProd     = @($ctx.SkuList | Where-Object { $_ -in $copilotProductivitySkus }).Count -gt 0
         $hasCopilotBusiness = @($ctx.SkuList | Where-Object { $_ -in $copilotBusinessSkus }).Count -gt 0
@@ -31,9 +31,9 @@
             $copilotVariant = if ($hasCopilotBusiness) { "M365 Copilot (Business)" } else { "M365 Copilot" }
 
             # Prerequisite check: Copilot requires E3/E5, Business Standard/Premium, or Education A3/A5
-            $copilotBaseSkus = if ($tenant.SkuData.PSObject.Properties['CopilotBaseSkus']) { $tenant.SkuData.CopilotBaseSkus } else {
+            $copilotBaseSkus = if ($tenant.SkuData.ContainsKey('CopilotBaseSkus')) { $tenant.SkuData.CopilotBaseSkus } else {
                 @("SPE_E3","SPE_E5","MICROSOFT365_E3","MICROSOFT365_E5","ENTERPRISEPACK","ENTERPRISEPREMIUM",
-                  "SPB","O365_BUSINESS_PREMIUM","O365_BUSINESS_ESSENTIALS","Microsoft_365_E3_Extra_Features",
+                  "SPB","O365_BUSINESS_PREMIUM","Microsoft_365_E3_Extra_Features",
                   "M365EDU_A3_FACULTY","M365EDU_A5_FACULTY","M365EDU_A3_STUDENT","M365EDU_A5_STUUSEBNFT")
             }
             $hasValidBase = @($ctx.SkuList | Where-Object { $_ -in $copilotBaseSkus }).Count -gt 0

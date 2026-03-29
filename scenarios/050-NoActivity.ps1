@@ -29,8 +29,10 @@
 
         # Identity-only license suppression: admin/PIM accounts with only identity SKUs
         # (Entra P1/P2, EMS, ITP) have no M365 workloads to measure — license justified by role
-        $identityOnlySkus = @('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
-            'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5')
+        $identityOnlySkus = [System.Collections.Generic.HashSet[string]]::new(
+            [string[]]@('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
+                        'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5'),
+            [StringComparer]::OrdinalIgnoreCase)
         $freeSkuSet = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
         $paidNonIdentitySkus = @($ctx.SkuList | Where-Object { -not $identityOnlySkus.Contains($_) -and -not $freeSkuSet.Contains($_) })
         $isIdentityOnlyLicense = ($paidNonIdentitySkus.Count -eq 0 -and ($ctx.IsAdmin -or $ctx.PimEligibleRoles -or $ctx.PimActiveRoles))

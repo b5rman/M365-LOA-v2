@@ -51,7 +51,7 @@
             $results.Add($rec)
         } else {
             $functionalNote = if ($ctx.EmailReceive -gt 0 -and $ctx.EmailSend -eq 0) {
-                " This account receives email but has no interactive sign-in - it may be a functional or shared-purpose account."
+                " This account receives email but has no interactive sign-in. Review whether the account is still actively used."
             } else { "" }
 
             $rec = [Recommendation]::new()

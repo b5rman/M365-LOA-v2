@@ -39,9 +39,9 @@
                 $rec.Tag  = 'INACTIVE_HOLD'
                 $rec.Tier = 1
                 if ($hasExpensiveHoldSku) {
-                    $rec.Text = "INACTIVE HOLD WITH LICENSE - account is disabled but retains $licenseFriendlyStr ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) because it is on litigation hold. A license is not required to maintain a hold on a departed user. Consider removing the license - Microsoft will automatically convert this to a free 'Inactive Mailbox' that retains ALL content and holds indefinitely for eDiscovery. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                    $rec.Text = "INACTIVE HOLD WITH LICENSE — account is disabled but retains $licenseFriendlyStr ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) because it is on litigation hold. Do not simply remove the license. Instead, delete the user account. Because a hold is active, Microsoft will automatically convert the deleted account into a free 'Inactive Mailbox' that retains all content and holds indefinitely for eDiscovery. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 } else {
-                    $rec.Text = "INACTIVE HOLD - account is disabled but retains $licenseFriendlyStr ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) because it is on litigation hold. A license is not required to maintain a hold. Consider removing the license - Microsoft will automatically convert this to a free 'Inactive Mailbox' for eDiscovery. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                    $rec.Text = "INACTIVE HOLD — account is disabled and on litigation hold. Do not simply remove the license. Instead, delete the user account. Because a hold is active, Microsoft will automatically convert the deleted account into a free 'Inactive Mailbox' that retains all content and holds indefinitely for eDiscovery. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 }
                 $rec.Savings    = $userAnnualCost
                 $rec.Confidence = 'High'

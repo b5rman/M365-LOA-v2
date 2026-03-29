@@ -19,8 +19,10 @@
         if ($isSuiteLicense) { return $null }
 
         # Identity-only license suppression
-        $identityOnlySkus = @('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
-            'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5')
+        $identityOnlySkus = [System.Collections.Generic.HashSet[string]]::new(
+            [string[]]@('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
+                        'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5'),
+            [StringComparer]::OrdinalIgnoreCase)
         $freeSkuSet = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
         $paidNonIdentitySkus = @($ctx.SkuList | Where-Object { -not $identityOnlySkus.Contains($_) -and -not $freeSkuSet.Contains($_) })
         $isIdentityOnly = ($paidNonIdentitySkus.Count -eq 0 -and ($ctx.IsAdmin -or $ctx.PimEligibleRoles -or $ctx.PimActiveRoles))
@@ -30,7 +32,7 @@
 
         # No desktop apps but has desktop entitlement
         $hasDesktopEntitlement = $false
-        if ($tenant -and $tenant.SkuData -and $tenant.SkuData.PSObject.Properties['PlanCapabilities']) {
+        if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('PlanCapabilities')) {
             foreach ($sku in $ctx.SkuList) {
                 $caps = if ($tenant.SkuData.PlanCapabilities.ContainsKey($sku)) { $tenant.SkuData.PlanCapabilities[$sku] } else { $null }
                 if ($caps -and $caps.ContainsKey('DesktopApps') -and $caps['DesktopApps'] -eq $true) {

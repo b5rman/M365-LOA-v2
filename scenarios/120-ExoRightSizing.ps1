@@ -17,7 +17,7 @@
 
         # Guard: must not have a productivity suite that already includes Exchange
         $suiteIncludes = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { @{} }
-        $addOnBundles = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.PSObject.Properties['AddOnBundles']) { $tenant.SkuData.AddOnBundles } else { [System.Collections.Generic.HashSet[string]]::new() }
+        $addOnBundles = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('AddOnBundles')) { $tenant.SkuData.AddOnBundles } else { [System.Collections.Generic.HashSet[string]]::new() }
         $noSuiteWithExo = @($ctx.SkuList | Where-Object { $suiteIncludes.ContainsKey($_) -and -not $addOnBundles.Contains($_) }).Count -eq 0
         if (-not $noSuiteWithExo) { return $null }
 
