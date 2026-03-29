@@ -27,7 +27,7 @@
         if ($ctx.IsLitigationHold) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX_HOLD'
-            $rec.Text       = "SHARED MAILBOX HOLD ($mbDisplay) - mailbox is on litigation hold and requires an active license to maintain the hold. Unlike user mailboxes, shared mailboxes on hold do not auto-convert to free Inactive Mailboxes when unlicensed. Ensure an Exchange Online Plan 2 (or Plan 1 + Archive add-on) license remains assigned. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "SHARED MAILBOX HOLD ($mbDisplay) - mailbox is on litigation hold and requires an active license to maintain the hold. Unlike user mailboxes, shared mailboxes on hold do not auto-convert to free Inactive Mailboxes when unlicensed. Review whether an Exchange Online Plan 2 (or Plan 1 + Archive add-on) license should remain assigned to maintain the hold. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
