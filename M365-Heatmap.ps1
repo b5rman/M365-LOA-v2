@@ -1517,7 +1517,7 @@ function formatRec(raw) {
   const parts = raw.split(' | ').filter(p => p.trim() && !p.trim().startsWith('COPILOT ACTIVE'));
   if (parts.length === 0) return escHtml(raw);
   const items = parts.map(p => {
-    const m = p.match(/^([A-Za-z][A-Za-z0-9 /\-_.&]+?)(?:\s*\((?:[^()]*|\([^()]*\))*\))?\s*(?:,\s*)?\u2014\s*(.+)/);
+    const m = p.match(/^([A-Za-z][A-Za-z0-9 /\-_.&]+?)(?:\s*\((?:[^()]*|\([^()]*\))*\))?\s*(?:,\s*)?(?:\u2014| - )\s*(.+)/);
     if (m) {
       const rawLabel = m[1].trim();
       const label = displayLabel(rawLabel);
