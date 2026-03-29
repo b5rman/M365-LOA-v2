@@ -64,6 +64,7 @@ Import-Module "$PSScriptRoot\modules\EntraCollection.psm1" -Force -DisableNameCh
 Import-Module "$PSScriptRoot\modules\UserContext.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\OutputWriter.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\SummaryEngine.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\ExcelWriter.psm1"   -Force -DisableNameChecking
 
 # ==============================================================================
 # STAGE 1: INITIALIZATION
@@ -363,6 +364,22 @@ if ($PriorReportPath) {
 # STAGE 6: POST-PROCESSORS (optional)
 # ==============================================================================
 Write-Host "`n[12/12] Post-processing ..." -ForegroundColor Cyan
+
+# XLSX workbook
+$_skuCsvPath   = Join-Path $OutputFolder "M365_SkuInventory_$ts.csv"
+$_groupCsvPath = Join-Path $OutputFolder "M365_LicenseGroups_$ts.csv"
+$_planCsvPath  = Join-Path $OutputFolder "M365_ServicePlanDetail_$ts.csv"
+if (-not (Test-Path $_skuCsvPath))   { $_skuCsvPath   = $null }
+if (-not (Test-Path $_groupCsvPath)) { $_groupCsvPath = $null }
+if (-not (Test-Path $_planCsvPath))  { $_planCsvPath  = $null }
+Export-LicenseOptimizationXlsx `
+    -UserRows              $userRows `
+    -SummaryRows           $summaryRows `
+    -SkuInventoryCsvPath   $_skuCsvPath `
+    -GroupLicensingCsvPath $_groupCsvPath `
+    -ServicePlanCsvPath    $_planCsvPath `
+    -OutputFolder          $OutputFolder `
+    -Timestamp             $ts | Out-Null
 
 # Heatmap HTML
 if (-not $NoHeatmap) {
