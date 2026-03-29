@@ -45,7 +45,8 @@ param(
     [int]$InactiveSignInDays = 30,
     [switch]$SkipEXO,
     [switch]$VerboseLog,
-    [switch]$NoHeatmap
+    [switch]$NoHeatmap,
+    [string]$PriorReportPath
 )
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -353,6 +354,12 @@ Export-OptimizationSummaryText -UserRows $userRows -SummaryRows $summaryRows `
     -ReportPeriod $ReportPeriod -InactiveSignInDays $InactiveSignInDays -Timestamp $ts
 
 # ══════════════════════════════════════════════════════════════════════════════
+# 5g. Delta Report (if prior report specified)
+if ($PriorReportPath) {
+    Export-DeltaReport -PriorReportPath $PriorReportPath -CurrentRows $userRows `
+        -OutputFolder $OutputFolder -Timestamp $ts
+}
+
 # STAGE 6: POST-PROCESSORS (optional)
 # ══════════════════════════════════════════════════════════════════════════════
 Write-Host "`n[12/12] Post-processing ..." -ForegroundColor Cyan

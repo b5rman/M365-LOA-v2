@@ -223,6 +223,8 @@ function Get-TenantSkuInventory {
     $lkpCloudPcNeverSignedIn   = @{}
     $lkpCloudPcStatus          = @{}
     $lkpCloudPcType            = @{}
+    $lkpCloudPcLastActive      = @{}
+    $lkpCloudPcDeviceName      = @{}
     foreach ($cpc in $cloudPcUsageData) {
         $cpcUpn = $cpc.UserPrincipalName
         if (-not $cpcUpn) { continue }
@@ -260,6 +262,21 @@ function Get-TenantSkuInventory {
         if ($pt) {
             if ($lkpCloudPcType.ContainsKey($cpcUpnKey)) { $lkpCloudPcType[$cpcUpnKey] += "; $pt" }
             else { $lkpCloudPcType[$cpcUpnKey] = $pt }
+        }
+        # LastActiveTime — most recent across all Cloud PCs for this user
+        if ($cpc.LastActiveTime) {
+            $lat = $cpc.LastActiveTime.ToString().Trim()
+            if ($lat) {
+                if (-not $lkpCloudPcLastActive.ContainsKey($cpcUpnKey) -or $lat -gt $lkpCloudPcLastActive[$cpcUpnKey]) {
+                    $lkpCloudPcLastActive[$cpcUpnKey] = $lat
+                }
+            }
+        }
+        # DeviceName — semicolon-joined for multi-CPC users
+        $dn = if ($cpc.ManagedDeviceName) { $cpc.ManagedDeviceName.ToString().Trim() } else { '' }
+        if ($dn) {
+            if ($lkpCloudPcDeviceName.ContainsKey($cpcUpnKey)) { $lkpCloudPcDeviceName[$cpcUpnKey] += "; $dn" }
+            else { $lkpCloudPcDeviceName[$cpcUpnKey] = $dn }
         }
     }
 
@@ -649,6 +666,8 @@ function Get-TenantSkuInventory {
         LkpCloudPcNeverSignedIn   = $lkpCloudPcNeverSignedIn
         LkpCloudPcStatus      = $lkpCloudPcStatus
         LkpCloudPcType        = $lkpCloudPcType
+        LkpCloudPcLastActive  = $lkpCloudPcLastActive
+        LkpCloudPcDeviceName  = $lkpCloudPcDeviceName
         LkpMailboxType        = $lkpMailboxType
         LkpLitigationHold     = $lkpLitigationHold
         LkpMailboxPrimarySmtp = $lkpMailboxPrimarySmtp

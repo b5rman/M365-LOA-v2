@@ -215,6 +215,8 @@ function Build-UserRow {
         'Cloud PC Type'                    = $cpcType
         'Cloud PC Total Hours (90d)'       = if ($null -ne $ctx.CpcUsageHours) { [math]::Round($ctx.CpcUsageHours, 1) } else { "" }
         'Cloud PC Days Since Sign-In'      = if ($null -ne $ctx.CpcDaysSinceSignIn) { $ctx.CpcDaysSinceSignIn } else { "" }
+        'Cloud PC Last Active'             = if ($SkuInventoryData.LkpCloudPcLastActive -and $SkuInventoryData.LkpCloudPcLastActive.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcLastActive[$upn] } else { "" }
+        'Cloud PC Device Name'             = if ($SkuInventoryData.LkpCloudPcDeviceName -and $SkuInventoryData.LkpCloudPcDeviceName.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcDeviceName[$upn] } else { "" }
         'Cloud PC Status'                  = $ctx.CpcStatus
         'Security Coverage'                = $securityLevel
         'Compliance Coverage'              = $complianceLevel

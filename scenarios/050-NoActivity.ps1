@@ -100,7 +100,10 @@
                 $caLabel = if ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2")) { "P2" } else { "P1" }
                 $loseParts += "Conditional Access (current license provides Entra ID $caLabel)"
             }
-            if ($ctx.MdoCoverageNonBuiltIn -and $hasDefenderForO365) { $loseParts += "Defender for Office 365 (current license provides MDO P1)" }
+            if ($ctx.MdoCoverageNonBuiltIn -and $hasDefenderForO365) {
+                $mdoLabel = if ($ctx.EffectiveSkuSet.Contains("THREAT_INTELLIGENCE")) { "MDO P2" } else { "MDO P1" }
+                $loseParts += "Defender for Office 365 (current license provides $mdoLabel)"
+            }
             $complianceNote = " Note: removing this license would remove $($loseParts -join ' and ') coverage. Exclude the user from these policies first, or retain the license."
         }
 

@@ -49,7 +49,9 @@
             if ($hasE3orE5) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'INTUNE_SUITE_OVERLAP'
-                $rec.Text = "INTUNE SUITE OVERLAP — user has Intune Suite add-on alongside an E3/E5 suite. Review whether the advanced Intune capabilities (Endpoint Privilege Management, Remote Help, advanced analytics) are actively used. If not, the add-on may be removable."
+                $intSuitePrice = Get-SkuMonthlyPrice "INTUNE_SUITE"
+                $intSuiteAnnual = [math]::Round($intSuitePrice * 12, 2)
+                $rec.Text = "INTUNE SUITE OVERLAP — user has Intune Suite add-on ($([char]0x20AC)$($intSuitePrice.ToString('N2'))/mo, $([char]0x20AC)$($intSuiteAnnual.ToString('N2'))/yr) alongside an E3/E5 suite. Review whether the advanced Intune capabilities (Endpoint Privilege Management, Remote Help, advanced analytics) are actively used. If not, the add-on may be removable."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 $results.Add($rec)
             }

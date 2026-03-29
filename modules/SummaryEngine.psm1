@@ -541,4 +541,121 @@ function Export-OptimizationSummaryText {
     return $summaryFile
 }
 
-Export-ModuleMember -Function Build-ExecutiveSummary, Export-ExecutiveSummaryCsv, Export-OptimizationSummaryText
+function Export-DeltaReport {
+    <#
+    .SYNOPSIS
+        Generates a delta comparison CSV between prior and current audit runs.
+    .DESCRIPTION
+        Compares user-level license assignments, costs, recommendations, dormancy,
+        and workload intensity between two LicenseOptimization CSV files.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$PriorReportPath,
+        [Parameter(Mandatory)][PSCustomObject[]]$CurrentRows,
+        [Parameter(Mandatory)][string]$OutputFolder,
+        [Parameter()][string]$Timestamp = (Get-Date -Format 'yyyyMMdd_HHmmss')
+    )
+
+    if (-not (Test-Path $PriorReportPath)) {
+        Write-Log "Prior report not found: $PriorReportPath" -Level WARN
+        return $null
+    }
+
+    $priorRows = @(Import-Csv -Path $PriorReportPath)
+    Write-Host "  Prior report: $($priorRows.Count) users loaded from $PriorReportPath" -ForegroundColor Green
+
+    # Build lookups by UPN
+    $priorByUpn = @{}
+    foreach ($pr in $priorRows) {
+        $prUpn = $pr.'User Principal Name'
+        if ($prUpn) { $priorByUpn[$prUpn] = $pr }
+    }
+    $currentByUpn = @{}
+    foreach ($cr in $CurrentRows) {
+        $crUpn = $cr.'User Principal Name'
+        if ($crUpn) { $currentByUpn[$crUpn] = $cr }
+    }
+
+    # Union all UPNs
+    $allDeltaUpns = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($k in $priorByUpn.Keys)   { [void]$allDeltaUpns.Add($k) }
+    foreach ($k in $currentByUpn.Keys) { [void]$allDeltaUpns.Add($k) }
+
+    # Safe column access helper
+    $getSafe = {
+        param([PSCustomObject]$Row, [string]$Col)
+        if ($null -eq $Row) { return "" }
+        if ($Col -in $Row.PSObject.Properties.Name) { return $Row.$Col } else { return "" }
+    }
+
+    $wasteCategories = @("Disabled Account","Dormant","No Activity","Never Signed In",
+                          "Inactive Add-On","Shared Mailbox","Duplicate Assignment","Duplicate Coverage")
+
+    $deltaRows = [System.Collections.Generic.List[PSCustomObject]]::new()
+
+    foreach ($dupn in $allDeltaUpns) {
+        $prior   = if ($priorByUpn.ContainsKey($dupn))   { $priorByUpn[$dupn] }   else { $null }
+        $current = if ($currentByUpn.ContainsKey($dupn)) { $currentByUpn[$dupn] } else { $null }
+
+        $changeType = if     (-not $prior)  { "New" }
+                      elseif (-not $current) { "Removed" }
+                      else                   { "Existing" }
+
+        $priorLic   = & $getSafe $prior   'Assigned Licenses'
+        $currentLic = & $getSafe $current 'Assigned Licenses'
+        $licChanged = ($priorLic -ne $currentLic)
+
+        $priorCostStr   = & $getSafe $prior   'Annual License Cost (EUR)'
+        $currentCostStr = & $getSafe $current 'Annual License Cost (EUR)'
+        $priorCost   = if ($priorCostStr)   { try { [decimal]$priorCostStr }   catch { [decimal]0 } } else { [decimal]0 }
+        $currentCost = if ($currentCostStr) { try { [decimal]$currentCostStr } catch { [decimal]0 } } else { [decimal]0 }
+        $costDelta   = [math]::Round($currentCost - $priorCost, 2)
+
+        $priorRecCat   = & $getSafe $prior   'Recommendation Category'
+        $currentRecCat = & $getSafe $current 'Recommendation Category'
+        $recChanged    = ($priorRecCat -ne $currentRecCat)
+
+        $priorDormant   = & $getSafe $prior   'Dormant Account'
+        $currentDormant = & $getSafe $current 'Dormant Account'
+        $becameDormant  = ($priorDormant -ne 'True' -and $currentDormant -eq 'True')
+        $becameActive   = ($priorDormant -eq 'True' -and $currentDormant -ne 'True' -and $changeType -ne "Removed")
+
+        $deltaRows.Add([PSCustomObject]@{
+            'User Principal Name'            = $dupn
+            'Display Name'                   = if ($current) { & $getSafe $current 'Display Name' } else { & $getSafe $prior 'Display Name' }
+            'Change Type'                    = $changeType
+            'Prior Licenses'                 = $priorLic
+            'Current Licenses'               = $currentLic
+            'License Changed'                = $licChanged
+            'Prior Annual Cost (EUR)'        = $priorCost
+            'Current Annual Cost (EUR)'      = $currentCost
+            'Cost Delta (EUR)'               = $costDelta
+            'Prior Recommendation Category'  = $priorRecCat
+            'Current Recommendation Category'= $currentRecCat
+            'Recommendation Changed'         = $recChanged
+            'Prior Dormant'                  = $priorDormant
+            'Current Dormant'                = $currentDormant
+            'Became Dormant'                 = $becameDormant
+            'Became Active'                  = $becameActive
+            'Prior Exchange Intensity'       = & $getSafe $prior   'Exchange Intensity'
+            'Current Exchange Intensity'     = & $getSafe $current 'Exchange Intensity'
+            'Prior Teams Intensity'          = & $getSafe $prior   'Teams Intensity'
+            'Current Teams Intensity'        = & $getSafe $current 'Teams Intensity'
+            'Prior OneDrive Intensity'       = & $getSafe $prior   'OneDrive Intensity'
+            'Current OneDrive Intensity'     = & $getSafe $current 'OneDrive Intensity'
+            'Prior SharePoint Intensity'     = & $getSafe $prior   'SharePoint Intensity'
+            'Current SharePoint Intensity'   = & $getSafe $current 'SharePoint Intensity'
+            'Prior Account Enabled'          = & $getSafe $prior   'Account Enabled'
+            'Current Account Enabled'        = & $getSafe $current 'Account Enabled'
+        })
+    }
+
+    $deltaFile = Join-Path $OutputFolder "M365_LicenseDelta_$Timestamp.csv"
+    $deltaRows | Export-Csv -Path $deltaFile -NoTypeInformation -Encoding UTF8
+    Write-Log "M365_LicenseDelta CSV written: $($deltaRows.Count) rows -> $deltaFile"
+    Write-Host "  M365_LicenseDelta: $($deltaRows.Count) comparison rows -> $deltaFile" -ForegroundColor Green
+    return $deltaFile
+}
+
+Export-ModuleMember -Function Build-ExecutiveSummary, Export-ExecutiveSummaryCsv, Export-OptimizationSummaryText, Export-DeltaReport
