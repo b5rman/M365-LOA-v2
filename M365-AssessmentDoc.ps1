@@ -497,6 +497,25 @@ $result | ConvertTo-Json -Depth 10 | Set-Content -Path $jsonPath -Encoding UTF8
 $scriptDir = $PSScriptRoot
 $generatorPath = Join-Path $scriptDir 'generate-report.js'
 
+# Auto-install Node dependencies if node_modules/docx is missing
+$docxModulePath = Join-Path $scriptDir 'node_modules' 'docx'
+if (-not (Test-Path $docxModulePath)) {
+    $pkgJson = Join-Path $scriptDir 'package.json'
+    if (Test-Path $pkgJson) {
+        Write-Host "  Node dependencies not found - running npm install..." -ForegroundColor DarkYellow
+        Push-Location $scriptDir
+        & npm install --silent
+        Pop-Location
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "npm install failed. Run 'npm install' manually in $scriptDir then retry."
+            return
+        }
+    } else {
+        Write-Error "package.json not found in $scriptDir. Cannot auto-install dependencies."
+        return
+    }
+}
+
 Write-Host "Generating Word document..." -ForegroundColor Cyan
 $nodeArgs = @($generatorPath, $jsonPath, $docxPath)
 if ($LogoPath) {
