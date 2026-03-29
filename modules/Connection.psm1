@@ -85,8 +85,8 @@ function Connect-LOA {
         $configPaths = @(
             (Join-Path $_scriptRoot "LOA-Connection.json"),
             (Join-Path (Get-Location).Path "LOA-Connection.json"),
-            (Join-Path $_scriptRoot "M365-LOA-Audit-Package" "LOA-Connection.json"),
-            (Join-Path (Get-Location).Path "M365-LOA-Audit-Package" "LOA-Connection.json")
+            (Join-Path (Join-Path $_scriptRoot "M365-LOA-Audit-Package") "LOA-Connection.json"),
+            (Join-Path (Join-Path (Get-Location).Path "M365-LOA-Audit-Package") "LOA-Connection.json")
         )
         foreach ($cfgPath in $configPaths) {
             if (Test-Path $cfgPath) {

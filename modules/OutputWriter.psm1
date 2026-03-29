@@ -378,7 +378,7 @@ function Export-ServicePlanDetailCsv {
     )
 
     $csvPath = Join-Path $OutputFolder "M365_ServicePlanDetail_$Timestamp.csv"
-    $lkpAssigned = $SkuInventoryData.UserLicenseMap
+    $lkpAssigned = $SkuInventoryData.LkpAssignedLicenses
     $lkpUserObj  = $SkuInventoryData.LkpUserObj
     $skuIdToPartNumber = $SkuInventoryData.SkuIdToPartNumber
     if (-not $lkpAssigned -or $lkpAssigned.Count -eq 0) {
@@ -394,12 +394,14 @@ function Export-ServicePlanDetailCsv {
 
     $rows = [System.Collections.Generic.List[PSCustomObject]]::new()
     foreach ($upn in $lkpAssigned.Keys) {
+        if (-not $upn) { continue }
         $userObj = if ($lkpUserObj.ContainsKey($upn)) { $lkpUserObj[$upn] } else { $null }
         $displayName = if ($userObj -and $userObj.DisplayName) { $userObj.DisplayName } else { "" }
         $department  = if ($userObj -and $userObj.Department) { $userObj.Department } else { "" }
 
         foreach ($lic in $lkpAssigned[$upn]) {
             $skuId = $lic.skuId
+            if (-not $skuId) { continue }
             $partNumber = if ($skuIdToPartNumber -and $skuIdToPartNumber.ContainsKey($skuId)) { $skuIdToPartNumber[$skuId] } else { $skuId }
             $disabledPlanIds = [System.Collections.Generic.HashSet[string]]::new()
             if ($lic.disabledPlans) {

@@ -54,16 +54,16 @@ param(
 # ==============================================================================
 # using module .\modules\Classes.psm1 - moved to line 1 (PS requires it before all other statements)
 
-Import-Module "$PSScriptRoot\modules\ScenarioEngine.psm1" -Force
-Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force
-Import-Module "$PSScriptRoot\modules\Connection.psm1" -Force
-Import-Module "$PSScriptRoot\modules\GraphCollection.psm1" -Force
-Import-Module "$PSScriptRoot\modules\SkuInventory.psm1" -Force
-Import-Module "$PSScriptRoot\modules\ExoCollection.psm1" -Force
-Import-Module "$PSScriptRoot\modules\EntraCollection.psm1" -Force
-Import-Module "$PSScriptRoot\modules\UserContext.psm1" -Force
-Import-Module "$PSScriptRoot\modules\OutputWriter.psm1" -Force
-Import-Module "$PSScriptRoot\modules\SummaryEngine.psm1" -Force
+Import-Module "$PSScriptRoot\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\Connection.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\GraphCollection.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\SkuInventory.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\ExoCollection.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\EntraCollection.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\UserContext.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\OutputWriter.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\SummaryEngine.psm1" -Force -DisableNameChecking
 
 # ==============================================================================
 # STAGE 1: INITIALIZATION
