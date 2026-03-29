@@ -1,0 +1,107 @@
+# GraphCollection.Tests.ps1 — Pester tests for Build-UPNLookup, Build-ReportLookups
+using module ..\modules\Classes.psm1
+
+BeforeAll {
+    Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
+    Import-Module "$PSScriptRoot\..\modules\GraphCollection.psm1" -Force
+}
+
+Describe 'Build-UPNLookup' {
+    It 'Builds case-insensitive hashtable keyed by UPN' {
+        $data = @(
+            [PSCustomObject]@{ 'User Principal Name' = 'User@Contoso.com'; 'Send Count' = 5 }
+            [PSCustomObject]@{ 'User Principal Name' = 'admin@contoso.com'; 'Send Count' = 10 }
+        )
+        $result = Build-UPNLookup -Data $data
+        $result.Count | Should -Be 2
+        $result['user@contoso.com'].'Send Count' | Should -Be 5
+        $result['admin@contoso.com'].'Send Count' | Should -Be 10
+    }
+
+    It 'Lowercases UPN keys' {
+        $data = @([PSCustomObject]@{ 'User Principal Name' = 'MixedCase@Contoso.COM'; Value = 1 })
+        $result = Build-UPNLookup -Data $data
+        $result.ContainsKey('mixedcase@contoso.com') | Should -BeTrue
+    }
+
+    It 'Returns empty hashtable for null data' {
+        $result = Build-UPNLookup -Data $null
+        $result.Count | Should -Be 0
+    }
+
+    It 'Returns empty hashtable for empty array' {
+        $result = Build-UPNLookup -Data @()
+        $result.Count | Should -Be 0
+    }
+
+    It 'Supports custom UPN column name' {
+        $data = @([PSCustomObject]@{ 'Owner Principal Name' = 'user@contoso.com'; Storage = 100 })
+        $result = Build-UPNLookup -Data $data -UPNColumn 'Owner Principal Name'
+        $result['user@contoso.com'].Storage | Should -Be 100
+    }
+
+    It 'Warns and returns empty for missing UPN column' {
+        $data = @([PSCustomObject]@{ 'Email' = 'user@contoso.com'; Value = 1 })
+        $result = Build-UPNLookup -Data $data -UPNColumn 'User Principal Name' -WarningAction SilentlyContinue
+        $result.Count | Should -Be 0
+    }
+
+    It 'Skips null rows' {
+        $data = @(
+            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; V = 1 }
+            $null
+            [PSCustomObject]@{ 'User Principal Name' = 'admin@contoso.com'; V = 2 }
+        )
+        $result = Build-UPNLookup -Data $data
+        $result.Count | Should -Be 2
+    }
+
+    It 'Last row wins on duplicate UPNs' {
+        $data = @(
+            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; V = 'first' }
+            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; V = 'second' }
+        )
+        $result = Build-UPNLookup -Data $data -WarningAction SilentlyContinue
+        $result['user@contoso.com'].V | Should -Be 'second'
+    }
+}
+
+Describe 'Build-ReportLookups' {
+    It 'Creates all expected lookup keys' {
+        $reports = @{
+            activeUserDetail   = @([PSCustomObject]@{ 'User Principal Name' = 'u@c.com' })
+            m365AppDetail      = @([PSCustomObject]@{ 'User Principal Name' = 'u@c.com' })
+            emailActivity      = @([PSCustomObject]@{ 'User Principal Name' = 'u@c.com' })
+            teamsActivity      = @([PSCustomObject]@{ 'User Principal Name' = 'u@c.com' })
+            oneDriveActivity   = @([PSCustomObject]@{ 'User Principal Name' = 'u@c.com' })
+            sharePointActivity = @([PSCustomObject]@{ 'User Principal Name' = 'u@c.com' })
+            mailboxUsage       = @([PSCustomObject]@{ 'User Principal Name' = 'u@c.com' })
+            emailAppUsage      = @([PSCustomObject]@{ 'User Principal Name' = 'u@c.com' })
+            oneDriveUsage      = @([PSCustomObject]@{ 'Owner Principal Name' = 'u@c.com' })
+            teamsDeviceUsage   = @([PSCustomObject]@{ 'User Principal Name' = 'u@c.com' })
+            copilotUsage       = @([PSCustomObject]@{ 'User Principal Name' = 'u@c.com' })
+        }
+        $lookups = Build-ReportLookups -Reports $reports
+        $lookups.Keys | Should -Contain 'ActiveUser'
+        $lookups.Keys | Should -Contain 'Email'
+        $lookups.Keys | Should -Contain 'Teams'
+        $lookups.Keys | Should -Contain 'OneDrive'
+        $lookups.Keys | Should -Contain 'SharePoint'
+        $lookups.Keys | Should -Contain 'Mailbox'
+        $lookups.Keys | Should -Contain 'EmailApp'
+        $lookups.Keys | Should -Contain 'ODUsage'
+        $lookups.Keys | Should -Contain 'TeamsDevice'
+        $lookups.Keys | Should -Contain 'CopilotUsage'
+    }
+
+    It 'Handles null report entries gracefully' {
+        $reports = @{
+            activeUserDetail = $null; m365AppDetail = $null; emailActivity = $null
+            teamsActivity = $null; oneDriveActivity = $null; sharePointActivity = $null
+            mailboxUsage = $null; emailAppUsage = $null; oneDriveUsage = $null
+            teamsDeviceUsage = $null; copilotUsage = $null
+        }
+        $lookups = Build-ReportLookups -Reports $reports
+        $lookups.ActiveUser.Count | Should -Be 0
+    }
+}

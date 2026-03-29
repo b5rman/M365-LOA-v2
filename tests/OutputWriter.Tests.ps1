@@ -1,0 +1,339 @@
+# OutputWriter.Tests.ps1 -- Pester tests for OutputWriter.psm1
+using module ..\modules\Classes.psm1
+
+BeforeAll {
+    Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
+    Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force
+
+    function New-MinimalUserContext {
+        <#
+        .SYNOPSIS
+            Creates a minimal [UserContext] with sensible defaults for testing.
+        #>
+        param(
+            [string]$UPN = 'test@contoso.com',
+            [bool]$IsLicensed = $true,
+            [decimal]$AnnualCost = 432.00,
+            [decimal]$MonthlyCost = 36.00,
+            [string]$AssignedSkus = 'SPE_E3',
+            [string]$LicenseFriendly = 'Microsoft 365 E3'
+        )
+        $ctx = [UserContext]::new()
+        $ctx.UPN = $UPN
+        $ctx.DisplayName = 'Test User'
+        $ctx.Department = 'IT'
+        $ctx.UserType = 'Member'
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsLicensed = $IsLicensed
+        $ctx.AssignedSkus = $AssignedSkus
+        $ctx.LicenseFriendly = $LicenseFriendly
+        $ctx.SkuList = @($AssignedSkus)
+        $ctx.MonthlyCost = $MonthlyCost
+        $ctx.AnnualCost = $AnnualCost
+        $ctx.LicenseAssignmentPath = 'Direct'
+        $ctx.OverlappingSkus = ''
+        $ctx.LicenseGroups = ''
+        $ctx.LicenseErrors = ''
+        $ctx.AdminRoles = ''
+        $ctx.AdminPrivilegeLevel = ''
+        $ctx.PimEligibleRoles = ''
+        $ctx.PimActiveRoles = ''
+        $ctx.RiskPolicies = ''
+        $ctx.MdoPolicyCoverage = ''
+        $ctx.DesktopApps = @()
+        $ctx.WebApps = @()
+        $ctx.MobileApps = @()
+        $ctx.ActivatedPlatforms = ''
+        $ctx.ActivatedProducts = ''
+        $ctx.EmailClientsStr = ''
+        $ctx.TeamsPlatStr = ''
+        $ctx.ArchiveStatus = ''
+        $ctx.AutoExpandingArchive = $false
+        $ctx.MissingDataSourcesStr = ''
+        $ctx.CopilotActiveApps = ''
+        $ctx.CpcStatus = ''
+        $ctx.MailboxType = ''
+        $ctx.HasUnknownSku = $false
+        return $ctx
+    }
+
+    function New-MinimalSkuInventoryData {
+        @{
+            LkpCloudPcType       = @{}
+            LkpCloudPcLastActive = @{}
+            LkpCloudPcDeviceName = @{}
+            CloudLicensingData   = $null
+            UserDisabledPlansMap = @{}
+        }
+    }
+}
+
+Describe 'Build-UserRow' {
+    Context 'Column contract' {
+        It 'Returns PSCustomObject with 94 properties' {
+            $ctx = New-MinimalUserContext
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $propCount = ($row.PSObject.Properties | Measure-Object).Count
+            $propCount | Should -Be 94
+        }
+
+        It 'Archive Status and Auto-Expanding Archive appear after Compliance Coverage' {
+            $ctx = New-MinimalUserContext
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $names = $row.PSObject.Properties.Name
+            $complianceIdx = [array]::IndexOf($names, 'Compliance Coverage')
+            $archiveIdx    = [array]::IndexOf($names, 'Archive Status')
+            $autoExpandIdx = [array]::IndexOf($names, 'Auto-Expanding Archive')
+            # Archive Status and Auto-Expanding Archive must come after Compliance Coverage
+            $archiveIdx    | Should -BeGreaterThan $complianceIdx
+            $autoExpandIdx | Should -BeGreaterThan $complianceIdx
+            # They should be immediately after Compliance Coverage (positions 88-89 in 0-indexed 87-88)
+            $archiveIdx    | Should -Be ($complianceIdx + 1)
+            $autoExpandIdx | Should -Be ($complianceIdx + 2)
+        }
+    }
+
+    Context 'Savings calculations' {
+        It 'Caps per-user savings at AnnualCost' {
+            $ctx = New-MinimalUserContext -AnnualCost 432.00
+            $rec1 = [Recommendation]::new()
+            $rec1.Tag = 'DUPLICATE'
+            $rec1.Text = 'DUPLICATE - test overlap'
+            $rec1.Savings = 300.00
+            $rec1.Tier = 2
+            $rec1.Priority = 70
+            $rec1.Confidence = 'High'
+            $rec2 = [Recommendation]::new()
+            $rec2.Tag = 'FRONTLINE'
+            $rec2.Text = 'FRONTLINE - test downgrade'
+            $rec2.Savings = 250.00
+            $rec2.Tier = 2
+            $rec2.Priority = 80
+            $rec2.Confidence = 'Medium'
+            # Combined savings = 550, but AnnualCost = 432
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec1, $rec2) -PrimaryCategory 'Duplicate' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 432.00
+        }
+
+        It 'Tier 1 override sets savings to AnnualCost' {
+            $ctx = New-MinimalUserContext -AnnualCost 432.00
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'DORMANT'
+            $rec.Text = 'DORMANT - no sign-in beyond threshold'
+            $rec.Savings = 0
+            $rec.Tier = 1
+            $rec.Priority = 40
+            $rec.Confidence = 'High'
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 432.00
+        }
+
+        It 'Tier 1 with NoActRightsizeSave uses right-size amount instead of full cost' {
+            $ctx = New-MinimalUserContext -AnnualCost 432.00
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'NO_ACTIVITY'
+            $rec.Text = 'NO ACTIVITY - consider right-sizing to E1'
+            $rec.Savings = 0
+            $rec.Tier = 1
+            $rec.Priority = 50
+            $rec.Confidence = 'High'
+            $rec.Metadata = @{ NoActRightsizeSave = 240.00 }
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'No Activity' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 240.00
+        }
+    }
+
+    Context 'Recommendation categories' {
+        It 'Sets No Findings when no recommendations fired and user is licensed' {
+            $ctx = New-MinimalUserContext -IsLicensed $true
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Recommendation Category' | Should -Be 'No Findings'
+            $row.'Recommendation' | Should -Match 'No Findings'
+        }
+
+        It 'Sets Unlicensed when user is not licensed' {
+            $ctx = New-MinimalUserContext -IsLicensed $false -AnnualCost 0 -MonthlyCost 0 -AssignedSkus '' -LicenseFriendly ''
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Recommendation Category' | Should -Be 'Unlicensed'
+        }
+    }
+
+    Context 'Security and Compliance coverage levels' {
+        It 'Returns None when no capabilities set' {
+            $ctx = New-MinimalUserContext
+            $ctx.Capabilities = $null
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Security Coverage' | Should -Be 'None'
+            $row.'Compliance Coverage' | Should -Be 'None'
+        }
+
+        It 'Returns Basic security when DefenderForO365 is set' {
+            $ctx = New-MinimalUserContext
+            $ctx.Capabilities = @{
+                DefenderForO365 = $true; IntunePlan1 = $false
+                MdoP1 = $false; MdeP1 = $false; MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false; MdoP2 = $false
+                DLP = $false; AIPPlan1 = $false; eDiscoveryStandard = $false
+                eDiscoveryPremium = $false; AuditPremium = $false; InsiderRisk = $false; AuditStandard = $false
+            }
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Security Coverage' | Should -Be 'Basic'
+        }
+
+        It 'Returns Advanced security when MdoP1 is set' {
+            $ctx = New-MinimalUserContext
+            $ctx.Capabilities = @{
+                DefenderForO365 = $false; IntunePlan1 = $false
+                MdoP1 = $true; MdeP1 = $false; MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false; MdoP2 = $false
+                DLP = $false; AIPPlan1 = $false; eDiscoveryStandard = $false
+                eDiscoveryPremium = $false; AuditPremium = $false; InsiderRisk = $false; AuditStandard = $false
+            }
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Security Coverage' | Should -Be 'Advanced'
+        }
+
+        It 'Returns E5-equivalent security when all E5 security caps are set' {
+            $ctx = New-MinimalUserContext
+            $ctx.Capabilities = @{
+                DefenderForO365 = $false; IntunePlan1 = $false
+                MdoP1 = $false; MdeP1 = $false; MdeP2OrBusiness = $true; Mdi = $true; MdcApps = $true; MdoP2 = $true
+                DLP = $false; AIPPlan1 = $false; eDiscoveryStandard = $false
+                eDiscoveryPremium = $false; AuditPremium = $false; InsiderRisk = $false; AuditStandard = $false
+            }
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Security Coverage' | Should -Be 'E5-equivalent'
+        }
+
+        It 'Returns Basic compliance when AuditStandard is set' {
+            $ctx = New-MinimalUserContext
+            $ctx.Capabilities = @{
+                DefenderForO365 = $false; IntunePlan1 = $false
+                MdoP1 = $false; MdeP1 = $false; MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false; MdoP2 = $false
+                DLP = $false; AIPPlan1 = $false; eDiscoveryStandard = $false
+                eDiscoveryPremium = $false; AuditPremium = $false; InsiderRisk = $false; AuditStandard = $true
+            }
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Compliance Coverage' | Should -Be 'Basic'
+        }
+
+        It 'Returns Advanced compliance when DLP is set' {
+            $ctx = New-MinimalUserContext
+            $ctx.Capabilities = @{
+                DefenderForO365 = $false; IntunePlan1 = $false
+                MdoP1 = $false; MdeP1 = $false; MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false; MdoP2 = $false
+                DLP = $true; AIPPlan1 = $false; eDiscoveryStandard = $false
+                eDiscoveryPremium = $false; AuditPremium = $false; InsiderRisk = $false; AuditStandard = $false
+            }
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Compliance Coverage' | Should -Be 'Advanced'
+        }
+
+        It 'Returns E5-equivalent compliance when all E5 compliance caps are set' {
+            $ctx = New-MinimalUserContext
+            $ctx.Capabilities = @{
+                DefenderForO365 = $false; IntunePlan1 = $false
+                MdoP1 = $false; MdeP1 = $false; MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false; MdoP2 = $false
+                DLP = $false; AIPPlan1 = $false; eDiscoveryStandard = $false
+                eDiscoveryPremium = $true; AuditPremium = $true; InsiderRisk = $true; AuditStandard = $false
+            }
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Compliance Coverage' | Should -Be 'E5-equivalent'
+        }
+    }
+}
+
+Describe 'Export-LicenseOptimizationCsv' {
+    BeforeAll {
+        # Build a single row for CSV export tests
+        $script:testCtx = New-MinimalUserContext
+        $script:testRow = Build-UserRow -Context $script:testCtx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+    }
+
+    It 'Creates CSV file at expected path' {
+        $outFolder = Join-Path $TestDrive 'csv-test'
+        $ts = '20260329_120000'
+        $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp $ts
+        $path | Should -Not -BeNullOrEmpty
+        Test-Path $path | Should -BeTrue
+        $path | Should -BeLike "*M365_LicenseOptimization_${ts}.csv"
+    }
+
+    It 'CSV has no BOM (first bytes are NOT EF BB BF)' {
+        $outFolder = Join-Path $TestDrive 'bom-test'
+        $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120001'
+        $bytes = [System.IO.File]::ReadAllBytes($path)
+        # UTF-8 BOM is EF BB BF
+        $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+        $hasBom | Should -BeFalse
+    }
+
+    It 'Header row has 94 columns' {
+        $outFolder = Join-Path $TestDrive 'header-test'
+        $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120002'
+        $firstLine = [System.IO.File]::ReadAllLines($path)[0]
+        # Count quoted column headers
+        $columnCount = ($firstLine -split '","').Count
+        $columnCount | Should -Be 94
+    }
+
+    It 'Returns null for empty rows' {
+        $outFolder = Join-Path $TestDrive 'empty-test'
+        # Mandatory [PSCustomObject[]] rejects empty array, so test that it throws on empty input
+        { Export-LicenseOptimizationCsv -Rows @() -OutputFolder $outFolder -Timestamp '20260329_120003' -WarningAction SilentlyContinue } | Should -Throw
+    }
+}
+
+Describe 'Export-SkuInventoryCsv' {
+    BeforeAll {
+        # Initialize SkuData in Helpers module so Get-SkuMonthlyPrice and Resolve-SkuFriendlyName work
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." | Out-Null
+
+        $script:mockSku = [PSCustomObject]@{
+            SkuPartNumber    = 'SPE_E3'
+            SkuId            = 'sku-id-e3'
+            AppliesTo        = 'User'
+            CapabilityStatus = 'Enabled'
+            PrepaidUnits     = [PSCustomObject]@{ Enabled = 80; Warning = 0; Suspended = 0 }
+            ConsumedUnits    = 60
+        }
+        $script:mockSkuZeroPrice = [PSCustomObject]@{
+            SkuPartNumber    = 'TOTALLY_FAKE_SKU_XYZ_999'
+            SkuId            = 'sku-id-unknown'
+            AppliesTo        = 'User'
+            CapabilityStatus = 'Enabled'
+            PrepaidUnits     = [PSCustomObject]@{ Enabled = 10; Warning = 0; Suspended = 0 }
+            ConsumedUnits    = 5
+        }
+        $script:mockSkuInventoryData = @{
+            LkpSubscription = @{}
+        }
+    }
+
+    It 'Output has 19 columns' {
+        $outFolder = Join-Path $TestDrive 'sku-cols-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $path = Export-SkuInventoryCsv -SubscribedSkus @($script:mockSku) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20260329_130000'
+        $csv = Import-Csv $path
+        $colCount = ($csv[0].PSObject.Properties | Measure-Object).Count
+        $colCount | Should -Be 19
+    }
+
+    It 'Capacity Utilization % calculated correctly (consumed/total * 100)' {
+        $outFolder = Join-Path $TestDrive 'sku-util-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $path = Export-SkuInventoryCsv -SubscribedSkus @($script:mockSku) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20260329_130001'
+        $csv = Import-Csv $path
+        # 60/80 * 100 = 75.0
+        [double]$csv[0].'Capacity Utilization %' | Should -Be 75.0
+    }
+
+    It 'Pricing Known is True when price > 0, False when price = 0' {
+        $outFolder = Join-Path $TestDrive 'sku-pricing-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $path = Export-SkuInventoryCsv -SubscribedSkus @($script:mockSku, $script:mockSkuZeroPrice) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20260329_130002'
+        $csv = Import-Csv $path
+        $e3Row = $csv | Where-Object { $_.SkuPartNumber -eq 'SPE_E3' }
+        $unknownRow = $csv | Where-Object { $_.SkuPartNumber -eq 'TOTALLY_FAKE_SKU_XYZ_999' }
+        $e3Row.'Pricing Known' | Should -Be 'True'
+        $unknownRow.'Pricing Known' | Should -Be 'False'
+    }
+}

@@ -28,8 +28,6 @@ AUDIT-REPORT.md
 M365-LOA.ps1
 syntaxcheck.ps1
 
-# Test suite (not distributed)
-tests/
 
 # Brand assets (customer-specific, not distributed)
 assets/
