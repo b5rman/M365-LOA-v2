@@ -8,9 +8,8 @@
         if ($ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsPhoneResource) { return $null }
 
-        # H6: Unlicensed regular users are out of scope for compliance gaps
-        # (no license to optimize; only shared/room mailboxes get unlicensed compliance checks)
-        if (-not $ctx.IsLicensed -and -not $ctx.IsSharedMailbox -and -not $ctx.IsRoomOrEquipment) { return $null }
+        # Unlicensed regular users still get assessed for compliance gaps — the customer
+        # needs to know if an unlicensed user is in CA/MDO/PIM scope (informational, savings=0)
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $hasEntraP1 = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM") -or $ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2"))
