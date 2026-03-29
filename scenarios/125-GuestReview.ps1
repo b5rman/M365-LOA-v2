@@ -1,7 +1,7 @@
 # 125-GuestReview.ps1 - Guest user with paid license
-# Source: M365-LOA.ps1 lines 4278-4284
-# Enhanced: checks for mailbox, CA policy coverage, and MDO policy coverage
-# to provide context-aware recommendation text.
+# Enhanced: checks CA/MDO coverage, calculates cheaper alternative stack,
+# and shows potential savings from downgrading to minimum required licenses.
+# Guest users rarely have mailboxes — the main dependency is CA/MDO policy scope.
 @{
     Tag = 'GUEST_REVIEW'; Category = 'Guest Account Review'; Tier = 1; Confidence = 'High'; Priority = 125
     DependsOn = @()
@@ -18,42 +18,73 @@
             return $rec
         }
 
-        # Paid license - check for justifying factors
-        $hasMailbox = ($ctx.MailboxType -and $ctx.MailboxType -ne '' -and $ctx.MailboxType -ne 'None')
+        $E = [char]0x20AC
         $hasCA = ($ctx.MatchedScopedCaPolicy -or ($ctx.CaPolicies -and $ctx.CaPolicies -ne ''))
         $hasMDO = $ctx.MdoCoverageNonBuiltIn
-        $hasActivity = $ctx.HasAnyActivity
+        $hasMailbox = ($ctx.MailboxType -and $ctx.MailboxType -ne '' -and $ctx.MailboxType -ne 'None')
 
-        # Build context-aware notes
+        # Build context notes
         $notes = [System.Collections.Generic.List[string]]::new()
-        if ($hasMailbox) {
-            $mbSize = if ($ctx.MailboxSizeMB -gt 0) { " ($($ctx.MailboxSizeMB) MB)" } else { "" }
-            [void]$notes.Add("has a $($ctx.MailboxType) mailbox$mbSize in this tenant")
-        }
         if ($hasCA) {
             $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
-            [void]$notes.Add("targeted by $caCount Conditional Access policy/policies")
+            [void]$notes.Add("targeted by $caCount Conditional Access policy/policies (requires Entra ID P1)")
         }
-        if ($hasMDO) {
-            [void]$notes.Add("covered by Defender for Office 365 policies")
+        if ($hasMDO) { [void]$notes.Add("covered by Defender for Office 365 policies (requires MDO P1)") }
+        if ($hasMailbox) {
+            $mbSize = if ($ctx.MailboxSizeMB -gt 0) { " ($($ctx.MailboxSizeMB) MB)" } else { "" }
+            [void]$notes.Add("has a $($ctx.MailboxType) mailbox$mbSize")
         }
-        if ($hasActivity) {
-            [void]$notes.Add("shows recent M365 workload activity")
-        }
+        if ($ctx.HasAnyActivity) { [void]$notes.Add("shows recent M365 workload activity") }
+        $contextStr = if ($notes.Count -gt 0) { " Note: this guest $($notes -join '; '). " } else { " " }
 
         $rec = [Recommendation]::new()
-        $contextStr = if ($notes.Count -gt 0) { " Note: this guest $($notes -join ', '). " } else { " " }
 
-        if ($hasMailbox -or ($hasCA -and $hasMDO)) {
-            # Guest has a mailbox or is in both CA and MDO scope - license may be justified
-            $rec.Text = "GUEST ACCOUNT REVIEW - External/guest user holding a paid license ($($ctx.LicenseFriendly), $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
-                "B2B guests can access shared Teams and SharePoint resources via their home tenant license, but this guest has dependencies that may require a license in this tenant. Review whether the license can be replaced with a cheaper alternative (e.g., Exchange Online Plan 1 for mailbox-only access)."
-            $rec.Savings = 0  # don't claim savings when there's a justifying factor
-            $rec.Confidence = 'Review'
+        if ($hasCA -or $hasMDO -or $hasMailbox) {
+            # Guest has dependencies — calculate cheaper alternative stack
+            [decimal]$altMonthly = 0
+            $altParts = [System.Collections.Generic.List[string]]::new()
+
+            if ($hasCA) {
+                $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
+                $altMonthly += $p1Price
+                [void]$altParts.Add("Entra ID P1 ($E$($p1Price.ToString('N2'))/mo)")
+            }
+            if ($hasMDO) {
+                $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
+                $altMonthly += $mdoPrice
+                [void]$altParts.Add("MDO P1 ($E$($mdoPrice.ToString('N2'))/mo)")
+            }
+            if ($hasMailbox) {
+                $exoPrice = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
+                $altMonthly += $exoPrice
+                [void]$altParts.Add("Exchange Online Plan 1 ($E$($exoPrice.ToString('N2'))/mo)")
+            }
+
+            $altAnnual = [math]::Round($altMonthly * 12, 2)
+            $currentMonthly = [math]::Round($ctx.AnnualCost / 12, 2)
+            $savings = [math]::Round($ctx.AnnualCost - $altAnnual, 2)
+
+            if ($savings -gt 0 -and $altParts.Count -gt 0) {
+                $altStack = $altParts -join ' + '
+                $rec.Text = "GUEST ACCOUNT REVIEW - External/guest user holding a paid license ($($ctx.LicenseFriendly), $E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                    "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
+                    "To maintain policy compliance at lower cost, consider replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr). " +
+                    "Potential savings: $E$($savings.ToString('N2'))/yr."
+                $rec.Savings = $savings
+                $rec.Confidence = 'Review'
+            } else {
+                # Alternative stack is not cheaper (unlikely but handle gracefully)
+                $rec.Text = "GUEST ACCOUNT REVIEW - External/guest user holding a paid license ($($ctx.LicenseFriendly), $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                    "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
+                    "Review whether the current license is the most cost-effective option for the required policy coverage."
+                $rec.Savings = 0
+                $rec.Confidence = 'Review'
+            }
         } else {
-            # Guest has no mailbox, no CA/MDO coverage - likely removable
-            $rec.Text = "GUEST ACCOUNT REVIEW - External/guest user holding a paid license ($($ctx.LicenseFriendly), $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
-                "B2B guests can access shared Teams and SharePoint resources via their home tenant license. Consider removing the license to reclaim the cost."
+            # No dependencies — full removal candidate
+            $rec.Text = "GUEST ACCOUNT REVIEW - External/guest user holding a paid license ($($ctx.LicenseFriendly), $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
+                "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected. Consider removing the license to reclaim the full cost."
             $rec.Savings = $ctx.AnnualCost
             $rec.Confidence = 'High'
         }
