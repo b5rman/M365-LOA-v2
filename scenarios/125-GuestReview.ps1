@@ -69,7 +69,8 @@
                 $rec.Text = "GUEST ACCOUNT REVIEW - External/guest user holding a paid license ($($ctx.LicenseFriendly), $E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     "To maintain policy compliance at lower cost, consider replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr). " +
-                    "Potential savings: $E$($savings.ToString('N2'))/yr."
+                    "Potential savings: $E$($savings.ToString('N2'))/yr. " +
+                    "Caveat: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license."
                 $rec.Savings = $savings
                 $rec.Confidence = 'Review'
             } else {
@@ -84,7 +85,8 @@
             # No dependencies — full removal candidate
             $rec.Text = "GUEST ACCOUNT REVIEW - External/guest user holding a paid license ($($ctx.LicenseFriendly), $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                 "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected. Consider removing the license to reclaim the full cost."
+                "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected. Consider removing the license to reclaim the full cost. " +
+                "Caveat: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license."
             $rec.Savings = $ctx.AnnualCost
             $rec.Confidence = 'High'
         }
