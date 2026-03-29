@@ -80,7 +80,7 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'AUTOMATION_ACCOUNT'
             $rec2.Category   = 'Automation Account'
-            $rec2.Text       = "AUTOMATION ACCOUNT - $patternSignal detected. No interactive sign-in for $daysSinceSignIn days. This is likely an infrastructure/sync service account. Review and consider converting to a dedicated Workload Identity. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec2.Text       = "AUTOMATION ACCOUNT — $patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider converting to a dedicated Workload Identity. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = 'Medium'
             $rec2.Tier       = 1

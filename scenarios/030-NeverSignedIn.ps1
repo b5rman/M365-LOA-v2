@@ -36,7 +36,7 @@
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             $rec = [Recommendation]::new()
             $rec.Tag  = 'AUTOMATION_ACCOUNT'
-            $rec.Text = "AUTOMATION ACCOUNT - $patternSignal detected. No interactive sign-in on record. This is an infrastructure/sync service account that operates non-interactively. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Text = "AUTOMATION ACCOUNT — $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = 'Medium'
             $rec.Tier       = 1

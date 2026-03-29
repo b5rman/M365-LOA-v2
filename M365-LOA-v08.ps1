@@ -328,7 +328,10 @@ if ($SkuInventoryData.GroupLicenseInventory -and $SkuInventoryData.GroupLicenseI
         -OutputFolder $OutputFolder -Timestamp $ts
 }
 
-# 5d. Executive Summary CSV
+# 5d. Service Plan Detail CSV
+Export-ServicePlanDetailCsv -SkuInventoryData $SkuInventoryData -OutputFolder $OutputFolder -Timestamp $ts
+
+# 5e. Executive Summary CSV
 Write-Host "`n[11/12] Generating executive summary ..." -ForegroundColor Cyan
 $summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $SkuInventoryData `
     -SubscribedSkus @($SkuInventoryData.SubscribedSkus) -TenantDisplayName $tenantDisplayName `

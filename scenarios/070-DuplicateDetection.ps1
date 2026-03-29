@@ -86,6 +86,22 @@
         $rec.Savings = $dupAnnualWaste
         $rec.Tier    = 2
         $rec.Metadata = @{ FlaggedSkus = [string[]]@($alreadyFlagged) }
-        return $rec
+
+        $results = [System.Collections.Generic.List[Recommendation]]::new()
+        $results.Add($rec)
+
+        # MDO P1 temporal caveat: ATP_ENTERPRISE is being added to E3 in Summer 2026
+        if ($alreadyFlagged.Contains("ATP_ENTERPRISE")) {
+            $hasE3Suite = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|ENTERPRISEPACK|Microsoft_365_E3|Office_365_E3|O365_w/o)' }).Count -gt 0
+            if ($hasE3Suite) {
+                $caveat = [Recommendation]::new()
+                $caveat.Tag = 'DUPLICATE_NOTE'
+                $caveat.Text = "DUPLICATE COVERAGE NOTE — MDO P1 (Defender for Office 365 Plan 1) is being added natively to M365 E3 and O365 E3 starting in Summer 2026. Once the rollout reaches your tenant, the standalone MDO P1 add-on can be safely removed."
+                $caveat.Savings = 0; $caveat.Confidence = 'High'; $caveat.Tier = 2
+                $results.Add($caveat)
+            }
+        }
+
+        return $results.ToArray()
     }
 }

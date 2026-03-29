@@ -156,9 +156,17 @@
                 $notes.Add("OneDrive $($ctx.ODStorageMB) MB (F3 2 GB limit: $(if ($ctx.ODStorageMB -le 2048) {'OK'} else {'OVER'}))")
             }
         }
-        # Desktop activation warning
+        # Desktop activation note
         if ($winActTotal -gt 0 -and -not $isF1Target) {
-            $notes.Add("WARNING: $winActTotal desktop Office activation(s) found - F3 will deactivate Office on all PCs/Macs")
+            $notes.Add("$winActTotal desktop Office activation(s) found — F3 will deactivate Office on all PCs/Macs")
+        }
+        # Windows Enterprise caveat (E3/E5 includes it; F3 only provides VDI shared-device rights)
+        if (-not $isF1Target -and $userPremiumSku -match '^(SPE_E[35]|MICROSOFT365_E[35])') {
+            $notes.Add("Windows: E3/E5 includes Windows Enterprise E3 for dedicated devices; F3 only provides VDI shared-device rights")
+        }
+        # Viva Insights limitation
+        if (-not $isF1Target) {
+            $notes.Add("F3 Viva Insights limited to personal insights only (no manager/leader analytics available in E3/E5)")
         }
         $notes.Add("F-series mobile apps restricted to screens under 10.9 inches")
         $noteStr = if ($notes.Count -gt 0) { " NOTE: $($notes -join '; ')." } else { "" }

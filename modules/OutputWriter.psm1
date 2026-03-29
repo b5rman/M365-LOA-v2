@@ -360,4 +360,70 @@ function Export-LicenseGroupsCsv {
     return $csvPath
 }
 
-Export-ModuleMember -Function Build-UserRow, Export-LicenseOptimizationCsv, Export-SkuInventoryCsv, Export-LicenseGroupsCsv
+function Export-ServicePlanDetailCsv {
+    <#
+    .SYNOPSIS
+        Writes the M365_ServicePlanDetail CSV — per-user × SKU service plan breakdown.
+    .DESCRIPTION
+        Iterates licensed users and their assigned SKUs, outputting one row per service plan
+        with its provisioning status (Success or Disabled). Uses SkuInventoryData for plan metadata.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][hashtable]$SkuInventoryData,
+        [Parameter(Mandatory)][string]$OutputFolder,
+        [Parameter()][string]$Timestamp = (Get-Date -Format 'yyyyMMdd_HHmmss')
+    )
+
+    $csvPath = Join-Path $OutputFolder "M365_ServicePlanDetail_$Timestamp.csv"
+    $lkpAssigned = $SkuInventoryData.UserLicenseMap
+    $lkpUserObj  = $SkuInventoryData.LkpUserObj
+    $skuIdToPartNumber = $SkuInventoryData.SkuIdToPartNumber
+    if (-not $lkpAssigned -or $lkpAssigned.Count -eq 0) {
+        Write-Log "No assigned licenses — skipping ServicePlanDetail CSV" -Level WARN
+        return $null
+    }
+
+    # Pre-build SKU ID → ServicePlans lookup for O(1) access in nested loops
+    $skuIdToServicePlans = @{}
+    foreach ($sku in $SkuInventoryData.SubscribedSkus) {
+        if ($sku.ServicePlans) { $skuIdToServicePlans[$sku.SkuId] = $sku.ServicePlans }
+    }
+
+    $rows = [System.Collections.Generic.List[PSCustomObject]]::new()
+    foreach ($upn in $lkpAssigned.Keys) {
+        $userObj = if ($lkpUserObj.ContainsKey($upn)) { $lkpUserObj[$upn] } else { $null }
+        $displayName = if ($userObj -and $userObj.DisplayName) { $userObj.DisplayName } else { "" }
+        $department  = if ($userObj -and $userObj.Department) { $userObj.Department } else { "" }
+
+        foreach ($lic in $lkpAssigned[$upn]) {
+            $skuId = $lic.skuId
+            $partNumber = if ($skuIdToPartNumber -and $skuIdToPartNumber.ContainsKey($skuId)) { $skuIdToPartNumber[$skuId] } else { $skuId }
+            $disabledPlanIds = [System.Collections.Generic.HashSet[string]]::new()
+            if ($lic.disabledPlans) {
+                foreach ($dp in $lic.disabledPlans) { [void]$disabledPlanIds.Add($dp.ToString()) }
+            }
+            # Get service plans from pre-built lookup (O(1) instead of Where-Object pipeline)
+            if ($skuIdToServicePlans.ContainsKey($skuId)) {
+                foreach ($plan in $skuIdToServicePlans[$skuId]) {
+                    $status = if ($disabledPlanIds.Contains($plan.ServicePlanId.ToString())) { "Disabled" } else { "Success" }
+                    $rows.Add([PSCustomObject]@{
+                        UserPrincipalName  = $upn
+                        DisplayName        = $displayName
+                        Department         = $department
+                        SkuPartNumber      = $partNumber
+                        ServicePlanName    = $plan.ServicePlanName
+                        ProvisioningStatus = $status
+                    })
+                }
+            }
+        }
+    }
+
+    $rows | Export-Csv -Path $csvPath -NoTypeInformation -Encoding UTF8
+    Write-Log "M365_ServicePlanDetail CSV written: $($rows.Count) rows -> $csvPath"
+    Write-Host "  M365_ServicePlanDetail: $($rows.Count) rows -> $csvPath" -ForegroundColor Green
+    return $csvPath
+}
+
+Export-ModuleMember -Function Build-UserRow, Export-LicenseOptimizationCsv, Export-SkuInventoryCsv, Export-LicenseGroupsCsv, Export-ServicePlanDetailCsv
