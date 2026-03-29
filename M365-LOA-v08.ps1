@@ -64,6 +64,7 @@ Import-Module "$PSScriptRoot\modules\EntraCollection.psm1" -Force -DisableNameCh
 Import-Module "$PSScriptRoot\modules\UserContext.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\OutputWriter.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\SummaryEngine.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\ComplianceCollection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\ExcelWriter.psm1"   -Force -DisableNameChecking
 
 # ==============================================================================
@@ -125,6 +126,9 @@ $ExoData = Get-ExoData -ExoConnected $ConnectionState.ExoConnected -SkipEXO:(-no
 
 # 3d. Entra ID (users, admin roles, PIM, CA policies, Intune devices)
 $EntraData = Get-EntraData -SkuInventoryData $SkuInventoryData
+
+# 3e. Compliance posture (DLP policies, sensitivity labels, retention policies)
+$ComplianceData = Get-CompliancePosture -ConnectionState $ConnectionState -SkipCompliance:$SkipEXO
 
 # ==============================================================================
 # STAGE 4: PER-USER ANALYSIS (Context Build -> Scenario Evaluation)
@@ -203,6 +207,8 @@ $TenantContext = @{
     CloudLicensingLoaded = if ($SkuInventoryData.CloudLicensingLoaded) { $true } else { $false }
     ClAssignmentErrors   = $SkuInventoryData.ClAssignmentErrors
     ClWaitingMembers     = $SkuInventoryData.ClWaitingMembers
+    # Compliance posture (S&C collection)
+    ComplianceData       = $ComplianceData
 }
 
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
