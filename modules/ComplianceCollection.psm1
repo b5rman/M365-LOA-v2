@@ -87,11 +87,46 @@ function Get-CompliancePosture {
     # Collect DLP policies
     $dlpPolicies = @()
     try {
-        $dlpPolicies = @(Get-DlpCompliancePolicy -ErrorAction SilentlyContinue | Select-Object Name, Mode, Priority, Workload, Enabled)
+        $dlpPolicies = @(Get-DlpCompliancePolicy -ErrorAction SilentlyContinue |
+            Select-Object Name, Mode, Priority, Workload, Enabled,
+                ExchangeLocation, SharePointLocation, OneDriveLocation,
+                TeamsLocation, EndpointDlpLocation, ThirdPartyAppDlpLocation)
         Write-Log "DLP policies: $($dlpPolicies.Count) found"
     } catch {
         Write-Log "Get-DlpCompliancePolicy failed: $($_.Exception.Message)" -Level WARN
     }
+
+    # Analyze DLP workload coverage tiers
+    $dlpHasE3Coverage = $false    # Exchange/SharePoint/OneDrive = "All"
+    $dlpHasE5Coverage = $false    # Teams or Endpoint = "All"
+    $dlpE5Workloads = [System.Collections.Generic.List[string]]::new()
+    $dlpE3Workloads = [System.Collections.Generic.List[string]]::new()
+    foreach ($p in $dlpPolicies) {
+        if ($p.Mode -eq 'Disable' -or $p.Mode -eq 'PendingDeletion') { continue }
+        # E5-exclusive workloads
+        if ($p.TeamsLocation -contains 'All') {
+            $dlpHasE5Coverage = $true
+            if ('Teams Chat' -notin $dlpE5Workloads) { [void]$dlpE5Workloads.Add('Teams Chat') }
+        }
+        if ($p.EndpointDlpLocation -contains 'All') {
+            $dlpHasE5Coverage = $true
+            if ('Endpoint DLP' -notin $dlpE5Workloads) { [void]$dlpE5Workloads.Add('Endpoint DLP') }
+        }
+        # E3-level workloads
+        if ($p.ExchangeLocation -contains 'All') {
+            $dlpHasE3Coverage = $true
+            if ('Exchange' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('Exchange') }
+        }
+        if ($p.SharePointLocation -contains 'All') {
+            $dlpHasE3Coverage = $true
+            if ('SharePoint' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('SharePoint') }
+        }
+        if ($p.OneDriveLocation -contains 'All') {
+            $dlpHasE3Coverage = $true
+            if ('OneDrive' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('OneDrive') }
+        }
+    }
+    Write-Log "DLP coverage: E3-level=$dlpHasE3Coverage ($($dlpE3Workloads -join ', ')), E5-level=$dlpHasE5Coverage ($($dlpE5Workloads -join ', '))"
 
     # Collect sensitivity labels
     $labels = @()
@@ -125,6 +160,10 @@ function Get-CompliancePosture {
         Loaded                = $true
         DlpPolicies           = $dlpPolicies
         DlpPolicyCount        = $dlpPolicies.Count
+        DlpHasE3Coverage      = $dlpHasE3Coverage
+        DlpHasE5Coverage      = $dlpHasE5Coverage
+        DlpE3Workloads        = $dlpE3Workloads -join ', '
+        DlpE5Workloads        = $dlpE5Workloads -join ', '
         SensitivityLabels     = $labels
         SensitivityLabelCount = $labels.Count
         RetentionPolicies     = $retentionPolicies
