@@ -32,22 +32,52 @@
 
         if ($annualSave -le 0) { return $null }
 
+        $results = [System.Collections.Generic.List[Recommendation]]::new()
+
         $rec = [Recommendation]::new()
         $rec.Text = "BUSINESS PREMIUM REVIEW - holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, and Entra ID P1. However, no managed devices were found and no scoped Conditional Access policies target this user. If the security and device management features are not planned, Business Standard may provide sufficient functionality. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
         $rec.Savings = $annualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        $results.Add($rec)
 
-        # Also check for Defender Suite for Business add-on on top of Business Premium (partial redundancy)
-        $defSuiteSkus = @('M365_DEFENDER_SUITE_BUSINESS')
-        $hasDefSuite = @($ctx.SkuList | Where-Object { $_ -in $defSuiteSkus }).Count -gt 0
+        # Defender Suite for Business add-on on top of Business Premium
+        $hasDefSuite = @($ctx.SkuList | Where-Object { $_ -eq 'M365_DEFENDER_SUITE_BUSINESS' }).Count -gt 0
         if ($hasDefSuite) {
             $defSuitePrice = Get-SkuMonthlyPrice 'M365_DEFENDER_SUITE_BUSINESS'
             $rec2 = [Recommendation]::new()
             $rec2.Tag = 'BIZ_PREMIUM_WASTE'
-            $rec2.Text = "BUSINESS PREMIUM SECURITY REVIEW - user has both Business Premium and Defender Suite for Business ($([char]0x20AC)$($defSuitePrice.ToString('N2'))/mo). Business Premium already includes Defender for Business and MDO P1 natively. The Defender Suite adds Endpoint P2, MDO P2, Defender for Identity, and Cloud App Security. Review whether these advanced capabilities are needed - if not, the Defender Suite add-on can be removed."
+            $rec2.Text = "BUSINESS PREMIUM SECURITY REVIEW - user has both Business Premium and Defender Suite for Business ($([char]0x20AC)$($defSuitePrice.ToString('N2'))/mo). Business Premium already includes Defender for Business and MDO P1 natively. The Defender Suite adds Endpoint P2, MDO P2, Defender for Identity, and Cloud App Security. Review whether these advanced capabilities are needed -- if not, the Defender Suite add-on may be removable."
             $rec2.Savings = 0; $rec2.Confidence = 'Review'; $rec2.Tier = 2
-            return $rec2
+            $results.Add($rec2)
         }
 
-        return $rec
+        # Purview Suite for Business add-on -- check if Purview features are actually deployed
+        $hasPurviewSuite = @($ctx.SkuList | Where-Object { $_ -eq 'M365_PURVIEW_SUITE_BUSINESS' }).Count -gt 0
+        if ($hasPurviewSuite) {
+            $purviewPrice = Get-SkuMonthlyPrice 'M365_PURVIEW_SUITE_BUSINESS'
+            $purviewAnnual = [math]::Round($purviewPrice * 12, 2)
+            $compData = if ($tenant.ContainsKey('ComplianceData')) { $tenant.ComplianceData } else { $null }
+            $purviewDeployed = ($compData -and $compData.Loaded -and $compData.HasAnyPurviewConfig)
+
+            if (-not $purviewDeployed) {
+                $rec3 = [Recommendation]::new()
+                $rec3.Tag = 'BIZ_PURVIEW_WASTE'
+                $rec3.Category = 'Business Premium Review'
+                $rec3.Text = "PURVIEW SUITE WASTE - user has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo) but no DLP policies, sensitivity labels, or retention policies are configured tenant-wide. The Purview Suite adds eDiscovery Premium, Insider Risk Management, Endpoint DLP, and advanced information protection. Consider deploying these features to realize value, or remove the add-on to save $([char]0x20AC)$($purviewAnnual.ToString('N2'))/yr."
+                $rec3.Savings = $purviewAnnual; $rec3.Confidence = 'Medium'; $rec3.Tier = 2
+                $rec3.Priority = 261
+                $results.Add($rec3)
+            } elseif ($compData -and $compData.Loaded -and -not $compData.DlpHasE5Coverage) {
+                $rec3 = [Recommendation]::new()
+                $rec3.Tag = 'BIZ_PURVIEW_REVIEW'
+                $rec3.Category = 'Business Premium Review'
+                $rec3.Text = "PURVIEW SUITE REVIEW - user has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo) which adds Endpoint DLP, eDiscovery Premium, and Insider Risk. DLP policies exist but no tenant-wide Teams Chat or Endpoint DLP policies are deployed. Review whether the premium compliance features justify the add-on cost."
+                $rec3.Savings = 0; $rec3.Confidence = 'Review'; $rec3.Tier = 2
+                $rec3.Priority = 261
+                $results.Add($rec3)
+            }
+            # If Purview IS deployed with E5 workloads, no finding (justified)
+        }
+
+        return $results.ToArray()
     }
 }
