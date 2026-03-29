@@ -16,8 +16,8 @@ package-lock.json
 # Generated artifacts
 LOA_RulePack_M365_Reference.docx
 
-# Claude Code auto-memory
-.claude/auto-memory/dirty-files
+# Claude Code config and memory
+.claude/
 
 # Orchestrator context (session-specific)
 CLAUDE.md
@@ -40,3 +40,13 @@ M365-LOA-Audit-Package/
 # Environment (secrets)
 .env
 .env.*
+
+# Generated output
+output/
+output - Copy/
+
+# Dev reference / golden image
+Golden Image/
+
+# Supabase JS client (requires .env secrets to use)
+lib/
