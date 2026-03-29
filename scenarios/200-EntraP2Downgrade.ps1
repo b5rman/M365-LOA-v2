@@ -1,4 +1,4 @@
-# 200-EntraP2Downgrade.ps1 — Standalone Entra ID P2 → P1 downgrade
+# 200-EntraP2Downgrade.ps1 - Standalone Entra ID P2 -> P1 downgrade
 # Source: M365-LOA.ps1 lines 5537-5550
 @{
     Tag = 'ENTRA_P2_DOWNGRADE'; Category = 'Entra P2 Downgrade'; Tier = 2; Confidence = 'Medium'; Priority = 200

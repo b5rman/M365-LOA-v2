@@ -1,4 +1,4 @@
-# 060-AdminReview.ps1 — Admin account with unnecessary productivity licenses
+# 060-AdminReview.ps1 - Admin account with unnecessary productivity licenses
 # Source: M365-LOA.ps1 lines 4458-4484
 # Detects: admin accounts holding full productivity suites when they only need security SKUs.
 

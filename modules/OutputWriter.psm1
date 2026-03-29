@@ -1,4 +1,4 @@
-# OutputWriter.psm1 — CSV output generation for M365-LOA v0.8
+# OutputWriter.psm1 - CSV output generation for M365-LOA v0.8
 # Produces M365_LicenseOptimization, M365_SkuInventory, M365_LicenseGroups,
 # and M365_ServicePlanDetail CSV files matching the monolith's column contract.
 
@@ -30,14 +30,14 @@ function Build-UserRow {
     $ctx = $Context
     $upn = $ctx.UPN
 
-    # ── Recommendation text (pipe-joined) ──
+    # -- Recommendation text (pipe-joined) --
     $recommendationText = if ($Recommendations -and $Recommendations.Count -gt 0) {
         ($Recommendations | ForEach-Object { $_.Text }) -join " | "
     } else {
-        "No Findings — active user with matching license profile."
+        "No Findings - active user with matching license profile."
     }
 
-    # ── Estimated savings (Tier 1 full-cost override, or sum of Tier 2 partials) ──
+    # -- Estimated savings (Tier 1 full-cost override, or sum of Tier 2 partials) --
     $userEstimatedSavings = [decimal]0
     $userEstimatedCompCost = [decimal]0
     $userTier1Savings = $false
@@ -47,7 +47,7 @@ function Build-UserRow {
         foreach ($rec in $Recommendations) {
             if ($rec.Tier -le 2) { $userEstimatedSavings += $rec.Savings }
             $userEstimatedCompCost += $rec.ComplianceCost
-            # Track NO ACTIVITY right-sizing savings (CPC→E3 or standard→E1+compliance)
+            # Track NO ACTIVITY right-sizing savings (CPC->E3 or standard->E1+compliance)
             if ($rec.Metadata -and $rec.Metadata.ContainsKey('NoActRightsizeSave')) {
                 $userNoActRightsizeSave = [decimal]$rec.Metadata['NoActRightsizeSave']
             }
@@ -71,12 +71,12 @@ function Build-UserRow {
     $userEstimatedSavings  = [math]::Round($userEstimatedSavings, 2)
     $userEstimatedCompCost = [math]::Round($userEstimatedCompCost, 2)
 
-    # ── Recommendation confidence (highest-priority rec's confidence) ──
+    # -- Recommendation confidence (highest-priority rec's confidence) --
     $recConfidence = if ($Recommendations -and $Recommendations.Count -gt 0) {
         ($Recommendations | Sort-Object Priority | Select-Object -First 1).Confidence
     } else { "" }
 
-    # ── Copilot active apps ──
+    # -- Copilot active apps --
     $copilotActiveApps = ""
     $copilotLastActivity = ""
     if ($ctx.CopilotUsage) {
@@ -94,7 +94,7 @@ function Build-UserRow {
         $copilotLastActivity = if ($cu.'Last Activity Date') { $cu.'Last Activity Date' } else { "" }
     }
 
-    # ── Security & Compliance posture ──
+    # -- Security & Compliance posture --
     $caps = $ctx.Capabilities
     $securityLevel = "None"
     $complianceLevel = "None"
@@ -112,24 +112,24 @@ function Build-UserRow {
         elseif ($caps.AuditStandard) { $complianceLevel = "Basic" }
     }
 
-    # ── Last activity dates from ActiveUser report ──
+    # -- Last activity dates from ActiveUser report --
     $au = $ctx.ActiveUser
 
-    # ── Cloud PC fields ──
+    # -- Cloud PC fields --
     $cpcType      = if ($SkuInventoryData.LkpCloudPcType -and $SkuInventoryData.LkpCloudPcType.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcType[$upn] } else { "" }
 
-    # ── Trial / Cloud Licensing flags ──
+    # -- Trial / Cloud Licensing flags --
     $userIsOnTrial  = if ($SkuInventoryData.CloudLicensingData) { $false } else { $false }  # TODO: wire from cloud licensing
     $userCloudErrors = ""  # TODO: wire from ClAssignmentErrors
 
-    # ── Disabled plans string ──
+    # -- Disabled plans string --
     $disabledPlansStr = ""
     if ($SkuInventoryData.UserDisabledPlansMap -and $SkuInventoryData.UserDisabledPlansMap.ContainsKey($upn)) {
         $dp = $SkuInventoryData.UserDisabledPlansMap[$upn]
         if ($dp -and $dp.Count -gt 0) { $disabledPlansStr = ($dp | Sort-Object) -join "; " }
     }
 
-    # ── Build row ──
+    # -- Build row --
     return [PSCustomObject]@{
         'User Principal Name'              = $upn
         'Display Name'                     = $ctx.DisplayName
@@ -255,7 +255,7 @@ function Export-LicenseOptimizationCsv {
     $csvPath = Join-Path $OutputFolder "M365_LicenseOptimization_$Timestamp.csv"
 
     if ($Rows.Count -eq 0) {
-        Write-Log "No user rows to export — empty CSV" -Level WARN
+        Write-Log "No user rows to export - empty CSV" -Level WARN
         Write-Warning "No user rows to export."
         return $null
     }
@@ -365,7 +365,7 @@ function Export-LicenseGroupsCsv {
 function Export-ServicePlanDetailCsv {
     <#
     .SYNOPSIS
-        Writes the M365_ServicePlanDetail CSV — per-user × SKU service plan breakdown.
+        Writes the M365_ServicePlanDetail CSV - per-user × SKU service plan breakdown.
     .DESCRIPTION
         Iterates licensed users and their assigned SKUs, outputting one row per service plan
         with its provisioning status (Success or Disabled). Uses SkuInventoryData for plan metadata.
@@ -382,11 +382,11 @@ function Export-ServicePlanDetailCsv {
     $lkpUserObj  = $SkuInventoryData.LkpUserObj
     $skuIdToPartNumber = $SkuInventoryData.SkuIdToPartNumber
     if (-not $lkpAssigned -or $lkpAssigned.Count -eq 0) {
-        Write-Log "No assigned licenses — skipping ServicePlanDetail CSV" -Level WARN
+        Write-Log "No assigned licenses - skipping ServicePlanDetail CSV" -Level WARN
         return $null
     }
 
-    # Pre-build SKU ID → ServicePlans lookup for O(1) access in nested loops
+    # Pre-build SKU ID -> ServicePlans lookup for O(1) access in nested loops
     $skuIdToServicePlans = @{}
     foreach ($sku in $SkuInventoryData.SubscribedSkus) {
         if ($sku.ServicePlans) { $skuIdToServicePlans[$sku.SkuId] = $sku.ServicePlans }

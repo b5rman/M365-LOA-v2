@@ -1,4 +1,4 @@
-# 125-GuestReview.ps1 — Guest user with paid license
+# 125-GuestReview.ps1 - Guest user with paid license
 # Source: M365-LOA.ps1 lines 4278-4284
 @{
     Tag = 'GUEST_REVIEW'; Category = 'Guest Account Review'; Tier = 1; Confidence = 'High'; Priority = 125

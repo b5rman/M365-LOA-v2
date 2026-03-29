@@ -1,4 +1,4 @@
-# 170-StorageWarnings.ps1 — Mailbox and OneDrive storage ceiling warnings
+# 170-StorageWarnings.ps1 - Mailbox and OneDrive storage ceiling warnings
 # Source: M365-LOA.ps1 lines 5148-5210
 @{
     Tag = 'STORAGE_WARNING'; Category = 'Storage Warning'; Tier = 2; Confidence = 'High'; Priority = 170

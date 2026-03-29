@@ -1,4 +1,4 @@
-# SummaryEngine.psm1 — Executive summary generation for M365-LOA v0.8
+# SummaryEngine.psm1 - Executive summary generation for M365-LOA v0.8
 # Produces M365_ExecutiveSummary CSV from accumulated per-user results.
 
 using module .\Classes.psm1
@@ -31,7 +31,7 @@ function Build-ExecutiveSummary {
 
     $execRows = [System.Collections.Generic.List[PSCustomObject]]::new()
 
-    # ── Helper to add a row ──
+    # -- Helper to add a row --
     $addRow = { param($tier, $category, $users, $amount, $pct)
         $execRows.Add([PSCustomObject]@{
             Tier = $tier; Category = $category; Users = $users
@@ -39,7 +39,7 @@ function Build-ExecutiveSummary {
         })
     }
 
-    # ── Compute totals from user rows ──
+    # -- Compute totals from user rows --
     $totalUsers = $UserRows.Count
     $licensedRows = @($UserRows | Where-Object { $_.'Assigned Licenses' -ne '[UNLICENSED]' -and $_.'Assigned Licenses' -ne '[NOT IN DIRECTORY]' })
     $totalAnnualSpend = ($licensedRows | Measure-Object -Property 'Annual License Cost (EUR)' -Sum).Sum
@@ -49,7 +49,7 @@ function Build-ExecutiveSummary {
     $totalSavings = ($UserRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $totalSavings) { $totalSavings = 0 }
 
-    # ── Category-based counters (group by Recommendation Category) ──
+    # -- Category-based counters (group by Recommendation Category) --
     $catGroups = $UserRows | Where-Object { $_.'Recommendation Category' -and $_.'Recommendation Category' -ne 'No Findings' -and $_.'Recommendation Category' -ne 'Unlicensed' } |
         Group-Object 'Recommendation Category'
     $catLookup = @{}
@@ -62,7 +62,7 @@ function Build-ExecutiveSummary {
     $catCount = { param($name) if ($catLookup.ContainsKey($name)) { $catLookup[$name].Count } else { 0 } }
     $catSavings = { param($name) if ($catLookup.ContainsKey($name)) { $catLookup[$name].Savings } else { 0 } }
 
-    # ── Unassigned license pool ──
+    # -- Unassigned license pool --
     $unassignedPool = [System.Collections.Generic.List[PSCustomObject]]::new()
     $unassignedPoolTotal = [decimal]0
     if ($SubscribedSkus) {
@@ -89,12 +89,12 @@ function Build-ExecutiveSummary {
     $totalAnnualSpendWithPool = [math]::Round($totalAnnualSpend + $unassignedPoolTotal, 2)
     $wastePercentage = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($totalMoneyOnTable / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
 
-    # ── Overview ──
+    # -- Overview --
     if ($TenantDisplayName) { & $addRow "Overview" "Tenant" $TenantDisplayName "" "" }
     & $addRow "Overview" "Total Annual M365 Spend" $totalUsers $totalAnnualSpendWithPool "100.0%"
     & $addRow "Overview" "Estimated Optimization Potential" "" $totalMoneyOnTable "$wastePercentage%"
 
-    # ── Tier 1 ──
+    # -- Tier 1 --
     & $addRow "Tier 1" "Dormant Accounts (no sign-in >$InactiveSignInDays days)" (& $catCount "Dormant") (& $catSavings "Dormant") ""
     & $addRow "Tier 1" "Disabled Accounts (sign-in blocked)" (& $catCount "Disabled Account") (& $catSavings "Disabled Account") ""
     & $addRow "Tier 1" "Zero M365 Usage (no app activity in period)" (& $catCount "No Activity") (& $catSavings "No Activity") ""
@@ -124,7 +124,7 @@ function Build-ExecutiveSummary {
         }
     }
 
-    # ── Tier 2 ──
+    # -- Tier 2 --
     & $addRow "Tier 2" "E3/E5 to Frontline F1/F3 (web/mobile only users)" (& $catCount "Frontline Right-Sizing") (& $catSavings "Frontline Right-Sizing") ""
     & $addRow "Tier 2" "Business Standard to Basic (no desktop apps used)" (& $catCount "Business Downgrade") (& $catSavings "Business Downgrade") ""
     & $addRow "Tier 2" "Exchange Plan 2 to Plan 1 (mailbox under 50 GB)" (& $catCount "EXO Right-Sizing") (& $catSavings "EXO Right-Sizing") ""
@@ -137,7 +137,7 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "F3 to F1 (empty mailbox & OneDrive)" (& $catCount "F3 to F1 Review") (& $catSavings "F3 to F1 Review") ""
     & $addRow "Tier 2" "Apps Enterprise to Apps Business (under 300-seat cap)" (& $catCount "License Arbitrage") 0 ""
     & $addRow "Tier 2" "Standalone Desktop Apps (web/mobile only)" (& $catCount "Standalone Apps Review") "" ""
-    & $addRow "Tier 2" "Bundle Consolidation (a la carte → suite)" (& $catCount "Bundle Opportunity") (& $catSavings "Bundle Opportunity") ""
+    & $addRow "Tier 2" "Bundle Consolidation (a la carte -> suite)" (& $catCount "Bundle Opportunity") (& $catSavings "Bundle Opportunity") ""
     & $addRow "Tier 2" "Business Premium Inversion (Standard + add-ons)" (& $catCount "Frankenstein Suite") (& $catSavings "Frankenstein Suite") ""
     & $addRow "Tier 2" "Windows License Waste (no Windows activation)" (& $catCount "Windows License Waste") "" ""
     & $addRow "Tier 2" "E5 Voice Review (0 PSTN calls)" (& $catCount "Inactive Audio Conferencing") "" ""
@@ -150,7 +150,7 @@ function Build-ExecutiveSummary {
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
     & $addRow "Tier 2" "TIER 2 SUBTOTAL" "" ([math]::Round($tier2Savings, 2)) "$tier2Pct%"
 
-    # ── Pool Waste ──
+    # -- Pool Waste --
     foreach ($p in $unassignedPool) {
         $poolPct = if ($totalAnnualSpendWithPool -gt 0) { "$([math]::Round($p.AnnualWaste / $totalAnnualSpendWithPool * 100, 1))%" } else { "" }
         & $addRow "Pool" "$($p.FriendlyName) ($($p.Unassigned)/$($p.Total) unassigned)" $p.Unassigned $p.AnnualWaste $poolPct
@@ -159,12 +159,12 @@ function Build-ExecutiveSummary {
         & $addRow "Pool" "POOL WASTE TOTAL" "" ([math]::Round($unassignedPoolTotal, 2)) ""
     }
 
-    # ── Tenant-Level ──
+    # -- Tenant-Level --
     & $addRow "Tenant" "Overlapping Assignments (same SKU via direct + group)" (& $catCount "Duplicate Assignment") "" ""
     & $addRow "Tenant" "Intune Entitlement Unused (0 enrolled devices)" (& $catCount "Intune Shelfware") "" ""
     & $addRow "Tenant" "Inactive Teams Entitlement (Without Teams SKU)" (& $catCount "Inactive Teams Entitlement") (& $catSavings "Inactive Teams Entitlement") ""
 
-    # ── Teams Rooms Basic vs Pro optimization ──
+    # -- Teams Rooms Basic vs Pro optimization --
     $teamsRoomsProSkus   = @('Microsoft_Teams_Rooms_Pro','MEETING_ROOM','MTR_PREM')
     $teamsRoomsBasicSkus = @('Microsoft_Teams_Rooms_Basic')
     $teamsRoomsProConsumed = 0; $teamsRoomsBasicConsumed = 0; [decimal]$teamsRoomsProMonthly = 0
@@ -184,7 +184,7 @@ function Build-ExecutiveSummary {
         & $addRow "Tenant" "Teams Rooms: $eligibleDowngrades of $teamsRoomsProConsumed Pro can use free Basic ($teamsRoomsBasicConsumed/25 Basic slots used)" $eligibleDowngrades $teamsRoomsAnnualSavings ""
     }
 
-    # ── Business 300-seat cap warning ──
+    # -- Business 300-seat cap warning --
     $businessFamilySkus = @("O365_BUSINESS","O365_BUSINESS_ESSENTIALS","O365_BUSINESS_PREMIUM",
         "SMB_BUSINESS","SMB_BUSINESS_ESSENTIALS","SMB_BUSINESS_PREMIUM","SPB",
         "M365_BUSINESS_BASIC","M365_BUSINESS_STANDARD")
@@ -201,7 +201,7 @@ function Build-ExecutiveSummary {
         & $addRow "Tenant" "BUSINESS 300-SEAT WARNING: $bizFamilyConsumed/300 used (${familyPct}%) - $bizDetailStr. Plan migration to Enterprise before hitting the cap." $bizFamilyConsumed "" ""
     }
 
-    # ── Product-Specific ──
+    # -- Product-Specific --
     & $addRow "Product" "Teams Phone Without Calling Plan (verify PSTN route)" (& $catCount "Teams Phone Review") "" ""
     & $addRow "Product" "Entra P2 to P1 (no admin roles, no PIM, no risk CA)" (& $catCount "Entra P2 Downgrade") "" ""
     & $addRow "Product" "Premium Add-On Unused (no activity detected)" (& $catCount "Premium Add-On Review") "" ""
@@ -216,18 +216,18 @@ function Build-ExecutiveSummary {
     & $addRow "Product" "SharePoint Underutilization (E3/E5 zero SP)" (& $catCount "SharePoint Underutilization") "" ""
     & $addRow "Product" "External Sharing Review (DLP gap)" (& $catCount "External Sharing Review") "" ""
 
-    # ── Copilot ──
+    # -- Copilot --
     $cpTotal = (& $catCount "Copilot Active") + (& $catCount "Copilot Watchlist") + (& $catCount "Copilot Reclaim")
     & $addRow "Copilot" "Total Copilot Holders" $cpTotal "" ""
     & $addRow "Copilot" "Active Users (Copilot usage detected)" (& $catCount "Copilot Active") "" ""
     & $addRow "Copilot" "Watchlist (zero Copilot, active M365)" (& $catCount "Copilot Watchlist") (& $catSavings "Copilot Watchlist") ""
     & $addRow "Copilot" "Reclaim (zero Copilot, zero M365)" (& $catCount "Copilot Reclaim") (& $catSavings "Copilot Reclaim") ""
 
-    # ── Cloud PC ──
+    # -- Cloud PC --
     & $addRow "Cloud PC" "Dormant Cloud PC (0 hours in 90 days)" (& $catCount "Dormant Cloud PC") "" ""
     & $addRow "Cloud PC" "Cloud PC Review (< 10 hours in 90 days)" (& $catCount "Cloud PC Review") "" ""
 
-    # ── Risk ──
+    # -- Risk --
     & $addRow "Risk" "Dormant Admin Accounts" (& $catCount "Dormant Admin Review") "" ""
     & $addRow "Risk" "Automation Accounts" (& $catCount "Automation Account") "" ""
     & $addRow "Risk" "Legacy Service Accounts" (& $catCount "Legacy Service Account") "" ""
@@ -240,12 +240,12 @@ function Build-ExecutiveSummary {
     & $addRow "Risk" "Room/Equipment on Premium Suite" (& $catCount "Room/Equipment") "" ""
     & $addRow "Risk" "Unlicensed Data Risk (orphaned mailbox/OneDrive)" (& $catCount "Unlicensed Data Risk") "" ""
 
-    # ── Admin/Compliance ──
+    # -- Admin/Compliance --
     & $addRow "Admin" "Licensing Compliance Gap (Total)" (& $catCount "Licensing Compliance Gap") "" ""
     & $addRow "Admin" "License Assignment Errors" (& $catCount "License Error") "" ""
     & $addRow "Admin" "Admin Review (productivity SKU on admin-only)" (& $catCount "Admin Review") "" ""
 
-    # ── Security Posture ──
+    # -- Security Posture --
     $secNone = @($UserRows | Where-Object { $_.'Security Coverage' -eq 'None' -and $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
     $secBasic = @($UserRows | Where-Object { $_.'Security Coverage' -eq 'Basic' }).Count
     $secAdv = @($UserRows | Where-Object { $_.'Security Coverage' -eq 'Advanced' }).Count
@@ -264,7 +264,7 @@ function Build-ExecutiveSummary {
     & $addRow "Posture" "Compliance: Advanced" $compAdv "" ""
     & $addRow "Posture" "Compliance: E5-equivalent" $compE5 "" ""
 
-    # ── Subscription Alerts ──
+    # -- Subscription Alerts --
     if ($SkuInventoryData.LkpSubscription) {
         foreach ($partNum in $SkuInventoryData.LkpSubscription.Keys) {
             $sub = $SkuInventoryData.LkpSubscription[$partNum]
@@ -278,7 +278,7 @@ function Build-ExecutiveSummary {
         }
     }
 
-    # ── Disclaimer ──
+    # -- Disclaimer --
     & $addRow "" "DISCLAIMER: All cost figures are indicative estimates based on public Microsoft list prices (EUR). Actual costs may differ due to EA/CSP/volume pricing. Copilot usage and Cloud PC analytics rely on Microsoft Graph BETA APIs." "" "" ""
 
     return @($execRows)
@@ -326,7 +326,7 @@ function Export-OptimizationSummaryText {
     $sb = [System.Text.StringBuilder]::new()
     $nl = [Environment]::NewLine
 
-    # ── Helper: count users by category ──
+    # -- Helper: count users by category --
     $catCount = { param($name)
         @($UserRows | Where-Object { $_.'Recommendation Category' -eq $name }).Count
     }
@@ -339,7 +339,7 @@ function Export-OptimizationSummaryText {
         @($UserRows | Where-Object { $_.'Recommendation' -match $pattern }).Count
     }
 
-    # ── Totals from SummaryRows ──
+    # -- Totals from SummaryRows --
     $overviewSpend = ($SummaryRows | Where-Object { $_.Category -eq 'Total Annual M365 Spend' } | Select-Object -First 1)
     $overviewOpt   = ($SummaryRows | Where-Object { $_.Category -eq 'Estimated Optimization Potential' } | Select-Object -First 1)
     $totalAnnualSpend = if ($overviewSpend) { $overviewSpend.'Annual Amount (EUR)' } else { 0 }
@@ -350,9 +350,9 @@ function Export-OptimizationSummaryText {
     $licensedRows = @($UserRows | Where-Object { $_.'Assigned Licenses' -ne '[UNLICENSED]' -and $_.'Assigned Licenses' -ne '[NOT IN DIRECTORY]' })
     $unlicensed = $totalUsers - $licensedRows.Count
 
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     # SECTION 1: HEADER
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     [void]$sb.AppendLine("================================================================")
     [void]$sb.AppendLine("M365 LICENSE ASSESSMENT SUMMARY")
     [void]$sb.AppendLine("================================================================")
@@ -365,9 +365,9 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("Microsoft list prices (EUR). Actual costs may differ due to EA/CSP/volume pricing.")
     [void]$sb.AppendLine("")
 
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     # SECTION 2: EXECUTIVE FINANCIAL SUMMARY
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     [void]$sb.AppendLine("EXECUTIVE FINANCIAL SUMMARY")
     [void]$sb.AppendLine("----------------------------------------------------------------")
     [void]$sb.AppendLine("  Total Annual M365 Spend:        $([char]0x20AC)$([decimal]$totalAnnualSpend |ForEach-Object { $_.ToString('N2') })")
@@ -402,9 +402,9 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    TIER 2 SUBTOTAL: $([char]0x20AC)$([math]::Round($tier2Total, 2).ToString('N2'))")
     [void]$sb.AppendLine("")
 
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     # SECTION 3: ACCOUNT & ROLE FLAGS
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     [void]$sb.AppendLine("ACCOUNT & ROLE FLAGS:")
     [void]$sb.AppendLine("----------------------------------------------------------------")
     $adminCount = @($UserRows | Where-Object { $_.'Admin Roles' -and $_.'Admin Roles' -ne '' }).Count
@@ -422,9 +422,9 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Room/Equipment:         $roomCount")
     [void]$sb.AppendLine("")
 
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     # SECTION 4: ACTIVITY-BASED FLAGS
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     [void]$sb.AppendLine("ACTIVITY-BASED FLAGS:")
     [void]$sb.AppendLine("----------------------------------------------------------------")
     $dormantCount = & $catCount "Dormant"
@@ -439,9 +439,9 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Legacy Service:         $legacyCount")
     [void]$sb.AppendLine("")
 
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     # SECTION 5: RIGHT-SIZING OPPORTUNITIES
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     [void]$sb.AppendLine("RIGHT-SIZING OPPORTUNITIES:")
     [void]$sb.AppendLine("----------------------------------------------------------------")
     $frontlineCount = & $catCount "Frontline Right-Sizing"
@@ -458,9 +458,9 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Teams unbundling:       $teamsUnbundling")
     [void]$sb.AppendLine("")
 
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     # SECTION 6: PRODUCT-SPECIFIC FLAGS
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     [void]$sb.AppendLine("PRODUCT-SPECIFIC FLAGS:")
     [void]$sb.AppendLine("----------------------------------------------------------------")
     [void]$sb.AppendLine("  Teams Phone review:     $(& $catCount 'Teams Phone Review')")
@@ -472,9 +472,9 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Defender overlap:       $(& $catCount 'Defender Overlap')")
     [void]$sb.AppendLine("")
 
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     # SECTION 7: SECURITY POSTURE
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     [void]$sb.AppendLine("SECURITY POSTURE:")
     [void]$sb.AppendLine("----------------------------------------------------------------")
     $secNone = @($UserRows | Where-Object { $_.'Security Coverage' -eq 'None' -and $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
@@ -489,9 +489,9 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Compliance: None=$compNone, Basic=$compBasic, Advanced=$compAdv, E5=$compE5")
     [void]$sb.AppendLine("")
 
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     # SECTION 8: LICENSING COMPLIANCE
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     [void]$sb.AppendLine("LICENSING COMPLIANCE (evidence-driven):")
     [void]$sb.AppendLine("----------------------------------------------------------------")
     $compGap = & $catCount "Licensing Compliance Gap"
@@ -500,9 +500,9 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  License errors:         $licErrors")
     [void]$sb.AppendLine("")
 
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     # SECTION 9: RECOMMENDATION DISTRIBUTION
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     [void]$sb.AppendLine("RECOMMENDATION DISTRIBUTION:")
     [void]$sb.AppendLine("----------------------------------------------------------------")
     $catGroups = $UserRows | Where-Object { $_.'Recommendation Category' -and $_.'Recommendation Category' -ne 'No Findings' -and $_.'Recommendation Category' -ne 'Unlicensed' } |
@@ -513,9 +513,9 @@ function Export-OptimizationSummaryText {
     }
     [void]$sb.AppendLine("")
 
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     # SECTION 10: FILES & DISCLAIMER
-    # ══════════════════════════════════════════════════════════════════
+    # ==================================================================
     [void]$sb.AppendLine("FILES:")
     [void]$sb.AppendLine("----------------------------------------------------------------")
     [void]$sb.AppendLine("  [1] M365_LicenseOptimization_$Timestamp.csv     - per-user assessment detail")

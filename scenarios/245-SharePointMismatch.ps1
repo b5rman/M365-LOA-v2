@@ -1,4 +1,4 @@
-# 245-SharePointMismatch.ps1 — E3/E5 user with zero SharePoint activity
+# 245-SharePointMismatch.ps1 - E3/E5 user with zero SharePoint activity
 # Matrix: E3/E5 include SharePoint Plan 2; supports downgrade evidence
 @{
     Tag = 'SPO_PLAN_MISMATCH'; Category = 'SharePoint Underutilization'; Tier = 2; Confidence = 'Review'; Priority = 245

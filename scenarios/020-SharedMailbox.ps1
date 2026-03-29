@@ -1,4 +1,4 @@
-# 020-SharedMailbox.ps1 — Shared mailbox licensing
+# 020-SharedMailbox.ps1 - Shared mailbox licensing
 # Source: M365-LOA.ps1 lines 4394-4431
 # Detects: shared mailboxes that may not need a paid license.
 # Sub-cases: litigation hold, over 50 GB, MDO coverage, active archive, safe removal.
@@ -22,12 +22,12 @@
         $mbDisplay = if ($null -ne $mbSizeMB) { "${mbSizeMB} MB" } else { "unknown" }
         $userAnnualCost = $ctx.AnnualCost
 
-        # Litigation hold on shared mailbox — license MUST be retained
+        # Litigation hold on shared mailbox - license MUST be retained
         # Unlike user mailboxes, shared mailboxes on hold do NOT auto-convert to free Inactive Mailboxes
         if ($ctx.IsLitigationHold) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX_HOLD'
-            $rec.Text       = "SHARED MAILBOX HOLD ($mbDisplay) — mailbox is on litigation hold and requires an active license to maintain the hold. Unlike user mailboxes, shared mailboxes on hold do not auto-convert to free Inactive Mailboxes when unlicensed. Ensure an Exchange Online Plan 2 (or Plan 1 + Archive add-on) license remains assigned. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "SHARED MAILBOX HOLD ($mbDisplay) - mailbox is on litigation hold and requires an active license to maintain the hold. Unlike user mailboxes, shared mailboxes on hold do not auto-convert to free Inactive Mailboxes when unlicensed. Ensure an Exchange Online Plan 2 (or Plan 1 + Archive add-on) license remains assigned. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
@@ -46,7 +46,7 @@
             return $results.ToArray()
         }
 
-        # Over 50 GB — needs Plan 2
+        # Over 50 GB - needs Plan 2
         if ($mbSizeMB -ge 51200) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX'
@@ -58,7 +58,7 @@
             return $results.ToArray()
         }
 
-        # MDO coverage — needs license for protection
+        # MDO coverage - needs license for protection
         $hasDefenderForO365 = ($ctx.EffectiveSkuSet.Contains("ATP_ENTERPRISE") -or $ctx.EffectiveSkuSet.Contains("THREAT_INTELLIGENCE") -or
                                $ctx.EffectiveSkuSet.Contains("MDO_P1_FLW") -or $ctx.EffectiveSkuSet.Contains("MDO_P2_FLW"))
         if ($ctx.MdoCoverageNonBuiltIn -and -not $hasDefenderForO365 -and $ctx.MdoSharedDomainOk) {
@@ -67,7 +67,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX'
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
-            $rec.Text       = "SHARED MAILBOX ($mbDisplay) — under 50 GB limit but protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection. Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$($ctx.MdoUpnNote)"
+            $rec.Text       = "SHARED MAILBOX ($mbDisplay) - under 50 GB limit but protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection. Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$($ctx.MdoUpnNote)"
             $rec.Savings    = [math]::Max(0, $userAnnualCost - $mdoP1Annual)
             $rec.Confidence = 'High'
             $rec.Tier       = 2
@@ -75,7 +75,7 @@
             return $results.ToArray()
         }
 
-        # Active archive — removing license disables it
+        # Active archive - removing license disables it
         if ($ctx.ArchiveStatus -eq 'Active') {
             $exo2Price = Get-SkuMonthlyPrice "EXCHANGEENTERPRISE"
             $eoaPrice  = Get-SkuMonthlyPrice "EXCHANGE_ARCHIVE"
@@ -92,7 +92,7 @@
         # Safe to remove license
         $mdoCoverageChecked = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { $tenant.MdoCoverageChecked } else { $true }
         $mdoWarning = if (-not $mdoCoverageChecked) {
-            " Note: MDO policy scope was not evaluated — verify this mailbox is not covered by Defender policies before removing license."
+            " Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license."
         } else { "" }
         $archiveWarning = if (-not $ctx.ArchiveStatus) {
             " NOTE: Archive status could not be verified - confirm no in-place archive exists before making license changes."

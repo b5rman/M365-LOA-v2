@@ -1,4 +1,4 @@
-# 116-CloudLicensingHealth.ps1 — Trial licenses, capacity queue, assignment sync errors
+# 116-CloudLicensingHealth.ps1 - Trial licenses, capacity queue, assignment sync errors
 # Source: M365-LOA.ps1 lines 5672-5701
 # Uses Cloud Licensing API data already collected by SkuInventory
 @{
@@ -26,7 +26,7 @@
                         $rec = [Recommendation]::new()
                         $rec.Tag = 'TRIAL_LICENSE'
                         $daysNote = if ($daysLeft -lt 0) { " (expired $([math]::Abs($daysLeft)) days ago)" } elseif ($daysLeft -lt 999) { " ($daysLeft days remaining)" } else { "" }
-                        $rec.Text = "TRIAL LICENSE — $skuName is on a trial subscription$daysNote. Plan for conversion to a paid subscription or migration to an alternative SKU before the trial expires."
+                        $rec.Text = "TRIAL LICENSE - $skuName is on a trial subscription$daysNote. Plan for conversion to a paid subscription or migration to an alternative SKU before the trial expires."
                         $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 3
                         $results.Add($rec)
                     }

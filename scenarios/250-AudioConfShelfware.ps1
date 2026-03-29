@@ -1,4 +1,4 @@
-# 250-AudioConfShelfware.ps1 — E5 Audio Conferencing entitlement unused
+# 250-AudioConfShelfware.ps1 - E5 Audio Conferencing entitlement unused
 # Matrix: E5 includes full Teams Audio Conferencing (PSTN dial-in); E3 does not
 # Requires: CallRecords.Read.All permission + PSTN usage data collection
 @{
@@ -20,10 +20,10 @@
 
         # If PSTN data not loaded, fall back to Teams meeting+call counts
         if (-not $pstnLoaded -or -not $pstnLookup) {
-            # No PSTN data — use Teams calls + meetings organized as proxy
+            # No PSTN data - use Teams calls + meetings organized as proxy
             if ($ctx.TeamsCalls -gt 0 -or $ctx.TeamsMeetingsOrganized -gt 0) { return $null }
         } else {
-            # PSTN data available — check for dial-in usage
+            # PSTN data available - check for dial-in usage
             $hasPstnUsage = $pstnLookup.ContainsKey($ctx.UPN) -and $pstnLookup[$ctx.UPN] -gt 0
             if ($hasPstnUsage) { return $null }
         }

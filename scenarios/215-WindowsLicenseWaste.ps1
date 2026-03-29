@@ -1,4 +1,4 @@
-# 215-WindowsLicenseWaste.ps1 — Standalone Windows license on non-Windows users
+# 215-WindowsLicenseWaste.ps1 - Standalone Windows license on non-Windows users
 # Source: M365-LOA.ps1 lines 4769-4799
 @{
     Tag = 'WINDOWS_WASTE'; Category = 'Windows License Waste'; Tier = 2; Confidence = 'Medium'; Priority = 215

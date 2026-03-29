@@ -1,4 +1,4 @@
-# 230-DefenderOverlap.ps1 — Standalone Defender add-on redundant with E5 suite
+# 230-DefenderOverlap.ps1 - Standalone Defender add-on redundant with E5 suite
 # Matrix: M365 E5 includes both MDE P2 and MDO P2
 @{
     Tag = 'DEFENDER_OVERLAP'; Category = 'Defender Overlap'; Tier = 2; Confidence = 'High'; Priority = 230

@@ -1,4 +1,4 @@
-# 260-BizPremiumSecurityWaste.ps1 — Business Premium with no security feature usage
+# 260-BizPremiumSecurityWaste.ps1 - Business Premium with no security feature usage
 # Matrix: Business Premium = Standard + Intune Business + Defender for Business + Entra P1 + AIP
 @{
     Tag = 'BIZ_PREMIUM_WASTE'; Category = 'Business Premium Review'; Tier = 2; Confidence = 'Medium'; Priority = 260
@@ -33,7 +33,7 @@
         if ($annualSave -le 0) { return $null }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "BUSINESS PREMIUM REVIEW — holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, and Entra ID P1. However, no managed devices were found and no scoped Conditional Access policies target this user. If the security and device management features are not planned, Business Standard may provide sufficient functionality. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+        $rec.Text = "BUSINESS PREMIUM REVIEW - holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, and Entra ID P1. However, no managed devices were found and no scoped Conditional Access policies target this user. If the security and device management features are not planned, Business Standard may provide sufficient functionality. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
         $rec.Savings = $annualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
 
         # Also check for Defender Suite for Business add-on on top of Business Premium (partial redundancy)
@@ -43,7 +43,7 @@
             $defSuitePrice = Get-SkuMonthlyPrice 'M365_DEFENDER_SUITE_BUSINESS'
             $rec2 = [Recommendation]::new()
             $rec2.Tag = 'BIZ_PREMIUM_WASTE'
-            $rec2.Text = "BUSINESS PREMIUM SECURITY REVIEW — user has both Business Premium and Defender Suite for Business ($([char]0x20AC)$($defSuitePrice.ToString('N2'))/mo). Business Premium already includes Defender for Business and MDO P1 natively. The Defender Suite adds Endpoint P2, MDO P2, Defender for Identity, and Cloud App Security. Review whether these advanced capabilities are needed — if not, the Defender Suite add-on can be removed."
+            $rec2.Text = "BUSINESS PREMIUM SECURITY REVIEW - user has both Business Premium and Defender Suite for Business ($([char]0x20AC)$($defSuitePrice.ToString('N2'))/mo). Business Premium already includes Defender for Business and MDO P1 natively. The Defender Suite adds Endpoint P2, MDO P2, Defender for Identity, and Cloud App Security. Review whether these advanced capabilities are needed - if not, the Defender Suite add-on can be removed."
             $rec2.Savings = 0; $rec2.Confidence = 'Review'; $rec2.Tier = 2
             return $rec2
         }

@@ -1,4 +1,4 @@
-# 090-TeamsUnbundling.ps1 — Zero Teams activity on bundled suite (EEA)
+# 090-TeamsUnbundling.ps1 - Zero Teams activity on bundled suite (EEA)
 # Source: M365-LOA.ps1 lines 4727-4767
 @{
     Tag = 'TEAMS_UNBUNDLING'; Category = 'Teams Unbundling'; Tier = 2; Confidence = 'Medium'; Priority = 90

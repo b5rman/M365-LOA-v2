@@ -1,4 +1,4 @@
-# 145-BusinessDowngrade.ps1 — Business Standard → Basic downgrade
+# 145-BusinessDowngrade.ps1 - Business Standard -> Basic downgrade
 # Source: M365-LOA.ps1 lines 5689-5720
 @{
     Tag = 'BIZ_DOWNGRADE'; Category = 'Business Downgrade'; Tier = 2; Confidence = 'Medium'; Priority = 145

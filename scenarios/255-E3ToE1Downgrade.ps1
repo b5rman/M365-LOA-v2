@@ -1,4 +1,4 @@
-# 255-E3ToE1Downgrade.ps1 — E3 user with web/mobile only + small mailbox -> E1 candidate
+# 255-E3ToE1Downgrade.ps1 - E3 user with web/mobile only + small mailbox -> E1 candidate
 # Matrix: E3 = M365 Apps Enterprise + EXO Plan 2 (100GB) + SPO Plan 2; E1 = web only + EXO Plan 1 (50GB) + SPO Plan 1
 @{
     Tag = 'E3_TO_E1'; Category = 'E3 to E1 Review'; Tier = 2; Confidence = 'Medium'; Priority = 255

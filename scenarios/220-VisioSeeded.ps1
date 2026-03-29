@@ -1,4 +1,4 @@
-# 220-VisioSeeded.ps1 — Visio Plan 1 redundant with seeded Visio in M365
+# 220-VisioSeeded.ps1 - Visio Plan 1 redundant with seeded Visio in M365
 # Source: M365-LOA.ps1 lines 4815-4829
 @{
     Tag = 'VISIO_SEEDED'; Category = 'Visio Overlap'; Tier = 2; Confidence = 'Medium'; Priority = 220

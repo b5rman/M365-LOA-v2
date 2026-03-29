@@ -1,4 +1,4 @@
-# 165-ViralCleanup.ps1 — Viral/exploratory license alongside paid suite
+# 165-ViralCleanup.ps1 - Viral/exploratory license alongside paid suite
 # Source: M365-LOA.ps1 lines 4801-4813
 @{
     Tag = 'VIRAL_CLEANUP'; Category = 'Viral Cleanup'; Tier = 2; Confidence = 'High'; Priority = 165

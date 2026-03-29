@@ -78,9 +78,9 @@ function Initialize-LogFile {
     $script:VerboseLog = $VerboseLog.IsPresent
 
     # Write header
-    Write-Log "═══════════════════════════════════════════════════════════════"
-    Write-Log "M365-LOA v0.8 — License Optimization Audit"
-    Write-Log "═══════════════════════════════════════════════════════════════"
+    Write-Log "==============================================================="
+    Write-Log "M365-LOA v0.8 - License Optimization Audit"
+    Write-Log "==============================================================="
     Write-Log "Run started: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
     Write-Log "PowerShell: $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"
     Write-Log "OS: $([System.Environment]::OSVersion.VersionString)"
@@ -89,7 +89,7 @@ function Initialize-LogFile {
     Write-Log "Output folder: $OutputFolder"
     Write-Log "Verbose logging: $($VerboseLog.IsPresent)"
     Write-Log "Log file: $($script:logFile)"
-    Write-Log "───────────────────────────────────────────────────────────────"
+    Write-Log "---------------------------------------------------------------"
 
     return $script:logFile
 }
@@ -327,14 +327,14 @@ function Initialize-SkuData {
         [string]$RulePackPath
     )
 
-    # ── Minimal fallback friendly names ──
+    # -- Minimal fallback friendly names --
     $skuFriendlyNames = @{
         "SPE_E3" = "Microsoft 365 E3"; "SPE_E5" = "Microsoft 365 E5"; "SPE_F1" = "Microsoft 365 F3"
         "SPB" = "Microsoft 365 Business Premium"; "ENTERPRISEPACK" = "Office 365 E3"
         "OFFICESUBSCRIPTION" = "Microsoft 365 Apps for Enterprise"
     }
 
-    # ── Monthly EUR list prices (from CSV) ──
+    # -- Monthly EUR list prices (from CSV) --
     $skuMonthlyPrices = @{}
     $pricingCsvDefault = Join-Path $ScriptRoot "M365SkuPricing.csv"
     $_pricingCsvFile   = if ($PricingCsvPath) { $PricingCsvPath } else { $pricingCsvDefault }
@@ -350,7 +350,7 @@ function Initialize-SkuData {
         Write-Warning "SKU pricing CSV not found: $_pricingCsvFile - all SKUs will default to EUR 0.00."
     }
 
-    # ── M365SkuData.json ──
+    # -- M365SkuData.json --
     $skuJsonPath = if ($SkuDataPath) { $SkuDataPath } else { Join-Path $ScriptRoot "M365SkuData.json" }
     $skuDataDate = $null
     $skuDataAge  = -1
@@ -391,7 +391,7 @@ function Initialize-SkuData {
         Write-Warning "SKU data file not found: $SkuDataPath - using CSV pricing only."
     }
 
-    # ── ForceSkuRefresh gate ──
+    # -- ForceSkuRefresh gate --
     if ($ForceSkuRefresh) {
         $abortReason = $null
         if (-not (Test-Path $skuJsonPath)) { $abortReason = "M365SkuData.json not found at $skuJsonPath." }
@@ -403,7 +403,7 @@ function Initialize-SkuData {
         }
     }
 
-    # ── Suite includes (inline fallbacks + JSON overrides) ──
+    # -- Suite includes (inline fallbacks + JSON overrides) --
     $suiteIncludes = @{
         "SPE_E3" = @("EXCHANGESTANDARD","EXCHANGEENTERPRISE","EXCHANGE_ARCHIVE","SHAREPOINTSTANDARD","SHAREPOINTENTERPRISE","MCOSTANDARD","OFFICESUBSCRIPTION","INTUNE_A","AAD_PREMIUM","RIGHTSMANAGEMENT","ATP_ENTERPRISE","MDE_LITE","FLOW_FREE","POWERAPPS_VIRAL","STREAM","TEAMS1","TEAMS_EXPLORATORY")
         "SPE_E5" = @("EXCHANGESTANDARD","EXCHANGEENTERPRISE","EXCHANGE_ARCHIVE","SHAREPOINTSTANDARD","SHAREPOINTENTERPRISE","MCOSTANDARD","OFFICESUBSCRIPTION","INTUNE_A","AAD_PREMIUM","AAD_PREMIUM_P2","EMSPREMIUM","RIGHTSMANAGEMENT","ATP_ENTERPRISE","THREAT_INTELLIGENCE","MCOEV","MCOMEETADV","INFORMATION_PROTECTION_COMPLIANCE","POWER_BI_PRO","ATA","ADALLOM_S_STANDALONE","WIN_DEF_ATP","FLOW_FREE","POWERAPPS_VIRAL","STREAM","TEAMS1","TEAMS_EXPLORATORY")
@@ -434,7 +434,7 @@ function Initialize-SkuData {
         "SMB_BUSINESS" = "O365_BUSINESS"
     }
 
-    # ── Phase 2: Load licensing matrices from M365SkuData.json ──
+    # -- Phase 2: Load licensing matrices from M365SkuData.json --
     $premiumSuites = @("SPE_E3","SPE_E5","ENTERPRISEPACK","ENTERPRISEPREMIUM","MICROSOFT365_E3","MICROSOFT365_E5",
                         "SPE_E5_NOPSTNCONF","ENTERPRISEPREMIUM_NOPSTNCONF",
                         "M365EDU_A3_FACULTY","M365EDU_A3_STUDENT","M365EDU_A5_FACULTY","M365EDU_A5_STUDENT","M365EDU_A5_STUUSEBNFT")
@@ -477,7 +477,7 @@ function Initialize-SkuData {
         Write-Warning "M365SkuData.json not loaded - using minimal inline fallbacks."
     }
 
-    # ── LOA Rule Pack ──
+    # -- LOA Rule Pack --
     $rulePackData  = $null
     $manualRules   = @()
     $rulePackDocs  = @{}
@@ -498,7 +498,7 @@ function Initialize-SkuData {
         }
     }
 
-    # ── Static reference lists ──
+    # -- Static reference lists --
     $e5AddOns = @("THREAT_INTELLIGENCE","MCOEV","MCOMEETADV",
                   "AAD_PREMIUM_P2","INFORMATION_PROTECTION_COMPLIANCE","POWER_BI_PRO",
                   "WIN_DEF_ATP","DEFENDER_ENDPOINT_P2",
@@ -577,7 +577,7 @@ function Initialize-SkuData {
         if ($skuMonthlyPrices[$k] -eq 0) { [void]$freeSkuSet.Add($k) }
     }
 
-    # ── Store in module-scoped variable for SKU resolution functions ──
+    # -- Store in module-scoped variable for SKU resolution functions --
     $script:SkuData = @{
         FriendlyNames        = $skuFriendlyNames
         MonthlyPrices        = $skuMonthlyPrices

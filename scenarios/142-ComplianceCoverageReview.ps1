@@ -1,4 +1,4 @@
-# 142-ComplianceCoverageReview.ps1 — Purview compliance coverage gaps
+# 142-ComplianceCoverageReview.ps1 - Purview compliance coverage gaps
 # Source: M365-LOA.ps1 lines 5575-5593
 # Detects: users with Defender coverage but no Purview/compliance capabilities
 @{
@@ -28,11 +28,11 @@
 
         $rec = [Recommendation]::new()
         if ($onBusiness) {
-            $rec.Text = "COMPLIANCE COVERAGE REVIEW — user has Defender protection but no advanced compliance capabilities (DLP, Information Protection, eDiscovery Premium, Insider Risk). Consider adding Microsoft Purview add-ons if data protection requirements apply to this user."
+            $rec.Text = "COMPLIANCE COVERAGE REVIEW - user has Defender protection but no advanced compliance capabilities (DLP, Information Protection, eDiscovery Premium, Insider Risk). Consider adding Microsoft Purview add-ons if data protection requirements apply to this user."
         } elseif ($onE3) {
-            $rec.Text = "COMPLIANCE COVERAGE REVIEW — user has E3-level Defender coverage but no advanced Purview compliance (DLP, eDiscovery Premium, Insider Risk, Advanced Audit). Consider E5 upgrade if compliance requirements justify the cost, or add targeted Purview add-ons."
+            $rec.Text = "COMPLIANCE COVERAGE REVIEW - user has E3-level Defender coverage but no advanced Purview compliance (DLP, eDiscovery Premium, Insider Risk, Advanced Audit). Consider E5 upgrade if compliance requirements justify the cost, or add targeted Purview add-ons."
         } else {
-            $rec.Text = "COMPLIANCE COVERAGE REVIEW — user has security protection but no advanced compliance capabilities. Review whether DLP, Information Protection, or eDiscovery Premium are needed for this user's data handling requirements."
+            $rec.Text = "COMPLIANCE COVERAGE REVIEW - user has security protection but no advanced compliance capabilities. Review whether DLP, Information Protection, or eDiscovery Premium are needed for this user's data handling requirements."
         }
         $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
         return $rec

@@ -1,4 +1,4 @@
-﻿# ScenarioEngine.psm1 â€” Loads and runs scenario files in priority order
+﻿# ScenarioEngine.psm1 - Loads and runs scenario files in priority order
 # Each scenario file returns a hashtable with: Tag, Category, Tier, Confidence, Priority, DependsOn, Evaluate
 # The Evaluate scriptblock receives a [UserContext] and returns [Recommendation], [Recommendation[]], or $null
 

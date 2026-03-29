@@ -1,4 +1,4 @@
-# 272-ExternalSharingReview.ps1 — Heavy external file sharer without DLP/compliance coverage
+# 272-ExternalSharingReview.ps1 - Heavy external file sharer without DLP/compliance coverage
 # Source: M365-LOA.ps1 lines 5596-5604
 # Threshold: >25 files shared externally AND no Purview capability
 @{
@@ -29,7 +29,7 @@
 
         $reportPeriod = if ($tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
         $rec = [Recommendation]::new()
-        $rec.Text = "EXTERNAL SHARING REVIEW — user shared $totalExtShared files externally in $reportPeriod but lacks advanced compliance coverage (DLP/Information Protection). If this volume or data sensitivity requires compliance controls, consider adding Purview add-ons (DLP/Information Protection)."
+        $rec.Text = "EXTERNAL SHARING REVIEW - user shared $totalExtShared files externally in $reportPeriod but lacks advanced compliance coverage (DLP/Information Protection). If this volume or data sensitivity requires compliance controls, consider adding Purview add-ons (DLP/Information Protection)."
         $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
         return $rec
     }

@@ -1,6 +1,6 @@
-# 082-FrontlineComplianceBreach.ps1 — F1/F3 users with desktop Office activations
+# 082-FrontlineComplianceBreach.ps1 - F1/F3 users with desktop Office activations
 # Source: M365-LOA.ps1 lines 5471-5496
-# F-series only entitles web/mobile apps — desktop activations are a licensing violation
+# F-series only entitles web/mobile apps - desktop activations are a licensing violation
 @{
     Tag = 'FRONTLINE_COMPLIANCE'; Category = 'Licensing Compliance Gap'; Tier = 3; Confidence = 'High'; Priority = 82
     DependsOn = @()
@@ -40,7 +40,7 @@
         $fSkuName = Resolve-SkuFriendlyName $userFSku
         $productList = ($desktopProducts | Select-Object -Unique) -join ', '
         $rec = [Recommendation]::new()
-        $rec.Text = "LICENSING CHECK — $fSkuName user has $desktopActCount desktop Office activation(s) ($productList on Windows/Mac). F-series licenses only entitle web and mobile apps — desktop activations require E3, E5, Business Standard/Premium, or a standalone Apps license. Review whether the F-series license is appropriate for this user."
+        $rec.Text = "LICENSING CHECK - $fSkuName user has $desktopActCount desktop Office activation(s) ($productList on Windows/Mac). F-series licenses only entitle web and mobile apps - desktop activations require E3, E5, Business Standard/Premium, or a standalone Apps license. Review whether the F-series license is appropriate for this user."
         $rec.ComplianceCost = 0; $rec.Confidence = 'High'; $rec.Tier = 3
         return $rec
     }

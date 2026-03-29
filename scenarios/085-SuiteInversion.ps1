@@ -1,4 +1,4 @@
-# 085-SuiteInversion.ps1 — E3 + add-ons → E5 upgrade opportunity
+# 085-SuiteInversion.ps1 - E3 + add-ons -> E5 upgrade opportunity
 # Source: M365-LOA.ps1 lines 4662-4687
 @{
     Tag = 'SUITE_INVERSION'; Category = 'Suite Inversion'; Tier = 2; Confidence = 'High'; Priority = 85

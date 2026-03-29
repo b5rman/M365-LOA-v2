@@ -1,4 +1,4 @@
-# 195-FrankensteinSuite.ps1 — A la carte waste (F-series + add-ons, Basic + Apps)
+# 195-FrankensteinSuite.ps1 - A la carte waste (F-series + add-ons, Basic + Apps)
 # Source: M365-LOA.ps1 lines 5471-5518, 5962-5982
 # F-series: two-tier threshold (E3 always, Business Premium if not Enterprise tenant)
 # Business Basic+Apps: consolidate into Business Standard
@@ -12,9 +12,9 @@
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
-        $crossFamilyNote = "Note: Business and Enterprise licenses can coexist but require coordination — 300-seat Business cap, separate app deployment channels, and endpoint configuration alignment apply. Consult your Microsoft partner."
+        $crossFamilyNote = "Note: Business and Enterprise licenses can coexist but require coordination - 300-seat Business cap, separate app deployment channels, and endpoint configuration alignment apply. Consult your Microsoft partner."
 
-        # ── Frankenstein Frontline — F-series base + expensive add-ons exceeding suite cost ──
+        # -- Frankenstein Frontline - F-series base + expensive add-ons exceeding suite cost --
         $fSeriesSkus = @("SPE_F1","DESKLESSPACK","M365_F1")
         $userFSku = $ctx.SkuList | Where-Object { $_ -in $fSeriesSkus } | Select-Object -First 1
         if ($userFSku) {
@@ -25,24 +25,24 @@
                 $e3Price = Get-SkuMonthlyPrice "SPE_E3"
                 $fBaseName = Resolve-SkuFriendlyName $userFSku
                 if ($ctx.MonthlyCost -ge $e3Price -and $e3Price -gt 0) {
-                    # Cost meets or exceeds E3 — always recommend E3
+                    # Cost meets or exceeds E3 - always recommend E3
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRANKENSTEIN_FRONTLINE'
-                    $rec.Text = "FRONTLINE ADD-ON STACKING — $fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Consider upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate into 1 SKU with full desktop apps and 1 TB OneDrive."
+                    $rec.Text = "FRONTLINE ADD-ON STACKING - $fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Consider upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate into 1 SKU with full desktop apps and 1 TB OneDrive."
                     $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
                 } elseif ($ctx.MonthlyCost -gt $bizPremPrice -and $tenantFamily -ne 'Enterprise') {
-                    # Exceeds Business Premium — recommend BP (non-Enterprise tenants only)
+                    # Exceeds Business Premium - recommend BP (non-Enterprise tenants only)
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRANKENSTEIN_FRONTLINE'
-                    $rec.Text = "FRONTLINE ADD-ON STACKING — $fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which exceeds Business Premium ($([char]0x20AC)$($bizPremPrice.ToString('N2'))/mo). Consider upgrading to Business Premium to unlock full desktop apps and 1 TB storage. Note: Business SKUs are limited to 300-seat tenants. $crossFamilyNote"
+                    $rec.Text = "FRONTLINE ADD-ON STACKING - $fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which exceeds Business Premium ($([char]0x20AC)$($bizPremPrice.ToString('N2'))/mo). Consider upgrading to Business Premium to unlock full desktop apps and 1 TB storage. Note: Business SKUs are limited to 300-seat tenants. $crossFamilyNote"
                     $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
                 }
             }
         }
 
-        # ── Business Premium Inversion (Standard + Security/Compliance Add-ons) ──
+        # -- Business Premium Inversion (Standard + Security/Compliance Add-ons) --
         $bizStdSkus = @("M365_BUSINESS_STANDARD","MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS",
                         "Microsoft_365_Business_Standard_EEA_(no_Teams)","Office_365_w/o_Teams_Bundle_Business_Standard",
                         "O365_BUSINESS_PREMIUM")
@@ -64,14 +64,14 @@
                     $addonNames = ($userBizAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BIZ_PREMIUM_INVERSION'
-                    $rec.Text = "BUSINESS PREMIUM INVERSION — Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo. Consider upgrading to M365 Business Premium ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) which natively includes Intune, Entra ID P1 and Defender for Business. Potential savings: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
+                    $rec.Text = "BUSINESS PREMIUM INVERSION - Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo. Consider upgrading to M365 Business Premium ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) which natively includes Intune, Entra ID P1 and Defender for Business. Potential savings: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
                     $rec.Savings = $bpInvSavings; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 }
             }
         }
 
-        # ── Business Basic + Apps for Business → Business Standard ──
+        # -- Business Basic + Apps for Business -> Business Standard --
         $bizBasicSkus = @("O365_BUSINESS_ESSENTIALS","SMB_BUSINESS_ESSENTIALS","M365_BUSINESS_BASIC")
         $bizAppsSkus = @("O365_BUSINESS","SMB_BUSINESS")
         $hasBizBasic = @($ctx.SkuList | Where-Object { $_ -in $bizBasicSkus }).Count -gt 0
@@ -88,7 +88,7 @@
                 $annSavingsBI = [math]::Round($savingsBI * 12, 2)
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRANKENSTEIN_BUNDLE'
-                $rec.Text = "BUNDLE OPPORTUNITY — $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) + $(Resolve-SkuFriendlyName $appsSku) ($([char]0x20AC)$($appsPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedBI.ToString('N2'))/mo. Consider consolidating into M365 Business Standard ($([char]0x20AC)$($bizStdPrBI.ToString('N2'))/mo) which natively includes both. Potential savings: $([char]0x20AC)$($savingsBI.ToString('N2'))/mo ($([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr). Note: Business SKUs limited to 300-seat tenants."
+                $rec.Text = "BUNDLE OPPORTUNITY - $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) + $(Resolve-SkuFriendlyName $appsSku) ($([char]0x20AC)$($appsPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedBI.ToString('N2'))/mo. Consider consolidating into M365 Business Standard ($([char]0x20AC)$($bizStdPrBI.ToString('N2'))/mo) which natively includes both. Potential savings: $([char]0x20AC)$($savingsBI.ToString('N2'))/mo ($([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr). Note: Business SKUs limited to 300-seat tenants."
                 $rec.Savings = $annSavingsBI; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }

@@ -1,4 +1,4 @@
-# 235-OneDriveKioskWaste.ps1 — Frontline user approaching OneDrive Kiosk ceiling
+# 235-OneDriveKioskWaste.ps1 - Frontline user approaching OneDrive Kiosk ceiling
 # Matrix: F1/F3 include OneDrive Kiosk (2 GB)
 @{
     Tag = 'OD_KIOSK_WASTE'; Category = 'OneDrive Kiosk Risk'; Tier = 2; Confidence = 'High'; Priority = 235

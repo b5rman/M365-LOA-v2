@@ -1,4 +1,4 @@
-# 205-ExchangeKiosk.ps1 — Exchange Plan 1 → Kiosk downgrade for OWA-only users
+# 205-ExchangeKiosk.ps1 - Exchange Plan 1 -> Kiosk downgrade for OWA-only users
 # Source: M365-LOA.ps1 lines 4632-4660
 @{
     Tag = 'EXO_KIOSK'; Category = 'Exchange Kiosk Candidate'; Tier = 2; Confidence = 'Medium'; Priority = 205
@@ -33,7 +33,7 @@
         $annSavings = [math]::Round($savings * 12, 2)
         $storageDisplay = if ($ctx.MailboxSizeMB -ge 1024) { "$([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" } elseif ($ctx.MailboxSizeMB -gt 0) { "$([math]::Round($ctx.MailboxSizeMB, 1)) MB" } else { "0 MB" }
 
-        # CA/MDO compliance guard — standalone Exchange Kiosk doesn't include Entra P1 or MDO P1
+        # CA/MDO compliance guard - standalone Exchange Kiosk doesn't include Entra P1 or MDO P1
         $kioskCompNote = ""
         $kioskNeedsP1 = ($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
         $kioskNeedsMdo = $ctx.MdoCoverageNonBuiltIn
@@ -49,11 +49,11 @@
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
                 $compParts += "MDO P1 ($([char]0x20AC)$($mdoPrice.ToString('N2'))/mo) for $mdoCount Defender $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"
             }
-            $kioskCompNote = " Note: Exchange Kiosk does not include $($compParts -join ' or ') — add these to maintain compliance coverage, or exclude the user from the policies."
+            $kioskCompNote = " Note: Exchange Kiosk does not include $($compParts -join ' or ') - add these to maintain compliance coverage, or exclude the user from the policies."
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "EXCHANGE KIOSK CANDIDATE — has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but only uses OWA, $storageDisplay storage (< 2 GB), web and mobile only — no Outlook desktop or EWS access. Consider Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
+        $rec.Text = "EXCHANGE KIOSK CANDIDATE - has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but only uses OWA, $storageDisplay storage (< 2 GB), web and mobile only - no Outlook desktop or EWS access. Consider Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
         $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

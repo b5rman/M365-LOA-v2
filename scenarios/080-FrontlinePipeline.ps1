@@ -1,4 +1,4 @@
-# 080-FrontlinePipeline.ps1 — E3/E5 to F1/F3 frontline right-sizing
+# 080-FrontlinePipeline.ps1 - E3/E5 to F1/F3 frontline right-sizing
 # Source: M365-LOA.ps1 lines 5230-5456
 # Detects: enterprise-licensed users who only use web/mobile and could use frontline plans.
 # Guards: archive mailbox, multi-PC activation, CPC Enterprise, storage limits.
@@ -29,7 +29,7 @@
         $userPremiumSku = $ctx.SkuList | Where-Object { $_ -in $premiumSuites } | Select-Object -First 1
         if (-not $userPremiumSku) { return $null }
 
-        # Core check: no desktop app usage (web/mobile only) — must have SOME activity
+        # Core check: no desktop app usage (web/mobile only) - must have SOME activity
         if ($ctx.UsesDesktop) { return $null }
         if ($ctx.TeamsUsesDesktop) { return $null }  # Teams desktop also disqualifies
         $hasWebMobile = ($ctx.UsesMobile -or $ctx.UsesWeb -or $ctx.TeamsUsesMobile -or $ctx.TeamsUsesWeb)
@@ -44,10 +44,10 @@
         $currentSuiteName = Resolve-SkuFriendlyName $userPremiumSku
         $currentPrice = Get-SkuMonthlyPrice $userPremiumSku
 
-        # ── GUARD 1: Archive mailbox → F3 Kiosk has zero archive rights ──
+        # -- GUARD 1: Archive mailbox -> F3 Kiosk has zero archive rights --
         if ($ctx.HasArchiveMailbox) {
             $mbDisp = if ($null -ne $ctx.MailboxSizeMB) { "$($ctx.MailboxSizeMB) MB primary" } else { "unknown primary size" }
-            # Check for rescue target (E1/Business Basic — both support archives with 50 GB + 50 GB archive)
+            # Check for rescue target (E1/Business Basic - both support archives with 50 GB + 50 GB archive)
             if ($null -eq $ctx.MailboxSizeMB -or $ctx.MailboxSizeMB -lt 45000) {
                 $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
                 if ($tenantFamily -ne 'Enterprise') {
@@ -71,19 +71,19 @@
                 if ($netSave -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                    $rec.Text = "FRONTLINE RESCUE — has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports 50 GB mailbox + 50 GB archive. Consider downgrading.$complianceNote Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                    $rec.Text = "FRONTLINE RESCUE - has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports 50 GB mailbox + 50 GB archive. Consider downgrading.$complianceNote Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                     $rec.Savings = $netSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     return $rec
                 } else {
-                    # Savings negated by compliance add-ons — emit review instead of blocked
+                    # Savings negated by compliance add-ons - emit review instead of blocked
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-                    $rec.Text = "FRONTLINE BLOCKED — has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable. Downgrading to $rescueTarget would also require compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo for CA/MDO coverage), negating the cost benefit."
+                    $rec.Text = "FRONTLINE BLOCKED - has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable. Downgrading to $rescueTarget would also require compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo for CA/MDO coverage), negating the cost benefit."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return $rec
                 }
             }
-            # No rescue path (mailbox too large) — emit BLOCKED
+            # No rescue path (mailbox too large) - emit BLOCKED
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
             $rec.Text = "FRONTLINE BLOCKED - has $currentSuiteName and only uses web/mobile apps, but user has an active archive mailbox ($mbDisp). F3 Exchange Kiosk has zero archive rights - downgrade would permanently destroy archive data. Consider migrating or removing the archive before considering F3."
@@ -91,7 +91,7 @@
             return $rec
         }
 
-        # ── GUARD 2: Multi-PC gate — Office activated on 2+ Windows/Mac devices ──
+        # -- GUARD 2: Multi-PC gate - Office activated on 2+ Windows/Mac devices --
         $winActTotal = 0
         $lookups = $tenant.Lookups
         if ($lookups -and $lookups.Activations -and $lookups.Activations.ContainsKey($ctx.UPN)) {
@@ -109,7 +109,7 @@
             return $rec
         }
 
-        # ── GUARD 3: CPC Enterprise → recommend E3 instead of F3 ──
+        # -- GUARD 3: CPC Enterprise -> recommend E3 instead of F3 --
         if ($ctx.HasCpcEnterprise) {
             $e3Price = Get-SkuMonthlyPrice "SPE_E3"
             $e3Save = [math]::Round(($currentPrice - $e3Price) * 12, 2)
@@ -124,13 +124,13 @@
             return $null
         }
 
-        # ── GUARD 4: Storage gate — F3 has 2 GB mailbox/OneDrive limits ──
+        # -- GUARD 4: Storage gate - F3 has 2 GB mailbox/OneDrive limits --
         if (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 2048) -or
             ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 2048)) {
             return $null  # Storage too large for F3 Kiosk limits
         }
 
-        # ── Standard F3/F1 recommendation ──
+        # -- Standard F3/F1 recommendation --
         $targetName = "M365 F3"
         $targetPrice = Get-SkuMonthlyPrice "SPE_F1"
         # Check if F1 suffices (no mailbox, no OneDrive needed)
@@ -158,7 +158,7 @@
         }
         # Desktop activation note
         if ($winActTotal -gt 0 -and -not $isF1Target) {
-            $notes.Add("$winActTotal desktop Office activation(s) found — F3 will deactivate Office on all PCs/Macs")
+            $notes.Add("$winActTotal desktop Office activation(s) found - F3 will deactivate Office on all PCs/Macs")
         }
         # Windows Enterprise caveat (E3/E5 includes it; F3 only provides VDI shared-device rights)
         if (-not $isF1Target -and $userPremiumSku -match '^(SPE_E[35]|MICROSOFT365_E[35])') {

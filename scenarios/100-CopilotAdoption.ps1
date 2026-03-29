@@ -1,6 +1,6 @@
-# 100-CopilotAdoption.ps1 — Copilot 3-tier adoption pipeline
+# 100-CopilotAdoption.ps1 - Copilot 3-tier adoption pipeline
 # Source: M365-LOA.ps1 lines 4996-5110
-# 3-tier pipeline: PREREQUISITE MISSING → RECLAIM (no workload) → WATCHLIST (active workloads) → ACTIVE
+# 3-tier pipeline: PREREQUISITE MISSING -> RECLAIM (no workload) -> WATCHLIST (active workloads) -> ACTIVE
 # Also handles: Security Copilot, Copilot Studio, Teams Premium + Copilot overlap
 @{
     Tag = 'COPILOT'; Category = 'Copilot Adoption'; Tier = 2; Confidence = 'Medium'; Priority = 100
@@ -26,7 +26,7 @@
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
-        # ── Productivity / Business Copilot ──
+        # -- Productivity / Business Copilot --
         if ($hasCopilotProd -or $hasCopilotBusiness -or $hasCopilotAny) {
             $copilotVariant = if ($hasCopilotBusiness) { "M365 Copilot (Business)" } else { "M365 Copilot" }
 
@@ -44,7 +44,7 @@
                 $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             } else {
-                # ── 3-tier adoption pipeline ──
+                # -- 3-tier adoption pipeline --
                 $copilotSku = $ctx.SkuList | Where-Object { $_ -in ($copilotProductivitySkus + $copilotBusinessSkus) } | Select-Object -First 1
                 if (-not $copilotSku) {
                     $copilotSku = $ctx.SkuList | Where-Object { $_ -match 'COPILOT' -and $_ -notin $copilotStudioSkus -and $_ -notin $copilotSecuritySkus } | Select-Object -First 1
@@ -79,7 +79,7 @@
                 $workloadReady = $ctx.HasAnyActivity
 
                 if ($copilotActive) {
-                    # ACTIVE — informational trail
+                    # ACTIVE - informational trail
                     $ctx.CopilotActiveApps = ($copilotActiveApps | Sort-Object) -join ", "
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_ACTIVE'; $rec.Category = 'Copilot Active'
@@ -87,14 +87,14 @@
                     $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 } elseif (-not $workloadReady) {
-                    # RECLAIM — zero Copilot AND zero workload activity
+                    # RECLAIM - zero Copilot AND zero workload activity
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_RECLAIM'; $rec.Category = 'Copilot Reclaim'
                     $rec.Text = "COPILOT RECLAIM - $copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Consider reallocating to an active user. Savings: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
                     $rec.Savings = $copilotAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 } else {
-                    # WATCHLIST — zero Copilot but active workloads (training candidate)
+                    # WATCHLIST - zero Copilot but active workloads (training candidate)
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_WATCHLIST'; $rec.Category = 'Copilot At Risk'
                     $rec.Text = "COPILOT WATCHLIST - $copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned with zero Copilot activity, but user IS active in M365 workloads. Candidate for enablement/training before reclaiming. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
@@ -103,7 +103,7 @@
                 }
             }
 
-            # ── Teams Premium + Copilot overlap ──
+            # -- Teams Premium + Copilot overlap --
             $hasTeamsPremium = @($ctx.SkuList | Where-Object { $_ -eq "Microsoft_Teams_Premium" }).Count -gt 0
             if ($hasTeamsPremium -and ($hasCopilotProd -or $hasCopilotBusiness)) {
                 $tpCost = Get-SkuMonthlyPrice "Microsoft_Teams_Premium"
@@ -122,7 +122,7 @@
             }
         }
 
-        # ── Security Copilot (SOC analyst tool — metered, not per-user productivity) ──
+        # -- Security Copilot (SOC analyst tool - metered, not per-user productivity) --
         if ($hasCopilotSecurity) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'COPILOT_SECURITY'; $rec.Category = 'Copilot Adoption'
@@ -131,7 +131,7 @@
             $results.Add($rec)
         }
 
-        # ── Copilot Studio (admin/developer tool — NOT end-user productivity) ──
+        # -- Copilot Studio (admin/developer tool - NOT end-user productivity) --
         if ($hasCopilotStudio -and -not ($hasCopilotProd -or $hasCopilotBusiness)) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'COPILOT_STUDIO'; $rec.Category = 'Copilot Adoption'

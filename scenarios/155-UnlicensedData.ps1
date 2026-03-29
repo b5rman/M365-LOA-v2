@@ -1,4 +1,4 @@
-# 155-UnlicensedData.ps1 — Unlicensed user with orphaned data
+# 155-UnlicensedData.ps1 - Unlicensed user with orphaned data
 # Source: M365-LOA.ps1 lines 4213-4260
 @{
     Tag = 'UNLICENSED_DATA'; Category = 'Unlicensed Data Risk'; Tier = 1; Confidence = 'High'; Priority = 155

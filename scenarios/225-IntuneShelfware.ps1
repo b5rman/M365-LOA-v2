@@ -1,6 +1,6 @@
-# 225-IntuneShelfware.ps1 — Standalone Intune/EMS with zero enrolled devices
+# 225-IntuneShelfware.ps1 - Standalone Intune/EMS with zero enrolled devices
 # Source: M365-LOA.ps1 lines 5651-5670
-# Only flag STANDALONE Intune SKUs — when Intune is bundled in E3/E5/Business Premium,
+# Only flag STANDALONE Intune SKUs - when Intune is bundled in E3/E5/Business Premium,
 # the entitlement is not independently removable and flagging it is not actionable.
 @{
     Tag = 'INTUNE_SHELFWARE'; Category = 'Intune Shelfware'; Tier = 2; Confidence = 'Medium'; Priority = 225
@@ -27,16 +27,16 @@
         $userManagedDevices = $ctx.ManagedDeviceCount
 
         if ($managedDevicesLoaded -and $userManagedDevices -eq 0) {
-            # Tier 1: zero enrolled devices — standalone Intune/EMS is pure shelfware
+            # Tier 1: zero enrolled devices - standalone Intune/EMS is pure shelfware
             $intuneSkuNames = @($ctx.SkuList | Where-Object { $_ -in $intuneStandaloneSkus } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ", "
             $rec = [Recommendation]::new()
-            $rec.Text = "INTUNE REVIEW — user holds a standalone Intune/EMS license ($intuneSkuNames) but has 0 enrolled devices in Intune. The MDM/MAM capability is entirely unused. Consider removing the standalone Intune/EMS license or enrolling devices."
+            $rec.Text = "INTUNE REVIEW - user holds a standalone Intune/EMS license ($intuneSkuNames) but has 0 enrolled devices in Intune. The MDM/MAM capability is entirely unused. Consider removing the standalone Intune/EMS license or enrolling devices."
             $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
             $results.Add($rec)
         } elseif (-not $ctx.UsesDesktop -and -not $ctx.UsesMobile -and -not $ctx.TeamsUsesDesktop -and -not $ctx.TeamsUsesMobile -and ($ctx.UsesWeb -or $ctx.TeamsUsesWeb)) {
-            # Tier 2: web-only access — devices may be enrolled but user never touches desktop/mobile apps
+            # Tier 2: web-only access - devices may be enrolled but user never touches desktop/mobile apps
             $rec = [Recommendation]::new()
-            $rec.Text = "INTUNE REVIEW — user holds a standalone Intune/EMS license but telemetry shows 100% web-only access (no desktop apps, no mobile apps, no Teams desktop/mobile). Intune device/app management is unutilized. If security is required for web access, Entra ID P1 alone (via Conditional Access) is sufficient."
+            $rec.Text = "INTUNE REVIEW - user holds a standalone Intune/EMS license but telemetry shows 100% web-only access (no desktop apps, no mobile apps, no Teams desktop/mobile). Intune device/app management is unutilized. If security is required for web access, Entra ID P1 alone (via Conditional Access) is sufficient."
             $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
             $results.Add($rec)
         }

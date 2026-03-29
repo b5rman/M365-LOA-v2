@@ -1,4 +1,4 @@
-# 025-NonHumanPremium.ps1 — Shared mailbox / room with premium user suite
+# 025-NonHumanPremium.ps1 - Shared mailbox / room with premium user suite
 # Source: M365-LOA.ps1 lines 4433-4456
 # Detects: non-human accounts (shared mailbox, room, equipment) holding E3/E5/Business Premium
 # that could be downgraded to Exchange Online Plan 2.

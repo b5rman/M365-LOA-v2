@@ -1,4 +1,4 @@
-# 030-NeverSignedIn.ps1 — Licensed user with no sign-in record
+# 030-NeverSignedIn.ps1 - Licensed user with no sign-in record
 # Source: M365-LOA.ps1 lines 6002-6025
 # Detects: users with no interactive sign-in on record (sign-in data loaded).
 
@@ -26,7 +26,7 @@
         $policyNotes = @()
         if ($ctx.MatchedScopedCaPolicy -or $ctx.CaPolicies) { $policyNotes += "Conditional Access policies" }
         if ($ctx.MdoCoverageNonBuiltIn) { $policyNotes += "Defender for Office 365 policies" }
-        $policyWarning = if ($policyNotes.Count -gt 0) { " Note: this user is covered by $($policyNotes -join ' and '). Removing the license may affect security/compliance posture — review policy dependencies before acting." } else { "" }
+        $policyWarning = if ($policyNotes.Count -gt 0) { " Note: this user is covered by $($policyNotes -join ' and '). Removing the license may affect security/compliance posture - review policy dependencies before acting." } else { "" }
 
         # Service account pattern detection
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
@@ -36,7 +36,7 @@
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             $rec = [Recommendation]::new()
             $rec.Tag  = 'AUTOMATION_ACCOUNT'
-            $rec.Text = "AUTOMATION ACCOUNT — $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Text = "AUTOMATION ACCOUNT - $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = 'Medium'
             $rec.Tier       = 1

@@ -30,7 +30,7 @@ function Get-TenantSkuInventory {
     $CertificateThumbprint = $ConnectionState.CertificateThumbprint
     $orgDomain        = if ($ConnectionState.OrgDomain) { $ConnectionState.OrgDomain } else { $null }
 
-    # ── [4/12] SKU Inventory ──
+    # -- [4/12] SKU Inventory --
     Write-Host "`n[4/12] Loading tenant SKU inventory & subscription lifecycle ..." -ForegroundColor Cyan
     Write-Log "[4/12] Loading tenant SKU inventory & subscription lifecycle"
     $_rawSubscribedSkus = Get-MgSubscribedSku -All
@@ -58,7 +58,7 @@ function Get-TenantSkuInventory {
         }
     }
 
-    # ── ServicePlanName to suiteIncludes alias map ──
+    # -- ServicePlanName to suiteIncludes alias map --
     $allSuiteIncludeValues = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($vals in $suiteIncludes.Values) {
         foreach ($v in $vals) { [void]$allSuiteIncludeValues.Add($v) }
@@ -79,13 +79,13 @@ function Get-TenantSkuInventory {
         }
     }
 
-    # ── Free SKU set ──
+    # -- Free SKU set --
     $freeSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($priceKey in $skuMonthlyPrices.Keys) {
         if ($skuMonthlyPrices[$priceKey] -eq 0) { [void]$freeSkuSet.Add($priceKey) }
     }
 
-    # ── Mapping validation ──
+    # -- Mapping validation --
     $suiteValidationSkipRx = [regex]'^(CPC_[EB]_|Windows_365_[SE]_|Win10_VDA|DYN365_|DYNAMICS_365_|D365_|VISIOCLIENT|Microsoft_365_Copilot|Microsoft_Security_Copilot|COPILOT_STUDIO|CCIBOTS|VIVA|SPE_E3_RPA1|PROJECTPROFESSIONAL|PROJECTPREMIUM|PROJECTESSENTIALS|EXCHANGESTANDARD|Microsoft_Teams_Premium|AAD_PREMIUM)'
     $unmappedSuites = [System.Collections.Generic.List[string]]::new()
     foreach ($tenantSku in $knownSkuSet) {
@@ -104,7 +104,7 @@ function Get-TenantSkuInventory {
         Write-Host "    $($unmappedSuites.Count) paid suite(s) not in suiteIncludes: $($unmappedSuites[0..$showCount] -join ', ')" -ForegroundColor DarkYellow
     }
 
-    # ── Pricing coverage check ──
+    # -- Pricing coverage check --
     $_knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL)'
     $_pricingGaps = [System.Collections.Generic.List[string]]::new()
     foreach ($sku in $subscribedSkus) {
@@ -126,7 +126,7 @@ function Get-TenantSkuInventory {
         if ($SkippedWarnings) { [void]$SkippedWarnings.Add("$($_pricingGaps.Count) paid SKU(s) missing from M365SkuPricing.csv") }
     }
 
-    # ── Cloud PC usage ──
+    # -- Cloud PC usage --
     $cloudPcUsageData    = [System.Collections.Generic.List[PSCustomObject]]::new()
     $cloudPcUsageLoaded  = $false
     $_hasCpcSku = $false
@@ -217,7 +217,7 @@ function Get-TenantSkuInventory {
         Write-Host "  No CPC/W365 SKUs in tenant." -ForegroundColor DarkGray
     }
 
-    # ── Cloud PC lookups ──
+    # -- Cloud PC lookups --
     $lkpCloudPcUsageHours      = @{}
     $lkpCloudPcDaysSinceSignIn = @{}
     $lkpCloudPcNeverSignedIn   = @{}
@@ -263,7 +263,7 @@ function Get-TenantSkuInventory {
             if ($lkpCloudPcType.ContainsKey($cpcUpnKey)) { $lkpCloudPcType[$cpcUpnKey] += "; $pt" }
             else { $lkpCloudPcType[$cpcUpnKey] = $pt }
         }
-        # LastActiveTime — most recent across all Cloud PCs for this user
+        # LastActiveTime - most recent across all Cloud PCs for this user
         if ($cpc.LastActiveTime) {
             $lat = $cpc.LastActiveTime.ToString().Trim()
             if ($lat) {
@@ -272,7 +272,7 @@ function Get-TenantSkuInventory {
                 }
             }
         }
-        # DeviceName — semicolon-joined for multi-CPC users
+        # DeviceName - semicolon-joined for multi-CPC users
         $dn = if ($cpc.ManagedDeviceName) { $cpc.ManagedDeviceName.ToString().Trim() } else { '' }
         if ($dn) {
             if ($lkpCloudPcDeviceName.ContainsKey($cpcUpnKey)) { $lkpCloudPcDeviceName[$cpcUpnKey] += "; $dn" }
@@ -280,7 +280,7 @@ function Get-TenantSkuInventory {
         }
     }
 
-    # ── Subscription lifecycle ──
+    # -- Subscription lifecycle --
     $lkpSubscription = @{}
     try {
         $subUri = "https://graph.microsoft.com/v1.0/directory/subscriptions"
@@ -319,7 +319,7 @@ function Get-TenantSkuInventory {
         if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Subscription lifecycle - $($_.Exception.Message)") }
     }
 
-    # ── Cloud Licensing API (beta) ──
+    # -- Cloud Licensing API (beta) --
     $cloudLicensingData   = @{}
     $clAssignmentErrors   = @{}
     $clWaitingMembers     = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -386,7 +386,7 @@ function Get-TenantSkuInventory {
         if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud Licensing API (beta) - $($_.Exception.Message)") }
     }
 
-    # ── [5/12] Users ──
+    # -- [5/12] Users --
     Write-Host "`n[5/12] Retrieving users ..." -ForegroundColor Cyan
     Write-Log "[5/12] Retrieving users"
     $userLicenseMap      = @{}
@@ -412,7 +412,7 @@ function Get-TenantSkuInventory {
 
     Write-Host "  $totalUserCount user(s) retrieved$(if ($disabledAccountCount -gt 0) { " ($disabledAccountCount disabled)" })." -ForegroundColor Green
 
-    # ── [6/12] Sign-in & license assignment states ──
+    # -- [6/12] Sign-in & license assignment states --
     Write-Host "`n[6/12] Fetching sign-in activity & license assignment states (beta) ..." -ForegroundColor Cyan
     Write-Log "[6/12] Fetching sign-in activity & license assignment states"
     $lkpSignIn = @{}; $lkpLicAssignment = @{}; $groupNameCache = @{}; $signInDataLoaded = $false
@@ -445,7 +445,7 @@ function Get-TenantSkuInventory {
         if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Sign-in activity & license assignment - $($_.Exception.Message)") }
     }
 
-    # ── Group license inventory ──
+    # -- Group license inventory --
     $groupLicenseInventory = [System.Collections.Generic.List[PSCustomObject]]::new()
     $groupDirectOverlap = @{}
     try {
@@ -478,7 +478,7 @@ function Get-TenantSkuInventory {
         Write-Warning "  Could not retrieve group licensing inventory: $($_.Exception.Message)"
     }
 
-    # ── Build per-user license map from assigned licenses ──
+    # -- Build per-user license map from assigned licenses --
     $userDisabledPlansMap = @{}
     foreach ($upnKey in $lkpAssignedLicenses.Keys) {
         $assigned = $lkpAssignedLicenses[$upnKey]
@@ -517,7 +517,7 @@ function Get-TenantSkuInventory {
         }
     }
 
-    # ── B2B guest license ratio ──
+    # -- B2B guest license ratio --
     $b2bGuestsCovered = $false
     $guestCount = @($lkpUserObj.Values | Where-Object { $_.UserType -eq 'Guest' }).Count
     if ($guestCount -gt 0) {
@@ -525,7 +525,7 @@ function Get-TenantSkuInventory {
         if ($memberCount2 -gt 0 -and ($guestCount / $memberCount2) -le 5) { $b2bGuestsCovered = $true }
     }
 
-    # ── High-privilege roles set (~54 roles matching golden image) ──
+    # -- High-privilege roles set (~54 roles matching golden image) --
     $highPrivRoles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($r in @(
         # Identity & Access Management
@@ -566,11 +566,11 @@ function Get-TenantSkuInventory {
         [void]$highPrivRoles.Add($r)
     }
 
-    # ── Build allUPNs set ──
+    # -- Build allUPNs set --
     $allUPNs = [System.Collections.Generic.List[string]]::new()
     foreach ($upnKey in $lkpUserObj.Keys) { $allUPNs.Add($upnKey) }
 
-    # ── [7/12] EXO mailbox types ──
+    # -- [7/12] EXO mailbox types --
     $lkpMailboxType = @{}; $lkpLitigationHold = @{}; $lkpMailboxPrimarySmtp = @{}; $lkpSmtpToUpn = @{}
     $lkpArchiveStatus = @{}; $lkpAutoExpandingArchive = @{}; $lkpForwardingTarget = @{}; $lkpDeliverAndForward = @{}
 

@@ -1,4 +1,4 @@
-# 010-DisabledAccount.ps1 — Disabled/blocked account still licensed
+# 010-DisabledAccount.ps1 - Disabled/blocked account still licensed
 # Source: M365-LOA.ps1 lines 4355-4392 (#10b)
 # Detects: disabled accounts with active licenses, litigation hold scenarios,
 #          disabled shared mailboxes with MDO coverage.
@@ -27,7 +27,7 @@
                 # Shared mailboxes on hold REQUIRE a license (no auto-convert to Inactive Mailbox)
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'SHARED_MAILBOX_HOLD'
-                $rec.Text       = "SHARED MAILBOX HOLD — shared mailbox is on litigation hold and requires an active license to maintain the hold. Unlike user mailboxes, shared mailboxes on hold do not auto-convert to free Inactive Mailboxes when unlicensed. Ensure an Exchange Online Plan 2 (or Plan 1 + Archive add-on) license remains assigned. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                $rec.Text       = "SHARED MAILBOX HOLD - shared mailbox is on litigation hold and requires an active license to maintain the hold. Unlike user mailboxes, shared mailboxes on hold do not auto-convert to free Inactive Mailboxes when unlicensed. Ensure an Exchange Online Plan 2 (or Plan 1 + Archive add-on) license remains assigned. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 $rec.Confidence = 'High'
                 $rec.Tier       = 3
                 $rec.Savings    = 0
@@ -39,9 +39,9 @@
                 $rec.Tag  = 'INACTIVE_HOLD'
                 $rec.Tier = 1
                 if ($hasExpensiveHoldSku) {
-                    $rec.Text = "INACTIVE HOLD WITH LICENSE — account is disabled but retains $licenseFriendlyStr ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) because it is on litigation hold. Do not simply remove the license. Instead, delete the user account. Because a hold is active, Microsoft will automatically convert the deleted account into a free 'Inactive Mailbox' that retains all content and holds indefinitely for eDiscovery. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                    $rec.Text = "INACTIVE HOLD WITH LICENSE - account is disabled but retains $licenseFriendlyStr ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) because it is on litigation hold. Do not simply remove the license. Instead, delete the user account. Because a hold is active, Microsoft will automatically convert the deleted account into a free 'Inactive Mailbox' that retains all content and holds indefinitely for eDiscovery. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 } else {
-                    $rec.Text = "INACTIVE HOLD — account is disabled and on litigation hold. Do not simply remove the license. Instead, delete the user account. Because a hold is active, Microsoft will automatically convert the deleted account into a free 'Inactive Mailbox' that retains all content and holds indefinitely for eDiscovery. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                    $rec.Text = "INACTIVE HOLD - account is disabled and on litigation hold. Do not simply remove the license. Instead, delete the user account. Because a hold is active, Microsoft will automatically convert the deleted account into a free 'Inactive Mailbox' that retains all content and holds indefinitely for eDiscovery. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 }
                 $rec.Savings    = $userAnnualCost
                 $rec.Confidence = 'High'
@@ -70,7 +70,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
-            $rec.Text       = "DISABLED SHARED MAILBOX ($licenseFriendlyStr) — account is disabled and converted to a shared mailbox, but is protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection. Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$($ctx.MdoUpnNote)"
+            $rec.Text       = "DISABLED SHARED MAILBOX ($licenseFriendlyStr) - account is disabled and converted to a shared mailbox, but is protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection. Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$($ctx.MdoUpnNote)"
             $rec.Savings    = [math]::Max(0, $userAnnualCost - $mdoP1Annual)
             $rec.Confidence = 'High'
             $rec.Tier       = 1

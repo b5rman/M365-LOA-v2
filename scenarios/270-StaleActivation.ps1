@@ -1,4 +1,4 @@
-# 270-StaleActivation.ps1 — App activations exist but zero usage in report period
+# 270-StaleActivation.ps1 - App activations exist but zero usage in report period
 # Matrix: M365 Apps Enterprise/Business have per-device activations
 @{
     Tag = 'STALE_ACTIVATION'; Category = 'Stale App Activation'; Tier = 2; Confidence = 'Medium'; Priority = 270
@@ -19,7 +19,7 @@
         $hasAppsSku = @($ctx.SkuList | Where-Object { $_ -in $appsSkus }).Count -gt 0
         if (-not $hasAppsSku) { return $null }
 
-        # Must have ZERO app usage (not just zero email — zero M365 Apps usage specifically)
+        # Must have ZERO app usage (not just zero email - zero M365 Apps usage specifically)
         if ($ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile) { return $null }
 
         # Suppress if already flagged

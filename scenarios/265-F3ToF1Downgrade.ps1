@@ -1,4 +1,4 @@
-# 265-F3ToF1Downgrade.ps1 — F3 user with zero email + zero OneDrive -> F1 candidate
+# 265-F3ToF1Downgrade.ps1 - F3 user with zero email + zero OneDrive -> F1 candidate
 # Matrix: F3 = Exchange Kiosk (2GB) + OneDrive Kiosk (2GB); F1 = Calendar-only + no OneDrive
 @{
     Tag = 'F3_TO_F1'; Category = 'F3 to F1 Review'; Tier = 2; Confidence = 'Medium'; Priority = 265

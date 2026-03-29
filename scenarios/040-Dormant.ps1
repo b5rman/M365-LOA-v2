@@ -1,4 +1,4 @@
-# 040-Dormant.ps1 — Dormant user (no sign-in within threshold)
+# 040-Dormant.ps1 - Dormant user (no sign-in within threshold)
 # Source: M365-LOA.ps1 lines 5969-6000
 # Detects: users with no interactive sign-in beyond InactiveSignInDays threshold.
 # Includes sub-detections: stale sign-in, automation account, dormant admin.
@@ -27,7 +27,7 @@
         $policyNotes = @()
         if ($ctx.MatchedScopedCaPolicy -or $ctx.CaPolicies) { $policyNotes += "Conditional Access policies" }
         if ($ctx.MdoCoverageNonBuiltIn) { $policyNotes += "Defender for Office 365 policies" }
-        $policyWarning = if ($policyNotes.Count -gt 0) { " Note: this user is covered by $($policyNotes -join ' and '). Removing the license may affect security/compliance posture — review policy dependencies before acting." } else { "" }
+        $policyWarning = if ($policyNotes.Count -gt 0) { " Note: this user is covered by $($policyNotes -join ' and '). Removing the license may affect security/compliance posture - review policy dependencies before acting." } else { "" }
 
         # Service account UPN pattern detection
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
@@ -38,7 +38,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag        = 'STALE_SIGNIN'
             $rec.Category   = 'Stale Sign-In'
-            $rec.Text       = "STALE SIGN-IN — no interactive sign-in for $daysSinceSignIn days, however M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) was detected. Review sign-in hygiene but do not remove the license."
+            $rec.Text       = "STALE SIGN-IN - no interactive sign-in for $daysSinceSignIn days, however M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) was detected. Review sign-in hygiene but do not remove the license."
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 2
@@ -80,7 +80,7 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'AUTOMATION_ACCOUNT'
             $rec2.Category   = 'Automation Account'
-            $rec2.Text       = "AUTOMATION ACCOUNT — $patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider converting to a dedicated Workload Identity. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec2.Text       = "AUTOMATION ACCOUNT - $patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider converting to a dedicated Workload Identity. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = 'Medium'
             $rec2.Tier       = 1

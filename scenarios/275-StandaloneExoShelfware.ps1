@@ -1,4 +1,4 @@
-# 275-StandaloneExoShelfware.ps1 — Standalone Exchange Online with zero email activity
+# 275-StandaloneExoShelfware.ps1 - Standalone Exchange Online with zero email activity
 # Matrix: Standalone EXO Plan 1/2 (not part of suite) with no email usage
 @{
     Tag = 'EXO_SHELFWARE'; Category = 'Exchange Shelfware'; Tier = 1; Confidence = 'High'; Priority = 275
@@ -15,7 +15,7 @@
         $userExo = $ctx.SkuList | Where-Object { $_ -in $exoStandalone } | Select-Object -First 1
         if (-not $userExo) { return $null }
 
-        # Check user doesn't also have a suite (which makes EXO standalone redundant — handled by 070-Duplicate)
+        # Check user doesn't also have a suite (which makes EXO standalone redundant - handled by 070-Duplicate)
         $suiteSkus = @('SPE_E3','SPE_E5','MICROSOFT365_E3','MICROSOFT365_E5',
             'ENTERPRISEPACK','ENTERPRISEPREMIUM','SPB','O365_BUSINESS_PREMIUM','O365_BUSINESS_ESSENTIALS')
         $hasSuite = @($ctx.SkuList | Where-Object { $_ -in $suiteSkus }).Count -gt 0

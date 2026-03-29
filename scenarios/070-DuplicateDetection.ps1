@@ -1,4 +1,4 @@
-# 070-DuplicateDetection.ps1 — Duplicate suite coverage detection
+# 070-DuplicateDetection.ps1 - Duplicate suite coverage detection
 # Source: M365-LOA.ps1 lines 4564-4630
 # Detects: standalone SKUs that are already included in an assigned suite.
 # Includes: alias resolution, suite-covers-suite, disabled plan awareness.
@@ -96,7 +96,7 @@
             if ($hasE3Suite) {
                 $caveat = [Recommendation]::new()
                 $caveat.Tag = 'DUPLICATE_NOTE'
-                $caveat.Text = "DUPLICATE COVERAGE NOTE — MDO P1 (Defender for Office 365 Plan 1) is being added natively to M365 E3 and O365 E3 starting in Summer 2026. Once the rollout reaches your tenant, the standalone MDO P1 add-on can be safely removed."
+                $caveat.Text = "DUPLICATE COVERAGE NOTE - MDO P1 (Defender for Office 365 Plan 1) is being added natively to M365 E3 and O365 E3 starting in Summer 2026. Once the rollout reaches your tenant, the standalone MDO P1 add-on can be safely removed."
                 $caveat.Savings = 0; $caveat.Confidence = 'High'; $caveat.Tier = 2
                 $results.Add($caveat)
             }

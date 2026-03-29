@@ -1,4 +1,4 @@
-# 240-PowerBIProWaste.ps1 — Standalone Power BI Pro redundant with E5
+# 240-PowerBIProWaste.ps1 - Standalone Power BI Pro redundant with E5
 # Matrix: M365 E5 includes Power BI Pro
 @{
     Tag = 'PBI_PRO_WASTE'; Category = 'Power BI Pro Overlap'; Tier = 2; Confidence = 'High'; Priority = 240

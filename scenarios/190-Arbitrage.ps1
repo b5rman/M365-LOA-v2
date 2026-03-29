@@ -1,6 +1,6 @@
-# 190-Arbitrage.ps1 — License arbitrage opportunities
+# 190-Arbitrage.ps1 - License arbitrage opportunities
 # Source: M365-LOA.ps1 lines 5735-5982
-# E1→Basic, O365 E3→E1, M365 E3→BP, Apps Ent→Biz, plus bundle opportunities
+# E1->Basic, O365 E3->E1, M365 E3->BP, Apps Ent->Biz, plus bundle opportunities
 # All cross-family paths gated by TenantFamily != Enterprise and 250-seat safety buffer
 @{
     Tag = 'ARBITRAGE'; Category = 'License Arbitrage'; Tier = 2; Confidence = 'Medium'; Priority = 190
@@ -24,7 +24,7 @@
         $appsEntToBizEligible = if ($tenant.ContainsKey('AppsEntToBizEligible')) { $tenant.AppsEntToBizEligible } else { $false }
         $businessFamilyInfo = if ($tenant.ContainsKey('BusinessFamilySeatInfo')) { $tenant.BusinessFamilySeatInfo } else { "" }
 
-        # ── E1 → Business Basic ──
+        # -- E1 -> Business Basic --
         $hasE1 = @($ctx.SkuList | Where-Object { $_ -eq "STANDARDPACK" }).Count -gt 0
         if ($hasE1 -and $e1ToBasicEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOns = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
@@ -36,14 +36,14 @@
                 if ($e1Savings -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'E1_TO_BASIC'
-                    $rec.Text = "E1 DOWNGRADE CANDIDATE — has Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) but tenant is under the 300-seat Business cap ($businessFamilyInfo). Consider downgrading to M365 Business Basic ($([char]0x20AC)$($bbPrice.ToString('N2'))/mo) for identical web/mobile capabilities. Potential savings: $([char]0x20AC)$($e1Savings.ToString('N2'))/mo ($([char]0x20AC)$($e1AnnSave.ToString('N2'))/yr)."
+                    $rec.Text = "E1 DOWNGRADE CANDIDATE - has Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) but tenant is under the 300-seat Business cap ($businessFamilyInfo). Consider downgrading to M365 Business Basic ($([char]0x20AC)$($bbPrice.ToString('N2'))/mo) for identical web/mobile capabilities. Potential savings: $([char]0x20AC)$($e1Savings.ToString('N2'))/mo ($([char]0x20AC)$($e1AnnSave.ToString('N2'))/yr)."
                     $rec.Savings = $e1AnnSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
                 }
             }
         }
 
-        # ── O365 E3 → E1 (web/mobile only, mailbox < 50 GB) ──
+        # -- O365 E3 -> E1 (web/mobile only, mailbox < 50 GB) --
         $hasO365E3 = @($ctx.SkuList | Where-Object { $_ -eq "ENTERPRISEPACK" }).Count -gt 0
         if ($hasO365E3 -and -not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile) -and $ctx.M365App -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 45000) {
@@ -53,14 +53,14 @@
                 if ($o365E3Save -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'E3_TO_E1'
-                    $rec.Text = "O365 E3 TO E1 — holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop activations). Mailbox ($($ctx.MailboxSizeMB) MB) is under E1's 50 GB limit. Consider downgrading to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo). Potential savings: $([char]0x20AC)$(([math]::Round($o365E3Price - $o365E1Price, 2)).ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
+                    $rec.Text = "O365 E3 TO E1 - holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop activations). Mailbox ($($ctx.MailboxSizeMB) MB) is under E1's 50 GB limit. Consider downgrading to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo). Potential savings: $([char]0x20AC)$(([math]::Round($o365E3Price - $o365E1Price, 2)).ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
                     $rec.Savings = $o365E3Save; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
                 }
             }
         }
 
-        # ── M365 E3 → Business Premium (under 300-seat cap) ──
+        # -- M365 E3 -> Business Premium (under 300-seat cap) --
         $hasM365E3 = @($ctx.SkuList | Where-Object { $_ -eq "SPE_E3" }).Count -gt 0
         if ($hasM365E3 -and $e3ToBpEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOnsE3 = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
@@ -72,14 +72,14 @@
                 if ($e3Savings -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'E3_TO_BP'
-                    $rec.Text = "E3 TO BUSINESS PREMIUM — holds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is under 50 GB. Consider downgrading to M365 Business Premium ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) for same apps + better endpoint security. Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
+                    $rec.Text = "E3 TO BUSINESS PREMIUM - holds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is under 50 GB. Consider downgrading to M365 Business Premium ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) for same apps + better endpoint security. Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
                     $rec.Savings = $e3AnnSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
                 }
             }
         }
 
-        # ── Apps Enterprise → Apps Business ──
+        # -- Apps Enterprise -> Apps Business --
         $hasAppsEnt = @($ctx.SkuList | Where-Object { $_ -eq "OFFICESUBSCRIPTION" }).Count -gt 0
         if ($hasAppsEnt -and $appsEntToBizEligible) {
             $entAppPrice = Get-SkuMonthlyPrice "OFFICESUBSCRIPTION"
@@ -88,7 +88,7 @@
             if ($appArbSavings -gt 0) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'APPS_ARBITRAGE'
-                $rec.Text = "APP ARBITRAGE — holds Apps for Enterprise ($([char]0x20AC)$($entAppPrice.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo). Consider downgrading to Apps for Business ($([char]0x20AC)$($bizAppPrice.ToString('N2'))/mo) for identical desktop applications. Potential savings: $([char]0x20AC)$(([math]::Round($entAppPrice - $bizAppPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($appArbSavings.ToString('N2'))/yr)."
+                $rec.Text = "APP ARBITRAGE - holds Apps for Enterprise ($([char]0x20AC)$($entAppPrice.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo). Consider downgrading to Apps for Business ($([char]0x20AC)$($bizAppPrice.ToString('N2'))/mo) for identical desktop applications. Potential savings: $([char]0x20AC)$(([math]::Round($entAppPrice - $bizAppPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($appArbSavings.ToString('N2'))/yr)."
                 $rec.Savings = $appArbSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 $results.Add($rec)
             }

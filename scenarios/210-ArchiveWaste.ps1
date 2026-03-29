@@ -1,4 +1,4 @@
-# 210-ArchiveWaste.ps1 — Over-licensed archive and redundant archive add-ons
+# 210-ArchiveWaste.ps1 - Over-licensed archive and redundant archive add-ons
 # Source: M365-LOA.ps1 lines 5180-5201
 @{
     Tag = 'ARCHIVE_WASTE'; Category = 'Archive Waste'; Tier = 2; Confidence = 'High'; Priority = 210

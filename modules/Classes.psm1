@@ -1,4 +1,4 @@
-﻿# Classes.psm1 â€” Core type definitions for M365-LOA v0.8
+﻿# Classes.psm1 - Core type definitions for M365-LOA v0.8
 # UserContext replaces 50+ loose per-user variables with a single typed object.
 # Recommendation is the standard return type from scenario Evaluate blocks.
 
@@ -122,7 +122,7 @@ class UserContext {
     [object]$MailboxSizeMB
     [int]$MailboxItemCount
     [string]$MailboxHasArchive
-    [bool]$HasArchiveMailbox                  # Derived from MailboxHasArchive (True/Yes → $true)
+    [bool]$HasArchiveMailbox                  # Derived from MailboxHasArchive (True/Yes -> $true)
     [bool]$IsLitigationHold
     [string]$ArchiveStatus
     [bool]$AutoExpandingArchive
@@ -193,4 +193,4 @@ class UserContext {
     [object]$UserObj                          # Raw Entra user object
 }
 
-# Classes are exported via 'using module' — no function exports needed
+# Classes are exported via 'using module' - no function exports needed

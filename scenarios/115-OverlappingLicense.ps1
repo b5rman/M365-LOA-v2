@@ -1,4 +1,4 @@
-# 115-OverlappingLicense.ps1 — Direct + Group overlap and license errors
+# 115-OverlappingLicense.ps1 - Direct + Group overlap and license errors
 # Source: M365-LOA.ps1 lines 4552-4562
 @{
     Tag = 'OVERLAPPING'; Category = 'Overlapping License'; Tier = 2; Confidence = 'High'; Priority = 115

@@ -1,4 +1,4 @@
-# 185-BundleConsolidation.ps1 — A la carte → unified M365 bundle
+# 185-BundleConsolidation.ps1 - A la carte -> unified M365 bundle
 # Source: M365-LOA.ps1 lines 4689-4725
 @{
     Tag = 'BUNDLE'; Category = 'Bundle Consolidation'; Tier = 2; Confidence = 'High'; Priority = 185

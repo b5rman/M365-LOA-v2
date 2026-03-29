@@ -267,7 +267,7 @@ function Get-GraphReports {
                     if ($seen.ContainsKey($bare)) {
                         $seen[$bare]++
                         $hdrs[$hi] = "`"${bare}_$($seen[$bare])`""
-                        Write-Log "Copilot CSV: deduplicated column '$bare' → '${bare}_$($seen[$bare])'" -Level INFO
+                        Write-Log "Copilot CSV: deduplicated column '$bare' -> '${bare}_$($seen[$bare])'" -Level INFO
                     } else {
                         $seen[$bare] = 1
                     }

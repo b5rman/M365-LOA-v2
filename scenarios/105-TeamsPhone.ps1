@@ -1,4 +1,4 @@
-# 105-TeamsPhone.ps1 — Teams Phone PSTN review and calling plan shelfware
+# 105-TeamsPhone.ps1 - Teams Phone PSTN review and calling plan shelfware
 # Source: M365-LOA.ps1 lines 4918-4972
 @{
     Tag = 'TEAMS_PHONE'; Category = 'Teams Phone Review'; Tier = 2; Confidence = 'Review'; Priority = 105

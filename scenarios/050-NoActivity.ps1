@@ -1,4 +1,4 @@
-# 050-NoActivity.ps1 — Licensed user with no workload activity
+# 050-NoActivity.ps1 - Licensed user with no workload activity
 # Source: M365-LOA.ps1 lines 6040-6220
 # Detects: users who are not dormant/never-signed-in but have zero activity across all workloads.
 # Includes: storage warnings, Power Platform/Copilot caveats, compliance conflict notes,
@@ -28,7 +28,7 @@
             $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
 
         # Identity-only license suppression: admin/PIM accounts with only identity SKUs
-        # (Entra P1/P2, EMS, ITP) have no M365 workloads to measure — license justified by role
+        # (Entra P1/P2, EMS, ITP) have no M365 workloads to measure - license justified by role
         $identityOnlySkus = [System.Collections.Generic.HashSet[string]]::new(
             [string[]]@('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
                         'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5'),
@@ -40,8 +40,8 @@
 
         # Check for any workload activity
         if ($ctx.HasAnyActivity) {
-            # ── Passive OneDrive Sync detection ("Ghost in the Machine") ──
-            # Sync client on abandoned device syncs in background — user looks "active" but isn't
+            # -- Passive OneDrive Sync detection ("Ghost in the Machine") --
+            # Sync client on abandoned device syncs in background - user looks "active" but isn't
             $isPassiveSyncOnly = ($ctx.ODSynced -gt 0 -and $ctx.ODViewed -eq 0 -and $ctx.ODShared -eq 0 -and
                 $ctx.EmailTotal -eq 0 -and $ctx.TeamsTotal -eq 0 -and $ctx.SPViewed -eq 0 -and
                 -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile)
@@ -59,7 +59,7 @@
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
-        # ── Build contextual notes ──
+        # -- Build contextual notes --
         # Storage warning
         $storageWarning = ""
         if (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100) -or ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100)) {
@@ -107,7 +107,7 @@
             $complianceNote = " Note: removing this license would remove $($loseParts -join ' and ') coverage. Exclude the user from these policies first, or retain the license."
         }
 
-        # ── Cloud PC or recent sign-in: right-size instead of remove ──
+        # -- Cloud PC or recent sign-in: right-size instead of remove --
         $hasCloudPc = ($ctx.HasCpcEnterprise -or ($ctx.CpcStatus -and $ctx.CpcStatus -ne ''))
         $hasRecentSignIn = ($null -ne $ctx.DaysSinceSignIn -and $ctx.DaysSinceSignIn -ne '' -and [int]$ctx.DaysSinceSignIn -lt 30)
 
@@ -151,7 +151,7 @@
                     $p1PriceNote = if ($needsP1) { "Entra ID P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'AAD_PREMIUM').ToString('N2'))/mo)" } else { "" }
                     $mdoPriceNote = if ($needsMdo) { "MDO P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'ATP_ENTERPRISE').ToString('N2'))/mo)" } else { "" }
                     $addonPrices = @($p1PriceNote, $mdoPriceNote | Where-Object { $_ }) -join ' and '
-                    $noActCompNote = " Note: user is covered by $($compParts -join ' and ') — $addonPrices add-ons are required for compliance."
+                    $noActCompNote = " Note: user is covered by $($compParts -join ' and ') - $addonPrices add-ons are required for compliance."
                 }
                 $netSave = [math]::Round(($ctx.MonthlyCost - $e1Price - $compAddon) * 12, 2)
                 if ($netSave -gt 0) {
@@ -168,7 +168,7 @@
             $rec.Tier = 1
             $results.Add($rec)
         } else {
-            # No recent sign-in, no Cloud PC — flat removal recommendation
+            # No recent sign-in, no Cloud PC - flat removal recommendation
             $rec = [Recommendation]::new()
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
             $rec.Text = "NO ACTIVITY detected in report period - review whether the license can be removed or reassigned.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
@@ -178,7 +178,7 @@
             $results.Add($rec)
         }
 
-        # ── Cold Storage escalation: 0 activity + significant data ──
+        # -- Cold Storage escalation: 0 activity + significant data --
         if (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 10240) -or ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 51200)) {
             $coldDetails = @()
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 10240) { $coldDetails += "Mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }

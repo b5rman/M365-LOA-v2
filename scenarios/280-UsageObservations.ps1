@@ -1,4 +1,4 @@
-# 280-UsageObservations.ps1 — Per-workload usage observations for non-suite users
+# 280-UsageObservations.ps1 - Per-workload usage observations for non-suite users
 # Source: M365-LOA.ps1 lines 6040-6111
 # Informational notes for standalone license users with low usage or unusual patterns.
 # Only emits for non-suite users where the observation leads to a concrete standalone action.

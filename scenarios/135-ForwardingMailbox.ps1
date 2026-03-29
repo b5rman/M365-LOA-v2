@@ -1,4 +1,4 @@
-# 135-ForwardingMailbox.ps1 — Forward-only mailbox waste
+# 135-ForwardingMailbox.ps1 - Forward-only mailbox waste
 # Source: M365-LOA.ps1 lines 6027-6039
 @{
     Tag = 'FORWARDING_MAILBOX'; Category = 'Forwarding Mailbox'; Tier = 2; Confidence = 'Medium'; Priority = 135

@@ -1,4 +1,4 @@
-# 160-RoomEquipment.ps1 — Room/Equipment mailbox licensing
+# 160-RoomEquipment.ps1 - Room/Equipment mailbox licensing
 # Source: M365-LOA.ps1 lines 4285-4353
 @{
     Tag = 'ROOM_EQUIPMENT'; Category = 'Room/Equipment'; Tier = 2; Confidence = 'High'; Priority = 160

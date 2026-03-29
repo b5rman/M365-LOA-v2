@@ -19,7 +19,7 @@ using module .\modules\Classes.psm1
       6. Per-User Context Build    (modules/UserContext.psm1)
       7. Scenario Evaluation       (modules/ScenarioEngine.psm1)
       8. Output Generation         (modules/OutputWriter.psm1, modules/SummaryEngine.psm1)
-      9. Post-processors           (M365-Heatmap.ps1, M365-SummaryXLS.ps1 — optional)
+      9. Post-processors           (M365-Heatmap.ps1, M365-SummaryXLS.ps1 - optional)
 
 .PARAMETER OutputFolder
     Directory for output files. Defaults to script directory.
@@ -49,10 +49,10 @@ param(
     [string]$PriorReportPath
 )
 
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
 # MODULE IMPORTS
-# ══════════════════════════════════════════════════════════════════════════════
-# using module .\modules\Classes.psm1 — moved to line 1 (PS requires it before all other statements)
+# ==============================================================================
+# using module .\modules\Classes.psm1 - moved to line 1 (PS requires it before all other statements)
 
 Import-Module "$PSScriptRoot\modules\ScenarioEngine.psm1" -Force
 Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force
@@ -65,21 +65,21 @@ Import-Module "$PSScriptRoot\modules\UserContext.psm1" -Force
 Import-Module "$PSScriptRoot\modules\OutputWriter.psm1" -Force
 Import-Module "$PSScriptRoot\modules\SummaryEngine.psm1" -Force
 
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
 # STAGE 1: INITIALIZATION
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
 $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
 $logFile = Initialize-LogFile -OutputFolder $OutputFolder -VerboseLog:$VerboseLog
 Write-Log "Parameters: ReportPeriod=$ReportPeriod, InactiveSignInDays=$InactiveSignInDays, SkipEXO=$SkipEXO, VerboseLog=$VerboseLog"
 
 Write-Host "`nM365-LOA v0.8 - License Optimization Audit" -ForegroundColor Cyan
-Write-Host "═══════════════════════════════════════════" -ForegroundColor DarkGray
+Write-Host "===========================================" -ForegroundColor DarkGray
 
-# ── Load SKU reference data ──
+# -- Load SKU reference data --
 $SkuData = Initialize-SkuData -ScriptRoot $PSScriptRoot
 Write-Log "SKU data loaded: $($SkuData.FriendlyNames.Count) names, $($SkuData.MonthlyPrices.Count) prices, $($SkuData.SuiteIncludes.Count) suites"
 
-# ── Load scenarios ──
+# -- Load scenarios --
 $LoadedScenarios = Import-Scenarios -Path "$PSScriptRoot\scenarios"
 # Count sub-scenarios (unique tags/assessment paths) across all scenario files
 $subScenarioCount = 0
@@ -88,9 +88,9 @@ foreach ($sf in Get-ChildItem "$PSScriptRoot\scenarios\*.ps1") {
 }
 Write-Host "  Scenarios: $($LoadedScenarios.Count) loaded ($subScenarioCount sub-scenarios)" -ForegroundColor Gray
 
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
 # STAGE 2: AUTHENTICATION
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
 
 $ConnectionState = Connect-LOA -Params @{
     SkipEXO               = $SkipEXO
@@ -107,9 +107,9 @@ $ConnectionState = Connect-LOA -Params @{
 $tenantDisplayName = $ConnectionState.TenantDisplayName
 Write-Log "Connected to tenant: $tenantDisplayName (EXO=$($ConnectionState.ExoConnected))"
 
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
 # STAGE 3: DATA COLLECTION
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
 
 # 3a. Graph reports (parallel download)
 $Reports = Get-GraphReports -ReportPeriod $ReportPeriod
@@ -125,9 +125,9 @@ $ExoData = Get-ExoData -ExoConnected $ConnectionState.ExoConnected -SkipEXO:(-no
 # 3d. Entra ID (users, admin roles, PIM, CA policies, Intune devices)
 $EntraData = Get-EntraData -SkuInventoryData $SkuInventoryData
 
-# ══════════════════════════════════════════════════════════════════════════════
-# STAGE 4: PER-USER ANALYSIS (Context Build → Scenario Evaluation)
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
+# STAGE 4: PER-USER ANALYSIS (Context Build -> Scenario Evaluation)
+# ==============================================================================
 # Merge UPNs from directory, active user report, and M365 app report (matches monolith)
 $allUPNs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($k in $SkuInventoryData.AllUPNs) { [void]$allUPNs.Add($k) }
@@ -144,7 +144,7 @@ $Thresholds = @{
     InactiveSignInDays = $InactiveSignInDays
 }
 
-# ── Tenant-level pre-computations for scenario context ──
+# -- Tenant-level pre-computations for scenario context --
 # TenantFamily detection (Enterprise/Business/Mixed)
 $_hasEnterpriseSku = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -match 'SPE_E[35]|SPE_F|M365_F1|ENTERPRISEPACK|ENTERPRISEPREMIUM|ENTERPRISEWITHSCAL|STANDARDPACK|DESKLESSPACK|OFFICESUBSCRIPTION' -and $_.ConsumedUnits -gt 0 }).Count -gt 0
 $_hasBusinessSku   = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -match '^SPB$|^O365_BUSINESS|^SMB_BUSINESS|^MICROSOFT_BUSINESS' -and $_.ConsumedUnits -gt 0 }).Count -gt 0
@@ -216,7 +216,7 @@ foreach ($upn in $allUPNs) {
         -EntraData $EntraData -ExoData $ExoData -SkuData $SkuData -Thresholds $Thresholds
     if ($null -eq $ctx) { continue }
 
-    # ── Per-user CA policy matching (P1 general + P2 risk-based) ──
+    # -- Per-user CA policy matching (P1 general + P2 risk-based) --
     $upnLower = $upn
     $caPolicyNames = [System.Collections.Generic.List[string]]::new()
     $matchedScopedCaPolicy = $false
@@ -251,7 +251,7 @@ foreach ($upn in $allUPNs) {
     $ctx.MatchedScopedCaPolicy = $matchedScopedCaPolicy
     $ctx.MatchedScopedRiskPolicy = $matchedScopedRiskPolicy
 
-    # ── Per-user MDO policy coverage ──
+    # -- Per-user MDO policy coverage --
     $mdoSrcsSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     if ($ExoData.MdoCoverageByUpn -and $ExoData.MdoCoverageByUpn.ContainsKey($upn)) {
         foreach ($s in $ExoData.MdoCoverageByUpn[$upn]) { [void]$mdoSrcsSet.Add($s) }
@@ -318,9 +318,9 @@ $elapsed = $sw.Elapsed.TotalSeconds
 Write-Host "  $($userRows.Count) users analyzed ($recCount recommendations) in $([math]::Round($elapsed, 1))s" -ForegroundColor Green
 Write-Log "[9/12] Per-user analysis complete: $($userRows.Count) users, $recCount recommendations, $([math]::Round($elapsed, 1))s"
 
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
 # STAGE 5: OUTPUT GENERATION
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
 Write-Host "`n[10/12] Generating output files ..." -ForegroundColor Cyan
 
 # 5a. Per-user CSV
@@ -353,7 +353,7 @@ Export-OptimizationSummaryText -UserRows $userRows -SummaryRows $summaryRows `
     -OutputFolder $OutputFolder -TenantDisplayName $tenantDisplayName `
     -ReportPeriod $ReportPeriod -InactiveSignInDays $InactiveSignInDays -Timestamp $ts
 
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
 # 5g. Delta Report (if prior report specified)
 if ($PriorReportPath) {
     Export-DeltaReport -PriorReportPath $PriorReportPath -CurrentRows $userRows `
@@ -361,7 +361,7 @@ if ($PriorReportPath) {
 }
 
 # STAGE 6: POST-PROCESSORS (optional)
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
 Write-Host "`n[12/12] Post-processing ..." -ForegroundColor Cyan
 
 # Heatmap HTML
@@ -379,21 +379,21 @@ if (-not $NoHeatmap) {
     }
 }
 
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
 # COMPLETION
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
 $totalSavings = ($userRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
 $licensedCount = @($userRows | Where-Object { $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
 
-Write-Host "`n═══════════════════════════════════════════" -ForegroundColor DarkGray
+Write-Host "`n===========================================" -ForegroundColor DarkGray
 Write-Host "  M365-LOA v0.8 Complete" -ForegroundColor Green
 Write-Host "  Tenant: $tenantDisplayName" -ForegroundColor White
 Write-Host "  Users: $($userRows.Count) analyzed ($licensedCount licensed)" -ForegroundColor White
 Write-Host "  Potential savings: $([char]0x20AC)$([math]::Round($totalSavings, 2).ToString('N2'))/yr" -ForegroundColor Yellow
 Write-Host "  Output: $OutputFolder" -ForegroundColor Gray
 if ($logFile) { Write-Host "  Log: $logFile" -ForegroundColor DarkGray }
-Write-Host "═══════════════════════════════════════════" -ForegroundColor DarkGray
+Write-Host "===========================================" -ForegroundColor DarkGray
 
-Write-Log "═══════════════════════════════════════════"
+Write-Log "==========================================="
 Write-Log "Run complete: $($userRows.Count) users, $licensedCount licensed, savings=$([char]0x20AC)$([math]::Round($totalSavings, 2).ToString('N2'))"
-Write-Log "═══════════════════════════════════════════"
+Write-Log "==========================================="

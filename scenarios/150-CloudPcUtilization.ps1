@@ -1,4 +1,4 @@
-# 150-CloudPcUtilization.ps1 — Cloud PC utilization review
+# 150-CloudPcUtilization.ps1 - Cloud PC utilization review
 # Source: M365-LOA.ps1 lines 6248-6339
 # Covers ALL CPC SKUs (Enterprise + Business/Standard), prerequisite check, 14-day recency guard,
 # usage data processing, DORMANT CLOUD PC, CLOUD PC REVIEW, DATA GAP sub-paths.
@@ -15,7 +15,7 @@
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
-        # ── Cloud PC Enterprise prerequisite check ──
+        # -- Cloud PC Enterprise prerequisite check --
         $userEntCpcSkus = @($userCpcSkus | Where-Object { $_ -match '^(CPC_E|Windows_365_E)' })
         if ($userEntCpcSkus.Count -gt 0) {
             $hasIntuneReq  = $ctx.EffectiveSkuSet.Contains("INTUNE_A")
@@ -33,13 +33,13 @@
                 $missingStr = $missingPrereqs -join ", "
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'COMPLIANCE_GAP'; $rec.Category = 'Licensing Compliance Gap'
-                $rec.Text = "LICENSING CHECK — Windows 365 Enterprise ($cpcEntFriendly) requires $missingStr as prerequisite license(s). Consider assigning a qualifying bundle (M365 E3, E5, F3, or Business Premium) that includes all prerequisites, or add the missing standalone license(s). Alternatively, review whether the Cloud PC assignment is still needed."
+                $rec.Text = "LICENSING CHECK - Windows 365 Enterprise ($cpcEntFriendly) requires $missingStr as prerequisite license(s). Consider assigning a qualifying bundle (M365 E3, E5, F3, or Business Premium) that includes all prerequisites, or add the missing standalone license(s). Alternatively, review whether the Cloud PC assignment is still needed."
                 $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 3
                 $results.Add($rec)
             }
         }
 
-        # ── 14-day recency guard — skip utilization recs if user connected recently ──
+        # -- 14-day recency guard - skip utilization recs if user connected recently --
         $lookups = $tenant.Lookups
         $cpcDaysLkp = if ($tenant.ContainsKey('LkpCloudPcDaysSinceSignIn')) { $tenant.LkpCloudPcDaysSinceSignIn } else { $null }
         $upn = $ctx.UPN
@@ -53,18 +53,18 @@
             }
         }
 
-        # ── DATA GAP when Cloud PC usage API failed ──
+        # -- DATA GAP when Cloud PC usage API failed --
         $cloudPcUsageLoaded = if ($tenant.ContainsKey('CloudPcUsageLoaded')) { $tenant.CloudPcUsageLoaded } else { $false }
         if (-not $cloudPcUsageLoaded -and -not $cpcRecentConnection) {
             $cpcFriendlyGap = ($userCpcSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
             $rec = [Recommendation]::new()
             $rec.Tag = 'DATA_GAP'; $rec.Category = 'Data Gap'
-            $rec.Text = "DATA GAP — Cloud PC is provisioned ($cpcFriendlyGap) but the usage hours API did not return data for this tenant. Cloud PC utilization cannot be assessed automatically. Review usage in the Intune admin center."
+            $rec.Text = "DATA GAP - Cloud PC is provisioned ($cpcFriendlyGap) but the usage hours API did not return data for this tenant. Cloud PC utilization cannot be assessed automatically. Review usage in the Intune admin center."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
             $results.Add($rec)
         }
 
-        # ── Utilization assessment when usage data is loaded ──
+        # -- Utilization assessment when usage data is loaded --
         if ($cloudPcUsageLoaded -and -not $cpcRecentConnection) {
             [decimal]$cpcMonthlyCost = 0
             foreach ($csku in $userCpcSkus) { $cpcMonthlyCost += Get-SkuMonthlyPrice $csku }
@@ -96,17 +96,17 @@
                     $rec.Savings = $cpcAnnualCost
                     if ($ctx.IsDormant -or $ctx.LastSignIn -eq '') {
                         $rec.Tag = 'CPC_DORMANT'; $rec.Confidence = 'High'
-                        $rec.Text = "DORMANT CLOUD PC — $cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the last 90 days and no recent sign-in activity.$cpcNeverNote$cpcActivityStr Consider removing or reassigning the Cloud PC license. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                        $rec.Text = "DORMANT CLOUD PC - $cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the last 90 days and no recent sign-in activity.$cpcNeverNote$cpcActivityStr Consider removing or reassigning the Cloud PC license. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
                     } else {
                         $rec.Tag = 'CPC_LOW_USAGE'; $rec.Confidence = 'Medium'
-                        $rec.Text = "CLOUD PC REVIEW — $cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the last 90 days, but user is active in other M365 services.$cpcActivityStr Review whether the Cloud PC is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                        $rec.Text = "CLOUD PC REVIEW - $cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the last 90 days, but user is active in other M365 services.$cpcActivityStr Review whether the Cloud PC is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
                     }
                     $results.Add($rec)
                 } elseif ($cpcHours -lt 10) {
                     $cpcHoursRound = [math]::Round($cpcHours, 1)
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'CPC_LOW_USAGE'; $rec.Confidence = 'Medium'
-                    $rec.Text = "CLOUD PC REVIEW — $cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has only $cpcHoursRound connected hours in the last 90 days.$cpcActivityStr Consider downsizing or reclaiming. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                    $rec.Text = "CLOUD PC REVIEW - $cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has only $cpcHoursRound connected hours in the last 90 days.$cpcActivityStr Consider downsizing or reclaiming. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
                     $rec.Savings = $cpcAnnualCost
                     $results.Add($rec)
                 }
@@ -116,10 +116,10 @@
                 $rec.Savings = $cpcAnnualCost
                 if ($ctx.IsDormant -or $ctx.LastSignIn -eq '') {
                     $rec.Tag = 'CPC_DORMANT'; $rec.Confidence = 'High'
-                    $rec.Text = "DORMANT CLOUD PC — $cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but the Cloud PC usage hours API returned no connection data for this user, and there is no recent sign-in activity.$cpcNeverNote$cpcActivityStr Consider removing or reassigning the Cloud PC license. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                    $rec.Text = "DORMANT CLOUD PC - $cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but the Cloud PC usage hours API returned no connection data for this user, and there is no recent sign-in activity.$cpcNeverNote$cpcActivityStr Consider removing or reassigning the Cloud PC license. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
                 } else {
                     $rec.Tag = 'CPC_LOW_USAGE'; $rec.Confidence = 'Medium'
-                    $rec.Text = "CLOUD PC REVIEW — $cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but the Cloud PC usage hours API returned no connection data for this user. User is active in other M365 services.$cpcActivityStr Review whether the Cloud PC is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                    $rec.Text = "CLOUD PC REVIEW - $cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but the Cloud PC usage hours API returned no connection data for this user. User is active in other M365 services.$cpcActivityStr Review whether the Cloud PC is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
                 }
                 $results.Add($rec)
             }

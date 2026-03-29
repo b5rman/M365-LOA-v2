@@ -1,4 +1,4 @@
-# 130-LegacyServiceAccount.ps1 — Legacy auth only (POP3/IMAP/SMTP) service account
+# 130-LegacyServiceAccount.ps1 - Legacy auth only (POP3/IMAP/SMTP) service account
 # Source: M365-LOA.ps1 lines 4974-5010
 # Includes CA/MDO compliance guard ($lsaCompNote) per monolith
 @{
@@ -37,7 +37,7 @@
         $lsaSavings = [math]::Round(($ctx.MonthlyCost - $exo1Price) * 12, 2)
         $savingsNote = if ($lsaSavings -gt 0) { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { "" }
 
-        # CA/MDO compliance guard — standalone Exchange doesn't include Entra P1 or MDO P1
+        # CA/MDO compliance guard - standalone Exchange doesn't include Entra P1 or MDO P1
         $lsaCompNote = ""
         $lsaNeedsP1 = ($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
         $lsaNeedsMdo = $ctx.MdoCoverageNonBuiltIn
@@ -53,11 +53,11 @@
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
                 $compParts += "MDO P1 ($([char]0x20AC)$($mdoPrice.ToString('N2'))/mo) for $mdoCount Defender $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"
             }
-            $lsaCompNote = " Note: standalone Exchange does not include $($compParts -join ' or ') — add these to maintain compliance coverage, or exclude the account from the policies."
+            $lsaCompNote = " Note: standalone Exchange does not include $($compParts -join ' or ') - add these to maintain compliance coverage, or exclude the account from the policies."
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "LEGACY SERVICE ACCOUNT — email activity via legacy protocols only ($legacyProtos). No Outlook Desktop, OWA, or Mobile used. Consider downgrading to Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo) or Kiosk.$savingsNote Note: legacy protocols bypass most Conditional Access policies.$lsaCompNote"
+        $rec.Text = "LEGACY SERVICE ACCOUNT - email activity via legacy protocols only ($legacyProtos). No Outlook Desktop, OWA, or Mobile used. Consider downgrading to Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo) or Kiosk.$savingsNote Note: legacy protocols bypass most Conditional Access policies.$lsaCompNote"
         $rec.Savings = [math]::Max(0, $lsaSavings); $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

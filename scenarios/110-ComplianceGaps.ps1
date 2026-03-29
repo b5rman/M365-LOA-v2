@@ -1,4 +1,4 @@
-# 110-ComplianceGaps.ps1 — CA/MDO/PIM licensing compliance gaps
+# 110-ComplianceGaps.ps1 - CA/MDO/PIM licensing compliance gaps
 # Source: M365-LOA.ps1 lines 4486-4535
 @{
     Tag = 'COMPLIANCE_GAP'; Category = 'Compliance Gap'; Tier = 3; Confidence = 'High'; Priority = 110
@@ -28,7 +28,7 @@
             $pimDetail = if ($pimEligCount -gt 0 -and $pimActCount -gt 0) { "eligible for $pimEligCount role(s), $pimActCount active" }
                          elseif ($pimEligCount -gt 0) { "eligible for $pimEligCount role(s)" }
                          else { "$pimActCount active role(s)" }
-            $rec.Text = "LICENSING CHECK — PIM role assignments detected ($pimDetail) but no Entra ID P2 entitlement found. Entra ID P2 is required (standalone: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Entra ID P2 is a superset of P1 and also covers Conditional Access requirements."
+            $rec.Text = "LICENSING CHECK - PIM role assignments detected ($pimDetail) but no Entra ID P2 entitlement found. Entra ID P2 is required (standalone: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Entra ID P2 is a superset of P1 and also covers Conditional Access requirements."
             $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }
@@ -71,7 +71,7 @@
             $rec.Tag = 'CA_MDO_COMBINED'; $rec.Category = 'Compliance Gap'
             $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
-            $rec.Text = "LICENSING CHECK — User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) and protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) but has no Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo) or MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo) entitlement. Combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr. Alternatively, exclude this user from the policies to avoid the compliance cost.$($ctx.MdoUpnNote)"
+            $rec.Text = "LICENSING CHECK - User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) and protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) but has no Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo) or MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo) entitlement. Combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr. Alternatively, exclude this user from the policies to avoid the compliance cost.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $combinedAnnual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasCaGap) {
@@ -79,7 +79,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = 'Compliance Gap'
             $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count
-            $rec.Text = "LICENSING CHECK — User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) but no Entra ID P1 entitlement found. CA requires P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr). Alternatively, exclude this user from the CA policies to avoid the compliance cost."
+            $rec.Text = "LICENSING CHECK - User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) but no Entra ID P1 entitlement found. CA requires P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr). Alternatively, exclude this user from the CA policies to avoid the compliance cost."
             $rec.ComplianceCost = $p1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasMdoGap) {
@@ -87,7 +87,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'MDO_COMPLIANCE'; $rec.Category = 'Compliance Gap'
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
-            $rec.Text = "LICENSING CHECK — Mailbox is protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) but no MDO license found. Consider adding MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr). M365 E3/E5/Business Premium already include MDO P1. Alternatively, exclude this mailbox from the policies to avoid the compliance cost.$($ctx.MdoUpnNote)"
+            $rec.Text = "LICENSING CHECK - Mailbox is protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) but no MDO license found. Consider adding MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr). M365 E3/E5/Business Premium already include MDO P1. Alternatively, exclude this mailbox from the policies to avoid the compliance cost.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $mdoP1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }

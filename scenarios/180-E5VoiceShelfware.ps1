@@ -1,4 +1,4 @@
-# 180-E5VoiceShelfware.ps1 — E5 Voice shelfware (swap to No-PSTN variant)
+# 180-E5VoiceShelfware.ps1 - E5 Voice shelfware (swap to No-PSTN variant)
 # Source: M365-LOA.ps1 lines 5830-5854
 @{
     Tag = 'E5_VOICE'; Category = 'E5 Voice Review'; Tier = 2; Confidence = 'Medium'; Priority = 180
