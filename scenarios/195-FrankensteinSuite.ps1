@@ -88,7 +88,7 @@
                 $annSavingsBI = [math]::Round($savingsBI * 12, 2)
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRANKENSTEIN_BUNDLE'
-                $rec.Text = "BUNDLE OPPORTUNITY - $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) + $(Resolve-SkuFriendlyName $appsSku) ($([char]0x20AC)$($appsPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedBI.ToString('N2'))/mo. Consider consolidating into M365 Business Standard ($([char]0x20AC)$($bizStdPrBI.ToString('N2'))/mo) which natively includes both. Potential savings: $([char]0x20AC)$($savingsBI.ToString('N2'))/mo ($([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr). Note: Business SKUs limited to 300-seat tenants."
+                $rec.Text = "BUNDLE OPPORTUNITY - Basic + Apps = $([char]0x20AC)$($combinedBI.ToString('N2'))/mo combined. Consider Business Standard ($([char]0x20AC)$($bizStdPrBI.ToString('N2'))/mo, includes both). Saves $([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr. Note: Business SKUs limited to 300 seats."
                 $rec.Savings = $annSavingsBI; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }

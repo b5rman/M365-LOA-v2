@@ -70,7 +70,7 @@
             $rec.Tag = 'CA_MDO_COMBINED'; $rec.Category = 'Compliance Gap'
             $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
-            $rec.Text = "LICENSING CHECK - User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) and protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) but has no Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo) or MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo) entitlement. Combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr. Alternatively, exclude this user from the policies to avoid the compliance cost.$($ctx.MdoUpnNote)"
+            $rec.Text = "LICENSING CHECK - targeted by $caCount CA and $mdoCount MDO policies but missing Entra P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo) and MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo). Combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr. Consider assigning the required licenses or excluding this user from policy scope.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $combinedAnnual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasCaGap) {

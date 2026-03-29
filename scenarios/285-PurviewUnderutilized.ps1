@@ -48,7 +48,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag        = 'PURVIEW_UNDERUTILIZED'
             $rec.Category   = 'Compliance Posture Review'
-            $rec.Text       = "PURVIEW UNDERUTILIZED - user holds an E5-equivalent license, but no proactive Purview compliance features are configured tenant-wide (0 DLP policies, 0 sensitivity labels, 0 retention policies).$usageWarning Warning: do not downgrade to Microsoft 365 E3 based solely on compliance telemetry. Full E5 licenses also natively provide Power BI Pro, Teams Phone System, and premium security (Defender P2/Entra ID P2). Before downgrading to realize cost savings, verify the user does not rely on these other workloads or reactive compliance tools (eDiscovery Premium/Audit Premium)."
+            $rec.Text       = "PURVIEW UNDERUTILIZED - no proactive compliance configured (0 DLP, 0 labels, 0 retention).$usageWarning Do not downgrade to E3 based solely on compliance telemetry -- verify the user does not rely on other E5 workloads (Power BI Pro, Teams Phone, Defender P2/Entra P2) or reactive tools (eDiscovery/Audit Premium)."
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 3

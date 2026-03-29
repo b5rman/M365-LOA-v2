@@ -127,7 +127,7 @@
                 $e3Price = Get-SkuMonthlyPrice "SPE_E3"
                 $netSave = [math]::Round(($ctx.MonthlyCost - $e3Price) * 12, 2)
                 if ($netSave -gt 0) {
-                    $rec.Text = "NO ACTIVITY - No M365 workload activity detected in report period, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized. Consider replacing with Microsoft 365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) - E3 is the minimum suite that satisfies Windows 365 Enterprise prerequisites (Intune, Entra P1, Windows Enterprise E3) and includes MDO P1.$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                    $rec.Text = "NO ACTIVITY detected but recent sign-in ($activityStr). Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized. Consider M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
                     $rec.Savings = $netSave
                     $rec.Metadata['NoActRightsizeSave'] = $netSave
                 } else {

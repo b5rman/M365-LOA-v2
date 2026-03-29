@@ -46,7 +46,7 @@
         $rec = [Recommendation]::new()
         $rec.Tag        = 'INTUNE_ENROLLMENT_GAP'
         $rec.Category   = 'Compliance Gap'
-        $rec.Text       = "INTUNE COMPLIANCE GAP - user has $($ctx.ManagedDeviceCount) enrolled $deviceWord in Intune but no license providing Intune entitlement (EMS E3/E5, M365 E3/E5/F3, Business Premium, or standalone Intune). Microsoft requires an Intune license for each user (or device) managed by the service. Consider whether to assign an Intune-bearing user license, assign an Intune Device license if this is a shared/kiosk terminal, or remove the device enrollment to resolve the compliance gap. Estimated compliance cost: $E$($intuneUserAnnual.ToString('N2'))/yr for Intune Plan 1 (User) or $E$($intuneDeviceAnnual.ToString('N2'))/yr for Intune Plan 1 (Device)."
+        $rec.Text       = "INTUNE COMPLIANCE GAP - $($ctx.ManagedDeviceCount) enrolled $deviceWord but no Intune-bearing license. Consider assigning an Intune user license, a device license (for shared/kiosk terminals), or removing the enrollment. Estimated cost: $E$($intuneUserAnnual.ToString('N2'))/yr (User) or $E$($intuneDeviceAnnual.ToString('N2'))/yr (Device)."
         $rec.Savings    = 0
         $rec.ComplianceCost = $intuneUserAnnual
         $rec.Confidence = 'High'
