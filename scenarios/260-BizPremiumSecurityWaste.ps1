@@ -71,7 +71,7 @@
                 $rec3 = [Recommendation]::new()
                 $rec3.Tag = 'BIZ_PURVIEW_REVIEW'
                 $rec3.Category = 'Business Premium Review'
-                $rec3.Text = "PURVIEW SUITE REVIEW - user has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo) which adds Endpoint DLP, eDiscovery Premium, and Insider Risk. DLP policies exist but no tenant-wide Teams Chat or Endpoint DLP policies are deployed. Review whether the premium compliance features justify the add-on cost."
+                $rec3.Text = "PURVIEW SUITE REVIEW - user has Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo). While basic DLP exists, premium Teams/Endpoint DLP is not deployed. Warning: before removing to save costs, verify active use of other premium features (Insider Risk, advanced labels) or reactive forensic tools (eDiscovery Premium, Audit Premium)."
                 $rec3.Savings = 0; $rec3.Confidence = 'Review'; $rec3.Tier = 2
                 $rec3.Priority = 261
                 $results.Add($rec3)
