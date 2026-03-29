@@ -42,6 +42,35 @@
             }
         }
 
+        # ── Business Premium Inversion (Standard + Security/Compliance Add-ons) ──
+        $bizStdSkus = @("M365_BUSINESS_STANDARD","MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS",
+                        "Microsoft_365_Business_Standard_EEA_(no_Teams)","Office_365_w/o_Teams_Bundle_Business_Standard",
+                        "O365_BUSINESS_PREMIUM")
+        $hasBizStd = @($ctx.SkuList | Where-Object { $_ -in $bizStdSkus }).Count -gt 0
+        if ($hasBizStd) {
+            $bizSecAddons = @("M365_DEFENDER_SUITE_BUSINESS","M365_PURVIEW_SUITE_BUSINESS",
+                              "MDE_SMB","DEFENDER_BUSINESS","DEFENDER_BUSINESS_PREMIUM",
+                              "INTUNE_SMB","INTUNE_A","AAD_PREMIUM")
+            $userBizAddons = @($ctx.SkuList | Where-Object { $_ -in $bizSecAddons })
+            if ($userBizAddons.Count -gt 0) {
+                $stdSku = ($ctx.SkuList | Where-Object { $_ -in $bizStdSkus } | Select-Object -First 1)
+                $stdPrice = Get-SkuMonthlyPrice $stdSku
+                [decimal]$addonTotal = 0
+                foreach ($addon in $userBizAddons) { $addonTotal += Get-SkuMonthlyPrice $addon }
+                $totalAlaCartePrice = $stdPrice + $addonTotal
+                $bpInvPrice = Get-SkuMonthlyPrice "SPB"
+                if ($totalAlaCartePrice -ge $bpInvPrice -and $bpInvPrice -gt 0) {
+                    $bpInvSavings = [math]::Round(($totalAlaCartePrice - $bpInvPrice) * 12, 2)
+                    $addonNames = ($userBizAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'BIZ_PREMIUM_INVERSION'
+                    $rec.Text = "BUSINESS PREMIUM INVERSION — Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo. Consider upgrading to M365 Business Premium ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) which natively includes Intune, Entra ID P1 and Defender for Business. Potential savings: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
+                    $rec.Savings = $bpInvSavings; $rec.Confidence = 'High'; $rec.Tier = 2
+                    $results.Add($rec)
+                }
+            }
+        }
+
         # ── Business Basic + Apps for Business → Business Standard ──
         $bizBasicSkus = @("O365_BUSINESS_ESSENTIALS","SMB_BUSINESS_ESSENTIALS","M365_BUSINESS_BASIC")
         $bizAppsSkus = @("O365_BUSINESS","SMB_BUSINESS")

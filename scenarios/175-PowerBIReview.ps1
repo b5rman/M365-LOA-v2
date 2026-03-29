@@ -24,7 +24,25 @@
             $results.Add($rec)
         }
 
-        # Path 2: PPU + Pro overlap — PPU is superset of Pro
+        # Path 2: PPU standalone + Pro via suite → swap to cheaper PPU Add-On
+        $hasPpuStandalone = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PREMIUM_PER_USER' }).Count -gt 0
+        $hasProViaSuite = ($ctx.EffectiveSkuSet.Contains("POWER_BI_PRO") -and -not $hasPbiPro)
+        if ($hasPpuStandalone -and $hasProViaSuite) {
+            $ppuPrice = Get-SkuMonthlyPrice "POWER_BI_PREMIUM_PER_USER"
+            $ppuAddonPrice = Get-SkuMonthlyPrice "PBI_PREMIUM_PER_USER_ADDON"
+            if ($ppuAddonPrice -le 0) { $ppuAddonPrice = [math]::Round($ppuPrice / 2, 2) }
+            $ppuSavings = [math]::Round($ppuPrice - $ppuAddonPrice, 2)
+            if ($ppuSavings -gt 0) {
+                $ppuAnnSavings = [math]::Round($ppuSavings * 12, 2)
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'PBI_OVERLAP'
+                $rec.Text = "PBI PPU OVERLAP — has full Power BI Premium Per User ($([char]0x20AC)$($ppuPrice.ToString('N2'))/mo) but already gets Power BI Pro from their base suite. Consider swapping to the PPU Add-On ($([char]0x20AC)$($ppuAddonPrice.ToString('N2'))/mo) which layers Premium features on top of the included Pro. Potential savings: $([char]0x20AC)$($ppuSavings.ToString('N2'))/mo ($([char]0x20AC)$($ppuAnnSavings.ToString('N2'))/yr)."
+                $rec.Savings = $ppuAnnSavings; $rec.Confidence = 'High'; $rec.Tier = 2
+                $results.Add($rec)
+            }
+        }
+
+        # Path 3: PPU + Pro overlap — PPU is superset of Pro
         if ($hasPbiPPU -and $hasPbiPro) {
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()

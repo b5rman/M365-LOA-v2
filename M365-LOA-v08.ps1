@@ -181,6 +181,7 @@ $TenantContext = @{
     E3ToBpEligible       = ($_speE3Consumed -gt 0 -and ($_bizFamilyConsumed + $_speE3Consumed) -le 250)
     AppsEntToBizEligible = ($_appsEntConsumed -gt 0 -and ($_bizFamilyConsumed + $_appsEntConsumed) -le 250)
     BusinessFamilySeatInfo = "$($_bizFamilyConsumed)/300"
+    BusinessFamilyConsumed = $_bizFamilyConsumed
     # Power BI Premium Capacity
     HasPbiPremiumCapacity = $_hasPbiPremiumCapacity
     # B2B guest coverage
