@@ -35,7 +35,9 @@
         if ($isServiceAccountByPattern) {
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             $rec = [Recommendation]::new()
-            $rec.Tag  = 'AUTOMATION_ACCOUNT'
+            $rec.Tag      = 'AUTOMATION_ACCOUNT'
+            $rec.Category = 'Automation Account'
+            $rec.Priority = 28  # wins over base NEVER_SIGNED_IN (30) for primary category
             $rec.Text = "AUTOMATION ACCOUNT - $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = 'Medium'
