@@ -64,7 +64,7 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag       = 'AUTOMATION_ACCOUNT'
             $rec2.Category  = 'Automation Account'
-            $rec2.Priority  = 42
+            $rec2.Priority  = 38
             if ($ctx.IsAdmin) {
                 $rec2.Text = "AUTOMATION ACCOUNT - admin account$adminDisplay has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This could indicate a service/automation account. Review the account's purpose, ensure Conditional Access covers non-interactive flows, and consider converting to a dedicated Workload Identity."
                 $rec2.Savings = 0
@@ -84,18 +84,18 @@
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = 'Medium'
             $rec2.Tier       = 1
-            $rec2.Priority   = 42
+            $rec2.Priority   = 38
             $results.Add($rec2)
         } elseif ($ctx.IsAdmin -and -not $ctx.HasAnyActivity -and -not $ctx.HasRecentNonInteractive) {
             $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'DORMANT_ADMIN'
-            $rec2.Category   = 'Dormant Admin'
+            $rec2.Category   = 'Dormant Admin Review'
             $rec2.Text       = "DORMANT ADMIN REVIEW - admin account$adminDisplay has not signed in for $daysSinceSignIn days (interactive or non-interactive). This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Consider removing the admin role or reassigning the license."
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = 'High'
             $rec2.Tier       = 1
-            $rec2.Priority   = 41
+            $rec2.Priority   = 39
             $results.Add($rec2)
         }
 

@@ -170,8 +170,6 @@ function Build-UserRow {
         'Mailbox Size (MB)'                = $ctx.MailboxSizeMB
         'Mailbox Item Count'               = $ctx.MailboxItemCount
         'Has Archive Mailbox'              = $ctx.MailboxHasArchive
-        'Archive Status'                   = $ctx.ArchiveStatus
-        'Auto-Expanding Archive'           = $ctx.AutoExpandingArchive
         'Email Clients Used'               = $ctx.EmailClientsStr
         'No Outlook Desktop'               = $ctx.NoOutlookDesktop
         'Teams: Team Chat'                 = $ctx.TeamsChatMsg
@@ -220,6 +218,8 @@ function Build-UserRow {
         'Cloud PC Status'                  = $ctx.CpcStatus
         'Security Coverage'                = $securityLevel
         'Compliance Coverage'              = $complianceLevel
+        'Archive Status'                   = $ctx.ArchiveStatus
+        'Auto-Expanding Archive'           = $ctx.AutoExpandingArchive
         'Estimated Annual Savings (EUR)'   = $userEstimatedSavings
         'Estimated Compliance Cost (EUR)'  = $userEstimatedCompCost
         'Recommendation'                   = $recommendationText
@@ -263,7 +263,7 @@ function Export-LicenseOptimizationCsv {
     # Use streaming writer for performance on large tenants
     $csvColumns = $Rows[0].PSObject.Properties.Name
     $headerLine = ($csvColumns | ForEach-Object { "`"$_`"" }) -join ','
-    $writer = [System.IO.StreamWriter]::new($csvPath, $false, [System.Text.Encoding]::UTF8)
+    $writer = [System.IO.StreamWriter]::new($csvPath, $false, [System.Text.UTF8Encoding]::new($false))
     try {
         $writer.WriteLine($headerLine)
         foreach ($row in $Rows) {
@@ -327,11 +327,13 @@ function Export-SkuInventoryCsv {
             'Next Lifecycle Date'    = if ($subInfo) { $subInfo.NextLifecycle } else { "" }
             'Days Until Expiry'      = if ($subInfo -and $subInfo.NextLifecycle) { try { [int]((Get-Date $subInfo.NextLifecycle) - (Get-Date)).TotalDays } catch { "" } } else { "" }
             'Is Trial'               = if ($subInfo) { $subInfo.IsTrial } else { $false }
+            'Cloud State'            = if ($subInfo -and $subInfo.CloudState) { $subInfo.CloudState } else { "" }
+            'Capacity Utilization %' = if ($total -gt 0) { [math]::Round(($consumed / $total) * 100, 1) } else { "" }
             'Pricing Known'          = ($price -gt 0)
         }
     }
 
-    $rows | Export-Csv -Path $csvPath -NoTypeInformation -Encoding UTF8
+    $rows | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
     Write-Log "M365_SkuInventory CSV written: $($rows.Count) SKUs -> $csvPath"
     Write-Host "  M365_SkuInventory: $($rows.Count) SKUs -> $csvPath" -ForegroundColor Green
     return $csvPath
@@ -356,7 +358,7 @@ function Export-LicenseGroupsCsv {
     )
 
     $csvPath = Join-Path $OutputFolder "M365_LicenseGroups_$Timestamp.csv"
-    $GroupInventory | Export-Csv -Path $csvPath -NoTypeInformation -Encoding UTF8
+    $GroupInventory | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
     Write-Log "M365_LicenseGroups CSV written: $($GroupInventory.Count) groups -> $csvPath"
     Write-Host "  M365_LicenseGroups: $($GroupInventory.Count) groups -> $csvPath" -ForegroundColor Green
     return $csvPath
@@ -424,7 +426,7 @@ function Export-ServicePlanDetailCsv {
         }
     }
 
-    $rows | Export-Csv -Path $csvPath -NoTypeInformation -Encoding UTF8
+    $rows | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
     Write-Log "M365_ServicePlanDetail CSV written: $($rows.Count) rows -> $csvPath"
     Write-Host "  M365_ServicePlanDetail: $($rows.Count) rows -> $csvPath" -ForegroundColor Green
     return $csvPath

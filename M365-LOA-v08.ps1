@@ -324,6 +324,11 @@ Write-Log "[9/12] Per-user analysis complete: $($userRows.Count) users, $recCoun
 # ==============================================================================
 Write-Host "`n[10/12] Generating output files ..." -ForegroundColor Cyan
 
+# Sort rows to match monolith output order: findings first (by category then UPN), then No Findings/Unlicensed
+$sortedRows = @($userRows | Sort-Object @{Expression={if ($_.'Recommendation Category' -in @('No Findings','Unlicensed')) {1} else {0}}},
+                            'Recommendation Category', 'User Principal Name')
+$userRows = [System.Collections.Generic.List[PSCustomObject]]::new([PSCustomObject[]]$sortedRows)
+
 # 5a. Per-user CSV
 $mainCsvPath = Export-LicenseOptimizationCsv -Rows $userRows -OutputFolder $OutputFolder -Timestamp $ts
 
@@ -352,7 +357,8 @@ Export-ExecutiveSummaryCsv -SummaryRows $summaryRows -OutputFolder $OutputFolder
 # 5f. Optimization Summary Text (narrative for Assessment Doc)
 Export-OptimizationSummaryText -UserRows $userRows -SummaryRows $summaryRows `
     -OutputFolder $OutputFolder -TenantDisplayName $tenantDisplayName `
-    -ReportPeriod $ReportPeriod -InactiveSignInDays $InactiveSignInDays -Timestamp $ts
+    -ReportPeriod $ReportPeriod -InactiveSignInDays $InactiveSignInDays -Timestamp $ts `
+    -SkuInventoryData $SkuInventoryData -SubscribedSkus @($SkuInventoryData.SubscribedSkus)
 
 # ==============================================================================
 # 5g. Delta Report (if prior report specified)
@@ -393,6 +399,32 @@ if (-not $NoHeatmap) {
             Write-Log "Heatmap generation failed" -Level WARN -ErrorRecord $_
             Write-Warning "  Heatmap generation failed: $($_.Exception.Message)"
         }
+    }
+}
+
+# Customer-facing XLSX (post-processed copy)
+$summaryXlsScript = Join-Path $PSScriptRoot "M365-SummaryXLS.ps1"
+if (Test-Path $summaryXlsScript) {
+    Write-Host "  Generating customer-facing XLSX ..." -ForegroundColor DarkGreen
+    try {
+        & $summaryXlsScript -OutputFolder $OutputFolder
+        Write-Log "Customer-facing XLSX generated successfully"
+    } catch {
+        Write-Log "Customer-facing XLSX generation failed" -Level WARN -ErrorRecord $_
+        Write-Warning "  Customer-facing XLSX failed: $($_.Exception.Message)"
+    }
+}
+
+# Assessment Word document
+$assessmentDocScript = Join-Path $PSScriptRoot "M365-AssessmentDoc.ps1"
+if (Test-Path $assessmentDocScript) {
+    Write-Host "  Generating assessment Word document ..." -ForegroundColor DarkGreen
+    try {
+        & $assessmentDocScript -OutputFolder $OutputFolder -CustomerName $tenantDisplayName
+        Write-Log "Assessment document generated successfully"
+    } catch {
+        Write-Log "Assessment document generation failed" -Level WARN -ErrorRecord $_
+        Write-Warning "  Assessment document failed: $($_.Exception.Message)"
     }
 }
 
