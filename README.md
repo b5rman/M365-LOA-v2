@@ -394,6 +394,40 @@ The full pipeline generates up to 11 files with a timestamp suffix:
 | 14 | Assessments | Category-level summary with costs and pie chart |
 | 15 | Intensity Analysis | *(if usage data available)* Per-user workload intensity cross-tab (Exchange, Teams, OneDrive, SharePoint) |
 
+## Output Pipeline
+
+```
+M365-LOA-v08.ps1  (orchestrator)
+│
+├── Stage 1-4  Auth, Graph download, data collection
+│
+├── Stage 5    CSV output  (OutputWriter.psm1 + SummaryEngine.psm1)
+│   ├── M365_LicenseOptimization_<ts>.csv
+│   ├── M365_SkuInventory_<ts>.csv
+│   ├── M365_LicenseGroups_<ts>.csv
+│   ├── M365_ServicePlanDetail_<ts>.csv
+│   ├── M365_ExecutiveSummary_<ts>.csv
+│   └── M365_OptimizationSummary_<ts>.txt
+│
+└── Stage 6    Post-processors
+    ├── modules/ExcelWriter.psm1          ← runs in-process (data already in memory)
+    │   └── M365_LicenseOptimization_<ts>.xlsx  (9 sheets)
+    │
+    └── M365-Heatmap.ps1                  ← spawned as child process, reads CSVs
+        └── M365_OptimizationHeatmap_<ts>.html
+
+─── Run separately after the audit ───────────────────────────────────────────
+
+M365-SummaryXLS.ps1          (reads XLSX → customer-facing copy)
+└── M365_LicenseAssessment_<ts>.xlsx
+
+M365-AssessmentDoc.ps1       (reads .txt + XLSX → Word report)
+└── M365_Assessment_<ts>.docx
+
+M365-MakeXLS.ps1             (reads CSVs → regenerate XLSX without re-running audit)
+└── M365_LicenseOptimization_<ts>.xlsx
+```
+
 ## Performance
 
 | Tenant Size | Approximate Runtime |
