@@ -110,6 +110,8 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 1" "Duplicate Licenses (standalone included in suite)" ((& $catCount "Duplicate Coverage") + (& $catCount "Overlapping License")) ((& $catSavings "Duplicate Coverage") + (& $catSavings "Overlapping License")) ""
     & $addRow "Tier 1" "Exchange Shelfware (standalone EXO, zero email)" (& $catCount "Exchange Shelfware") (& $catSavings "Exchange Shelfware") ""
 
+    # Note: "Copilot At Risk" is intentionally excluded from the Tier 1 subtotal.
+    # It is advisory only (savings=0 by design), matching v0.7 behavior.
     $tier1Savings = ($UserRows | Where-Object { $_.'Recommendation Category' -in @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review') } |
         Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Savings) { $tier1Savings = 0 }
@@ -164,7 +166,7 @@ function Build-ExecutiveSummary {
     # -- Tenant-Level --
     & $addRow "Tenant" "Overlapping Assignments (same SKU via direct + group)" (& $catCount "Overlapping License") "" ""
     & $addRow "Tenant" "Intune Entitlement Unused (0 enrolled devices)" (& $catCount "Intune Shelfware") "" ""
-    & $addRow "Tenant" "Inactive Teams Entitlement (Without Teams SKU)" (& $catCount "Inactive Teams Entitlement") (& $catSavings "Inactive Teams Entitlement") ""
+    & $addRow "Tenant" "Inactive Teams Entitlement (Without Teams SKU)" (& $catCount "Teams Unbundling") (& $catSavings "Teams Unbundling") ""
 
     # -- Teams Rooms Basic vs Pro optimization --
     $teamsRoomsProSkus   = @('Microsoft_Teams_Rooms_Pro','MEETING_ROOM','MTR_PREM')
@@ -243,7 +245,7 @@ function Build-ExecutiveSummary {
     & $addRow "Risk" "Unlicensed Data Risk (orphaned mailbox/OneDrive)" (& $catCount "Unlicensed Data Risk") "" ""
 
     # -- Admin/Compliance --
-    & $addRow "Admin" "Licensing Compliance Gap (Total)" (& $catCount "Licensing Compliance Gap") "" ""
+    & $addRow "Admin" "Licensing Compliance Gap (Total)" ((& $catCount "Compliance Gap") + (& $catCount "Licensing Compliance Gap")) "" ""
     & $addRow "Admin" "License Assignment Errors" (& $tagCount '(^|\| )LICENSING ERROR') "" ""
     & $addRow "Admin" "Admin Review (productivity SKU on admin-only)" (& $catCount "Admin Review") "" ""
 
@@ -461,6 +463,34 @@ function Export-OptimizationSummaryText {
     $missingSourceUsers  = @($UserRows | Where-Object { $_.'Missing Data Sources' -and $_.'Missing Data Sources' -ne '' }).Count
     $dataGapUsers        = & $tagCount 'DATA GAP'
 
+    # ── Unassigned license pool (must precede tier subtotals that reference $totalAnnualSpendWithPool) ──
+    $unassignedPool = [System.Collections.Generic.List[PSCustomObject]]::new()
+    [decimal]$unassignedPoolTotal = 0
+    [int]$totalUnassignedSeats = 0
+    if ($SubscribedSkus) {
+        foreach ($sku in $SubscribedSkus) {
+            if (-not $sku) { continue }
+            $total = $sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning
+            $consumed = $sku.ConsumedUnits
+            $unassigned = $total - $consumed
+            if ($unassigned -le 0) { continue }
+            if ($sku.CapabilityStatus -ne 'Enabled') { continue }
+            if ($sku.AppliesTo -eq 'Company') { continue }
+            $price = Get-SkuMonthlyPrice $sku.SkuPartNumber
+            if ($price -le 0) { continue }
+            $annualWaste = [math]::Round($price * 12 * $unassigned, 2)
+            $unassignedPool.Add([PSCustomObject]@{
+                FriendlyName = Resolve-SkuFriendlyName $sku.SkuPartNumber
+                Total = $total; Unassigned = $unassigned; AnnualWaste = $annualWaste
+                UnassignedPct = [math]::Round(($unassigned / $total) * 100, 0)
+            })
+            $unassignedPoolTotal += $annualWaste
+            $totalUnassignedSeats += $unassigned
+        }
+    }
+    $poolPercentage = if ($totalAnnualSpend -gt 0) { [math]::Round($unassignedPoolTotal / $totalAnnualSpend * 100, 1) } else { 0 }
+    $totalAnnualSpendWithPool = [math]::Round([decimal]$totalAnnualSpend + $unassignedPoolTotal, 2)
+
     # ── Tier 1 / Tier 2 subtotals ──
     $tier1Cats = @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review')
     $tier1Total = ($UserRows | Where-Object { $_.'Recommendation Category' -in $tier1Cats } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
@@ -491,35 +521,7 @@ function Export-OptimizationSummaryText {
     $exoKioskSavings          = & $tagSavings '(^|\| )EXCHANGE KIOSK'
     $bizPremInversionSavings  = & $tagSavings '(^|\| )BUSINESS PREMIUM INVERSION'
     $frontlineRescueSavings   = & $tagSavings '(^|\| )FRONTLINE RESCUE'
-    $teamsUnbundlingSavings   = & $catSavings "Inactive Teams Entitlement"
-
-    # ── Unassigned license pool ──
-    $unassignedPool = [System.Collections.Generic.List[PSCustomObject]]::new()
-    [decimal]$unassignedPoolTotal = 0
-    [int]$totalUnassignedSeats = 0
-    if ($SubscribedSkus) {
-        foreach ($sku in $SubscribedSkus) {
-            if (-not $sku) { continue }
-            $total = $sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning
-            $consumed = $sku.ConsumedUnits
-            $unassigned = $total - $consumed
-            if ($unassigned -le 0) { continue }
-            if ($sku.CapabilityStatus -ne 'Enabled') { continue }
-            if ($sku.AppliesTo -eq 'Company') { continue }
-            $price = Get-SkuMonthlyPrice $sku.SkuPartNumber
-            if ($price -le 0) { continue }
-            $annualWaste = [math]::Round($price * 12 * $unassigned, 2)
-            $unassignedPool.Add([PSCustomObject]@{
-                FriendlyName = Resolve-SkuFriendlyName $sku.SkuPartNumber
-                Total = $total; Unassigned = $unassigned; AnnualWaste = $annualWaste
-                UnassignedPct = [math]::Round(($unassigned / $total) * 100, 0)
-            })
-            $unassignedPoolTotal += $annualWaste
-            $totalUnassignedSeats += $unassigned
-        }
-    }
-    $poolPercentage = if ($totalAnnualSpend -gt 0) { [math]::Round($unassignedPoolTotal / $totalAnnualSpend * 100, 1) } else { 0 }
-    $totalAnnualSpendWithPool = [math]::Round([decimal]$totalAnnualSpend + $unassignedPoolTotal, 2)
+    $teamsUnbundlingSavings   = & $catSavings "Teams Unbundling"
 
     # ── Inactive mailbox count ──
     $inactiveMailboxCount = @($UserRows | Where-Object {

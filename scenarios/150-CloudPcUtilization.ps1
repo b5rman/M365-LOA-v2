@@ -32,7 +32,7 @@
                 $cpcEntFriendly = ($userEntCpcSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
                 $missingStr = $missingPrereqs -join ", "
                 $rec = [Recommendation]::new()
-                $rec.Tag = 'COMPLIANCE_GAP'; $rec.Category = 'Licensing Compliance Gap'
+                $rec.Tag = 'CPC_PREREQUISITE'; $rec.Category = 'Licensing Compliance Gap'
                 $rec.Text = "LICENSING CHECK - Windows 365 Enterprise ($cpcEntFriendly) requires $missingStr as prerequisite license(s). Consider assigning a qualifying bundle (M365 E3, E5, F3, or Business Premium) that includes all prerequisites, or add the missing standalone license(s). Alternatively, review whether the Cloud PC assignment is still needed."
                 $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 3
                 $results.Add($rec)

@@ -44,12 +44,12 @@
         if ($lsaNeedsP1 -or $lsaNeedsMdo) {
             $compParts = @()
             if ($lsaNeedsP1) {
-                $caCount = @($ctx.CaPolicies -split ';').Count
+                $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
                 $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
                 $compParts += "Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) for $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' })"
             }
             if ($lsaNeedsMdo) {
-                $mdoCount = @($ctx.MdoPolicyCoverage -split ';').Count
+                $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_.Trim() }).Count
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
                 $compParts += "MDO P1 ($([char]0x20AC)$($mdoPrice.ToString('N2'))/mo) for $mdoCount Defender $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"
             }

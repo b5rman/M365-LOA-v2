@@ -16,9 +16,6 @@
         # Skip if shared mailbox was already recommended for full license removal by 020-SharedMailbox
         if ($priorResults.ContainsKey('SHARED_MAILBOX')) { return $null }
 
-        # Skip if room/equipment already handled by 022-RoomEquipment
-        if ($priorResults.ContainsKey('ROOM_EQUIPMENT')) { return $null }
-
         $premiumSuites = @(
             "SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features",
             "ENTERPRISEPACK","ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF",

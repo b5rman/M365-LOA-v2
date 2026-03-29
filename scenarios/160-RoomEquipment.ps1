@@ -6,6 +6,7 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsRoomOrEquipment) { return $null }
+        if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
 
         if (-not $ctx.IsLicensed) {
             $rec = [Recommendation]::new()
