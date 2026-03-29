@@ -63,7 +63,7 @@
                 $rec3 = [Recommendation]::new()
                 $rec3.Tag = 'BIZ_PURVIEW_WASTE'
                 $rec3.Category = 'Business Premium Review'
-                $rec3.Text = "PURVIEW SUITE WASTE - user has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo) but no DLP policies, sensitivity labels, or retention policies are configured tenant-wide. The Purview Suite adds eDiscovery Premium, Insider Risk Management, Endpoint DLP, and advanced information protection. Consider deploying these features to realize value, or remove the add-on to save $([char]0x20AC)$($purviewAnnual.ToString('N2'))/yr."
+                $rec3.Text = "PURVIEW SUITE WASTE - user has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo) but no proactive compliance features are configured tenant-wide (0 DLP policies, 0 sensitivity labels, 0 retention policies). Warning: before removing this add-on to save $([char]0x20AC)$($purviewAnnual.ToString('N2'))/yr, verify that your legal or security teams are not actively relying on its reactive compliance tools -- specifically eDiscovery (Premium) and Audit (Premium) -- for ongoing investigations. If not, consider deploying proactive features to realize value, or remove the add-on entirely."
                 $rec3.Savings = $purviewAnnual; $rec3.Confidence = 'Medium'; $rec3.Tier = 2
                 $rec3.Priority = 261
                 $results.Add($rec3)
