@@ -127,7 +127,11 @@ $EntraData = Get-EntraData -SkuInventoryData $SkuInventoryData
 # ══════════════════════════════════════════════════════════════════════════════
 # STAGE 4: PER-USER ANALYSIS (Context Build → Scenario Evaluation)
 # ══════════════════════════════════════════════════════════════════════════════
-$allUPNs = $SkuInventoryData.AllUPNs
+# Merge UPNs from directory, active user report, and M365 app report (matches monolith)
+$allUPNs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($k in $SkuInventoryData.AllUPNs) { [void]$allUPNs.Add($k) }
+if ($Lookups.ActiveUser) { foreach ($k in $Lookups.ActiveUser.Keys) { [void]$allUPNs.Add($k) } }
+if ($Lookups.M365App) { foreach ($k in $Lookups.M365App.Keys) { [void]$allUPNs.Add($k) } }
 Write-Host "`n[9/12] Analyzing $($allUPNs.Count) users ..." -ForegroundColor Cyan
 Write-Log "[9/12] Per-user analysis: $($allUPNs.Count) users, $($LoadedScenarios.Count) scenarios"
 
@@ -192,6 +196,11 @@ $TenantContext = @{
     LkpCloudPcDaysSinceSignIn = $SkuInventoryData.LkpCloudPcDaysSinceSignIn
     # Intune device data
     ManagedDevicesLoaded = if ($EntraData.ManagedDevicesLoaded) { $true } else { $false }
+    # Cloud Licensing data (trial/capacity/sync errors)
+    CloudLicensingData   = $SkuInventoryData.CloudLicensingData
+    CloudLicensingLoaded = if ($SkuInventoryData.CloudLicensingLoaded) { $true } else { $false }
+    ClAssignmentErrors   = $SkuInventoryData.ClAssignmentErrors
+    ClWaitingMembers     = $SkuInventoryData.ClWaitingMembers
 }
 
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()

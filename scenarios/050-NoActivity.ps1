@@ -140,7 +140,15 @@
                 if ($needsP1) { $compAddon += Get-SkuMonthlyPrice "AAD_PREMIUM" }
                 if ($needsMdo) { $compAddon += Get-SkuMonthlyPrice "ATP_ENTERPRISE" }
                 if ($compAddon -gt 0) {
-                    $noActCompNote = " Note: user is covered by$(if ($needsP1) { ' Conditional Access' })$(if ($needsP1 -and $needsMdo) { ' and' })$(if ($needsMdo) { ' MDO' }) policies - compliance add-ons required."
+                    $caCount = if ($needsP1) { @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count } else { 0 }
+                    $mdoCount = if ($needsMdo) { @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count } else { 0 }
+                    $compParts = @()
+                    if ($needsP1) { $compParts += "$caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
+                    if ($needsMdo) { $compParts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
+                    $p1PriceNote = if ($needsP1) { "Entra ID P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'AAD_PREMIUM').ToString('N2'))/mo)" } else { "" }
+                    $mdoPriceNote = if ($needsMdo) { "MDO P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'ATP_ENTERPRISE').ToString('N2'))/mo)" } else { "" }
+                    $addonPrices = @($p1PriceNote, $mdoPriceNote | Where-Object { $_ }) -join ' and '
+                    $noActCompNote = " Note: user is covered by $($compParts -join ' and ') — $addonPrices add-ons are required for compliance."
                 }
                 $netSave = [math]::Round(($ctx.MonthlyCost - $e1Price - $compAddon) * 12, 2)
                 if ($netSave -gt 0) {

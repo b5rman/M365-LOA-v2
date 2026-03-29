@@ -27,7 +27,7 @@
                 $bizSku = ($ctx.SkuList | Where-Object { $_ -in $businessNoSecurity } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'SECURITY_GAP'
-                $rec.Text = "SECURITY GAP - $bizSku includes no endpoint or email threat protection. Consider upgrading to Business Premium or adding standalone Defender for Business."
+                $rec.Text = "SECURITY GAP — $bizSku includes no endpoint or email threat protection. Options: (1) Consider upgrading to Business Premium (adds Defender for Business, MDO P1, Intune, Entra ID P1), (2) add standalone Defender for Business, or (3) add Microsoft Defender Suite for Business (Entra P2, Defender for Identity, Endpoint P2, MDO P2, Cloud Apps)."
                 $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
                 $results.Add($rec)
             }
@@ -42,7 +42,9 @@
                 if ($missingDef.Count -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'DEFENDER_REVIEW'
-                    $rec.Text = "DEFENDER COVERAGE REVIEW - partial Defender coverage. Missing: $($missingDef -join ', '). Consider adding Microsoft Defender Suite add-on."
+                    $isE3orE5 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E[35]|ENTERPRISEPACK|ENTERPRISEPREMIUM|MICROSOFT365_E[35])' }).Count -gt 0
+                    $upgradeNote = if ($isE3orE5) { "Consider adding the Microsoft Defender Suite add-on or a full E5 upgrade if multiple add-ons are stacking up." } else { "Consider adding Microsoft Defender Suite for Business." }
+                    $rec.Text = "DEFENDER COVERAGE REVIEW — partial Defender coverage. Missing: $($missingDef -join ', '). $upgradeNote"
                     $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
                     $results.Add($rec)
                 }

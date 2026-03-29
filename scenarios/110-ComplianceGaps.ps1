@@ -23,7 +23,12 @@
             $p2Annual = [math]::Round($p2Cost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PIM_COMPLIANCE'; $rec.Category = 'Compliance Gap'
-            $rec.Text = "LICENSING CHECK - PIM role assignments detected but no Entra ID P2 entitlement found. Entra ID P2 is required (standalone: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5)."
+            $pimEligCount = @($ctx.PimEligibleRoles -split ',' | Where-Object { $_.Trim() }).Count
+            $pimActCount = @($ctx.PimActiveRoles -split ',' | Where-Object { $_.Trim() }).Count
+            $pimDetail = if ($pimEligCount -gt 0 -and $pimActCount -gt 0) { "eligible for $pimEligCount role(s), $pimActCount active" }
+                         elseif ($pimEligCount -gt 0) { "eligible for $pimEligCount role(s)" }
+                         else { "$pimActCount active role(s)" }
+            $rec.Text = "LICENSING CHECK — PIM role assignments detected ($pimDetail) but no Entra ID P2 entitlement found. Entra ID P2 is required (standalone: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Entra ID P2 is a superset of P1 and also covers Conditional Access requirements."
             $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }
