@@ -22,6 +22,14 @@ LOA_RulePack_M365_Reference.docx
 # Orchestrator context (session-specific)
 CLAUDE.md
 ORCHESTRATOR.md
+AUDIT-REPORT.md
+
+# Legacy / dev-only scripts
+M365-LOA.ps1
+syntaxcheck.ps1
+
+# Test suite (not distributed)
+tests/
 
 # Brand assets (customer-specific, not distributed)
 assets/
