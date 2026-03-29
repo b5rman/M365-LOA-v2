@@ -45,18 +45,21 @@
             $rec.Priority   = 45
             $results.Add($rec)
         } else {
-            # Truly dormant
+            # Truly dormant — build base rec but defer adding until we know if a sub-tag fires
             $costSuffix = if ($ctx.IsAdmin) { "" } else { " Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))" }
-            $rec = [Recommendation]::new()
-            $rec.Text       = "DORMANT - no interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity). Review whether the license can be removed or reassigned.$policyWarning$costSuffix"
-            $rec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
-            $rec.Confidence = 'High'
-            $rec.Tier       = 1
-            $results.Add($rec)
+            $baseRec = [Recommendation]::new()
+            $baseRec.Text       = "DORMANT - no interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity). Review whether the license can be removed or reassigned.$policyWarning$costSuffix"
+            $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
+            $baseRec.Confidence = 'High'
+            $baseRec.Tier       = 1
         }
 
-        # Automation account detection (non-interactive sign-in recent but interactive dormant)
+        # Sub-tag detection — more specific finding replaces the generic DORMANT base
+        $hasSubTag = $false
+
+        # Automation account: non-interactive sign-in recent but interactive dormant
         if ($ctx.HasRecentNonInteractive -and -not $ctx.HasAnyActivity -and -not $ctx.IsGuest) {
+            $hasSubTag = $true
             $daysNI = $ctx.DaysSinceNonInteractive
             $lastNI = $ctx.LastNonInteractiveSignIn
             $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
@@ -76,6 +79,7 @@
             $rec2.Tier       = 1
             $results.Add($rec2)
         } elseif ($isServiceAccountByPattern -and -not $ctx.HasAnyActivity) {
+            $hasSubTag = $true
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'AUTOMATION_ACCOUNT'
@@ -87,6 +91,7 @@
             $rec2.Priority   = 38
             $results.Add($rec2)
         } elseif ($ctx.IsAdmin -and -not $ctx.HasAnyActivity -and -not $ctx.HasRecentNonInteractive) {
+            $hasSubTag = $true
             $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'DORMANT_ADMIN'
@@ -98,6 +103,9 @@
             $rec2.Priority   = 39
             $results.Add($rec2)
         }
+
+        # Only add the generic DORMANT base rec if no more specific sub-tag fired
+        if (-not $hasSubTag -and $baseRec) { $results.Add($baseRec) }
 
         return $results.ToArray()
     }
