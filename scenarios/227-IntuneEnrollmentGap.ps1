@@ -36,15 +36,19 @@
         if ($intuneCost -eq 0) { return $null }
 
         # User has enrolled devices but no Intune license
-        $intuneAnnual = [math]::Round($intuneCost * 12, 2)
+        $E = [char]0x20AC
+        $intuneUserAnnual = [math]::Round($intuneCost * 12, 2)
+        $intuneDeviceCost = Get-SkuMonthlyPrice "INTUNE_A_D"
+        if ($intuneDeviceCost -eq 0) { $intuneDeviceCost = $intuneCost }  # fallback to user price if device SKU unknown
+        $intuneDeviceAnnual = [math]::Round($intuneDeviceCost * 12, 2)
         $deviceWord = if ($ctx.ManagedDeviceCount -eq 1) { "device" } else { "devices" }
 
         $rec = [Recommendation]::new()
         $rec.Tag        = 'INTUNE_ENROLLMENT_GAP'
         $rec.Category   = 'Compliance Gap'
-        $rec.Text       = "INTUNE COMPLIANCE GAP - user has $($ctx.ManagedDeviceCount) enrolled $deviceWord in Intune but no license providing Intune entitlement (EMS E3/E5, M365 E3/E5/F1/F3, Business Premium, or standalone Intune). Microsoft requires an Intune license for each user with enrolled devices. Consider whether to assign an Intune-bearing license or remove the device enrollment to resolve the compliance gap. Estimated compliance cost: $([char]0x20AC)$($intuneAnnual.ToString('N2'))/yr for Intune Plan 1."
+        $rec.Text       = "INTUNE COMPLIANCE GAP - user has $($ctx.ManagedDeviceCount) enrolled $deviceWord in Intune but no license providing Intune entitlement (EMS E3/E5, M365 E3/E5/F3, Business Premium, or standalone Intune). Microsoft requires an Intune license for each user (or device) managed by the service. Consider whether to assign an Intune-bearing user license, assign an Intune Device license if this is a shared/kiosk terminal, or remove the device enrollment to resolve the compliance gap. Estimated compliance cost: $E$($intuneUserAnnual.ToString('N2'))/yr for Intune Plan 1 (User) or $E$($intuneDeviceAnnual.ToString('N2'))/yr for Intune Plan 1 (Device)."
         $rec.Savings    = 0
-        $rec.ComplianceCost = $intuneAnnual
+        $rec.ComplianceCost = $intuneUserAnnual
         $rec.Confidence = 'High'
         $rec.Tier       = 3
         $rec.Priority   = 227
