@@ -338,6 +338,11 @@ $summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $Sku
     -InactiveSignInDays $InactiveSignInDays
 Export-ExecutiveSummaryCsv -SummaryRows $summaryRows -OutputFolder $OutputFolder -Timestamp $ts
 
+# 5f. Optimization Summary Text (narrative for Assessment Doc)
+Export-OptimizationSummaryText -UserRows $userRows -SummaryRows $summaryRows `
+    -OutputFolder $OutputFolder -TenantDisplayName $tenantDisplayName `
+    -ReportPeriod $ReportPeriod -InactiveSignInDays $InactiveSignInDays -Timestamp $ts
+
 # ══════════════════════════════════════════════════════════════════════════════
 # STAGE 6: POST-PROCESSORS (optional)
 # ══════════════════════════════════════════════════════════════════════════════
