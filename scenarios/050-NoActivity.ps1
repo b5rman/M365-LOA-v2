@@ -25,6 +25,7 @@
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or
             $priorResults.ContainsKey('INACTIVE_HOLD') -or
             $priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('STALE_SIGNIN') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
 
         # Identity-only license suppression: admin/PIM accounts with only identity SKUs

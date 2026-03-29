@@ -2,13 +2,14 @@
 # Source: M365-LOA.ps1 lines 4727-4767
 @{
     Tag = 'TEAMS_UNBUNDLING'; Category = 'Teams Unbundling'; Tier = 2; Confidence = 'Medium'; Priority = 90
-    DependsOn = @()
+    DependsOn = @('ActivityData')
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.HasTeamsEntitlement) { return $null }
         if ($ctx.TeamsTotal -gt 0) { return $null }
         if (-not $ctx.ActiveUser) { return $null }
+        if (-not $ctx.IsAccountEnabled) { return $null }
         # Suppress for non-human account types or when NON_HUMAN_PREMIUM already fired (contradictory)
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }

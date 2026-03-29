@@ -15,8 +15,9 @@
         if (-not $userBizPrem) { return $null }
 
         # Check for security feature usage
-        # 1. Intune managed devices
-        if ($ctx.ManagedDeviceCount -gt 0) { return $null }
+        # 1. Intune managed devices (only gate when data was actually loaded)
+        $managedDevicesLoaded = if ($tenant.ContainsKey('ManagedDevicesLoaded')) { $tenant.ManagedDevicesLoaded } else { $false }
+        if ($managedDevicesLoaded -and $ctx.ManagedDeviceCount -gt 0) { return $null }
         # 2. Targeted by scoped CA policy (beyond tenant-wide)
         if ($ctx.MatchedScopedCaPolicy) { return $null }
 

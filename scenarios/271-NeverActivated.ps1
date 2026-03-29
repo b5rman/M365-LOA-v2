@@ -54,7 +54,6 @@
         $rec.Savings    = 0
         $rec.Confidence = 'Medium'
         $rec.Tier       = 2
-        $rec.Priority   = 272
         return $rec
     }
 }

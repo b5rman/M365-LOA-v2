@@ -61,6 +61,7 @@ function Build-ExecutiveSummary {
     }
     $catCount = { param($name) if ($catLookup.ContainsKey($name)) { $catLookup[$name].Count } else { 0 } }
     $catSavings = { param($name) if ($catLookup.ContainsKey($name)) { $catLookup[$name].Savings } else { 0 } }
+    $tagCount = { param($pattern) @($UserRows | Where-Object { $_.'Recommendation' -match $pattern }).Count }
 
     # -- Unassigned license pool --
     $unassignedPool = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -99,17 +100,17 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 1" "Dormant Accounts (no sign-in >$InactiveSignInDays days)" (& $catCount "Dormant") (& $catSavings "Dormant") ""
     & $addRow "Tier 1" "Disabled Accounts (sign-in blocked)" (& $catCount "Disabled Account") (& $catSavings "Disabled Account") ""
     & $addRow "Tier 1" "Zero M365 Usage (no app activity in period)" (& $catCount "No Activity") (& $catSavings "No Activity") ""
-    & $addRow "Tier 1" "Unused Premium Add-Ons (Visio/Project/PBI Pro)" (& $catCount "Inactive Add-On") (& $catSavings "Inactive Add-On") ""
+    & $addRow "Tier 1" "Unused Premium Add-Ons (Visio/Project/PBI Pro)" (& $catCount "Shelfware") (& $catSavings "Shelfware") ""
     & $addRow "Tier 1" "Copilot Reclaim (zero usage & zero readiness)" (& $catCount "Copilot Reclaim") (& $catSavings "Copilot Reclaim") ""
-    & $addRow "Tier 1" "Copilot At Risk (zero usage, active in M365)" (& $catCount "Copilot Watchlist") (& $catSavings "Copilot Watchlist") ""
+    & $addRow "Tier 1" "Copilot At Risk (zero usage, active in M365)" (& $catCount "Copilot At Risk") (& $catSavings "Copilot At Risk") ""
     & $addRow "Tier 1" "Shared Mailbox (no license needed under 50 GB)" (& $catCount "Shared Mailbox") (& $catSavings "Shared Mailbox") ""
     & $addRow "Tier 1" "Never Signed In (no Entra sign-in record)" (& $catCount "Never Signed In") (& $catSavings "Never Signed In") ""
     & $addRow "Tier 1" "Guest Users with Paid Licenses" (& $catCount "Guest Account Review") (& $catSavings "Guest Account Review") ""
     & $addRow "Tier 1" "Non-Human Premium (shared/room on premium suite)" (& $catCount "Non-Human Account Review") (& $catSavings "Non-Human Account Review") ""
-    & $addRow "Tier 1" "Duplicate Licenses (standalone included in suite)" ((& $catCount "Duplicate Coverage") + (& $catCount "Duplicate Assignment")) ((& $catSavings "Duplicate Coverage") + (& $catSavings "Duplicate Assignment")) ""
+    & $addRow "Tier 1" "Duplicate Licenses (standalone included in suite)" ((& $catCount "Duplicate Coverage") + (& $catCount "Overlapping License")) ((& $catSavings "Duplicate Coverage") + (& $catSavings "Overlapping License")) ""
     & $addRow "Tier 1" "Exchange Shelfware (standalone EXO, zero email)" (& $catCount "Exchange Shelfware") (& $catSavings "Exchange Shelfware") ""
 
-    $tier1Savings = ($UserRows | Where-Object { $_.'Recommendation Category' -in @('Dormant','Disabled Account','No Activity','Inactive Add-On','Copilot Reclaim','Shared Mailbox','Duplicate Coverage','Duplicate Assignment','Never Signed In','Inactive Hold','Exchange Shelfware','Guest Account Review') } |
+    $tier1Savings = ($UserRows | Where-Object { $_.'Recommendation Category' -in @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review') } |
         Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Savings) { $tier1Savings = 0 }
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -133,7 +134,7 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "O365+EMS+Windows to M365 Bundle (cheaper combined)" (& $catCount "Bundle Consolidation") (& $catSavings "Bundle Consolidation") ""
     & $addRow "Tier 2" "O365 E1 to Business Basic (same features, lower cost)" (& $catCount "License Arbitrage") (& $catSavings "License Arbitrage") ""
     & $addRow "Tier 2" "Inactive Audio Conferencing (0 calls/meetings)" (& $catCount "Inactive Audio Conferencing") (& $catSavings "Inactive Audio Conferencing") ""
-    & $addRow "Tier 2" "Web-Only Mailbox (EXO Plan 1, <2 GB)" (& $catCount "Exchange Kiosk") (& $catSavings "Exchange Kiosk") ""
+    & $addRow "Tier 2" "Web-Only Mailbox (EXO Plan 1, <2 GB)" (& $catCount "Exchange Kiosk Candidate") (& $catSavings "Exchange Kiosk Candidate") ""
     & $addRow "Tier 2" "E3 to E1 (web/mobile only, mailbox <50 GB)" (& $catCount "E3 to E1 Review") (& $catSavings "E3 to E1 Review") ""
     & $addRow "Tier 2" "F3 to F1 (empty mailbox & OneDrive)" (& $catCount "F3 to F1 Review") (& $catSavings "F3 to F1 Review") ""
     & $addRow "Tier 2" "Apps Enterprise to Apps Business (under 300-seat cap)" (& $catCount "License Arbitrage") 0 ""
@@ -145,7 +146,7 @@ function Build-ExecutiveSummary {
 
     $tier2Savings = ($UserRows | Where-Object {
         $_.'Estimated Annual Savings (EUR)' -gt 0 -and
-        $_.'Recommendation Category' -notin @('Dormant','Disabled Account','No Activity','Inactive Add-On','Copilot Reclaim','Copilot Watchlist','Shared Mailbox','Duplicate Coverage','Duplicate Assignment','Never Signed In','Inactive Hold','Exchange Shelfware','No Findings','Unlicensed','Copilot Active')
+        $_.'Recommendation Category' -notin @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review')
     } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier2Savings) { $tier2Savings = 0 }
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -161,7 +162,7 @@ function Build-ExecutiveSummary {
     }
 
     # -- Tenant-Level --
-    & $addRow "Tenant" "Overlapping Assignments (same SKU via direct + group)" (& $catCount "Duplicate Assignment") "" ""
+    & $addRow "Tenant" "Overlapping Assignments (same SKU via direct + group)" (& $catCount "Overlapping License") "" ""
     & $addRow "Tenant" "Intune Entitlement Unused (0 enrolled devices)" (& $catCount "Intune Shelfware") "" ""
     & $addRow "Tenant" "Inactive Teams Entitlement (Without Teams SKU)" (& $catCount "Inactive Teams Entitlement") (& $catSavings "Inactive Teams Entitlement") ""
 
@@ -218,23 +219,23 @@ function Build-ExecutiveSummary {
     & $addRow "Product" "External Sharing Review (DLP gap)" (& $catCount "External Sharing Review") "" ""
 
     # -- Copilot --
-    $cpTotal = (& $catCount "Copilot Active") + (& $catCount "Copilot Watchlist") + (& $catCount "Copilot Reclaim")
+    $cpTotal = (& $catCount "Copilot Active") + (& $catCount "Copilot At Risk") + (& $catCount "Copilot Reclaim")
     & $addRow "Copilot" "Total Copilot Holders" $cpTotal "" ""
     & $addRow "Copilot" "Active Users (Copilot usage detected)" (& $catCount "Copilot Active") "" ""
-    & $addRow "Copilot" "Watchlist (zero Copilot, active M365)" (& $catCount "Copilot Watchlist") (& $catSavings "Copilot Watchlist") ""
+    & $addRow "Copilot" "Watchlist (zero Copilot, active M365)" (& $catCount "Copilot At Risk") (& $catSavings "Copilot At Risk") ""
     & $addRow "Copilot" "Reclaim (zero Copilot, zero M365)" (& $catCount "Copilot Reclaim") (& $catSavings "Copilot Reclaim") ""
 
     # -- Cloud PC --
-    & $addRow "Cloud PC" "Dormant Cloud PC (0 hours in 90 days)" (& $catCount "Dormant Cloud PC") "" ""
-    & $addRow "Cloud PC" "Cloud PC Review (< 10 hours in 90 days)" (& $catCount "Cloud PC Review") "" ""
+    & $addRow "Cloud PC" "Dormant Cloud PC (0 hours in 90 days)" (& $tagCount '(^|\| )DORMANT CLOUD PC') "" ""
+    & $addRow "Cloud PC" "Cloud PC Review (< 10 hours in 90 days)" (& $tagCount '(^|\| )CLOUD PC REVIEW') "" ""
 
     # -- Risk --
     & $addRow "Risk" "Dormant Admin Accounts" (& $catCount "Dormant Admin Review") "" ""
     & $addRow "Risk" "Automation Accounts" (& $catCount "Automation Account") "" ""
     & $addRow "Risk" "Legacy Service Accounts" (& $catCount "Legacy Service Account") "" ""
-    & $addRow "Risk" "Forwarding-Only Mailbox (replace with Mail Contact)" (& $catCount "Forwarding Mailbox Review") "" ""
-    & $addRow "Risk" "Mailbox Storage Warning" (& $catCount "Mailbox Storage Warning") "" ""
-    & $addRow "Risk" "OneDrive Storage Warning" (& $catCount "OneDrive Storage Warning") "" ""
+    & $addRow "Risk" "Forwarding-Only Mailbox (replace with Mail Contact)" (& $catCount "Forwarding Mailbox") "" ""
+    & $addRow "Risk" "Mailbox Storage Warning" (& $tagCount '(^|\| )MAILBOX STORAGE') "" ""
+    & $addRow "Risk" "OneDrive Storage Warning" (& $tagCount '(^|\| )ONEDRIVE STORAGE') "" ""
 
     & $addRow "Risk" "Never Signed In (provisioned, no sign-in)" (& $catCount "Never Signed In") "" ""
     & $addRow "Risk" "Viral/Exploratory SKU Alongside Paid Suite" (& $catCount "Viral Cleanup") "" ""
@@ -243,7 +244,7 @@ function Build-ExecutiveSummary {
 
     # -- Admin/Compliance --
     & $addRow "Admin" "Licensing Compliance Gap (Total)" (& $catCount "Licensing Compliance Gap") "" ""
-    & $addRow "Admin" "License Assignment Errors" (& $catCount "License Error") "" ""
+    & $addRow "Admin" "License Assignment Errors" (& $tagCount '(^|\| )LICENSING ERROR') "" ""
     & $addRow "Admin" "Admin Review (productivity SKU on admin-only)" (& $catCount "Admin Review") "" ""
 
     # -- Security Posture --
@@ -363,22 +364,22 @@ function Export-OptimizationSummaryText {
     $dormantCount    = & $catCount "Dormant"
     $disabledCount   = & $catCount "Disabled Account"
     $noActivityCount = & $catCount "No Activity"
-    $shelfwareCount  = & $catCount "Inactive Add-On"
+    $shelfwareCount  = & $catCount "Shelfware"
     $copilotReclaim  = & $catCount "Copilot Reclaim"
-    $copilotWatchlist = & $catCount "Copilot Watchlist"
+    $copilotAtRisk   = & $catCount "Copilot At Risk"
     $copilotActive   = & $catCount "Copilot Active"
     $sharedMbxCat    = & $catCount "Shared Mailbox"
     $neverSignedIn   = & $catCount "Never Signed In"
-    $duplicateCov    = (& $catCount "Duplicate Coverage") + (& $catCount "Duplicate Assignment")
+    $duplicateCov    = (& $catCount "Duplicate Coverage") + (& $catCount "Overlapping License")
 
     $dormantSav      = & $catSavings "Dormant"
     $disabledSav     = & $catSavings "Disabled Account"
     $noActivitySav   = & $catSavings "No Activity"
-    $shelfwareSav    = & $catSavings "Inactive Add-On"
+    $shelfwareSav    = & $catSavings "Shelfware"
     $copilotReclaimSav  = & $catSavings "Copilot Reclaim"
-    $copilotWatchlistSav = & $catSavings "Copilot Watchlist"
+    $copilotAtRiskSav = & $catSavings "Copilot At Risk"
     $sharedMbxSav    = & $catSavings "Shared Mailbox"
-    $duplicateSav    = (& $catSavings "Duplicate Coverage") + (& $catSavings "Duplicate Assignment")
+    $duplicateSav    = (& $catSavings "Duplicate Coverage") + (& $catSavings "Overlapping License")
 
     # ── Tag-level counters (from Recommendation text) ──
     $dormantTier1Count   = & $tagCount '(^|\| )DORMANT(?! CLOUD PC| ADMIN)'
@@ -461,7 +462,7 @@ function Export-OptimizationSummaryText {
     $dataGapUsers        = & $tagCount 'DATA GAP'
 
     # ── Tier 1 / Tier 2 subtotals ──
-    $tier1Cats = @('Dormant','Disabled Account','No Activity','Inactive Add-On','Copilot Reclaim','Shared Mailbox','Duplicate Coverage','Duplicate Assignment','Never Signed In','Inactive Hold','Exchange Shelfware','Guest Account Review')
+    $tier1Cats = @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review')
     $tier1Total = ($UserRows | Where-Object { $_.'Recommendation Category' -in $tier1Cats } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Total) { $tier1Total = 0 }
     $tier1Total = [math]::Round($tier1Total, 2)
@@ -469,7 +470,7 @@ function Export-OptimizationSummaryText {
 
     $tier2Total = ($UserRows | Where-Object {
         $_.'Estimated Annual Savings (EUR)' -gt 0 -and
-        $_.'Recommendation Category' -notin ($tier1Cats + @('No Findings','Unlicensed','Copilot Active','Copilot Watchlist'))
+        $_.'Recommendation Category' -notin ($tier1Cats + @('No Findings','Unlicensed','Copilot Active','Copilot At Risk'))
     } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier2Total) { $tier2Total = 0 }
     $tier2Total = [math]::Round($tier2Total, 2)
@@ -655,7 +656,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Zero M365 usage (no app activity)      : $E$($noActivitySav.ToString('N2'))  ($noActivityCount flagged)")
     [void]$sb.AppendLine("    Unused premium add-ons                 : $E$($shelfwareSav.ToString('N2'))  ($shelfwareCount flagged)")
     [void]$sb.AppendLine("    Copilot reclaim (zero usage/readiness) : $E$($copilotReclaimSav.ToString('N2'))  ($copilotReclaim users)")
-    [void]$sb.AppendLine("    Copilot at risk (zero usage, active)   : $E$($copilotWatchlistSav.ToString('N2'))  ($copilotWatchlist users)  [advisory -- not in subtotal]")
+    [void]$sb.AppendLine("    Copilot at risk (zero usage, active)   : $E$($copilotAtRiskSav.ToString('N2'))  ($copilotAtRisk users)  [advisory -- not in subtotal]")
     [void]$sb.AppendLine("    Shared mailbox (no license needed <50 GB) : $E$($sharedMbxSav.ToString('N2'))  ($sharedMbxCat flagged)")
     [void]$sb.AppendLine("    Duplicate licenses (standalone in suite)  : $E$($duplicateSav.ToString('N2'))  ($duplicateCov flagged)")
     [void]$sb.AppendLine("    ----------------------------------------")
@@ -717,7 +718,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Zero M365 usage (no app activity)      : $E$($noActivitySav.ToString('N2'))  ($noActivityCount flagged)")
     [void]$sb.AppendLine("    Unused premium add-ons                 : $E$($shelfwareSav.ToString('N2'))  ($shelfwareCount flagged)")
     [void]$sb.AppendLine("    Copilot reclaim (zero usage/readiness) : $E$($copilotReclaimSav.ToString('N2'))  ($copilotReclaim users)")
-    [void]$sb.AppendLine("    Copilot at risk (zero usage, active)   : $E$($copilotWatchlistSav.ToString('N2'))  ($copilotWatchlist users)  [advisory -- not in subtotal]")
+    [void]$sb.AppendLine("    Copilot at risk (zero usage, active)   : $E$($copilotAtRiskSav.ToString('N2'))  ($copilotAtRisk users)  [advisory -- not in subtotal]")
     [void]$sb.AppendLine("    Shared mailbox (no license needed)     : $E$($sharedMbxSav.ToString('N2'))  ($sharedMbxCat flagged)")
     [void]$sb.AppendLine("    ----------------------------------------")
     $totalIdentifiedWaste = [math]::Round($dormantSav + $disabledSav + $noActivitySav + $shelfwareSav + $copilotReclaimSav + $sharedMbxSav, 2)
@@ -817,18 +818,18 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("")
 
     # ── COPILOT RECLAIM PIPELINE ──
-    $copilotTotal = $copilotActive + $copilotWatchlist + $copilotReclaim + $copilotPrereq
-    $copilotProperly = $copilotActive + $copilotWatchlist + $copilotReclaim
+    $copilotTotal = $copilotActive + $copilotAtRisk + $copilotReclaim + $copilotPrereq
+    $copilotProperly = $copilotActive + $copilotAtRisk + $copilotReclaim
     [void]$sb.AppendLine("COPILOT RECLAIM PIPELINE:")
     [void]$sb.AppendLine("  Total Copilot license holders  : $copilotTotal")
     [void]$sb.AppendLine("  +-- Properly licensed           : $copilotProperly")
     [void]$sb.AppendLine("  +-- KEEP (active usage)         : $copilotActive <- Copilot activity detected across M365 apps")
-    [void]$sb.AppendLine("  +-- WATCHLIST (at risk)         : $copilotWatchlist <- zero Copilot activity but active in M365 workloads (enablement candidate)")
+    [void]$sb.AppendLine("  +-- WATCHLIST (at risk)         : $copilotAtRisk <- zero Copilot activity but active in M365 workloads (enablement candidate)")
     [void]$sb.AppendLine("  +-- RECLAIM (no readiness)      : $copilotReclaim <- zero Copilot AND zero workload activity (reclaim immediately)")
     [void]$sb.AppendLine("  +-- Prerequisite missing        : $copilotPrereq <- Copilot assigned without qualifying base license")
     [void]$sb.AppendLine("  +-- Copilot Studio              : $copilotStudioUsers <- admin/developer tool, separate from productivity Copilot")
     [void]$sb.AppendLine("  Reclaim savings                : $E$($copilotReclaimSav.ToString('N2'))/yr  (immediate -- no usage, no readiness)")
-    [void]$sb.AppendLine("  Watchlist at-risk spend        : $E$($copilotWatchlistSav.ToString('N2'))/yr  (at-risk -- needs enablement or reclaim)")
+    [void]$sb.AppendLine("  Watchlist at-risk spend        : $E$($copilotAtRiskSav.ToString('N2'))/yr  (at-risk -- needs enablement or reclaim)")
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("  Power BI Pro (Premium Cap.)  : $pbiProReview <- consumers may use Free; creators/publishers still need Pro")
     [void]$sb.AppendLine("  Mailbox storage warnings     : $mailboxStorageWarn <- Plan 1/Plan 2 mailbox approaching storage limit")
@@ -1106,7 +1107,7 @@ function Export-DeltaReport {
     }
 
     $wasteCategories = @("Disabled Account","Dormant","No Activity","Never Signed In",
-                          "Inactive Add-On","Shared Mailbox","Duplicate Assignment","Duplicate Coverage")
+                          "Shelfware","Shared Mailbox","Overlapping License","Duplicate Coverage")
 
     $deltaRows = [System.Collections.Generic.List[PSCustomObject]]::new()
 

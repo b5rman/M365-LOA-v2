@@ -89,7 +89,7 @@ Describe 'Build-ExecutiveSummary' {
             (New-MockUserRow -UPN 'noact@c.com' -AnnualCost 200 -Savings 200 -Category 'No Activity')
             (New-MockUserRow -UPN 'shared@c.com' -AnnualCost 400 -Savings 400 -Category 'Shared Mailbox')
             (New-MockUserRow -UPN 'never@c.com' -AnnualCost 400 -Savings 400 -Category 'Never Signed In')
-            (New-MockUserRow -UPN 'addon@c.com' -AnnualCost 120 -Savings 120 -Category 'Inactive Add-On')
+            (New-MockUserRow -UPN 'addon@c.com' -AnnualCost 120 -Savings 120 -Category 'Shelfware')
             (New-MockUserRow -UPN 'dup@c.com' -AnnualCost 100 -Savings 100 -Category 'Duplicate Coverage')
         )
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
