@@ -102,7 +102,11 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 1" "Copilot Reclaim (zero usage & zero readiness)" (& $catCount "Copilot Reclaim") (& $catSavings "Copilot Reclaim") ""
     & $addRow "Tier 1" "Copilot At Risk (zero usage, active in M365)" (& $catCount "Copilot Watchlist") (& $catSavings "Copilot Watchlist") ""
     & $addRow "Tier 1" "Shared Mailbox (no license needed under 50 GB)" (& $catCount "Shared Mailbox") (& $catSavings "Shared Mailbox") ""
+    & $addRow "Tier 1" "Never Signed In (no Entra sign-in record)" (& $catCount "Never Signed In") (& $catSavings "Never Signed In") ""
+    & $addRow "Tier 1" "Guest Users with Paid Licenses" (& $catCount "Guest Account Review") (& $catSavings "Guest Account Review") ""
+    & $addRow "Tier 1" "Non-Human Premium (shared/room on premium suite)" (& $catCount "Non-Human Account Review") (& $catSavings "Non-Human Account Review") ""
     & $addRow "Tier 1" "Duplicate Licenses (standalone included in suite)" ((& $catCount "Duplicate Coverage") + (& $catCount "Duplicate Assignment")) ((& $catSavings "Duplicate Coverage") + (& $catSavings "Duplicate Assignment")) ""
+    & $addRow "Tier 1" "Exchange Shelfware (standalone EXO, zero email)" (& $catCount "Exchange Shelfware") (& $catSavings "Exchange Shelfware") ""
 
     $tier1Savings = ($UserRows | Where-Object { $_.'Recommendation Category' -in @('Dormant','Disabled Account','No Activity','Inactive Add-On','Copilot Reclaim','Shared Mailbox','Duplicate Coverage','Duplicate Assignment','Never Signed In','Inactive Hold','Exchange Shelfware') } |
         Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
@@ -131,6 +135,12 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "Web-Only Mailbox (EXO Plan 1, <2 GB)" (& $catCount "Exchange Kiosk") (& $catSavings "Exchange Kiosk") ""
     & $addRow "Tier 2" "E3 to E1 (web/mobile only, mailbox <50 GB)" (& $catCount "E3 to E1 Review") (& $catSavings "E3 to E1 Review") ""
     & $addRow "Tier 2" "F3 to F1 (empty mailbox & OneDrive)" (& $catCount "F3 to F1 Review") (& $catSavings "F3 to F1 Review") ""
+    & $addRow "Tier 2" "Apps Enterprise to Apps Business (under 300-seat cap)" (& $catCount "License Arbitrage") 0 ""
+    & $addRow "Tier 2" "Standalone Desktop Apps (web/mobile only)" (& $catCount "Standalone Apps Review") "" ""
+    & $addRow "Tier 2" "Bundle Consolidation (a la carte → suite)" (& $catCount "Bundle Opportunity") (& $catSavings "Bundle Opportunity") ""
+    & $addRow "Tier 2" "Business Premium Inversion (Standard + add-ons)" (& $catCount "Frankenstein Suite") (& $catSavings "Frankenstein Suite") ""
+    & $addRow "Tier 2" "Windows License Waste (no Windows activation)" (& $catCount "Windows License Waste") "" ""
+    & $addRow "Tier 2" "E5 Voice Review (0 PSTN calls)" (& $catCount "Inactive Audio Conferencing") "" ""
 
     $tier2Savings = ($UserRows | Where-Object {
         $_.'Estimated Annual Savings (EUR)' -gt 0 -and
@@ -200,6 +210,12 @@ function Build-ExecutiveSummary {
     & $addRow "Product" "Stale App Activation (activated, zero usage)" (& $catCount "Stale App Activation") "" ""
     & $addRow "Product" "Business Premium Security Unused" (& $catCount "Business Premium Review") "" ""
 
+    & $addRow "Product" "Visio Seeded Overlap (Plan 1 alongside suite)" (& $catCount "Visio Overlap") "" ""
+    & $addRow "Product" "Archive Add-On Waste (redundant or unprovisioned)" (& $catCount "Archive Waste") "" ""
+    & $addRow "Product" "OneDrive Kiosk Risk (F1/F3 near 2 GB ceiling)" (& $catCount "OneDrive Kiosk Risk") "" ""
+    & $addRow "Product" "SharePoint Underutilization (E3/E5 zero SP)" (& $catCount "SharePoint Underutilization") "" ""
+    & $addRow "Product" "External Sharing Review (DLP gap)" (& $catCount "External Sharing Review") "" ""
+
     # ── Copilot ──
     $cpTotal = (& $catCount "Copilot Active") + (& $catCount "Copilot Watchlist") + (& $catCount "Copilot Reclaim")
     & $addRow "Copilot" "Total Copilot Holders" $cpTotal "" ""
@@ -219,9 +235,15 @@ function Build-ExecutiveSummary {
     & $addRow "Risk" "Mailbox Storage Warning" (& $catCount "Mailbox Storage Warning") "" ""
     & $addRow "Risk" "OneDrive Storage Warning" (& $catCount "OneDrive Storage Warning") "" ""
 
+    & $addRow "Risk" "Never Signed In (provisioned, no sign-in)" (& $catCount "Never Signed In") "" ""
+    & $addRow "Risk" "Viral/Exploratory SKU Alongside Paid Suite" (& $catCount "Viral Cleanup") "" ""
+    & $addRow "Risk" "Room/Equipment on Premium Suite" (& $catCount "Room/Equipment") "" ""
+    & $addRow "Risk" "Unlicensed Data Risk (orphaned mailbox/OneDrive)" (& $catCount "Unlicensed Data Risk") "" ""
+
     # ── Admin/Compliance ──
     & $addRow "Admin" "Licensing Compliance Gap (Total)" (& $catCount "Licensing Compliance Gap") "" ""
     & $addRow "Admin" "License Assignment Errors" (& $catCount "License Error") "" ""
+    & $addRow "Admin" "Admin Review (productivity SKU on admin-only)" (& $catCount "Admin Review") "" ""
 
     # ── Security Posture ──
     $secNone = @($UserRows | Where-Object { $_.'Security Coverage' -eq 'None' -and $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
