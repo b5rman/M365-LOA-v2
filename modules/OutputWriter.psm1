@@ -324,7 +324,7 @@ function Export-SkuInventoryCsv {
             'Monthly Unit Price (EUR)' = $price
             'Annual Total Cost (EUR)' = [math]::Round($price * 12 * $consumed, 2)
             'Subscription Status'    = if ($subInfo) { $subInfo.Status } else { "" }
-            'Next Lifecycle Date'    = if ($subInfo) { $subInfo.NextLifecycle } else { "" }
+            'Next Lifecycle Date'    = if ($subInfo -and $subInfo.NextLifecycle) { try { ([datetime]$subInfo.NextLifecycle).ToString("dd/MM/yyyy") } catch { $subInfo.NextLifecycle } } else { "" }
             'Days Until Expiry'      = if ($subInfo -and $subInfo.NextLifecycle) { try { [int]((Get-Date $subInfo.NextLifecycle) - (Get-Date)).TotalDays } catch { "" } } else { "" }
             'Is Trial'               = if ($subInfo) { $subInfo.IsTrial } else { $false }
             'Cloud State'            = if ($subInfo -and $subInfo.CloudState) { $subInfo.CloudState } else { "" }

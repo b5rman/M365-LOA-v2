@@ -10,6 +10,8 @@
 
         # Unlicensed regular users still get assessed for compliance gaps — the customer
         # needs to know if an unlicensed user is in CA/MDO/PIM scope (informational, savings=0)
+        # Unlicensed shared mailboxes get a distinct category so customers see the mailbox context
+        $categoryOverride = if ($ctx.IsSharedMailbox -and -not $ctx.IsLicensed) { 'Shared Mailbox Compliance' } else { $null }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $hasEntraP1 = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM") -or $ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2"))
@@ -21,7 +23,7 @@
             $p2Cost = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
             $p2Annual = [math]::Round($p2Cost * 12, 2)
             $rec = [Recommendation]::new()
-            $rec.Tag = 'PIM_COMPLIANCE'; $rec.Category = 'Compliance Gap'
+            $rec.Tag = 'PIM_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
             $pimEligCount = @($ctx.PimEligibleRoles -split ',' | Where-Object { $_.Trim() }).Count
             $pimActCount = @($ctx.PimActiveRoles -split ',' | Where-Object { $_.Trim() }).Count
             $pimDetail = if ($pimEligCount -gt 0 -and $pimActCount -gt 0) { "eligible for $pimEligCount role(s), $pimActCount active" }
@@ -41,7 +43,7 @@
                 $p2Cost = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
                 $p2Annual = [math]::Round($p2Cost * 12, 2)
                 $rec = [Recommendation]::new()
-                $rec.Tag = 'RISK_CA_COMPLIANCE'; $rec.Category = 'Compliance Gap'
+                $rec.Tag = 'RISK_CA_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
                 $rec.Text = "LICENSING CHECK - User is targeted by risk-based Conditional Access policy ($($ctx.RiskPolicies)) but no Entra ID P2 entitlement found. Identity Protection features require P2 (standalone: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Alternatively, exclude this user from the risk-based CA policy."
                 $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
                 $results.Add($rec)
@@ -67,7 +69,7 @@
             $mdoP1Cost = Get-SkuMonthlyPrice "ATP_ENTERPRISE"; $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
             $combinedAnnual = [math]::Round($p1Annual + $mdoP1Annual, 2)
             $rec = [Recommendation]::new()
-            $rec.Tag = 'CA_MDO_COMBINED'; $rec.Category = 'Compliance Gap'
+            $rec.Tag = 'CA_MDO_COMBINED'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
             $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
             $rec.Text = "LICENSING CHECK - targeted by $caCount CA and $mdoCount MDO policies but missing Entra P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo) and MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo). Combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr. Consider assigning the required licenses or excluding this user from policy scope.$($ctx.MdoUpnNote)"
@@ -76,7 +78,7 @@
         } elseif ($_hasCaGap) {
             $p1Cost = Get-SkuMonthlyPrice "AAD_PREMIUM"; $p1Annual = [math]::Round($p1Cost * 12, 2)
             $rec = [Recommendation]::new()
-            $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = 'Compliance Gap'
+            $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
             $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count
             $rec.Text = "LICENSING CHECK - User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) but no Entra ID P1 entitlement found. CA requires P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr). Alternatively, exclude this user from the CA policies to avoid the compliance cost."
             $rec.ComplianceCost = $p1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
@@ -84,7 +86,7 @@
         } elseif ($_hasMdoGap) {
             $mdoP1Cost = Get-SkuMonthlyPrice "ATP_ENTERPRISE"; $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
             $rec = [Recommendation]::new()
-            $rec.Tag = 'MDO_COMPLIANCE'; $rec.Category = 'Compliance Gap'
+            $rec.Tag = 'MDO_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
             $rec.Text = "LICENSING CHECK - Mailbox is protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) but no MDO license found. Consider adding MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr). M365 E3/E5/Business Premium already include MDO P1. Alternatively, exclude this mailbox from the policies to avoid the compliance cost.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $mdoP1Annual; $rec.Confidence = 'High'; $rec.Tier = 3

@@ -10,9 +10,12 @@
         if ($ctx.TeamsTotal -gt 0) { return $null }
         if (-not $ctx.ActiveUser) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
-        # Suppress for non-human account types or when NON_HUMAN_PREMIUM already fired (contradictory)
+        # Suppress for non-human account types or when contradictory scenarios already fired
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
+        # Suppress when Tier-1 removal already recommended (right-sizing is moot)
+        if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('DISABLED_ACCOUNT')) { return $null }
 
         $teamsBundledSkus = @("SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features",
             "ENTERPRISEPACK","ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF",

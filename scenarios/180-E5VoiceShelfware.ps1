@@ -9,6 +9,9 @@
         # Suppress when contradictory scenarios already fired
         if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
         if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) { return $null }
+        # Suppress when Tier-1 removal already recommended (voice shelfware is inherent)
+        if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('DISABLED_ACCOUNT')) { return $null }
 
         $e5VoiceSkus = @("SPE_E5","MICROSOFT365_E5","ENTERPRISEPREMIUM")
         $e5NoVoiceSkus = @("SPE_E5_NOPSTNCONF","ENTERPRISEPREMIUM_NOPSTNCONF")

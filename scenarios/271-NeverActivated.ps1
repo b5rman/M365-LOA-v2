@@ -47,10 +47,25 @@
             } catch {}
         }
 
+        # Build context-aware blockers list before suggesting alternatives
+        $blockers = [System.Collections.Generic.List[string]]::new()
+        if ($ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 2048) { [void]$blockers.Add("mailbox $([int]$ctx.MailboxSizeMB) MB (exceeds F-series 2 GB limit)") }
+        if ($ctx.ArchiveStatus -eq 'Active') { [void]$blockers.Add("active archive mailbox (F-series has no archive rights)") }
+        if ($ctx.HasCpcEnterprise) { [void]$blockers.Add("Cloud PC assigned (requires E3 minimum)") }
+        if ($ctx.ODSynced -gt 0) { [void]$blockers.Add("OneDrive sync active ($($ctx.ODSynced) files synced)") }
+        if ($ctx.CaPolicies) { [void]$blockers.Add("targeted by CA policies (requires Entra P1)") }
+        if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) { [void]$blockers.Add("covered by MDO policies (requires MDO P1)") }
+
+        $altText = if ($blockers.Count -gt 0) {
+            " Current usage constraints: $($blockers -join '; '). A web-only license (E1 or Business Basic) may be more appropriate than desktop apps, but verify whether the user accesses apps through other means (e.g., Cloud PC, Citrix, or web browser)."
+        } else {
+            " Consider whether this user needs a desktop app license or whether a lighter license (E1, Business Basic) may be more appropriate."
+        }
+
         $rec = [Recommendation]::new()
         $rec.Tag        = 'NEVER_ACTIVATED'
         $rec.Category   = 'Never Activated'
-        $rec.Text       = "NEVER ACTIVATED - user has an M365 Apps-bearing license but has never activated Word, Excel, Outlook, or other desktop/mobile apps on any platform. The user signs in but has not opened any M365 application.$licenseAge Consider whether this user needs a desktop app license or whether a web-only or F-series license may be more appropriate."
+        $rec.Text       = "NEVER ACTIVATED - user has an M365 Apps-bearing license but has never activated Word, Excel, Outlook, or other desktop/mobile apps on any platform. The user signs in but has not opened any M365 application.$licenseAge$altText"
         $rec.Savings    = 0
         $rec.Confidence = 'Medium'
         $rec.Tier       = 2

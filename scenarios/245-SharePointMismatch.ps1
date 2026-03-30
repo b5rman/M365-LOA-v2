@@ -22,6 +22,11 @@
         if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
             $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
 
+        # Suppress when user is anchored to E5 by active E5-exclusive workloads
+        # In these cases "zero SharePoint" is noise — the user needs E5 regardless
+        if ($ctx.TeamsCalls -gt 0) { return $null }           # Active Teams Phone/PSTN
+        if ($ctx.UsesDesktop) { return $null }                 # Desktop app activations (E3+ feature)
+
         $skuName = Resolve-SkuFriendlyName ($ctx.SkuList | Where-Object { $_ -in $spPlan2Suites } | Select-Object -First 1)
         $rec = [Recommendation]::new()
         $rec.Text = "SHAREPOINT UNDERUTILIZATION - holds $skuName which includes SharePoint Plan 2, but shows zero SharePoint activity (no files viewed, edited, or shared) in the report period. If SharePoint collaboration is not part of this user's workflow, a license with fewer collaboration features may be more cost-effective. This observation supports a broader right-sizing review."

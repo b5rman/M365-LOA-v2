@@ -127,7 +127,7 @@
                 $e3Price = Get-SkuMonthlyPrice "SPE_E3"
                 $netSave = [math]::Round(($ctx.MonthlyCost - $e3Price) * 12, 2)
                 if ($netSave -gt 0) {
-                    $rec.Text = "NO ACTIVITY detected but recent sign-in ($activityStr). Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized. Consider M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
+                    $rec.Text = "NO ACTIVITY - no M365 workload activity but recent sign-in ($activityStr). Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized. Consider M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
                     $rec.Savings = $netSave
                     $rec.Metadata['NoActRightsizeSave'] = $netSave
                 } else {

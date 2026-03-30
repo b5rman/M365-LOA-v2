@@ -270,12 +270,16 @@ function Build-ExecutiveSummary {
 
     # -- Subscription Alerts --
     if ($SkuInventoryData.LkpSubscription) {
+        $_knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL)'
         foreach ($partNum in $SkuInventoryData.LkpSubscription.Keys) {
+            # Skip tenant-level capacity SKUs (Dataverse, etc.) and free/trial SKUs
+            $skuObj = $SubscribedSkus | Where-Object { $_.SkuPartNumber -eq $partNum } | Select-Object -First 1
+            if ($skuObj -and $skuObj.AppliesTo -eq 'Company') { continue }
+            if ($_knownFreeRx.IsMatch($partNum)) { continue }
             $sub = $SkuInventoryData.LkpSubscription[$partNum]
             $daysLeft = if ($sub.NextLifecycle) { try { [int]((Get-Date $sub.NextLifecycle) - (Get-Date)).TotalDays } catch { 999 } } else { 999 }
             if ($daysLeft -le 90 -or $sub.Status -ne 'Enabled') {
                 $friendly = Resolve-SkuFriendlyName $partNum
-                $skuObj = $SubscribedSkus | Where-Object { $_.SkuPartNumber -eq $partNum } | Select-Object -First 1
                 $seats = if ($skuObj) { "$($skuObj.ConsumedUnits)/$($skuObj.PrepaidUnits.Enabled + $skuObj.PrepaidUnits.Warning)" } else { "" }
                 & $addRow "Sub" $friendly $seats $sub.Status "${daysLeft}d"
             }
@@ -539,8 +543,13 @@ function Export-OptimizationSummaryText {
 
     # ── Subscription warnings ──
     $subWarnings = [System.Collections.Generic.List[string]]::new()
+    $_knownFreeRxTxt = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL)'
     if ($SkuInventoryData.ContainsKey('LkpSubscription') -and $SkuInventoryData.LkpSubscription) {
         foreach ($partNum in $SkuInventoryData.LkpSubscription.Keys) {
+            # Skip tenant-level capacity SKUs and free/trial SKUs
+            $skuObj = $SubscribedSkus | Where-Object { $_.SkuPartNumber -eq $partNum } | Select-Object -First 1
+            if ($skuObj -and $skuObj.AppliesTo -eq 'Company') { continue }
+            if ($_knownFreeRxTxt.IsMatch($partNum)) { continue }
             $sub = $SkuInventoryData.LkpSubscription[$partNum]
             $daysLeft = if ($sub.NextLifecycle) { try { [int]((Get-Date $sub.NextLifecycle) - (Get-Date)).TotalDays } catch { 999 } } else { 999 }
             if ($daysLeft -le 90 -or $sub.Status -ne 'Enabled') {
@@ -843,6 +852,16 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Viral/exploratory cleanup    : $viralCleanup <- free trial SKUs alongside paid suites (provisioning conflict risk)")
     [void]$sb.AppendLine("  High risk sharing             : $highRiskSharing <- heavy external file sharing without DLP/Purview coverage")
     [void]$sb.AppendLine("")
+
+    # ── CLOUD PC UTILIZATION ──
+    $cpcDormant = & $tagCount '(^|\| )DORMANT CLOUD PC'
+    $cpcReview  = & $tagCount '(^|\| )CLOUD PC REVIEW'
+    if ($cpcDormant -gt 0 -or $cpcReview -gt 0) {
+        [void]$sb.AppendLine("CLOUD PC UTILIZATION:")
+        [void]$sb.AppendLine("  Dormant Cloud PC (0 hrs/90d)  : $cpcDormant <- Cloud PC never connected -- reclaim license")
+        [void]$sb.AppendLine("  Cloud PC Review (< 10 hrs)    : $cpcReview <- very low Cloud PC usage -- consider downsizing or reclaiming")
+        [void]$sb.AppendLine("")
+    }
 
     # ── LICENSING COMPLIANCE ──
     [void]$sb.AppendLine("LICENSING COMPLIANCE (evidence-driven):")

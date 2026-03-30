@@ -423,7 +423,9 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Copilot At Risk';        Desc='Zero usage, active in M365';       CatKey='copilot.watchlist';            RecKey='(^|\| )COPILOT WATCHLIST';   Color='#ffd166'; Tier=2 }
 
     # ── Tier 3: Compliance & review (no direct savings) ──────────────────────
-    [PSCustomObject]@{ Label='Licensing Compliance';   Desc='Policy/entitlement gap detected';  CatKey='licensing.compliance|compliance.gap'; RecKey='';                  Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Licensing Compliance';      Desc='Policy/entitlement gap detected';  CatKey='licensing.compliance|compliance.gap'; RecKey='';                  Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Compliance Posture Review'; Desc='E5 Purview underutilized';         CatKey='^compliance.posture';               RecKey='';                    Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Shared Mailbox Compliance'; Desc='Unlicensed, in CA/MDO scope';      CatKey='^shared.mailbox.compliance$';       RecKey='';                    Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Data Gap';               Desc='Unknown SKU, incomplete analysis'; CatKey='data.gap';                         RecKey='';                    Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Mailbox Storage Warning'; Desc='Mailbox near capacity limit';     CatKey='mailbox.storage';                  RecKey='';                    Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Unlicensed With Data';   Desc='No license but has mailbox data';  CatKey='unlicensed.with.data';             RecKey='';                    Color='#ff9f80'; Tier=3 }
@@ -467,6 +469,15 @@ $_autoTileDesc = @{
     'Room/Equipment'                   = 'Room or equipment mailbox'
     'Non-Human Account Review'         = 'Shared/room with premium suite'
     'Legacy Service Account'           = 'Legacy service account pattern'
+    'Teams Unbundling'                 = 'Zero Teams usage on suite'
+    'Frontline Right-Sizing'           = 'Web/mobile only, F1/F3 viable'
+    'E5 Voice Review'                  = 'E5 Voice, zero PSTN calling'
+    'Shelfware'                        = 'Add-on assigned, no usage'
+    'Compliance Posture Review'        = 'E5 Purview underutilized'
+    'Never Activated'                  = 'Zero app activations'
+    'Overlapping License'              = 'Redundant or duplicate SKU'
+    'Viral Cleanup'                    = 'Viral/trial SKU with paid suite'
+    'Shared Mailbox Compliance'        = 'Unlicensed, in CA/MDO scope'
     'Stale Sign-In'                    = 'No sign-in but has M365 activity'
     'No Desktop'                       = 'Web-only Office usage detected'
     'Mobile Only'                      = 'Mobile-only Office usage detected'
@@ -1030,10 +1041,10 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
   <h1><span style="background:linear-gradient(135deg,#3ddad7,#8b7ed8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">M365 License Optimization Assessment</span></h1>
   <p>$(if ($tenantDisplayName) { "$tenantDisplayName &mdash; " })$reportDate <button class="info-btn" onclick="showWelcome()" data-tip="Understanding The Assessment" style="margin-left:12px">&#x1F4A1; How It Works</button> <button class="info-btn" onclick="showTileGuide()" data-tip="Assessment Guide">&#x1F4CB; Guide</button></p>
   <div class="kpis">
-    <div class="kpi" title="All licensed users and shared/room mailbox accounts analyzed during the audit. Excludes Entra-only accounts with no M365 license or mailbox.">
+    <div class="kpi" title="All users analyzed during the audit: licensed users, shared/room mailboxes, and unlicensed accounts targeted by security policies (CA, MDO, PIM).&#10;&#10;Assessment scope includes: license optimization, Conditional Access, Defender for Office 365, PIM, DLP policy coverage, Purview compliance posture, and Copilot adoption.">
       <div class="label">Users in Scope</div>
       <div class="value">$kpiTotalUsers</div>
-      <div class="sub">licensed and mailbox accounts</div>
+      <div class="sub">licensed, mailbox, and policy-targeted accounts</div>
     </div>
     <div class="kpi alert" title="Users with at least one actionable finding. Excludes unlicensed accounts with no findings and Copilot Active users (shown in the Copilot Adoption tab).">
       <div class="label">With Assessments</div>
@@ -1517,7 +1528,9 @@ function formatRec(raw) {
   const parts = raw.split(' | ').filter(p => p.trim() && !p.trim().startsWith('COPILOT ACTIVE'));
   if (parts.length === 0) return escHtml(raw);
   const items = parts.map(p => {
-    const m = p.match(/^([A-Za-z][A-Za-z0-9 /\-_.&]+?)(?:\s*\((?:[^()]*|\([^()]*\))*\))?\s*(?:,\s*)?(?:\u2014| - )\s*(.+)/);
+    // Quick pre-check: skip expensive regex if no separator exists (prevents catastrophic backtracking)
+    const hasSep = p.includes(' - ') || p.includes('\u2014');
+    const m = hasSep ? p.match(/^([A-Za-z][A-Za-z0-9 /\-_.&]+?)(?:\s*\((?:[^()]*|\([^()]*\))*\))?\s*(?:,\s*)?(?:\u2014| - )\s*(.+)/) : null;
     if (m) {
       const rawLabel = m[1].trim();
       const label = displayLabel(rawLabel);
@@ -2205,7 +2218,7 @@ function showTileGuide() {
     'Right-Sizing Opportunities':'User only uses web and mobile apps. A lighter SKU may provide the same functionality.',
     'Copilot Reclaim':'No Copilot or M365 activity detected. The license can potentially be reassigned to an active user.',
     'Expensive Cold Storage':'License retained only for archive or litigation hold with no user activity. A lower-cost SKU may be sufficient to maintain the hold.',
-    'Background Sync Only':'No interactive activity, but OneDrive sync is running. May indicate a device left connected.',
+    'Background Sync Only':'Zero interactive M365 activity (no emails, chats, or files viewed) but OneDrive sync is running in the background. This usually indicates an abandoned, powered-on device. Review device status before removing the license.',
     'Duplicate Coverage':'Standalone license already covered by a parent suite. The standalone may be redundant.',
     'Duplicate Review':'A potential license overlap was detected but requires manual verification to confirm whether both assignments are needed.',
     'Duplicate Assignment':'Same SKU assigned via both direct and group-based licensing. Only one seat is consumed, but the double assignment may cause confusion when managing licenses.',
@@ -2228,12 +2241,30 @@ function showTileGuide() {
     'Frontline Candidate':'E3/E5 user with web and mobile activity only. A Frontline license may provide equivalent access.',
     'AI Overlap Review':'AI add-on detected alongside a suite that may already include the same capability.',
     'Room/Equipment':'Resource accounts typically need only a Teams Rooms license. Review whether additional licenses are assigned.',
-    'Copilot Studio':'Copilot Studio license detected. Verify whether the user is actively building chatbots or automations, or if the license was self-service activated and can be removed.'
+    'Copilot Studio':'Copilot Studio license detected. Verify whether the user is actively building chatbots or automations, or if the license was self-service activated and can be removed.',
+    'Teams Unbundling':'Suite includes Teams but zero Teams activity detected in the reporting period. A Teams-less variant of the suite may reduce cost in EEA tenants.',
+    'Frontline Right-Sizing':'Premium suite (E3/E5) assigned but user activity is limited to web and mobile apps. A Frontline (F1/F3) license may provide equivalent access at lower cost.',
+    'E5 Voice Review':'E5 with Voice (PSTN) entitlement but zero Teams calling activity. The non-PSTN E5 variant or a separate Calling Plan may be more cost-effective.',
+    'Shelfware':'Premium add-on (Visio, Project, Power BI, Teams Premium) assigned but no usage detected in the reporting period. Consider reassigning to an active user.',
+    'Compliance Posture Review':'E5 compliance entitlement (Purview DLP, eDiscovery, Insider Risk) is available but not fully deployed or scoped narrowly. Review whether compliance policies cover the intended scope.',
+    'Never Activated':'License was assigned but no app activations have been recorded on any platform (desktop, web, mobile). Verify the user has installed and signed into the required applications.',
+    'Overlapping License':'Standalone license is redundant with an assigned suite, or the same SKU is assigned via both direct and group-based licensing. Review whether the overlap is intentional.',
+    'Viral Cleanup':'Self-service or exploratory SKU (Teams Exploratory, Power Apps Viral, Flow Viral) assigned alongside a paid suite. May cause provisioning conflicts and should be removed.',
+    'Shared Mailbox Compliance':'Unlicensed shared mailbox targeted by Conditional Access or Defender for Office 365 policies. Either assign the required entitlement (Entra P1, MDO P1) or exclude the mailbox from policy scope.'
   };
   let html = '<div style="width:100%;text-align:left">';
   html += '<h2 style="color:#3ddad7;margin-bottom:4px">Assessment Guide</h2>';
   html += '<p style="color:#6a6a8e;font-size:13px;margin-bottom:20px">Understanding tiles, categories, and visual indicators.</p>';
   html += '<div style="background:rgba(61,218,215,.06);border:1px solid rgba(61,218,215,.15);border-radius:8px;padding:12px 16px;margin-bottom:20px;font-size:13px;color:#9898b8;line-height:1.6"><span style="margin-right:6px">\u2139\uFE0F</span>Each user is assigned one primary assessment category, but may appear in multiple tiles. Tiles represent assessment lenses \u2014 A single user can have overlapping findings (e.g., dormant AND holding a duplicate license). Tile counts may therefore overlap and will not sum to the total number of assessed users.</div>';
+  html += '<div style="margin-bottom:24px">';
+  html += '<h3 style="color:#6a6a8e;font-size:14px;margin-bottom:8px">\uD83D\uDD22 How Tiering Works</h3>';
+  html += '<div style="font-size:13px;color:#9898b8;line-height:1.7">';
+  html += '<p style="margin:0 0 10px">Every assessment finding is assigned to one of three tiers based on the type of action it represents:</p>';
+  html += '<p style="margin:0 0 6px"><span style="color:#3ddad7;font-weight:600">\u2702\uFE0F Tier 1 \u2014 Quick Wins:</span> Findings where the full license cost may be reclaimable. These typically involve disabled, dormant, or inactive accounts where the license appears to serve no current purpose.</p>';
+  html += '<p style="margin:0 0 6px"><span style="color:#8b7ed8;font-weight:600">\u2696\uFE0F Tier 2 \u2014 Right-Sizing:</span> Findings where a cheaper license may provide equivalent functionality. The user is active but their usage pattern suggests a lighter SKU could meet their needs, resulting in partial savings.</p>';
+  html += '<p style="margin:0 0 10px"><span style="color:#ff9f80;font-weight:600">\u26A0\uFE0F Tier 3 \u2014 Compliance & Review:</span> Findings related to security policy compliance, licensing gaps, or informational observations. These may require additional investment rather than producing savings.</p>';
+  html += '<p style="margin:0 0 6px">Each user is assigned one <strong style="color:#ccc">primary category</strong> based on the highest-priority finding. However, a user may have multiple findings across different tiers \u2014 for example, a dormant account (Tier 1) that is also targeted by CA policies (Tier 3). All findings are visible when you click on a user, but the primary category determines which tile the user appears under first.</p>';
+  html += '</div></div>';
   [1,2,3].forEach(tier => {
     const items = TILES.filter(t => t.tier === tier);
     if (!items.length) return;

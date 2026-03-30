@@ -9,6 +9,9 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsDormant) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+        # Suppress when Tier-1 removal already recommended (downgrade is moot)
+        if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
+            $priorResults.ContainsKey('DISABLED_ACCOUNT')) { return $null }
 
         $hasStandaloneExoPlan1 = @($ctx.SkuList | Where-Object { $_ -eq "EXCHANGESTANDARD" }).Count -gt 0
         if (-not $hasStandaloneExoPlan1) { return $null }

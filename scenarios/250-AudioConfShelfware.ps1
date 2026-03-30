@@ -28,9 +28,9 @@
             if ($hasPstnUsage) { return $null }
         }
 
-        # Suppress if already flagged for Tier 1 removal
+        # Suppress if already flagged for Tier 1 removal or E5 Voice already covers this
         if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('E5_VOICE')) { return $null }
 
         $e5Name = Resolve-SkuFriendlyName $userE5
         $e5Price = Get-SkuMonthlyPrice $userE5

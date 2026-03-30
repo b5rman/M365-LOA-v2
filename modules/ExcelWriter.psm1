@@ -15,7 +15,7 @@ function Set-XlsCurrencyFormat {
     for ($c = 1; $c -le $lastCol; $c++) {
         $hdr = $Worksheet.Cells[1, $c].Text
         if ($hdr -match 'Cost \(EUR\)|Price \(EUR\)|Amount \(EUR\)') {
-            $Worksheet.Column($c).Style.Numberformat.Format = 'EUR #,##0.00'
+            $Worksheet.Column($c).Style.Numberformat.Format = [char]0x20AC + '#,##0.00'
         }
     }
 }
@@ -92,91 +92,7 @@ function Export-LicenseOptimizationXlsx {
     # ── [1/9] User Report count ────────────────────────────────────────────────
     Write-Host "[1/9] User Report: $($UserRows.Count) rows" -ForegroundColor Cyan
 
-    # ── [2/9] Executive Summary sheet ─────────────────────────────────────────
-    Write-Host "[2/9] Building Executive Summary sheet..." -ForegroundColor Cyan
-    if ($SummaryRows -and $SummaryRows.Count -gt 0) {
-        $pkg = [OfficeOpenXml.ExcelPackage]::new([System.IO.FileInfo]$xlFile)
-        $execWs = $pkg.Workbook.Worksheets.Add("Executive Summary")
-
-        # Title
-        $execWs.Cells["A1"].Value = "M365 License Assessment - Executive Summary"
-        $execWs.Cells["A1"].Style.Font.Size = 16
-        $execWs.Cells["A1"].Style.Font.Bold = $true
-
-        # Disclaimer
-        $execWs.Cells["A2"].Value = "Pricing disclaimer: All cost figures are indicative estimates based on public Microsoft list prices (EUR). Actual costs may differ due to EA/CSP/volume pricing."
-        $execWs.Cells["A2"].Style.Font.Color.SetColor([System.Drawing.Color]::Gray)
-        $execWs.Cells["A2"].Style.Font.Italic = $true
-        $execWs.Cells["A2"].Style.Font.Size = 9
-
-        # KPI rows
-        $tenantRow  = $SummaryRows | Where-Object { $_.Tier -eq 'Overview' -and $_.Category -eq 'Tenant' } | Select-Object -First 1
-        $spendRow   = $SummaryRows | Where-Object { $_.Tier -eq 'Overview' -and $_.'Category' -match 'Total Annual' } | Select-Object -First 1
-        $savingsRow = $SummaryRows | Where-Object { $_.Tier -eq 'Overview' -and $_.'Category' -match 'Optimization Potential' } | Select-Object -First 1
-
-        $tenantName   = if ($tenantRow)  { $tenantRow.Users } else { "" }
-        $totalSpend   = if ($spendRow)   { [decimal]($spendRow.'Annual Amount (EUR)'  -replace ',','.') } else { 0 }
-        $totalSavings = if ($savingsRow) { [decimal]($savingsRow.'Annual Amount (EUR)' -replace ',','.') } else { 0 }
-
-        $execWs.Cells["A3"].Value = if ($tenantName) { "Tenant: $tenantName  |  Report date: $(Get-Date -Format 'yyyy-MM-dd')" } else { "Report date: $(Get-Date -Format 'yyyy-MM-dd')" }
-        $execWs.Cells["A3"].Style.Font.Color.SetColor([System.Drawing.Color]::Gray)
-
-        $execWs.Cells["A5"].Value = "Total Annual M365 Spend"
-        $execWs.Cells["A5"].Style.Font.Bold = $true
-        $execWs.Cells["B5"].Value = $totalSpend
-        $execWs.Cells["B5"].Style.Numberformat.Format = 'EUR #,##0.00'
-        $execWs.Cells["B5"].Style.Font.Size = 14
-
-        $execWs.Cells["A6"].Value = "Estimated Optimization Potential"
-        $execWs.Cells["A6"].Style.Font.Bold = $true
-        $execWs.Cells["A6"].Style.Font.Size = 14
-        $execWs.Cells["A6"].Style.Font.Color.SetColor([System.Drawing.Color]::DarkRed)
-        $execWs.Cells["B6"].Value = $totalSavings
-        $execWs.Cells["B6"].Style.Numberformat.Format = 'EUR #,##0.00'
-        $execWs.Cells["B6"].Style.Font.Size = 14
-        $execWs.Cells["B6"].Style.Font.Bold = $true
-        $execWs.Cells["B6"].Style.Font.Color.SetColor([System.Drawing.Color]::DarkRed)
-
-        # Data table
-        [int]$eRow = 8
-        $execWs.Cells[$eRow, 1].Value = "Tier"
-        $execWs.Cells[$eRow, 2].Value = "Category"
-        $execWs.Cells[$eRow, 3].Value = "Users"
-        $execWs.Cells[$eRow, 4].Value = "Annual Amount (EUR)"
-        $execWs.Cells[$eRow, 5].Value = "Pct of Spend"
-        for ($c = 1; $c -le 5; $c++) {
-            $execWs.Cells[$eRow, $c].Style.Font.Bold = $true
-            $execWs.Cells[$eRow, $c].Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
-            $execWs.Cells[$eRow, $c].Style.Fill.BackgroundColor.SetColor([System.Drawing.Color]::FromArgb(68,114,196))
-            $execWs.Cells[$eRow, $c].Style.Font.Color.SetColor([System.Drawing.Color]::White)
-        }
-        $eRow++
-
-        foreach ($r in $SummaryRows) {
-            $execWs.Cells[$eRow, 1].Value = $r.Tier
-            $execWs.Cells[$eRow, 2].Value = $r.Category
-            $execWs.Cells[$eRow, 3].Value = $r.Users
-            $amtStr = $r.'Annual Amount (EUR)' -replace ',','.'
-            if ($amtStr -match '^\d') {
-                try { $execWs.Cells[$eRow, 4].Value = [decimal]$amtStr; $execWs.Cells[$eRow, 4].Style.Numberformat.Format = 'EUR #,##0.00' } catch {}
-            }
-            $execWs.Cells[$eRow, 5].Value = $r.'Pct of Spend'
-            $eRow++
-        }
-
-        $execWs.Column(1).AutoFit()
-        $execWs.Column(2).AutoFit()
-        $execWs.Column(3).Width = 12
-        $execWs.Column(4).Width = 22
-        $execWs.Column(5).Width = 14
-        $execWs.TabColor = [System.Drawing.Color]::FromArgb(68,114,196)
-
-        $pkg.Save()
-        $pkg.Dispose()
-        Write-Host "  Executive Summary: $($SummaryRows.Count) rows" -ForegroundColor Green
-    }
-
-    # ── [3/9] User Report sheet ────────────────────────────────────────────────
+    # ── [2/9] User Report sheet ────────────────────────────────────────────────
     Write-Host "[3/9] Building User Report sheet..." -ForegroundColor Cyan
     $UserRows | Export-Excel -Path $xlFile -WorksheetName "User Report" `
         -TableName "UserReport" -TableStyle Medium6 `
@@ -244,7 +160,7 @@ function Export-LicenseOptimizationXlsx {
         foreach ($cName in @('Monthly License Cost (EUR)','Annual License Cost (EUR)',
                               'Estimated Annual Savings (EUR)','Estimated Compliance Cost (EUR)')) {
             if ($colMap.ContainsKey($cName)) {
-                $ws.Column($colMap[$cName]).Style.Numberformat.Format = 'EUR #,##0.00'
+                $ws.Column($colMap[$cName]).Style.Numberformat.Format = [char]0x20AC + '#,##0.00'
             }
         }
 
@@ -315,6 +231,7 @@ function Export-LicenseOptimizationXlsx {
             }
             $consolidatedRows = $consolidated.Values | Sort-Object UserPrincipalName, SkuPartNumber |
                 Select-Object UserPrincipalName, DisplayName, Department, SkuPartNumber,
+                    @{ N='SkuFriendlyName'; E={ Resolve-SkuFriendlyName $_.SkuPartNumber } },
                     TotalPlans, EnabledCount, DisabledCount,
                     @{ N='DisabledPlans'; E={ $_.DisabledPlans -join '; ' } }
 
@@ -477,13 +394,98 @@ function Export-LicenseOptimizationXlsx {
         Write-Host "  Intensity Analysis: $($intensityData.Count) combinations" -ForegroundColor Green
     }
 
-    # ── Move Executive Summary to first tab ────────────────────────────────────
-    $pkg2 = Open-ExcelPackage -Path $xlFile
-    if ($pkg2.Workbook.Worksheets["Executive Summary"]) {
+    # ── Add Executive Summary as first tab (after all Export-Excel calls) ──────
+    if ($SummaryRows -and $SummaryRows.Count -gt 0) {
+        Write-Host "Building Executive Summary sheet..." -ForegroundColor Cyan
+        $pkg2 = Open-ExcelPackage -Path $xlFile
+        $execWs = $pkg2.Workbook.Worksheets.Add("Executive Summary")
         $pkg2.Workbook.Worksheets.MoveToStart("Executive Summary")
+
+        # Title
+        $execWs.Cells["A1"].Value = "M365 License Assessment - Executive Summary"
+        $execWs.Cells["A1"].Style.Font.Size = 16
+        $execWs.Cells["A1"].Style.Font.Bold = $true
+
+        # Disclaimer
+        $execWs.Cells["A2"].Value = "Pricing disclaimer: All cost figures are indicative estimates based on public Microsoft list prices (EUR). Actual costs may differ due to EA/CSP/volume pricing."
+        $execWs.Cells["A2"].Style.Font.Color.SetColor([System.Drawing.Color]::Gray)
+        $execWs.Cells["A2"].Style.Font.Italic = $true
+        $execWs.Cells["A2"].Style.Font.Size = 9
+
+        # KPI rows
+        $tenantRow  = $SummaryRows | Where-Object { $_.Tier -eq 'Overview' -and $_.Category -eq 'Tenant' } | Select-Object -First 1
+        $spendRow   = $SummaryRows | Where-Object { $_.Tier -eq 'Overview' -and $_.'Category' -match 'Total Annual' } | Select-Object -First 1
+        $savingsRow = $SummaryRows | Where-Object { $_.Tier -eq 'Overview' -and $_.'Category' -match 'Optimization Potential' } | Select-Object -First 1
+
+        $tenantName   = if ($tenantRow)  { $tenantRow.Users } else { "" }
+        $totalSpend   = if ($spendRow)   { [decimal]($spendRow.'Annual Amount (EUR)'  -replace ',','.') } else { 0 }
+        $totalSavings = if ($savingsRow) { [decimal]($savingsRow.'Annual Amount (EUR)' -replace ',','.') } else { 0 }
+
+        $execWs.Cells["A3"].Value = if ($tenantName) { "Tenant: $tenantName  |  Report date: $(Get-Date -Format 'yyyy-MM-dd')" } else { "Report date: $(Get-Date -Format 'yyyy-MM-dd')" }
+        $execWs.Cells["A3"].Style.Font.Color.SetColor([System.Drawing.Color]::Gray)
+
+        $execWs.Cells["A5"].Value = "Total Annual M365 Spend"
+        $execWs.Cells["A5"].Style.Font.Bold = $true
+        $execWs.Cells["B5"].Value = $totalSpend
+        $execWs.Cells["B5"].Style.Numberformat.Format = [char]0x20AC + '#,##0.00'
+        $execWs.Cells["B5"].Style.Font.Size = 14
+
+        $execWs.Cells["A6"].Value = "Estimated Optimization Potential"
+        $execWs.Cells["A6"].Style.Font.Bold = $true
+        $execWs.Cells["A6"].Style.Font.Size = 14
+        $execWs.Cells["A6"].Style.Font.Color.SetColor([System.Drawing.Color]::DarkRed)
+        $execWs.Cells["B6"].Value = $totalSavings
+        $execWs.Cells["B6"].Style.Numberformat.Format = [char]0x20AC + '#,##0.00'
+        $execWs.Cells["B6"].Style.Font.Size = 14
+        $execWs.Cells["B6"].Style.Font.Bold = $true
+        $execWs.Cells["B6"].Style.Font.Color.SetColor([System.Drawing.Color]::DarkRed)
+
+        # Data table
+        [int]$eRow = 8
+        $execWs.Cells[$eRow, 1].Value = "Tier"
+        $execWs.Cells[$eRow, 2].Value = "Category"
+        $execWs.Cells[$eRow, 3].Value = "Users"
+        $execWs.Cells[$eRow, 4].Value = "Annual Amount (EUR)"
+        $execWs.Cells[$eRow, 5].Value = "Pct of Spend"
+        for ($c = 1; $c -le 5; $c++) {
+            $execWs.Cells[$eRow, $c].Style.Font.Bold = $true
+            $execWs.Cells[$eRow, $c].Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+            $execWs.Cells[$eRow, $c].Style.Fill.BackgroundColor.SetColor([System.Drawing.Color]::FromArgb(68,114,196))
+            $execWs.Cells[$eRow, $c].Style.Font.Color.SetColor([System.Drawing.Color]::White)
+        }
+        $eRow++
+
+        foreach ($r in $SummaryRows) {
+            $execWs.Cells[$eRow, 1].Value = $r.Tier
+            $execWs.Cells[$eRow, 2].Value = $r.Category
+            $execWs.Cells[$eRow, 3].Value = $r.Users
+            $amtStr = $r.'Annual Amount (EUR)' -replace ',','.'
+            if ($amtStr -match '^\d') {
+                try { $execWs.Cells[$eRow, 4].Value = [decimal]$amtStr; $execWs.Cells[$eRow, 4].Style.Numberformat.Format = [char]0x20AC + '#,##0.00' } catch {}
+            }
+            $execWs.Cells[$eRow, 5].Value = $r.'Pct of Spend'
+            $eRow++
+        }
+
+        $execWs.Column(1).AutoFit()
+        $execWs.Column(2).AutoFit()
+        $execWs.Column(3).Width = 12
+        $execWs.Column(4).Width = 22
+        $execWs.Column(5).Width = 14
+        $execWs.TabColor = [System.Drawing.Color]::FromArgb(68,114,196)
+
+        Write-Host "  Executive Summary: $($SummaryRows.Count) rows" -ForegroundColor Green
+        $pkg2.Save()
+        $pkg2.Dispose()
+    } else {
+        # No summary rows — just ensure tab order
+        $pkg2 = Open-ExcelPackage -Path $xlFile
+        if ($pkg2.Workbook.Worksheets["Executive Summary"]) {
+            $pkg2.Workbook.Worksheets.MoveToStart("Executive Summary")
+        }
+        $pkg2.Save()
+        $pkg2.Dispose()
     }
-    $pkg2.Save()
-    $pkg2.Dispose()
 
     Write-Host "`n[DONE] XLSX written: $([System.IO.Path]::GetFileName($xlFile))" -ForegroundColor Green
     return $xlFile

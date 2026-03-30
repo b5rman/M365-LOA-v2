@@ -169,6 +169,11 @@
             $notes.Add("F3 Viva Insights limited to personal insights only (no manager/leader analytics available in E3/E5)")
         }
         $notes.Add("F-series mobile apps restricted to screens under 10.9 inches")
+        # DLP compliance warning: E5-exclusive workloads (Teams Chat, Endpoint DLP) need E5
+        if ($tenant.ContainsKey('ComplianceData') -and $tenant.ComplianceData.Loaded -and $tenant.ComplianceData.DlpHasE5Any) {
+            $e5Wl = if ($tenant.ComplianceData.DlpE5ScopedWorkloads) { $tenant.ComplianceData.DlpE5ScopedWorkloads } else { "Teams Chat/Endpoint DLP" }
+            $notes.Add("CAUTION: tenant has DLP policies targeting E5-exclusive workloads ($e5Wl) -- if this user is in scope, downgrading below E5 would remove DLP coverage for these workloads")
+        }
         $noteStr = if ($notes.Count -gt 0) { " NOTE: $($notes -join '; ')." } else { "" }
 
         # Confidence tiering based on desktop activations

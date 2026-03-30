@@ -92,9 +92,23 @@
 
         # Standard disabled account with paid license
         if ($userAnnualCost -gt 0 -or $ctx.HasUnknownSku) {
+            # Build compliance dependency note
+            $compNotes = [System.Collections.Generic.List[string]]::new()
+            if ($ctx.CaPolicies) {
+                $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count
+                [void]$compNotes.Add("targeted by $caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) (requires Entra P1)")
+            }
+            if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
+                $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+                if ($mdoCount -gt 0) { [void]$compNotes.Add("covered by $mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) (requires MDO P1)") }
+            }
+            $compWarning = if ($compNotes.Count -gt 0) {
+                " Note: this account is $($compNotes -join ' and '). Removing the license may break policy compliance -- review whether the account may need to be excluded from these policies first."
+            } else { "" }
+
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT'
-            $rec.Text       = "DISABLED ACCOUNT still licensed ($licenseFriendlyStr) - account sign-in is blocked, no litigation hold detected. Review whether the license can be removed to reduce costs. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "DISABLED ACCOUNT still licensed ($licenseFriendlyStr) - account sign-in is blocked, no litigation hold detected. Review whether the license can be removed to reduce costs. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$compWarning"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1

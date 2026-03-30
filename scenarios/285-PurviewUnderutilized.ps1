@@ -80,11 +80,27 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'PURVIEW_DLP_SCOPE'
                 $rec.Category   = 'Compliance Posture Review'
-                $rec.Text       = "PURVIEW DLP SCOPE WARNING - $($compData.DlpPolicyCount) DLP policies exist but none are deployed tenant-wide (all use narrow scoping to specific groups or sites). These policies may not cover all users currently assigned an E5 license. Review DLP policy scope to confirm this user is covered, or consider whether the E5 compliance premium is justified."
-                $rec.Savings    = 0
-                $rec.Confidence = 'Review'
                 $rec.Tier       = 3
                 $rec.Priority   = 285
+                $rec.Savings    = 0
+
+                if ($compData.DlpHasE5Any) {
+                    # E5-exclusive workloads (Teams/Endpoint) are targeted but scoped to specific groups
+                    $e5Scoped = if ($compData.DlpE5ScopedWorkloads) { $compData.DlpE5ScopedWorkloads } else { "Teams Chat/Endpoint DLP" }
+                    $e3Scoped = if ($compData.DlpE3ScopedWorkloads) { $compData.DlpE3ScopedWorkloads } else { "" }
+                    $allScoped = @($e5Scoped, $e3Scoped) | Where-Object { $_ } | ForEach-Object { $_ -split ', ' } | Select-Object -Unique
+                    $rec.Text       = "PURVIEW DLP SCOPE WARNING - $($compData.DlpPolicyCount) DLP policies target $($allScoped -join ', ') but all are scoped to specific groups or sites (none tenant-wide). E5-exclusive DLP workloads ($e5Scoped) are in use, which justifies E5 licensing for users in scope. Review whether this user is included in the scoped policies, or consider broadening DLP coverage."
+                    $rec.Confidence = 'Review'
+                } elseif ($compData.DlpHasE3Any) {
+                    # Only E3-level workloads (Exchange/SharePoint/OneDrive) -- no Teams or Endpoint DLP
+                    $e3Scoped = if ($compData.DlpE3ScopedWorkloads) { $compData.DlpE3ScopedWorkloads } else { "Exchange/SharePoint/OneDrive" }
+                    $rec.Text       = "PURVIEW DLP SCOPE WARNING - $($compData.DlpPolicyCount) DLP policies target only E3-level workloads ($e3Scoped) and all are scoped to specific groups or sites. No Teams Chat or Endpoint DLP policies detected -- these are the E5-exclusive workloads that justify the compliance premium. Review whether this user needs E5 compliance features (eDiscovery Premium, Insider Risk, Advanced Audit) or whether E3 with standard DLP would be sufficient."
+                    $rec.Confidence = 'Review'
+                } else {
+                    # Policies exist but no recognizable workload locations (edge case)
+                    $rec.Text       = "PURVIEW DLP SCOPE WARNING - $($compData.DlpPolicyCount) DLP policies exist but none are deployed tenant-wide and no standard workload locations were detected. Review DLP policy scope to confirm this user is covered, or consider whether the E5 compliance premium is justified."
+                    $rec.Confidence = 'Review'
+                }
                 return $rec
             }
         }

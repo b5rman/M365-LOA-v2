@@ -30,7 +30,7 @@
         if ($appBearingSkus.Count -eq 0) { return $null }
 
         $appBearingFriendly = ($appBearingSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
-        $pimNote = if ($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) { " NOTE: PIM role assignments detected - Entra ID P2 must be retained for PIM compliance." } else { "" }
+        $pimNote = if ($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) { " NOTE: PIM role assignments detected - Entra ID P2 is required for PIM compliance and needs to be retained." } else { "" }
         $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
 
         $rec = [Recommendation]::new()
