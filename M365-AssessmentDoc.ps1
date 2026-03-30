@@ -487,6 +487,32 @@ if ($heatmapHtml) {
     Write-Host "[WARN] No heatmap HTML found — Word report will use text summary data only" -ForegroundColor Yellow
 }
 
+# ── Load SKU Inventory from CSV ──────────────────────────────────────────────
+$skuCsvPath = Get-ChildItem -Path $OutputFolder -Filter 'M365_SkuInventory_*.csv' |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if ($skuCsvPath) {
+    $skuRows = @(Import-Csv $skuCsvPath.FullName | Where-Object {
+        $consumed = 0; [int]::TryParse(($_.ConsumedUnits -replace ',','.'), [ref]$consumed) | Out-Null
+        $consumed -gt 0
+    } | ForEach-Object {
+        $total = $_.Total
+        $consumed = $_.ConsumedUnits
+        $available = $_.Available
+        $cost = $_.'Annual Total Cost (EUR)'
+        @{
+            sku       = $_.'Friendly Name'
+            consumed  = "$consumed / $total"
+            available = $available
+            cost      = if ($cost) { [char]0x20AC + $cost } else { '' }
+            status    = $_.'Subscription Status'
+        }
+    })
+    if ($skuRows.Count -gt 0) {
+        $result.skuInventory = $skuRows
+        Write-Host "  SKU Inventory: $($skuRows.Count) active SKUs" -ForegroundColor DarkGray
+    }
+}
+
 # ── Write JSON and invoke Node.js ────────────────────────────────────────────
 $timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 $jsonPath = Join-Path $OutputFolder "report_data_$timestamp.json"

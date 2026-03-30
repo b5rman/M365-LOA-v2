@@ -483,7 +483,7 @@ App registration\
 
 ## Version
 
-Current: **v0.8.1**
+Current: **v0.8.2**
 
 ---
 

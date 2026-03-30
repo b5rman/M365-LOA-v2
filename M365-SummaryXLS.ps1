@@ -67,9 +67,11 @@ $tabCategoryMap = [ordered]@{
     'Admin Review'       = @('Admin Review', 'Dormant Admin Review')
     'Dormant'            = @('Dormant', 'Stale Sign-In')
     'Disabled Account'   = @('Disabled Account', 'Disabled Shared Mailbox')
-    'Shared Mailbox'     = @('Shared Mailbox')
+    'Shared Mailbox'     = @('Shared Mailbox', 'Shared Mailbox Compliance')
     'Automation Account' = @('Automation Account')
     'Never Signed In'    = @('Never Signed In')
+    'Compliance Gap'     = @('Compliance Gap')
+    'Stale Sign-In'      = @('Stale Sign-In')
 }
 
 $tabColors = @{
@@ -79,6 +81,8 @@ $tabColors = @{
     'Shared Mailbox'     = [System.Drawing.Color]::FromArgb(198, 239, 206)
     'Automation Account' = [System.Drawing.Color]::FromArgb(217, 217, 217)
     'Never Signed In'    = [System.Drawing.Color]::FromArgb(255, 199, 206)
+    'Compliance Gap'     = [System.Drawing.Color]::FromArgb(255, 220, 200)
+    'Stale Sign-In'      = [System.Drawing.Color]::FromArgb(255, 230, 220)
 }
 
 # Category cell colors (matching HTML dashboard CAT_COLORS palette, lightened for Excel)
@@ -86,6 +90,7 @@ $catCellColors = @{
     'No Findings'              = [System.Drawing.Color]::FromArgb(220, 245, 220)  # light green
     # teal #3ddad7 — shared mailbox, frontline
     'Shared Mailbox'           = [System.Drawing.Color]::FromArgb(200, 245, 243)
+    'Shared Mailbox Compliance' = [System.Drawing.Color]::FromArgb(200, 245, 243)
     'Frontline Candidate'      = [System.Drawing.Color]::FromArgb(200, 245, 243)
     'Frontline Rescue'         = [System.Drawing.Color]::FromArgb(200, 245, 243)
     'Frontline Blocked'        = [System.Drawing.Color]::FromArgb(200, 245, 243)
@@ -135,6 +140,7 @@ $catCellColors = @{
     # deep pink #d94070 — cloud PC, compliance, trial, storage warnings
     'Cloud PC Review'          = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'Licensing Compliance Gap' = [System.Drawing.Color]::FromArgb(245, 205, 220)
+    'Compliance Gap'           = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'Mailbox Storage Warning'  = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'OneDrive Storage Warning' = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'License Error'            = [System.Drawing.Color]::FromArgb(245, 205, 220)

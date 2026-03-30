@@ -94,7 +94,7 @@ function kvTable(items, labelWidth = 5500, valueWidth = 3860) {
   return new Table({
     width: { size: totalWidth, type: WidthType.DXA },
     columnWidths: [labelWidth, valueWidth],
-    rows: items.filter(([k, v]) => v != null && v !== '').map(([k, v]) => new TableRow({
+    rows: items.filter(([k, v]) => v != null && v !== '' && !/^0\s/.test(String(v))).map(([k, v]) => new TableRow({
       children: [
         cell(k, { width: labelWidth, bold: true, size: 18, shading: LIGHT_BG }),
         cell(String(v), { width: valueWidth, size: 18 })
@@ -149,7 +149,7 @@ coverChildren.push(para([
 ], { align: AlignmentType.CENTER }));
 
 coverChildren.push(para([
-  txt('License Assessment Report', { bold: true, color: PURPLE, size: 40 })
+  txt('M365 License Optimization Assessment', { bold: true, color: PURPLE, size: 40 })
 ], { align: AlignmentType.CENTER }));
 
 coverChildren.push(emptyPara(), emptyPara());
@@ -173,22 +173,60 @@ coverChildren.push(para([
 
 coverChildren.push(new Paragraph({ children: [new PageBreak()] }));
 
+// ── INTRODUCTION ────────────────────────────────────────────────────────────
+coverChildren.push(para([
+  txt('About This Assessment', { bold: true, color: PURPLE, size: 28 })
+]));
+coverChildren.push(para([
+  txt('This report presents the findings of a Microsoft 365 license optimization assessment conducted on your tenant. The assessment analyzed all licensed users, shared mailboxes, room and equipment accounts, and unlicensed accounts targeted by security policies.', {
+    color: GREY, size: 22
+  })
+]));
+coverChildren.push(para([
+  txt('Data was collected from 13+ Microsoft Graph usage-report endpoints, Exchange Online, Entra ID, and Security & Compliance \u2014 covering the last 90 days of activity. Each user was evaluated against 159 optimization checks across three tiers:', {
+    color: GREY, size: 22
+  })
+]));
+coverChildren.push(para([
+  txt('\u2022 Tier 1 \u2014 Quick Wins: ', { bold: true, color: PURPLE, size: 22 }),
+  txt('Accounts where the full license cost may be reclaimable (disabled, dormant, inactive, or duplicate)', { color: GREY, size: 22 })
+]));
+coverChildren.push(para([
+  txt('\u2022 Tier 2 \u2014 Right-Sizing: ', { bold: true, color: PURPLE, size: 22 }),
+  txt('Active users whose usage pattern suggests a lighter license could meet their needs', { color: GREY, size: 22 })
+]));
+coverChildren.push(para([
+  txt('\u2022 Tier 3 \u2014 Compliance & Review: ', { bold: true, color: PURPLE, size: 22 }),
+  txt('Security policy compliance gaps, informational observations, or areas requiring additional investment', { color: GREY, size: 22 })
+]));
+coverChildren.push(para([
+  txt('All findings are advisory. This report presents options, not decisions \u2014 the appropriate action for each user depends on your organization\u2019s specific requirements and policies.', {
+    color: GREY, size: 22
+  })
+]));
+coverChildren.push(para([
+  txt('This document should be read alongside the interactive HTML dashboard (for drill-down analysis) and the Excel workbook (for per-user detail).', {
+    color: GREY, size: 22, italics: true
+  })
+]));
+coverChildren.push(emptyPara());
+
 // ── DISCLAIMER ──────────────────────────────────────────────────────────────
 coverChildren.push(para([
-  txt('Disclaimer', { bold: true, color: PURPLE, size: 22 })
+  txt('Disclaimer', { bold: true, color: PURPLE, size: 28 })
 ]));
 coverChildren.push(para([
   txt('All cost figures in this report are indicative estimates based on vendor list prices (EUR). Actual costs may differ due to EA, CSP, or volume pricing agreements. Copilot usage and Cloud PC analytics rely on Microsoft Graph beta APIs; these sections may show limited results until the APIs become generally available. All assessments are advisory and should be validated with stakeholders before any changes are made. Usage data is based on the last 90 days and may not reflect seasonal patterns.', {
-    color: GREY, size: 18, italics: true
+    color: GREY, size: 22, italics: true
   })
 ]));
 coverChildren.push(emptyPara());
 coverChildren.push(para([
-  txt('About the figures in this report', { bold: true, color: GREY, size: 18 })
+  txt('About the figures in this report', { bold: true, color: GREY, size: 22 })
 ]));
 coverChildren.push(para([
   txt('This report and the interactive HTML dashboard use primary-category attribution: each user is counted once under their most significant finding, providing a clear, non-overlapping view of the optimization landscape. The Excel workbook contains the full per-user detail where a user may appear under multiple findings. Totals in the Excel executive summary may therefore differ slightly from this report and the dashboard.', {
-    color: GREY, size: 18, italics: true
+    color: GREY, size: 22, italics: true
   })
 ]));
 
@@ -328,19 +366,6 @@ if (d.activityFlags && d.activityFlags.length > 0) {
 coverChildren.push(emptyPara());
 
 // ── QUICK WINS DETAIL ───────────────────────────────────────────────────────
-coverChildren.push(heading('Quick Wins Detail'));
-if (d.quickWins && d.quickWins.length > 0) {
-  coverChildren.push(kvTable(d.quickWins));
-}
-
-coverChildren.push(emptyPara());
-
-// ── RIGHT-SIZING DETAIL ─────────────────────────────────────────────────────
-coverChildren.push(heading('Right-Sizing Opportunities'));
-if (d.rightSizing && d.rightSizing.length > 0) {
-  coverChildren.push(kvTable(d.rightSizing, 6000, 3360));
-}
-
 coverChildren.push(new Paragraph({ children: [new PageBreak()] }));
 
 // ── COMPLIANCE GAPS ─────────────────────────────────────────────────────────
@@ -429,6 +454,18 @@ if (d.subscriptionAlerts && d.subscriptionAlerts.length > 0) {
     ['SKU', 'Status', 'Days Remaining'],
     d.subscriptionAlerts.map(a => [a.sku, a.status, a.days]),
     [5500, 2000, 1860]
+  ));
+  coverChildren.push(emptyPara());
+}
+
+// ── SKU INVENTORY (conditional) ──────────────────────────────────────────────
+if (d.skuInventory && d.skuInventory.length > 0) {
+  coverChildren.push(heading('SKU Inventory'));
+  coverChildren.push(para('Active license subscriptions with consumed seats and annual cost.', { color: GREY, size: 18 }));
+  coverChildren.push(dataTable(
+    ['SKU', 'Consumed / Total', 'Available', 'Annual Cost', 'Status'],
+    d.skuInventory.map(s => [s.sku, s.consumed, s.available, s.cost, s.status]),
+    [3800, 1600, 1100, 1500, 1360]
   ));
   coverChildren.push(emptyPara());
 }

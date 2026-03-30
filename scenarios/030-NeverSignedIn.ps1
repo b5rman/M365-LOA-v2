@@ -43,17 +43,29 @@
             $rec.Confidence = 'Medium'
             $rec.Tier       = 1
             $results.Add($rec)
-        } elseif ($ctx.EmailSend -gt 0 -or $ctx.HasAnyActivity) {
+        } elseif ($ctx.EmailSend -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
+                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile) {
+            # Interactive activity detected despite no sign-in — sign-in logs may have expired
             $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
+            $activityDetails = [System.Collections.Generic.List[string]]::new()
+            if ($ctx.EmailSend -gt 0) { [void]$activityDetails.Add("$($ctx.EmailSend) emails sent") }
+            if ($ctx.TeamsTotal -gt 0) { [void]$activityDetails.Add("$($ctx.TeamsTotal) Teams interactions") }
+            if ($ctx.ODTotal -gt 0) { [void]$activityDetails.Add("$($ctx.ODTotal) OneDrive actions") }
+            if ($ctx.SPTotal -gt 0) { [void]$activityDetails.Add("$($ctx.SPTotal) SharePoint actions") }
+            if ($ctx.UsesDesktop) { [void]$activityDetails.Add("desktop app usage") }
+            if ($ctx.UsesWeb) { [void]$activityDetails.Add("web app usage") }
+            if ($ctx.UsesMobile) { [void]$activityDetails.Add("mobile app usage") }
+            $activityStr = $activityDetails -join ', '
             $rec = [Recommendation]::new()
-            $rec.Text = "NEVER SIGNED IN - no interactive sign-in on record, however Exchange or M365 workload activity was detected in $reportPeriod. The sign-in record may have expired from Entra logs. Review account usage."
+            $rec.Text = "NEVER SIGNED IN - no interactive sign-in on record, however activity was detected in $reportPeriod ($activityStr). The sign-in record may have expired from Entra logs. Review account usage."
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 1
             $results.Add($rec)
         } else {
             $functionalNote = if ($ctx.EmailReceive -gt 0 -and $ctx.EmailSend -eq 0) {
-                " This account receives email but has no interactive sign-in. Review whether the account is still actively used."
+                $rpd = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+                " This account received $($ctx.EmailReceive) email(s) in the last $rpd days but has no interactive sign-in or sent activity. Review whether the account is still actively used."
             } else { "" }
 
             $rec = [Recommendation]::new()

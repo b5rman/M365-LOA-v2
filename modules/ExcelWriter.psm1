@@ -174,15 +174,21 @@ function Export-LicenseOptimizationXlsx {
     $categoryTabs = @(
         @{ Name = "Admin Review";         Category = "Admin Review";         Color = [System.Drawing.Color]::FromArgb(180,198,231) }
         @{ Name = "Dormant";              Category = "Dormant";              Color = [System.Drawing.Color]::FromArgb(255,199,206) }
+        @{ Name = "Stale Sign-In";        Category = "Stale Sign-In";       Color = [System.Drawing.Color]::FromArgb(255,230,220) }
         @{ Name = "Disabled Account";     Category = "Disabled Account";     Color = [System.Drawing.Color]::FromArgb(255,199,206) }
         @{ Name = "Guest Account Review"; Category = "Guest Account Review"; Color = [System.Drawing.Color]::FromArgb(255,235,156) }
-        @{ Name = "Shared Mailbox";       Category = "Shared Mailbox";       Color = [System.Drawing.Color]::FromArgb(198,239,206) }
+        @{ Name = "Shared Mailbox";       Category = "Shared Mailbox";       CategoryMatch = '^Shared Mailbox'; Color = [System.Drawing.Color]::FromArgb(198,239,206) }
         @{ Name = "Automation Account";   Category = "Automation Account";   Color = [System.Drawing.Color]::FromArgb(217,217,217) }
         @{ Name = "Never Signed In";      Category = "Never Signed In";      Color = [System.Drawing.Color]::FromArgb(255,199,206) }
+        @{ Name = "Compliance Gap";       Category = "Compliance Gap";       Color = [System.Drawing.Color]::FromArgb(255,220,200) }
     )
 
     foreach ($catTab in $categoryTabs) {
-        $filtered = @($UserRows | Where-Object { $_.'Recommendation Category' -eq $catTab.Category })
+        $filtered = @($UserRows | Where-Object {
+            $cat = $_.'Recommendation Category'
+            if ($catTab.ContainsKey('CategoryMatch')) { $cat -match $catTab.CategoryMatch }
+            else { $cat -eq $catTab.Category }
+        })
         if ($filtered.Count -eq 0) { continue }
         try {
             $tblName = $catTab.Name -replace '[^A-Za-z0-9]',''

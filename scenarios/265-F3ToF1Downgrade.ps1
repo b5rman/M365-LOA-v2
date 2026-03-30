@@ -32,8 +32,9 @@
         if ($annualSave -le 0) { return $null }
 
         $f3Name = Resolve-SkuFriendlyName $userF3
+        $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $rec = [Recommendation]::new()
-        $rec.Text = "F3 TO F1 REVIEW - holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the report period. Microsoft 365 F1 provides calendar-only Exchange access without email or OneDrive at a lower cost. Review whether email and file storage are needed for this frontline user. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+        $rec.Text = "F3 TO F1 REVIEW - holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days. Microsoft 365 F1 provides calendar-only Exchange access without email or OneDrive at a lower cost. Review whether email and file storage are needed for this frontline user. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
         $rec.Savings = $annualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

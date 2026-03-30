@@ -117,7 +117,7 @@
                 $cpcSkuName = ($ctx.SkuList | Where-Object { $_ -match '^(CPC_E_|Windows_365_E_)' } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
-                $rec.Text = "FRONTLINE CANDIDATE - has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a Cloud PC Enterprise license ($cpcSkuName) that requires Windows Enterprise E3, Intune, and Entra ID P1 as prerequisites - all included in M365 E3 but NOT in F3. Consider downgrading to Microsoft 365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
+                $rec.Text = "E5 TO E3 DOWNGRADE - has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a Cloud PC Enterprise license ($cpcSkuName) that requires Windows Enterprise E3, Intune, and Entra ID P1 as prerequisites - all included in M365 E3 but NOT in F3. Consider downgrading to Microsoft 365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
                 $rec.Savings = $e3Save; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 return $rec
             }

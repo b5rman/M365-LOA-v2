@@ -33,12 +33,29 @@
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
                                       ($ctx.AdminRoles -match 'Directory Synchronization Accounts'))
 
-        if ($ctx.HasAnyActivity) {
+        # Check for interactive activity (not just received email)
+        $hasInteractiveActivity = ($ctx.EmailSend -gt 0 -or $ctx.TeamsTotal -gt 0 -or
+            $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
+            $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or
+            $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile)
+        if ($hasInteractiveActivity -or $ctx.HasAnyActivity) {
+            # Build specific activity details
+            $activityDetails = [System.Collections.Generic.List[string]]::new()
+            if ($ctx.EmailSend -gt 0) { [void]$activityDetails.Add("$($ctx.EmailSend) emails sent") }
+            if ($ctx.EmailReceive -gt 0 -and $ctx.EmailSend -eq 0) { [void]$activityDetails.Add("$($ctx.EmailReceive) emails received (passive)") }
+            if ($ctx.TeamsTotal -gt 0) { [void]$activityDetails.Add("$($ctx.TeamsTotal) Teams interactions") }
+            if ($ctx.ODTotal -gt 0) { [void]$activityDetails.Add("$($ctx.ODTotal) OneDrive actions") }
+            if ($ctx.SPTotal -gt 0) { [void]$activityDetails.Add("$($ctx.SPTotal) SharePoint actions") }
+            if ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) { [void]$activityDetails.Add("desktop app usage") }
+            if ($ctx.UsesWeb -or $ctx.TeamsUsesWeb) { [void]$activityDetails.Add("web app usage") }
+            if ($ctx.UsesMobile -or $ctx.TeamsUsesMobile) { [void]$activityDetails.Add("mobile app usage") }
+            $activityStr = if ($activityDetails.Count -gt 0) { " ($($activityDetails -join ', '))" } else { "" }
             # Stale sign-in but workload activity detected
             $rec = [Recommendation]::new()
             $rec.Tag        = 'STALE_SIGNIN'
             $rec.Category   = 'Stale Sign-In'
-            $rec.Text       = "STALE SIGN-IN - no interactive sign-in for $daysSinceSignIn days, however M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) was detected. Review sign-in hygiene but do not remove the license."
+            $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+            $rec.Text       = "STALE SIGN-IN - no interactive sign-in for $daysSinceSignIn days, however M365 workload activity was detected in the last $rpDays days$activityStr. Review sign-in hygiene but do not remove the license."
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 2
@@ -47,8 +64,11 @@
         } else {
             # Truly dormant — build base rec but defer adding until we know if a sub-tag fires
             $costSuffix = if ($ctx.IsAdmin) { "" } else { " Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))" }
+            $niNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
+                " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
+            } else { "" }
             $baseRec = [Recommendation]::new()
-            $baseRec.Text       = "DORMANT - no interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity). Review whether the license can be removed or reassigned.$policyWarning$costSuffix"
+            $baseRec.Text       = "DORMANT - no interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote Review whether the license can be removed or reassigned.$policyWarning$costSuffix"
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
             $baseRec.Confidence = 'High'
             $baseRec.Tier       = 1
