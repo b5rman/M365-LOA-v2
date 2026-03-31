@@ -416,7 +416,7 @@ if (d.copilot && d.copilot.totalHolders > 0) {
           children: [
             para([txt('Annual Investment', { color: GREY, size: 14 })]),
             para([txt('\u20AC' + annualInvest.toLocaleString('de-DE'), { bold: true, color: DARK, size: 28 })]),
-            para([txt('\u20AC26/user/month', { color: GREY, size: 14 })])
+            para([txt('\u20AC' + (cpTotal > 0 ? Math.round(annualInvest / cpTotal / 12) : 0) + '/user/month', { color: GREY, size: 14 })])
           ]
         }),
         new TableCell({
