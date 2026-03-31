@@ -7,6 +7,9 @@
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
+        # Suppress if already flagged for removal by Tier 1
+        if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
 
         $expensiveStandalone = $tenant.SkuData.ExpensiveStandalone
         $results = [System.Collections.Generic.List[Recommendation]]::new()
