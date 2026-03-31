@@ -14,7 +14,11 @@
         $hasE5 = @($ctx.SkuList | Where-Object { $_ -in $e5Suites }).Count -gt 0
         if (-not $hasE5) { return $null }
 
-        # Standalone Defender add-ons that E5 already covers
+        # Standalone Defender add-ons that E5 already covers.
+        # INTENTIONAL EXCLUSIONS (do NOT add these — they are valid alongside E5):
+        #   MDVM Premium add-on: E5 includes MDVM Core only; Premium tier (firmware/cert/browser assessments) requires standalone add-on + MDE P2 prerequisite
+        #   Defender Experts for Hunting / XDR: managed service, not a software overlap; requires E5/MDE P2 as prerequisite
+        #   Standalone MDO held unassigned at tenant level: legitimately purchased to license shared mailboxes (never appears in a user's SkuList)
         $defenderAddOns = @{
             'ATP_ENTERPRISE'           = 'Defender for Office 365 Plan 1'
             'THREAT_INTELLIGENCE'      = 'Defender for Office 365 Plan 2'

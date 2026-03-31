@@ -483,7 +483,17 @@ App registration\
 
 ## Version
 
-Current: **v0.8.3**
+Current: **v0.8.4**
+
+### v0.8.4 — Assessment accuracy and licensing correctness fixes
+
+- **ComplianceGaps unlicensed-user regression fix**: 110-ComplianceGaps gate now only skips `disabled+licensed` accounts — unlicensed users covered by CA/MDO policies correctly regain compliance-cost findings (399 users affected in production)
+- **Inactive Mailbox and Shared Mailbox hold text corrected**: Assessment text now reflects the correct Microsoft guidance — delete the user account to trigger Inactive Mailbox conversion, not "remove the license"; shared mailbox hold notes that the license is NOT needed to maintain the hold
+- **CA and MDO policy counts in compliance notes**: DisabledAccount, Dormant, and NeverSignedIn scenarios now include specific counts ("N CA policies (requires Entra P1), N MDO policies (requires MDO P1)") in policy dependency warnings
+- **Copilot prerequisite check data-driven**: 100-CopilotAdoption COPILOT_PREREQUISITE check replaces hardcoded base license list with dynamic FreeSkuSet from M365SkuPricing.csv — any paid non-Copilot SKU automatically qualifies
+- **Frontline F1 SharePoint guard**: 080-FrontlinePipeline F1 target selection now requires `SPTotal=0` — users with SharePoint write activity are correctly routed to F3 (F1 = SharePoint read-only only)
+- **Frontline F1 caveat expanded**: F1 recommendation now explicitly warns about SharePoint read-only, Office web apps view-only (no editing), and absent Power Apps/Automate rights (invisible to activity reports — verify manually)
+- **DefenderOverlap intentional exclusions documented**: 230-DefenderOverlap code now contains explicit comments listing SKUs that must NOT be added to the redundancy check: MDVM Premium add-on (E5 includes Core only; Premium tier is intentional), Defender Experts for Hunting/XDR (managed service, not a software overlap), and unassigned tenant-level MDO licenses held for shared mailbox coverage
 
 ### v0.8.3 — Financial accuracy and scenario interaction fixes
 

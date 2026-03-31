@@ -135,7 +135,7 @@
         $targetPrice = Get-SkuMonthlyPrice "SPE_F1"
         # Check if F1 suffices (no mailbox, no OneDrive needed)
         $isF1Target = $false
-        if ($ctx.EmailTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive) {
+        if ($ctx.EmailTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive) {
             $targetName = "M365 F1"
             $targetPrice = Get-SkuMonthlyPrice "M365_F1"
             $isF1Target = $true
@@ -147,7 +147,7 @@
         # Build notes
         $notes = [System.Collections.Generic.List[string]]::new()
         if ($isF1Target) {
-            $notes.Add("F1 has NO mailbox rights (Exchange Kiosk only for calendar in Teams) and NO OneDrive storage")
+            $notes.Add("F1 has NO mailbox rights (Exchange Kiosk only for calendar in Teams), NO OneDrive storage, SharePoint is READ-ONLY (no content creation or editing), and Office web apps are VIEW-ONLY (no document editing). F1 also has NO Power Apps/Automate rights (note: Power Platform usage is invisible to activity reports -- verify manually)")
         } else {
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) {
                 $notes.Add("mailbox $($ctx.MailboxSizeMB) MB (F3 Kiosk 2 GB limit: $(if ($ctx.MailboxSizeMB -le 2048) {'OK'} else {'OVER'}))")
