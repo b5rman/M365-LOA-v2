@@ -1050,6 +1050,15 @@ function Export-OptimizationSummaryText {
     }
 
     # ── MANUAL AUDIT CHECKLIST ──
+    if ($manualRules.Count -eq 0) {
+        [void]$sb.AppendLine("MANUAL AUDIT CHECKLIST: Not available.")
+        if (-not (Test-Path $rulePackPath)) {
+            [void]$sb.AppendLine("  LOA_RulePack_M365.json was not found. Place it alongside the script or in the output folder's parent directory.")
+        } else {
+            [void]$sb.AppendLine("  LOA_RulePack_M365.json was loaded but contained no manual check items.")
+        }
+        [void]$sb.AppendLine("")
+    }
     if ($manualRules.Count -gt 0) {
         [void]$sb.AppendLine("MANUAL AUDIT CHECKLIST ($($manualRules.Count) items):")
         [void]$sb.AppendLine("  The following checks require portal access and cannot be fully automated.")
