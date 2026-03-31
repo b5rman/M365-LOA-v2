@@ -91,12 +91,14 @@
             if ($ctx.IsAdmin) {
                 $rec2.Text = "AUTOMATION ACCOUNT - admin account$adminDisplay has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This could indicate a service/automation account. Review the account's purpose, ensure Conditional Access covers non-interactive flows, and consider converting to a dedicated Workload Identity."
                 $rec2.Savings = 0
+                $rec2.Confidence = 'Review'
+                $rec2.Tier       = 2
             } else {
                 $rec2.Text = "AUTOMATION ACCOUNT - user has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This could indicate a service/automation account, or a device with apps refreshing tokens. Review the account's purpose and consider converting to a dedicated Workload Identity. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                 $rec2.Savings = $ctx.AnnualCost
+                $rec2.Confidence = 'Medium'
+                $rec2.Tier       = 1
             }
-            $rec2.Confidence = 'Medium'
-            $rec2.Tier       = 1
             $results.Add($rec2)
         } elseif ($isServiceAccountByPattern -and -not $ctx.HasAnyActivity) {
             $hasSubTag = $true

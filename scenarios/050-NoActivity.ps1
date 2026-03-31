@@ -133,6 +133,7 @@
                 } else {
                     $rec.Text = "NO ACTIVITY - No M365 workload activity detected in report period, but user has recent activity ($activityStr). The current license includes Windows 365 Enterprise prerequisites - review whether the usage pattern justifies the current suite.$storageWarning$powerPlatNote$copilotNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                     $rec.Savings = 0
+                    $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                 }
             } else {
                 # Standard path: suggest E1 with compliance add-on costs
@@ -162,6 +163,7 @@
                 } else {
                     $rec.Text = "NO ACTIVITY - No M365 workload activity detected in report period, but user has recent activity ($activityStr). Review whether the current license is still needed.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                     $rec.Savings = 0
+                    $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                 }
             }
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
@@ -188,6 +190,7 @@
             $rec2.Tag = 'COLD_STORAGE'; $rec2.Category = 'No Activity'
             $rec2.Text = "EXPENSIVE COLD STORAGE - 0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license."
             $rec2.Savings = 0; $rec2.Confidence = 'High'; $rec2.Tier = 1
+            $rec2.Metadata = @{ NoActRightsizeSave = [decimal]0 }
             $results.Add($rec2)
         }
 

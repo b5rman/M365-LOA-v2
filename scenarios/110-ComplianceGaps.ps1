@@ -7,6 +7,7 @@
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if ($ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsPhoneResource) { return $null }
+        if (-not $ctx.IsAccountEnabled) { return $null }
 
         # Unlicensed regular users still get assessed for compliance gaps — the customer
         # needs to know if an unlicensed user is in CA/MDO/PIM scope (informational, savings=0)

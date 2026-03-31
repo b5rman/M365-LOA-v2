@@ -41,7 +41,8 @@ function Build-UserRow {
     $userEstimatedSavings = [decimal]0
     $userEstimatedCompCost = [decimal]0
     $userTier1Savings = $false
-    [decimal]$userNoActRightsizeSave = 0
+    [decimal]$userNoActRightsizeSave = -1  # -1 = not set; 0 = explicitly no savings; >0 = right-size amount
+    $hasNoActRightsizeMeta = $false
 
     if ($Recommendations) {
         foreach ($rec in $Recommendations) {
@@ -50,6 +51,7 @@ function Build-UserRow {
             # Track NO ACTIVITY right-sizing savings (CPC->E3 or standard->E1+compliance)
             if ($rec.Metadata -and $rec.Metadata.ContainsKey('NoActRightsizeSave')) {
                 $userNoActRightsizeSave = [decimal]$rec.Metadata['NoActRightsizeSave']
+                $hasNoActRightsizeMeta = $true
             }
         }
         # Detect Tier 1 via structured Recommendation.Tier property
@@ -57,9 +59,12 @@ function Build-UserRow {
             $userTier1Savings = $true
         }
         # Tier 1 override: use right-sizing amount when NO ACTIVITY used E1/E3 path, else full cost
+        # When NoActRightsizeSave is explicitly 0, the scenario evaluated right-sizing and found no savings
         if ($userTier1Savings) {
             if ($userNoActRightsizeSave -gt 0) {
                 $userEstimatedSavings = $userNoActRightsizeSave
+            } elseif ($hasNoActRightsizeMeta -and $userNoActRightsizeSave -eq 0) {
+                $userEstimatedSavings = 0
             } else {
                 $userEstimatedSavings = $ctx.AnnualCost
             }
