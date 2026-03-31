@@ -24,9 +24,11 @@
         # No active archive (E1 has limited archive)
         if ($ctx.ArchiveStatus -eq 'Active') { return $null }
 
-        # Suppress if already flagged for frontline or Tier 1
-        if ($priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+        # Suppress if already flagged for frontline, Tier 1, or arbitrage
+        if ($priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
+            $priorResults.ContainsKey('FRONTLINE_BLOCKED') -or $priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('E3_TO_E1')) { return $null }
 
         $e3Price = Get-SkuMonthlyPrice $userE3
         $e1Price = Get-SkuMonthlyPrice 'STANDARDPACK'

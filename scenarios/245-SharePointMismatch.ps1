@@ -20,7 +20,8 @@
 
         # Suppress if already flagged for Tier 1 removal or frontline
         if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
-            $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+            $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
+            $priorResults.ContainsKey('FRONTLINE_BLOCKED') -or $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
 
         # Suppress when user is anchored to E5 by active E5-exclusive workloads
         # In these cases "zero SharePoint" is noise — the user needs E5 regardless

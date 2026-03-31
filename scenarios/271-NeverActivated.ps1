@@ -34,7 +34,8 @@
         # Suppress if higher-priority scenarios already fired
         if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
-            $priorResults.ContainsKey('FRONTLINE')) { return $null }
+            $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
+            $priorResults.ContainsKey('FRONTLINE_BLOCKED')) { return $null }
 
         # Check how long ago the license was assigned (if available from LastLicenseChange)
         $licenseAge = ""
