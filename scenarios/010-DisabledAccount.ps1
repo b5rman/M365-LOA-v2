@@ -96,11 +96,19 @@
             # CA policies are irrelevant for disabled accounts (sign-in is blocked, CA can't enforce)
             # MDO policies protect the mailbox regardless of sign-in state (inbound email still flows)
             $compWarning = ""
+            $compParts = [System.Collections.Generic.List[string]]::new()
+            if ($ctx.CaPolicies) {
+                $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
+                [void]$compParts.Add("targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) (CA cannot enforce while sign-in is blocked -- consider excluding this account from CA scope)")
+            }
             if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage -and $ctx.MailboxType) {
                 $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
                 if ($mdoCount -gt 0) {
-                    $compWarning = " Note: this account has a mailbox covered by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) (requires MDO P1). Inbound email protection continues regardless of sign-in state -- review whether the account should be excluded from MDO policies before removing the license."
+                    [void]$compParts.Add("mailbox covered by $mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) (requires MDO P1 -- inbound email protection continues regardless of sign-in state)")
                 }
+            }
+            if ($compParts.Count -gt 0) {
+                $compWarning = " Note: this account is $($compParts -join '; and '). Review policy scope before removing the license."
             }
 
             $rec = [Recommendation]::new()
