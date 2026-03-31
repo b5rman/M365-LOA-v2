@@ -483,7 +483,20 @@ App registration\
 
 ## Version
 
-Current: **v0.8.2**
+Current: **v0.8.3**
+
+### v0.8.3 — Financial accuracy and scenario interaction fixes
+
+- **Savings inflation fix**: Tier-1 override now uses structured `.Tier` property instead of brittle text regex; review-only paths (NO_ACTIVITY right-size with no net savings, COLD_STORAGE, admin AUTOMATION_ACCOUNT) no longer inflate to full annual cost
+- **SkippedWarnings pipeline**: Data collection warnings from Graph/SKU/EXO/Entra modules now flow through to the summary report (DATA COLLECTION WARNINGS section)
+- **CloudLicensing CSV columns**: `Trial License` and `Cloud License Errors` now populated from actual Cloud Licensing API data instead of hardcoded placeholders
+- **Scenario suppression fixes**: Tier-2 right-sizing scenarios (Arbitrage, BusinessDowngrade, BundleConsolidation, Shelfware, SuiteInversion, FrankensteinSuite) now suppress when Tier-1 removal tags already fired, preventing contradictory recommendations
+- **FRONTLINE subtag suppression**: Downstream scenarios now check FRONTLINE_RESCUE and FRONTLINE_BLOCKED in addition to base FRONTLINE tag
+- **E3_TO_E1 deduplication**: 255-E3ToE1Downgrade now suppresses when 190-Arbitrage already emitted E3_TO_E1
+- **GuestReview B2B coverage**: 125-GuestReview now consumes `B2bGuestsCovered` to skip unnecessary Entra P1 alternative cost in covered tenants
+- **SKU list alignment**: 270-StaleActivation Apps-bearing SKU list aligned with 271-NeverActivated (3 missing Business SKUs added)
+- **ComplianceGaps disabled-account gate**: 110-ComplianceGaps no longer produces compliance-cost recs on disabled accounts
+- **ScenarioEngine noise reduction**: Removed redundant per-user `Write-Warning` calls (dependency skips, errors, unexpected types) that flooded console on large tenants
 
 ---
 
