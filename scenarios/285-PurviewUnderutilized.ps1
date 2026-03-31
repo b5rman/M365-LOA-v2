@@ -89,7 +89,7 @@
                     $e5Scoped = if ($compData.DlpE5ScopedWorkloads) { $compData.DlpE5ScopedWorkloads } else { "Teams Chat/Endpoint DLP" }
                     $e3Scoped = if ($compData.DlpE3ScopedWorkloads) { $compData.DlpE3ScopedWorkloads } else { "" }
                     $allScoped = @($e5Scoped, $e3Scoped) | Where-Object { $_ } | ForEach-Object { $_ -split ', ' } | Select-Object -Unique
-                    $rec.Text       = "PURVIEW DLP SCOPE WARNING - $($compData.DlpPolicyCount) DLP policies target $($allScoped -join ', ') but all are scoped to specific groups or sites (none tenant-wide). E5-exclusive DLP workloads ($e5Scoped) are in use, which justifies E5 licensing for users in scope. Review whether this user is included in the scoped policies, or consider broadening DLP coverage."
+                    $rec.Text       = "PURVIEW DLP SCOPE WARNING - the tenant has $($compData.DlpPolicyCount) DLP policies targeting $($allScoped -join ', '), but all are scoped to specific groups or sites (none are tenant-wide). E5-exclusive workloads ($e5Scoped) require E5 licensing for users in scope. This is a tenant-level observation -- the LOA cannot determine whether this specific user is included in the scoped policy groups. Verify DLP group membership in the Microsoft Purview compliance portal before considering any license changes for this user."
                     $rec.Confidence = 'Review'
                 } elseif ($compData.DlpHasE3Any) {
                     # Only E3-level workloads (Exchange/SharePoint/OneDrive) -- no Teams or Endpoint DLP
