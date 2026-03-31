@@ -330,7 +330,8 @@ function Export-OptimizationSummaryText {
         [Parameter()][int]$InactiveSignInDays = 30,
         [Parameter()][string]$Timestamp = (Get-Date -Format 'yyyyMMdd_HHmmss'),
         [Parameter()][hashtable]$SkuInventoryData = @{},
-        [Parameter()][PSCustomObject[]]$SubscribedSkus = @()
+        [Parameter()][PSCustomObject[]]$SubscribedSkus = @(),
+        [Parameter()][System.Collections.Generic.List[string]]$SkippedWarnings
     )
 
     $sb = [System.Text.StringBuilder]::new()
@@ -608,8 +609,9 @@ function Export-OptimizationSummaryText {
 
     # ── Data collection warnings from SkuInventoryData ──
     $dataWarnings = [System.Collections.Generic.List[string]]::new()
-    # (v0.8 does not accumulate skippedDataWarnings in the orchestrator yet;
-    #  this is a placeholder that reads from SkuInventoryData if available)
+    if ($SkippedWarnings -and $SkippedWarnings.Count -gt 0) {
+        foreach ($w in $SkippedWarnings) { [void]$dataWarnings.Add($w) }
+    }
 
     # ── Load manual audit checklist from LOA_RulePack_M365.json ──
     $manualRules = @()

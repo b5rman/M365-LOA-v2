@@ -119,8 +119,23 @@ function Build-UserRow {
     $cpcType      = if ($SkuInventoryData.LkpCloudPcType -and $SkuInventoryData.LkpCloudPcType.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcType[$upn] } else { "" }
 
     # -- Trial / Cloud Licensing flags --
-    $userIsOnTrial  = if ($SkuInventoryData.CloudLicensingData) { $false } else { $false }  # TODO: wire from cloud licensing
-    $userCloudErrors = ""  # TODO: wire from ClAssignmentErrors
+    $userIsOnTrial = $false
+    if ($SkuInventoryData.CloudLicensingLoaded -and $SkuInventoryData.CloudLicensingData -and $ctx.SkuList) {
+        foreach ($sku in $ctx.SkuList) {
+            if ($SkuInventoryData.CloudLicensingData.ContainsKey($sku) -and
+                $SkuInventoryData.CloudLicensingData[$sku].IsTrial) {
+                $userIsOnTrial = $true
+                break
+            }
+        }
+    }
+    $userCloudErrors = ""
+    if ($SkuInventoryData.CloudLicensingLoaded -and $SkuInventoryData.ClAssignmentErrors) {
+        $userId = if ($SkuInventoryData.UpnToId) { $SkuInventoryData.UpnToId[$upn] } else { $null }
+        if ($userId -and $SkuInventoryData.ClAssignmentErrors.ContainsKey($userId)) {
+            $userCloudErrors = ($SkuInventoryData.ClAssignmentErrors[$userId]) -join "; "
+        }
+    }
 
     # -- Disabled plans string --
     $disabledPlansStr = ""

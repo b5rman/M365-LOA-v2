@@ -112,23 +112,28 @@ Write-Log "Connected to tenant: $tenantDisplayName (EXO=$($ConnectionState.ExoCo
 # ==============================================================================
 # STAGE 3: DATA COLLECTION
 # ==============================================================================
+$SkippedWarnings = [System.Collections.Generic.List[string]]::new()
 
 # 3a. Graph reports (parallel download)
-$Reports = Get-GraphReports -ReportPeriod $ReportPeriod
+$Reports = Get-GraphReports -ReportPeriod $ReportPeriod -SkippedWarnings $SkippedWarnings
 $Lookups = Build-ReportLookups -Reports $Reports
 
 # 3b. SKU inventory, license maps, sign-in, Cloud PC
-$SkuInventoryData = Get-TenantSkuInventory -SkuData $SkuData -ConnectionState $ConnectionState
+$SkuInventoryData = Get-TenantSkuInventory -SkuData $SkuData -ConnectionState $ConnectionState -SkippedWarnings $SkippedWarnings
 
 # 3c. Exchange Online (mailbox types, MDO, holds, forwarding)
 $ExoData = Get-ExoData -ExoConnected $ConnectionState.ExoConnected -SkipEXO:(-not $ConnectionState.ExoConnected) `
-    -SkuInventoryData $SkuInventoryData
+    -SkuInventoryData $SkuInventoryData -SkippedWarnings $SkippedWarnings
 
 # 3d. Entra ID (users, admin roles, PIM, CA policies, Intune devices)
-$EntraData = Get-EntraData -SkuInventoryData $SkuInventoryData
+$EntraData = Get-EntraData -SkuInventoryData $SkuInventoryData -SkippedWarnings $SkippedWarnings
 
 # 3e. Compliance posture (DLP policies, sensitivity labels, retention policies)
 $ComplianceData = Get-CompliancePosture -ConnectionState $ConnectionState -SkipCompliance:$SkipEXO
+
+if ($SkippedWarnings.Count -gt 0) {
+    Write-Log "Data collection completed with $($SkippedWarnings.Count) warning(s)" -Level WARN
+}
 
 # ==============================================================================
 # STAGE 4: PER-USER ANALYSIS (Context Build -> Scenario Evaluation)
@@ -364,7 +369,8 @@ Export-ExecutiveSummaryCsv -SummaryRows $summaryRows -OutputFolder $OutputFolder
 Export-OptimizationSummaryText -UserRows $userRows -SummaryRows $summaryRows `
     -OutputFolder $OutputFolder -TenantDisplayName $tenantDisplayName `
     -ReportPeriod $ReportPeriod -InactiveSignInDays $InactiveSignInDays -Timestamp $ts `
-    -SkuInventoryData $SkuInventoryData -SubscribedSkus @($SkuInventoryData.SubscribedSkus)
+    -SkuInventoryData $SkuInventoryData -SubscribedSkus @($SkuInventoryData.SubscribedSkus) `
+    -SkippedWarnings $SkippedWarnings
 
 # ==============================================================================
 # 5g. Delta Report (if prior report specified)
