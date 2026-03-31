@@ -94,7 +94,7 @@ function kvTable(items, labelWidth = 5500, valueWidth = 3860) {
   return new Table({
     width: { size: totalWidth, type: WidthType.DXA },
     columnWidths: [labelWidth, valueWidth],
-    rows: items.filter(([k, v]) => v != null && v !== '' && !/^0\s/.test(String(v))).map(([k, v]) => new TableRow({
+    rows: items.filter(([k, v]) => v != null && v !== '').map(([k, v]) => new TableRow({
       children: [
         cell(k, { width: labelWidth, bold: true, size: 18, shading: LIGHT_BG }),
         cell(String(v), { width: valueWidth, size: 18 })
@@ -114,7 +114,7 @@ function dataTable(headers, rows, widths) {
         children: headers.map((h, i) => headerCell(h, widths[i]))
       }),
       ...rows.map(row => new TableRow({
-        children: row.map((val, i) => cell(String(val || ''), { width: widths[i], size: 18 }))
+        children: row.map((val, i) => cell(String(val ?? ''), { width: widths[i], size: 18 }))
       }))
     ]
   });

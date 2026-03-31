@@ -29,6 +29,8 @@ using module .\modules\Classes.psm1
     Days without sign-in to flag as dormant. Default: 30.
 .PARAMETER SkipEXO
     Skip Exchange Online data collection (no mailbox types, MDO, etc.).
+.PARAMETER SkipCompliance
+    Skip Security & Compliance posture collection (DLP, sensitivity labels, retention). Defaults to the value of -SkipEXO if not specified.
 .PARAMETER VerboseLog
     Enable DEBUG-level logging for per-user/per-scenario tracing.
 .PARAMETER NoHeatmap
@@ -44,6 +46,7 @@ param(
     [string]$ReportPeriod = 'D90',
     [int]$InactiveSignInDays = 30,
     [switch]$SkipEXO,
+    [switch]$SkipCompliance,
     [switch]$VerboseLog,
     [switch]$NoHeatmap,
     [string]$PriorReportPath
@@ -129,7 +132,8 @@ $ExoData = Get-ExoData -ExoConnected $ConnectionState.ExoConnected -SkipEXO:(-no
 $EntraData = Get-EntraData -SkuInventoryData $SkuInventoryData -SkippedWarnings $SkippedWarnings
 
 # 3e. Compliance posture (DLP policies, sensitivity labels, retention policies)
-$ComplianceData = Get-CompliancePosture -ConnectionState $ConnectionState -SkipCompliance:$SkipEXO
+$skipComplianceEffective = if ($PSBoundParameters.ContainsKey('SkipCompliance')) { $SkipCompliance } else { $SkipEXO }
+$ComplianceData = Get-CompliancePosture -ConnectionState $ConnectionState -SkipCompliance:$skipComplianceEffective
 
 if ($SkippedWarnings.Count -gt 0) {
     Write-Log "Data collection completed with $($SkippedWarnings.Count) warning(s)" -Level WARN
