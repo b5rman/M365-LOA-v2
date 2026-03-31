@@ -23,11 +23,17 @@
         $daysSinceSignIn = $ctx.DaysSinceSignIn
         $inactiveDays = if ($tenant -and $tenant.ContainsKey('InactiveSignInDays')) { $tenant.InactiveSignInDays } else { 30 }
 
-        # Policy dependency note (CA/MDO)
-        $policyNotes = @()
-        if ($ctx.MatchedScopedCaPolicy -or $ctx.CaPolicies) { $policyNotes += "Conditional Access policies" }
-        if ($ctx.MdoCoverageNonBuiltIn) { $policyNotes += "Defender for Office 365 policies" }
-        $policyWarning = if ($policyNotes.Count -gt 0) { " Note: this user is covered by $($policyNotes -join ' and '). Removing the license may affect security/compliance posture - review policy dependencies before acting." } else { "" }
+        # Policy dependency note (CA/MDO) with counts
+        $policyNotes = [System.Collections.Generic.List[string]]::new()
+        if ($ctx.CaPolicies) {
+            $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
+            [void]$policyNotes.Add("$caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) (requires Entra P1)")
+        }
+        if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
+            $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+            if ($mdoCount -gt 0) { [void]$policyNotes.Add("$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) (requires MDO P1)") }
+        }
+        $policyWarning = if ($policyNotes.Count -gt 0) { " Note: this user is covered by $($policyNotes -join ' and '). Removing the license may affect security/compliance posture -- review policy dependencies before acting." } else { "" }
 
         # Service account UPN pattern detection
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
