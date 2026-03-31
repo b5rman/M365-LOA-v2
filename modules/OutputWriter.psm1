@@ -52,9 +52,8 @@ function Build-UserRow {
                 $userNoActRightsizeSave = [decimal]$rec.Metadata['NoActRightsizeSave']
             }
         }
-        # Detect Tier 1 tags via regex with negative lookahead (matches monolith)
-        $recJoined = ($Recommendations | ForEach-Object { $_.Text }) -join " | "
-        if ($recJoined -match '(^|\| )(DORMANT(?! CLOUD PC| ADMIN)|DISABLED ACCOUNT|DISABLED SHARED MAILBOX|NEVER SIGNED IN|NO ACTIVITY|INACTIVE HOLD|BACKGROUND SYNC ONLY|EXPENSIVE COLD STORAGE|GUEST ACCOUNT REVIEW|AUTOMATION ACCOUNT|DORMANT ADMIN REVIEW|FORWARDING MAILBOX REVIEW|EXCHANGE STANDALONE REVIEW|UNLICENSED WITH DATA|INACTIVE MAILBOX|UNLICENSED OD DATA)') {
+        # Detect Tier 1 via structured Recommendation.Tier property
+        if ($Recommendations | Where-Object { $_.Tier -eq 1 }) {
             $userTier1Savings = $true
         }
         # Tier 1 override: use right-sizing amount when NO ACTIVITY used E1/E3 path, else full cost
