@@ -7,6 +7,7 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        if (-not $ctx.IsAccountEnabled) { return $null }
 
         $fSeriesSkus = @("SPE_F1","M365_F1","DESKLESSPACK")
         $userFSku = $ctx.SkuList | Where-Object { $_ -in $fSeriesSkus } | Select-Object -First 1

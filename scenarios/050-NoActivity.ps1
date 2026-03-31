@@ -190,7 +190,6 @@
             $rec2.Tag = 'COLD_STORAGE'; $rec2.Category = 'No Activity'
             $rec2.Text = "EXPENSIVE COLD STORAGE - 0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license."
             $rec2.Savings = 0; $rec2.Confidence = 'High'; $rec2.Tier = 1
-            $rec2.Metadata = @{ NoActRightsizeSave = [decimal]0 }
             $results.Add($rec2)
         }
 

@@ -29,8 +29,10 @@
         }
 
         # Suppress if already flagged for Tier 1 removal or E5 Voice already covers this
-        if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('E5_VOICE')) { return $null }
+        if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('E5_VOICE')) { return $null }
 
         $e5Name = Resolve-SkuFriendlyName $userE5
         $e5Price = Get-SkuMonthlyPrice $userE5

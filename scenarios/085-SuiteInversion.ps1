@@ -9,6 +9,7 @@
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
         # Suppress if already flagged for removal by Tier 1
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
         $e3Suites = $tenant.SkuData.E3Suites
         $e5AddOns = $tenant.SkuData.E5AddOns

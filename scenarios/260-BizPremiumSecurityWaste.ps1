@@ -22,7 +22,9 @@
         if ($ctx.MatchedScopedCaPolicy) { return $null }
 
         # Suppress if already flagged
-        if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
+        if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
             $priorResults.ContainsKey('BIZ_DOWNGRADE')) { return $null }
 
         $premPrice = Get-SkuMonthlyPrice $userBizPrem
