@@ -47,11 +47,6 @@
         if ($hasInteractiveActivity -or $ctx.HasAnyActivity) {
             # Build specific activity details
             $activityDetails = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.EmailSend -gt 0) { [void]$activityDetails.Add("$($ctx.EmailSend) emails sent") }
-            if ($ctx.EmailReceive -gt 0 -and $ctx.EmailSend -eq 0) { [void]$activityDetails.Add("$($ctx.EmailReceive) emails received (passive)") }
-            if ($ctx.TeamsTotal -gt 0) { [void]$activityDetails.Add("$($ctx.TeamsTotal) Teams interactions") }
-            if ($ctx.ODTotal -gt 0) { [void]$activityDetails.Add("$($ctx.ODTotal) OneDrive actions") }
-            if ($ctx.SPTotal -gt 0) { [void]$activityDetails.Add("$($ctx.SPTotal) SharePoint actions") }
             if ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) { [void]$activityDetails.Add("desktop app usage") }
             if ($ctx.UsesWeb -or $ctx.TeamsUsesWeb) { [void]$activityDetails.Add("web app usage") }
             if ($ctx.UsesMobile -or $ctx.TeamsUsesMobile) { [void]$activityDetails.Add("mobile app usage") }
@@ -61,7 +56,9 @@
             $rec.Tag        = 'STALE_SIGNIN'
             $rec.Category   = 'Stale Sign-In'
             $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
-            $rec.Text       = "STALE SIGN-IN - no interactive sign-in for $daysSinceSignIn days, however M365 workload activity was detected in the last $rpDays days$activityStr. Review sign-in hygiene but do not remove the license."
+            # Full workload summary for consultant reference
+            $wlSummary = " Workload activity (last ${rpDays}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
+            $rec.Text       = "STALE SIGN-IN - no interactive sign-in for $daysSinceSignIn days, however M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary Review sign-in hygiene before considering removing the license."
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 2
