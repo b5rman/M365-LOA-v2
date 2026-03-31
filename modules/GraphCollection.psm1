@@ -229,7 +229,8 @@ function Get-GraphReports {
 
         Write-Log "Copilot CSV raw size: $($copilotRaw.Length) chars"
 
-        if ($copilotRaw.TrimStart()[0] -eq '{') {
+        $copilotTrimmed = $copilotRaw.TrimStart()
+        if ($copilotTrimmed.Length -gt 0 -and $copilotTrimmed[0] -eq '{') {
             Write-Log "Copilot response is JSON - remapping camelCase fields"
             $copilotJson = ConvertFrom-Json $copilotRaw
             $copilotUsageDetail = @($copilotJson.value | ForEach-Object {

@@ -298,7 +298,7 @@ function Get-TenantSkuInventory {
                     $_curRank = if ($_subStateRank.ContainsKey($existing.Status)) { $_subStateRank[$existing.Status] } else { 99 }
                     if ($_newRank -lt $_curRank) { $existing.Status = $subStatus }
                     if ($subLifecycle) {
-                        if (-not $existing.NextLifecycle -or ([datetime]$subLifecycle -gt [datetime]$existing.NextLifecycle)) {
+                        if (-not $existing.NextLifecycle -or ([datetime]$subLifecycle -lt [datetime]$existing.NextLifecycle)) {
                             $existing.NextLifecycle = $subLifecycle
                         }
                     }
@@ -437,8 +437,8 @@ function Get-TenantSkuInventory {
             try { $g = Invoke-GraphWithRetry -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$gid?`$select=displayName"; $groupNameCache[$gid] = $g['displayName'] }
             catch { $groupNameCache[$gid] = $gid }
         }
-        $signInDataLoaded = $true
-        Write-Host "  Sign-in: $($lkpSignIn.Count), Lic-assignment: $($lkpLicAssignment.Count), $($groupIds.Count) group(s). ($betaPageCount pages)" -ForegroundColor Green
+        $signInDataLoaded = ($lkpSignIn.Count -gt 0)
+        Write-Host "  Sign-in: $($lkpSignIn.Count)$(if (-not $signInDataLoaded) { ' [WARNING: no signInActivity data found]' }), Lic-assignment: $($lkpLicAssignment.Count), $($groupIds.Count) group(s). ($betaPageCount pages)" -ForegroundColor $(if ($signInDataLoaded) { 'Green' } else { 'Yellow' })
     } catch {
         Write-Log "Failed to retrieve beta user data" -Level ERROR -ErrorRecord $_
         Write-Warning "  Could not retrieve beta user data: $($_.Exception.Message)"
