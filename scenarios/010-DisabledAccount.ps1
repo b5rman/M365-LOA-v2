@@ -93,18 +93,15 @@
         # Standard disabled account with paid license
         if ($userAnnualCost -gt 0 -or $ctx.HasUnknownSku) {
             # Build compliance dependency note
-            $compNotes = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.CaPolicies) {
-                $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count
-                [void]$compNotes.Add("targeted by $caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) (requires Entra P1)")
-            }
-            if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
+            # CA policies are irrelevant for disabled accounts (sign-in is blocked, CA can't enforce)
+            # MDO policies protect the mailbox regardless of sign-in state (inbound email still flows)
+            $compWarning = ""
+            if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage -and $ctx.MailboxType) {
                 $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
-                if ($mdoCount -gt 0) { [void]$compNotes.Add("covered by $mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) (requires MDO P1)") }
+                if ($mdoCount -gt 0) {
+                    $compWarning = " Note: this account has a mailbox covered by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) (requires MDO P1). Inbound email protection continues regardless of sign-in state -- review whether the account should be excluded from MDO policies before removing the license."
+                }
             }
-            $compWarning = if ($compNotes.Count -gt 0) {
-                " Note: this account is $($compNotes -join ' and '). Removing the license may break policy compliance -- review whether the account may need to be excluded from these policies first."
-            } else { "" }
 
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT'
