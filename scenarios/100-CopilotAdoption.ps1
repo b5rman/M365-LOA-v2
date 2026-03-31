@@ -30,17 +30,14 @@
         if ($hasCopilotProd -or $hasCopilotBusiness -or $hasCopilotAny) {
             $copilotVariant = if ($hasCopilotBusiness) { "M365 Copilot (Business)" } else { "M365 Copilot" }
 
-            # Prerequisite check: Copilot requires E3/E5, Business Standard/Premium, or Education A3/A5
-            $copilotBaseSkus = if ($tenant.SkuData.ContainsKey('CopilotBaseSkus')) { $tenant.SkuData.CopilotBaseSkus } else {
-                @("SPE_E3","SPE_E5","MICROSOFT365_E3","MICROSOFT365_E5","ENTERPRISEPACK","ENTERPRISEPREMIUM",
-                  "SPB","O365_BUSINESS_PREMIUM","Microsoft_365_E3_Extra_Features",
-                  "M365EDU_A3_FACULTY","M365EDU_A5_FACULTY","M365EDU_A3_STUDENT","M365EDU_A5_STUUSEBNFT")
-            }
-            $hasValidBase = @($ctx.SkuList | Where-Object { $_ -in $copilotBaseSkus }).Count -gt 0
+            # Prerequisite check: Copilot requires any paid non-Copilot license (data-driven via FreeSkuSet)
+            $freeSkuSet = if ($tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+            $allCopilotSkus = @($copilotProductivitySkus) + @($copilotBusinessSkus) + @($copilotSecuritySkus) + @($copilotStudioSkus)
+            $hasValidBase = @($ctx.SkuList | Where-Object { -not $freeSkuSet.Contains($_) -and $_ -notin $allCopilotSkus }).Count -gt 0
             if (-not $hasValidBase) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'COPILOT_PREREQUISITE'; $rec.Category = 'Copilot Adoption'
-                $rec.Text = "COPILOT PREREQUISITE MISSING - $copilotVariant assigned but no valid base license (E3/E5, Business Standard/Premium, or Education A3/A5). Copilot will not function. Consider assigning a qualifying base license or reallocating the Copilot license."
+                $rec.Text = "COPILOT PREREQUISITE MISSING - $copilotVariant assigned but no qualifying base license detected. Copilot requires at least one paid M365/O365 plan (E1-E5, F1/F3, Business Basic/Standard/Premium, Education A1-A5, Apps, or standalone Exchange/SharePoint/Teams). Consider assigning a qualifying base license or reallocating the Copilot license."
                 $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             } else {
