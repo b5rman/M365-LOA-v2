@@ -15,7 +15,8 @@
         # Must have an Apps-bearing SKU
         $appsSkus = @('SPE_E3','SPE_E5','MICROSOFT365_E3','MICROSOFT365_E5',
             'ENTERPRISEPACK','ENTERPRISEPREMIUM','OFFICESUBSCRIPTION',
-            'O365_BUSINESS_PREMIUM','SPB','SMB_BUSINESS')
+            'O365_BUSINESS_PREMIUM','SPB','SMB_BUSINESS','O365_BUSINESS',
+            'SMB_BUSINESS_PREMIUM','M365_BUSINESS_PREMIUM')
         $hasAppsSku = @($ctx.SkuList | Where-Object { $_ -in $appsSkus }).Count -gt 0
         if (-not $hasAppsSku) { return $null }
 

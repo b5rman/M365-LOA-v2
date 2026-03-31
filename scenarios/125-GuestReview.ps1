@@ -10,6 +10,8 @@
         if (-not $ctx.IsGuest) { return $null }
         if (-not $ctx.IsLicensed) { return $null }
 
+        $b2bGuestsCovered = if ($tenant -and $tenant.ContainsKey('B2bGuestsCovered')) { $tenant.B2bGuestsCovered } else { $false }
+
         # Free SKU path - no financial waste
         if ($ctx.AnnualCost -le 0) {
             $rec = [Recommendation]::new()
@@ -27,7 +29,11 @@
         $notes = [System.Collections.Generic.List[string]]::new()
         if ($hasCA) {
             $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
-            [void]$notes.Add("targeted by $caCount Conditional Access policy/policies (requires Entra ID P1)")
+            if ($b2bGuestsCovered) {
+                [void]$notes.Add("targeted by $caCount CA policy/policies (Entra P1 coverage provided by tenant B2B guest entitlement)")
+            } else {
+                [void]$notes.Add("targeted by $caCount Conditional Access policy/policies (requires Entra ID P1)")
+            }
         }
         if ($hasMDO) { [void]$notes.Add("covered by Defender for Office 365 policies (requires MDO P1)") }
         if ($hasMailbox) {
@@ -44,7 +50,7 @@
             [decimal]$altMonthly = 0
             $altParts = [System.Collections.Generic.List[string]]::new()
 
-            if ($hasCA) {
+            if ($hasCA -and -not $b2bGuestsCovered) {
                 $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
                 $altMonthly += $p1Price
                 [void]$altParts.Add("Entra ID P1 ($E$($p1Price.ToString('N2'))/mo)")
