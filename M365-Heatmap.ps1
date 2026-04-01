@@ -839,6 +839,90 @@ $_tagDisplayJs = @{}
 foreach ($k in $_tagDisplayMap.Keys) { $_tagDisplayJs[$k] = $_tagDisplayMap[$k] }
 $jsTagDisplayLabels = To-JsonString $_tagDisplayJs
 
+# Build tag → colour style map (assigns colours by category group from our palette)
+$_colorPalette = @{
+    # Teal — dormant / inactive / removal candidates (Tier 1 quick wins)
+    teal    = @{ border='#3ddad7'; bg='rgba(61,218,215,.12)'; text='#3ddad7' }
+    # Peach/orange — compliance / security / warnings (Tier 3)
+    peach   = @{ border='#ff9f80'; bg='rgba(255,159,128,.12)'; text='#ff9f80' }
+    # Purple — right-sizing / frontline / downgrades (Tier 2)
+    purple  = @{ border='#8b7ed8'; bg='rgba(139,126,216,.12)'; text='#8b7ed8' }
+    # Deep teal — Copilot
+    dteal   = @{ border='#2ec4b6'; bg='rgba(46,196,182,.12)'; text='#2ec4b6' }
+    # Steel blue — admin / duplicates / overlaps / bundles
+    steel   = @{ border='#5b89b6'; bg='rgba(91,137,182,.12)'; text='#5b89b6' }
+    # Pink — storage / data risk
+    pink    = @{ border='#ef6ea7'; bg='rgba(239,110,167,.12)'; text='#ef6ea7' }
+    # Gold — usage observations / reviews
+    gold    = @{ border='#ffd166'; bg='rgba(255,209,102,.12)'; text='#ffd166' }
+    # Muted — data gaps / informational
+    muted   = @{ border='#6a6a8e'; bg='rgba(106,106,142,.12)'; text='#6a6a8e' }
+}
+$_tagColorAssignment = @{
+    # Tier 1 — teal (removal candidates)
+    'DISABLED_ACCOUNT'='teal'; 'DISABLED_ACCOUNT_REVIEW'='teal'; 'DISABLED_SHARED_MAILBOX'='teal'
+    'DORMANT'='teal'; 'DORMANT_ADMIN'='teal'; 'STALE_SIGNIN'='teal'
+    'NEVER_SIGNED_IN'='teal'; 'NO_ACTIVITY'='teal'; 'BACKGROUND_SYNC'='teal'; 'COLD_STORAGE'='teal'
+    'INACTIVE_HOLD'='teal'; 'GUEST_REVIEW'='teal'
+    'UNLICENSED_DATA'='teal'; 'INACTIVE_MAILBOX_FREE'='teal'; 'UNLICENSED_OD_DATA'='teal'
+    'EXO_SHELFWARE'='teal'; 'COPILOT_RECLAIM'='dteal'
+    # Tier 1 — steel (admin/automation/shared)
+    'ADMIN_REVIEW'='steel'; 'AUTOMATION_ACCOUNT'='steel'; 'NON_HUMAN_PREMIUM'='steel'
+    'SHARED_MAILBOX'='steel'; 'SHARED_MAILBOX_HOLD'='steel'
+    'LEGACY_SERVICE'='steel'; 'FORWARDING_MAILBOX'='steel'
+    # Tier 2 — purple (right-sizing / frontline / downgrades)
+    'FRONTLINE'='purple'; 'FRONTLINE_RESCUE'='purple'; 'FRONTLINE_BLOCKED'='purple'
+    'FRONTLINE_COMPLIANCE'='purple'; 'FRANKENSTEIN'='purple'; 'FRANKENSTEIN_FRONTLINE'='purple'
+    'FRANKENSTEIN_BUNDLE'='purple'; 'INACTIVE_ADDON'='purple'; 'SHELFWARE'='purple'
+    'BIZ_DOWNGRADE'='purple'; 'BIZ_BASIC_REVIEW'='purple'; 'BIZ_PREMIUM_WASTE'='purple'
+    'E3_TO_E1'='purple'; 'F3_TO_F1'='purple'; 'EXO_RIGHTSIZE'='purple'; 'EXO_KIOSK'='purple'
+    'ENTRA_P2_DOWNGRADE'='purple'; 'STANDALONE_APPS'='purple'
+    'STALE_ACTIVATION'='purple'; 'NEVER_ACTIVATED'='purple'
+    # Tier 2 — steel (duplicates / overlaps / bundles)
+    'DUPLICATE'='steel'; 'DUPLICATE_REVIEW'='steel'; 'OVERLAPPING'='steel'
+    'SUITE_INVERSION'='steel'; 'BUNDLE'='steel'; 'BUNDLE_OPPORTUNITY'='steel'
+    'ARBITRAGE'='steel'; 'E1_TO_BASIC'='steel'; 'APPS_ARBITRAGE'='steel'
+    'DEFENDER_OVERLAP'='steel'; 'ENTRA_SUITE_OVERLAP'='steel'; 'ENTRA_BUNDLE'='steel'
+    'INTUNE_SUITE_OVERLAP'='steel'; 'PBI_PRO_WASTE'='steel'; 'PBI_OVERLAP'='steel'
+    'ARCHIVE_WASTE'='steel'; 'REDUNDANT_ARCHIVE'='steel'; 'OVER_LICENSED_ARCHIVE'='steel'
+    'VIRAL_CLEANUP'='steel'
+    # Tier 2 — gold (reviews / observations / usage)
+    'TEAMS_UNBUNDLING'='gold'; 'E5_VOICE'='gold'; 'AUDIO_CONF_SHELFWARE'='gold'
+    'TEAMS_PHONE'='gold'; 'TEAMS_PHONE_RIGHTSIZE'='gold'; 'CALLING_PLAN_SHELFWARE'='gold'
+    'WINDOWS_WASTE'='gold'; 'VISIO_SEEDED'='gold'; 'INTUNE_SHELFWARE'='gold'
+    'SPO_PLAN_MISMATCH'='gold'; 'PBI_REVIEW'='gold'; 'E5_CONSOLIDATION'='gold'
+    'USAGE_OBSERVATION'='gold'; 'NO_APP_CLIENT'='gold'; 'WEB_MOBILE_ONLY'='gold'
+    'LOW_EXCHANGE'='gold'; 'LOW_TEAMS'='gold'; 'EXTERNAL_SHARING'='gold'
+    # Copilot — deep teal
+    'COPILOT_WATCHLIST'='dteal'; 'COPILOT_PREREQUISITE'='dteal'; 'COPILOT_ACTIVE'='dteal'
+    'COPILOT_STUDIO'='dteal'; 'COPILOT_SECURITY'='dteal'
+    'AI_ADDON_OVERLAP'='dteal'; 'AI_OVERLAP_REVIEW'='dteal'
+    # Tier 3 — peach (compliance / security)
+    'COMPLIANCE_GAP'='peach'; 'PIM_COMPLIANCE'='peach'; 'CA_COMPLIANCE'='peach'
+    'MDO_COMPLIANCE'='peach'; 'CA_MDO_COMBINED'='peach'; 'RISK_CA_COMPLIANCE'='peach'
+    'SECURITY_GAP'='peach'; 'DEFENDER_REVIEW'='peach'; 'COMPLIANCE_COVERAGE'='peach'
+    'INTUNE_ENROLLMENT_GAP'='peach'; 'CLOUD_LICENSING'='peach'; 'TRIAL_LICENSE'='peach'
+    'PURVIEW_UNDERUTILIZED'='peach'; 'PURVIEW_DLP_OVERLAP'='peach'
+    'PURVIEW_DLP_SCOPE'='peach'; 'PURVIEW_DLP_EXCLUDED'='peach'
+    # Tier 3 — pink (storage / data risk)
+    'MAILBOX_STORAGE'='pink'; 'ONEDRIVE_STORAGE'='pink'; 'STORAGE_WARNING'='pink'
+    'OD_KIOSK_WASTE'='pink'
+    # Cloud PC — teal
+    'CPC_NEVER_SIGNED_IN'='teal'; 'CPC_LOW_USAGE'='gold'; 'CPC_DORMANT'='teal'; 'CPC_PREREQUISITE'='peach'
+    # Room/equipment
+    'ROOM_EQUIPMENT'='steel'
+    # Data gaps
+    'DATA_GAP'='muted'
+}
+$_tagStyleMap = @{}
+foreach ($tag in $_tagColorAssignment.Keys) {
+    $colorKey = $_tagColorAssignment[$tag]
+    if ($_colorPalette.ContainsKey($colorKey)) {
+        $_tagStyleMap[$tag] = $_colorPalette[$colorKey]
+    }
+}
+$jsTagLabelStyleMap = To-JsonString $_tagStyleMap
+
 # ── HTML generation ───────────────────────────────────────────────────────────
 Write-Host "  Building HTML..." -ForegroundColor Gray
 
@@ -1329,7 +1413,7 @@ function renderCatBadge(category) {
     }
   }
   const s = renderCatBadge._colorCache[category] || { bg:'rgba(72,52,154,.15)', text:'#9898b8' };
-  return '<span style="display:inline-block;background:'+s.bg+';color:'+s.text+';font-size:10px;font-weight:700;padding:2px 6px;border-radius:3px;letter-spacing:0.3px;white-space:nowrap">'+escHtml(category)+'</span>';
+  return '<span style="display:inline-block;background:'+s.bg+';color:'+s.text+';font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;letter-spacing:0.3px;white-space:nowrap">'+escHtml(category)+'</span>';
 }
 function renderTags(tags, maxTags) {
   const arr = Array.isArray(tags) ? tags : (tags ? [tags] : []);
@@ -1349,7 +1433,7 @@ function renderTags(tags, maxTags) {
   // Render with identical style to assessment card label badges
   let html = visible.map(t => {
     const s = renderTags._colorCache[t] || { bg:'rgba(72,52,154,.15)', text:'#9898b8', border:'#48349a' };
-    return '<span style="display:inline-block;background:'+s.bg+';color:'+s.text+';font-size:10px;font-weight:700;padding:2px 6px;border-radius:3px;margin-left:4px;letter-spacing:0.3px;white-space:nowrap">'+escHtml(t)+'</span>';
+    return '<span style="display:inline-block;background:'+s.bg+';color:'+s.text+';font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;margin-left:4px;letter-spacing:0.3px;white-space:nowrap">'+escHtml(t)+'</span>';
   }).join('');
   if (overflow > 0) {
     html += '<span style="display:inline-block;font-size:10px;color:#6a6a8e;margin-left:4px">+'+overflow+' more</span>';
@@ -1593,34 +1677,12 @@ function styleNotes(html) {
     // Close the div: match from the callout open tag to end of string or next callout/pipe
     .replace(/(<div style="margin-top:6px[^>]*><strong>\w+:<\/strong>\s*)([\s\S]*?)(?=<div style="margin-top:6px|$)/g, '$1$2</div>');
 }
-// Tag → customer-facing display label for assessment card badges (injected from $_tagDisplayMap)
-// (TAG_DISPLAY_LABELS is declared in the interpolated section above)
-// Tag → label style color (maps tag to the existing REC_LABEL_COLORS keys)
-const TAG_LABEL_STYLE_MAP = {
-  'STALE_SIGNIN':'STALE SIGN-IN', 'DORMANT':'DORMANT', 'DORMANT_ADMIN':'DORMANT ADMIN',
-  'NO_ACTIVITY':'NO ACTIVITY', 'NEVER_SIGNED_IN':'NEVER SIGNED IN',
-  'DISABLED_ACCOUNT':'DISABLED ACCOUNT', 'DISABLED_ACCOUNT_REVIEW':'DISABLED ACCOUNT',
-  'DISABLED_SHARED_MAILBOX':'DISABLED ACCOUNT',
-  'BACKGROUND_SYNC':'BACKGROUND SYNC ONLY', 'COLD_STORAGE':'EXPENSIVE COLD STORAGE',
-  'FORWARDING_MAILBOX':'FORWARDING MAILBOX',
-  'SHARED_MAILBOX':'SHARED MAILBOX', 'SHARED_MAILBOX_HOLD':'SHARED MAILBOX HOLD',
-  'AUTOMATION_ACCOUNT':'AUTOMATION ACCOUNT', 'LEGACY_SERVICE':'LEGACY SERVICE ACCOUNT',
-  'ADMIN_REVIEW':'ADMIN', 'NON_HUMAN_PREMIUM':'NON-HUMAN ACCOUNT REVIEW',
-  'GUEST_REVIEW':'GUEST ACCOUNT',
-  'DUPLICATE':'DUPLICATE COVERAGE', 'DUPLICATE_REVIEW':'DUPLICATE REVIEW',
-  'OVERLAPPING':'OVERLAPPING LICENSE', 'SUITE_INVERSION':'SUITE INVERSION',
-  'BUNDLE':'BUNDLE CONSOLIDATION', 'BUNDLE_OPPORTUNITY':'BUNDLE OPPORTUNITY',
-  'FRONTLINE':'FRONTLINE CANDIDATE', 'FRONTLINE_RESCUE':'FRONTLINE RESCUE',
-  'FRANKENSTEIN':'FRONTLINE ADD-ON STACKING', 'FRANKENSTEIN_FRONTLINE':'FRONTLINE ADD-ON STACKING',
-  'INACTIVE_ADDON':'INACTIVE ADD-ON', 'SHELFWARE':'INACTIVE ADD-ON',
-  'COPILOT_RECLAIM':'COPILOT RECLAIM', 'COPILOT_WATCHLIST':'COPILOT WATCHLIST',
-  'COPILOT_PREREQUISITE':'COPILOT PREREQUISITE', 'COPILOT_STUDIO':'COPILOT STUDIO',
-  'DATA_GAP':'DATA GAP',
-};
+// TAG_DISPLAY_LABELS is declared in the interpolated section above.
+// TAG_LABEL_STYLE_MAP: maps every raw tag to a colour style object.
+// Generated from PowerShell to cover all tags.
+const TAG_LABEL_STYLE_MAP = $jsTagLabelStyleMap;
 function getTagLabelStyle(tag) {
-  const styleKey = TAG_LABEL_STYLE_MAP[tag];
-  if (styleKey && REC_LABEL_COLORS[styleKey]) return REC_LABEL_COLORS[styleKey];
-  return { border:'#48349a', bg:'rgba(72,52,154,.15)', text:'#9898b8' };
+  return TAG_LABEL_STYLE_MAP[tag] || { border:'#48349a', bg:'rgba(72,52,154,.15)', text:'#9898b8' };
 }
 function formatRec(raw, tags) {
   if (!raw) return '<span style="color:#6a6a8e">No assessment text available.</span>';
@@ -1644,7 +1706,7 @@ function formatRec(raw, tags) {
       const label = TAG_DISPLAY_LABELS[tag] || tag.replace(/_/g, ' ');
       const ls = getTagLabelStyle(tag);
       return '<li style="margin-bottom:12px;padding:8px 10px;background:#181835;border-radius:6px;border-left:3px solid ' + ls.border + '">'
-        + '<span style="display:inline-block;background:' + ls.bg + ';color:' + ls.text + ';font-size:10px;font-weight:700;padding:2px 6px;border-radius:3px;margin-bottom:4px;letter-spacing:0.3px">' + escHtml(label) + '</span>'
+        + '<span style="display:inline-block;background:' + ls.bg + ';color:' + ls.text + ';font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;margin-bottom:4px;letter-spacing:0.3px">' + escHtml(label) + '</span>'
         + '<br><span style="color:#9898b8;line-height:1.6;font-size:12.5px">' + bodyHtml + '</span>'
         + amountHtml
         + '</li>';
