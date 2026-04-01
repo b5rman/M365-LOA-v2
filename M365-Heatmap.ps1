@@ -1331,9 +1331,10 @@ function renderCatBadge(category) {
   const s = renderCatBadge._colorCache[category] || { bg:'rgba(72,52,154,.15)', text:'#9898b8' };
   return '<span style="display:inline-block;background:'+s.bg+';color:'+s.text+';font-size:10px;font-weight:700;padding:2px 6px;border-radius:3px;letter-spacing:0.3px;white-space:nowrap">'+escHtml(category)+'</span>';
 }
-function renderTags(tags) {
+function renderTags(tags, maxTags) {
   const arr = Array.isArray(tags) ? tags : (tags ? [tags] : []);
   if (!arr.length) return '';
+  const limit = maxTags || 2;  // default: show max 2 secondary tags (3 total with primary)
   // Build reverse map: display name -> colour from TAG_DISPLAY_LABELS + getTagLabelStyle
   if (!renderTags._colorCache) {
     renderTags._colorCache = {};
@@ -1343,11 +1344,17 @@ function renderTags(tags) {
       }
     }
   }
+  const visible = arr.slice(0, limit);
+  const overflow = arr.length - limit;
   // Render with identical style to assessment card label badges
-  return arr.map(t => {
+  let html = visible.map(t => {
     const s = renderTags._colorCache[t] || { bg:'rgba(72,52,154,.15)', text:'#9898b8', border:'#48349a' };
     return '<span style="display:inline-block;background:'+s.bg+';color:'+s.text+';font-size:10px;font-weight:700;padding:2px 6px;border-radius:3px;margin-left:4px;letter-spacing:0.3px;white-space:nowrap">'+escHtml(t)+'</span>';
   }).join('');
+  if (overflow > 0) {
+    html += '<span style="display:inline-block;font-size:10px;color:#6a6a8e;margin-left:4px">+'+overflow+' more</span>';
+  }
+  return html;
 }
 function cleanBody(s) {
   // Replace em-dashes and double hyphens with commas
@@ -1876,7 +1883,7 @@ function showUserDetail(u) {
       </div>
       <div class="modal-field">
         <div class="mf-label">Category</div>
-        <div class="mf-value">${renderCatBadge(u.Category)}${renderTags(u.Tags)}</div>
+        <div class="mf-value">${renderCatBadge(u.Category)}${renderTags(u.Tags, 99)}</div>
       </div>
       <div class="modal-field">
         <div class="mf-label">Annual License Cost</div>
