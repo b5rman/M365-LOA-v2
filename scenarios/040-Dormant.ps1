@@ -27,7 +27,7 @@
         $policyNotes = [System.Collections.Generic.List[string]]::new()
         if ($ctx.CaPolicies) {
             $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
-            [void]$policyNotes.Add("$caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) (requires Entra P1)")
+            [void]$policyNotes.Add("$caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) (requires Entra ID P1)")
         }
         if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
@@ -58,7 +58,7 @@
             $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
             # Full workload summary for consultant reference
             $wlSummary = " Workload activity (last ${rpDays}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
-            $rec.Text       = "STALE SIGN-IN - no interactive sign-in for $daysSinceSignIn days, however M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary Review sign-in hygiene before considering removing the license."
+            $rec.Text       = "No interactive sign-in for $daysSinceSignIn days, however M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary Review whether sign-in hygiene needs attention before considering any license changes."
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 2
@@ -71,7 +71,7 @@
                 " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
             } else { "" }
             $baseRec = [Recommendation]::new()
-            $baseRec.Text       = "DORMANT - no interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote Review whether the license can be removed or reassigned.$policyWarning$costSuffix"
+            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote Review whether the license can be removed or reassigned.$policyWarning$costSuffix"
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
             $baseRec.Confidence = 'High'
             $baseRec.Tier       = 1
@@ -92,12 +92,12 @@
             $rec2.Category  = 'Automation Account'
             $rec2.Priority  = 38
             if ($ctx.IsAdmin) {
-                $rec2.Text = "AUTOMATION ACCOUNT - admin account$adminDisplay has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This could indicate a service/automation account. Review the account's purpose, ensure Conditional Access covers non-interactive flows, and consider converting to a dedicated Workload Identity."
+                $rec2.Text = "Admin account$adminDisplay has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This may indicate a service or automation account. Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate."
                 $rec2.Savings = 0
                 $rec2.Confidence = 'Review'
                 $rec2.Tier       = 2
             } else {
-                $rec2.Text = "AUTOMATION ACCOUNT - user has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This could indicate a service/automation account, or a device with apps refreshing tokens. Review the account's purpose and consider converting to a dedicated Workload Identity. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                $rec2.Text = "User has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                 $rec2.Savings = $ctx.AnnualCost
                 $rec2.Confidence = 'Medium'
                 $rec2.Tier       = 1
@@ -109,7 +109,7 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'AUTOMATION_ACCOUNT'
             $rec2.Category   = 'Automation Account'
-            $rec2.Text       = "AUTOMATION ACCOUNT - $patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider converting to a dedicated Workload Identity. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = 'Medium'
             $rec2.Tier       = 1
@@ -121,7 +121,7 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'DORMANT_ADMIN'
             $rec2.Category   = 'Dormant Admin Review'
-            $rec2.Text       = "DORMANT ADMIN REVIEW - admin account$adminDisplay has not signed in for $daysSinceSignIn days (interactive or non-interactive). This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Consider removing the admin role or reassigning the license."
+            $rec2.Text       = "Admin account$adminDisplay has not signed in for $daysSinceSignIn days (interactive or non-interactive). This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Review whether removing the admin role or reassigning the license is appropriate."
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = 'High'
             $rec2.Tier       = 1

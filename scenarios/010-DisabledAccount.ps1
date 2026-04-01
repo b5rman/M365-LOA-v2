@@ -27,7 +27,7 @@
                 # Shared mailboxes on hold REQUIRE a license (cannot be unlicensed or deleted)
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'SHARED_MAILBOX_HOLD'
-                $rec.Text       = "SHARED MAILBOX HOLD - shared mailbox is on litigation hold and requires an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                $rec.Text       = "Shared mailbox is on litigation hold and requires an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 $rec.Confidence = 'High'
                 $rec.Tier       = 3
                 $rec.Savings    = 0
@@ -39,9 +39,9 @@
                 $rec.Tag  = 'INACTIVE_HOLD'
                 $rec.Tier = 1
                 if ($hasExpensiveHoldSku) {
-                    $rec.Text = "INACTIVE HOLD WITH LICENSE - account is disabled but retains $licenseFriendlyStr ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) because it is on litigation hold. Do not simply remove the license -- removing a license triggers a 30-day grace period after which data is permanently deleted. Instead, consider deleting the user account entirely. When a hold is active and the organization has a qualifying Enterprise subscription, deleting the account converts it into a free Inactive Mailbox that retains all content for eDiscovery. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                    $rec.Text = "Account is disabled but retains $licenseFriendlyStr ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) due to litigation hold. Do not simply remove the license -- removing a license triggers a 30-day grace period after which data is permanently deleted. Instead, consider deleting the user account entirely. When a hold is active and the organization has a qualifying Enterprise subscription, deleting the account converts it into a free Inactive Mailbox that retains all content for eDiscovery. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 } else {
-                    $rec.Text = "INACTIVE HOLD - account is disabled and on litigation hold. Do not simply remove the license -- removing a license triggers a 30-day grace period after which data is permanently deleted. Instead, consider deleting the user account entirely. When a hold is active and the organization has a qualifying Enterprise subscription, deleting the account converts it into a free Inactive Mailbox that retains all content for eDiscovery. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                    $rec.Text = "Account is disabled and on litigation hold. Do not simply remove the license -- removing a license triggers a 30-day grace period after which data is permanently deleted. Instead, consider deleting the user account entirely. When a hold is active and the organization has a qualifying Enterprise subscription, deleting the account converts it into a free Inactive Mailbox that retains all content for eDiscovery. Annual savings: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 }
                 $rec.Savings    = $userAnnualCost
                 $rec.Confidence = 'High'
@@ -55,7 +55,7 @@
         if (-not $exoConnected) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
-            $rec.Text       = "DISABLED ACCOUNT REVIEW ($licenseFriendlyStr) - sign-in is blocked. Cannot check litigation hold status (EXO not connected). Review whether active holds exist before removing the license to avoid data loss. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "Account sign-in is blocked ($licenseFriendlyStr). Cannot check litigation hold status (EXO not connected). Review whether active holds exist before removing the license to avoid data loss. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Confidence = 'Review'
             $rec.Tier       = 1
             $rec.Savings    = $userAnnualCost
@@ -70,7 +70,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
-            $rec.Text       = "DISABLED SHARED MAILBOX ($licenseFriendlyStr) - account is disabled and converted to a shared mailbox, but is protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection. Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$($ctx.MdoUpnNote)"
+            $rec.Text       = "Account is disabled and converted to a shared mailbox ($licenseFriendlyStr), but is protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection. Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$($ctx.MdoUpnNote)"
             $rec.Savings    = [math]::Max(0, $userAnnualCost - $mdoP1Annual)
             $rec.Confidence = 'High'
             $rec.Tier       = 1
@@ -82,7 +82,7 @@
         if ($ctx.IsSharedMailbox -and ($userAnnualCost -gt 0 -or $ctx.HasUnknownSku)) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
-            $rec.Text       = "DISABLED SHARED MAILBOX ($licenseFriendlyStr) - account is disabled and converted to a shared mailbox. Shared mailboxes typically do not require a user license (under 50 GB). If the mailbox is still actively delegated, consider removing the paid license. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "Account is disabled and converted to a shared mailbox ($licenseFriendlyStr). Shared mailboxes typically do not require a user license (under 50 GB). If the mailbox is still actively delegated, consider removing the paid license. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1
@@ -99,12 +99,12 @@
             $compParts = [System.Collections.Generic.List[string]]::new()
             if ($ctx.CaPolicies) {
                 $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
-                [void]$compParts.Add("targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) (CA cannot enforce while sign-in is blocked -- consider excluding this account from CA scope)")
+                [void]$compParts.Add("targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) (not enforced while sign-in is blocked -- review CA scope)")
             }
             if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage -and $ctx.MailboxType) {
                 $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
                 if ($mdoCount -gt 0) {
-                    [void]$compParts.Add("mailbox covered by $mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) (requires MDO P1 -- inbound email protection continues regardless of sign-in state)")
+                    [void]$compParts.Add("mailbox covered by $mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) (active MDO protection -- inbound email flows regardless of sign-in state)")
                 }
             }
             if ($compParts.Count -gt 0) {
@@ -113,7 +113,7 @@
 
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT'
-            $rec.Text       = "DISABLED ACCOUNT still licensed ($licenseFriendlyStr) - account sign-in is blocked, no litigation hold detected. Review whether the license can be removed to reduce costs. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$compWarning"
+            $rec.Text       = "Account sign-in is blocked ($licenseFriendlyStr), no litigation hold detected. Review whether the license can be removed to reduce costs. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$compWarning"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1
@@ -122,7 +122,7 @@
             # Free SKU only
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT'
-            $rec.Text       = "DISABLED ACCOUNT with free SKU ($licenseFriendlyStr) - sign-in is blocked. No financial waste but consider removing it for account hygiene."
+            $rec.Text       = "Account sign-in is blocked ($licenseFriendlyStr) with free SKU only. No financial waste but consider reviewing this account for hygiene."
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 1

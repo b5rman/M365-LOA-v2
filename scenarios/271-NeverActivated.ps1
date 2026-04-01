@@ -54,7 +54,7 @@
         if ($ctx.ArchiveStatus -eq 'Active') { [void]$blockers.Add("active archive mailbox (F-series has no archive rights)") }
         if ($ctx.HasCpcEnterprise) { [void]$blockers.Add("Cloud PC assigned (requires E3 minimum)") }
         if ($ctx.ODSynced -gt 0) { [void]$blockers.Add("OneDrive sync active ($($ctx.ODSynced) files synced)") }
-        if ($ctx.CaPolicies) { [void]$blockers.Add("targeted by CA policies (requires Entra P1)") }
+        if ($ctx.CaPolicies) { [void]$blockers.Add("targeted by CA policies (requires Entra ID P1)") }
         if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) { [void]$blockers.Add("covered by MDO policies (requires MDO P1)") }
 
         $altText = if ($blockers.Count -gt 0) {
