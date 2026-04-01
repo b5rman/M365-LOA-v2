@@ -1207,7 +1207,7 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'E5 TO E3 DOWNGRADE'
+        $rec.Text | Should -Match 'Cloud PC Enterprise'
         $rec.Text | Should -Match 'NOT in F3'
     }
 }
@@ -1434,7 +1434,7 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         $dormant = $results | Where-Object { $_.Tag -eq 'CPC_DORMANT' }
         $dormant | Should -Not -BeNullOrEmpty
         $dormant.Confidence | Should -Be 'High'
-        $dormant.Text | Should -Match 'DORMANT CLOUD PC'
+        $dormant.Text | Should -Match 'no recent sign-in activity'
     }
 
     It 'Fires CPC_LOW_USAGE for 0 connected hours on an otherwise active user' {
