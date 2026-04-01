@@ -1436,9 +1436,7 @@ function renderTags(tags, maxTags) {
     const s = renderTags._colorCache[t] || { bg:'rgba(72,52,154,.15)', text:'#9898b8', border:'#48349a' };
     return '<span style="display:inline-block;background:'+s.bg+';color:'+s.text+';font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;margin-left:4px;letter-spacing:0.3px;white-space:nowrap">'+escHtml(t)+'</span>';
   }).join('');
-  if (overflow > 0) {
-    html += '<span style="display:inline-block;font-size:10px;color:#6a6a8e;margin-left:4px">+'+overflow+' more</span>';
-  }
+  // Overflow count hidden in tables for clean presentation; full tags visible in user detail modal
   return html;
 }
 function cleanBody(s) {
