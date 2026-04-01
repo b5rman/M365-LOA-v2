@@ -834,6 +834,11 @@ $jsCopilotRoi = To-JsonString $copilotRoiData
 $reportDate = (Get-Item $ReportCsv).LastWriteTime.ToString("dd MMM yyyy")
 $genDate    = (Get-Date).ToString("dd MMM yyyy HH:mm")
 
+# ── Pre-build JS variables for HTML template ─────────────────────────────────
+$_tagDisplayJs = @{}
+foreach ($k in $_tagDisplayMap.Keys) { $_tagDisplayJs[$k] = $_tagDisplayMap[$k] }
+$jsTagDisplayLabels = To-JsonString $_tagDisplayJs
+
 # ── HTML generation ───────────────────────────────────────────────────────────
 Write-Host "  Building HTML..." -ForegroundColor Gray
 
@@ -1268,6 +1273,7 @@ const SUB_ALERTS = $jsSubAlerts;
 const DEPTS      = $jsDepts;
 const COPILOT_ROI = $jsCopilotRoi;
 const CP_HOLDERS  = $jsCpHolders;
+const TAG_DISPLAY_LABELS = $jsTagDisplayLabels;
 "@
 
 $html += @'
@@ -1553,13 +1559,8 @@ function styleNotes(html) {
     // Close the div: match from the callout open tag to end of string or next callout/pipe
     .replace(/(<div style="margin-top:6px[^>]*><strong>\w+:<\/strong>\s*)([\s\S]*?)(?=<div style="margin-top:6px|$)/g, '$1$2</div>');
 }
-// Tag → customer-facing display label for assessment card badges
-// Generated from $_tagDisplayMap to ensure consistency with category bubbles
-const TAG_DISPLAY_LABELS = $(
-    $jsMap = @{}
-    foreach ($k in $_tagDisplayMap.Keys) { $jsMap[$k] = $_tagDisplayMap[$k] }
-    To-JsonString $jsMap
-);
+// Tag → customer-facing display label for assessment card badges (injected from $_tagDisplayMap)
+// (TAG_DISPLAY_LABELS is declared in the interpolated section above)
 // Tag → label style color (maps tag to the existing REC_LABEL_COLORS keys)
 const TAG_LABEL_STYLE_MAP = {
   'STALE_SIGNIN':'STALE SIGN-IN', 'DORMANT':'DORMANT', 'DORMANT_ADMIN':'DORMANT ADMIN',
