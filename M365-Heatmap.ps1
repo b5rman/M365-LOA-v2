@@ -853,8 +853,8 @@ $_colorPalette = @{
     steel   = @{ border='#5b89b6'; bg='rgba(91,137,182,.12)'; text='#5b89b6' }
     # Pink — storage / data risk
     pink    = @{ border='#ef6ea7'; bg='rgba(239,110,167,.12)'; text='#ef6ea7' }
-    # Gold — usage observations / reviews
-    gold    = @{ border='#ffd166'; bg='rgba(255,209,102,.12)'; text='#ffd166' }
+    # Slate — usage observations / reviews
+    gold    = @{ border='#5b89b6'; bg='rgba(91,137,182,.12)'; text='#5b89b6' }
     # Muted — data gaps / informational
     muted   = @{ border='#6a6a8e'; bg='rgba(106,106,142,.12)'; text='#6a6a8e' }
 }
