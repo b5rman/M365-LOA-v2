@@ -319,6 +319,7 @@ $_tagDisplayMap = @{
     'PURVIEW_UNDERUTILIZED'= 'Compliance Posture Review'
     'PURVIEW_DLP_OVERLAP'  = 'Compliance Posture Review'
     'PURVIEW_DLP_SCOPE'    = 'Compliance Posture Review'
+    'PURVIEW_DLP_EXCLUDED' = 'Compliance Posture Review'
 }
 
 $userData = foreach ($r in $rows) {

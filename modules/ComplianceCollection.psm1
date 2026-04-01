@@ -154,6 +154,59 @@ function Get-CompliancePosture {
     Write-Log "DLP coverage: E3-level=$dlpHasE3Coverage ($($dlpE3Workloads -join ', ')), E5-level=$dlpHasE5Coverage ($($dlpE5Workloads -join ', '))"
     Write-Log "DLP scoped:   E3-any=$dlpHasE3Any ($($dlpE3ScopedWorkloads -join ', ')), E5-any=$dlpHasE5Any ($($dlpE5ScopedWorkloads -join ', '))"
 
+    # ── Per-user DLP scope resolution ────────────────────────────────────────
+    # When DLP policies target specific users/groups (not "All"), extract the
+    # email-like values from Exchange/Teams locations and build a per-user lookup.
+    # This enables scenario 285 to differentiate "user in DLP scope" from "user
+    # NOT in any DLP scope" instead of repeating the same tenant-level finding.
+    $dlpUserScope = @{}   # lowercase email -> @{ Policies = [List]; Workloads = [Set] }
+    $dlpGroupScope = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($p in $dlpPolicies) {
+        if ($p.Mode -eq 'Disable' -or $p.Mode -eq 'PendingDeletion') { continue }
+        # Collect scoped location entries (non-"All") that look like email addresses
+        $scopedEntries = @()
+        $policyWorkloads = [System.Collections.Generic.List[string]]::new()
+        foreach ($locProp in @(
+            @{ Prop = 'ExchangeLocation';     Workload = 'Exchange' },
+            @{ Prop = 'TeamsLocation';         Workload = 'Teams Chat' },
+            @{ Prop = 'OneDriveLocation';      Workload = 'OneDrive' }
+        )) {
+            $locValues = $p.($locProp.Prop)
+            if (-not $locValues -or $locValues.Count -eq 0) { continue }
+            if ($locValues -contains 'All') { continue }  # tenant-wide -- handled by existing coverage flags
+            [void]$policyWorkloads.Add($locProp.Workload)
+            foreach ($entry in $locValues) {
+                $entryStr = "$entry".Trim().ToLower()
+                if ($entryStr -match '@') {
+                    # Email address -- direct user or group
+                    $scopedEntries += @{ Email = $entryStr; Workload = $locProp.Workload }
+                } elseif ($locProp.Prop -eq 'OneDriveLocation' -and $entryStr -match '/personal/([^/]+)') {
+                    # OneDrive URL: extract UPN from personal site path
+                    $odUpn = $Matches[1] -replace '_', '.' -replace '\.([^.]+)$', '@$1'
+                    if ($odUpn -match '@') { $scopedEntries += @{ Email = $odUpn; Workload = 'OneDrive' } }
+                } else {
+                    # Non-email entry (group display name without @) -- track as unresolvable group
+                    [void]$dlpGroupScope.Add($entryStr)
+                }
+            }
+        }
+        # Populate per-user scope lookup
+        foreach ($se in $scopedEntries) {
+            $key = $se.Email
+            if (-not $dlpUserScope.ContainsKey($key)) {
+                $dlpUserScope[$key] = @{
+                    Policies  = [System.Collections.Generic.List[string]]::new()
+                    Workloads = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                }
+            }
+            if ($p.Name -notin $dlpUserScope[$key].Policies) {
+                [void]$dlpUserScope[$key].Policies.Add($p.Name)
+            }
+            [void]$dlpUserScope[$key].Workloads.Add($se.Workload)
+        }
+    }
+    Write-Log "DLP per-user scope: $($dlpUserScope.Count) directly scoped identities, $($dlpGroupScope.Count) unresolvable group references"
+
     # Collect sensitivity labels
     $labels = @()
     try {
@@ -199,6 +252,8 @@ function Get-CompliancePosture {
         RetentionPolicies     = $retentionPolicies
         RetentionPolicyCount  = $retentionPolicies.Count
         HasAnyPurviewConfig   = $hasAnyPurview
+        DlpUserScope          = $dlpUserScope
+        DlpGroupScopeCount    = $dlpGroupScope.Count
     }
 }
 

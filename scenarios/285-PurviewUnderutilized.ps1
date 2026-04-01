@@ -5,10 +5,17 @@
 #   E3 includes: DLP for Exchange, SharePoint, OneDrive (standard workloads)
 #   E5 adds:     DLP for Teams Chat, Endpoint DLP (premium workloads)
 #
+# Per-user DLP scoping: when DLP policies target specific users/groups (not "All"),
+# ComplianceCollection resolves email addresses from ExchangeLocation, TeamsLocation,
+# OneDriveLocation into a DlpUserScope lookup. This scenario uses it to differentiate
+# "user in DLP scope" from "user NOT in any DLP scope" -- instead of repeating the
+# same tenant-level finding for every E5 user.
+#
 # Sub-tags:
 #   PURVIEW_UNDERUTILIZED  - zero DLP + zero labels + zero retention (no Purview at all)
 #   PURVIEW_DLP_OVERLAP    - tenant-wide E3 DLP only, no E5-exclusive workloads (Teams/Endpoint)
 #   PURVIEW_DLP_SCOPE      - DLP policies exist but narrowly scoped (not tenant-wide)
+#   PURVIEW_DLP_EXCLUDED   - scoped DLP exists but user is not in any detected scope
 #
 # Requires: ComplianceData from ComplianceCollection.psm1 in TenantContext.
 # Uses per-user activity data (email, Teams chat, external sharing, mailbox size) to
@@ -37,7 +44,7 @@
 
         $compData = $tenant.ComplianceData
 
-        # ── Per-user activity profile (shared across all paths) ──
+        # -- Per-user activity profile (shared across all paths) --
         $odExtShared   = if ($ctx.OneDrive)    { ConvertTo-NumericField $ctx.OneDrive.'Shared Externally File Count' }    else { 0 }
         $spExtShared   = if ($ctx.SharePoint)  { ConvertTo-NumericField $ctx.SharePoint.'Shared Externally File Count' }  else { 0 }
         $totalExtShared = $odExtShared + $spExtShared
@@ -54,6 +61,12 @@
 
         # Low-activity flag: minimal email, no external sharing, negligible Teams chat, non-admin
         $isLowActivity = ($ctx.EmailTotal -lt 30 -and $totalExtShared -eq 0 -and $ctx.TeamsChatMsg -lt 10 -and -not $ctx.IsAdmin)
+
+        # -- Per-user DLP scope check --
+        $dlpUserScope = if ($compData.ContainsKey('DlpUserScope')) { $compData.DlpUserScope } else { @{} }
+        $userInDlpScope = $dlpUserScope.ContainsKey($ctx.UPN)
+        $userDlpInfo = if ($userInDlpScope) { $dlpUserScope[$ctx.UPN] } else { $null }
+        $dlpGroupScopeCount = if ($compData.ContainsKey('DlpGroupScopeCount')) { $compData.DlpGroupScopeCount } else { 0 }
 
         # PATH 1: Zero Purview deployment -- no DLP, no labels, no retention
         if (-not $compData.HasAnyPurviewConfig) {
@@ -94,19 +107,34 @@
             return $rec
         }
 
-        # PATH 2: DLP exists -- check workload tier coverage
+        # PATH 2: DLP exists -- check workload tier coverage and per-user scope
         if ($compData.DlpPolicyCount -gt 0) {
             # E5 Teams/Endpoint DLP deployed tenant-wide -- E5 justified, no finding
             if ($compData.DlpHasE5Coverage) { return $null }
 
             # E3-level DLP deployed tenant-wide, but no E5-exclusive workloads
             if ($compData.DlpHasE3Coverage -and -not $compData.DlpHasE5Coverage) {
+                # If user is directly in a scoped DLP policy, mention their specific coverage
+                if ($userInDlpScope) {
+                    $userPolicies = $userDlpInfo.Policies -join ', '
+                    $userWorkloads = ($userDlpInfo.Workloads | Sort-Object) -join ', '
+                    $rec = [Recommendation]::new()
+                    $rec.Tag        = 'PURVIEW_DLP_SCOPE'
+                    $rec.Category   = 'Compliance Posture Review'
+                    $rec.Text       = "User is in scope of DLP policies ($userPolicies) covering $userWorkloads. Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive). No Teams Chat or Endpoint DLP policies detected -- these E5-exclusive workloads justify the compliance premium.$profileNote Other E5-exclusive features (eDiscovery Premium, Insider Risk, Advanced Audit) may be worth verifying."
+                    $rec.Savings    = 0
+                    $rec.Confidence = 'Review'
+                    $rec.Tier       = 3
+                    $rec.Priority   = 285
+                    return $rec
+                }
+
                 $e3Workloads = if ($compData.DlpE3Workloads) { $compData.DlpE3Workloads } else { "Exchange/SharePoint/OneDrive" }
 
-                # Per-user gap signals: what E5 workloads this user generates that aren't covered
+                # Per-user gap signals
                 $gapNotes = [System.Collections.Generic.List[string]]::new()
                 if ($ctx.TeamsChatMsg -gt 0) {
-                    [void]$gapNotes.Add("This user sent $($ctx.TeamsChatMsg) Teams Chat messages in the report period -- Teams Chat DLP (E5-exclusive) is not deployed")
+                    [void]$gapNotes.Add("This user sent $($ctx.TeamsChatMsg) Teams Chat messages -- Teams Chat DLP (E5-exclusive) is not deployed")
                 }
                 if ($totalExtShared -gt 5) {
                     [void]$gapNotes.Add("$totalExtShared files were shared externally -- Information Protection labeling (E5) may be relevant")
@@ -126,32 +154,46 @@
 
             # DLP policies exist but all narrowly scoped (not tenant-wide for any workload)
             if (-not $compData.DlpHasE3Coverage -and -not $compData.DlpHasE5Coverage) {
+                # User is directly in scope of a scoped DLP policy
+                if ($userInDlpScope) {
+                    $userPolicies = $userDlpInfo.Policies -join ', '
+                    $userWorkloads = ($userDlpInfo.Workloads | Sort-Object) -join ', '
+                    $hasE5Workload = ($userDlpInfo.Workloads.Contains('Teams Chat'))
+                    $scopeNote = if ($hasE5Workload) {
+                        "Includes Teams Chat DLP (E5-exclusive) -- E5 compliance entitlement is justified for this user."
+                    } else {
+                        "Coverage is limited to E3-level workloads ($userWorkloads) -- E5 premium may not be warranted for this user."
+                    }
+                    $rec = [Recommendation]::new()
+                    $rec.Tag        = 'PURVIEW_DLP_SCOPE'
+                    $rec.Category   = 'Compliance Posture Review'
+                    $rec.Text       = "User is in scope of DLP policies ($userPolicies) covering $userWorkloads. $scopeNote$profileNote"
+                    $rec.Savings    = 0
+                    $rec.Confidence = 'Review'
+                    $rec.Tier       = 3
+                    $rec.Priority   = 285
+                    return $rec
+                }
+
+                # User NOT in any detected DLP scope -- genuine per-user finding
+                $groupNote = if ($dlpGroupScopeCount -gt 0) {
+                    " note: $dlpGroupScopeCount DLP policies target groups that the LOA cannot resolve to individual members -- this user may be covered via group membership."
+                } else { "" }
+
+                $actContext = if ($actProfile.Count -gt 0) { " User activity: $($actProfile -join ', ')." } else { "" }
+
+                $lowNote = if ($isLowActivity) {
+                    " Low activity profile -- the E5 compliance premium may not be warranted for this user."
+                } else { "" }
+
                 $rec = [Recommendation]::new()
-                $rec.Tag        = 'PURVIEW_DLP_SCOPE'
+                $rec.Tag        = 'PURVIEW_DLP_EXCLUDED'
                 $rec.Category   = 'Compliance Posture Review'
+                $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.$groupNote$actContext$lowNote E5-exclusive features (eDiscovery Premium, Insider Risk, Advanced Audit) may be worth verifying -- if none are in use, E3 with standard DLP may be sufficient."
+                $rec.Savings    = 0
+                $rec.Confidence = 'Review'
                 $rec.Tier       = 3
                 $rec.Priority   = 285
-                $rec.Savings    = 0
-
-                $actContext = if ($actProfile.Count -gt 0) { " User activity in report period: $($actProfile -join ', ')." } else { "" }
-
-                if ($compData.DlpHasE5Any) {
-                    # E5-exclusive workloads (Teams/Endpoint) are targeted but scoped to specific groups
-                    $e5Scoped = if ($compData.DlpE5ScopedWorkloads) { $compData.DlpE5ScopedWorkloads } else { "Teams Chat/Endpoint DLP" }
-                    $e3Scoped = if ($compData.DlpE3ScopedWorkloads) { $compData.DlpE3ScopedWorkloads } else { "" }
-                    $allScoped = @($e5Scoped, $e3Scoped) | Where-Object { $_ } | ForEach-Object { $_ -split ', ' } | Select-Object -Unique
-                    $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies targeting $($allScoped -join ', '), but all are scoped to specific groups or sites (none are tenant-wide). E5-exclusive workloads ($e5Scoped) require E5 licensing for users in scope.$actContext This is a tenant-level observation -- the LOA cannot determine whether this specific user is included in the scoped policy groups. Verifying DLP group membership in the Microsoft Purview compliance portal before any license changes is advisable."
-                    $rec.Confidence = 'Review'
-                } elseif ($compData.DlpHasE3Any) {
-                    # Only E3-level workloads (Exchange/SharePoint/OneDrive) -- no Teams or Endpoint DLP
-                    $e3Scoped = if ($compData.DlpE3ScopedWorkloads) { $compData.DlpE3ScopedWorkloads } else { "Exchange/SharePoint/OneDrive" }
-                    $rec.Text       = "$($compData.DlpPolicyCount) DLP policies target only E3-level workloads ($e3Scoped) and all are scoped to specific groups or sites. No Teams Chat or Endpoint DLP policies detected -- these are the E5-exclusive workloads that justify the compliance premium.$actContext E5-exclusive features (eDiscovery Premium, Insider Risk, Advanced Audit) may be worth verifying for this user -- if not in use, E3 with standard DLP may be sufficient."
-                    $rec.Confidence = 'Review'
-                } else {
-                    # Policies exist but no recognizable workload locations (edge case)
-                    $rec.Text       = "$($compData.DlpPolicyCount) DLP policies exist but none are deployed tenant-wide and no standard workload locations were detected.$actContext Reviewing DLP policy scope to confirm this user is covered may be appropriate -- whether the E5 compliance premium is justified may warrant further assessment."
-                    $rec.Confidence = 'Review'
-                }
                 return $rec
             }
         }

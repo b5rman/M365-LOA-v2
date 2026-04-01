@@ -1330,7 +1330,7 @@ Describe 'Scenario evaluation -- 285-PurviewUnderutilized' {
         $rec.Savings | Should -Be 0
     }
 
-    It 'Fires PURVIEW_DLP_SCOPE when DLP policies target E5 workloads but all are scoped' {
+    It 'Fires PURVIEW_DLP_SCOPE when user is in scoped E5 DLP policy' {
         $ctx = New-E5ComplianceContext
         $tenant = New-TestTenantContext
         $tenant.ComplianceData = New-ComplianceData @{
@@ -1340,11 +1340,36 @@ Describe 'Scenario evaluation -- 285-PurviewUnderutilized' {
             DlpHasE3Coverage     = $false
             DlpHasE5Any          = $true
             DlpE5ScopedWorkloads = 'Teams Chat, Endpoint DLP'
+            DlpUserScope         = @{
+                ($ctx.UPN) = @{
+                    Policies  = [System.Collections.Generic.List[string]]@('Protect-Teams-Data')
+                    Workloads = [System.Collections.Generic.HashSet[string]]@('Teams Chat')
+                }
+            }
         }
         $results = Invoke-Scenarios -Scenarios @($script:scenario285) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_SCOPE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Teams Chat'
+    }
+
+    It 'Fires PURVIEW_DLP_EXCLUDED when user is NOT in any scoped DLP policy' {
+        $ctx = New-E5ComplianceContext
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-ComplianceData @{
+            HasAnyPurviewConfig  = $true
+            DlpPolicyCount       = 2
+            DlpHasE5Coverage     = $false
+            DlpHasE3Coverage     = $false
+            DlpHasE5Any          = $true
+            DlpE5ScopedWorkloads = 'Teams Chat'
+            DlpUserScope         = @{}
+            DlpGroupScopeCount   = 1
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'not found in any directly scoped policy'
     }
 
     It 'Does not fire when user lacks E5 compliance capabilities' {
