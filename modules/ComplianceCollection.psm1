@@ -255,7 +255,16 @@ function Get-CompliancePosture {
             # Strategy 1: Try as a USER display name first (S&C often stores person names without @)
             try {
                 $usr = $null
+                # Exact filter first
                 try { $usr = Get-MgUser -Filter "displayName eq '$escapedName'" -Property Id,UserPrincipalName,DisplayName -Top 1 -ErrorAction Stop } catch { }
+                # Fuzzy search fallback (case-insensitive, handles casing mismatches like "ken geeraerts" vs "Ken Geeraerts")
+                if (-not $usr) {
+                    $searchStr = "`"displayName:$entryName`""
+                    try {
+                        $searchResults = @(Get-MgUser -Search $searchStr -ConsistencyLevel eventual -Property Id,UserPrincipalName,DisplayName -Top 5 -ErrorAction Stop)
+                        $usr = $searchResults | Where-Object { $_.DisplayName -ieq $entryName } | Select-Object -First 1
+                    } catch { }
+                }
                 if ($usr) {
                     $upn = (if ($usr -is [array]) { $usr[0].UserPrincipalName } else { $usr.UserPrincipalName }).Trim().ToLower()
                     Write-Log "  DLP scope '$entryName' resolved as user '$upn'"
