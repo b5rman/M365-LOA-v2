@@ -40,7 +40,7 @@
 
         $mbxNote = if ($null -ne $ctx.MailboxSizeMB) { ", mailbox is $($ctx.MailboxSizeMB.ToString('N0')) MB (under 50 GB E1 limit)" } else { "" }
         $rec = [Recommendation]::new()
-        $rec.Text = "E3 TO E1 REVIEW - holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Review whether desktop app access and Plan 2 features are needed for this user. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+        $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
         $rec.Savings = $annualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

@@ -46,7 +46,7 @@
         $rec = [Recommendation]::new()
         $rec.Tag        = 'INTUNE_ENROLLMENT_GAP'
         $rec.Category   = 'Compliance Gap'
-        $rec.Text       = "INTUNE COMPLIANCE GAP - $($ctx.ManagedDeviceCount) enrolled $deviceWord but no Intune-bearing license. Consider assigning an Intune user license, a device license (for shared/kiosk terminals), or removing the enrollment. Estimated cost: $E$($intuneUserAnnual.ToString('N2'))/yr (User) or $E$($intuneDeviceAnnual.ToString('N2'))/yr (Device)."
+        $rec.Text       = "$($ctx.ManagedDeviceCount) enrolled $deviceWord but no Intune-bearing license. Assigning an Intune user license, a device license (for shared/kiosk terminals), or removing the enrollment may be appropriate. Estimated cost: $E$($intuneUserAnnual.ToString('N2'))/yr (User) or $E$($intuneDeviceAnnual.ToString('N2'))/yr (Device)."
         $rec.Savings    = 0
         $rec.ComplianceCost = $intuneUserAnnual
         $rec.Confidence = 'High'

@@ -32,7 +32,7 @@
 
         $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
         $rec = [Recommendation]::new()
-        $rec.Text = "STALE APP ACTIVATION - has M365 Apps activated on $($ctx.ActivatedPlatforms) but shows zero app usage in $reportPeriod. The activations may be on devices no longer in active use. Review whether this user still requires desktop app access. Annual license cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+        $rec.Text = "Has M365 Apps activated on $($ctx.ActivatedPlatforms) but shows zero app usage in $reportPeriod. The activations may be on devices no longer in active use. Desktop app access may be worth reviewing for this user. Annual license cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
         $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

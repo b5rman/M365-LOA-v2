@@ -25,7 +25,7 @@
         $standaloneTarget = if ($tenantFamily -eq 'Enterprise') { "F3 or O365 E1" } else { "Business Basic or F3" }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "STANDALONE APPS REVIEW - $appName ($([char]0x20AC)$($appCost.ToString('N2'))/mo) assigned but user only uses web/mobile versions (no desktop activations). Consider downgrading to $standaloneTarget if no desktop dependency exists. Annual cost: $([char]0x20AC)$($appAnnual.ToString('N2'))"
+        $rec.Text = "$appName ($([char]0x20AC)$($appCost.ToString('N2'))/mo) assigned but user only uses web/mobile versions (no desktop activations). A downgrade to $standaloneTarget may be worth exploring if no desktop dependency exists. Annual cost: $([char]0x20AC)$($appAnnual.ToString('N2'))"
         $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

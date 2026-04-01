@@ -38,7 +38,7 @@
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $rec = [Recommendation]::new()
-        $rec.Text = "BUSINESS PREMIUM REVIEW - holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, and Entra ID P1. However, no managed devices were found and no scoped Conditional Access policies target this user. If the security and device management features are not planned, Business Standard may provide sufficient functionality. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, and Entra ID P1. However, no managed devices were found and no scoped Conditional Access policies target this user. If the security and device management features are not planned, Business Standard may provide sufficient functionality. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
         $rec.Savings = $annualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
         $results.Add($rec)
 
@@ -48,7 +48,7 @@
             $defSuitePrice = Get-SkuMonthlyPrice 'M365_DEFENDER_SUITE_BUSINESS'
             $rec2 = [Recommendation]::new()
             $rec2.Tag = 'BIZ_PREMIUM_WASTE'
-            $rec2.Text = "BUSINESS PREMIUM SECURITY REVIEW - user has both Business Premium and Defender Suite for Business ($([char]0x20AC)$($defSuitePrice.ToString('N2'))/mo). Business Premium already includes Defender for Business and MDO P1 natively. The Defender Suite adds Endpoint P2, MDO P2, Defender for Identity, and Cloud App Security. Review whether these advanced capabilities are needed -- if not, the Defender Suite add-on may be removable."
+            $rec2.Text = "User has both Business Premium and Defender Suite for Business ($([char]0x20AC)$($defSuitePrice.ToString('N2'))/mo). Business Premium already includes Defender for Business and MDO P1 natively. The Defender Suite adds Endpoint P2, MDO P2, Defender for Identity, and Cloud App Security. If these advanced capabilities are not needed, the Defender Suite add-on may be removable."
             $rec2.Savings = 0; $rec2.Confidence = 'Review'; $rec2.Tier = 2
             $results.Add($rec2)
         }
@@ -65,7 +65,7 @@
                 $rec3 = [Recommendation]::new()
                 $rec3.Tag = 'BIZ_PURVIEW_WASTE'
                 $rec3.Category = 'Business Premium Review'
-                $rec3.Text = "PURVIEW SUITE WASTE - user has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo) but no proactive compliance features are configured tenant-wide (0 DLP policies, 0 sensitivity labels, 0 retention policies). Warning: before removing this add-on to save $([char]0x20AC)$($purviewAnnual.ToString('N2'))/yr, verify that your legal or security teams are not actively relying on its reactive compliance tools -- specifically eDiscovery (Premium) and Audit (Premium) -- for ongoing investigations. If not, consider deploying proactive features to realize value, or remove the add-on entirely."
+                $rec3.Text = "User has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo) but no proactive compliance features are configured tenant-wide (0 DLP policies, 0 sensitivity labels, 0 retention policies). Warning: before removing this add-on to save $([char]0x20AC)$($purviewAnnual.ToString('N2'))/yr, verify that your legal or security teams are not relying on reactive compliance tools -- specifically eDiscovery (Premium) and Audit (Premium) -- for ongoing investigations. If not, consider deploying proactive features to realize value, or removing the add-on."
                 $rec3.Savings = $purviewAnnual; $rec3.Confidence = 'Medium'; $rec3.Tier = 2
                 $rec3.Priority = 261
                 $results.Add($rec3)
@@ -73,7 +73,7 @@
                 $rec3 = [Recommendation]::new()
                 $rec3.Tag = 'BIZ_PURVIEW_REVIEW'
                 $rec3.Category = 'Business Premium Review'
-                $rec3.Text = "PURVIEW SUITE REVIEW - user has Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo). While basic DLP exists, premium Teams/Endpoint DLP is not deployed. Warning: before removing to save costs, verify active use of other premium features (Insider Risk, advanced labels) or reactive forensic tools (eDiscovery Premium, Audit Premium)."
+                $rec3.Text = "User has Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo). While basic DLP exists, premium Teams/Endpoint DLP is not deployed. Before removing to save costs, verify active use of other premium features (Insider Risk, advanced labels) or reactive forensic tools (eDiscovery Premium, Audit Premium)."
                 $rec3.Savings = 0; $rec3.Confidence = 'Review'; $rec3.Tier = 2
                 $rec3.Priority = 261
                 $results.Add($rec3)

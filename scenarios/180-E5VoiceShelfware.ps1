@@ -32,7 +32,7 @@
         $annSavings = [math]::Round($savings * 12, 2)
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $rec = [Recommendation]::new()
-        $rec.Text = "E5 VOICE REVIEW - has $(Resolve-SkuFriendlyName $e5Sku) ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but 0 Teams calls in the last $rpDays days. Consider the No-PSTN variant ($([char]0x20AC)$($noVoicePrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+        $rec.Text = "Has $(Resolve-SkuFriendlyName $e5Sku) ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but 0 Teams calls in the last $rpDays days. The No-PSTN variant ($([char]0x20AC)$($noVoicePrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
         $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

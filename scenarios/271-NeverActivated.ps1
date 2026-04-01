@@ -60,13 +60,13 @@
         $altText = if ($blockers.Count -gt 0) {
             " Current usage constraints: $($blockers -join '; '). A web-only license (E1 or Business Basic) may be more appropriate than desktop apps, but verify whether the user accesses apps through other means (e.g., Cloud PC, Citrix, or web browser)."
         } else {
-            " Consider whether this user needs a desktop app license or whether a lighter license (E1, Business Basic) may be more appropriate."
+            " A lighter license (E1, Business Basic) may be more appropriate if desktop apps are not needed."
         }
 
         $rec = [Recommendation]::new()
         $rec.Tag        = 'NEVER_ACTIVATED'
         $rec.Category   = 'Never Activated'
-        $rec.Text       = "NEVER ACTIVATED - user has an M365 Apps-bearing license but has never activated Word, Excel, Outlook, or other desktop/mobile apps on any platform. The user signs in but has not opened any M365 application.$licenseAge$altText"
+        $rec.Text       = "User has an M365 Apps-bearing license but has never activated Word, Excel, Outlook, or other desktop/mobile apps on any platform. The user signs in but has not opened any M365 application.$licenseAge$altText"
         $rec.Savings    = 0
         $rec.Confidence = 'Medium'
         $rec.Tier       = 2

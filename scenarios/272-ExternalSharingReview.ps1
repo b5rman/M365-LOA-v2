@@ -29,7 +29,7 @@
 
         $reportPeriod = if ($tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
         $rec = [Recommendation]::new()
-        $rec.Text = "EXTERNAL SHARING REVIEW - user shared $totalExtShared files externally in $reportPeriod but lacks advanced compliance coverage (DLP/Information Protection). If this volume or data sensitivity requires compliance controls, consider adding Purview add-ons (DLP/Information Protection)."
+        $rec.Text = "User shared $totalExtShared files externally in $reportPeriod but lacks advanced compliance coverage (DLP/Information Protection). If this volume or data sensitivity warrants compliance controls, adding Purview add-ons (DLP/Information Protection) may be appropriate."
         $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
         return $rec
     }

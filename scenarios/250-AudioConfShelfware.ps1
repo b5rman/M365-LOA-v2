@@ -45,11 +45,11 @@
             $annualSave = [math]::Round($delta * 12, 2)
             $noAudioName = Resolve-SkuFriendlyName $noAudioSku
             $rec = [Recommendation]::new()
-            $rec.Text = "AUDIO CONFERENCING REVIEW - holds $e5Name ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but organized 0 meetings and made 0 Teams calls in the last $rpDays days. If PSTN dial-in capability is not required, consider $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo). Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+            $rec.Text = "Holds $e5Name ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but organized 0 meetings and made 0 Teams calls in the last $rpDays days. If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo) may be a better fit. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
             $rec.Savings = $annualSave
         } else {
             $rec = [Recommendation]::new()
-            $rec.Text = "AUDIO CONFERENCING REVIEW - holds $e5Name ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) which includes Teams Audio Conferencing (PSTN dial-in), but no conferencing or calling activity was detected in the last $rpDays days. If Audio Conferencing is not required, this user may be a candidate for a license without this entitlement."
+            $rec.Text = "Holds $e5Name ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) which includes Teams Audio Conferencing (PSTN dial-in), but no conferencing or calling activity was detected in the last $rpDays days. If Audio Conferencing is not required, a license without this entitlement may be worth considering."
             $rec.Savings = 0
         }
         $rec.Confidence = 'Medium'; $rec.Tier = 2

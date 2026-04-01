@@ -21,7 +21,7 @@
         $suiteName = Resolve-SkuFriendlyName ($ctx.SkuList | Where-Object { $_ -in $visioSeededSuites } | Select-Object -First 1)
 
         $rec = [Recommendation]::new()
-        $rec.Text = "SEEDED VISIO OVERLAP - Visio Plan 1 ($([char]0x20AC)$($visioCost.ToString('N2'))/mo) alongside $suiteName which includes 'Visio in Microsoft 365' web app. Low SharePoint activity ($($ctx.SPViewed) files in $reportPeriod) suggests native app is sufficient. Annual savings: $([char]0x20AC)$($visioAnnual.ToString('N2'))"
+        $rec.Text = "Visio Plan 1 ($([char]0x20AC)$($visioCost.ToString('N2'))/mo) alongside $suiteName, which includes the 'Visio in Microsoft 365' web app. Low SharePoint activity ($($ctx.SPViewed) files in $reportPeriod) suggests the native app may be sufficient. Annual savings: $([char]0x20AC)$($visioAnnual.ToString('N2'))"
         $rec.Savings = $visioAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

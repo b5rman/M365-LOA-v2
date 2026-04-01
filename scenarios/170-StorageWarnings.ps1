@@ -18,7 +18,7 @@
             $pctUsed = [math]::Round($mbSizeMB / 51200 * 100, 0)
             $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "${mbSizeMB} MB" }
             $rec = [Recommendation]::new()
-            $rec.Tag = 'MAILBOX_STORAGE'; $rec.Text = "MAILBOX STORAGE WARNING - mailbox is $mbDisplay (${pctUsed}% of 50 GB Plan 1 limit). Mail flow stops at 50 GB. Consider adding Exchange Online Archiving add-on or upgrading to Plan 2."
+            $rec.Tag = 'MAILBOX_STORAGE'; $rec.Text = "Mailbox is $mbDisplay (${pctUsed}% of 50 GB Plan 1 limit). Mail flow stops at 50 GB. Adding Exchange Online Archiving or upgrading to Plan 2 may be worth considering."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }
@@ -29,7 +29,7 @@
             $pctUsed = [math]::Round($mbSizeMB / 102400 * 100, 0)
             $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "${mbSizeMB} MB" }
             $rec = [Recommendation]::new()
-            $rec.Tag = 'MAILBOX_STORAGE'; $rec.Text = "MAILBOX STORAGE WARNING - primary mailbox is $mbDisplay (${pctUsed}% of 100 GB limit). Auto-expanding archive only covers the archive mailbox. Consider moving data to archive."
+            $rec.Tag = 'MAILBOX_STORAGE'; $rec.Text = "Primary mailbox is $mbDisplay (${pctUsed}% of 100 GB limit). Auto-expanding archive only covers the archive mailbox -- consider moving older data to the archive."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }
@@ -40,7 +40,7 @@
             $pctUsed = [math]::Round($mbSizeMB / 2048 * 100, 0)
             $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "${mbSizeMB} MB" }
             $rec = [Recommendation]::new()
-            $rec.Tag = 'MAILBOX_STORAGE'; $rec.Text = "MAILBOX STORAGE WARNING - Kiosk mailbox is $mbDisplay (${pctUsed}% of 2 GB limit). Consider upgrading to Exchange Plan 1."
+            $rec.Tag = 'MAILBOX_STORAGE'; $rec.Text = "Kiosk mailbox is $mbDisplay (${pctUsed}% of 2 GB limit). Upgrading to Exchange Plan 1 may be appropriate."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }
@@ -51,7 +51,7 @@
             $odGB = [math]::Round($odStorageMB / 1024, 1)
             $pctUsed = [math]::Round($odStorageMB / 1048576 * 100, 0)
             $rec = [Recommendation]::new()
-            $rec.Tag = 'ONEDRIVE_STORAGE'; $rec.Text = "ONEDRIVE STORAGE WARNING - OneDrive is ${odGB} GB (${pctUsed}% of 1 TB limit). Sync will break at capacity. Consider OneDrive Plan 2 or E3/E5 suite."
+            $rec.Tag = 'ONEDRIVE_STORAGE'; $rec.Text = "OneDrive is ${odGB} GB (${pctUsed}% of 1 TB limit). Sync will stop at capacity. OneDrive Plan 2 or an E3/E5 suite upgrade may be worth considering."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }

@@ -51,7 +51,7 @@
         } elseif ($ctx.NoDesktopApps -and $hasDesktopEntitlement) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'WEB_MOBILE_ONLY'; $rec.Category = 'Usage Observation'
-            $rec.Text = "No desktop apps used - uses web/mobile only. Consider whether a web-only license would be sufficient."
+            $rec.Text = "No desktop apps used - uses web/mobile only. A web-only license may be sufficient."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }
@@ -63,7 +63,7 @@
             } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag = 'LOW_EXCHANGE'; $rec.Category = 'Usage Observation'
-            $rec.Text = "Low Exchange activity ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)$mbNote. Review whether the current Exchange plan is still needed."
+            $rec.Text = "Low Exchange activity ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)$mbNote. The current Exchange plan may be worth reviewing."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }
@@ -71,7 +71,7 @@
         if ($ctx.TeamsIntensity -eq "Low" -and $ctx.HasTeamsEntitlement -and $ctx.Teams) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'LOW_TEAMS'; $rec.Category = 'Usage Observation'
-            $rec.Text = "Low Teams activity ($($ctx.TeamsTotal) actions). Review whether a full Teams license is needed."
+            $rec.Text = "Low Teams activity ($($ctx.TeamsTotal) actions). A full Teams license may not be needed."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }

@@ -33,7 +33,7 @@
         $winSku = ($ctx.SkuList | Where-Object { $_ -in $windowsStandaloneSkus } | Select-Object -First 1)
         $winCost = [math]::Round((Get-SkuMonthlyPrice $winSku) * 12, 2)
         $rec = [Recommendation]::new()
-        $rec.Text = "WINDOWS LICENSE REVIEW - standalone $(Resolve-SkuFriendlyName $winSku) ($([char]0x20AC)$((Get-SkuMonthlyPrice $winSku).ToString('N2'))/mo) but no Windows platform activations. User only on: $($ctx.ActivatedPlatforms). Consider removing. Annual cost: $([char]0x20AC)$($winCost.ToString('N2'))"
+        $rec.Text = "Standalone $(Resolve-SkuFriendlyName $winSku) ($([char]0x20AC)$((Get-SkuMonthlyPrice $winSku).ToString('N2'))/mo) with no Windows platform activations -- user only active on: $($ctx.ActivatedPlatforms). The license may be a candidate for removal. Annual cost: $([char]0x20AC)$($winCost.ToString('N2'))"
         $rec.Savings = $winCost; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

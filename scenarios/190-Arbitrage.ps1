@@ -40,7 +40,7 @@
                 if ($e1Savings -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'E1_TO_BASIC'
-                    $rec.Text = "E1 DOWNGRADE CANDIDATE - has Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) but tenant is under the 300-seat Business cap ($businessFamilyInfo). Consider downgrading to M365 Business Basic ($([char]0x20AC)$($bbPrice.ToString('N2'))/mo) for identical web/mobile capabilities. Potential savings: $([char]0x20AC)$($e1Savings.ToString('N2'))/mo ($([char]0x20AC)$($e1AnnSave.ToString('N2'))/yr)."
+                    $rec.Text = "Has Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) but tenant is under the 300-seat Business cap ($businessFamilyInfo). M365 Business Basic ($([char]0x20AC)$($bbPrice.ToString('N2'))/mo) offers identical web/mobile capabilities at a lower price. Potential savings: $([char]0x20AC)$($e1Savings.ToString('N2'))/mo ($([char]0x20AC)$($e1AnnSave.ToString('N2'))/yr)."
                     $rec.Savings = $e1AnnSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
                 }
@@ -57,7 +57,7 @@
                 if ($o365E3Save -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'E3_TO_E1'
-                    $rec.Text = "O365 E3 TO E1 - holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop activations). Mailbox ($($ctx.MailboxSizeMB) MB) is under E1's 50 GB limit. Consider downgrading to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo). Potential savings: $([char]0x20AC)$(([math]::Round($o365E3Price - $o365E1Price, 2)).ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
+                    $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop activations). Mailbox ($($ctx.MailboxSizeMB) MB) is under E1's 50 GB limit. A downgrade to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) may be worth considering. Potential savings: $([char]0x20AC)$(([math]::Round($o365E3Price - $o365E1Price, 2)).ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
                     $rec.Savings = $o365E3Save; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
                 }
@@ -76,7 +76,7 @@
                 if ($e3Savings -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'E3_TO_BP'
-                    $rec.Text = "E3 TO BUSINESS PREMIUM - holds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is under 50 GB. Consider downgrading to M365 Business Premium ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) for same apps + better endpoint security. Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
+                    $rec.Text = "Holds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is under 50 GB. M365 Business Premium ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) offers the same apps with better endpoint security at a lower price. Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
                     $rec.Savings = $e3AnnSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
                 }
@@ -92,7 +92,7 @@
             if ($appArbSavings -gt 0) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'APPS_ARBITRAGE'
-                $rec.Text = "APP ARBITRAGE - holds Apps for Enterprise ($([char]0x20AC)$($entAppPrice.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo). Consider downgrading to Apps for Business ($([char]0x20AC)$($bizAppPrice.ToString('N2'))/mo) for identical desktop applications. Potential savings: $([char]0x20AC)$(([math]::Round($entAppPrice - $bizAppPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($appArbSavings.ToString('N2'))/yr)."
+                $rec.Text = "Holds Apps for Enterprise ($([char]0x20AC)$($entAppPrice.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo). Apps for Business ($([char]0x20AC)$($bizAppPrice.ToString('N2'))/mo) provides identical desktop applications at a lower price. Potential savings: $([char]0x20AC)$(([math]::Round($entAppPrice - $bizAppPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($appArbSavings.ToString('N2'))/yr)."
                 $rec.Savings = $appArbSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 $results.Add($rec)
             }

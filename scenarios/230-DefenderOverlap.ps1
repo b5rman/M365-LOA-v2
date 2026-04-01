@@ -38,7 +38,7 @@
 
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'DEFENDER_OVERLAP'
-                $rec.Text = "DEFENDER ADD-ON OVERLAP - assigned standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) alongside $e5Name which already includes this capability. The add-on appears redundant. Review whether the standalone license can be removed. Potential annual savings: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"
+                $rec.Text = "Standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) assigned alongside $e5Name, which already includes this capability. The add-on appears redundant -- the standalone license may be removable. Potential annual savings: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"
                 $rec.Savings = $addOnAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }

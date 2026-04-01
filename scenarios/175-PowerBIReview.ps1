@@ -19,7 +19,7 @@
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_REVIEW'
-            $rec.Text = "POWER BI PRO REVIEW - tenant has Power BI Premium Capacity. Report consumers (viewers) can use the Free license, but creators/publishers who build reports, publish to workspaces, or use dataflows still require Pro. Review this user's role before downgrading. Annual cost: $([char]0x20AC)$($pbiProCost.ToString('N2'))"
+            $rec.Text = "Tenant has Power BI Premium Capacity. Report consumers (viewers) can use the Free license, but creators/publishers who build reports, publish to workspaces, or use dataflows still require Pro. Consider this user's role before deciding on a downgrade. Annual cost: $([char]0x20AC)$($pbiProCost.ToString('N2'))"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }
@@ -36,7 +36,7 @@
                 $ppuAnnSavings = [math]::Round($ppuSavings * 12, 2)
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'PBI_OVERLAP'
-                $rec.Text = "PBI PPU OVERLAP - has full Power BI Premium Per User ($([char]0x20AC)$($ppuPrice.ToString('N2'))/mo) but already gets Power BI Pro from their base suite. Consider swapping to the PPU Add-On ($([char]0x20AC)$($ppuAddonPrice.ToString('N2'))/mo) which layers Premium features on top of the included Pro. Potential savings: $([char]0x20AC)$($ppuSavings.ToString('N2'))/mo ($([char]0x20AC)$($ppuAnnSavings.ToString('N2'))/yr)."
+                $rec.Text = "Has full Power BI Premium Per User ($([char]0x20AC)$($ppuPrice.ToString('N2'))/mo) but already gets Power BI Pro from their base suite. Swapping to the PPU Add-On ($([char]0x20AC)$($ppuAddonPrice.ToString('N2'))/mo), which layers Premium features on top of the included Pro, may be worth considering. Potential savings: $([char]0x20AC)$($ppuSavings.ToString('N2'))/mo ($([char]0x20AC)$($ppuAnnSavings.ToString('N2'))/yr)."
                 $rec.Savings = $ppuAnnSavings; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }
@@ -47,7 +47,7 @@
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_OVERLAP'
-            $rec.Text = "POWER BI PRO REVIEW - user has both Power BI Premium Per User and Power BI Pro. Premium Per User is a superset of Pro - the separate Pro license is not needed. Consider removing it. Annual savings: $([char]0x20AC)$($pbiProCost.ToString('N2'))"
+            $rec.Text = "User has both Power BI Premium Per User and Power BI Pro. Premium Per User is a superset of Pro -- the separate Pro license may be removable. Annual savings: $([char]0x20AC)$($pbiProCost.ToString('N2'))"
             $rec.Savings = $pbiProCost; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }

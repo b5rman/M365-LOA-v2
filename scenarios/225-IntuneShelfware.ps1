@@ -30,13 +30,13 @@
             # Tier 1: zero enrolled devices - standalone Intune/EMS is pure shelfware
             $intuneSkuNames = @($ctx.SkuList | Where-Object { $_ -in $intuneStandaloneSkus } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ", "
             $rec = [Recommendation]::new()
-            $rec.Text = "INTUNE REVIEW - user holds a standalone Intune/EMS license ($intuneSkuNames) but has 0 enrolled devices in Intune. The MDM/MAM capability is entirely unused. Consider removing the standalone Intune/EMS license or enrolling devices."
+            $rec.Text = "User holds a standalone Intune/EMS license ($intuneSkuNames) but has 0 enrolled devices. The MDM/MAM capability is entirely unused -- removing the standalone license or enrolling devices may be worth considering."
             $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
             $results.Add($rec)
         } elseif (-not $ctx.UsesDesktop -and -not $ctx.UsesMobile -and -not $ctx.TeamsUsesDesktop -and -not $ctx.TeamsUsesMobile -and ($ctx.UsesWeb -or $ctx.TeamsUsesWeb)) {
             # Tier 2: web-only access - devices may be enrolled but user never touches desktop/mobile apps
             $rec = [Recommendation]::new()
-            $rec.Text = "INTUNE REVIEW - user holds a standalone Intune/EMS license but telemetry shows 100% web-only access (no desktop apps, no mobile apps, no Teams desktop/mobile). Intune device/app management is unutilized. If security is required for web access, Entra ID P1 alone (via Conditional Access) is sufficient."
+            $rec.Text = "User holds a standalone Intune/EMS license but telemetry shows 100% web-only access (no desktop apps, no mobile apps, no Teams desktop/mobile). Intune device/app management is unutilized. If security is required for web access, Entra ID P1 alone (via Conditional Access) may suffice."
             $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
             $results.Add($rec)
         }

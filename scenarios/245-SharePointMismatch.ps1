@@ -34,7 +34,7 @@
         $skuName = Resolve-SkuFriendlyName ($ctx.SkuList | Where-Object { $_ -in $spPlan2Suites } | Select-Object -First 1)
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $rec = [Recommendation]::new()
-        $rec.Text = "SHAREPOINT UNDERUTILIZATION - holds $skuName which includes SharePoint Plan 2, but shows zero SharePoint activity (no files viewed, edited, or shared) in the last $rpDays days. If SharePoint collaboration is not part of this user's workflow, a license with fewer collaboration features may be more cost-effective. This observation supports a broader right-sizing review."
+        $rec.Text = "Holds $skuName which includes SharePoint Plan 2, but shows zero SharePoint activity (no files viewed, edited, or shared) in the last $rpDays days. If SharePoint collaboration is not part of this user's workflow, a license with fewer collaboration features may be more cost-effective -- this observation may support a broader right-sizing review."
         $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         return $rec
     }

@@ -32,14 +32,14 @@
                     # Cost meets or exceeds E3 - always recommend E3
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRANKENSTEIN_FRONTLINE'
-                    $rec.Text = "FRONTLINE ADD-ON STACKING - $fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Consider upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate into 1 SKU with full desktop apps and 1 TB OneDrive."
+                    $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate into 1 SKU with full desktop apps and 1 TB OneDrive is an option."
                     $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
                 } elseif ($ctx.MonthlyCost -gt $bizPremPrice -and $tenantFamily -ne 'Enterprise') {
                     # Exceeds Business Premium - recommend BP (non-Enterprise tenants only)
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRANKENSTEIN_FRONTLINE'
-                    $rec.Text = "FRONTLINE ADD-ON STACKING - $fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which exceeds Business Premium ($([char]0x20AC)$($bizPremPrice.ToString('N2'))/mo). Consider upgrading to Business Premium to unlock full desktop apps and 1 TB storage. Note: Business SKUs are limited to 300-seat tenants. $crossFamilyNote"
+                    $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which exceeds Business Premium ($([char]0x20AC)$($bizPremPrice.ToString('N2'))/mo). Upgrading to Business Premium to unlock full desktop apps and 1 TB storage may be worth considering. Note: Business SKUs are limited to 300-seat tenants. $crossFamilyNote"
                     $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
                 }
@@ -68,7 +68,7 @@
                     $addonNames = ($userBizAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BIZ_PREMIUM_INVERSION'
-                    $rec.Text = "BUSINESS PREMIUM INVERSION - Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo. Consider upgrading to M365 Business Premium ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) which natively includes Intune, Entra ID P1 and Defender for Business. Potential savings: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
+                    $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo. M365 Business Premium ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune, Entra ID P1 and Defender for Business -- consolidating may be worth considering. Potential savings: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
                     $rec.Savings = $bpInvSavings; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 }
@@ -92,7 +92,7 @@
                 $annSavingsBI = [math]::Round($savingsBI * 12, 2)
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRANKENSTEIN_BUNDLE'
-                $rec.Text = "BUNDLE OPPORTUNITY - Basic + Apps = $([char]0x20AC)$($combinedBI.ToString('N2'))/mo combined. Consider Business Standard ($([char]0x20AC)$($bizStdPrBI.ToString('N2'))/mo, includes both). Saves $([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr. Note: Business SKUs limited to 300 seats."
+                $rec.Text = "Basic + Apps = $([char]0x20AC)$($combinedBI.ToString('N2'))/mo combined. Business Standard ($([char]0x20AC)$($bizStdPrBI.ToString('N2'))/mo) includes both at a lower price. Potential annual savings: $([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr. Note: Business SKUs limited to 300 seats."
                 $rec.Savings = $annSavingsBI; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }

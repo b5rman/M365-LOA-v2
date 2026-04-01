@@ -18,7 +18,7 @@
 
         $usagePct = [math]::Round($ctx.ODStorageMB / 2048 * 100, 0)  # 2 GB = 2048 MB
         $rec = [Recommendation]::new()
-        $rec.Text = "ONEDRIVE STORAGE RISK - this Frontline user has a 2 GB OneDrive Kiosk limit and is currently using $($ctx.ODStorageMB.ToString('N0')) MB ($usagePct%). If storage needs continue to grow, data loss may occur when the ceiling is reached. Consider whether this user needs a license with OneDrive Plan 1 (1 TB), or whether files should be migrated to a shared location."
+        $rec.Text = "Frontline user has a 2 GB OneDrive Kiosk limit and is currently using $($ctx.ODStorageMB.ToString('N0')) MB ($usagePct%). If storage needs continue to grow, data loss may occur at the ceiling. Upgrading to a license with OneDrive Plan 1 (1 TB), or migrating files to a shared location, may be worth considering."
         $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
         return $rec
     }

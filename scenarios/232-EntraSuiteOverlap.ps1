@@ -22,7 +22,7 @@
             $govPrice = [math]::Round((Get-SkuMonthlyPrice "ENTRA_ID_GOVERNANCE") * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'ENTRA_SUITE_OVERLAP'
-            $rec.Text = "ENTRA SUITE OVERLAP - user has both Entra Suite and standalone Entra ID Governance. Entra Suite natively includes Governance - the standalone license is redundant. Consider removing it. Annual overlap cost: $([char]0x20AC)$($govPrice.ToString('N2'))"
+            $rec.Text = "User has both Entra Suite and standalone Entra ID Governance. Entra Suite natively includes Governance -- the standalone license is redundant. Annual overlap cost: $([char]0x20AC)$($govPrice.ToString('N2'))"
             $rec.Savings = $govPrice; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }
@@ -37,7 +37,7 @@
                 $savings = [math]::Round(($combinedCost - $suitePrice) * 12, 2)
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'ENTRA_BUNDLE'
-                $rec.Text = "BUNDLE CONSOLIDATION - Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consider consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2'))/mo) which includes both plus Entra Internet Access and Private Access. Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr."
+                $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2'))/mo) -- which includes both plus Entra Internet Access and Private Access -- is an option. Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr."
                 $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }
@@ -51,7 +51,7 @@
                 $rec.Tag = 'INTUNE_SUITE_OVERLAP'
                 $intSuitePrice = Get-SkuMonthlyPrice "INTUNE_SUITE"
                 $intSuiteAnnual = [math]::Round($intSuitePrice * 12, 2)
-                $rec.Text = "INTUNE SUITE OVERLAP - user has Intune Suite add-on ($([char]0x20AC)$($intSuitePrice.ToString('N2'))/mo, $([char]0x20AC)$($intSuiteAnnual.ToString('N2'))/yr) alongside an E3/E5 suite. Review whether the advanced Intune capabilities (Endpoint Privilege Management, Remote Help, advanced analytics) are actively used. If not, the add-on may be removable."
+                $rec.Text = "User has Intune Suite add-on ($([char]0x20AC)$($intSuitePrice.ToString('N2'))/mo, $([char]0x20AC)$($intSuiteAnnual.ToString('N2'))/yr) alongside an E3/E5 suite. The advanced capabilities (Endpoint Privilege Management, Remote Help, advanced analytics) may be worth reviewing for active use -- if unutilized, the add-on may be removable."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 $results.Add($rec)
             }

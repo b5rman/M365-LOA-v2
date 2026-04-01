@@ -21,7 +21,7 @@
 
         $viralNames = ($userViralSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
         $rec = [Recommendation]::new()
-        $rec.Text = "FREE LICENSE OVERLAP - viral/exploratory license(s) ($viralNames) alongside a paid productivity suite. These can cause provisioning conflicts in Entra ID. Consider removing the viral assignment(s)."
+        $rec.Text = "Viral/exploratory license(s) ($viralNames) are assigned alongside a paid productivity suite. These can cause provisioning conflicts in Entra ID. Removing the viral assignment(s) is worth considering."
         $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
         return $rec
     }

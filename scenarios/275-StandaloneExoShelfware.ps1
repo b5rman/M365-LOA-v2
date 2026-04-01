@@ -41,7 +41,7 @@
 
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $rec = [Recommendation]::new()
-        $rec.Text = "EXCHANGE STANDALONE REVIEW - holds standalone $exoName ($([char]0x20AC)$($exoPrice.ToString('N2'))/mo) with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. Review whether this mailbox serves a purpose (e.g., forwarding, shared access) before considering removal.$policyWarning Potential annual savings: $([char]0x20AC)$($exoAnnual.ToString('N2'))"
+        $rec.Text = "Standalone $exoName ($([char]0x20AC)$($exoPrice.ToString('N2'))/mo) with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting.$policyWarning Potential annual savings: $([char]0x20AC)$($exoAnnual.ToString('N2'))"
         $rec.Savings = $exoAnnual; $rec.Confidence = 'High'; $rec.Tier = 1
         return $rec
     }
