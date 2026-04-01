@@ -1358,6 +1358,7 @@ const DEPTS      = $jsDepts;
 const COPILOT_ROI = $jsCopilotRoi;
 const CP_HOLDERS  = $jsCpHolders;
 const TAG_DISPLAY_LABELS = $jsTagDisplayLabels;
+const TAG_LABEL_STYLE_MAP = $jsTagLabelStyleMap;
 "@
 
 $html += @'
@@ -1680,7 +1681,7 @@ function styleNotes(html) {
 // TAG_DISPLAY_LABELS is declared in the interpolated section above.
 // TAG_LABEL_STYLE_MAP: maps every raw tag to a colour style object.
 // Generated from PowerShell to cover all tags.
-const TAG_LABEL_STYLE_MAP = $jsTagLabelStyleMap;
+// TAG_LABEL_STYLE_MAP is declared in the interpolated section above
 function getTagLabelStyle(tag) {
   return TAG_LABEL_STYLE_MAP[tag] || { border:'#48349a', bg:'rgba(72,52,154,.15)', text:'#9898b8' };
 }
