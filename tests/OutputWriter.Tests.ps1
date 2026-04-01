@@ -74,7 +74,7 @@ Describe 'Build-UserRow' {
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $propCount = ($row.PSObject.Properties | Measure-Object).Count
-            $propCount | Should -Be 94
+            $propCount | Should -Be 95
         }
 
         It 'Archive Status and Auto-Expanding Archive appear after Compliance Coverage' {
@@ -272,7 +272,7 @@ Describe 'Export-LicenseOptimizationCsv' {
         $firstLine = [System.IO.File]::ReadAllLines($path)[0]
         # Count quoted column headers
         $columnCount = ($firstLine -split '","').Count
-        $columnCount | Should -Be 94
+        $columnCount | Should -Be 95
     }
 
     It 'Returns null for empty rows' {

@@ -80,6 +80,11 @@ function Build-UserRow {
         ($Recommendations | Sort-Object Priority | Select-Object -First 1).Confidence
     } else { "" }
 
+    # -- All fired recommendation tags (for heatmap secondary category bubbles) --
+    $allRecTags = if ($Recommendations -and $Recommendations.Count -gt 0) {
+        ($Recommendations | ForEach-Object { $_.Tag } | Where-Object { $_ }) -join "; "
+    } else { "" }
+
     # -- Copilot active apps --
     $copilotActiveApps = ""
     $copilotLastActivity = ""
@@ -244,6 +249,7 @@ function Build-UserRow {
         'Recommendation'                   = $recommendationText
         'Recommendation Category'          = if ($PrimaryCategory) { $PrimaryCategory } else { if ($ctx.IsLicensed) { "No Findings" } else { "Unlicensed" } }
         'Recommendation Confidence'        = $recConfidence
+        'All Tags'                         = $allRecTags
     }
 }
 
