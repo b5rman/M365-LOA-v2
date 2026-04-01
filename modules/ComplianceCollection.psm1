@@ -219,8 +219,24 @@ function Get-CompliancePosture {
     $dlpGroupsFailed   = 0
     $dlpMembersAdded   = 0
     if ($dlpGroupScope.Count -gt 0) {
-        Write-Host "  Resolving $($dlpGroupScope.Count) DLP group scopes via Graph ..." -ForegroundColor DarkCyan
-        # Build a map: group display name -> list of { PolicyName, Workloads } from the policies that reference it
+        Write-Host "  Resolving $($dlpGroupScope.Count) DLP scoped entries via Graph ..." -ForegroundColor DarkCyan
+        # Build a case-insensitive displayName → UPN index for user resolution
+        # S&C stores display names in lowercase; Graph eq filter is case-sensitive.
+        # A single Get-MgUser -All call with minimal properties is faster and more
+        # reliable than per-name Graph queries with casing issues.
+        $dlpNameToUpn = @{}
+        try {
+            $allUsers = @(Get-MgUser -All -Property DisplayName,UserPrincipalName -ErrorAction Stop)
+            foreach ($u in $allUsers) {
+                if ($u.DisplayName -and $u.UserPrincipalName) {
+                    $dlpNameToUpn[$u.DisplayName.ToLower()] = $u.UserPrincipalName.ToLower()
+                }
+            }
+            Write-Log "  Built displayName index: $($dlpNameToUpn.Count) users"
+        } catch {
+            Write-Log "  Failed to build displayName index: $($_.Exception.Message)" -Level WARN
+        }
+        # Build a map: entry name -> list of { PolicyName, Workloads } from the policies that reference it
         $groupPolicyMap = @{}
         foreach ($p in $dlpPolicies) {
             if ($p.Mode -eq 'Disable' -or $p.Mode -eq 'PendingDeletion') { continue }
@@ -252,21 +268,15 @@ function Get-CompliancePosture {
             $escapedName = $entryName -replace "'","''"
             $resolved = $false
 
-            # Strategy 1: Try as a USER display name first (S&C often stores person names without @)
+            # Strategy 1: Try as a USER display name (S&C often stores person names without @)
+            # Use the pre-built displayName→UPN index (case-insensitive) to avoid Graph filter casing issues
             try {
                 $usr = $null
-                # Exact filter first
-                try { $usr = Get-MgUser -Filter "displayName eq '$escapedName'" -Property Id,UserPrincipalName,DisplayName -Top 1 -ErrorAction Stop } catch { }
-                # Fuzzy search fallback (case-insensitive, handles casing mismatches like "ken geeraerts" vs "Ken Geeraerts")
-                if (-not $usr) {
-                    $searchStr = "`"displayName:$entryName`""
-                    try {
-                        $searchResults = @(Get-MgUser -Search $searchStr -ConsistencyLevel eventual -Property Id,UserPrincipalName,DisplayName -Top 5 -ErrorAction Stop)
-                        $usr = $searchResults | Where-Object { $_.DisplayName -ieq $entryName } | Select-Object -First 1
-                    } catch { }
+                if ($dlpNameToUpn.ContainsKey($entryName)) {
+                    $usr = @{ UserPrincipalName = $dlpNameToUpn[$entryName] }
                 }
                 if ($usr) {
-                    $upn = (if ($usr -is [array]) { $usr[0].UserPrincipalName } else { $usr.UserPrincipalName }).Trim().ToLower()
+                    $upn = "$($usr.UserPrincipalName)".Trim().ToLower()
                     Write-Log "  DLP scope '$entryName' resolved as user '$upn'"
                     if (-not $dlpUserScope.ContainsKey($upn)) {
                         $dlpUserScope[$upn] = @{
