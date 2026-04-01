@@ -161,7 +161,7 @@
                     $rec.Savings = $netSave
                     $rec.Metadata['NoActRightsizeSave'] = $netSave
                 } else {
-                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). Review whether the current license is still needed.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license may warrant further review.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                 }
@@ -174,7 +174,7 @@
             # No recent sign-in, no Cloud PC - flat removal recommendation
             $rec = [Recommendation]::new()
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
-            $rec.Text = "No M365 workload activity detected in report period. Review whether the license can be removed or reassigned.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Text = "No M365 workload activity detected in report period. The license may be a candidate for removal or reassignment.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Savings = $ctx.AnnualCost
             $rec.Confidence = if ($powerPlatNote -or $copilotNote) { 'Review' } else { 'High' }
             $rec.Tier = 1

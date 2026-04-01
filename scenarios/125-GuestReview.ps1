@@ -15,7 +15,7 @@
         # Free SKU path - no financial waste
         if ($ctx.AnnualCost -le 0) {
             $rec = [Recommendation]::new()
-            $rec.Text = "GUEST USER with free SKU ($($ctx.LicenseFriendly)) - no financial waste but review whether the license assignment is intentional."
+            $rec.Text = "Guest user with free SKU ($($ctx.LicenseFriendly)) -- no financial waste but review whether the license assignment is intentional."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 1
             return $rec
         }
@@ -72,27 +72,27 @@
 
             if ($savings -gt 0 -and $altParts.Count -gt 0) {
                 $altStack = $altParts -join ' + '
-                $rec.Text = "GUEST ACCOUNT REVIEW - External/guest user holding a paid license ($($ctx.LicenseFriendly), $E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                $rec.Text = "External/guest user holding a paid license ($($ctx.LicenseFriendly), $E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                    "To maintain policy compliance at lower cost, consider replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr). " +
+                    "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) is appropriate. " +
                     "Potential savings: $E$($savings.ToString('N2'))/yr. " +
-                    "Caveat: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license."
+                    "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license."
                 $rec.Savings = $savings
                 $rec.Confidence = 'Review'
             } else {
                 # Alternative stack is not cheaper (unlikely but handle gracefully)
-                $rec.Text = "GUEST ACCOUNT REVIEW - External/guest user holding a paid license ($($ctx.LicenseFriendly), $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                $rec.Text = "External/guest user holding a paid license ($($ctx.LicenseFriendly), $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                    "Review whether the current license is the most cost-effective option for the required policy coverage."
+                    "A lower-cost alternative may exist for the required policy coverage."
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
             }
         } else {
             # No dependencies — full removal candidate
-            $rec.Text = "GUEST ACCOUNT REVIEW - External/guest user holding a paid license ($($ctx.LicenseFriendly), $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+            $rec.Text = "External/guest user holding a paid license ($($ctx.LicenseFriendly), $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                 "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected. Consider removing the license to reclaim the full cost. " +
-                "Caveat: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license."
+                "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected. The license may be a candidate for removal. " +
+                "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license."
             $rec.Savings = $ctx.AnnualCost
             $rec.Confidence = 'High'
         }

@@ -20,7 +20,7 @@
         if (-not $ctx.M365App) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'BIZ_BASIC_REVIEW'
-            $rec.Text = "BUSINESS BASIC REVIEW - has Business Standard but M365 app platform usage data is missing. Review desktop app dependency before downgrading."
+            $rec.Text = "Has Business Standard but M365 app platform usage data is missing. Review desktop app dependency before considering a downgrade."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
@@ -34,7 +34,7 @@
             $annSavings = [math]::Round($savings * 12, 2)
 
             $rec = [Recommendation]::new()
-            $rec.Text = "BUSINESS BASIC CANDIDATE - has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). Consider downgrading to Business Basic ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). A downgrade to Business Basic ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
             $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
             return $rec
         }

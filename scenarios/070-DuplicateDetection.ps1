@@ -80,7 +80,7 @@
             $rec.Confidence = 'Review'
         } else {
             $rec.Tag  = 'DUPLICATE'
-            $rec.Text = "Redundant with suite: $($duplicateHits -join '; '). Review whether the redundant SKU(s) can be removed. Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))"
+            $rec.Text = "Redundant with suite: $($duplicateHits -join '; '). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))"
             $rec.Confidence = 'High'
         }
         $rec.Savings = $dupAnnualWaste

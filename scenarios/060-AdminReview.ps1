@@ -35,9 +35,9 @@
 
         $rec = [Recommendation]::new()
         if ($ctx.IsLowPrivAdmin) {
-            $rec.Text = "Admin account$adminDisplay holds low-privilege roles that do not require a full productivity suite. Current application-bearing licenses: $appBearingFriendly. Review whether the admin role can be combined with the user's primary account.$pimNote"
+            $rec.Text = "Admin account$adminDisplay holds low-privilege roles that do not require a full productivity suite. Current application-bearing licenses: $appBearingFriendly. Consider combining the admin role with the user's primary account.$pimNote"
         } else {
-            $rec.Text = "Admin account$adminDisplay typically requires only Entra ID P2 and security SKUs, not full productivity suites. Current application-bearing licenses: $appBearingFriendly. Review whether a separate daily-driver account should be used for productivity.$pimNote"
+            $rec.Text = "Admin account$adminDisplay typically requires only Entra ID P2 and security SKUs, not full productivity suites. Current application-bearing licenses: $appBearingFriendly. Consider using a separate daily-driver account for productivity work.$pimNote"
         }
         $rec.Confidence = 'Review'
         $rec.Tier       = 2

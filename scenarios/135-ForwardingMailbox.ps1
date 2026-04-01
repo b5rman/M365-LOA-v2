@@ -28,14 +28,14 @@
         if ($ctx.IsDormant -or ($ctx.LastSignIn -eq "" -and $ctx.EmailTotal -eq 0)) {
             $daysPart = if ($ctx.DaysSinceSignIn -ne '' -and $null -ne $ctx.DaysSinceSignIn) { "for $($ctx.DaysSinceSignIn) days" } else { 'on record' }
             $rec = [Recommendation]::new()
-            $rec.Text = "FORWARDING MAILBOX REVIEW - mailbox auto-forwards all mail to $($ctx.ForwardingTarget) ($fwdMode) with no interactive sign-in $daysPart. This mailbox appears to exist only to forward email. Consider converting to a free Mail Contact or shared mailbox. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$compWarning"
+            $rec.Text = "Mailbox auto-forwards all mail to $($ctx.ForwardingTarget) ($fwdMode) with no interactive sign-in $daysPart. This mailbox appears to exist only to forward email. Converting to a free Mail Contact or shared mailbox is an option. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$compWarning"
             $rec.Savings = $ctx.AnnualCost; $rec.Confidence = 'Medium'; $rec.Tier = 2
             return $rec
         }
 
         if ($ctx.EmailIntensity -eq 'Low' -and -not $ctx.DeliverAndForward) {
             $rec = [Recommendation]::new()
-            $rec.Text = "FORWARDING MAILBOX REVIEW - mailbox forwards all mail to $($ctx.ForwardingTarget) (forward-only, no local delivery) with low exchange activity ($($ctx.EmailTotal) emails). Consider converting to a free Mail Contact. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$compWarning"
+            $rec.Text = "Mailbox forwards all mail to $($ctx.ForwardingTarget) (forward-only, no local delivery) with low exchange activity ($($ctx.EmailTotal) emails). Converting to a free Mail Contact is an option. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$compWarning"
             $rec.Savings = $ctx.AnnualCost; $rec.Confidence = 'Medium'; $rec.Tier = 2
             return $rec
         }

@@ -11,7 +11,7 @@
 
         if ($ctx.HasOverlap) {
             $rec = [Recommendation]::new()
-            $rec.Text = "OVERLAPPING LICENSE - $($ctx.OverlappingSkus) assigned both directly and via group ($($ctx.LicenseGroups)). No cost impact (Microsoft deduplicates). Consider removing the direct assignment for cleaner administration."
+            $rec.Text = "$($ctx.OverlappingSkus) assigned both directly and via group ($($ctx.LicenseGroups)). No cost impact (Microsoft deduplicates). Removing the direct assignment would simplify administration."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }
@@ -19,7 +19,7 @@
         if ($ctx.LicenseErrors) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'LICENSE_ERROR'
-            $rec.Text = "LICENSING ERROR - license assignment failed: $($ctx.LicenseErrors). Review group-based licensing in Entra ID."
+            $rec.Text = "License assignment failed: $($ctx.LicenseErrors). Review group-based licensing in Entra ID."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }

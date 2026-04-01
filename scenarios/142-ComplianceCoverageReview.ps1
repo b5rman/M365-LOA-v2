@@ -29,11 +29,11 @@
 
         $rec = [Recommendation]::new()
         if ($onBusiness) {
-            $rec.Text = "COMPLIANCE COVERAGE REVIEW - user has Defender protection but no advanced compliance capabilities (DLP, Information Protection, eDiscovery Premium, Insider Risk). Consider adding Microsoft Purview add-ons if data protection requirements apply to this user."
+            $rec.Text = "User has Defender protection but no advanced compliance capabilities (DLP, Information Protection, eDiscovery Premium, Insider Risk). Consider Microsoft Purview add-ons if data protection requirements apply to this user."
         } elseif ($onE3) {
-            $rec.Text = "COMPLIANCE COVERAGE REVIEW - user has E3-level Defender coverage but no advanced Purview compliance (DLP, eDiscovery Premium, Insider Risk, Advanced Audit). Consider E5 upgrade if compliance requirements justify the cost, or add targeted Purview add-ons."
+            $rec.Text = "User has E3-level Defender coverage but no advanced Purview compliance (DLP, eDiscovery Premium, Insider Risk, Advanced Audit). An E5 upgrade may be justified if compliance requirements are significant, or add targeted Purview add-ons."
         } else {
-            $rec.Text = "COMPLIANCE COVERAGE REVIEW - user has security protection but no advanced compliance capabilities. Review whether DLP, Information Protection, or eDiscovery Premium are needed for this user's data handling requirements."
+            $rec.Text = "User has security protection but no advanced compliance capabilities. DLP, Information Protection, or eDiscovery Premium may apply depending on this user's data handling requirements."
         }
         $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
         return $rec

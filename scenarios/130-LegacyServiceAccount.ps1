@@ -53,11 +53,11 @@
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
                 $compParts += "MDO P1 ($([char]0x20AC)$($mdoPrice.ToString('N2'))/mo) for $mdoCount Defender $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"
             }
-            $lsaCompNote = " Note: standalone Exchange does not include $($compParts -join ' or ') - add these to maintain compliance coverage, or exclude the account from the policies."
+            $lsaCompNote = " Note: standalone Exchange does not include $($compParts -join ' or ') -- add these to maintain compliance coverage, or exclude the account from the policies."
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "LEGACY SERVICE ACCOUNT - email activity via legacy protocols only ($legacyProtos). No Outlook Desktop, OWA, or Mobile used. Consider downgrading to Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo) or Kiosk.$savingsNote Note: legacy protocols bypass most Conditional Access policies.$lsaCompNote"
+        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo) or Kiosk may be a better fit.$savingsNote Note: legacy protocols bypass most Conditional Access policies.$lsaCompNote"
         $rec.Savings = [math]::Max(0, $lsaSavings); $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

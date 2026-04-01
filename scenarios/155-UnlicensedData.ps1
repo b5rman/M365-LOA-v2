@@ -20,14 +20,14 @@
 
         if ($hasOrphanedMail -and $ctx.IsLitigationHold) {
             $rec.Tag = 'INACTIVE_MAILBOX_FREE'
-            $rec.Text = "INACTIVE MAILBOX (FREE) - Mailbox (${mbSizeMB} MB) is unlicensed but on Litigation Hold. Safely archived as an 'Inactive Mailbox' for eDiscovery at no cost."
+            $rec.Text = "Mailbox (${mbSizeMB} MB) is unlicensed and on Litigation Hold -- retained as an Inactive Mailbox for eDiscovery at no cost."
             $rec.Savings = 0
             $results = [System.Collections.Generic.List[Recommendation]]::new()
             $results.Add($rec)
             if ($hasOrphanedOD) {
                 $rec2 = [Recommendation]::new()
                 $rec2.Tag = 'UNLICENSED_OD_DATA'
-                $rec2.Text = "UNLICENSED WITH DATA - OneDrive: ${odStorageMB} MB. Litigation Hold protects the mailbox but NOT OneDrive. Microsoft deletes unlicensed OneDrive data after the tenant retention period (default: 30 days)."
+                $rec2.Text = "OneDrive: ${odStorageMB} MB present. Litigation Hold protects the mailbox but not OneDrive -- Microsoft deletes unlicensed OneDrive data after the tenant retention period (default: 30 days)."
                 $rec2.Savings = 0; $rec2.Confidence = 'High'; $rec2.Tier = 1
                 $results.Add($rec2)
             }
@@ -37,7 +37,7 @@
         $dataDetails = @()
         if ($hasOrphanedMail) { $dataDetails += "Mailbox: ${mbSizeMB} MB" }
         if ($hasOrphanedOD)   { $dataDetails += "OneDrive: ${odStorageMB} MB" }
-        $rec.Text = "UNLICENSED WITH DATA - $($dataDetails -join '; '). Microsoft deletes unlicensed mailbox and OneDrive data after the tenant retention period (default: 30 days). Consider backing up, converting to a Shared Mailbox, or re-licensing."
+        $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Microsoft purges this data after the tenant retention period (default: 30 days). Options: back up the data, convert to a Shared Mailbox, or re-license."
         $rec.Savings = 0
         return $rec
     }

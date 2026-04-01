@@ -71,7 +71,7 @@
                 if ($netSave -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports 50 GB mailbox + 50 GB archive. Review whether a downgrade is appropriate.$complianceNote Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports 50 GB mailbox + 50 GB archive. A downgrade may be worth considering.$complianceNote Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                     $rec.Savings = $netSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     return $rec
                 } else {
@@ -86,7 +86,7 @@
             # No rescue path (mailbox too large) - emit BLOCKED
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-            $rec.Text = "FRONTLINE BLOCKED - has $currentSuiteName and only uses web/mobile apps, but user has an active archive mailbox ($mbDisp). F3 Exchange Kiosk has zero archive rights - downgrade would permanently destroy archive data. Consider migrating or removing the archive before considering F3."
+            $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but user has an active archive mailbox ($mbDisp). F3 Exchange Kiosk has zero archive rights -- a downgrade would permanently destroy archive data. Migrating or removing the archive first would open the path to F3."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
@@ -104,7 +104,7 @@
         if ($winActTotal -gt 1) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-            $rec.Text = "FRONTLINE BLOCKED - has $currentSuiteName and only uses web/mobile apps, but Office is activated on $winActTotal Windows/Mac devices. F3 only provides VDI shared-device rights - downgrading would deactivate Office on all dedicated PCs. Consider consolidating to a single device or retaining the current license."
+            $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but Office is activated on $winActTotal Windows/Mac devices. F3 only provides VDI shared-device rights -- a downgrade would deactivate Office on all dedicated PCs. Reducing device count first would open the path to F3."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
@@ -117,7 +117,7 @@
                 $cpcSkuName = ($ctx.SkuList | Where-Object { $_ -match '^(CPC_E_|Windows_365_E_)' } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
-                $rec.Text = "E5 TO E3 DOWNGRADE - has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a Cloud PC Enterprise license ($cpcSkuName) that requires Windows Enterprise E3, Intune, and Entra ID P1 as prerequisites - all included in M365 E3 but NOT in F3. Consider downgrading to Microsoft 365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a Cloud PC Enterprise license ($cpcSkuName) -- Cloud PC requires Windows Enterprise E3, Intune, and Entra ID P1, all included in M365 E3 but not in F3. M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) may be a better fit. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
                 $rec.Savings = $e3Save; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 return $rec
             }
@@ -172,9 +172,9 @@
         # DLP compliance warning: E5-exclusive workloads (Teams Chat, Endpoint DLP) need E5
         if ($tenant.ContainsKey('ComplianceData') -and $tenant.ComplianceData.Loaded -and $tenant.ComplianceData.DlpHasE5Any) {
             $e5Wl = if ($tenant.ComplianceData.DlpE5ScopedWorkloads) { $tenant.ComplianceData.DlpE5ScopedWorkloads } else { "Teams Chat/Endpoint DLP" }
-            $notes.Add("CAUTION: tenant has DLP policies targeting E5-exclusive workloads ($e5Wl) -- if this user is in scope, downgrading below E5 would remove DLP coverage for these workloads")
+            $notes.Add("Note: tenant has DLP policies targeting E5-exclusive workloads ($e5Wl) -- if this user is in scope, downgrading below E5 would remove DLP coverage for these workloads")
         }
-        $noteStr = if ($notes.Count -gt 0) { " NOTE: $($notes -join '; ')." } else { "" }
+        $noteStr = if ($notes.Count -gt 0) { " Note: $($notes -join '; ')." } else { "" }
 
         # Confidence tiering based on desktop activations
         $confidencePrefix = "FRONTLINE CANDIDATE"
@@ -187,10 +187,10 @@
         $rec = [Recommendation]::new()
         $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
         if ($confidence -eq 'Review') {
-            $rec.Text = "$confidencePrefix - has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) with no desktop Office app usage in report period, but $winActTotal desktop activation(s) found. Review whether a downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) is appropriate - F3 would deactivate Office on all PCs/Macs. Potential savings if confirmed: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr).$noteStr"
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) with no desktop Office app usage in report period, but $winActTotal desktop activation(s) found. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) warrants investigation -- F3 would deactivate Office on all PCs/Macs. Potential savings if confirmed: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr).$noteStr"
             $rec.Savings = 0  # Don't count review items as confirmed savings
         } else {
-            $rec.Text = "$confidencePrefix - has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps (no desktop). Consider downgrading to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo). Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr).$noteStr"
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps (no desktop). A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr).$noteStr"
             $rec.Savings = $savings
         }
         $rec.Confidence = $confidence; $rec.Tier = 2

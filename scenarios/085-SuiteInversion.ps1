@@ -27,11 +27,11 @@
         $rec = [Recommendation]::new()
         if ($delta -gt 0) {
             $annualSave = [math]::Round($delta * 12, 2)
-            $rec.Text = "SUITE INVERSION - has $(Resolve-SkuFriendlyName $hasE3) + $($matchedAddons.Count) E5-included add-on(s) ($addonFriendly) totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. Full M365 E5 costs $([char]0x20AC)$($e5Cost.ToString('N2'))/mo - upgrade saves $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annualSave.ToString('N2'))/yr)."
+            $rec.Text = "Has $(Resolve-SkuFriendlyName $hasE3) + $($matchedAddons.Count) E5-included add-on(s) ($addonFriendly) totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. Full M365 E5 costs $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- upgrading to M365 E5 saves $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annualSave.ToString('N2'))/yr)."
             $rec.Savings = $annualSave
         } else {
             $rec.Tag = 'E5_CONSOLIDATION'
-            $rec.Text = "E5 CONSOLIDATION - has $(Resolve-SkuFriendlyName $hasE3) + $($matchedAddons.Count) add-on(s) ($addonFriendly) at $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. E5 is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo. Not cheaper, but simplifies to 1 SKU."
+            $rec.Text = "Has $(Resolve-SkuFriendlyName $hasE3) + $($matchedAddons.Count) add-on(s) ($addonFriendly) at $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. E5 is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- not cheaper, but consolidates to a single SKU."
             $rec.Savings = 0
         }
         $rec.Confidence = 'High'; $rec.Tier = 2
