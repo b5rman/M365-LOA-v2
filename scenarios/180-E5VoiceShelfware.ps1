@@ -31,8 +31,19 @@
 
         $annSavings = [math]::Round($savings * 12, 2)
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+
+        # Teams activity context: distinguish "Teams user who doesn't call" from "not a Teams user"
+        $voiceCtxParts = [System.Collections.Generic.List[string]]::new()
+        if ($ctx.TeamsMeetings -gt 0) { [void]$voiceCtxParts.Add("$($ctx.TeamsMeetings) meetings") }
+        if ($ctx.TeamsChatMsg -gt 0) { [void]$voiceCtxParts.Add("$($ctx.TeamsChatMsg) chat messages") }
+        $voiceCtx = if ($voiceCtxParts.Count -gt 0) {
+            " Other Teams activity: $($voiceCtxParts -join ', ') -- voice specifically is unused."
+        } elseif ($ctx.TeamsTotal -eq 0) {
+            " No Teams activity at all in the report period."
+        } else { "" }
+
         $rec = [Recommendation]::new()
-        $rec.Text = "Has $(Resolve-SkuFriendlyName $e5Sku) ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but 0 Teams calls in the last $rpDays days. The No-PSTN variant ($([char]0x20AC)$($noVoicePrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+        $rec.Text = "Has $(Resolve-SkuFriendlyName $e5Sku) ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but 0 Teams calls in the last $rpDays days.$voiceCtx The No-PSTN variant ($([char]0x20AC)$($noVoicePrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
         $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

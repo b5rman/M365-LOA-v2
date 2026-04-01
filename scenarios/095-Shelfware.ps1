@@ -16,6 +16,13 @@
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
 
+        # Activity context: show what the user IS doing to contextualize the shelfware finding
+        $swActParts = [System.Collections.Generic.List[string]]::new()
+        if ($ctx.EmailTotal -gt 0) { [void]$swActParts.Add("$($ctx.EmailTotal) emails") }
+        if ($ctx.TeamsTotal -gt 0) { [void]$swActParts.Add("$($ctx.TeamsTotal) Teams actions") }
+        if ($ctx.SPTotal -gt 0) { [void]$swActParts.Add("$($ctx.SPTotal) SharePoint actions") }
+        $swActNote = if ($swActParts.Count -gt 0) { " User is active elsewhere: $($swActParts -join ', ')." } else { "" }
+
         $shelfwareProductMap = @{
             "VISIOCLIENT" = "Visio"; "PROJECTPROFESSIONAL" = "Project"; "PROJECTPREMIUM" = "Project"
         }
@@ -29,7 +36,7 @@
                     $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
                     $mtgNote = if ($ctx.TeamsMeetingsOrganized -eq 0) { "organized 0 meetings" } else { "organized only $($ctx.TeamsMeetingsOrganized) meeting(s)" }
                     $rec = [Recommendation]::new()
-                    $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "$($expensiveStandalone[$sku]) license assigned but $mtgNote in $reportPeriod. Premium features are organizer-driven. Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "$($expensiveStandalone[$sku]) license assigned but $mtgNote in $reportPeriod. Premium features are organizer-driven.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                     $rec.Savings = $shelfCost; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 }
@@ -49,7 +56,7 @@
                 if (-not $hasProductActivation) {
                     $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
                     $rec = [Recommendation]::new()
-                    $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "$($expensiveStandalone[$sku]) license assigned but no $targetProduct activation detected. Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "$($expensiveStandalone[$sku]) license assigned but no $targetProduct activation detected.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                     $rec.Savings = $shelfCost; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 }
@@ -61,7 +68,7 @@
             if (-not $hasAnyAppActivity) {
                 $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
                 $rec = [Recommendation]::new()
-                $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "$($expensiveStandalone[$sku]) license assigned but no app/SharePoint activity detected. Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "$($expensiveStandalone[$sku]) license assigned but no app/SharePoint activity detected.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                 $rec.Savings = $shelfCost; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }

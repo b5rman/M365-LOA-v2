@@ -38,9 +38,20 @@
 
         if ($annualSave -le 0) { return $null }
 
-        $mbxNote = if ($null -ne $ctx.MailboxSizeMB) { ", mailbox is $($ctx.MailboxSizeMB.ToString('N0')) MB (under 50 GB E1 limit)" } else { "" }
+        $mbxNote = if ($null -ne $ctx.MailboxSizeMB) {
+            $mbD = if ($ctx.MailboxSizeMB -ge 1024) { "$([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([math]::Round($ctx.MailboxSizeMB, 0)) MB" }
+            ", mailbox is $mbD (under 50 GB E1 limit)"
+        } else { "" }
+
+        # Activity volume context
+        $e1ActParts = [System.Collections.Generic.List[string]]::new()
+        if ($ctx.EmailTotal -gt 0) { [void]$e1ActParts.Add("$($ctx.EmailTotal) emails") }
+        if ($ctx.TeamsTotal -gt 0) { [void]$e1ActParts.Add("$($ctx.TeamsTotal) Teams actions") }
+        if ($ctx.SPTotal -gt 0) { [void]$e1ActParts.Add("$($ctx.SPTotal) SharePoint actions") }
+        $e1ActNote = if ($e1ActParts.Count -gt 0) { " Activity: $($e1ActParts -join ', ')." } else { "" }
+
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use. Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+        $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use.$e1ActNote Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
         $rec.Savings = $annualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

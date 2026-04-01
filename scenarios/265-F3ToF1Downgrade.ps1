@@ -34,8 +34,20 @@
 
         $f3Name = Resolve-SkuFriendlyName $userF3
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+
+        # Activity contrast: show what the user does use (if anything)
+        $f3ActivityParts = [System.Collections.Generic.List[string]]::new()
+        if ($ctx.TeamsChatMsg -gt 0) { [void]$f3ActivityParts.Add("$($ctx.TeamsChatMsg) Teams chat messages") }
+        if ($ctx.TeamsMeetings -gt 0) { [void]$f3ActivityParts.Add("$($ctx.TeamsMeetings) Teams meetings") }
+        if ($ctx.SPTotal -gt 0) { [void]$f3ActivityParts.Add("$($ctx.SPTotal) SharePoint actions") }
+        $f3ActivityNote = if ($f3ActivityParts.Count -gt 0) {
+            " Other activity: $($f3ActivityParts -join ', ')."
+        } elseif (-not $ctx.HasAnyActivity) {
+            " No activity detected across any workload in the report period."
+        } else { "" }
+
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days. Microsoft 365 F1 provides calendar-only Exchange access without email or OneDrive at a lower cost -- a downgrade may be worth considering if email and file storage are not needed. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote Microsoft 365 F1 provides calendar-only Exchange access without email or OneDrive at a lower cost -- a downgrade may be worth considering if email and file storage are not needed. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
         $rec.Savings = $annualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

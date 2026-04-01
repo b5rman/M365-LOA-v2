@@ -40,11 +40,19 @@
 
         $rec = [Recommendation]::new()
         $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
+
+        # Activity contrast: what the user IS doing (validates the "0 Teams" finding)
+        $contrastParts = [System.Collections.Generic.List[string]]::new()
+        if ($ctx.EmailTotal -gt 0) { [void]$contrastParts.Add("$($ctx.EmailTotal) emails") }
+        if ($ctx.SPTotal -gt 0) { [void]$contrastParts.Add("$($ctx.SPTotal) SharePoint actions") }
+        if ($ctx.ODTotal -gt 0) { [void]$contrastParts.Add("$($ctx.ODTotal) OneDrive actions") }
+        $contrastNote = if ($contrastParts.Count -gt 0) { " Active elsewhere: $($contrastParts -join ', ')." } else { "" }
+
         if ($tuDelta -gt 0 -and $tuNoTeamsPrice -gt 0) {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in $reportPeriod. Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr)"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in $reportPeriod.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr)"
             $rec.Savings = $tuAnnualSave
         } else {
-            $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in $reportPeriod. The equivalent 'Without Teams' SKU may be an option."
+            $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in $reportPeriod.$contrastNote The equivalent 'Without Teams' SKU may be an option."
             $rec.Savings = 0
         }
         $rec.Confidence = 'Medium'; $rec.Tier = 2

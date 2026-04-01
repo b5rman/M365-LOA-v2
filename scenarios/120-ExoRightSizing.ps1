@@ -4,7 +4,7 @@
 # Data-absent fallback: EXO PLAN 2 REVIEW when mailbox/email data missing
 @{
     Tag = 'EXO_RIGHTSIZE'; Category = 'EXO Right-Sizing'; Tier = 2; Confidence = 'Medium'; Priority = 120
-    DependsOn = @()
+    DependsOn = @('ActivityData')
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
@@ -32,8 +32,11 @@
                 $exo1Price = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
                 $exoSavings = [math]::Round($exo2Price - $exo1Price, 2)
                 $exoAnnualSavings = [math]::Round($exoSavings * 12, 2)
+                $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "$([math]::Round($mbSizeMB, 0)) MB" }
+                $emailNote = "$($ctx.EmailTotal) emails in the report period ($($ctx.EmailIntensity) intensity)"
+                $archiveNote = if ($ctx.HasArchiveMailbox) { ", archive mailbox active" } else { ", no archive mailbox" }
                 $rec = [Recommendation]::new()
-                $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned but mailbox is $($ctx.MailboxSizeMB) MB (under 50 GB) and usage is not high. Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr)."
+                $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned but mailbox is $mbDisplay (under 50 GB), $emailNote$archiveNote. Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr)."
                 $rec.Savings = $exoAnnualSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 return $rec
             }

@@ -2,7 +2,7 @@
 # Source: M365-LOA.ps1 lines 4918-4972
 @{
     Tag = 'TEAMS_PHONE'; Category = 'Teams Phone Review'; Tier = 2; Confidence = 'Review'; Priority = 105
-    DependsOn = @()
+    DependsOn = @('ActivityData')
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
@@ -46,13 +46,19 @@
         $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
         $userCallingPlanSkus = @($ctx.SkuList | Where-Object { $callingPlanSkus.Contains($_) -and $_ -ne "MCOPSTNC" })
         if ($userCallingPlanSkus.Count -gt 0 -and $ctx.TeamsCalls -eq 0 -and $ctx.Teams) {
+            # Teams activity context: is the user active in Teams but just not calling?
+            $cpCtxParts = [System.Collections.Generic.List[string]]::new()
+            if ($ctx.TeamsMeetings -gt 0) { [void]$cpCtxParts.Add("$($ctx.TeamsMeetings) meetings") }
+            if ($ctx.TeamsChatMsg -gt 0) { [void]$cpCtxParts.Add("$($ctx.TeamsChatMsg) chat messages") }
+            $cpCtxNote = if ($cpCtxParts.Count -gt 0) { " Other Teams usage: $($cpCtxParts -join ', ')." } else { "" }
+
             foreach ($cpSku in $userCallingPlanSkus) {
                 $cpPrice = Get-SkuMonthlyPrice $cpSku
                 if ($cpPrice -gt 0) {
                     $cpAnnual = [math]::Round($cpPrice * 12, 2)
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'CALLING_PLAN_SHELFWARE'
-                    $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 Teams calls in $reportPeriod. Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
+                    $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 Teams calls in $reportPeriod.$cpCtxNote Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
                     $rec.Savings = $cpAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 }

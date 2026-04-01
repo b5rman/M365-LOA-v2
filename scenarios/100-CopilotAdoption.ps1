@@ -92,9 +92,17 @@
                     $results.Add($rec)
                 } else {
                     # WATCHLIST - zero Copilot but active workloads (training candidate)
+                    $wlParts = [System.Collections.Generic.List[string]]::new()
+                    if ($ctx.EmailTotal -gt 0) { [void]$wlParts.Add("$($ctx.EmailTotal) emails") }
+                    if ($ctx.TeamsChatMsg -gt 0) { [void]$wlParts.Add("$($ctx.TeamsChatMsg) Teams chats") }
+                    if ($ctx.TeamsMeetings -gt 0) { [void]$wlParts.Add("$($ctx.TeamsMeetings) Teams meetings") }
+                    if ($ctx.SPTotal -gt 0) { [void]$wlParts.Add("$($ctx.SPTotal) SharePoint actions") }
+                    if ($ctx.ODTotal -gt 0) { [void]$wlParts.Add("$($ctx.ODTotal) OneDrive actions") }
+                    $wlDetail = if ($wlParts.Count -gt 0) { " ($($wlParts -join ', '))" } else { "" }
+
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_WATCHLIST'; $rec.Category = 'Copilot At Risk'
-                    $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned with zero Copilot activity, but user is active in M365 workloads. Candidate for enablement/training before reclaiming. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
+                    $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned with zero Copilot activity, but user is active in M365 workloads$wlDetail. Candidate for enablement/training before reclaiming. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
                     $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
                 }

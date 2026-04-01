@@ -33,8 +33,15 @@
             if ($savings -le 0) { return $null }
             $annSavings = [math]::Round($savings * 12, 2)
 
+            # Activity volume context
+            $bdActParts = [System.Collections.Generic.List[string]]::new()
+            if ($ctx.EmailTotal -gt 0) { [void]$bdActParts.Add("$($ctx.EmailTotal) emails") }
+            if ($ctx.TeamsTotal -gt 0) { [void]$bdActParts.Add("$($ctx.TeamsTotal) Teams actions") }
+            if ($ctx.ODTotal -gt 0) { [void]$bdActParts.Add("$($ctx.ODTotal) OneDrive actions") }
+            $bdActNote = if ($bdActParts.Count -gt 0) { " Activity: $($bdActParts -join ', ')." } else { "" }
+
             $rec = [Recommendation]::new()
-            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). A downgrade to Business Basic ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but uses only web/mobile apps (no desktop).$bdActNote A downgrade to Business Basic ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
             $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
             return $rec
         }
