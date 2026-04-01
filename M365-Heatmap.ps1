@@ -1312,8 +1312,9 @@ function admBadge(level) {
   return ' <span data-tip="'+t+'" style="display:inline-block;font-size:9px;font-weight:700;color:'+c+';border:1px solid '+c+';border-radius:3px;padding:0 3px;vertical-align:middle;margin-left:4px">admin</span>';
 }
 function renderTags(tags) {
-  if (!tags || !tags.length) return '';
-  return tags.map(t => '<span style="display:inline-block;padding:1px 6px;border-radius:10px;font-size:10px;font-weight:500;background:rgba(255,159,128,.15);color:#ff9f80;margin-left:4px;white-space:nowrap">'+escHtml(t)+'</span>').join('');
+  const arr = Array.isArray(tags) ? tags : (tags ? [tags] : []);
+  if (!arr.length) return '';
+  return arr.map(t => '<span style="display:inline-block;padding:1px 6px;border-radius:10px;font-size:10px;font-weight:500;background:rgba(255,159,128,.15);color:#ff9f80;margin-left:4px;white-space:nowrap">'+escHtml(t)+'</span>').join('');
 }
 function cleanBody(s) {
   // Replace em-dashes and double hyphens with commas
@@ -1649,7 +1650,7 @@ function getTagLabelStyle(tag) {
 function formatRec(raw, tags) {
   if (!raw) return '<span style="color:#6a6a8e">No assessment text available.</span>';
   const parts = raw.split(' | ').filter(p => p.trim());
-  const tagArr = tags || [];
+  const tagArr = Array.isArray(tags) ? tags : (tags ? [tags] : []);
   if (parts.length === 0) return escHtml(raw);
   const items = parts.map((p, i) => {
     const tag = (i < tagArr.length) ? tagArr[i] : null;
