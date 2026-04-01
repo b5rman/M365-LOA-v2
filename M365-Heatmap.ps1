@@ -842,21 +842,21 @@ $jsTagDisplayLabels = To-JsonString $_tagDisplayJs
 # Build tag → colour style map (assigns colours by category group from our palette)
 $_colorPalette = @{
     # Teal — dormant / inactive / removal candidates (Tier 1 quick wins)
-    teal    = @{ border='#3ddad7'; bg='#3ddad7'; text='#fff' }
+    teal    = @{ border='#3ddad7'; bg='rgba(61,218,215,.12)'; text='#3ddad7' }
     # Peach/orange — compliance / security / warnings (Tier 3)
-    peach   = @{ border='#ff9f80'; bg='#ff9f80'; text='#fff' }
+    peach   = @{ border='#ff9f80'; bg='rgba(255,159,128,.12)'; text='#ff9f80' }
     # Purple — right-sizing / frontline / downgrades (Tier 2)
-    purple  = @{ border='#8b7ed8'; bg='#8b7ed8'; text='#fff' }
+    purple  = @{ border='#8b7ed8'; bg='rgba(139,126,216,.12)'; text='#8b7ed8' }
     # Deep teal — Copilot
-    dteal   = @{ border='#2ec4b6'; bg='#2ec4b6'; text='#fff' }
+    dteal   = @{ border='#2ec4b6'; bg='rgba(46,196,182,.12)'; text='#2ec4b6' }
     # Steel blue — admin / duplicates / overlaps / bundles
-    steel   = @{ border='#5b89b6'; bg='#5b89b6'; text='#fff' }
+    steel   = @{ border='#5b89b6'; bg='rgba(91,137,182,.12)'; text='#5b89b6' }
     # Pink — storage / data risk
-    pink    = @{ border='#ef6ea7'; bg='#ef6ea7'; text='#fff' }
+    pink    = @{ border='#ef6ea7'; bg='rgba(239,110,167,.12)'; text='#ef6ea7' }
     # Slate — usage observations / reviews
-    gold    = @{ border='#5b89b6'; bg='#5b89b6'; text='#fff' }
+    gold    = @{ border='#5b89b6'; bg='rgba(91,137,182,.12)'; text='#5b89b6' }
     # Muted — data gaps / informational
-    muted   = @{ border='#6a6a8e'; bg='#6a6a8e'; text='#fff' }
+    muted   = @{ border='#6a6a8e'; bg='rgba(106,106,142,.12)'; text='#6a6a8e' }
 }
 $_tagColorAssignment = @{
     # Tier 1 — teal (removal candidates)
@@ -1664,7 +1664,7 @@ function getLabelStyle(label) {
   for (const [k,v] of Object.entries(REC_LABEL_COLORS)) { if (uc === k) return v; }
   // Partial match for compound labels like "DUPLICATE COVERAGE"
   for (const [k,v] of Object.entries(REC_LABEL_COLORS)) { if (uc.startsWith(k)) return v; }
-  return { border:'#48349a', bg:'#48349a', text:'#fff' };
+  return { border:'#48349a', bg:'rgba(72,52,154,.15)', text:'#9898b8' };
 }
 function styleNotes(html) {
   // Style NOTE:, SECURITY:, CAUTION:, IMPORTANT: as colored callout blocks
@@ -1681,7 +1681,7 @@ function styleNotes(html) {
 // Generated from PowerShell to cover all tags.
 // TAG_LABEL_STYLE_MAP is declared in the interpolated section above
 function getTagLabelStyle(tag) {
-  return TAG_LABEL_STYLE_MAP[tag] || { border:'#48349a', bg:'#48349a', text:'#fff' };
+  return TAG_LABEL_STYLE_MAP[tag] || { border:'#48349a', bg:'rgba(72,52,154,.15)', text:'#9898b8' };
 }
 function formatRec(raw, tags) {
   if (!raw) return '<span style="color:#6a6a8e">No assessment text available.</span>';
