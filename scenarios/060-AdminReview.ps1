@@ -30,14 +30,14 @@
         if ($appBearingSkus.Count -eq 0) { return $null }
 
         $appBearingFriendly = ($appBearingSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
-        $pimNote = if ($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) { " NOTE: PIM role assignments detected - Entra ID P2 is required for PIM compliance and needs to be retained." } else { "" }
+        $pimNote = if ($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) { " Note: PIM role assignments detected -- Entra ID P2 is required for PIM and needs to be retained." } else { "" }
         $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
 
         $rec = [Recommendation]::new()
         if ($ctx.IsLowPrivAdmin) {
-            $rec.Text = "ADMIN$adminDisplay - this account has low-privilege admin roles that do not require a full productivity suite. Current application-bearing licenses: $appBearingFriendly. Consider whether the admin role can be combined with the user's primary account.$pimNote"
+            $rec.Text = "Admin account$adminDisplay holds low-privilege roles that do not require a full productivity suite. Current application-bearing licenses: $appBearingFriendly. Review whether the admin role can be combined with the user's primary account.$pimNote"
         } else {
-            $rec.Text = "ADMIN$adminDisplay - admin accounts typically require only Entra ID P2 and security SKUs, not full productivity suites. Current application-bearing licenses: $appBearingFriendly. Consider using a separate daily-driver account for productivity.$pimNote"
+            $rec.Text = "Admin account$adminDisplay typically requires only Entra ID P2 and security SKUs, not full productivity suites. Current application-bearing licenses: $appBearingFriendly. Review whether a separate daily-driver account should be used for productivity.$pimNote"
         }
         $rec.Confidence = 'Review'
         $rec.Tier       = 2

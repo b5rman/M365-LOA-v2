@@ -27,7 +27,7 @@
         if ($ctx.IsLitigationHold) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX_HOLD'
-            $rec.Text       = "SHARED MAILBOX HOLD ($mbDisplay) - mailbox is on litigation hold and requires an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "Shared mailbox ($mbDisplay) is on litigation hold and requires an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
@@ -39,7 +39,7 @@
         if ($null -eq $mbSizeMB) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX'
-            $rec.Text       = "SHARED MAILBOX REVIEW - mailbox size unknown (usage report missing). Review whether the mailbox is under 50 GB and not on hold before removing the license. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "Shared mailbox size unknown (usage report missing). Review whether the mailbox is under 50 GB and not on hold before removing the license. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Confidence = 'Review'
             $rec.Tier       = 2
             $results.Add($rec)
@@ -50,7 +50,7 @@
         if ($mbSizeMB -ge 51200) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX'
-            $rec.Text       = "SHARED MAILBOX over 50 GB ($mbDisplay) - requires Exchange Online Plan 2 (100 GB + auto-expanding archive), or an E3/E5 suite. Exchange Plan 1 and Business Basic/Standard cap at 50 GB."
+            $rec.Text       = "Shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive) or an E3/E5 suite. Exchange Plan 1 and Business Basic/Standard cap at 50 GB."
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
@@ -67,7 +67,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX'
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
-            $rec.Text       = "SHARED MAILBOX ($mbDisplay) - under 50 GB limit but protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection. Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$($ctx.MdoUpnNote)"
+            $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection. Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$($ctx.MdoUpnNote)"
             $rec.Savings    = [math]::Max(0, $userAnnualCost - $mdoP1Annual)
             $rec.Confidence = 'High'
             $rec.Tier       = 2
@@ -81,7 +81,7 @@
             $eoaPrice  = Get-SkuMonthlyPrice "EXCHANGE_ARCHIVE"
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX'
-            $rec.Text       = "SHARED MAILBOX ($mbDisplay) - under 50 GB but has an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($eoaPrice.ToString('N2'))/mo). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but has an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($eoaPrice.ToString('N2'))/mo). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
@@ -95,12 +95,12 @@
             " Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license."
         } else { "" }
         $archiveWarning = if (-not $ctx.ArchiveStatus) {
-            " NOTE: Archive status could not be verified - confirm no in-place archive exists before making license changes."
+            " Note: Archive status could not be verified -- confirm no in-place archive exists before making license changes."
         } else { "" }
 
         $rec = [Recommendation]::new()
         $rec.Tag        = 'SHARED_MAILBOX'
-        $rec.Text       = "SHARED MAILBOX ($mbDisplay) - typically does not require a user license under 50 GB. A paid license is generally not needed for shared mailboxes within the 50 GB limit. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$mdoWarning$archiveWarning"
+        $rec.Text       = "Shared mailbox ($mbDisplay) typically does not require a user license under 50 GB. A paid license is generally not needed for shared mailboxes within the 50 GB limit. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$mdoWarning$archiveWarning"
         $rec.Savings    = $userAnnualCost
         $rec.Confidence = 'High'
         $rec.Tier       = 1

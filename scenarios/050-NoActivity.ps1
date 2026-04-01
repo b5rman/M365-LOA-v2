@@ -49,7 +49,7 @@
             if ($isPassiveSyncOnly -and $ctx.AnnualCost -gt 0 -and $ctx.ActiveUser) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'No Activity'
-                $rec.Text = "BACKGROUND SYNC ONLY - user shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. This usually indicates an abandoned, powered-on device. Review device status and whether the account is actively used before considering license removal. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. This usually indicates an abandoned, powered-on device. Review device status and whether the account is actively used before considering license removal. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                 $rec.Savings = $ctx.AnnualCost; $rec.Confidence = 'Medium'; $rec.Tier = 1
                 return $rec
             }
@@ -78,7 +78,7 @@
         $powerPlatNote = ""
         if ($userPowerPlatSkus.Count -gt 0) {
             $ppNames = ($userPowerPlatSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
-            $powerPlatNote = " POWER PLATFORM REVIEW: User holds $ppNames - Power Automate flows and Power Apps run server-side without generating M365 app activity. Review usage via Power Platform admin center before removing."
+            $powerPlatNote = " Note: user holds $ppNames -- Power Automate flows and Power Apps run server-side without generating M365 app activity. Review usage via Power Platform admin center before removing."
         }
 
         # Copilot caveat
@@ -88,7 +88,7 @@
         } else { @() }
         $hasCopilot = @($ctx.SkuList | Where-Object { $_ -in $copilotSkuSets }).Count -gt 0
         if ($hasCopilot) {
-            $copilotNote = " COPILOT REVIEW: User holds a Copilot license - web-based Copilot Chat activity is NOT captured in standard app usage reports. Verify via the Copilot usage dashboard before removing."
+            $copilotNote = " Note: user holds a Copilot license -- web-based Copilot Chat activity is not captured in standard app usage reports. Verify via the Copilot usage dashboard before removing."
         }
 
         # Compliance conflict: warn when removing license would LOSE CA/MDO coverage
@@ -127,11 +127,11 @@
                 $e3Price = Get-SkuMonthlyPrice "SPE_E3"
                 $netSave = [math]::Round(($ctx.MonthlyCost - $e3Price) * 12, 2)
                 if ($netSave -gt 0) {
-                    $rec.Text = "NO ACTIVITY - no M365 workload activity but recent sign-in ($activityStr). Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized. Consider M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
+                    $rec.Text = "No M365 workload activity detected but recent sign-in ($activityStr). Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
                     $rec.Savings = $netSave
                     $rec.Metadata['NoActRightsizeSave'] = $netSave
                 } else {
-                    $rec.Text = "NO ACTIVITY - No M365 workload activity detected in report period, but user has recent activity ($activityStr). The current license includes Windows 365 Enterprise prerequisites - review whether the usage pattern justifies the current suite.$storageWarning$powerPlatNote$copilotNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license includes Windows 365 Enterprise prerequisites -- review whether the usage pattern justifies the current suite.$storageWarning$powerPlatNote$copilotNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                 }
@@ -157,11 +157,11 @@
                 }
                 $netSave = [math]::Round(($ctx.MonthlyCost - $e1Price - $compAddon) * 12, 2)
                 if ($netSave -gt 0) {
-                    $rec.Text = "NO ACTIVITY - No M365 workload activity detected in report period, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized. Consider replacing with Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                     $rec.Savings = $netSave
                     $rec.Metadata['NoActRightsizeSave'] = $netSave
                 } else {
-                    $rec.Text = "NO ACTIVITY - No M365 workload activity detected in report period, but user has recent activity ($activityStr). Review whether the current license is still needed.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). Review whether the current license is still needed.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                 }
@@ -174,7 +174,7 @@
             # No recent sign-in, no Cloud PC - flat removal recommendation
             $rec = [Recommendation]::new()
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
-            $rec.Text = "NO ACTIVITY detected in report period - review whether the license can be removed or reassigned.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Text = "No M365 workload activity detected in report period. Review whether the license can be removed or reassigned.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Savings = $ctx.AnnualCost
             $rec.Confidence = if ($powerPlatNote -or $copilotNote) { 'Review' } else { 'High' }
             $rec.Tier = 1
@@ -188,7 +188,7 @@
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 51200) { $coldDetails += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             $rec2 = [Recommendation]::new()
             $rec2.Tag = 'COLD_STORAGE'; $rec2.Category = 'No Activity'
-            $rec2.Text = "EXPENSIVE COLD STORAGE - 0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license."
+            $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license."
             $rec2.Savings = 0; $rec2.Confidence = 'High'; $rec2.Tier = 1
             $results.Add($rec2)
         }
