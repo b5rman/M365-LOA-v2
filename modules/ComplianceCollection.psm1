@@ -169,7 +169,8 @@ function Get-CompliancePosture {
         foreach ($locProp in @(
             @{ Prop = 'ExchangeLocation';     Workload = 'Exchange' },
             @{ Prop = 'TeamsLocation';         Workload = 'Teams Chat' },
-            @{ Prop = 'OneDriveLocation';      Workload = 'OneDrive' }
+            @{ Prop = 'OneDriveLocation';      Workload = 'OneDrive' },
+            @{ Prop = 'EndpointDlpLocation';   Workload = 'Endpoint DLP' }
         )) {
             $locValues = $p.($locProp.Prop)
             if (-not $locValues -or $locValues.Count -eq 0) { continue }
@@ -223,7 +224,8 @@ function Get-CompliancePosture {
             foreach ($locProp in @(
                 @{ Prop = 'ExchangeLocation';  Workload = 'Exchange' },
                 @{ Prop = 'TeamsLocation';      Workload = 'Teams Chat' },
-                @{ Prop = 'OneDriveLocation';   Workload = 'OneDrive' }
+                @{ Prop = 'OneDriveLocation';   Workload = 'OneDrive' },
+                @{ Prop = 'EndpointDlpLocation'; Workload = 'Endpoint DLP' }
             )) {
                 $locValues = $p.($locProp.Prop)
                 if (-not $locValues -or $locValues.Count -eq 0 -or $locValues -contains 'All') { continue }

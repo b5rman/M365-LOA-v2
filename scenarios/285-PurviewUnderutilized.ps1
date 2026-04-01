@@ -158,9 +158,10 @@
                 if ($userInDlpScope) {
                     $userPolicies = $userDlpInfo.Policies -join ', '
                     $userWorkloads = ($userDlpInfo.Workloads | Sort-Object) -join ', '
-                    $hasE5Workload = ($userDlpInfo.Workloads.Contains('Teams Chat'))
+                    $hasE5Workload = ($userDlpInfo.Workloads.Contains('Teams Chat') -or $userDlpInfo.Workloads.Contains('Endpoint DLP'))
+                    $e5WorkloadNames = @(@('Teams Chat','Endpoint DLP') | Where-Object { $userDlpInfo.Workloads.Contains($_) }) -join ' and '
                     $scopeNote = if ($hasE5Workload) {
-                        "Includes Teams Chat DLP (E5-exclusive) -- E5 compliance entitlement is justified for this user."
+                        "Includes $e5WorkloadNames (E5-exclusive) -- E5 compliance entitlement is justified for this user."
                     } else {
                         "Coverage is limited to E3-level workloads ($userWorkloads) -- E5 premium may not be warranted for this user."
                     }
