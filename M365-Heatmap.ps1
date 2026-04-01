@@ -1317,21 +1317,36 @@ function admBadge(level) {
   const t = level === 'High' ? 'High-privilege admin' : 'Low-privilege admin';
   return ' <span data-tip="'+t+'" style="display:inline-block;font-size:9px;font-weight:700;color:'+c+';border:1px solid '+c+';border-radius:3px;padding:0 3px;vertical-align:middle;margin-left:4px">admin</span>';
 }
+function renderCatBadge(category) {
+  if (!category) return '';
+  // Use the same colour lookup as renderTags for consistency
+  if (!renderCatBadge._colorCache) {
+    renderCatBadge._colorCache = {};
+    for (const [tag, label] of Object.entries(TAG_DISPLAY_LABELS)) {
+      if (!renderCatBadge._colorCache[label]) {
+        renderCatBadge._colorCache[label] = getTagLabelStyle(tag);
+      }
+    }
+  }
+  const s = renderCatBadge._colorCache[category] || { bg:'rgba(72,52,154,.15)', text:'#9898b8' };
+  return '<span style="display:inline-block;background:'+s.bg+';color:'+s.text+';font-size:10px;font-weight:700;padding:2px 6px;border-radius:3px;letter-spacing:0.3px;white-space:nowrap">'+escHtml(category)+'</span>';
+}
 function renderTags(tags) {
   const arr = Array.isArray(tags) ? tags : (tags ? [tags] : []);
   if (!arr.length) return '';
-  // Build reverse map: display name → colour from TAG_DISPLAY_LABELS + TAG_LABEL_STYLE_MAP
+  // Build reverse map: display name -> colour from TAG_DISPLAY_LABELS + getTagLabelStyle
   if (!renderTags._colorCache) {
     renderTags._colorCache = {};
     for (const [tag, label] of Object.entries(TAG_DISPLAY_LABELS)) {
-      const styleKey = TAG_LABEL_STYLE_MAP[tag];
-      const style = (styleKey && REC_LABEL_COLORS[styleKey]) || null;
-      if (style && label) renderTags._colorCache[label] = style;
+      if (!renderTags._colorCache[label]) {
+        renderTags._colorCache[label] = getTagLabelStyle(tag);
+      }
     }
   }
+  // Render with identical style to assessment card label badges
   return arr.map(t => {
-    const s = renderTags._colorCache[t] || { bg:'rgba(255,159,128,.15)', text:'#ff9f80' };
-    return '<span style="display:inline-block;padding:1px 6px;border-radius:10px;font-size:10px;font-weight:500;background:'+s.bg+';color:'+s.text+';margin-left:4px;white-space:nowrap">'+escHtml(t)+'</span>';
+    const s = renderTags._colorCache[t] || { bg:'rgba(72,52,154,.15)', text:'#9898b8', border:'#48349a' };
+    return '<span style="display:inline-block;background:'+s.bg+';color:'+s.text+';font-size:10px;font-weight:700;padding:2px 6px;border-radius:3px;margin-left:4px;letter-spacing:0.3px;white-space:nowrap">'+escHtml(t)+'</span>';
   }).join('');
 }
 function cleanBody(s) {
@@ -1704,7 +1719,7 @@ function showTileModal(idx) {
     `<tr style="border-bottom:1px solid rgba(255,255,255,.04);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
       <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:#6a6a8e">${escHtml(u.UPN||'')}</div></td>
       <td style="padding:10px 12px">${escHtml(u.Dept||'')}</td>
-      <td style="padding:10px 12px"><span class="cat-badge">${escHtml(u.Category||'')}</span>${renderTags(u.Tags)}</td>
+      <td style="padding:10px 12px">${renderCatBadge(u.Category)}${renderTags(u.Tags)}</td>
       <td style="padding:10px 12px;text-align:right">${fmtEur(u.Cost)}</td>
       <td style="padding:10px 12px;text-align:right;font-weight:600;color:#3ddad7">${fmtEur(u.Savings)}</td>
       <td style="padding:10px 12px;text-align:right;color:var(--p-peach);font-weight:600">${u.CompCost > 0 ? fmtEur(u.CompCost) : ''}</td>
@@ -1831,7 +1846,7 @@ function renderUserTable() {
       <td><span class="savings-cell" style="background:${bg};color:${tc}">${fmtEur(u.Savings)}</span></td>
       <td>${u.CompCost > 0 ? `<span class="compcost-cell">${fmtEur(u.CompCost)}</span>` : ''}</td>
       <td style="font-size:11px;color:#9898b8;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" data-tip="${escHtml(u.Licenses||'')}">${escHtml((u.Licenses||'').replace(/;/g,', '))}</td>
-      <td><span class="cat-badge">${escHtml(u.Category||'')}</span>${renderTags(u.Tags)}</td>
+      <td>${renderCatBadge(u.Category)}${renderTags(u.Tags)}</td>
     </tr>`;
   }).join('') || '<tr><td colspan="6" style="text-align:center;padding:20px;color:#6a6a8e">No matching users</td></tr>';
 }
@@ -1861,7 +1876,7 @@ function showUserDetail(u) {
       </div>
       <div class="modal-field">
         <div class="mf-label">Category</div>
-        <div class="mf-value"><span class="cat-badge">${escHtml(u.Category||'')}</span>${renderTags(u.Tags)}</div>
+        <div class="mf-value">${renderCatBadge(u.Category)}${renderTags(u.Tags)}</div>
       </div>
       <div class="modal-field">
         <div class="mf-label">Annual License Cost</div>
@@ -2027,7 +2042,7 @@ function showSkuCatModal(skuIdx, segIdx) {
     `<tr style="border-bottom:1px solid rgba(255,255,255,.04);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
       <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:#6a6a8e">${escHtml(u.UPN||'')}</div></td>
       <td style="padding:10px 12px">${escHtml(u.Dept||'')}</td>
-      <td style="padding:10px 12px"><span class="cat-badge">${escHtml(u.Category||'')}</span>${renderTags(u.Tags)}</td>
+      <td style="padding:10px 12px">${renderCatBadge(u.Category)}${renderTags(u.Tags)}</td>
       <td style="padding:10px 12px;text-align:right">${fmtEur(u.Cost)}</td>
       <td style="padding:10px 12px;text-align:right;font-weight:600;color:#3ddad7">${fmtEur(u.Savings)}</td>
       <td style="padding:10px 12px;text-align:right;color:var(--p-peach);font-weight:600">${u.CompCost > 0 ? fmtEur(u.CompCost) : ''}</td>
@@ -2072,7 +2087,7 @@ function showSkuModal(skuIdx) {
     `<tr style="border-bottom:1px solid rgba(255,255,255,.04);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
       <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:#6a6a8e">${escHtml(u.UPN||'')}</div></td>
       <td style="padding:10px 12px">${escHtml(u.Dept||'')}</td>
-      <td style="padding:10px 12px"><span class="cat-badge">${escHtml(u.Category||'')}</span>${renderTags(u.Tags)}</td>
+      <td style="padding:10px 12px">${renderCatBadge(u.Category)}${renderTags(u.Tags)}</td>
       <td style="padding:10px 12px;text-align:right">${fmtEur(u.Cost)}</td>
       <td style="padding:10px 12px;text-align:right;font-weight:600;color:#3ddad7">${fmtEur(u.Savings)}</td>
       <td style="padding:10px 12px;text-align:right;color:var(--p-peach);font-weight:600">${u.CompCost > 0 ? fmtEur(u.CompCost) : ''}</td>
@@ -2201,7 +2216,7 @@ function renderCapMatrix() {
       <td><span class="savings-cell" style="background:${bg};color:${tc}">${fmtEur(u.sav||0)}</span></td>
       <td>${u.comp > 0 ? `<span class="compcost-cell">${fmtEur(u.comp)}</span>` : ''}</td>
       ${cells}
-      <td style="text-align:left"><span class="cat-badge" style="white-space:nowrap">${escHtml(u.cat||'')}</span>${renderTags(u.tags)}</td>
+      <td style="text-align:left">${renderCatBadge(u.cat)}${renderTags(u.tags)}</td>
     </tr>`;
   }).join('') || '<tr><td colspan="10" style="text-align:center;padding:20px;color:#6a6a8e">No matching users</td></tr>';
 }
