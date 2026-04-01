@@ -245,18 +245,29 @@ function Get-CompliancePosture {
         foreach ($groupName in $dlpGroupScope) {
             try {
                 $escapedName = $groupName -replace "'","''"
-                # Try displayName first, then mail, then mailNickname
+                # Strategy 1: exact match on displayName, mail, mailNickname
                 $grp = $null
                 foreach ($filterProp in @('displayName','mail','mailNickname')) {
                     $filterStr = "$filterProp eq '$escapedName'"
                     try { $grp = Get-MgGroup -Filter $filterStr -Property Id,DisplayName,Mail -Top 1 -ErrorAction Stop } catch { }
                     if ($grp) { break }
                 }
+                # Strategy 2: fuzzy search with -Search (ConsistencyLevel eventual)
                 if (-not $grp) {
-                    Write-Log "  DLP group '$groupName': not found in Entra ID (tried displayName, mail, mailNickname) -- may be an Exchange distribution list not synced to Entra" -Level WARN
+                    $searchStr = "`"displayName:$groupName`""
+                    try {
+                        $searchResults = @(Get-MgGroup -Search $searchStr -ConsistencyLevel eventual -Property Id,DisplayName,Mail -Top 5 -ErrorAction Stop)
+                        # Pick exact match if available, otherwise first result
+                        $grp = $searchResults | Where-Object { $_.DisplayName -eq $groupName } | Select-Object -First 1
+                        if (-not $grp -and $searchResults.Count -gt 0) { $grp = $searchResults[0] }
+                    } catch { }
+                }
+                if (-not $grp) {
+                    Write-Log "  DLP group '$groupName': not found in Entra ID (tried filter + search) -- may be an Exchange distribution list not synced to Entra" -Level WARN
                     $dlpGroupsFailed++
                     continue
                 }
+                Write-Log "  DLP group '$groupName' matched to '$($grp.DisplayName)' (Id: $(if ($grp -is [array]) { $grp[0].Id } else { $grp.Id }))"
                 $groupId = if ($grp -is [array]) { $grp[0].Id } else { $grp.Id }
                 $members = @(Get-MgGroupMember -GroupId $groupId -All -Property Id -ErrorAction Stop)
                 $dlpGroupsResolved++
