@@ -206,6 +206,9 @@ function Get-CompliancePosture {
             [void]$dlpUserScope[$key].Workloads.Add($se.Workload)
         }
     }
+    if ($dlpGroupScope.Count -gt 0) {
+        Write-Log "DLP group references to resolve: $($dlpGroupScope -join '; ')"
+    }
     Write-Log "DLP per-user scope: $($dlpUserScope.Count) directly scoped identities, $($dlpGroupScope.Count) group references to resolve"
 
     # ── Resolve DLP group references via Graph ───────────────────────────────
@@ -241,10 +244,16 @@ function Get-CompliancePosture {
         }
         foreach ($groupName in $dlpGroupScope) {
             try {
-                $filterStr = "displayName eq '$($groupName -replace "'","''")'"
-                $grp = Get-MgGroup -Filter $filterStr -Property Id,DisplayName -Top 1 -ErrorAction Stop
+                $escapedName = $groupName -replace "'","''"
+                # Try displayName first, then mail, then mailNickname
+                $grp = $null
+                foreach ($filterProp in @('displayName','mail','mailNickname')) {
+                    $filterStr = "$filterProp eq '$escapedName'"
+                    try { $grp = Get-MgGroup -Filter $filterStr -Property Id,DisplayName,Mail -Top 1 -ErrorAction Stop } catch { }
+                    if ($grp) { break }
+                }
                 if (-not $grp) {
-                    Write-Log "  DLP group '$groupName': not found in Entra ID" -Level DEBUG
+                    Write-Log "  DLP group '$groupName': not found in Entra ID (tried displayName, mail, mailNickname) -- may be an Exchange distribution list not synced to Entra" -Level WARN
                     $dlpGroupsFailed++
                     continue
                 }
