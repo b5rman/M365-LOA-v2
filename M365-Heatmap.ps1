@@ -1320,7 +1320,19 @@ function admBadge(level) {
 function renderTags(tags) {
   const arr = Array.isArray(tags) ? tags : (tags ? [tags] : []);
   if (!arr.length) return '';
-  return arr.map(t => '<span style="display:inline-block;padding:1px 6px;border-radius:10px;font-size:10px;font-weight:500;background:rgba(255,159,128,.15);color:#ff9f80;margin-left:4px;white-space:nowrap">'+escHtml(t)+'</span>').join('');
+  // Build reverse map: display name → colour from TAG_DISPLAY_LABELS + TAG_LABEL_STYLE_MAP
+  if (!renderTags._colorCache) {
+    renderTags._colorCache = {};
+    for (const [tag, label] of Object.entries(TAG_DISPLAY_LABELS)) {
+      const styleKey = TAG_LABEL_STYLE_MAP[tag];
+      const style = (styleKey && REC_LABEL_COLORS[styleKey]) || null;
+      if (style && label) renderTags._colorCache[label] = style;
+    }
+  }
+  return arr.map(t => {
+    const s = renderTags._colorCache[t] || { bg:'rgba(255,159,128,.15)', text:'#ff9f80' };
+    return '<span style="display:inline-block;padding:1px 6px;border-radius:10px;font-size:10px;font-weight:500;background:'+s.bg+';color:'+s.text+';margin-left:4px;white-space:nowrap">'+escHtml(t)+'</span>';
+  }).join('');
 }
 function cleanBody(s) {
   // Replace em-dashes and double hyphens with commas
