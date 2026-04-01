@@ -343,6 +343,9 @@ $userData = foreach ($r in $rows) {
         }
     }
 
+    # Raw tags for formatRec label rendering (1:1 with pipe-separated rec segments)
+    $rawTagArr = if ($allTagsRaw) { @($allTagsRaw -split '\s*;\s*' | Where-Object { $_ }) } else { @() }
+
     [PSCustomObject]@{
         UPN      = $r.'User Principal Name'
         Name     = $r.'Display Name'
@@ -352,6 +355,7 @@ $userData = foreach ($r in $rows) {
         CompCost = [math]::Round($compCost, 2)
         Category = $cat
         Tags     = $secondaryCats
+        RawTags  = $rawTagArr
         Licenses = $r.'License Friendly Names'
         Rec      = $rec
         AdminPriv = if ($r.'Admin Privilege Level') { $r.'Admin Privilege Level' } else { '' }
@@ -1548,50 +1552,134 @@ function styleNotes(html) {
     // Close the div: match from the callout open tag to end of string or next callout/pipe
     .replace(/(<div style="margin-top:6px[^>]*><strong>\w+:<\/strong>\s*)([\s\S]*?)(?=<div style="margin-top:6px|$)/g, '$1$2</div>');
 }
-// Internal rec tag → customer-facing display label (only for tags that differ)
-const REC_DISPLAY_LABELS = {
-  'TEAMS UNBUNDLING':        'INACTIVE TEAMS ENTITLEMENT',
-  'E5 VOICE REVIEW':         'INACTIVE AUDIO CONFERENCING',
-  'EXCHANGE KIOSK CANDIDATE':'WEB-ONLY MAILBOX',
-  'INACTIVE ADD-ON REVIEW':  'ADD-ON USAGE REVIEW',
+// Tag → customer-facing display label for assessment card badges
+const TAG_DISPLAY_LABELS = {
+  'STALE_SIGNIN':'STALE SIGN-IN', 'NO_ACTIVITY':'NO ACTIVITY', 'BACKGROUND_SYNC':'BACKGROUND SYNC ONLY',
+  'COLD_STORAGE':'EXPENSIVE COLD STORAGE', 'NEVER_SIGNED_IN':'NEVER SIGNED IN',
+  'DISABLED_ACCOUNT':'DISABLED ACCOUNT', 'DISABLED_ACCOUNT_REVIEW':'DISABLED ACCOUNT REVIEW',
+  'DISABLED_SHARED_MAILBOX':'DISABLED SHARED MAILBOX',
+  'SHARED_MAILBOX':'SHARED MAILBOX', 'SHARED_MAILBOX_HOLD':'SHARED MAILBOX HOLD',
+  'NON_HUMAN_PREMIUM':'NON-HUMAN ACCOUNT REVIEW', 'ADMIN_REVIEW':'ADMIN REVIEW',
+  'AUTOMATION_ACCOUNT':'AUTOMATION ACCOUNT', 'DORMANT':'DORMANT',
+  'DORMANT_ADMIN':'DORMANT ADMIN', 'GUEST_REVIEW':'GUEST ACCOUNT',
+  'DUPLICATE':'DUPLICATE COVERAGE', 'DUPLICATE_REVIEW':'DUPLICATE REVIEW',
+  'OVERLAPPING':'OVERLAPPING LICENSE', 'FRONTLINE':'FRONTLINE CANDIDATE',
+  'FRONTLINE_RESCUE':'FRONTLINE RESCUE', 'FRONTLINE_BLOCKED':'FRONTLINE BLOCKED',
+  'FRONTLINE_COMPLIANCE':'FRONTLINE COMPLIANCE',
+  'SUITE_INVERSION':'SUITE INVERSION', 'TEAMS_UNBUNDLING':'INACTIVE TEAMS ENTITLEMENT',
+  'INACTIVE_ADDON':'INACTIVE ADD-ON', 'SHELFWARE':'SHELFWARE',
+  'COPILOT_PREREQUISITE':'COPILOT PREREQUISITE', 'COPILOT_RECLAIM':'COPILOT RECLAIM',
+  'COPILOT_WATCHLIST':'COPILOT WATCHLIST', 'COPILOT_ACTIVE':'COPILOT ACTIVE',
+  'COPILOT_STUDIO':'COPILOT STUDIO', 'COPILOT_SECURITY':'SECURITY COPILOT',
+  'AI_ADDON_OVERLAP':'AI ADD-ON OVERLAP', 'AI_OVERLAP_REVIEW':'AI OVERLAP REVIEW',
+  'TEAMS_PHONE':'TEAMS PHONE REVIEW', 'TEAMS_PHONE_RIGHTSIZE':'TEAMS PHONE RIGHT-SIZING',
+  'CALLING_PLAN_SHELFWARE':'CALLING PLAN REVIEW',
+  'COMPLIANCE_GAP':'LICENSING CHECK', 'PIM_COMPLIANCE':'PIM COMPLIANCE',
+  'CA_COMPLIANCE':'CA COMPLIANCE', 'MDO_COMPLIANCE':'MDO COMPLIANCE',
+  'CA_MDO_COMBINED':'CA + MDO COMPLIANCE', 'RISK_CA_COMPLIANCE':'RISK CA COMPLIANCE',
+  'CLOUD_LICENSING':'CLOUD LICENSING', 'TRIAL_LICENSE':'TRIAL LICENSE',
+  'EXO_RIGHTSIZE':'EXO PLAN 2 REVIEW', 'EXO_KIOSK':'EXCHANGE KIOSK CANDIDATE',
+  'EXO_SHELFWARE':'EXCHANGE STANDALONE REVIEW',
+  'LEGACY_SERVICE':'LEGACY SERVICE ACCOUNT', 'FORWARDING_MAILBOX':'FORWARDING MAILBOX',
+  'SECURITY_GAP':'SECURITY GAP', 'DEFENDER_REVIEW':'DEFENDER COVERAGE REVIEW',
+  'COMPLIANCE_COVERAGE':'COMPLIANCE COVERAGE REVIEW',
+  'BIZ_DOWNGRADE':'BUSINESS DOWNGRADE', 'BIZ_BASIC_REVIEW':'BUSINESS BASIC REVIEW',
+  'BIZ_PREMIUM_WASTE':'BUSINESS PREMIUM REVIEW',
+  'CPC_NEVER_SIGNED_IN':'DORMANT CLOUD PC', 'CPC_LOW_USAGE':'CLOUD PC REVIEW',
+  'CPC_DORMANT':'DORMANT CLOUD PC', 'CPC_PREREQUISITE':'CLOUD PC PREREQUISITE',
+  'DATA_GAP':'DATA GAP', 'UNLICENSED_DATA':'UNLICENSED WITH DATA',
+  'INACTIVE_MAILBOX_FREE':'INACTIVE MAILBOX', 'UNLICENSED_OD_DATA':'UNLICENSED OD DATA',
+  'ROOM_EQUIPMENT':'ROOM / EQUIPMENT', 'VIRAL_CLEANUP':'FREE LICENSE OVERLAP',
+  'STORAGE_WARNING':'STORAGE WARNING', 'MAILBOX_STORAGE':'MAILBOX STORAGE WARNING',
+  'ONEDRIVE_STORAGE':'ONEDRIVE STORAGE WARNING',
+  'PBI_REVIEW':'POWER BI PRO REVIEW', 'PBI_OVERLAP':'PBI PPU OVERLAP',
+  'PBI_PRO_WASTE':'POWER BI PRO OVERLAP',
+  'E5_VOICE':'E5 VOICE REVIEW', 'AUDIO_CONF_SHELFWARE':'AUDIO CONFERENCING REVIEW',
+  'BUNDLE':'BUNDLE CONSOLIDATION', 'BUNDLE_OPPORTUNITY':'BUNDLE OPPORTUNITY',
+  'ARBITRAGE':'E1 TO BUSINESS BASIC', 'E1_TO_BASIC':'E1 TO BUSINESS BASIC',
+  'APPS_ARBITRAGE':'APP ARBITRAGE',
+  'FRANKENSTEIN':'FRONTLINE ADD-ON STACKING', 'FRANKENSTEIN_FRONTLINE':'FRONTLINE ADD-ON STACKING',
+  'FRANKENSTEIN_BUNDLE':'BUSINESS PREMIUM INVERSION',
+  'ENTRA_P2_DOWNGRADE':'ENTRA P2 DOWNGRADE', 'ENTRA_SUITE_OVERLAP':'ENTRA SUITE OVERLAP',
+  'ENTRA_BUNDLE':'ENTRA BUNDLE', 'INTUNE_SUITE_OVERLAP':'INTUNE SUITE OVERLAP',
+  'ARCHIVE_WASTE':'ARCHIVE REVIEW', 'REDUNDANT_ARCHIVE':'REDUNDANT ARCHIVE',
+  'OVER_LICENSED_ARCHIVE':'OVER-LICENSED ARCHIVE',
+  'WINDOWS_WASTE':'WINDOWS LICENSE REVIEW', 'VISIO_SEEDED':'SEEDED VISIO OVERLAP',
+  'INTUNE_SHELFWARE':'INTUNE REVIEW', 'INTUNE_ENROLLMENT_GAP':'INTUNE COMPLIANCE GAP',
+  'DEFENDER_OVERLAP':'DEFENDER OVERLAP', 'OD_KIOSK_WASTE':'ONEDRIVE KIOSK WARNING',
+  'SPO_PLAN_MISMATCH':'SHAREPOINT UNDERUTILIZATION',
+  'E3_TO_E1':'E3 TO E1 REVIEW', 'F3_TO_F1':'F3 TO F1 REVIEW',
+  'STALE_ACTIVATION':'STALE ACTIVATION', 'NEVER_ACTIVATED':'NEVER ACTIVATED',
+  'EXTERNAL_SHARING':'EXTERNAL SHARING REVIEW',
+  'STANDALONE_APPS':'STANDALONE APPS REVIEW',
+  'USAGE_OBSERVATION':'USAGE OBSERVATION', 'NO_APP_CLIENT':'NO APP CLIENT',
+  'WEB_MOBILE_ONLY':'WEB/MOBILE ONLY', 'LOW_EXCHANGE':'LOW EXCHANGE',
+  'LOW_TEAMS':'LOW TEAMS',
+  'PURVIEW_UNDERUTILIZED':'PURVIEW UNDERUTILIZED', 'PURVIEW_DLP_OVERLAP':'PURVIEW DLP OVERLAP',
+  'PURVIEW_DLP_SCOPE':'PURVIEW DLP SCOPE', 'PURVIEW_DLP_EXCLUDED':'PURVIEW DLP EXCLUDED',
+  'E5_CONSOLIDATION':'E5 CONSOLIDATION',
 };
-function displayLabel(tag) { return REC_DISPLAY_LABELS[tag.toUpperCase()] || tag; }
-function formatRec(raw) {
+// Tag → label style color (maps tag to the existing REC_LABEL_COLORS keys)
+const TAG_LABEL_STYLE_MAP = {
+  'STALE_SIGNIN':'STALE SIGN-IN', 'DORMANT':'DORMANT', 'DORMANT_ADMIN':'DORMANT ADMIN',
+  'NO_ACTIVITY':'NO ACTIVITY', 'NEVER_SIGNED_IN':'NEVER SIGNED IN',
+  'DISABLED_ACCOUNT':'DISABLED ACCOUNT', 'DISABLED_ACCOUNT_REVIEW':'DISABLED ACCOUNT',
+  'DISABLED_SHARED_MAILBOX':'DISABLED ACCOUNT',
+  'BACKGROUND_SYNC':'BACKGROUND SYNC ONLY', 'COLD_STORAGE':'EXPENSIVE COLD STORAGE',
+  'FORWARDING_MAILBOX':'FORWARDING MAILBOX',
+  'SHARED_MAILBOX':'SHARED MAILBOX', 'SHARED_MAILBOX_HOLD':'SHARED MAILBOX HOLD',
+  'AUTOMATION_ACCOUNT':'AUTOMATION ACCOUNT', 'LEGACY_SERVICE':'LEGACY SERVICE ACCOUNT',
+  'ADMIN_REVIEW':'ADMIN', 'NON_HUMAN_PREMIUM':'NON-HUMAN ACCOUNT REVIEW',
+  'GUEST_REVIEW':'GUEST ACCOUNT',
+  'DUPLICATE':'DUPLICATE COVERAGE', 'DUPLICATE_REVIEW':'DUPLICATE REVIEW',
+  'OVERLAPPING':'OVERLAPPING LICENSE', 'SUITE_INVERSION':'SUITE INVERSION',
+  'BUNDLE':'BUNDLE CONSOLIDATION', 'BUNDLE_OPPORTUNITY':'BUNDLE OPPORTUNITY',
+  'FRONTLINE':'FRONTLINE CANDIDATE', 'FRONTLINE_RESCUE':'FRONTLINE RESCUE',
+  'FRANKENSTEIN':'FRONTLINE ADD-ON STACKING', 'FRANKENSTEIN_FRONTLINE':'FRONTLINE ADD-ON STACKING',
+  'INACTIVE_ADDON':'INACTIVE ADD-ON', 'SHELFWARE':'INACTIVE ADD-ON',
+  'COPILOT_RECLAIM':'COPILOT RECLAIM', 'COPILOT_WATCHLIST':'COPILOT WATCHLIST',
+  'COPILOT_PREREQUISITE':'COPILOT PREREQUISITE', 'COPILOT_STUDIO':'COPILOT STUDIO',
+  'DATA_GAP':'DATA GAP',
+};
+function getTagLabelStyle(tag) {
+  const styleKey = TAG_LABEL_STYLE_MAP[tag];
+  if (styleKey && REC_LABEL_COLORS[styleKey]) return REC_LABEL_COLORS[styleKey];
+  return { border:'#48349a', bg:'rgba(72,52,154,.15)', text:'#9898b8' };
+}
+function formatRec(raw, tags) {
   if (!raw) return '<span style="color:#6a6a8e">No assessment text available.</span>';
-  const parts = raw.split(' | ').filter(p => p.trim() && !p.trim().startsWith('COPILOT ACTIVE'));
+  const parts = raw.split(' | ').filter(p => p.trim());
+  const tagArr = tags || [];
   if (parts.length === 0) return escHtml(raw);
-  const items = parts.map(p => {
-    // Quick pre-check: skip expensive regex if no separator exists (prevents catastrophic backtracking)
-    const hasSep = p.includes(' - ') || p.includes('\u2014');
-    const m = hasSep ? p.match(/^([A-Za-z][A-Za-z0-9 /\-_.&]+?)(?:\s*\((?:[^()]*|\([^()]*\))*\))?\s*(?:,\s*)?(?:\u2014| - )\s*(.+)/) : null;
-    if (m) {
-      const rawLabel = m[1].trim();
-      const label = displayLabel(rawLabel);
-      const ls = getLabelStyle(rawLabel);
-      const cleaned = cleanBody(m[2].trim());
-      const { body, amount } = extractAmount(cleaned);
-      // Split body at NOTE:/SECURITY:/CAUTION: for styled callouts
-      const bodyHtml = styleNotes(escHtml(body));
-      const amountHtml = amount
-        ? '<div style="margin-top:5px;display:inline-block;background:rgba(255,159,128,.15);color:#ff9f80;font-size:11px;font-weight:600;padding:2px 8px;border-radius:3px">' + escHtml(amount) + '</div>'
-        : '';
-      return '<li style="margin-bottom:12px;padding:8px 10px;background:#181835;border-radius:6px;border-left:3px solid ' + ls.border + '">'
-        + '<span style="display:inline-block;background:' + ls.bg + ';color:' + ls.text + ';font-size:10px;font-weight:700;padding:2px 6px;border-radius:3px;margin-bottom:4px;letter-spacing:0.3px">' + escHtml(label) + '</span>'
-        + '<br><span style="color:#9898b8;line-height:1.6;font-size:12.5px">' + bodyHtml + '</span>'
-        + amountHtml
-        + '</li>';
-    }
+  const items = parts.map((p, i) => {
+    const tag = (i < tagArr.length) ? tagArr[i] : null;
+    // Skip COPILOT_ACTIVE segments (informational, no card needed)
+    if (tag === 'COPILOT_ACTIVE') return '';
+
     const cleaned = cleanBody(p.trim());
     const { body, amount } = extractAmount(cleaned);
     const bodyHtml = styleNotes(escHtml(body));
     const amountHtml = amount
       ? '<div style="margin-top:5px;display:inline-block;background:rgba(255,159,128,.15);color:#ff9f80;font-size:11px;font-weight:600;padding:2px 8px;border-radius:3px">' + escHtml(amount) + '</div>'
       : '';
+
+    if (tag) {
+      // Tag-based label rendering
+      const label = TAG_DISPLAY_LABELS[tag] || tag.replace(/_/g, ' ');
+      const ls = getTagLabelStyle(tag);
+      return '<li style="margin-bottom:12px;padding:8px 10px;background:#181835;border-radius:6px;border-left:3px solid ' + ls.border + '">'
+        + '<span style="display:inline-block;background:' + ls.bg + ';color:' + ls.text + ';font-size:10px;font-weight:700;padding:2px 6px;border-radius:3px;margin-bottom:4px;letter-spacing:0.3px">' + escHtml(label) + '</span>'
+        + '<br><span style="color:#9898b8;line-height:1.6;font-size:12.5px">' + bodyHtml + '</span>'
+        + amountHtml
+        + '</li>';
+    }
+
+    // Fallback: no tag available, render as plain card
     return '<li style="margin-bottom:12px;padding:8px 10px;background:#181835;border-radius:6px;border-left:3px solid #5b89b6">'
       + '<span style="color:#9898b8;line-height:1.6;font-size:12.5px">' + bodyHtml + '</span>'
       + amountHtml
       + '</li>';
-  });
+  }).filter(x => x);
   return '<ul style="list-style:none;padding:0;margin:0">' + items.join('') + '</ul>';
 }
 
@@ -1842,7 +1930,7 @@ function showUserDetail(u) {
     <hr class="modal-divider">
     <div class="modal-field">
       <div class="mf-label">Assessments</div>
-      <div class="modal-rec" style="margin-top:6px">${formatRec(u.Rec)}</div>
+      <div class="modal-rec" style="margin-top:6px">${formatRec(u.Rec, u.RawTags)}</div>
     </div>`;
   if (activeTileIdx >= 0) {
     setTimeout(function() { mb.style.cursor = 'pointer'; mb.dataset.backTile = activeTileIdx; }, 0);
