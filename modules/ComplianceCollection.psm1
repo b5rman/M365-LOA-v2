@@ -174,7 +174,7 @@ function Get-CompliancePosture {
         )) {
             $locValues = $p.($locProp.Prop)
             if (-not $locValues -or $locValues.Count -eq 0) { continue }
-            if ($locValues -contains 'All') { continue }  # tenant-wide -- handled by existing coverage flags
+            if (@($locValues | ForEach-Object { "$_".Trim() }) -icontains 'All') { continue }  # tenant-wide -- handled by existing coverage flags
             [void]$policyWorkloads.Add($locProp.Workload)
             foreach ($entry in $locValues) {
                 $entryStr = "$entry".Trim().ToLower()
@@ -231,7 +231,7 @@ function Get-CompliancePosture {
                 @{ Prop = 'EndpointDlpLocation'; Workload = 'Endpoint DLP' }
             )) {
                 $locValues = $p.($locProp.Prop)
-                if (-not $locValues -or $locValues.Count -eq 0 -or $locValues -contains 'All') { continue }
+                if (-not $locValues -or $locValues.Count -eq 0 -or @($locValues | ForEach-Object { "$_".Trim() }) -icontains 'All') { continue }
                 foreach ($entry in $locValues) {
                     $entryStr = "$entry".Trim()
                     if ($dlpGroupScope.Contains($entryStr)) {
@@ -242,63 +242,94 @@ function Get-CompliancePosture {
                 }
             }
         }
-        foreach ($groupName in $dlpGroupScope) {
+        foreach ($entryName in $dlpGroupScope) {
+            # Skip literal "all" entries (case-insensitive) -- already handled by tenant-wide flags
+            if ($entryName -ieq 'all') {
+                Write-Log "  DLP scope entry 'all': skipped (treated as tenant-wide)" -Level DEBUG
+                continue
+            }
+            $policyEntries = if ($groupPolicyMap.ContainsKey($entryName.ToLower())) { $groupPolicyMap[$entryName.ToLower()] } else { @() }
+            $escapedName = $entryName -replace "'","''"
+            $resolved = $false
+
+            # Strategy 1: Try as a USER display name first (S&C often stores person names without @)
             try {
-                $escapedName = $groupName -replace "'","''"
-                # Strategy 1: exact match on displayName, mail, mailNickname
+                $usr = $null
+                try { $usr = Get-MgUser -Filter "displayName eq '$escapedName'" -Property Id,UserPrincipalName,DisplayName -Top 1 -ErrorAction Stop } catch { }
+                if ($usr) {
+                    $upn = (if ($usr -is [array]) { $usr[0].UserPrincipalName } else { $usr.UserPrincipalName }).Trim().ToLower()
+                    Write-Log "  DLP scope '$entryName' resolved as user '$upn'"
+                    if (-not $dlpUserScope.ContainsKey($upn)) {
+                        $dlpUserScope[$upn] = @{
+                            Policies  = [System.Collections.Generic.List[string]]::new()
+                            Workloads = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                        }
+                    }
+                    foreach ($pe in $policyEntries) {
+                        if ($pe.Policy -notin $dlpUserScope[$upn].Policies) { [void]$dlpUserScope[$upn].Policies.Add($pe.Policy) }
+                        [void]$dlpUserScope[$upn].Workloads.Add($pe.Workload)
+                    }
+                    $dlpGroupsResolved++
+                    $dlpMembersAdded++
+                    $resolved = $true
+                }
+            } catch { }
+
+            if ($resolved) { continue }
+
+            # Strategy 2: Try as a GROUP (exact filter on displayName, mail, mailNickname)
+            try {
                 $grp = $null
                 foreach ($filterProp in @('displayName','mail','mailNickname')) {
                     $filterStr = "$filterProp eq '$escapedName'"
                     try { $grp = Get-MgGroup -Filter $filterStr -Property Id,DisplayName,Mail -Top 1 -ErrorAction Stop } catch { }
                     if ($grp) { break }
                 }
-                # Strategy 2: fuzzy search with -Search (ConsistencyLevel eventual)
+                # Strategy 2b: fuzzy search with -Search (ConsistencyLevel eventual)
                 if (-not $grp) {
-                    $searchStr = "`"displayName:$groupName`""
+                    $searchStr = "`"displayName:$entryName`""
                     try {
                         $searchResults = @(Get-MgGroup -Search $searchStr -ConsistencyLevel eventual -Property Id,DisplayName,Mail -Top 5 -ErrorAction Stop)
-                        # Pick exact match if available, otherwise first result
-                        $grp = $searchResults | Where-Object { $_.DisplayName -eq $groupName } | Select-Object -First 1
-                        if (-not $grp -and $searchResults.Count -gt 0) { $grp = $searchResults[0] }
+                        $grp = $searchResults | Where-Object { $_.DisplayName -ieq $entryName } | Select-Object -First 1
+                        if (-not $grp -and $searchResults.Count -eq 1) { $grp = $searchResults[0] }
                     } catch { }
                 }
-                if (-not $grp) {
-                    Write-Log "  DLP group '$groupName': not found in Entra ID (tried filter + search) -- may be an Exchange distribution list not synced to Entra" -Level WARN
-                    $dlpGroupsFailed++
-                    continue
-                }
-                Write-Log "  DLP group '$groupName' matched to '$($grp.DisplayName)' (Id: $(if ($grp -is [array]) { $grp[0].Id } else { $grp.Id }))"
-                $groupId = if ($grp -is [array]) { $grp[0].Id } else { $grp.Id }
-                $members = @(Get-MgGroupMember -GroupId $groupId -All -Property Id -ErrorAction Stop)
-                $dlpGroupsResolved++
-                $memberCount = 0
-                foreach ($m in $members) {
-                    $memberUpn = $null
-                    if ($m.AdditionalProperties -and $m.AdditionalProperties.ContainsKey('userPrincipalName')) {
-                        $memberUpn = $m.AdditionalProperties['userPrincipalName']
-                    }
-                    if (-not $memberUpn) { continue }
-                    $memberUpn = $memberUpn.Trim().ToLower()
-                    # Add member to DLP scope with all policies/workloads that reference this group
-                    $policyEntries = if ($groupPolicyMap.ContainsKey($groupName.ToLower())) { $groupPolicyMap[$groupName.ToLower()] } else { @() }
-                    if (-not $dlpUserScope.ContainsKey($memberUpn)) {
-                        $dlpUserScope[$memberUpn] = @{
-                            Policies  = [System.Collections.Generic.List[string]]::new()
-                            Workloads = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                if ($grp) {
+                    $groupId = if ($grp -is [array]) { $grp[0].Id } else { $grp.Id }
+                    $grpName = if ($grp -is [array]) { $grp[0].DisplayName } else { $grp.DisplayName }
+                    Write-Log "  DLP scope '$entryName' matched to group '$grpName' ($groupId)"
+                    $members = @(Get-MgGroupMember -GroupId $groupId -All -Property Id -ErrorAction Stop)
+                    $dlpGroupsResolved++
+                    $memberCount = 0
+                    foreach ($m in $members) {
+                        $memberUpn = $null
+                        if ($m.AdditionalProperties -and $m.AdditionalProperties.ContainsKey('userPrincipalName')) {
+                            $memberUpn = $m.AdditionalProperties['userPrincipalName']
                         }
-                    }
-                    foreach ($pe in $policyEntries) {
-                        if ($pe.Policy -notin $dlpUserScope[$memberUpn].Policies) {
-                            [void]$dlpUserScope[$memberUpn].Policies.Add($pe.Policy)
+                        if (-not $memberUpn) { continue }
+                        $memberUpn = $memberUpn.Trim().ToLower()
+                        if (-not $dlpUserScope.ContainsKey($memberUpn)) {
+                            $dlpUserScope[$memberUpn] = @{
+                                Policies  = [System.Collections.Generic.List[string]]::new()
+                                Workloads = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                            }
                         }
-                        [void]$dlpUserScope[$memberUpn].Workloads.Add($pe.Workload)
+                        foreach ($pe in $policyEntries) {
+                            if ($pe.Policy -notin $dlpUserScope[$memberUpn].Policies) { [void]$dlpUserScope[$memberUpn].Policies.Add($pe.Policy) }
+                            [void]$dlpUserScope[$memberUpn].Workloads.Add($pe.Workload)
+                        }
+                        $memberCount++
                     }
-                    $memberCount++
+                    $dlpMembersAdded += $memberCount
+                    Write-Log "  DLP group '$grpName' ($groupId): $memberCount members resolved"
+                    $resolved = $true
                 }
-                $dlpMembersAdded += $memberCount
-                Write-Log "  DLP group '$groupName' ($groupId): $memberCount members resolved"
             } catch {
-                Write-Log "  DLP group '$groupName': resolution failed -- $($_.Exception.Message)" -Level WARN
+                Write-Log "  DLP scope '$entryName': group resolution failed -- $($_.Exception.Message)" -Level WARN
+            }
+
+            if (-not $resolved) {
+                Write-Log "  DLP scope '$entryName': not found as user or group in Entra ID" -Level WARN
                 $dlpGroupsFailed++
             }
         }
