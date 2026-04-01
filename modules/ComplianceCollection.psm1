@@ -205,7 +205,84 @@ function Get-CompliancePosture {
             [void]$dlpUserScope[$key].Workloads.Add($se.Workload)
         }
     }
-    Write-Log "DLP per-user scope: $($dlpUserScope.Count) directly scoped identities, $($dlpGroupScope.Count) unresolvable group references"
+    Write-Log "DLP per-user scope: $($dlpUserScope.Count) directly scoped identities, $($dlpGroupScope.Count) group references to resolve"
+
+    # ── Resolve DLP group references via Graph ───────────────────────────────
+    # DLP policies often scope to groups by display name. Resolve each group to
+    # its Entra ID, expand members, and add them to $dlpUserScope.
+    # Uses Get-MgGroup (read-only, Group.Read.All) -- already connected via Connect-MgGraph.
+    $dlpGroupsResolved = 0
+    $dlpGroupsFailed   = 0
+    $dlpMembersAdded   = 0
+    if ($dlpGroupScope.Count -gt 0) {
+        Write-Host "  Resolving $($dlpGroupScope.Count) DLP group scopes via Graph ..." -ForegroundColor DarkCyan
+        # Build a map: group display name -> list of { PolicyName, Workloads } from the policies that reference it
+        $groupPolicyMap = @{}
+        foreach ($p in $dlpPolicies) {
+            if ($p.Mode -eq 'Disable' -or $p.Mode -eq 'PendingDeletion') { continue }
+            foreach ($locProp in @(
+                @{ Prop = 'ExchangeLocation';  Workload = 'Exchange' },
+                @{ Prop = 'TeamsLocation';      Workload = 'Teams Chat' },
+                @{ Prop = 'OneDriveLocation';   Workload = 'OneDrive' }
+            )) {
+                $locValues = $p.($locProp.Prop)
+                if (-not $locValues -or $locValues.Count -eq 0 -or $locValues -contains 'All') { continue }
+                foreach ($entry in $locValues) {
+                    $entryStr = "$entry".Trim()
+                    if ($dlpGroupScope.Contains($entryStr)) {
+                        $key = $entryStr.ToLower()
+                        if (-not $groupPolicyMap.ContainsKey($key)) { $groupPolicyMap[$key] = @() }
+                        $groupPolicyMap[$key] += @{ Policy = $p.Name; Workload = $locProp.Workload }
+                    }
+                }
+            }
+        }
+        foreach ($groupName in $dlpGroupScope) {
+            try {
+                $filterStr = "displayName eq '$($groupName -replace "'","''")'"
+                $grp = Get-MgGroup -Filter $filterStr -Property Id,DisplayName -Top 1 -ErrorAction Stop
+                if (-not $grp) {
+                    Write-Log "  DLP group '$groupName': not found in Entra ID" -Level DEBUG
+                    $dlpGroupsFailed++
+                    continue
+                }
+                $groupId = if ($grp -is [array]) { $grp[0].Id } else { $grp.Id }
+                $members = @(Get-MgGroupMember -GroupId $groupId -All -Property Id -ErrorAction Stop)
+                $dlpGroupsResolved++
+                $memberCount = 0
+                foreach ($m in $members) {
+                    $memberUpn = $null
+                    if ($m.AdditionalProperties -and $m.AdditionalProperties.ContainsKey('userPrincipalName')) {
+                        $memberUpn = $m.AdditionalProperties['userPrincipalName']
+                    }
+                    if (-not $memberUpn) { continue }
+                    $memberUpn = $memberUpn.Trim().ToLower()
+                    # Add member to DLP scope with all policies/workloads that reference this group
+                    $policyEntries = if ($groupPolicyMap.ContainsKey($groupName.ToLower())) { $groupPolicyMap[$groupName.ToLower()] } else { @() }
+                    if (-not $dlpUserScope.ContainsKey($memberUpn)) {
+                        $dlpUserScope[$memberUpn] = @{
+                            Policies  = [System.Collections.Generic.List[string]]::new()
+                            Workloads = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                        }
+                    }
+                    foreach ($pe in $policyEntries) {
+                        if ($pe.Policy -notin $dlpUserScope[$memberUpn].Policies) {
+                            [void]$dlpUserScope[$memberUpn].Policies.Add($pe.Policy)
+                        }
+                        [void]$dlpUserScope[$memberUpn].Workloads.Add($pe.Workload)
+                    }
+                    $memberCount++
+                }
+                $dlpMembersAdded += $memberCount
+                Write-Log "  DLP group '$groupName' ($groupId): $memberCount members resolved"
+            } catch {
+                Write-Log "  DLP group '$groupName': resolution failed -- $($_.Exception.Message)" -Level WARN
+                $dlpGroupsFailed++
+            }
+        }
+        Write-Host "  DLP group resolution: $dlpGroupsResolved resolved, $dlpGroupsFailed failed, $dlpMembersAdded member entries added" -ForegroundColor $(if ($dlpGroupsFailed -eq 0) { 'Green' } else { 'Yellow' })
+    }
+    Write-Log "DLP per-user scope (after group resolution): $($dlpUserScope.Count) scoped identities"
 
     # Collect sensitivity labels
     $labels = @()
@@ -253,7 +330,8 @@ function Get-CompliancePosture {
         RetentionPolicyCount  = $retentionPolicies.Count
         HasAnyPurviewConfig   = $hasAnyPurview
         DlpUserScope          = $dlpUserScope
-        DlpGroupScopeCount    = $dlpGroupScope.Count
+        DlpGroupScopeCount    = $dlpGroupsFailed
+        DlpGroupsResolved     = $dlpGroupsResolved
     }
 }
 
