@@ -1394,13 +1394,13 @@ function capCellUser(prov, used, intensity) {
 }
 function fmtEur(v) { return '\u20ac' + Number(v).toLocaleString('en-GB', {minimumFractionDigits:0,maximumFractionDigits:0}); }
 function escHtml(s) {
-  return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 function admBadge(level) {
   if (!level) return '';
   const c = level === 'High' ? '#ff9f80' : '#6a6a8e';
   const t = level === 'High' ? 'High-privilege admin' : 'Low-privilege admin';
-  return ' <span data-tip="'+t+'" style="display:inline-block;font-size:9px;font-weight:700;color:'+c+';border:1px solid '+c+';border-radius:3px;padding:0 3px;vertical-align:middle;margin-left:4px">admin</span>';
+  return ' <span data-tip="'+escHtml(t)+'" style="display:inline-block;font-size:9px;font-weight:700;color:'+c+';border:1px solid '+c+';border-radius:3px;padding:0 3px;vertical-align:middle;margin-left:4px">admin</span>';
 }
 function renderCatBadge(category) {
   if (!category) return '';
@@ -1502,10 +1502,10 @@ function renderCopilotRoi() {
     const w   = Math.round(a.l / maxApp * 100);
     const notUsing = d.total - a.l;
     const appKey = a.name === 'Copilot Chat' ? 'Chat' : a.name;
-    const clk = notUsing > 0 ? "showCopilotAppGap('" + appKey + "')" : '';
+    const clk = notUsing > 0 ? "showCopilotAppGap(" + JSON.stringify(appKey).replace(/</g,'\\u003c') + ")" : '';
     const cur = notUsing > 0 ? 'pointer' : 'default';
-    const ttl = notUsing > 0 ? notUsing + ' user(s) with no ' + a.name + ' activity \u2014 click to view' : 'All holders active';
-    return '<div class="bd-row" style="cursor:' + cur + '" onclick="' + clk + '" data-tip="' + ttl + '">'
+    const ttl = notUsing > 0 ? notUsing + ' user(s) with no ' + escHtml(a.name) + ' activity \u2014 click to view' : 'All holders active';
+    return '<div class="bd-row" style="cursor:' + cur + '" onclick="' + clk + '" data-tip="' + escHtml(ttl) + '">'
       + '<div class="bd-label">' + a.name + '</div>'
       + '<div class="bd-track"><div class="bd-fill" style="width:' + w + '%;background:linear-gradient(90deg,#48349a,#3ddad7)"></div></div>'
       + '<div class="bd-amt">' + a.l + '/' + d.total + '</div>'
@@ -1568,7 +1568,7 @@ function showCopilotAppGap(appName) {
   notUsing.sort((a,b) => (a.Name||'').localeCompare(b.Name||'')).forEach(u => {
     const activeIn = u.CpApps ? escHtml(u.CpApps).replace(/;\s*/g, ' - ') : '<span style="color:#6a6a8e">None</span>';
     const hasDetail = USERS.some(x => x.UPN === u.UPN);
-    const click = hasDetail ? 'onclick="showCopilotUserDetail(\'' + (u.UPN||'').replace(/'/g,"\\'") + '\')"' : '';
+    const click = hasDetail ? 'onclick="showCopilotUserDetail(' + JSON.stringify(u.UPN||'').replace(/</g,'\\u003c') + ')"' : '';
     const cursor = hasDetail ? 'cursor:pointer' : 'cursor:default';
     html += '<tr style="border-bottom:1px solid rgba(255,255,255,.04);' + cursor + '" ' + (hasDetail ? 'data-tip="Click for full assessment"' : '') + ' ' + click + '>'
       + '<td style="padding:10px 12px">' + escHtml(u.Name||u.UPN) + admBadge(u.AdminPriv) + '</td>'
