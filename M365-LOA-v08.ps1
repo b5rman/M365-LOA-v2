@@ -220,6 +220,104 @@ $TenantContext = @{
     ComplianceData       = $ComplianceData
 }
 
+# -- Pre-compute per-user CA/Risk policy coverage (avoids O(U*P) in per-user loop) --
+$_caPerUser   = @{}  # UPN -> HashSet of CA policy names
+$_riskPerUser = @{}  # UPN -> HashSet of Risk policy names
+$_scopedCa    = @{}  # UPN -> $true (matched a scoped CA policy)
+$_scopedRisk  = @{}  # UPN -> $true (matched a scoped Risk policy)
+
+# Include-all policies: must check every user against exclusions
+if ($EntraData.CaPoliciesIncludeAll) {
+    foreach ($cp in @($EntraData.CaPoliciesIncludeAll)) {
+        foreach ($u in $allUPNs) {
+            if (-not $cp.ExcludedUpns.Contains($u)) {
+                if (-not $_caPerUser.ContainsKey($u)) { $_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                [void]$_caPerUser[$u].Add($cp.Name)
+            }
+        }
+    }
+}
+# Scoped policies: iterate only included UPNs (much smaller than allUPNs)
+if ($EntraData.CaPoliciesScoped) {
+    foreach ($cp in @($EntraData.CaPoliciesScoped)) {
+        foreach ($u in $cp.IncludedUpns) {
+            if ($allUPNs.Contains($u) -and -not $cp.ExcludedUpns.Contains($u)) {
+                if (-not $_caPerUser.ContainsKey($u)) { $_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                [void]$_caPerUser[$u].Add($cp.Name)
+                $_scopedCa[$u] = $true
+            }
+        }
+    }
+}
+if ($EntraData.RiskPoliciesIncludeAll) {
+    foreach ($rp in @($EntraData.RiskPoliciesIncludeAll)) {
+        foreach ($u in $allUPNs) {
+            if (-not $rp.ExcludedUpns.Contains($u)) {
+                if (-not $_riskPerUser.ContainsKey($u)) { $_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                [void]$_riskPerUser[$u].Add($rp.Name)
+            }
+        }
+    }
+}
+if ($EntraData.RiskPoliciesScoped) {
+    foreach ($rp in @($EntraData.RiskPoliciesScoped)) {
+        foreach ($u in $rp.IncludedUpns) {
+            if ($allUPNs.Contains($u) -and -not $rp.ExcludedUpns.Contains($u)) {
+                if (-not $_riskPerUser.ContainsKey($u)) { $_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                [void]$_riskPerUser[$u].Add($rp.Name)
+                $_scopedRisk[$u] = $true
+            }
+        }
+    }
+}
+
+# Finalize into sorted joined strings
+$preCA = @{}; $preRisk = @{}
+foreach ($kv in $_caPerUser.GetEnumerator()) { $preCA[$kv.Key] = ($kv.Value | Sort-Object) -join "; " }
+foreach ($kv in $_riskPerUser.GetEnumerator()) { $preRisk[$kv.Key] = ($kv.Value | Sort-Object) -join "; " }
+$_caPerUser = $null; $_riskPerUser = $null  # free intermediate sets
+
+# -- Pre-compute per-user MDO coverage (avoids per-user source merging + string ops) --
+$preMdo = @{}  # UPN -> @{ Coverage=; NonBuiltIn=; Summary= }
+
+# Pre-compute tenant-wide MDO sources once
+$_allTenantSrcs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+if ($ExoData.MdoAllTenantSources -and $ExoData.MdoAllTenantSources.Count -gt 0) {
+    foreach ($s in $ExoData.MdoAllTenantSources) { [void]$_allTenantSrcs.Add($s) }
+}
+
+foreach ($u in $allUPNs) {
+    $mdoSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($ExoData.MdoCoverageByUpn -and $ExoData.MdoCoverageByUpn.ContainsKey($u)) {
+        foreach ($s in $ExoData.MdoCoverageByUpn[$u]) { [void]$mdoSet.Add($s) }
+    }
+    foreach ($s in $_allTenantSrcs) { [void]$mdoSet.Add($s) }
+    # Domain-based fallback
+    if ($mdoSet.Count -eq 0 -and $ExoData.MdoPolicyDomains -and $ExoData.MdoPolicyDomains.Count -gt 0) {
+        $uDomain = ($u -split '@')[-1]
+        if ($ExoData.MdoPolicyDomains.Contains($uDomain)) {
+            [void]$mdoSet.Add("DomainScope:$uDomain")
+        }
+    }
+    if ($mdoSet.Count -gt 0) {
+        $srcs = @($mdoSet | Sort-Object)
+        $nonBuiltIn = (@($srcs | Where-Object { $_ -ne "BuiltInProtection" }).Count -gt 0)
+        $types = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($src in $srcs) {
+            if ($src -match '^SafeLinks:')       { [void]$types.Add("Safe Links") }
+            elseif ($src -match '^SafeAttach:')   { [void]$types.Add("Safe Attachments") }
+            elseif ($src -match '^AntiPhish:')    { [void]$types.Add("Anti-Phishing") }
+            elseif ($src -eq 'BuiltInProtection') { [void]$types.Add("Built-in Protection") }
+            else                                  { [void]$types.Add($src) }
+        }
+        $preMdo[$u] = @{
+            Coverage    = $srcs -join "; "
+            NonBuiltIn  = $nonBuiltIn
+            Summary     = ($types | Sort-Object) -join ", "
+        }
+    }
+}
+
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
 $userCount = 0; $recCount = 0
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -233,70 +331,17 @@ foreach ($upn in $allUPNs) {
         -EntraData $EntraData -ExoData $ExoData -SkuData $SkuData -Thresholds $Thresholds -Now $now
     if ($null -eq $ctx) { continue }
 
-    # -- Per-user CA policy matching (P1 general + P2 risk-based) --
-    $upnLower = $upn
-    $caSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $matchedScopedCaPolicy = $false
-    if ($EntraData.CaPoliciesIncludeAll) {
-        foreach ($cp in @($EntraData.CaPoliciesIncludeAll)) {
-            if (-not $cp.ExcludedUpns.Contains($upnLower)) { [void]$caSet.Add($cp.Name) }
-        }
-    }
-    if ($EntraData.CaPoliciesScoped) {
-        foreach ($cp in @($EntraData.CaPoliciesScoped)) {
-            if ($cp.IncludedUpns.Contains($upnLower) -and -not $cp.ExcludedUpns.Contains($upnLower)) {
-                [void]$caSet.Add($cp.Name); $matchedScopedCaPolicy = $true
-            }
-        }
-    }
-    $riskSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $matchedScopedRiskPolicy = $false
-    if ($EntraData.RiskPoliciesIncludeAll) {
-        foreach ($rp in @($EntraData.RiskPoliciesIncludeAll)) {
-            if (-not $rp.ExcludedUpns.Contains($upnLower)) { [void]$riskSet.Add($rp.Name) }
-        }
-    }
-    if ($EntraData.RiskPoliciesScoped) {
-        foreach ($rp in @($EntraData.RiskPoliciesScoped)) {
-            if ($rp.IncludedUpns.Contains($upnLower) -and -not $rp.ExcludedUpns.Contains($upnLower)) {
-                [void]$riskSet.Add($rp.Name); $matchedScopedRiskPolicy = $true
-            }
-        }
-    }
-    $ctx.CaPolicies = if ($caSet.Count -gt 0) { ($caSet | Sort-Object) -join "; " } else { "" }
-    $ctx.RiskPolicies = if ($riskSet.Count -gt 0) { ($riskSet | Sort-Object) -join "; " } else { "" }
-    $ctx.MatchedScopedCaPolicy = $matchedScopedCaPolicy
-    $ctx.MatchedScopedRiskPolicy = $matchedScopedRiskPolicy
+    # -- CA/Risk policy coverage (pre-computed) --
+    $ctx.CaPolicies = if ($preCA.ContainsKey($upn)) { $preCA[$upn] } else { "" }
+    $ctx.RiskPolicies = if ($preRisk.ContainsKey($upn)) { $preRisk[$upn] } else { "" }
+    $ctx.MatchedScopedCaPolicy = $_scopedCa.ContainsKey($upn)
+    $ctx.MatchedScopedRiskPolicy = $_scopedRisk.ContainsKey($upn)
 
-    # -- Per-user MDO policy coverage --
-    $mdoSrcsSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    if ($ExoData.MdoCoverageByUpn -and $ExoData.MdoCoverageByUpn.ContainsKey($upn)) {
-        foreach ($s in $ExoData.MdoCoverageByUpn[$upn]) { [void]$mdoSrcsSet.Add($s) }
-    }
-    if ($ExoData.MdoAllTenantSources -and $ExoData.MdoAllTenantSources.Count -gt 0) {
-        foreach ($s in $ExoData.MdoAllTenantSources) { [void]$mdoSrcsSet.Add($s) }
-    }
-    # Domain-based MDO coverage: if user has no per-mailbox MDO coverage,
-    # check if their UPN domain falls within MDO policy scope
-    if ($mdoSrcsSet.Count -eq 0 -and $ExoData.MdoPolicyDomains -and $ExoData.MdoPolicyDomains.Count -gt 0) {
-        $userDomain = ($upn -split '@')[-1]
-        if ($ExoData.MdoPolicyDomains.Contains($userDomain)) {
-            [void]$mdoSrcsSet.Add("DomainScope:$userDomain")
-        }
-    }
-    if ($mdoSrcsSet.Count -gt 0) {
-        $srcs = @($mdoSrcsSet | Sort-Object)
-        $ctx.MdoPolicyCoverage = $srcs -join "; "
-        $ctx.MdoCoverageNonBuiltIn = (@($srcs | Where-Object { $_ -ne "BuiltInProtection" }).Count -gt 0)
-        $mdoPolicyTypes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        foreach ($src in $srcs) {
-            if ($src -match '^SafeLinks:')       { [void]$mdoPolicyTypes.Add("Safe Links") }
-            elseif ($src -match '^SafeAttach:')   { [void]$mdoPolicyTypes.Add("Safe Attachments") }
-            elseif ($src -match '^AntiPhish:')    { [void]$mdoPolicyTypes.Add("Anti-Phishing") }
-            elseif ($src -eq 'BuiltInProtection') { [void]$mdoPolicyTypes.Add("Built-in Protection") }
-            else                                  { [void]$mdoPolicyTypes.Add($src) }
-        }
-        $ctx.MdoPolicySummary = ($mdoPolicyTypes | Sort-Object) -join ", "
+    # -- MDO policy coverage (pre-computed; shared mailbox domain validation stays inline) --
+    if ($preMdo.ContainsKey($upn)) {
+        $ctx.MdoPolicyCoverage = $preMdo[$upn].Coverage
+        $ctx.MdoCoverageNonBuiltIn = $preMdo[$upn].NonBuiltIn
+        $ctx.MdoPolicySummary = $preMdo[$upn].Summary
     }
     # Shared mailbox domain validation for MDO
     if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn -and $ExoData.MdoPolicyDomains) {
