@@ -1688,3 +1688,384 @@ Describe 'Scenario evaluation -- 190-Arbitrage' {
         $arb | Should -BeNullOrEmpty
     }
 }
+
+# ============================================================
+# 105-TeamsPhone
+# ============================================================
+Describe 'Scenario evaluation -- 105-TeamsPhone' {
+    BeforeAll {
+        $script:scenario105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $script:tenant = New-TestTenantContext
+        $script:tenant.SkuData = $script:minimalSkuData
+    }
+
+    It 'Does not fire for user without Teams Phone entitlement' {
+        $ctx = New-BaseUserContext
+        $ctx.EffectiveSkuSet.Add('MCOSTANDARD') | Out-Null  # Teams but not Phone
+        $results = Invoke-Scenarios -Scenarios @($script:scenario105) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for disabled account' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario105) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 120-ExoRightSizing
+# ============================================================
+Describe 'Scenario evaluation -- 120-ExoRightSizing' {
+    BeforeAll {
+        $script:scenario120 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
+        $script:tenant = New-TestTenantContext
+    }
+
+    It 'Does not fire for user with suite including EXO' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for disabled account' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.SkuList = @('EXCHANGEENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 170-StorageWarnings
+# ============================================================
+Describe 'Scenario evaluation -- 170-StorageWarnings' {
+    BeforeAll {
+        $script:scenario170 = $script:allScenarios | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }
+        $script:tenant = New-TestTenantContext
+    }
+
+    It 'Does not fire for unlicensed user' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for small mailbox' {
+        $ctx = New-BaseUserContext
+        $ctx.MailboxSizeMB = 10000  # 10 GB, well under limits
+        $ctx.EffectiveSkuSet.Add('EXCHANGE_S_STANDARD') | Out-Null
+        $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 180-E5VoiceShelfware
+# ============================================================
+Describe 'Scenario evaluation -- 180-E5VoiceShelfware' {
+    BeforeAll {
+        $script:scenario180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+        $script:tenant = New-TestTenantContext
+    }
+
+    It 'Does not fire for unlicensed user' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario180) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for user with Teams calls' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 5
+        $results = Invoke-Scenarios -Scenarios @($script:scenario180) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for non-E5 SKU' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.TeamsCalls = 0
+        $results = Invoke-Scenarios -Scenarios @($script:scenario180) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 200-EntraP2Downgrade
+# ============================================================
+Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
+    BeforeAll {
+        $script:scenario200 = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
+        $script:tenant = New-TestTenantContext
+    }
+
+    It 'Does not fire for admin user' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAdmin = $true
+        $ctx.SkuList = @('AAD_PREMIUM_P2')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for user with PIM eligible roles' {
+        $ctx = New-BaseUserContext
+        $ctx.PimEligibleRoles = 'Global Reader'
+        $ctx.SkuList = @('AAD_PREMIUM_P2')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for user with risk-based CA policies' {
+        $ctx = New-BaseUserContext
+        $ctx.RiskPolicies = 'Risk Policy 1'
+        $ctx.SkuList = @('AAD_PREMIUM_P2')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for unlicensed user' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 210-ArchiveWaste
+# ============================================================
+Describe 'Scenario evaluation -- 210-ArchiveWaste' {
+    BeforeAll {
+        $script:scenario210 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARCHIVE_WASTE' }
+        $script:tenant = New-TestTenantContext
+    }
+
+    It 'Does not fire for unlicensed user' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for user without archive add-on' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 225-IntuneShelfware
+# ============================================================
+Describe 'Scenario evaluation -- 225-IntuneShelfware' {
+    BeforeAll {
+        $script:scenario225 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' }
+        $script:tenant = New-TestTenantContext
+        $script:tenant.ManagedDevicesLoaded = $true
+    }
+
+    It 'Does not fire for disabled account' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for shared mailbox' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for user with enrolled devices' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 2
+        $ctx.SkuList = @('INTUNE_A')
+        $ctx.Capabilities = @{ 'Intune' = $true }
+        $ctx.EffectiveSkuSet.Add('INTUNE_A') | Out-Null
+        $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 250-AudioConfShelfware
+# ============================================================
+Describe 'Scenario evaluation -- 250-AudioConfShelfware' {
+    BeforeAll {
+        $script:scenario250 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $script:tenant = New-TestTenantContext
+    }
+
+    It 'Does not fire for unlicensed user' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario250) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for disabled account' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario250) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for non-E5 user' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario250) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 265-F3ToF1Downgrade
+# ============================================================
+Describe 'Scenario evaluation -- 265-F3ToF1Downgrade' {
+    BeforeAll {
+        $script:scenario265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:tenant = New-TestTenantContext
+    }
+
+    It 'Does not fire for non-F3 user' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario265) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for disabled account' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.SkuList = @('DESKLESSPACK')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario265) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for F3 user with email activity' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK')
+        $ctx.EmailTotal = 50
+        $results = Invoke-Scenarios -Scenarios @($script:scenario265) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 270-StaleActivation
+# ============================================================
+Describe 'Scenario evaluation -- 270-StaleActivation' {
+    BeforeAll {
+        $script:scenario270 = $script:allScenarios | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+        $script:tenant = New-TestTenantContext
+    }
+
+    It 'Does not fire for unlicensed user' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario270) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for disabled account' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario270) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for user with no activations' {
+        $ctx = New-BaseUserContext
+        $ctx.ActivatedPlatforms = ''
+        $results = Invoke-Scenarios -Scenarios @($script:scenario270) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 271-NeverActivated
+# ============================================================
+Describe 'Scenario evaluation -- 271-NeverActivated' {
+    BeforeAll {
+        $script:scenario271 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+        $script:tenant = New-TestTenantContext
+    }
+
+    It 'Does not fire for unlicensed user' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for disabled account' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for guest user' {
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for dormant account' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 275-StandaloneExoShelfware
+# ============================================================
+Describe 'Scenario evaluation -- 275-StandaloneExoShelfware' {
+    BeforeAll {
+        $script:scenario275 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $script:tenant = New-TestTenantContext
+    }
+
+    It 'Does not fire for unlicensed user' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario275) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for disabled account' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario275) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for user with email activity' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 100
+        $results = Invoke-Scenarios -Scenarios @($script:scenario275) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for user with suite' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.EmailTotal = 0
+        $results = Invoke-Scenarios -Scenarios @($script:scenario275) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+}
