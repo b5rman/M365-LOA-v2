@@ -176,6 +176,8 @@ foreach ($sku in $SkuInventoryData.SubscribedSkus) {
 $_stdpackConsumed = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -eq 'STANDARDPACK' -and $_.ConsumedUnits -gt 0 } | ForEach-Object { $_.ConsumedUnits } | Measure-Object -Sum).Sum
 $_speE3Consumed = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -eq 'SPE_E3' -and $_.ConsumedUnits -gt 0 } | ForEach-Object { $_.ConsumedUnits } | Measure-Object -Sum).Sum
 $_appsEntConsumed = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -eq 'OFFICESUBSCRIPTION' -and $_.ConsumedUnits -gt 0 } | ForEach-Object { $_.ConsumedUnits } | Measure-Object -Sum).Sum
+# Combined arbitrage cap: all cross-family paths share the 300-seat Business limit
+$_combinedArbitrageSeats = $_bizFamilyConsumed + $_stdpackConsumed + $_speE3Consumed + $_appsEntConsumed
 
 # Power BI Premium Capacity detection
 $_hasPbiPremiumCapacity = $false
@@ -196,9 +198,9 @@ $TenantContext = @{
     UserDisabledPlansMap = $SkuInventoryData.UserDisabledPlansMap
     # Tenant family & cross-family gates
     TenantFamily    = $_tenantFamily
-    E1ToBasicEligible    = ($_stdpackConsumed -gt 0 -and ($_bizFamilyConsumed + $_stdpackConsumed) -le 250)
-    E3ToBpEligible       = ($_speE3Consumed -gt 0 -and ($_bizFamilyConsumed + $_speE3Consumed) -le 250)
-    AppsEntToBizEligible = ($_appsEntConsumed -gt 0 -and ($_bizFamilyConsumed + $_appsEntConsumed) -le 250)
+    E1ToBasicEligible    = ($_stdpackConsumed -gt 0 -and $_combinedArbitrageSeats -le 250)
+    E3ToBpEligible       = ($_speE3Consumed -gt 0 -and $_combinedArbitrageSeats -le 250)
+    AppsEntToBizEligible = ($_appsEntConsumed -gt 0 -and $_combinedArbitrageSeats -le 250)
     BusinessFamilySeatInfo = "$($_bizFamilyConsumed)/300"
     BusinessFamilyConsumed = $_bizFamilyConsumed
     # Power BI Premium Capacity
