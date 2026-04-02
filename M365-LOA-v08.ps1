@@ -223,47 +223,48 @@ $TenantContext = @{
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
 $userCount = 0; $recCount = 0
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
+$now = [datetime]::Now
 
 foreach ($upn in $allUPNs) {
     $userCount++
 
     # Build context
     $ctx = Build-UserContext -UPN $upn -Lookups $Lookups -SkuInventoryData $SkuInventoryData `
-        -EntraData $EntraData -ExoData $ExoData -SkuData $SkuData -Thresholds $Thresholds
+        -EntraData $EntraData -ExoData $ExoData -SkuData $SkuData -Thresholds $Thresholds -Now $now
     if ($null -eq $ctx) { continue }
 
     # -- Per-user CA policy matching (P1 general + P2 risk-based) --
     $upnLower = $upn
-    $caPolicyNames = [System.Collections.Generic.List[string]]::new()
+    $caSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $matchedScopedCaPolicy = $false
     if ($EntraData.CaPoliciesIncludeAll) {
         foreach ($cp in @($EntraData.CaPoliciesIncludeAll)) {
-            if (-not $cp.ExcludedUpns.Contains($upnLower)) { [void]$caPolicyNames.Add($cp.Name) }
+            if (-not $cp.ExcludedUpns.Contains($upnLower)) { [void]$caSet.Add($cp.Name) }
         }
     }
     if ($EntraData.CaPoliciesScoped) {
         foreach ($cp in @($EntraData.CaPoliciesScoped)) {
             if ($cp.IncludedUpns.Contains($upnLower) -and -not $cp.ExcludedUpns.Contains($upnLower)) {
-                [void]$caPolicyNames.Add($cp.Name); $matchedScopedCaPolicy = $true
+                [void]$caSet.Add($cp.Name); $matchedScopedCaPolicy = $true
             }
         }
     }
-    $riskPolicyNames = [System.Collections.Generic.List[string]]::new()
+    $riskSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $matchedScopedRiskPolicy = $false
     if ($EntraData.RiskPoliciesIncludeAll) {
         foreach ($rp in @($EntraData.RiskPoliciesIncludeAll)) {
-            if (-not $rp.ExcludedUpns.Contains($upnLower)) { [void]$riskPolicyNames.Add($rp.Name) }
+            if (-not $rp.ExcludedUpns.Contains($upnLower)) { [void]$riskSet.Add($rp.Name) }
         }
     }
     if ($EntraData.RiskPoliciesScoped) {
         foreach ($rp in @($EntraData.RiskPoliciesScoped)) {
             if ($rp.IncludedUpns.Contains($upnLower) -and -not $rp.ExcludedUpns.Contains($upnLower)) {
-                [void]$riskPolicyNames.Add($rp.Name); $matchedScopedRiskPolicy = $true
+                [void]$riskSet.Add($rp.Name); $matchedScopedRiskPolicy = $true
             }
         }
     }
-    $ctx.CaPolicies = if ($caPolicyNames.Count -gt 0) { ($caPolicyNames | Sort-Object -Unique) -join "; " } else { "" }
-    $ctx.RiskPolicies = if ($riskPolicyNames.Count -gt 0) { ($riskPolicyNames | Sort-Object -Unique) -join "; " } else { "" }
+    $ctx.CaPolicies = if ($caSet.Count -gt 0) { ($caSet | Sort-Object) -join "; " } else { "" }
+    $ctx.RiskPolicies = if ($riskSet.Count -gt 0) { ($riskSet | Sort-Object) -join "; " } else { "" }
     $ctx.MatchedScopedCaPolicy = $matchedScopedCaPolicy
     $ctx.MatchedScopedRiskPolicy = $matchedScopedRiskPolicy
 

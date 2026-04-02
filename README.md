@@ -483,7 +483,15 @@ App registration\
 
 ## Version
 
-Current: **v0.8.4**
+Current: **v0.8.5**
+
+### v0.8.5 — Performance optimization for large tenants
+
+- **Shared group member cache**: Consolidated three independent group-member expansion caches (`$pimGroupCache`, `$__caGroupMemberCache`, `$__mdoGroupMemberCache`) into a single `Resolve-GroupMembersWithCache` function in Helpers.psm1. A group referenced by PIM, CA, and MDO now triggers 1 Graph API call instead of 3. Includes >10K member circuit breaker with `[ALL_TENANT]` marker and `-NoCircuitBreaker` switch for PIM full expansion
+- **EXO recipient cache**: `Resolve-RecipientObjectId` now caches `Get-EXORecipient` results (hits and misses), eliminating repeated cmdlet calls for the same identity across MDO rule processing
+- **HashSet deduplication for CA/Risk policies**: Replaced `List[string]` + `Sort-Object -Unique` pipeline (100K pipeline invocations at scale) with `HashSet[string]` + `Sort-Object` for per-user CA and Risk policy name assembly
+- **Cached datetime for dormancy calculation**: `Build-UserContext` now accepts a `$Now` parameter (computed once before the per-user loop) instead of calling `Get-Date` per user (200K DateTime allocations at 100K users)
+- **Output-identical**: All changes produce byte-identical CSV/XLSX output; 232/232 Pester tests pass; verified by two independent code reviews
 
 ### v0.8.4 — Assessment accuracy and licensing correctness fixes
 

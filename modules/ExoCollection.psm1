@@ -72,39 +72,10 @@ function Get-ExoData {
         [void]$smtpCoverage[$s].Add($Source)
     }
 
-    # ── Group member cache with circuit breaker ──
-    $script:__mdoGroupMemberCache = @{}
+    # ── Group member resolution (delegates to shared cache in Helpers.psm1) ──
     function Get-GroupMemberUpns {
         param([string]$GroupId)
-        if (-not $GroupId) { return ,[System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
-        if ($script:__mdoGroupMemberCache.ContainsKey($GroupId)) { return ,$script:__mdoGroupMemberCache[$GroupId] }
-        $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        $success = $false
-        try {
-            $memberCount = $null
-            try {
-                $countUri = "https://graph.microsoft.com/v1.0/groups/$GroupId/transitiveMembers/`$count"
-                $memberCount = Invoke-MgGraphRequest -Method GET -Uri $countUri -Headers @{ 'ConsistencyLevel' = 'eventual' }
-            } catch { }
-            if ($null -ne $memberCount -and [int]$memberCount -gt 10000) {
-                Write-Log "Group $GroupId is massive ($memberCount members). Using [ALL_TENANT] marker." -Level WARN
-                [void]$set.Add("[ALL_TENANT]")
-                $script:__mdoGroupMemberCache[$GroupId] = $set
-                return ,$set
-            }
-            $uri = "https://graph.microsoft.com/v1.0/groups/$GroupId/transitiveMembers/microsoft.graph.user?`$select=userPrincipalName&`$top=999"
-            while ($uri) {
-                $resp = Invoke-GraphWithRetry -Method GET -Uri $uri
-                foreach ($m in $resp['value']) {
-                    $mUpn = $m['userPrincipalName']
-                    if ($mUpn) { [void]$set.Add($mUpn.ToLower()) }
-                }
-                $uri = $resp['@odata.nextLink']
-            }
-            $success = $true
-        } catch { }
-        if ($success) { $script:__mdoGroupMemberCache[$GroupId] = $set }
-        return ,$set
+        return ,(Resolve-GroupMembersWithCache -GroupId $GroupId)
     }
 
     function Get-RulePropArray {
@@ -130,13 +101,19 @@ function Get-ExoData {
         try { return ,([string[]]@($v.ToString())) } catch { return ,([string[]]@()) }
     }
 
+    $script:__recipientCache = @{}
     function Resolve-RecipientObjectId {
         param([string]$Identity)
+        if ($script:__recipientCache.ContainsKey($Identity)) { return $script:__recipientCache[$Identity] }
         try {
             $r = Get-EXORecipient -Identity $Identity -ErrorAction Stop
-            if ($r.ExternalDirectoryObjectId) { return $r.ExternalDirectoryObjectId.ToString() }
-        } catch { }
-        return $null
+            $result = if ($r.ExternalDirectoryObjectId) { $r.ExternalDirectoryObjectId.ToString() } else { $null }
+            $script:__recipientCache[$Identity] = $result
+            return $result
+        } catch {
+            $script:__recipientCache[$Identity] = $null
+            return $null
+        }
     }
 
     function Resolve-IdentityToMailboxSmtps {

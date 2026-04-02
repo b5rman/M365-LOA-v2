@@ -40,7 +40,8 @@ function Build-UserContext {
         [Parameter(Mandatory)]
         [hashtable]$SkuData,
         [Parameter(Mandatory)]
-        [hashtable]$Thresholds
+        [hashtable]$Thresholds,
+        [datetime]$Now = [datetime]::Now
     )
 
     $upn = $UPN
@@ -315,13 +316,13 @@ function Build-UserContext {
         $rawSignIn = $sia['lastSignInDateTime']
         if ($rawSignIn) {
             $lastSignIn = ([datetime]$rawSignIn).ToString("yyyy-MM-dd")
-            $daysSinceSignIn = [int]((Get-Date) - [datetime]$rawSignIn).TotalDays
+            $daysSinceSignIn = [int]($Now - [datetime]$rawSignIn).TotalDays
             $isDormant = ($daysSinceSignIn -ge $Thresholds.InactiveSignInDays)
         }
         $rawNonInteractive = $sia['lastNonInteractiveSignInDateTime']
         if ($rawNonInteractive) {
             $lastNonInteractiveSignIn = ([datetime]$rawNonInteractive).ToString("yyyy-MM-dd")
-            $daysSinceNonInteractive  = [int]((Get-Date) - [datetime]$rawNonInteractive).TotalDays
+            $daysSinceNonInteractive  = [int]($Now - [datetime]$rawNonInteractive).TotalDays
             $hasRecentNonInteractive  = ($daysSinceNonInteractive -lt $Thresholds.InactiveSignInDays)
         }
     }

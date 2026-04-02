@@ -60,23 +60,11 @@ function Get-EntraData {
 
     # ── PIM role eligibility / assignment ──
     try {
-        $pimGroupCache = @{}
         function Resolve-PimPrincipal {
             param([string]$PrincipalId, [string]$MemberType)
             if ($idToUpn.ContainsKey($PrincipalId)) { return @($idToUpn[$PrincipalId]) }
-            if ($pimGroupCache.ContainsKey($PrincipalId)) { return $pimGroupCache[$PrincipalId] }
-            $groupUpns = [System.Collections.Generic.List[string]]::new()
-            try {
-                $gUri = "https://graph.microsoft.com/v1.0/groups/$PrincipalId/transitiveMembers/microsoft.graph.user?`$select=userPrincipalName&`$top=999"
-                while ($gUri) {
-                    $gResp = Invoke-GraphWithRetry -Method GET -Uri $gUri
-                    if (-not $gResp) { break }
-                    foreach ($gm in $gResp['value']) { $gmUpn = $gm['userPrincipalName']; if ($gmUpn) { $groupUpns.Add($gmUpn.ToString().Trim().ToLower()) } }
-                    $gUri = $gResp['@odata.nextLink']
-                }
-            } catch { Write-Log "PIM principal expansion failed for $PrincipalId" -Level WARN }
-            $pimGroupCache[$PrincipalId] = $groupUpns.ToArray()
-            return $pimGroupCache[$PrincipalId]
+            $members = Resolve-GroupMembersWithCache -GroupId $PrincipalId -NoCircuitBreaker
+            return @($members)
         }
 
         # Eligibility schedule instances
@@ -161,36 +149,9 @@ function Get-EntraData {
 
     # ── Conditional Access policies ──
     try {
-        $script:__caGroupMemberCache = @{}
         function Get-GroupUserUpns {
             param([string]$GroupId)
-            if (-not $GroupId) { return ,[System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
-            if ($script:__caGroupMemberCache.ContainsKey($GroupId)) { return ,$script:__caGroupMemberCache[$GroupId] }
-            $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-            $memberCount = $null
-            try {
-                $countUri = "https://graph.microsoft.com/v1.0/groups/$GroupId/transitiveMembers/`$count"
-                $memberCount = Invoke-MgGraphRequest -Method GET -Uri $countUri -Headers @{ 'ConsistencyLevel' = 'eventual' }
-            } catch { }
-            if ($null -ne $memberCount -and [int]$memberCount -gt 10000) {
-                [void]$set.Add("[ALL_TENANT]")
-                $script:__caGroupMemberCache[$GroupId] = $set
-                return ,$set
-            }
-            $uri = "https://graph.microsoft.com/v1.0/groups/$GroupId/transitiveMembers/microsoft.graph.user?`$select=userPrincipalName&`$top=999"
-            $success = $false
-            try {
-                while ($uri) {
-                    $resp = Invoke-GraphWithRetry -Method GET -Uri $uri
-                    if (-not $resp) { break }
-                    $members = $resp['value']; if (-not $members) { break }
-                    foreach ($m in $members) { $mUpn = $m['userPrincipalName']; if ($mUpn) { [void]$set.Add($mUpn.ToLower()) } }
-                    $uri = $resp['@odata.nextLink']
-                }
-                $success = $true
-            } catch { }
-            if ($success) { $script:__caGroupMemberCache[$GroupId] = $set }
-            return ,$set
+            return ,(Resolve-GroupMembersWithCache -GroupId $GroupId)
         }
 
         function New-UpnHashSet { return ,[System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }

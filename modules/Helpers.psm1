@@ -622,6 +622,75 @@ function Initialize-SkuData {
 
 #endregion
 
+#region Shared Group Member Cache
+
+$script:__groupMemberCache = @{}
+
+function Resolve-GroupMembersWithCache {
+    <#
+    .SYNOPSIS
+        Resolves group members via /transitiveMembers with a shared cross-module cache.
+    .PARAMETER GroupId
+        The Entra ID group object ID.
+    .PARAMETER NoCircuitBreaker
+        If set, skips the >10K member circuit breaker (used by PIM which needs full expansion).
+    #>
+    param(
+        [string]$GroupId,
+        [switch]$NoCircuitBreaker
+    )
+    if (-not $GroupId) { return ,[System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+
+    # If cached and caller doesn't need full expansion, return cached result.
+    # If cached result is [ALL_TENANT] but caller needs full expansion (-NoCircuitBreaker),
+    # skip cache and do full resolution (then update cache for future callers).
+    if ($script:__groupMemberCache.ContainsKey($GroupId)) {
+        $cached = $script:__groupMemberCache[$GroupId]
+        if (-not ($NoCircuitBreaker -and $cached.Contains("[ALL_TENANT]"))) {
+            return ,$cached
+        }
+    }
+
+    $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $success = $false
+
+    try {
+        if (-not $NoCircuitBreaker) {
+            $memberCount = $null
+            try {
+                $countUri = "https://graph.microsoft.com/v1.0/groups/$GroupId/transitiveMembers/`$count"
+                $memberCount = Invoke-MgGraphRequest -Method GET -Uri $countUri -Headers @{ 'ConsistencyLevel' = 'eventual' }
+            } catch { }
+            if ($null -ne $memberCount -and [int]$memberCount -gt 10000) {
+                Write-Log "Group $GroupId is massive ($memberCount members). Using [ALL_TENANT] marker." -Level WARN
+                [void]$set.Add("[ALL_TENANT]")
+                $script:__groupMemberCache[$GroupId] = $set
+                return ,$set
+            }
+        }
+
+        $uri = "https://graph.microsoft.com/v1.0/groups/$GroupId/transitiveMembers/microsoft.graph.user?`$select=userPrincipalName&`$top=999"
+        while ($uri) {
+            $resp = Invoke-GraphWithRetry -Method GET -Uri $uri
+            if (-not $resp) { break }
+            $members = $resp['value']; if (-not $members) { break }
+            foreach ($m in $members) {
+                $mUpn = $m['userPrincipalName']
+                if ($mUpn) { [void]$set.Add($mUpn.Trim().ToLower()) }
+            }
+            $uri = $resp['@odata.nextLink']
+        }
+        $success = $true
+    } catch {
+        Write-Log "Group member expansion failed for $GroupId" -Level WARN
+    }
+
+    if ($success) { $script:__groupMemberCache[$GroupId] = $set }
+    return ,$set
+}
+
+#endregion
+
 Export-ModuleMember -Function @(
     'ConvertTo-CsvLine',
     'Write-Log',
@@ -638,5 +707,6 @@ Export-ModuleMember -Function @(
     'Test-SkuKnown',
     'Get-PlanCapabilities',
     'Merge-UserCapabilities',
-    'Initialize-SkuData'
+    'Initialize-SkuData',
+    'Resolve-GroupMembersWithCache'
 )
