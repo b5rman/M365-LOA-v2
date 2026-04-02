@@ -485,13 +485,17 @@ App registration\
 
 Current: **v0.8.5**
 
-### v0.8.5 — Performance optimization for large tenants
+### v0.8.5 — Performance, security, and assessment accuracy
 
+- **CA/MDO pre-computation**: CA policy matching, Risk CA matching, and MDO coverage are now resolved once before the per-user loop into pre-indexed dictionaries (`$_caByUser`, `$_riskByUser`, `$_mdoByUser`), eliminating O(U×P) per-user policy iteration
 - **Shared group member cache**: Consolidated three independent group-member expansion caches (`$pimGroupCache`, `$__caGroupMemberCache`, `$__mdoGroupMemberCache`) into a single `Resolve-GroupMembersWithCache` function in Helpers.psm1. A group referenced by PIM, CA, and MDO now triggers 1 Graph API call instead of 3. Includes >10K member circuit breaker with `[ALL_TENANT]` marker and `-NoCircuitBreaker` switch for PIM full expansion
 - **EXO recipient cache**: `Resolve-RecipientObjectId` now caches `Get-EXORecipient` results (hits and misses), eliminating repeated cmdlet calls for the same identity across MDO rule processing
 - **HashSet deduplication for CA/Risk policies**: Replaced `List[string]` + `Sort-Object -Unique` pipeline (100K pipeline invocations at scale) with `HashSet[string]` + `Sort-Object` for per-user CA and Risk policy name assembly
 - **Cached datetime for dormancy calculation**: `Build-UserContext` now accepts a `$Now` parameter (computed once before the per-user loop) instead of calling `Get-Date` per user (200K DateTime allocations at 100K users)
-- **Output-identical**: All changes produce byte-identical CSV/XLSX output; 232/232 Pester tests pass; verified by two independent code reviews
+- **Purview E5 workload enrichment**: 285-PurviewUnderutilized now checks for concrete E5 workload usage signals (Teams Phone PSTN, PIM eligible/active roles, Risk-based CA, MDO non-built-in policies, Defender P2/MCAS/Defender for Identity) before flagging underutilization — eliminates false positives for users actively consuming E5 security/compliance features
+- **Stored XSS fix (heatmap)**: `M365-Heatmap.ps1` UPNs and app keys in `onclick` handlers are now JSON-serialised via `JSON.stringify()` instead of raw string interpolation; `data-tip` attributes use `escHtml()` throughout; `escHtml()` now escapes single quotes as `&#39;`
+- **Arbitrage seat cap race condition fix**: `190-Arbitrage.ps1` E1→Basic and Apps→Business eligibility flags were each checking `$_bizFamilyConsumed` independently, creating a race where both could pass a 300-seat tenant check separately. A single combined counter (`$_combinedArbitrageSeats`) now aggregates Business, STDPACK, E3, and Apps seats before all three eligibility flags evaluate
+- **Test coverage expanded**: 42 new Pester tests — 7 for `Resolve-GroupMembersWithCache` (cache deduplication, circuit breaker, miss paths) and 35 behavioral tests across 12 previously uncovered scenarios; 274/274 tests pass
 
 ### v0.8.4 — Assessment accuracy and licensing correctness fixes
 
