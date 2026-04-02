@@ -62,6 +62,30 @@
         # Low-activity flag: minimal email, no external sharing, negligible Teams chat, non-admin
         $isLowActivity = ($ctx.EmailTotal -lt 30 -and $totalExtShared -eq 0 -and $ctx.TeamsChatMsg -lt 10 -and -not $ctx.IsAdmin)
 
+        # -- E5 workload usage detection (beyond Purview) --
+        $e5Workloads = [System.Collections.Generic.List[string]]::new()
+        if ($ctx.TeamsCalls -gt 0) { [void]$e5Workloads.Add("Teams Phone ($($ctx.TeamsCalls) calls)") }
+        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$e5Workloads.Add("Audio Conferencing ($($ctx.TeamsMeetingsOrganized) meetings organized)") }
+        if ($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) {
+            $pimDetail = if ($ctx.PimActiveRoles) { $ctx.PimActiveRoles } elseif ($ctx.PimEligibleRoles) { $ctx.PimEligibleRoles } else { "" }
+            [void]$e5Workloads.Add("PIM roles ($pimDetail)")
+        }
+        if ($ctx.RiskPolicies) {
+            $riskCount = ($ctx.RiskPolicies -split '; ').Count
+            [void]$e5Workloads.Add("$riskCount Risk-based CA $(if ($riskCount -eq 1) {'policy'} else {'policies'}) (requires Entra P2)")
+        }
+        if ($ctx.MdoCoverageNonBuiltIn) { [void]$e5Workloads.Add("MDO protection ($($ctx.MdoPolicySummary))") }
+        if ($ctx.Capabilities) {
+            if ($ctx.Capabilities['MdeP2'] -eq $true) { [void]$e5Workloads.Add("Defender for Endpoint P2") }
+            if ($ctx.Capabilities['MCAS'] -eq $true) { [void]$e5Workloads.Add("Defender for Cloud Apps") }
+            if ($ctx.Capabilities['DefenderIdentity'] -eq $true -and $ctx.IsAdmin) { [void]$e5Workloads.Add("Defender for Identity (admin)") }
+        }
+        $e5WorkloadNote = if ($e5Workloads.Count -gt 0) {
+            " E5 workloads detected for this user: $($e5Workloads -join '; '). Downgrading to E3 would remove these capabilities."
+        } else {
+            " No E5-exclusive workload usage detected beyond compliance -- verify Power BI Pro and Security Copilot SCU usage before considering E3."
+        }
+
         # -- Per-user DLP scope check --
         $dlpUserScope = if ($compData.ContainsKey('DlpUserScope')) { $compData.DlpUserScope } else { @{} }
         $userInDlpScope = $dlpUserScope.ContainsKey($ctx.UPN)
@@ -99,7 +123,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag        = 'PURVIEW_UNDERUTILIZED'
             $rec.Category   = 'Compliance Posture Review'
-            $rec.Text       = "No proactive compliance configured (0 DLP, 0 labels, 0 retention).$profileNote$riskNote$usageWarning$lowActNote Do not downgrade to E3 based solely on compliance telemetry -- verify the user does not rely on other E5 workloads (Power BI Pro, Teams Phone, Defender P2/Entra P2) or reactive tools (eDiscovery/Audit Premium)."
+            $rec.Text       = "No proactive compliance configured (0 DLP, 0 labels, 0 retention).$profileNote$riskNote$usageWarning$lowActNote$e5WorkloadNote"
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 3
@@ -121,7 +145,7 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag        = 'PURVIEW_DLP_SCOPE'
                     $rec.Category   = 'Compliance Posture Review'
-                    $rec.Text       = "User is in scope of DLP policies ($userPolicies) covering $userWorkloads. Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive). No Teams Chat or Endpoint DLP policies detected -- these E5-exclusive workloads justify the compliance premium.$profileNote Other E5-exclusive features (eDiscovery Premium, Insider Risk, Advanced Audit) may be worth verifying."
+                    $rec.Text       = "User is in scope of DLP policies ($userPolicies) covering $userWorkloads. Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive). No Teams Chat or Endpoint DLP policies detected -- these E5-exclusive workloads justify the compliance premium.$profileNote$e5WorkloadNote"
                     $rec.Savings    = 0
                     $rec.Confidence = 'Review'
                     $rec.Tier       = 3
@@ -144,7 +168,7 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'PURVIEW_DLP_OVERLAP'
                 $rec.Category   = 'Compliance Posture Review'
-                $rec.Text       = "Tenant-wide DLP policies are active for $e3Workloads, but these workloads are included in E3 licenses. No tenant-wide Teams Chat or Endpoint DLP policies were detected -- these are the premium workloads that justify E5 Compliance.$gapNote Other E5-exclusive compliance features (eDiscovery Premium, Insider Risk Management, Advanced Audit) may be worth verifying; if not in use, an E3 license with standard DLP may be sufficient."
+                $rec.Text       = "Tenant-wide DLP policies are active for $e3Workloads, but these workloads are included in E3 licenses. No tenant-wide Teams Chat or Endpoint DLP policies were detected -- these are the premium workloads that justify E5 Compliance.$gapNote$e5WorkloadNote"
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 3
@@ -168,7 +192,7 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag        = 'PURVIEW_DLP_SCOPE'
                     $rec.Category   = 'Compliance Posture Review'
-                    $rec.Text       = "User is in scope of DLP policies ($userPolicies) covering $userWorkloads. $scopeNote$profileNote"
+                    $rec.Text       = "User is in scope of DLP policies ($userPolicies) covering $userWorkloads. $scopeNote$profileNote$e5WorkloadNote"
                     $rec.Savings    = 0
                     $rec.Confidence = 'Review'
                     $rec.Tier       = 3
@@ -190,7 +214,7 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'PURVIEW_DLP_EXCLUDED'
                 $rec.Category   = 'Compliance Posture Review'
-                $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.$groupNote$actContext$lowNote E5-exclusive features (eDiscovery Premium, Insider Risk, Advanced Audit) may be worth verifying -- if none are in use, E3 with standard DLP may be sufficient."
+                $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.$groupNote$actContext$lowNote$e5WorkloadNote"
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 3
