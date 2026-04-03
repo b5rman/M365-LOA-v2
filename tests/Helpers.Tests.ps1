@@ -303,7 +303,7 @@ Describe 'CA/MDO pre-computation equivalence' {
         $script:preCA['bob@contoso.com'] | Should -Be 'Block Legacy Auth; Require MFA'
     }
 
-    It 'Charlie gets only include-all CA policy (excluded from none, not in scoped)' {
+    It 'Charlie gets no CA policies (excluded from include-all, not in scoped)' {
         $script:preCA.ContainsKey('charlie@contoso.com') | Should -BeFalse
     }
 
