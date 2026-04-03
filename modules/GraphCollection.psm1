@@ -309,7 +309,7 @@ function Get-RowActivityScore {
         $val = $prop.Value
         if ($null -ne $val) {
             [decimal]$num = 0
-            if ([decimal]::TryParse($val.ToString(), [ref]$num)) {
+            if ([decimal]::TryParse($val.ToString(), [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$num)) {
                 $score += [math]::Abs($num)
             }
         }
