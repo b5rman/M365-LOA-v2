@@ -2069,3 +2069,234 @@ Describe 'Scenario evaluation -- 275-StandaloneExoShelfware' {
         $results.Count | Should -Be 0
     }
 }
+
+# ============================================================
+# 080-FrontlinePipeline (extended 2)
+# ============================================================
+Describe 'Scenario evaluation -- 080-FrontlinePipeline extended 2' {
+    BeforeAll {
+        $script:scenario080ext2 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:tenant080ext2 = New-TestTenantContext
+    }
+
+    It 'Returns null (GUARD4 storage gate) when mailbox exceeds 2 GB and no archive' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $false; $ctx.MailboxSizeMB = 3000; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080ext2) -Context $ctx -TenantContext $script:tenant080ext2
+        $results.Count | Should -Be 0
+    }
+
+    It 'Recommends F1 target when EmailTotal=0, ODTotal=0, SPTotal=0 and mailbox < 5 MB' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $false; $ctx.MailboxSizeMB = 1; $ctx.ODStorageMB = 0
+        $ctx.EmailTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.Email    = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.OneDrive = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.M365App  = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080ext2) -Context $ctx -TenantContext $script:tenant080ext2
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'FRONTLINE'
+        $results[0].Text | Should -Match 'F1'
+        $results[0].Savings | Should -BeGreaterThan 0
+    }
+}
+
+# ============================================================
+# 085-SuiteInversion (extended)
+# ============================================================
+Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
+    BeforeAll {
+        $script:scenario085ext = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $script:tenant085ext = New-TestTenantContext
+    }
+
+    It 'SUITE_INVERSION Tag is not null when savings exist -- guards 085 bug fix' {
+        $ctx = New-BaseUserContext
+        # E3 (34.9) + POWER_BI_PRO (12.1) + INFORMATION_PROTECTION_COMPLIANCE (10.4) = 57.4 > E5 (55.2)
+        $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE')
+        $ctx.AnnualCost = 900
+        $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        $results.Count | Should -BeGreaterThan 0
+        $results[0].Tag | Should -Not -BeNullOrEmpty
+        $results[0].Tag | Should -Be 'SUITE_INVERSION'
+        $results[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'E5_CONSOLIDATION path fires with Tag=E5_CONSOLIDATION and Savings=0' {
+        $ctx = New-BaseUserContext
+        # E3 (34.9) + THREAT_INTELLIGENCE (4.3) = 39.2 < E5 (55.2) => delta < 0 => E5_CONSOLIDATION
+        $ctx.SkuList = @('SPE_E3', 'THREAT_INTELLIGENCE')
+        $ctx.AnnualCost = 500
+        $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        $results.Count | Should -BeGreaterThan 0
+        $results[0].Tag | Should -Be 'E5_CONSOLIDATION'
+        $results[0].Savings | Should -Be 0
+    }
+
+    It 'Does not fire when E3 user has no qualifying E5 add-ons' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.AnnualCost = 418
+        $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        $results.Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 140-SecurityGap (extended)
+# ============================================================
+Describe 'Scenario evaluation -- 140-SecurityGap extended' {
+    BeforeAll {
+        $script:scenario140ext = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $script:tenant140ext = New-TestTenantContext
+    }
+
+    It 'Fires DEFENDER_REVIEW when user has partial Defender coverage (MdoP1 only, rest missing)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.Capabilities = @{
+            MdoP1 = $true; MdoP2 = $false; MdeP1 = $false
+            MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario140ext) -Context $ctx -TenantContext $script:tenant140ext
+        $defReview = $results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }
+        $defReview | Should -Not -BeNullOrEmpty
+        $defReview.Text | Should -Match 'MDO P2'
+        $defReview.Tier | Should -Be 3
+    }
+
+    It 'Does not fire for disabled account' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.IsAccountEnabled = $false
+        $ctx.Capabilities = @{
+            MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+            MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario140ext) -Context $ctx -TenantContext $script:tenant140ext
+        $results.Count | Should -Be 0
+    }
+
+    It 'SECURITY_GAP and DEFENDER_REVIEW are mutually exclusive -- partial coverage yields only DEFENDER_REVIEW' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.Capabilities = @{
+            MdoP1 = $true; MdoP2 = $false; MdeP1 = $false
+            MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario140ext) -Context $ctx -TenantContext $script:tenant140ext
+        ($results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }).Count   | Should -Be 0
+        ($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 1
+    }
+}
+
+# ============================================================
+# 190-Arbitrage (extended)
+# ============================================================
+Describe 'Scenario evaluation -- 190-Arbitrage extended' {
+    BeforeAll {
+        $script:scenario190ext = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+    }
+
+    It 'Fires E3_TO_BP for M365 E3 desktop user on Business-family tenant with eligible capacity' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.UsesDesktop = $true; $ctx.TeamsUsesDesktop = $false
+        $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+        $ctx.MailboxSizeMB = 10000
+        $tenant = New-TestTenantContext
+        $tenant.TenantFamily = 'Business'
+        $tenant.E3ToBpEligible = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_BP' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Fires APPS_ARBITRAGE for Apps Enterprise user when AppsEntToBizEligible' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('OFFICESUBSCRIPTION')
+        $ctx.IsAdmin = $false
+        $tenant = New-TestTenantContext
+        $tenant.AppsEntToBizEligible = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'E1_TO_BASIC is suppressed for full admin (IsAdmin=true, IsLowPrivAdmin=false)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.IsAdmin = $true; $ctx.IsLowPrivAdmin = $false
+        $tenant = New-TestTenantContext
+        $tenant.TenantFamily = 'Business'
+        $tenant.E1ToBasicEligible = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }) | Should -BeNullOrEmpty
+    }
+
+    It 'E3_TO_E1 does not fire when MailboxSizeMB is null (unknown mailbox size)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.IsAdmin = $false
+        $ctx.MailboxSizeMB = $null
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -BeNullOrEmpty
+    }
+}
+
+# ============================================================
+# 195-FrankensteinSuite (extended)
+# ============================================================
+Describe 'Scenario evaluation -- 195-FrankensteinSuite extended' {
+    BeforeAll {
+        $script:scenario195ext = $script:allScenarios | Where-Object { $_.Tag -eq 'FRANKENSTEIN' }
+        $script:tenant195ext = New-TestTenantContext
+    }
+
+    It 'Fires BIZ_PREMIUM_INVERSION when Business Standard + Intune meets or exceeds Business Premium price' {
+        $ctx = New-BaseUserContext
+        # O365_BUSINESS_PREMIUM (Biz Std 12.5) + INTUNE_A (6.9) = 19.4 >= SPB (19.1) => fires
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A')
+        $ctx.MonthlyCost = 20; $ctx.AnnualCost = 240
+        $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $script:tenant195ext
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Confidence | Should -Be 'High'
+    }
+
+    It 'BIZ_PREMIUM_INVERSION savings formula yields correct annual value' {
+        $ctx = New-BaseUserContext
+        # Biz Std (12.5) + INTUNE_A (6.9) + AAD_PREMIUM (5.2) = 24.6 > SPB (19.1)
+        # savings = Round((24.6 - 19.1) * 12, 2) = Round(66, 2) = 66
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A', 'AAD_PREMIUM')
+        $ctx.MonthlyCost = 25; $ctx.AnnualCost = 300
+        $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $script:tenant195ext
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 66
+    }
+
+    It 'FRANKENSTEIN_FRONTLINE does not fire when F-series total cost is below E3 and Business Premium price' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_F1', 'THREAT_INTELLIGENCE')
+        # MonthlyCost=10: above F1 base (6.9) so addOnCost>0, but 10 < E3 (34.9) and < SPB (19.1)
+        $ctx.MonthlyCost = 10; $ctx.AnnualCost = 120
+        $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $script:tenant195ext
+        ($results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }) | Should -BeNullOrEmpty
+    }
+}
