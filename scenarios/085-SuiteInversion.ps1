@@ -26,6 +26,7 @@
         $delta = [math]::Round($currentCombined - $e5Cost, 2)
         $rec = [Recommendation]::new()
         if ($delta -gt 0) {
+            $rec.Tag = 'SUITE_INVERSION'
             $annualSave = [math]::Round($delta * 12, 2)
             $rec.Text = "Has $(Resolve-SkuFriendlyName $hasE3) + $($matchedAddons.Count) E5-included add-on(s) ($addonFriendly) totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. Full M365 E5 costs $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- upgrading to M365 E5 saves $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annualSave.ToString('N2'))/yr)."
             $rec.Savings = $annualSave
