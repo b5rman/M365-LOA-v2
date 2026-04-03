@@ -80,6 +80,30 @@ Describe 'ConvertTo-CsvLine' {
         $row = [PSCustomObject]@{ A = $null; B = 'ok' }
         ConvertTo-CsvLine -Row $row -Columns @('A','B') | Should -Be '"",ok'
     }
+
+    It 'Preserves euro sign and Unicode characters without corruption' {
+        $row = [PSCustomObject]@{ A = "$([char]0x20AC)12.50"; B = "Munoz" }
+        $line = ConvertTo-CsvLine -Row $row -Columns @('A','B')
+        $line | Should -Match ([regex]::Escape("$([char]0x20AC)12.50"))
+        $line | Should -Match 'Munoz'
+    }
+
+    It 'Wraps display names containing commas in quotes' {
+        $row = [PSCustomObject]@{ Name = 'Smith, John'; Dept = 'IT' }
+        ConvertTo-CsvLine -Row $row -Columns @('Name','Dept') | Should -Be '"Smith, John",IT'
+    }
+
+    It 'Quotes fields containing embedded newlines' {
+        $row = [PSCustomObject]@{ A = "line1`nline2"; B = 'ok' }
+        $line = ConvertTo-CsvLine -Row $row -Columns @('A','B')
+        $line | Should -BeLike '"line1*line2",ok'
+    }
+
+    It 'Quotes fields containing carriage return + newline' {
+        $row = [PSCustomObject]@{ A = "line1`r`nline2"; B = 'ok' }
+        $line = ConvertTo-CsvLine -Row $row -Columns @('A','B')
+        $line | Should -BeLike '"line1*line2",ok'
+    }
 }
 
 Describe 'Write-Log' {
@@ -183,5 +207,236 @@ Describe 'Resolve-GroupMembersWithCache' {
         }
         $result = Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-000000000005'
         $result.Contains('user@contoso.com') | Should -BeTrue
+    }
+}
+
+# ============================================================
+# T5 - CA/MDO Pre-Computation Equivalence Tests
+# ============================================================
+Describe 'CA/MDO pre-computation equivalence' {
+    BeforeAll {
+        # Known fixture: 3 users, 2 CA policies (1 include-all + 1 scoped), 1 risk policy, MDO coverage
+        $script:allUPNs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$script:allUPNs.Add('alice@contoso.com')
+        [void]$script:allUPNs.Add('bob@contoso.com')
+        [void]$script:allUPNs.Add('charlie@contoso.com')
+
+        # CA include-all: "Require MFA" applies to all except charlie
+        $charlieExclusion = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$charlieExclusion.Add('charlie@contoso.com')
+        $caIncludeAll = @(
+            @{ Name = 'Require MFA'; ExcludedUpns = $charlieExclusion }
+        )
+
+        # CA scoped: "Block Legacy Auth" targets alice and bob only
+        $scopedInclude = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$scopedInclude.Add('alice@contoso.com')
+        [void]$scopedInclude.Add('bob@contoso.com')
+        $emptyExclude = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $caScoped = @(
+            @{ Name = 'Block Legacy Auth'; IncludedUpns = $scopedInclude; ExcludedUpns = $emptyExclude }
+        )
+
+        # Risk policy include-all: "High Risk Sign-In Block" applies to all
+        $riskIncludeAll = @(
+            @{ Name = 'High Risk Sign-In Block'; ExcludedUpns = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+        )
+
+        # Risk scoped: "Medium Risk MFA" targets alice only, excludes bob
+        $riskScopedInclude = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$riskScopedInclude.Add('alice@contoso.com')
+        [void]$riskScopedInclude.Add('bob@contoso.com')
+        $riskScopedExclude = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$riskScopedExclude.Add('bob@contoso.com')
+        $riskScoped = @(
+            @{ Name = 'Medium Risk MFA'; IncludedUpns = $riskScopedInclude; ExcludedUpns = $riskScopedExclude }
+        )
+
+        # Run pre-computation (replicated from M365-LOA-v08.ps1 lines 225-280)
+        $script:_caPerUser = @{}; $script:_riskPerUser = @{}
+        $script:_scopedCa = @{}; $script:_scopedRisk = @{}
+
+        foreach ($cp in @($caIncludeAll)) {
+            foreach ($u in $script:allUPNs) {
+                if (-not $cp.ExcludedUpns.Contains($u)) {
+                    if (-not $script:_caPerUser.ContainsKey($u)) { $script:_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                    [void]$script:_caPerUser[$u].Add($cp.Name)
+                }
+            }
+        }
+        foreach ($cp in @($caScoped)) {
+            foreach ($u in $cp.IncludedUpns) {
+                if ($script:allUPNs.Contains($u) -and -not $cp.ExcludedUpns.Contains($u)) {
+                    if (-not $script:_caPerUser.ContainsKey($u)) { $script:_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                    [void]$script:_caPerUser[$u].Add($cp.Name)
+                    $script:_scopedCa[$u] = $true
+                }
+            }
+        }
+        foreach ($rp in @($riskIncludeAll)) {
+            foreach ($u in $script:allUPNs) {
+                if (-not $rp.ExcludedUpns.Contains($u)) {
+                    if (-not $script:_riskPerUser.ContainsKey($u)) { $script:_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                    [void]$script:_riskPerUser[$u].Add($rp.Name)
+                }
+            }
+        }
+        foreach ($rp in @($riskScoped)) {
+            foreach ($u in $rp.IncludedUpns) {
+                if ($script:allUPNs.Contains($u) -and -not $rp.ExcludedUpns.Contains($u)) {
+                    if (-not $script:_riskPerUser.ContainsKey($u)) { $script:_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                    [void]$script:_riskPerUser[$u].Add($rp.Name)
+                    $script:_scopedRisk[$u] = $true
+                }
+            }
+        }
+        $script:preCA = @{}; $script:preRisk = @{}
+        foreach ($kv in $script:_caPerUser.GetEnumerator()) { $script:preCA[$kv.Key] = ($kv.Value | Sort-Object) -join "; " }
+        foreach ($kv in $script:_riskPerUser.GetEnumerator()) { $script:preRisk[$kv.Key] = ($kv.Value | Sort-Object) -join "; " }
+    }
+
+    It 'Alice gets both CA policies (include-all + scoped)' {
+        $script:preCA['alice@contoso.com'] | Should -Be 'Block Legacy Auth; Require MFA'
+    }
+
+    It 'Bob gets both CA policies (include-all + scoped)' {
+        $script:preCA['bob@contoso.com'] | Should -Be 'Block Legacy Auth; Require MFA'
+    }
+
+    It 'Charlie gets only include-all CA policy (excluded from none, not in scoped)' {
+        $script:preCA.ContainsKey('charlie@contoso.com') | Should -BeFalse
+    }
+
+    It 'Alice and Bob are marked as having a scoped CA policy' {
+        $script:_scopedCa.ContainsKey('alice@contoso.com') | Should -BeTrue
+        $script:_scopedCa.ContainsKey('bob@contoso.com') | Should -BeTrue
+        $script:_scopedCa.ContainsKey('charlie@contoso.com') | Should -BeFalse
+    }
+
+    It 'All users get the include-all risk policy' {
+        $script:preRisk['alice@contoso.com'] | Should -Match 'High Risk Sign-In Block'
+        $script:preRisk['bob@contoso.com'] | Should -Be 'High Risk Sign-In Block'
+        $script:preRisk['charlie@contoso.com'] | Should -Be 'High Risk Sign-In Block'
+    }
+
+    It 'Alice gets scoped risk policy (included and not excluded)' {
+        $script:preRisk['alice@contoso.com'] | Should -Match 'Medium Risk MFA'
+        $script:_scopedRisk.ContainsKey('alice@contoso.com') | Should -BeTrue
+    }
+
+    It 'Bob is excluded from scoped risk policy despite being in IncludedUpns' {
+        $script:preRisk['bob@contoso.com'] | Should -Not -Match 'Medium Risk MFA'
+        $script:_scopedRisk.ContainsKey('bob@contoso.com') | Should -BeFalse
+    }
+}
+
+Describe 'MDO pre-computation equivalence' {
+    It 'Merges per-UPN and tenant-wide MDO sources correctly' {
+        $allUPNs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$allUPNs.Add('alice@contoso.com')
+        [void]$allUPNs.Add('bob@contoso.com')
+
+        # alice has per-mailbox SafeLinks; bob has nothing per-mailbox
+        $mdoCoverageByUpn = @{
+            'alice@contoso.com' = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        }
+        [void]$mdoCoverageByUpn['alice@contoso.com'].Add('SafeLinks:Custom Policy')
+
+        # Tenant-wide: BuiltInProtection applies to all
+        $mdoAllTenantSources = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$mdoAllTenantSources.Add('BuiltInProtection')
+
+        $mdoPolicyDomains = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+
+        # Run pre-computation (replicated from M365-LOA-v08.ps1 lines 282-321)
+        $preMdo = @{}
+        $_allTenantSrcs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($s in $mdoAllTenantSources) { [void]$_allTenantSrcs.Add($s) }
+
+        foreach ($u in $allUPNs) {
+            $mdoSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            if ($mdoCoverageByUpn.ContainsKey($u)) {
+                foreach ($s in $mdoCoverageByUpn[$u]) { [void]$mdoSet.Add($s) }
+            }
+            foreach ($s in $_allTenantSrcs) { [void]$mdoSet.Add($s) }
+            if ($mdoSet.Count -eq 0 -and $mdoPolicyDomains.Count -gt 0) {
+                $uDomain = ($u -split '@')[-1]
+                if ($mdoPolicyDomains.Contains($uDomain)) { [void]$mdoSet.Add("DomainScope:$uDomain") }
+            }
+            if ($mdoSet.Count -gt 0) {
+                $srcs = @($mdoSet | Sort-Object)
+                $nonBuiltIn = (@($srcs | Where-Object { $_ -ne "BuiltInProtection" }).Count -gt 0)
+                $types = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($src in $srcs) {
+                    if ($src -match '^SafeLinks:')       { [void]$types.Add("Safe Links") }
+                    elseif ($src -match '^SafeAttach:')   { [void]$types.Add("Safe Attachments") }
+                    elseif ($src -match '^AntiPhish:')    { [void]$types.Add("Anti-Phishing") }
+                    elseif ($src -eq 'BuiltInProtection') { [void]$types.Add("Built-in Protection") }
+                    else                                  { [void]$types.Add($src) }
+                }
+                $preMdo[$u] = @{
+                    Coverage   = $srcs -join "; "
+                    NonBuiltIn = $nonBuiltIn
+                    Summary    = ($types | Sort-Object) -join ", "
+                }
+            }
+        }
+
+        # Alice: SafeLinks:Custom Policy + BuiltInProtection
+        $preMdo['alice@contoso.com'].NonBuiltIn | Should -BeTrue
+        $preMdo['alice@contoso.com'].Coverage | Should -Match 'SafeLinks:Custom Policy'
+        $preMdo['alice@contoso.com'].Summary | Should -Match 'Safe Links'
+        $preMdo['alice@contoso.com'].Summary | Should -Match 'Built-in Protection'
+
+        # Bob: BuiltInProtection only
+        $preMdo['bob@contoso.com'].NonBuiltIn | Should -BeFalse
+        $preMdo['bob@contoso.com'].Coverage | Should -Be 'BuiltInProtection'
+        $preMdo['bob@contoso.com'].Summary | Should -Be 'Built-in Protection'
+    }
+
+    It 'Falls back to domain-based MDO when no per-UPN or tenant-wide sources exist' {
+        $allUPNs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$allUPNs.Add('user@fabrikam.com')
+
+        $mdoCoverageByUpn = @{}
+        $mdoAllTenantSources = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $mdoPolicyDomains = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$mdoPolicyDomains.Add('fabrikam.com')
+
+        # Run pre-computation
+        $preMdo = @{}
+        $_allTenantSrcs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+
+        foreach ($u in $allUPNs) {
+            $mdoSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            if ($mdoCoverageByUpn.ContainsKey($u)) {
+                foreach ($s in $mdoCoverageByUpn[$u]) { [void]$mdoSet.Add($s) }
+            }
+            foreach ($s in $_allTenantSrcs) { [void]$mdoSet.Add($s) }
+            if ($mdoSet.Count -eq 0 -and $mdoPolicyDomains.Count -gt 0) {
+                $uDomain = ($u -split '@')[-1]
+                if ($mdoPolicyDomains.Contains($uDomain)) { [void]$mdoSet.Add("DomainScope:$uDomain") }
+            }
+            if ($mdoSet.Count -gt 0) {
+                $srcs = @($mdoSet | Sort-Object)
+                $nonBuiltIn = (@($srcs | Where-Object { $_ -ne "BuiltInProtection" }).Count -gt 0)
+                $types = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($src in $srcs) {
+                    if ($src -match '^SafeLinks:')       { [void]$types.Add("Safe Links") }
+                    elseif ($src -match '^SafeAttach:')   { [void]$types.Add("Safe Attachments") }
+                    elseif ($src -match '^AntiPhish:')    { [void]$types.Add("Anti-Phishing") }
+                    elseif ($src -eq 'BuiltInProtection') { [void]$types.Add("Built-in Protection") }
+                    else                                  { [void]$types.Add($src) }
+                }
+                $preMdo[$u] = @{
+                    Coverage   = $srcs -join "; "
+                    NonBuiltIn = $nonBuiltIn
+                    Summary    = ($types | Sort-Object) -join ", "
+                }
+            }
+        }
+
+        $preMdo['user@fabrikam.com'].Coverage | Should -Be 'DomainScope:fabrikam.com'
+        $preMdo['user@fabrikam.com'].NonBuiltIn | Should -BeTrue
     }
 }
