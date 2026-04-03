@@ -293,10 +293,36 @@ function Get-GraphReports {
     return $reportResults
 }
 
+function Get-RowActivityScore {
+    <#
+    .SYNOPSIS
+        Computes a numeric activity score for a report row by summing all parseable numeric property values.
+        Used by Build-UPNLookup to prefer higher-activity rows on duplicate UPN collisions.
+    #>
+    param (
+        [PSCustomObject]$Row,
+        [string]$UPNColumn
+    )
+    [decimal]$score = 0
+    foreach ($prop in $Row.PSObject.Properties) {
+        if ($prop.Name -eq $UPNColumn) { continue }
+        $val = $prop.Value
+        if ($null -ne $val) {
+            [decimal]$num = 0
+            if ([decimal]::TryParse($val.ToString(), [ref]$num)) {
+                $score += [math]::Abs($num)
+            }
+        }
+    }
+    return $score
+}
+
 function Build-UPNLookup {
     <#
     .SYNOPSIS
         Builds a case-insensitive hashtable from report data, keyed by UPN.
+        On duplicate UPNs (shared mailboxes, renamed accounts), prefers the row
+        with the higher numeric activity score instead of silently using the last row.
     #>
     param (
         [array]$Data,
@@ -316,9 +342,17 @@ function Build-UPNLookup {
         if ($upn) {
             $upnKey = $upn.ToString().Trim().ToLower()
             if ($ht.ContainsKey($upnKey)) {
-                Write-Log "Duplicate UPN '$upnKey' in report (column '$UPNColumn') - last row wins" -Level WARN
+                $existingScore = Get-RowActivityScore -Row $ht[$upnKey] -UPNColumn $UPNColumn
+                $newScore      = Get-RowActivityScore -Row $row -UPNColumn $UPNColumn
+                if ($newScore -gt $existingScore) {
+                    $ht[$upnKey] = $row
+                    Write-Log "Duplicate UPN '$upnKey' in report (column '$UPNColumn') -- kept higher-activity row (score $newScore > $existingScore)" -Level WARN
+                } else {
+                    Write-Log "Duplicate UPN '$upnKey' in report (column '$UPNColumn') -- kept existing row (score $existingScore >= $newScore)" -Level WARN
+                }
+            } else {
+                $ht[$upnKey] = $row
             }
-            $ht[$upnKey] = $row
         }
     }
     return $ht

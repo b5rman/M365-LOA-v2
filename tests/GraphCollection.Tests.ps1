@@ -56,13 +56,31 @@ Describe 'Build-UPNLookup' {
         $result.Count | Should -Be 2
     }
 
-    It 'Last row wins on duplicate UPNs' {
+    It 'Prefers higher-activity row on duplicate UPNs' {
         $data = @(
-            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; V = 'first' }
-            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; V = 'second' }
+            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Send Count' = 10; 'Receive Count' = 20 }
+            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Send Count' = 1; 'Receive Count' = 2 }
         )
         $result = Build-UPNLookup -Data $data -WarningAction SilentlyContinue
-        $result['user@contoso.com'].V | Should -Be 'second'
+        $result['user@contoso.com'].'Send Count' | Should -Be 10
+    }
+
+    It 'Keeps first row when activity scores are tied on duplicate UPNs' {
+        $data = @(
+            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; V = 'first'; Count = 5 }
+            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; V = 'second'; Count = 5 }
+        )
+        $result = Build-UPNLookup -Data $data -WarningAction SilentlyContinue
+        $result['user@contoso.com'].V | Should -Be 'first'
+    }
+
+    It 'Replaces low-activity row with high-activity row regardless of order' {
+        $data = @(
+            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Send Count' = 0; 'Receive Count' = 0 }
+            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Send Count' = 50; 'Receive Count' = 100 }
+        )
+        $result = Build-UPNLookup -Data $data -WarningAction SilentlyContinue
+        $result['user@contoso.com'].'Send Count' | Should -Be 50
     }
 }
 
