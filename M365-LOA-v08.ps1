@@ -145,8 +145,8 @@ if ($SkippedWarnings.Count -gt 0) {
 # Merge UPNs from directory, active user report, and M365 app report (matches monolith)
 $allUPNs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($k in $SkuInventoryData.AllUPNs) { [void]$allUPNs.Add($k) }
-if ($Lookups.ActiveUser) { foreach ($k in $Lookups.ActiveUser.Keys) { [void]$allUPNs.Add($k) } }
-if ($Lookups.M365App) { foreach ($k in $Lookups.M365App.Keys) { [void]$allUPNs.Add($k) } }
+if ($Lookups.ActiveUser) { foreach ($entry in $Lookups.ActiveUser.GetEnumerator()) { [void]$allUPNs.Add($entry.Key) } }
+if ($Lookups.M365App) { foreach ($entry in $Lookups.M365App.GetEnumerator()) { [void]$allUPNs.Add($entry.Key) } }
 Write-Host "`n[9/12] Analyzing $($allUPNs.Count) users ..." -ForegroundColor Cyan
 Write-Log "[9/12] Per-user analysis: $($allUPNs.Count) users, $($LoadedScenarios.Count) scenarios"
 
@@ -388,8 +388,14 @@ Write-Log "[9/12] Per-user analysis complete: $($userRows.Count) users, $recCoun
 Write-Host "`n[10/12] Generating output files ..." -ForegroundColor Cyan
 
 # Sort rows to match monolith output order: findings first (by category then UPN), then No Findings/Unlicensed
-$sortedRows = @($userRows | Sort-Object @{Expression={if ($_.'Recommendation Category' -in @('No Findings','Unlicensed')) {1} else {0}}},
-                            'Recommendation Category', 'User Principal Name')
+# Pre-compute sort key to avoid scriptblock invocation in O(N log N) comparisons (#12 perf fix)
+foreach ($row in $userRows) {
+    $row | Add-Member -NotePropertyName '_SortKey' -NotePropertyValue $(
+        if ($row.'Recommendation Category' -in @('No Findings','Unlicensed')) {1} else {0}
+    ) -Force
+}
+$sortedRows = @($userRows | Sort-Object '_SortKey', 'Recommendation Category', 'User Principal Name')
+foreach ($row in $sortedRows) { $row.PSObject.Properties.Remove('_SortKey') }
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new([PSCustomObject[]]$sortedRows)
 
 # 5a. Per-user CSV
