@@ -51,3 +51,9 @@ matrix/
 
 # Supabase JS client (requires .env secrets to use)
 lib/
+
+# Internal review / backlog docs
+BUGS/
+
+# Dev-only anonymization utility (hardcoded OneDrive paths)
+anonymize_heatmap.py
