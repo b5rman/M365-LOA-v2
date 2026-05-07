@@ -453,6 +453,13 @@ function Build-UserContext {
 
     # ── Intune managed devices ──
     $ctx.ManagedDeviceCount = if ($EntraData.ManagedDeviceCount -and $EntraData.ManagedDeviceCount.ContainsKey($upn)) { $EntraData.ManagedDeviceCount[$upn] } else { 0 }
+    if ($EntraData.ManagedDevices -and $EntraData.ManagedDevices.ContainsKey($upn)) {
+        $_md = $EntraData.ManagedDevices[$upn]
+        $ctx.ManagedDeviceOldestSync        = $_md.OldestSync
+        $ctx.ManagedDeviceNewestSync        = $_md.NewestSync
+        $ctx.ManagedDeviceStaleCount        = [int]$_md.StaleCount
+        $ctx.ManagedDeviceNeverSyncedCount  = [int]$_md.NeverSyncedCount
+    }
 
     # ── Cloud PC ──
     $ctx.CpcUsageHours      = if ($SkuInventoryData.LkpCloudPcUsageHours.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcUsageHours[$upn] } else { $null }

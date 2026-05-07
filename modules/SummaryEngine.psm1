@@ -155,9 +155,29 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "TIER 2 SUBTOTAL" "" ([math]::Round($tier2Savings, 2)) "$tier2Pct%"
 
     # -- Pool Waste --
+    # Helper: count UserRows whose 'All Tags' column contains an exact tag (semicolon-delimited)
+    $tagInAllTags = { param($tag)
+        @($UserRows | Where-Object {
+            $_.'All Tags' -and (($_.'All Tags' -split ';' | ForEach-Object { $_.Trim() }) -contains $tag)
+        }).Count
+    }
     foreach ($p in $unassignedPool) {
         $poolPct = if ($totalAnnualSpendWithPool -gt 0) { "$([math]::Round($p.AnnualWaste / $totalAnnualSpendWithPool * 100, 1))%" } else { "" }
         & $addRow "Pool" "$($p.FriendlyName) ($($p.Unassigned)/$($p.Total) unassigned)" $p.Unassigned $p.AnnualWaste $poolPct
+        # Enrich the per-device Intune pool with usage-state breakdown from scenario 226.
+        # Use only INTUNE_A_D pricing -- INTUNE_A is a different (per-user) SKU and would
+        # overstate savings ~4x if substituted. Skip the breakdown if pricing missing.
+        if ($p.FriendlyName -eq 'Microsoft Intune Device') {
+            $staleCount  = & $tagInAllTags 'INTUNE_DEVICE_STALE'
+            $neverCount  = & $tagInAllTags 'INTUNE_DEVICE_NEVER_SYNCED'
+            $intunePrice = Get-SkuMonthlyPrice 'INTUNE_A_D'
+            if ($intunePrice -gt 0) {
+                $staleAnnual = [math]::Round($intunePrice * 12 * $staleCount, 2)
+                $neverAnnual = [math]::Round($intunePrice * 12 * $neverCount, 2)
+                if ($staleCount -gt 0) { & $addRow "Pool" "  -- of which assigned but stale (>90d no sync)" $staleCount $staleAnnual "" }
+                if ($neverCount -gt 0) { & $addRow "Pool" "  -- of which assigned but never synced" $neverCount $neverAnnual "" }
+            }
+        }
     }
     if ($unassignedPool.Count -gt 0) {
         & $addRow "Pool" "POOL WASTE TOTAL" "" ([math]::Round($unassignedPoolTotal, 2)) ""

@@ -167,6 +167,10 @@ class UserContext {
 
     # â”€â”€ Intune â”€â”€
     [int]$ManagedDeviceCount                     # Enrolled Intune devices for this user
+    [object]$ManagedDeviceOldestSync             # [datetime] of the user's least-recently-synced device, or $null
+    [object]$ManagedDeviceNewestSync             # [datetime] of the user's most-recently-synced device, or $null
+    [int]$ManagedDeviceStaleCount                # Devices not synced in the last 90 days (license-shelfware signal)
+    [int]$ManagedDeviceNeverSyncedCount          # Devices where lastSync == enrolledDateTime (provisioned, never connected)
 
     # â”€â”€ Cloud PC â”€â”€
     [bool]$HasCpcEnterprise

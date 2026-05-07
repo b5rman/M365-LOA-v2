@@ -266,12 +266,19 @@ function Get-EntraData {
     }
 
     # ── [8c/12] Intune managed devices ──
+    # We pull lastSyncDateTime + enrolledDateTime to support license-shelfware
+    # detection (226-IntuneDeviceStale): a device that hasn't synced in 90+ days
+    # is paid-for-but-unused, and a device whose lastSync == enrolledDateTime
+    # was provisioned but never connected (NEVER_SYNCED).
     Write-Host "`n[8c/12] Fetching Intune managed device inventory ..." -ForegroundColor Cyan
     Write-Log "[8c/12] Fetching Intune managed device inventory"
     $lkpManagedDeviceCount = @{}
+    $lkpManagedDevices     = @{}   # upn -> @{ Count; OldestSync; NewestSync; StaleCount; NeverSyncedCount }
     $managedDevicesLoaded = $false
+    $staleThresholdDays = 90
+    $now = [datetime]::UtcNow
     try {
-        $mdUri = "v1.0/deviceManagement/managedDevices?`$select=id,userPrincipalName&`$top=999"
+        $mdUri = "v1.0/deviceManagement/managedDevices?`$select=id,userPrincipalName,lastSyncDateTime,enrolledDateTime&`$top=999"
         $mdTotal = 0
         while ($mdUri) {
             $mdPage = Invoke-GraphWithRetry -Method GET -Uri $mdUri
@@ -279,10 +286,47 @@ function Get-EntraData {
             if ($mdItems) {
                 foreach ($dev in $mdItems) {
                     $devUpn = if ($dev -is [hashtable] -or $dev -is [System.Collections.IDictionary]) { $dev['userPrincipalName'] } else { $dev.userPrincipalName }
-                    if ($devUpn) {
-                        $devKey = $devUpn.ToString().Trim().ToLower()
-                        if ($lkpManagedDeviceCount.ContainsKey($devKey)) { $lkpManagedDeviceCount[$devKey]++ }
-                        else { $lkpManagedDeviceCount[$devKey] = 1 }
+                    if (-not $devUpn) { continue }
+                    $devKey = $devUpn.ToString().Trim().ToLower()
+
+                    # Legacy count lookup (preserved for back-compat with existing scenarios)
+                    if ($lkpManagedDeviceCount.ContainsKey($devKey)) { $lkpManagedDeviceCount[$devKey]++ }
+                    else { $lkpManagedDeviceCount[$devKey] = 1 }
+
+                    # Enriched per-device details
+                    $lastSyncRaw   = if ($dev -is [hashtable] -or $dev -is [System.Collections.IDictionary]) { $dev['lastSyncDateTime'] } else { $dev.lastSyncDateTime }
+                    $enrolledRaw   = if ($dev -is [hashtable] -or $dev -is [System.Collections.IDictionary]) { $dev['enrolledDateTime'] } else { $dev.enrolledDateTime }
+                    $lastSync      = $null
+                    $enrolledDate  = $null
+                    if ($lastSyncRaw) {
+                        try { $lastSync = [datetime]$lastSyncRaw }
+                        catch { Write-Log "Unparseable lastSyncDateTime for user ${devKey} -- treating as never-synced: $lastSyncRaw" -Level DEBUG }
+                    }
+                    if ($enrolledRaw) {
+                        try { $enrolledDate = [datetime]$enrolledRaw }
+                        catch { Write-Log "Unparseable enrolledDateTime for user ${devKey}: $enrolledRaw" -Level DEBUG }
+                    }
+
+                    if (-not $lkpManagedDevices.ContainsKey($devKey)) {
+                        $lkpManagedDevices[$devKey] = @{
+                            Count            = 0
+                            OldestSync       = $null
+                            NewestSync       = $null
+                            StaleCount       = 0
+                            NeverSyncedCount = 0
+                        }
+                    }
+                    $entry = $lkpManagedDevices[$devKey]
+                    $entry.Count++
+                    if ($lastSync) {
+                        if (-not $entry.OldestSync -or $lastSync -lt $entry.OldestSync) { $entry.OldestSync = $lastSync }
+                        if (-not $entry.NewestSync -or $lastSync -gt $entry.NewestSync) { $entry.NewestSync = $lastSync }
+                        if (($now - $lastSync).TotalDays -ge $staleThresholdDays) { $entry.StaleCount++ }
+                        # Never-synced: lastSync equals enrolledDateTime (within 1 minute tolerance for clock skew)
+                        if ($enrolledDate -and [math]::Abs(($lastSync - $enrolledDate).TotalMinutes) -le 1) { $entry.NeverSyncedCount++ }
+                    } else {
+                        # No lastSync at all -- treat as never-synced
+                        $entry.NeverSyncedCount++
                     }
                 }
                 $mdTotal += $mdItems.Count
@@ -308,6 +352,7 @@ function Get-EntraData {
         RiskPoliciesIncludeAll = $riskPoliciesIncludeAll
         RiskPoliciesScoped     = $riskPoliciesScoped
         ManagedDeviceCount     = $lkpManagedDeviceCount
+        ManagedDevices         = $lkpManagedDevices
         ManagedDevicesLoaded   = $managedDevicesLoaded
     }
 }

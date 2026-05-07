@@ -40,8 +40,8 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 59 scenario files load successfully' {
-        $script:allScenarios.Count | Should -Be 59
+    It 'All 60 scenario files load successfully' {
+        $script:allScenarios.Count | Should -Be 60
     }
 
     It 'All scenarios have required keys' {
@@ -2004,6 +2004,102 @@ Describe 'Scenario evaluation -- 225-IntuneShelfware' {
         $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario225) -Context $ctx -TenantContext $script:tenant
         ($results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }).Count   | Should -Be 1
         ($results | Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' }).Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 226-IntuneDeviceStale
+# ============================================================
+Describe 'Scenario evaluation -- 226-IntuneDeviceStale' {
+    BeforeAll {
+        $script:scenario226 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_DEVICE_STALE' }
+        $script:tenant = New-TestTenantContext
+        $script:tenant.ManagedDevicesLoaded = $true
+    }
+
+    It 'Fires INTUNE_DEVICE_STALE when all INTUNE_A_D devices have not synced in 90+ days' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('INTUNE_A_D')
+        $ctx.AnnualCost = 21.84
+        $ctx.ManagedDeviceCount = 1
+        $ctx.ManagedDeviceStaleCount = 1
+        $ctx.ManagedDeviceNeverSyncedCount = 0
+        $ctx.ManagedDeviceOldestSync = (Get-Date).AddDays(-150)
+        $results = Invoke-Scenarios -Scenarios @($script:scenario226) -Context $ctx -TenantContext $script:tenant
+        $stale = $results | Where-Object { $_.Tag -eq 'INTUNE_DEVICE_STALE' }
+        $stale | Should -Not -BeNullOrEmpty
+        $stale.Confidence | Should -Be 'Medium'
+        $stale.Tier | Should -Be 2
+        $stale.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Fires INTUNE_DEVICE_NEVER_SYNCED when all devices were provisioned but never connected' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('INTUNE_A_D')
+        $ctx.AnnualCost = 21.84
+        $ctx.ManagedDeviceCount = 1
+        $ctx.ManagedDeviceStaleCount = 1
+        $ctx.ManagedDeviceNeverSyncedCount = 1
+        $ctx.ManagedDeviceOldestSync = (Get-Date).AddDays(-87)
+        $results = Invoke-Scenarios -Scenarios @($script:scenario226) -Context $ctx -TenantContext $script:tenant
+        $never = $results | Where-Object { $_.Tag -eq 'INTUNE_DEVICE_NEVER_SYNCED' }
+        $never | Should -Not -BeNullOrEmpty
+        $never.Confidence | Should -Be 'High'
+    }
+
+    It 'Does not fire when at least one device is fresh (mixed stale + active)' {
+        # Active device justifies the license -- only fire if ALL devices are stale
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('INTUNE_A_D')
+        $ctx.ManagedDeviceCount = 3
+        $ctx.ManagedDeviceStaleCount = 2          # 2 of 3 stale
+        $ctx.ManagedDeviceNeverSyncedCount = 0
+        $results = Invoke-Scenarios -Scenarios @($script:scenario226) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Co-fires with DEVICE_ACCOUNT (complementary, not duplicative)' {
+        # DEVICE_ACCOUNT (Savings=0) classifies the kiosk; 226 (Savings>0) surfaces
+        # the reclaim signal when the device is dead. Both should appear so the
+        # customer sees the classification AND the actionable license reclaim.
+        $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 200
+        $ctx.SkuList = @('INTUNE_A_D','MDATP_XPLAT')
+        $ctx.HasAnyActivity = $false
+        $ctx.IsAdmin = $false
+        $ctx.ManagedDeviceCount = 1
+        $ctx.ManagedDeviceStaleCount = 1
+        $ctx.ManagedDeviceOldestSync = (Get-Date).AddDays(-150)
+        $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario226) -Context $ctx -TenantContext $script:tenant
+        $deviceAcct = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+        $deviceAcct       | Should -Not -BeNullOrEmpty
+        $deviceAcct.Savings | Should -Be 0
+        $stale = $results | Where-Object { $_.Tag -eq 'INTUNE_DEVICE_STALE' }
+        $stale            | Should -Not -BeNullOrEmpty
+        $stale.Savings    | Should -BeGreaterThan 0
+    }
+
+    It 'Does not fire for E3 user with bundled Intune (INTUNE_A_D-only scope)' {
+        # Scope is INTUNE_A_D only -- bundled user-Intune in E3 is not separately reclaimable
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.ManagedDeviceCount = 1
+        $ctx.ManagedDeviceStaleCount = 1
+        $ctx.ManagedDeviceOldestSync = (Get-Date).AddDays(-150)
+        $results = Invoke-Scenarios -Scenarios @($script:scenario226) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire when ManagedDevicesLoaded is false (data unavailable)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('INTUNE_A_D')
+        $ctx.ManagedDeviceCount = 1
+        $ctx.ManagedDeviceStaleCount = 1
+        $localTenant = New-TestTenantContext
+        $localTenant.ManagedDevicesLoaded = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario226) -Context $ctx -TenantContext $localTenant
+        $results.Count | Should -Be 0
     }
 }
 
