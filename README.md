@@ -36,7 +36,7 @@ generates per-user assessments.
 | Assigned Licenses | Graph v1.0 | SKU IDs and disabled plans per user |
 | Subscribed SKUs | Graph v1.0 | Tenant license inventory |
 
-### Optimization Checks (159 Scenarios across 59 files + Compliance Cost Tracking)
+### Optimization Checks (162 Scenarios across 60 files + Compliance Cost Tracking)
 
 #### Tier 0 — Unlicensed & Non-Human Accounts
 | # | Check | Description |
@@ -230,6 +230,9 @@ generates per-user assessments.
 |---|-------|-------------|
 | 147 | **Unassigned license pool waste** | Purchased license seats sitting unassigned in tenant inventory — costing more than €500/year and over 5% of the pool |
 | 148 | **Teams Rooms Basic vs Pro** | Paying for Teams Rooms Pro licenses when the tenant has 25 or fewer rooms — qualifies for the free Teams Rooms Basic tier |
+| 149 | **Device-managed account classification** | User account holds only device-class SKUs (INTUNE_A_D, MDATP_XPLAT) and no productivity entitlement — categorized as a kiosk/shared terminal so it does not get falsely flagged as a dormant human or charged for P1/MDO P1 add-ons. Carries CA/MDO scope guidance when applicable |
+| 150 | **Stale Intune per-device license** | INTUNE_A_D-licensed user where ALL enrolled devices have not synced in 90+ days — likely retired hardware, license is paying for a dead device |
+| 151 | **Never-synced Intune per-device license** | INTUNE_A_D-licensed user where ALL enrolled devices were provisioned but have never synced (lastSync == enrolledDateTime) — typically a failed provisioning or undelivered device |
 
 ## Requirements
 
