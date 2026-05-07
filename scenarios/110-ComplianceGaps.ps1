@@ -10,6 +10,11 @@
         # Skip disabled licensed accounts (handled by 010-DisabledAccount); keep unlicensed
         # users because CA/MDO policy coverage on unlicensed users is a compliance gap
         if (-not $ctx.IsAccountEnabled -and $ctx.IsLicensed) { return $null }
+        # Device-managed kiosk accounts: 040-Dormant's DEVICE_ACCOUNT already speaks to
+        # the policy-scope situation in its rec text. The right remediation for a kiosk
+        # in CA/MDO scope is to exclude it from the policy, not purchase P1/MDO add-ons,
+        # so suppressing the compliance-cost charge here removes a misleading line item.
+        if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
         # Unlicensed regular users still get assessed for compliance gaps — the customer
         # needs to know if an unlicensed user is in CA/MDO/PIM scope (informational, savings=0)
@@ -57,7 +62,10 @@
         $b2bGuestsCovered = if ($tenant -and $tenant.ContainsKey('B2bGuestsCovered')) { $tenant.B2bGuestsCovered } else { $false }
         $guestCoveredByRatio = ($ctx.IsGuest -and $b2bGuestsCovered)
         $pimAlreadyNeedsP2 = (($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) -and -not $hasEntraP2)
-        $_hasCaGap = ($ctx.CaPolicies -and -not $hasEntraP1 -and -not $guestCoveredByRatio -and -not $pimAlreadyNeedsP2)
+        # P2 is a superset of P1 -- if RISK_CA_COMPLIANCE recommends P2, the customer
+        # gets CA coverage for free. Charging P1 again on top is double-counting.
+        $riskCaAlreadyNeedsP2 = ($ctx.MatchedScopedRiskPolicy -and $ctx.RiskPolicies -and -not $hasEntraP2 -and -not $pimAlreadyNeedsP2)
+        $_hasCaGap = ($ctx.CaPolicies -and -not $hasEntraP1 -and -not $guestCoveredByRatio -and -not $pimAlreadyNeedsP2 -and -not $riskCaAlreadyNeedsP2)
 
         # C3: Suppress MDO gap when shared mailbox scenarios (010/020) already handled MDO guidance
         $sharedMbxMdoHandled = ($ctx.IsSharedMailbox -and (
@@ -97,6 +105,15 @@
         }
 
         if ($results.Count -eq 0) { return $null }
+
+        # B1: For unlicensed users, the realistic remediation is to exclude them from
+        # the policy scope, not buy them P1/MDO P1 add-ons. Keep the rec text (which
+        # already advises "or exclude from scope") but zero out the ComplianceCost so
+        # the customer-facing total reflects the action they would actually take.
+        if (-not $ctx.IsLicensed) {
+            foreach ($r in $results) { $r.ComplianceCost = 0 }
+        }
+
         return $results.ToArray()
     }
 }

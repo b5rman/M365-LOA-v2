@@ -60,7 +60,19 @@ function Connect-LOA {
         Write-Host "  -SkipEXO specified - Exchange Online connection will be skipped." -ForegroundColor Yellow
         Write-Host "  Mailbox type, litigation hold, and MDO policy coverage will NOT be available." -ForegroundColor Yellow
     } elseif (Get-Module -ListAvailable -Name ExchangeOnlineManagement) {
-        Import-Module ExchangeOnlineManagement -ErrorAction SilentlyContinue
+        # ExchangeOnlineManagement 3.9.x has a regression where Connect-IPPSSession
+        # with cert auth throws NullReferenceException. Prefer the highest installed
+        # version <= 3.8.x; fall back to whatever is available with a warning.
+        $exoVersions = @(Get-Module -ListAvailable -Name ExchangeOnlineManagement |
+            Sort-Object Version -Descending)
+        $preferred = $exoVersions | Where-Object { $_.Version.Major -lt 3 -or ($_.Version.Major -eq 3 -and $_.Version.Minor -lt 9) } | Select-Object -First 1
+        if ($preferred) {
+            Import-Module $preferred.Path -ErrorAction SilentlyContinue
+        } else {
+            Import-Module ExchangeOnlineManagement -ErrorAction SilentlyContinue
+            Write-Host "  ! ExchangeOnlineManagement $($exoVersions[0].Version) detected -- 3.9.x has a known Connect-IPPSSession regression that may break compliance posture." -ForegroundColor Yellow
+            Write-Host "    Pin to 3.7.2: Install-Module ExchangeOnlineManagement -RequiredVersion 3.7.2 -Force -Scope CurrentUser" -ForegroundColor Yellow
+        }
         $exoAvailable = $true
     } else {
         Write-Host "  ExchangeOnlineManagement module not found - mailbox type detection will be skipped." -ForegroundColor Yellow

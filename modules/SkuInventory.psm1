@@ -1,6 +1,45 @@
 # SkuInventory.psm1 - SKU inventory, CPC, Cloud Licensing, license maps
 # Extracted from M365-LOA.ps1 Section 5 (lines 1511-2318)
 
+# Internal helper -- aggregates a single subscription record into the lifecycle map.
+# Used by Get-TenantSkuInventory's subscription loop. Exposed for InModuleScope tests.
+# Status filter rationale: NextLifecycle should reflect the next renewal of *active*
+# coverage, not the expiry date of a disabled sub the customer no longer uses. A tenant
+# that retains a Suspended Monthly sub alongside a live Annual sub of the same SKU
+# would otherwise have the Suspended date (often in the past) win the MIN comparison
+# and produce a false "expired" alert -- repro: PROTECTION UNIT, Business Premium.
+function Add-SubscriptionToLifecycleMap {
+    param(
+        [Parameter(Mandatory)][hashtable]$Map,
+        [Parameter(Mandatory)][hashtable]$Subscription
+    )
+    $sku = $Subscription['skuPartNumber']
+    if (-not $sku) { return }
+    $subStatus      = $Subscription['status']
+    $subLifecycle   = $Subscription['nextLifecycleDateTime']
+    $isActiveStatus = $subStatus -in @('Enabled','Active','Warning')
+    if ($Map.ContainsKey($sku)) {
+        $existing = $Map[$sku]
+        $stateRank = @{ 'Enabled' = 0; 'Active' = 0; 'Warning' = 1; 'Suspended' = 2; 'LockedOut' = 3; 'Expired' = 4 }
+        $newRank = if ($stateRank.ContainsKey($subStatus))      { $stateRank[$subStatus] }      else { 99 }
+        $curRank = if ($stateRank.ContainsKey($existing.Status)) { $stateRank[$existing.Status] } else { 99 }
+        if ($newRank -lt $curRank) { $existing.Status = $subStatus }
+        if ($subLifecycle -and $isActiveStatus) {
+            if (-not $existing.NextLifecycle -or ([datetime]$subLifecycle -lt [datetime]$existing.NextLifecycle)) {
+                $existing.NextLifecycle = $subLifecycle
+            }
+        }
+        $existing.TotalLicenses += [int]($Subscription['totalLicenses'])
+    } else {
+        $Map[$sku] = @{
+            Status         = $subStatus
+            NextLifecycle  = if ($isActiveStatus) { $subLifecycle } else { $null }
+            TotalLicenses  = [int]($Subscription['totalLicenses'])
+            SubscriptionId = $Subscription['id']
+        }
+    }
+}
+
 function Get-TenantSkuInventory {
     <#
     .SYNOPSIS
@@ -287,28 +326,7 @@ function Get-TenantSkuInventory {
         while ($subUri) {
             $subResp = Invoke-GraphWithRetry -Method GET -Uri $subUri
             foreach ($sub in $subResp['value']) {
-                $sku = $sub['skuPartNumber']
-                if (-not $sku) { continue }
-                $subStatus    = $sub['status']
-                $subLifecycle = $sub['nextLifecycleDateTime']
-                if ($lkpSubscription.ContainsKey($sku)) {
-                    $existing = $lkpSubscription[$sku]
-                    $_subStateRank = @{ 'Enabled' = 0; 'Active' = 0; 'Warning' = 1; 'Suspended' = 2; 'LockedOut' = 3; 'Expired' = 4 }
-                    $_newRank = if ($_subStateRank.ContainsKey($subStatus)) { $_subStateRank[$subStatus] } else { 99 }
-                    $_curRank = if ($_subStateRank.ContainsKey($existing.Status)) { $_subStateRank[$existing.Status] } else { 99 }
-                    if ($_newRank -lt $_curRank) { $existing.Status = $subStatus }
-                    if ($subLifecycle) {
-                        if (-not $existing.NextLifecycle -or ([datetime]$subLifecycle -lt [datetime]$existing.NextLifecycle)) {
-                            $existing.NextLifecycle = $subLifecycle
-                        }
-                    }
-                    $existing.TotalLicenses += [int]($sub['totalLicenses'])
-                } else {
-                    $lkpSubscription[$sku] = @{
-                        Status = $subStatus; NextLifecycle = $subLifecycle
-                        TotalLicenses = [int]($sub['totalLicenses']); SubscriptionId = $sub['id']
-                    }
-                }
+                Add-SubscriptionToLifecycleMap -Map $lkpSubscription -Subscription $sub
             }
             $subUri = $subResp['@odata.nextLink']
         }

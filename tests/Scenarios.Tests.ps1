@@ -339,6 +339,28 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $autoAcct | Should -Not -BeNullOrEmpty
         $autoAcct.Priority | Should -Be 38
     }
+
+    It 'Fires DEVICE_ACCOUNT (not DORMANT) for device-only SKU footprint' {
+        # Repro: PROTECTION UNIT control-room kiosk accounts fired DORMANT + savings.
+        # Expected: only DEVICE_ACCOUNT, savings=0, Confidence=Review.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 496
+        $ctx.SkuList = @('INTUNE_A_D','MDATP_XPLAT')
+        $ctx.HasAnyActivity = $false
+        $ctx.HasRecentNonInteractive = $true   # device's app token refresh
+        $ctx.DaysSinceNonInteractive = 2
+        $ctx.LastNonInteractiveSignIn = '2025-03-27'
+        $ctx.IsAdmin = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        $deviceAcct = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+        $deviceAcct | Should -Not -BeNullOrEmpty
+        $deviceAcct.Savings | Should -Be 0
+        $deviceAcct.Confidence | Should -Be 'Review'
+        $deviceAcct.Priority | Should -Be 41
+        # DORMANT and AUTOMATION_ACCOUNT must NOT fire on this account.
+        ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
+        ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+    }
 }
 
 # ============================================================
@@ -661,6 +683,61 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps' {
         $ctx.CaPolicies = 'Some policy'
         $results = Invoke-Scenarios -Scenarios @($script:scenario110) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
+    }
+
+    It 'Suppresses CA gap (P1) when RISK_CA_COMPLIANCE already charges P2' {
+        # P2 is a superset of P1 -- charging both is double-billing. The PIM path
+        # already gets this right; the risk-CA path used to miss it.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')   # has CA neither P1 nor P2 in EffectiveSkuSet
+        $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $ctx.CaPolicies = 'Block legacy auth; Require MFA'
+        $ctx.MatchedScopedRiskPolicy = $true
+        $ctx.RiskPolicies = 'Sign-in risk policy'
+        $ctx.PimEligibleRoles = ''   # no PIM, isolating risk-CA path
+        $ctx.PimActiveRoles   = ''
+        $results = Invoke-Scenarios -Scenarios @($script:scenario110) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'RISK_CA_COMPLIANCE' }).Count   | Should -Be 1
+        ($results | Where-Object { $_.Tag -in @('CA_COMPLIANCE','CA_MDO_COMBINED') }).Count | Should -Be 0
+    }
+
+    It 'Zeros ComplianceCost for unlicensed users (informational only)' {
+        # An unlicensed user in CA/MDO scope should not be billed for P1+MDO P1 -- the
+        # realistic action is to exclude them from policy scope. Rec text still flags it.
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.SkuList = @()
+        $ctx.AnnualCost = 0
+        $ctx.MonthlyCost = 0
+        $ctx.CaPolicies = 'All Users CA'
+        $ctx.MdoPolicyCoverage = 'Strict Preset'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario110) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -BeGreaterThan 0
+        foreach ($r in $results) { $r.ComplianceCost | Should -Be 0 }
+    }
+
+    It 'Suppresses CA/MDO compliance cost when DEVICE_ACCOUNT already fired' {
+        # Device kiosks in CA/MDO scope should not be charged P1/MDO add-ons -- the
+        # right remediation is to exclude them from the policy scope. 040-Dormant's
+        # DEVICE_ACCOUNT carries that context in its rec text now.
+        $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 496
+        $ctx.SkuList = @('INTUNE_A_D','MDATP_XPLAT')
+        $ctx.HasAnyActivity = $false
+        $ctx.HasRecentNonInteractive = $true
+        $ctx.IsAdmin = $false
+        $ctx.CaPolicies = 'All users CA; Block legacy auth'
+        $ctx.MdoPolicyCoverage = 'Strict Preset'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario110) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }).Count   | Should -Be 1
+        ($results | Where-Object { $_.Tag -in @('CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED') }).Count | Should -Be 0
+        # And the DEVICE_ACCOUNT rec text should mention the policy-scope situation
+        $deviceRec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+        $deviceRec.Text | Should -Match 'exclude the device account from the policy scope'
     }
 }
 
@@ -1894,6 +1971,61 @@ Describe 'Scenario evaluation -- 225-IntuneShelfware' {
         $ctx.EffectiveSkuSet.Add('INTUNE_A') | Out-Null
         $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
+    }
+
+    It 'Fires per-device shelfware text for INTUNE_A_D with 0 enrolled devices' {
+        # Device-license shelfware: account holds the per-device Intune license but
+        # the device has been retired (0 enrolled). Rec text must use device-specific wording.
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('INTUNE_A_D')
+        $ctx.Capabilities = @{}
+        $ctx.EffectiveSkuSet.Add('INTUNE_A_D') | Out-Null
+        $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'per-device'
+    }
+
+    It 'Suppresses INTUNE_SHELFWARE when DEVICE_ACCOUNT already fired (dedupe)' {
+        # 040-Dormant's DEVICE_ACCOUNT covers the same situation -- avoid double-counting.
+        # Run 040 then 225 in sequence so priorResults carries DEVICE_ACCOUNT into 225.
+        $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 496
+        $ctx.SkuList = @('INTUNE_A_D','MDATP_XPLAT')
+        $ctx.HasAnyActivity = $false
+        $ctx.HasRecentNonInteractive = $true
+        $ctx.DaysSinceNonInteractive = 2
+        $ctx.LastNonInteractiveSignIn = '2025-03-27'
+        $ctx.IsAdmin = $false
+        $ctx.ManagedDeviceCount = 0
+        $ctx.Capabilities = @{}
+        $ctx.EffectiveSkuSet.Add('INTUNE_A_D') | Out-Null
+        $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario225) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }).Count   | Should -Be 1
+        ($results | Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' }).Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 227-IntuneEnrollmentGap
+# ============================================================
+Describe 'Scenario evaluation -- 227-IntuneEnrollmentGap' {
+    BeforeAll {
+        $script:scenario227 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }
+        $script:tenant = New-TestTenantContext
+        $script:tenant.ManagedDevicesLoaded = $true
+    }
+
+    It 'Does not fire when user has INTUNE_A_D (device license) and an enrolled device' {
+        # Repro: PROTECTION UNIT kiosk accounts with INTUNE_A_D were misflagged as
+        # enrollment gap. The device IS licensed via the per-device license.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('INTUNE_A_D','MDATP_XPLAT')
+        $ctx.ManagedDeviceCount = 1
+        $ctx.Capabilities = @{}   # INTUNE_A_D doesn't necessarily set IntunePlan1
+        $results = Invoke-Scenarios -Scenarios @($script:scenario227) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }).Count | Should -Be 0
     }
 }
 

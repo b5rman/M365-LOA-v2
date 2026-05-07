@@ -139,11 +139,17 @@ foreach ($mod in $graphModules) {
     Write-Host "  + $mod $((Get-Module $mod).Version) loaded" -ForegroundColor Green
 }
 
-if (-not (Get-Module -ListAvailable -Name ExchangeOnlineManagement)) {
-    Write-Host "  Installing ExchangeOnlineManagement..." -ForegroundColor Yellow
-    Install-Module -Name ExchangeOnlineManagement -Force -AllowClobber -Scope CurrentUser
+# ExchangeOnlineManagement 3.9.x has a regression where Connect-IPPSSession with
+# cert auth throws NullReferenceException, which breaks the LOA's compliance posture
+# collection. Pin to 3.7.2 (last known-good) to avoid this.
+$exoTarget = '3.7.2'
+$exoInstalled = Get-Module -ListAvailable -Name ExchangeOnlineManagement |
+    Where-Object { $_.Version -eq [version]$exoTarget } | Select-Object -First 1
+if (-not $exoInstalled) {
+    Write-Host "  Installing ExchangeOnlineManagement $exoTarget (pinned -- 3.9.x has Connect-IPPSSession regression)..." -ForegroundColor Yellow
+    Install-Module -Name ExchangeOnlineManagement -RequiredVersion $exoTarget -Force -AllowClobber -Scope CurrentUser
 }
-Import-Module ExchangeOnlineManagement -Force -ErrorAction Stop
+Import-Module ExchangeOnlineManagement -RequiredVersion $exoTarget -Force -ErrorAction Stop
 Write-Host "  + ExchangeOnlineManagement $((Get-Module ExchangeOnlineManagement).Version) loaded" -ForegroundColor Green
 
 # ========================================================

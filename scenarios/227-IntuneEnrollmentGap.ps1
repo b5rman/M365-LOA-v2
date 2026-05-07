@@ -26,7 +26,9 @@
         if ($hasIntuneEntitlement) { return $null }
 
         # Also check standalone Intune/EMS SKUs not in PlanCapabilities mapping (keep in sync with 225)
-        $intuneStandaloneSkus = @("INTUNE_A","EMS","EMSPREMIUM","INTUNE_SMB","INTUNE_P1","INTUNE_EDU")
+        # INTUNE_A_D is the per-device license -- entitles the device's enrolled state, so an enrolled
+        # device on a user with only INTUNE_A_D is NOT a compliance gap.
+        $intuneStandaloneSkus = @("INTUNE_A","INTUNE_A_D","EMS","EMSPREMIUM","INTUNE_SMB","INTUNE_P1","INTUNE_EDU")
         foreach ($sku in $ctx.SkuList) {
             if ($sku -in $intuneStandaloneSkus) { return $null }
         }
@@ -48,7 +50,10 @@
         $rec.Category   = 'Compliance Gap'
         $rec.Text       = "$($ctx.ManagedDeviceCount) enrolled $deviceWord but no Intune-bearing license. Assigning an Intune user license, a device license (for shared/kiosk terminals), or removing the enrollment may be appropriate. Estimated cost: $E$($intuneUserAnnual.ToString('N2'))/yr (User) or $E$($intuneDeviceAnnual.ToString('N2'))/yr (Device)."
         $rec.Savings    = 0
-        $rec.ComplianceCost = $intuneUserAnnual
+        # Mirror B1 from 110-ComplianceGaps: for an unlicensed user the realistic
+        # remediation is to unenroll the device (or block enrollment), not to
+        # purchase an Intune license for someone the customer didn't license.
+        $rec.ComplianceCost = if ($ctx.IsLicensed) { $intuneUserAnnual } else { 0 }
         $rec.Confidence = 'High'
         $rec.Tier       = 3
         $rec.Priority   = 227

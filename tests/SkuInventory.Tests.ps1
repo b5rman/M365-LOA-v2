@@ -1,0 +1,116 @@
+# SkuInventory.Tests.ps1 -- Pester tests for SkuInventory.psm1 internal helpers.
+# Focus: subscription lifecycle aggregation -- the specific bug where a Suspended
+# Monthly sub poisoned the active Annual sub's NextLifecycle date.
+
+# Pester 5: load the module at file-evaluation time so InModuleScope below resolves.
+Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
+Import-Module "$PSScriptRoot\..\modules\SkuInventory.psm1" -Force -DisableNameChecking
+
+BeforeAll {
+    Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
+    Import-Module "$PSScriptRoot\..\modules\SkuInventory.psm1" -Force -DisableNameChecking
+}
+
+Describe 'Add-SubscriptionToLifecycleMap (subscription lifecycle aggregation)' {
+    InModuleScope SkuInventory {
+
+        It 'Live Annual sub overrides previously-seen Suspended Monthly sub for NextLifecycle' {
+            # Repro: PROTECTION UNIT had a disabled Monthly Business Premium that was
+            # poisoning the active Annual sub's renewal date. Suspended sub (earlier
+            # date) must NOT win over the active Annual sub (later date).
+            $map = @{}
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'SPB'
+                status = 'Suspended'
+                nextLifecycleDateTime = '2026-02-27T00:00:00Z'
+                totalLicenses = 5
+                id = 'sub-monthly-disabled'
+            }
+            # Suspended sub seeds with NextLifecycle = $null (not the bad date)
+            $map['SPB'].NextLifecycle | Should -BeNullOrEmpty
+            $map['SPB'].Status        | Should -Be 'Suspended'
+
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'SPB'
+                status = 'Enabled'
+                nextLifecycleDateTime = '2027-02-27T00:00:00Z'
+                totalLicenses = 280
+                id = 'sub-annual-active'
+            }
+            $map['SPB'].NextLifecycle | Should -Match '^2027-02-27'
+            $map['SPB'].Status        | Should -Be 'Enabled'
+            $map['SPB'].TotalLicenses | Should -Be 285
+        }
+
+        It 'Suspended sub seen second does not override an existing Active NextLifecycle' {
+            $map = @{}
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'SPB'; status = 'Enabled'; nextLifecycleDateTime = '2027-02-27T00:00:00Z'
+                totalLicenses = 280; id = 'sub-annual'
+            }
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'SPB'; status = 'Suspended'; nextLifecycleDateTime = '2026-02-27T00:00:00Z'
+                totalLicenses = 5; id = 'sub-monthly'
+            }
+            $map['SPB'].NextLifecycle | Should -Match '^2027-02-27'
+            $map['SPB'].Status        | Should -Be 'Enabled'   # Enabled outranks Suspended
+        }
+
+        It 'MIN-of-active wins among multiple Active subs of the same SKU' {
+            # Two active subs with different renewal dates -- the earlier one is the
+            # "next" renewal the customer needs to think about.
+            $map = @{}
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'EXCHANGEENTERPRISE'; status = 'Enabled'
+                nextLifecycleDateTime = '2027-12-01T00:00:00Z'
+                totalLicenses = 100; id = 's1'
+            }
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'EXCHANGEENTERPRISE'; status = 'Enabled'
+                nextLifecycleDateTime = '2026-06-01T00:00:00Z'
+                totalLicenses = 50; id = 's2'
+            }
+            $map['EXCHANGEENTERPRISE'].NextLifecycle | Should -Match '^2026-06-01'
+            $map['EXCHANGEENTERPRISE'].TotalLicenses | Should -Be 150
+        }
+
+        It 'All-Suspended scenario leaves NextLifecycle as $null (no active renewal date)' {
+            # Edge case: a SKU where every subscription is non-active. The map entry
+            # exists (so license counts are still tracked) but NextLifecycle is $null
+            # to signal "no active coverage to renew."
+            $map = @{}
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'OLD_SKU'; status = 'Suspended'
+                nextLifecycleDateTime = '2026-01-01T00:00:00Z'
+                totalLicenses = 10; id = 's1'
+            }
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'OLD_SKU'; status = 'Expired'
+                nextLifecycleDateTime = '2026-03-01T00:00:00Z'
+                totalLicenses = 5; id = 's2'
+            }
+            $map['OLD_SKU'].NextLifecycle | Should -BeNullOrEmpty
+        }
+
+        It 'Skips subscriptions with no skuPartNumber' {
+            $map = @{}
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = $null
+                status = 'Enabled'; nextLifecycleDateTime = '2027-01-01T00:00:00Z'
+                totalLicenses = 50; id = 's-orphan'
+            }
+            $map.Count | Should -Be 0
+        }
+
+        It 'Warning status counts as active for NextLifecycle (renewal date still valid)' {
+            $map = @{}
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'TEST_SKU'; status = 'Warning'
+                nextLifecycleDateTime = '2026-09-01T00:00:00Z'
+                totalLicenses = 10; id = 's-warn'
+            }
+            $map['TEST_SKU'].NextLifecycle | Should -Match '^2026-09-01'
+            $map['TEST_SKU'].Status        | Should -Be 'Warning'
+        }
+    }
+}
