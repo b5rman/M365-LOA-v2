@@ -1,0 +1,71 @@
+# 028-DeviceAccount.ps1 - Device-bound kiosk account classification
+# Detects shared/kiosk terminals authenticated by their enrolled device rather than
+# by an interactive human sign-in. The defining signal is SkuList shape: only
+# device-class licenses (per-device Intune + endpoint Defender) and no productivity
+# entitlement.
+#
+# Runs at Priority 28 (between 025-NonHumanPremium and 030-NeverSignedIn) so the
+# priorResults['DEVICE_ACCOUNT'] suppression check works in 030/040/050/110/140/142/280.
+# Fires regardless of dormancy -- recent-sign-in kiosks are still kiosks, and the
+# right remediation for CA/MDO policy scope on a device account is to exclude it
+# from the policy, not to purchase Entra ID P1 / MDO P1 add-ons.
+#
+# The kiosk SKU shape is data-driven via M365SkuData.json deviceClassSkus
+# (loaded by Helpers.Initialize-SkuData), with a hardcoded fallback for
+# defence-in-depth against partial deploys.
+@{
+    Tag = 'DEVICE_ACCOUNT'; Category = 'Device Account Review'; Tier = 2; Confidence = 'Review'; Priority = 28
+    DependsOn = @()
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+
+        if (-not $ctx.IsLicensed) { return $null }
+        if (-not $ctx.IsAccountEnabled) { return $null }
+        if ($ctx.IsAdmin) { return $null }
+        if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+        if (-not $ctx.SkuList -or $ctx.SkuList.Count -eq 0) { return $null }
+
+        # Kiosk SKU shape -- read from tenant data with safe fallback
+        $deviceClassSkus = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.DeviceClassSkus) {
+            @($tenant.SkuData.DeviceClassSkus)
+        } else {
+            @('INTUNE_A_D','MDATP_XPLAT')
+        }
+        $nonDeviceSkus = @($ctx.SkuList | Where-Object { $_ -and ($_ -notin $deviceClassSkus) })
+        if ($nonDeviceSkus.Count -gt 0) { return $null }
+
+        # Build CA/MDO policy-scope note when applicable. The remediation for a
+        # kiosk in policy scope is to exclude the device account, not to license it.
+        $caCount  = if ($ctx.CaPolicies) { @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count } else { 0 }
+        $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
+            @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+        } else { 0 }
+        $scopeNote = ""
+        if ($caCount -gt 0 -or $mdoCount -gt 0) {
+            $parts = @()
+            if ($caCount  -gt 0) { $parts += "$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
+            if ($mdoCount -gt 0) { $parts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
+            $scopeNote = " This account is in scope of $($parts -join ' and ') -- the appropriate remediation is to exclude the device account from the policy scope rather than purchase Entra ID P1 / MDO P1 add-ons."
+        }
+
+        $E = [char]0x20AC
+        $skuListStr = $ctx.SkuList -join ', '
+        $rec = [Recommendation]::new()
+        $rec.Tag        = 'DEVICE_ACCOUNT'
+        $rec.Category   = 'Device Account Review'
+        $rec.Priority   = 28
+        $rec.Tier       = 2
+        $rec.Confidence = 'Review'
+        $rec.Savings    = 0
+
+        if ($ctx.IsDormant) {
+            # Dormant kiosk: same wording as the prior 040-Dormant sub-tag
+            $rec.Text = "Device-managed account: SkuList contains only device-class licenses ($skuListStr) and no productivity entitlement. The 'no interactive sign-in' pattern is expected for shared/kiosk terminals authenticated by the device. Confirm the enrolled device is still in service before reclaiming the license.$scopeNote Annual cost: $E$($ctx.AnnualCost.ToString('N2'))"
+        } else {
+            # Active kiosk: device is currently signing in / syncing -- no dormancy framing
+            $rec.Text = "Device-managed account: SkuList contains only device-class licenses ($skuListStr) and no productivity entitlement. The account authenticates via the enrolled device -- productivity workload activity is not expected.$scopeNote Annual cost: $E$($ctx.AnnualCost.ToString('N2'))"
+        }
+
+        return $rec
+    }
+}

@@ -9,6 +9,10 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsDormant) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+        # Exchange Kiosk (EXCHANGEDESKLESS) does not include in-place archive.
+        # Recommending Plan 1 -> Kiosk for users with an active archive would
+        # silently disable the archive on conversion -- data-loss risk.
+        if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') { return $null }
         # Suppress when Tier-1 removal already recommended (downgrade is moot)
         if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
             $priorResults.ContainsKey('DISABLED_ACCOUNT')) { return $null }

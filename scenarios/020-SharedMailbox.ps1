@@ -16,6 +16,14 @@
         if (-not $ctx.IsSharedMailbox) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }  # Disabled shared handled by 010-DisabledAccount
         if (-not $ctx.IsLicensed) { return $null }
+        # Guard: SHARED_MAILBOX recs assume the shared mailbox itself carries an Exchange
+        # entitlement that could be replaced or removed. If the user only carries non-mailbox
+        # add-ons (e.g. only MDATP_XPLAT or INTUNE_A_D), the "swap to MDO P1 add-on" math is
+        # nonsensical -- the productive guidance there is "remove the non-mailbox SKU", which
+        # is not in scope of this scenario. Bail.
+        $exchangeBearingPattern = '^(EXCHANGE|O365_BUSINESS|SMB_BUSINESS|MICROSOFT_BUSINESS|SPB|SPE_E|SPE_F|M365_F|M365_BUSINESS|STANDARDPACK|DESKLESSPACK|ENTERPRISEPACK|ENTERPRISEPREMIUM|MICROSOFT365_E|DEVELOPERPACK_E|M365EDU)'
+        $hasExchangeBearingSku = @($ctx.SkuList | Where-Object { $_ -match $exchangeBearingPattern }).Count -gt 0
+        if (-not $hasExchangeBearingSku) { return $null }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $mbSizeMB = $ctx.MailboxSizeMB

@@ -18,6 +18,9 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox) { return $null }
         if (-not $ctx.IsLicensed) { return $null }
+        # 035-DeviceAccount fires before 040 and covers kiosk-shape accounts
+        # (dormant or active). Suppress dormant-flow for kiosks here.
+        if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $daysSinceSignIn = $ctx.DaysSinceSignIn
@@ -80,40 +83,11 @@
             $baseRec.Tier       = 1
         }
 
-        # Sub-tag detection — more specific finding replaces the generic DORMANT base
+        # Sub-tag detection — more specific finding replaces the generic DORMANT base.
+        # NOTE: device-class kiosk accounts (DEVICE_ACCOUNT) are now handled by
+        # 035-DeviceAccount.ps1, which runs before this scenario. The early-exit
+        # at the top of Evaluate suppresses the dormant flow when 035 already fired.
         $hasSubTag = $false
-
-        # Device-managed kiosk account: SkuList contains only device-class SKUs
-        # (per-device Intune + cross-platform Defender for Endpoint).
-        # The "no interactive sign-in" pattern is by design for shared/kiosk terminals.
-        $deviceClassSkus = @('INTUNE_A_D','MDATP_XPLAT')
-        $nonDeviceSkus   = @($ctx.SkuList | Where-Object { $_ -and ($_ -notin $deviceClassSkus) })
-        if ($ctx.SkuList.Count -gt 0 -and $nonDeviceSkus.Count -eq 0 -and -not $ctx.IsAdmin) {
-            $hasSubTag = $true
-            # If the device account is in CA/MDO policy scope, the right action is to
-            # exclude it from the policy -- not buy P1/MDO add-ons. Surface that here
-            # so 110-ComplianceGaps can be suppressed without losing the signal.
-            $scopeNote = ""
-            $caCount  = if ($ctx.CaPolicies)        { @($ctx.CaPolicies        -split ';' | Where-Object { $_.Trim() }).Count } else { 0 }
-            $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
-                @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
-            } else { 0 }
-            if ($caCount -gt 0 -or $mdoCount -gt 0) {
-                $parts = @()
-                if ($caCount  -gt 0) { $parts += "$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
-                if ($mdoCount -gt 0) { $parts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
-                $scopeNote = " This account is in scope of $($parts -join ' and ') -- the appropriate remediation is to exclude the device account from the policy scope rather than purchase Entra ID P1 / MDO P1 add-ons."
-            }
-            $rec2 = [Recommendation]::new()
-            $rec2.Tag        = 'DEVICE_ACCOUNT'
-            $rec2.Category   = 'Device Account Review'
-            $rec2.Text       = "Device-managed account: SkuList contains only device-class licenses ($($ctx.SkuList -join ', ')) and no productivity entitlement. The 'no interactive sign-in' pattern is expected for shared/kiosk terminals authenticated by the device. Confirm the enrolled device is still in service before reclaiming the license.$scopeNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
-            $rec2.Savings    = 0
-            $rec2.Confidence = 'Review'
-            $rec2.Tier       = 2
-            $rec2.Priority   = 41
-            $results.Add($rec2)
-        }
 
         # Automation account: non-interactive sign-in recent but interactive dormant
         if (-not $hasSubTag -and $ctx.HasRecentNonInteractive -and -not $ctx.HasAnyActivity -and -not $ctx.IsGuest) {

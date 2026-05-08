@@ -426,6 +426,10 @@ function Initialize-SkuData {
 
     $skuCoverageAliases = @{ "ADALLOM_STANDALONE"="ADALLOM_S_STANDALONE"; "DEFENDER_ENDPOINT_P1"="MDE_LITE"; "DEFENDER_ENDPOINT_P2"="WIN_DEF_ATP"; "DEFENDER_BUSINESS"="MDE_SMB"; "MDE_SMB"="WIN_DEF_ATP" }
 
+    # Kiosk / device-bound account SKU shape (per-device licenses with no productivity entitlement).
+    # Drives 035-DeviceAccount classification. Override-able via M365SkuData.json deviceClassSkus.
+    $deviceClassSkus = @('INTUNE_A_D','MDATP_XPLAT')
+
     $planCapabilities = @{}
     $planCapabilityAliases = @{
         "MICROSOFT365_E3" = "SPE_E3"; "MICROSOFT365_E5" = "SPE_E5"; "DEVELOPERPACK_E5" = "SPE_E5"
@@ -471,6 +475,9 @@ function Initialize-SkuData {
             foreach ($prop in $jsonData.skuCoverageAliases.PSObject.Properties) {
                 $skuCoverageAliases[$prop.Name] = $prop.Value
             }
+        }
+        if ($jsonData.PSObject.Properties['deviceClassSkus']) {
+            $deviceClassSkus = @($jsonData.deviceClassSkus)
         }
         Write-Host "  Loaded licensing matrices: $($suiteIncludes.Count) suites, $($planCapabilities.Count) capability profiles, $($planCapabilityAliases.Count) aliases" -ForegroundColor Green
     } elseif (-not $skuDataLoaded) {
@@ -609,6 +616,7 @@ function Initialize-SkuData {
         AdvancedSecCompAddons = $advancedSecCompAddons
         BusinessStandardSkus = $businessStandardSkus
         FreeSkuSet           = $freeSkuSet
+        DeviceClassSkus      = $deviceClassSkus
         SkuDataLoaded        = $skuDataLoaded
         SkuDataDate          = $skuDataDate
         SkuDataAge           = $skuDataAge

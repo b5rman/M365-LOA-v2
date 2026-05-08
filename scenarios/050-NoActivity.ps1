@@ -20,6 +20,9 @@
         if ($ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsDormant) { return $null }
         if ($ctx.LastSignIn -eq "" -and $ctx.SignInDataLoaded) { return $null }  # NeverSignedIn handles this
+        # Kiosk-shape accounts (covered by 028-DeviceAccount) have no productivity
+        # entitlement, so "zero workload activity" is expected, not a license-waste signal.
+        if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
         # Skip if already flagged for removal by prior scenarios
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or

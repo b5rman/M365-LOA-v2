@@ -9,6 +9,9 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if (-not $ctx.Capabilities) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
+        # Kiosk-shape accounts (covered by 028-DeviceAccount) are not productivity
+        # users; Defender-stack gap analysis does not apply.
+        if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $userCaps = $ctx.Capabilities

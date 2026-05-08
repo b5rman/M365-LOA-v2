@@ -10,6 +10,9 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if (-not $ctx.Capabilities) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+        # Kiosk-shape accounts (covered by 028-DeviceAccount) are not productivity
+        # users; Purview/compliance coverage analysis does not apply.
+        if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
         $caps = $ctx.Capabilities
 

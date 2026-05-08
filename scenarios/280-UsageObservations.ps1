@@ -12,6 +12,9 @@
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+        # Kiosk-shape accounts (covered by 028-DeviceAccount) have no productivity
+        # workload entitlement; per-workload usage observations do not apply.
+        if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
         # Only fire for non-suite (standalone) licenses where per-workload notes are actionable
         $suiteIncludes = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { @{} }

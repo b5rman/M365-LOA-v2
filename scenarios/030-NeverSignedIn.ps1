@@ -19,6 +19,9 @@
         if ($ctx.IsSharedMailbox) { return $null }
         if ($ctx.IsRoomOrEquipment) { return $null }
         if (-not $ctx.IsLicensed) { return $null }
+        # Kiosk-shape accounts (covered by 028-DeviceAccount) auth via the device,
+        # so a missing interactive sign-in record is by design, not a license-waste signal.
+        if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 

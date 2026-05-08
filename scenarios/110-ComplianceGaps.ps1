@@ -73,7 +73,10 @@
             $priorResults.ContainsKey('SHARED_MAILBOX') -or
             $priorResults.ContainsKey('SHARED_MAILBOX_HOLD') -or
             $priorResults.ContainsKey('DISABLED_SHARED_MAILBOX')))
-        $_hasMdoGap = ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage -and -not $hasDefenderForO365 -and $ctx.MdoSharedDomainOk -and -not $sharedMbxMdoHandled)
+        # B2B guests don't have a home-tenant mailbox; the DomainScope:*.onmicrosoft.com
+        # fallback in MdoPolicyCoverage matches their synthetic #ext#@onmicrosoft.com UPN
+        # but represents nothing to protect. Exclude guests from MDO-gap assessment.
+        $_hasMdoGap = ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage -and -not $hasDefenderForO365 -and $ctx.MdoSharedDomainOk -and -not $sharedMbxMdoHandled -and -not $ctx.IsGuest)
 
         if ($_hasCaGap -and $_hasMdoGap) {
             $p1Cost = Get-SkuMonthlyPrice "AAD_PREMIUM"; $p1Annual = [math]::Round($p1Cost * 12, 2)

@@ -40,8 +40,8 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 60 scenario files load successfully' {
-        $script:allScenarios.Count | Should -Be 60
+    It 'All 61 scenario files load successfully' {
+        $script:allScenarios.Count | Should -Be 61
     }
 
     It 'All scenarios have required keys' {
@@ -295,6 +295,10 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn' {
 Describe 'Scenario evaluation -- 040-Dormant' {
     BeforeAll {
         $script:scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        # 028-DeviceAccount runs before 040 and now owns DEVICE_ACCOUNT firing.
+        # Tests that exercise the kiosk path must include 028 in the scenario list
+        # so priorResults['DEVICE_ACCOUNT'] reflects production behaviour.
+        $script:scenario028 = $script:allScenarios | Where-Object { $_.Priority -eq 28 -and $_.Tag -eq 'DEVICE_ACCOUNT' }
         $script:tenant = New-TestTenantContext
     }
 
@@ -342,7 +346,8 @@ Describe 'Scenario evaluation -- 040-Dormant' {
 
     It 'Fires DEVICE_ACCOUNT (not DORMANT) for device-only SKU footprint' {
         # Repro: PROTECTION UNIT control-room kiosk accounts fired DORMANT + savings.
-        # Expected: only DEVICE_ACCOUNT, savings=0, Confidence=Review.
+        # Expected: DEVICE_ACCOUNT (from 028), savings=0, Confidence=Review.
+        # 040-Dormant must NOT fire DORMANT or AUTOMATION_ACCOUNT for kiosks.
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 496
         $ctx.SkuList = @('INTUNE_A_D','MDATP_XPLAT')
@@ -351,12 +356,13 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx.DaysSinceNonInteractive = 2
         $ctx.LastNonInteractiveSignIn = '2025-03-27'
         $ctx.IsAdmin = $false
-        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        # Run 028 then 040 so 040 sees priorResults['DEVICE_ACCOUNT'] and bails.
+        $results = Invoke-Scenarios -Scenarios @($script:scenario028, $script:scenario040) -Context $ctx -TenantContext $script:tenant
         $deviceAcct = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
         $deviceAcct | Should -Not -BeNullOrEmpty
         $deviceAcct.Savings | Should -Be 0
         $deviceAcct.Confidence | Should -Be 'Review'
-        $deviceAcct.Priority | Should -Be 41
+        $deviceAcct.Priority | Should -Be 28
         # DORMANT and AUTOMATION_ACCOUNT must NOT fire on this account.
         ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
         ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
@@ -720,8 +726,10 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps' {
 
     It 'Suppresses CA/MDO compliance cost when DEVICE_ACCOUNT already fired' {
         # Device kiosks in CA/MDO scope should not be charged P1/MDO add-ons -- the
-        # right remediation is to exclude them from the policy scope. 040-Dormant's
-        # DEVICE_ACCOUNT carries that context in its rec text now.
+        # right remediation is to exclude them from the policy scope. 028-DeviceAccount
+        # owns the DEVICE_ACCOUNT firing now (was 040 sub-tag pre-refactor); rec text
+        # carries the policy-scope context.
+        $scenario028 = $script:allScenarios | Where-Object { $_.Priority -eq 28 -and $_.Tag -eq 'DEVICE_ACCOUNT' }
         $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 496
@@ -732,7 +740,7 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps' {
         $ctx.CaPolicies = 'All users CA; Block legacy auth'
         $ctx.MdoPolicyCoverage = 'Strict Preset'
         $ctx.MdoCoverageNonBuiltIn = $true
-        $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario110) -Context $ctx -TenantContext $script:tenant
+        $results = Invoke-Scenarios -Scenarios @($scenario028, $scenario040, $script:scenario110) -Context $ctx -TenantContext $script:tenant
         ($results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }).Count   | Should -Be 1
         ($results | Where-Object { $_.Tag -in @('CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED') }).Count | Should -Be 0
         # And the DEVICE_ACCOUNT rec text should mention the policy-scope situation
@@ -1987,9 +1995,9 @@ Describe 'Scenario evaluation -- 225-IntuneShelfware' {
     }
 
     It 'Suppresses INTUNE_SHELFWARE when DEVICE_ACCOUNT already fired (dedupe)' {
-        # 040-Dormant's DEVICE_ACCOUNT covers the same situation -- avoid double-counting.
-        # Run 040 then 225 in sequence so priorResults carries DEVICE_ACCOUNT into 225.
-        $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        # 028-DeviceAccount's DEVICE_ACCOUNT covers the same situation -- avoid double-counting.
+        # Run 028 then 225 in sequence so priorResults carries DEVICE_ACCOUNT into 225.
+        $scenario028 = $script:allScenarios | Where-Object { $_.Priority -eq 28 -and $_.Tag -eq 'DEVICE_ACCOUNT' }
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 496
         $ctx.SkuList = @('INTUNE_A_D','MDATP_XPLAT')
@@ -2001,7 +2009,7 @@ Describe 'Scenario evaluation -- 225-IntuneShelfware' {
         $ctx.ManagedDeviceCount = 0
         $ctx.Capabilities = @{}
         $ctx.EffectiveSkuSet.Add('INTUNE_A_D') | Out-Null
-        $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario225) -Context $ctx -TenantContext $script:tenant
+        $results = Invoke-Scenarios -Scenarios @($scenario028, $script:scenario225) -Context $ctx -TenantContext $script:tenant
         ($results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }).Count   | Should -Be 1
         ($results | Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' }).Count | Should -Be 0
     }
@@ -2059,10 +2067,10 @@ Describe 'Scenario evaluation -- 226-IntuneDeviceStale' {
     }
 
     It 'Co-fires with DEVICE_ACCOUNT (complementary, not duplicative)' {
-        # DEVICE_ACCOUNT (Savings=0) classifies the kiosk; 226 (Savings>0) surfaces
-        # the reclaim signal when the device is dead. Both should appear so the
-        # customer sees the classification AND the actionable license reclaim.
-        $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        # DEVICE_ACCOUNT (Savings=0, from 028) classifies the kiosk; 226 (Savings>0)
+        # surfaces the reclaim signal when the device is dead. Both should appear so
+        # the customer sees the classification AND the actionable license reclaim.
+        $scenario028 = $script:allScenarios | Where-Object { $_.Priority -eq 28 -and $_.Tag -eq 'DEVICE_ACCOUNT' }
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 200
         $ctx.SkuList = @('INTUNE_A_D','MDATP_XPLAT')
@@ -2071,7 +2079,7 @@ Describe 'Scenario evaluation -- 226-IntuneDeviceStale' {
         $ctx.ManagedDeviceCount = 1
         $ctx.ManagedDeviceStaleCount = 1
         $ctx.ManagedDeviceOldestSync = (Get-Date).AddDays(-150)
-        $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario226) -Context $ctx -TenantContext $script:tenant
+        $results = Invoke-Scenarios -Scenarios @($scenario028, $script:scenario226) -Context $ctx -TenantContext $script:tenant
         $deviceAcct = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
         $deviceAcct       | Should -Not -BeNullOrEmpty
         $deviceAcct.Savings | Should -Be 0
