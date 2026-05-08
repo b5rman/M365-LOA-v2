@@ -13,6 +13,13 @@
         # Kiosk-shape accounts (covered by 028-DeviceAccount) are not productivity
         # users; Purview/compliance coverage analysis does not apply.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
+        # Suppress when a higher-priority sign-in / activity / removal rec already
+        # classifies the user. Telling a never-signed-in or dormant user "you have
+        # security but no Purview" is upsell noise on top of a Tier-1 removal rec --
+        # the customer is going to reclaim the license, not buy more.
+        if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
+            $priorResults.ContainsKey('STALE_SIGNIN')) { return $null }
 
         $caps = $ctx.Capabilities
 

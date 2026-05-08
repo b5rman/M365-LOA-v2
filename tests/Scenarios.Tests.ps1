@@ -2835,3 +2835,63 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite extended' {
         ($results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }) | Should -BeNullOrEmpty
     }
 }
+
+# ============================================================
+# 142-ComplianceCoverageReview / 280-UsageObservations -- rec-pile-on suppression
+# ============================================================
+Describe 'Scenario evaluation -- 142 + 280 suppression on Tier-1 removal recs' {
+    BeforeAll {
+        $script:scenario142 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' }
+        $script:scenario280 = $script:allScenarios | Where-Object { $_.Priority -eq 280 }
+        $script:scenario030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:tenantPileOn = New-TestTenantContext
+    }
+
+    It 'Suppresses NO_APP_CLIENT and LOW_EXCHANGE when NEVER_SIGNED_IN already fires (ewbi1 repro)' {
+        # ewbi1@protectionunit.com profile: never signed in, EmailRecv=6, no other activity.
+        # Old behavior: 6 tags including NEVER_SIGNED_IN, NO_APP_CLIENT, LOW_EXCHANGE,
+        # COMPLIANCE_COVERAGE -- redundant pile-on for the consultant.
+        # New: only NEVER_SIGNED_IN fires from this set; the workload-observation and
+        # compliance-coverage recs are tautological once a Tier-1 removal rec leads.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD','ATP_ENTERPRISE','MDATP_XPLAT')
+        $ctx.IsLicensed = $true
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsDormant = $false
+        $ctx.LastSignIn = ''                 # never signed in
+        $ctx.SignInDataLoaded = $true
+        $ctx.AnnualCost = 114.96
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 6
+        $ctx.EmailIntensity = 'Low'
+        $ctx.HasAnyActivity = $true          # EmailReceive>0 sets this
+        $ctx.HasExchangeEntitlement = $true
+        $ctx.Email = [PSCustomObject]@{ Sent = 0; Received = 6 }
+        $ctx.Capabilities = @{
+            MdoP1 = $true; MdoP2 = $false; MdeP1 = $true; MdeP2OrBusiness = $true
+            Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario030, $script:scenario142, $script:scenario280) -Context $ctx -TenantContext $script:tenantPileOn
+        ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count   | Should -Be 1
+        ($results | Where-Object { $_.Tag -eq 'NO_APP_CLIENT' }).Count     | Should -Be 0
+        ($results | Where-Object { $_.Tag -eq 'LOW_EXCHANGE' }).Count      | Should -Be 0
+        ($results | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' }).Count | Should -Be 0
+    }
+
+    It 'Suppresses COMPLIANCE_COVERAGE when DORMANT already fires' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB')
+        $ctx.IsLicensed = $true
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $ctx.AnnualCost = 229.20
+        $ctx.Capabilities = @{
+            MdoP1 = $true; MdoP2 = $false; MdeP1 = $true; MdeP2OrBusiness = $true
+            Mdi = $false; MdcApps = $false
+        }
+        $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario142) -Context $ctx -TenantContext $script:tenantPileOn
+        ($results | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' }).Count | Should -Be 0
+    }
+}

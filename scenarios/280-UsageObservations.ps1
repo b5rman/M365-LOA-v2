@@ -15,6 +15,15 @@
         # Kiosk-shape accounts (covered by 028-DeviceAccount) have no productivity
         # workload entitlement; per-workload usage observations do not apply.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
+        # Suppress when a higher-priority sign-in / activity rec already classifies
+        # the user. Workload observations like LOW_EXCHANGE / NO_APP_CLIENT become
+        # tautological when the headline rec already says 'never signed in / dormant /
+        # no activity / disabled' -- the absence of activity is the reason the
+        # headline rec fires. Stacking three more recs on top is noise for the
+        # consultant.
+        if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
+            $priorResults.ContainsKey('STALE_SIGNIN')) { return $null }
 
         # Only fire for non-suite (standalone) licenses where per-workload notes are actionable
         $suiteIncludes = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { @{} }
