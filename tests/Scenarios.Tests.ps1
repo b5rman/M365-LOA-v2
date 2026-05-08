@@ -2568,11 +2568,13 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite extended' {
         $script:tenant195ext = New-TestTenantContext
     }
 
-    It 'Fires BIZ_PREMIUM_INVERSION when Business Standard + Intune meets or exceeds Business Premium price' {
+    It 'Fires BIZ_PREMIUM_INVERSION when Business Standard + Intune + Entra meets or exceeds Business Premium price' {
         $ctx = New-BaseUserContext
-        # O365_BUSINESS_PREMIUM (Biz Std 12.5) + INTUNE_A (6.9) = 19.4 >= SPB (19.1) => fires
-        $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A')
-        $ctx.MonthlyCost = 20; $ctx.AnnualCost = 240
+        # O365_BUSINESS_PREMIUM (Biz Std 10.80) + INTUNE_A (6.90) + AAD_PREMIUM (5.20)
+        # = 22.90 >= SPB (19.10) => fires
+        # (Biz Std + INTUNE_A alone = 17.70 < SPB; need the third add-on to flip the inversion.)
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A', 'AAD_PREMIUM')
+        $ctx.MonthlyCost = 23; $ctx.AnnualCost = 276
         $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $script:tenant195ext
         $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' }
         $rec | Should -Not -BeNullOrEmpty
@@ -2582,14 +2584,14 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite extended' {
 
     It 'BIZ_PREMIUM_INVERSION savings formula yields correct annual value' {
         $ctx = New-BaseUserContext
-        # Biz Std (12.5) + INTUNE_A (6.9) + AAD_PREMIUM (5.2) = 24.6 > SPB (19.1)
-        # savings = Round((24.6 - 19.1) * 12, 2) = Round(66, 2) = 66
+        # Biz Std (10.80) + INTUNE_A (6.90) + AAD_PREMIUM (5.20) = 22.90 > SPB (19.10)
+        # savings = Round((22.90 - 19.10) * 12, 2) = Round(45.6, 2) = 45.6
         $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A', 'AAD_PREMIUM')
-        $ctx.MonthlyCost = 25; $ctx.AnnualCost = 300
+        $ctx.MonthlyCost = 23; $ctx.AnnualCost = 276
         $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $script:tenant195ext
         $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -Be 66
+        $rec.Savings | Should -Be 45.6
     }
 
     It 'FRANKENSTEIN_FRONTLINE does not fire when F-series total cost is below E3 and Business Premium price' {
