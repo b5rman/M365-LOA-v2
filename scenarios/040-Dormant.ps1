@@ -42,7 +42,12 @@
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
                                       ($ctx.AdminRoles -match 'Directory Synchronization Accounts'))
 
-        # Check for interactive activity (not just received email)
+        # Check for interactive activity. Critically, this excludes passive
+        # EmailReceive -- a long-dormant account that still receives spam/automated
+        # mail is not "active" in any actionable sense, and downgrading such users
+        # from DORMANT (Tier 1, full annual savings) to STALE_SIGNIN (Tier 2,
+        # savings=0) buries a real reclaim signal. Shared mailboxes are excluded
+        # at the top of the scenario, so this strict check is safe.
         $hasInteractiveActivity = ($ctx.EmailSend -gt 0 -or $ctx.TeamsTotal -gt 0 -or
             $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
             $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or
@@ -50,7 +55,7 @@
         # Initialize $baseRec so the post-sub-tag fallback at the end of this scenario
         # has a defined variable in either branch (STALE_SIGNIN never assigns it).
         $baseRec = $null
-        if ($hasInteractiveActivity -or $ctx.HasAnyActivity) {
+        if ($hasInteractiveActivity) {
             # Build specific activity details
             $activityDetails = [System.Collections.Generic.List[string]]::new()
             if ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) { [void]$activityDetails.Add("desktop app usage") }

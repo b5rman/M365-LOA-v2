@@ -312,6 +312,55 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -BeGreaterThan 0
     }
 
+    It 'Fires DORMANT (not STALE_SIGNIN) when only passive EmailReceive activity exists' {
+        # Repro: a.tricha@ (1680d), abatan@ (1779d) -- long-dormant accounts whose
+        # only "activity" was receiving email (likely spam / automated mail). They
+        # were trapped on STALE_SIGNIN (Tier 2, savings=0) when DORMANT (Tier 1,
+        # full reclaim) is the right rec. Passive EmailReceive must not count as
+        # interactive activity. Shared mailboxes are excluded at the top of the
+        # scenario so this stricter check is safe for non-shared accounts.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 1779
+        $ctx.AnnualCost = 100.00
+        $ctx.IsSharedMailbox = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 250         # passive only -- spam/auto-mail
+        $ctx.TeamsTotal = 0
+        $ctx.ODTotal = 0
+        $ctx.SPTotal = 0
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+        # HasAnyActivity is true because Build-UserContext OR's in EmailTotal>0
+        $ctx.HasAnyActivity = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 1
+        ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0
+        $dormant = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+        $dormant.Tier | Should -Be 1
+        $dormant.Savings | Should -Be 100.00   # Full annual cost reclaimable
+    }
+
+    It 'Fires STALE_SIGNIN (not DORMANT) when interactive activity exists despite no sign-in' {
+        # Counterpart test: real interactive activity (EmailSend>0, Teams use, etc.)
+        # MUST still trip STALE_SIGNIN with savings=0 -- the user IS active, just
+        # via service-principal token refresh or similar non-interactive auth.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $ctx.AnnualCost = 100.00
+        $ctx.EmailSend = 50            # interactive signal
+        $ctx.EmailReceive = 100
+        $ctx.TeamsTotal = 0
+        $ctx.HasAnyActivity = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 1
+        ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
+        $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+        $stale.Tier | Should -Be 2
+        $stale.Savings | Should -Be 0
+    }
+
     It 'Does not fire when user is not dormant' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $false
