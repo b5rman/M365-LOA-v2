@@ -367,6 +367,27 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
         ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
     }
+
+    It 'Fires DEVICE_ACCOUNT for active (non-dormant) kiosk -- active wording branch' {
+        # Active kiosks (recent sign-in) must also classify as DEVICE_ACCOUNT --
+        # this is the regression net for the b232.reception-style accounts that
+        # used to slip past 040-Dormant's IsDormant gate and fire CA_MDO_COMBINED.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $false; $ctx.DaysSinceSignIn = 2
+        $ctx.SkuList = @('INTUNE_A_D','MDATP_XPLAT')
+        [void]$ctx.EffectiveSkuSet.Add('INTUNE_A_D')
+        [void]$ctx.EffectiveSkuSet.Add('MDATP_XPLAT')
+        $ctx.IsAdmin = $false
+        $ctx.AnnualCost = 74.04
+        $results = Invoke-Scenarios -Scenarios @($script:scenario028) -Context $ctx -TenantContext $script:tenant
+        $r = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+        $r | Should -Not -BeNullOrEmpty
+        $r.Priority | Should -Be 28
+        $r.Savings | Should -Be 0
+        # Active-kiosk branch wording -- not the dormant "Confirm the enrolled device" framing
+        $r.Text | Should -Match 'authenticates via the enrolled device'
+        $r.Text | Should -Not -Match 'Confirm the enrolled device is still in service'
+    }
 }
 
 # ============================================================

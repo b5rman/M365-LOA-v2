@@ -21,7 +21,7 @@
         # add-ons (e.g. only MDATP_XPLAT or INTUNE_A_D), the "swap to MDO P1 add-on" math is
         # nonsensical -- the productive guidance there is "remove the non-mailbox SKU", which
         # is not in scope of this scenario. Bail.
-        $exchangeBearingPattern = '^(EXCHANGE|O365_BUSINESS|SMB_BUSINESS|MICROSOFT_BUSINESS|SPB|SPE_E|SPE_F|M365_F|M365_BUSINESS|STANDARDPACK|DESKLESSPACK|ENTERPRISEPACK|ENTERPRISEPREMIUM|MICROSOFT365_E|DEVELOPERPACK_E|M365EDU)'
+        $exchangeBearingPattern = '^(EXCHANGE|O365_BUSINESS|SMB_BUSINESS|SPB|SPE_E|SPE_F|M365_F|M365_BUSINESS|STANDARDPACK|DESKLESSPACK|ENTERPRISEPACK|ENTERPRISEPREMIUM|MICROSOFT365_E|DEVELOPERPACK_E|M365EDU)'
         $hasExchangeBearingSku = @($ctx.SkuList | Where-Object { $_ -match $exchangeBearingPattern }).Count -gt 0
         if (-not $hasExchangeBearingSku) { return $null }
 

@@ -18,7 +18,7 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox) { return $null }
         if (-not $ctx.IsLicensed) { return $null }
-        # 035-DeviceAccount fires before 040 and covers kiosk-shape accounts
+        # 028-DeviceAccount fires before 040 and covers kiosk-shape accounts
         # (dormant or active). Suppress dormant-flow for kiosks here.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
@@ -85,7 +85,7 @@
 
         # Sub-tag detection — more specific finding replaces the generic DORMANT base.
         # NOTE: device-class kiosk accounts (DEVICE_ACCOUNT) are now handled by
-        # 035-DeviceAccount.ps1, which runs before this scenario. The early-exit
+        # 028-DeviceAccount.ps1, which runs before this scenario. The early-exit
         # at the top of Evaluate suppresses the dormant flow when 035 already fired.
         $hasSubTag = $false
 

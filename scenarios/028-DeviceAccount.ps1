@@ -25,8 +25,11 @@
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         if (-not $ctx.SkuList -or $ctx.SkuList.Count -eq 0) { return $null }
 
-        # Kiosk SKU shape -- read from tenant data with safe fallback
-        $deviceClassSkus = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.DeviceClassSkus) {
+        # Kiosk SKU shape -- read from tenant data with safe fallback. Use explicit
+        # null check so an empty list (intent: "this tenant has no kiosks; disable
+        # classification") is honoured rather than silently falling through to the
+        # hardcoded default. PowerShell @() is falsy in boolean context.
+        $deviceClassSkus = if ($tenant -and $tenant.SkuData -and $null -ne $tenant.SkuData.DeviceClassSkus) {
             @($tenant.SkuData.DeviceClassSkus)
         } else {
             @('INTUNE_A_D','MDATP_XPLAT')
