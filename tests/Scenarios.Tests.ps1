@@ -379,7 +379,10 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         [void]$ctx.EffectiveSkuSet.Add('MDATP_XPLAT')
         $ctx.IsAdmin = $false
         $ctx.AnnualCost = 74.04
-        $results = Invoke-Scenarios -Scenarios @($script:scenario028) -Context $ctx -TenantContext $script:tenant
+        $ctx.ManagedDeviceCount = 1   # Has an enrolled device -- active-kiosk branch
+        $tenantWithDevices = @{} + $script:tenant
+        $tenantWithDevices['ManagedDevicesLoaded'] = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario028) -Context $ctx -TenantContext $tenantWithDevices
         $r = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
         $r | Should -Not -BeNullOrEmpty
         $r.Priority | Should -Be 28
@@ -387,6 +390,37 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         # Active-kiosk branch wording -- not the dormant "Confirm the enrolled device" framing
         $r.Text | Should -Match 'authenticates via the enrolled device'
         $r.Text | Should -Not -Match 'Confirm the enrolled device is still in service'
+        $r.Text | Should -Not -Match 'no Intune device is currently enrolled'
+    }
+
+    It 'Fires DEVICE_ACCOUNT with no-device wording when ManagedDeviceCount=0' {
+        # gsm-pu-XXXX-style accounts: kiosk-shape SkuList but no device ever enrolled.
+        # The "authenticates via the enrolled device" framing is inaccurate; the rec
+        # should advise reviewing whether a device was ever provisioned. Advisory tone
+        # only -- no directive "release the license" language.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $false; $ctx.DaysSinceSignIn = 25
+        $ctx.SkuList = @('INTUNE_A_D')
+        [void]$ctx.EffectiveSkuSet.Add('INTUNE_A_D')
+        $ctx.IsAdmin = $false
+        $ctx.AnnualCost = 21.84
+        $ctx.ManagedDeviceCount = 0   # Key: no device enrolled
+        $tenantWithDevices = @{} + $script:tenant
+        $tenantWithDevices['ManagedDevicesLoaded'] = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario028) -Context $ctx -TenantContext $tenantWithDevices
+        $r = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+        $r | Should -Not -BeNullOrEmpty
+        $r.Priority | Should -Be 28
+        $r.Savings | Should -Be 0
+        # No-device branch wording
+        $r.Text | Should -Match 'no Intune device is currently enrolled'
+        $r.Text | Should -Match 'Review whether a device was ever provisioned'
+        # Must NOT carry the (now-inaccurate) "authenticates via the enrolled device"
+        # framing or the dormant "Confirm the enrolled device is still in service" text.
+        $r.Text | Should -Not -Match 'authenticates via the enrolled device'
+        $r.Text | Should -Not -Match 'Confirm the enrolled device is still in service'
+        # Advisory tone -- no directive "release the license"
+        $r.Text | Should -Not -Match 'release the license'
     }
 }
 

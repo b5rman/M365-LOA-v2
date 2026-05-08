@@ -61,7 +61,17 @@
         $rec.Confidence = 'Review'
         $rec.Savings    = 0
 
-        if ($ctx.IsDormant) {
+        # Three text branches:
+        #   1. Device-data loaded AND 0 enrolled devices -- the "authenticates via the
+        #      enrolled device" framing is not accurate (there is no device); the
+        #      productive note is that a device was either never provisioned or
+        #      was unenrolled.
+        #   2. Dormant kiosk with enrolled device(s) -- existing wording.
+        #   3. Active kiosk with enrolled device(s) -- existing wording.
+        $managedDevicesLoaded = if ($tenant -and $tenant.ContainsKey('ManagedDevicesLoaded')) { $tenant.ManagedDevicesLoaded } else { $false }
+        if ($managedDevicesLoaded -and $ctx.ManagedDeviceCount -eq 0) {
+            $rec.Text = "Device-managed account: SkuList contains only device-class licenses ($skuListStr) and no productivity entitlement, but no Intune device is currently enrolled to this account. Review whether a device was ever provisioned for this license.$scopeNote Annual cost: $E$($ctx.AnnualCost.ToString('N2'))"
+        } elseif ($ctx.IsDormant) {
             # Dormant kiosk: same wording as the prior 040-Dormant sub-tag
             $rec.Text = "Device-managed account: SkuList contains only device-class licenses ($skuListStr) and no productivity entitlement. The 'no interactive sign-in' pattern is expected for shared/kiosk terminals authenticated by the device. Confirm the enrolled device is still in service before reclaiming the license.$scopeNote Annual cost: $E$($ctx.AnnualCost.ToString('N2'))"
         } else {
