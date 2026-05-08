@@ -2261,6 +2261,13 @@ Describe 'Scenario evaluation -- 226-IntuneDeviceStale' {
         $stale.Confidence | Should -Be 'Medium'
         $stale.Tier | Should -Be 2
         $stale.Savings | Should -BeGreaterThan 0
+        # Wording: 'Stale device' header (matches the tag), no speculative
+        # 'may be retired or stuck' wording. Threshold disclosed (90d).
+        $stale.Text | Should -Match '^Stale device'
+        $stale.Text | Should -Match 'threshold 90d'
+        $stale.Text | Should -Not -Match 'may be retired or stuck'
+        # SKU partnumber must NOT appear in rec text -- already in adjacent column
+        $stale.Text | Should -Not -Match 'INTUNE_A_D'
     }
 
     It 'Fires INTUNE_DEVICE_NEVER_SYNCED when all devices were provisioned but never connected' {
@@ -2275,6 +2282,11 @@ Describe 'Scenario evaluation -- 226-IntuneDeviceStale' {
         $never = $results | Where-Object { $_.Tag -eq 'INTUNE_DEVICE_NEVER_SYNCED' }
         $never | Should -Not -BeNullOrEmpty
         $never.Confidence | Should -Be 'High'
+        # Wording: 'Never-synced device' header (matches the tag).
+        $never.Text | Should -Match '^Never-synced device'
+        $never.Text | Should -Match 'failed provisioning or undelivered hardware'
+        # SKU partnumber must NOT appear in rec text -- already in adjacent column
+        $never.Text | Should -Not -Match 'INTUNE_A_D'
     }
 
     It 'Does not fire when at least one device is fresh (mixed stale + active)' {
