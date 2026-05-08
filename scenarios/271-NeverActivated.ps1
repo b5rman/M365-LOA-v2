@@ -66,7 +66,7 @@
         $rec = [Recommendation]::new()
         $rec.Tag        = 'NEVER_ACTIVATED'
         $rec.Category   = 'Never Activated'
-        $rec.Text       = "User has an M365 Apps-bearing license but has never activated Word, Excel, Outlook, or other desktop/mobile apps on any platform. The user signs in but has not opened any M365 application.$licenseAge$altText"
+        $rec.Text       = "User has an M365 Apps-bearing license but has never activated desktop Word, Excel, Outlook, or the other Office desktop apps on any tracked platform (Windows, Mac, iOS, Android). The Office activations report tracks click-to-run installs only -- web (OWA, Office for the web) and standalone mobile usage are tracked separately and may still be in use.$licenseAge$altText"
         $rec.Savings    = 0
         $rec.Confidence = 'Medium'
         $rec.Tier       = 2
