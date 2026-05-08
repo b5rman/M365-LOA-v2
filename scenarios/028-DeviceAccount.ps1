@@ -25,7 +25,14 @@
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         if (-not $ctx.SkuList -or $ctx.SkuList.Count -eq 0) { return $null }
 
-        # Kiosk SKU shape -- read from tenant data with safe fallback. Use explicit
+        # Kiosk SKU shape: INTUNE_A_D is the kiosk anchor (per-device Intune licensing
+        # is what makes an account device-bound). Other SKUs in deviceClassSkus are
+        # allowed to co-exist (e.g. MDATP_XPLAT for endpoint Defender on the same
+        # device), but INTUNE_A_D must be present -- otherwise a user-class account
+        # with only MDATP_XPLAT (a security analyst, etc.) would be misclassified
+        # as a kiosk and have its compliance gaps suppressed.
+        if ($ctx.SkuList -notcontains 'INTUNE_A_D') { return $null }
+        # Read the allowed-co-SKU list from tenant data with safe fallback. Use explicit
         # null check so an empty list (intent: "this tenant has no kiosks; disable
         # classification") is honoured rather than silently falling through to the
         # hardcoded default. PowerShell @() is falsy in boolean context.

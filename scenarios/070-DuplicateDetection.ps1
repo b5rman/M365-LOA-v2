@@ -90,14 +90,20 @@
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $results.Add($rec)
 
-        # MDO P1 temporal caveat: ATP_ENTERPRISE is being added to E3 in Summer 2026
+        # MDO P1 forward-looking caveat for E3 users carrying standalone MDO P1.
+        # As of audit date 2026-05-08, current Microsoft service descriptions do not
+        # list M365 E3 / O365 E3 as MDO entitlements -- our suiteIncludes reflects
+        # that. If Microsoft adds MDO P1 to E3 in the future (a long-discussed but
+        # unconfirmed rollout), restore ATP_ENTERPRISE to the E3 suiteIncludes so
+        # the duplicate-detection branch above naturally flags it; this caveat
+        # remains here so the rec text is ready when that happens.
         if ($alreadyFlagged.Contains("ATP_ENTERPRISE")) {
             $hasE3Suite = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|ENTERPRISEPACK|Microsoft_365_E3|Office_365_E3|O365_w/o)' }).Count -gt 0
             if ($hasE3Suite) {
                 $caveat = [Recommendation]::new()
                 $caveat.Tag = 'DUPLICATE_NOTE'
-                $caveat.Text = "MDO P1 is being added natively to M365 E3 and O365 E3 starting in Summer 2026. Once the rollout reaches your tenant, the standalone MDO P1 add-on can be safely removed."
-                $caveat.Savings = 0; $caveat.Confidence = 'High'; $caveat.Tier = 2
+                $caveat.Text = "Microsoft has signaled future inclusion of MDO P1 in M365 E3 / O365 E3. Once entitlement is confirmed in your tenant (Message Center / Product Terms / service plan list), the standalone MDO P1 add-on may become removable."
+                $caveat.Savings = 0; $caveat.Confidence = 'Review'; $caveat.Tier = 2
                 $results.Add($caveat)
             }
         }

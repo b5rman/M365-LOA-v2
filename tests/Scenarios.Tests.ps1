@@ -398,6 +398,23 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $r.Text | Should -Not -Match 'no Intune device is currently enrolled'
     }
 
+    It 'Does NOT fire DEVICE_ACCOUNT for user with only MDATP_XPLAT (regression: kiosk anchor must be INTUNE_A_D)' {
+        # Repro: c.suarez@protectionunit.com had only MDATP_XPLAT and got classified
+        # as DEVICE_ACCOUNT, suppressing real CA/MDO compliance gaps. MDATP_XPLAT alone
+        # is per-user Defender for Endpoint, not a kiosk signal -- the kiosk anchor
+        # is INTUNE_A_D (per-device Intune).
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $false; $ctx.DaysSinceSignIn = 30
+        $ctx.SkuList = @('MDATP_XPLAT')
+        [void]$ctx.EffectiveSkuSet.Add('MDATP_XPLAT')
+        $ctx.IsAdmin = $false
+        $ctx.AnnualCost = 52.20
+        $tenantWithDevices = @{} + $script:tenant
+        $tenantWithDevices['ManagedDevicesLoaded'] = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario028) -Context $ctx -TenantContext $tenantWithDevices
+        ($results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }).Count | Should -Be 0
+    }
+
     It 'Fires DEVICE_ACCOUNT with no-device wording when ManagedDeviceCount=0' {
         # gsm-pu-XXXX-style accounts: kiosk-shape SkuList but no device ever enrolled.
         # The "authenticates via the enrolled device" framing is inaccurate; the rec

@@ -2,7 +2,10 @@
 # Detects: users with INTUNE_A_D (per-device Intune) where every enrolled device is
 # either stale (no sync in 90+ days) or never-synced (lastSync == enrolledDateTime,
 # i.e. provisioned but never connected -- usually a failed delivery or stuck enrollment).
-# Suppressed when DEVICE_ACCOUNT (028-DeviceAccount) already classified the user as a kiosk.
+# Co-fires intentionally with DEVICE_ACCOUNT (028-DeviceAccount): the kiosk classification
+# carries Savings=0 and policy-scope guidance, while INTUNE_DEVICE_STALE carries the real
+# reclaim signal (Savings>0) for a kiosk whose device has stopped syncing. The customer
+# sees both -- the categorization and the actionable license reclaim.
 # Distinct from 225-IntuneShelfware (license + 0 enrolled devices) -- 226 covers
 # license + N enrolled devices that aren't actually being used.
 @{

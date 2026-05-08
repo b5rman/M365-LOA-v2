@@ -110,11 +110,23 @@
         if ($results.Count -eq 0) { return $null }
 
         # B1: For unlicensed users, the realistic remediation is to exclude them from
-        # the policy scope, not buy them P1/MDO P1 add-ons. Keep the rec text (which
-        # already advises "or exclude from scope") but zero out the ComplianceCost so
-        # the customer-facing total reflects the action they would actually take.
+        # the policy scope, not buy them P1/MDO P1 add-ons. Zero out the ComplianceCost
+        # AND replace the cost-bearing rec text with an exclusion-focused framing so
+        # the column and the narrative agree. Otherwise the report shows EUR 0 in
+        # the column but quotes an annual compliance cost in the text.
         if (-not $ctx.IsLicensed) {
-            foreach ($r in $results) { $r.ComplianceCost = 0 }
+            foreach ($r in $results) {
+                $r.ComplianceCost = 0
+                $caCount  = if ($ctx.CaPolicies)        { @($ctx.CaPolicies        -split ';' | Where-Object { $_.Trim() }).Count } else { 0 }
+                $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
+                    @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+                } else { 0 }
+                $parts = @()
+                if ($caCount  -gt 0) { $parts += "$caCount Conditional Access $(if ($caCount  -eq 1) { 'policy' } else { 'policies' })" }
+                if ($mdoCount -gt 0) { $parts += "$mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
+                $scopeStr = $parts -join ' and '
+                $r.Text = "Account is unlicensed but is in scope of $scopeStr. Because the account carries no licenses to enforce policies on, the realistic remediation is to exclude it from the policy scope rather than purchase Entra ID P1 / MDO P1 add-ons.$($ctx.MdoUpnNote)"
+            }
         }
 
         return $results.ToArray()
