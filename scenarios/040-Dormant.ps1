@@ -143,6 +143,49 @@
             $results.Add($rec2)
         }
 
+        # Sub-tag: SHARED_MBX_CANDIDATE -- a UserMailbox that behaves like a group/distribution
+        # endpoint (zero outbound, significant inbound, retained content) and is dormant. The
+        # right path is conversion to SharedMailbox, not blanket license removal: a shared
+        # mailbox is free for <50GB and preserves the mail-routing endpoint.
+        # MDO-aware: when the mailbox is in non-builtin MDO scope, conversion alone would
+        # strip the mailbox of MDO P1 entitlement (license carries the entitlement, not the
+        # mailbox object). Surface that trade-off in the rec text and adjust the savings
+        # figure to reflect the realistic 'convert + retain MDO P1 add-on' net.
+        if (-not $hasSubTag -and
+            $ctx.MailboxType -eq 'UserMailbox' -and
+            -not $ctx.IsAdmin -and
+            $ctx.EmailSend -eq 0 -and
+            [int]$ctx.EmailReceive -gt 100 -and
+            [decimal]$ctx.MailboxSizeMB -gt 100) {
+            $hasSubTag = $true
+            # Use explicit [decimal] to avoid double-precision FP drift on the subtraction
+            # downstream (114.96 - 20.76 must equal 94.20 exactly, not 93.999...).
+            $mdoP1Cost   = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+            $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
+            $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+            $mbDisplay = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }
+            $rec2 = [Recommendation]::new()
+            $rec2.Tag      = 'SHARED_MBX_CANDIDATE'
+            $rec2.Category = 'Shared Mailbox Candidate'
+            $rec2.Tier     = 1
+            $rec2.Priority = 42
+            if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
+                # Use [decimal] floor-at-zero rather than [math]::Max(0, ...) -- the
+                # int 0 literal would force [math]::Max(Int32,Int32) overload binding
+                # and truncate the decimal result.
+                $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
+                $netSavings = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
+                $rec2.Text = "This UserMailbox shows the shape of a group / distribution endpoint -- 0 outbound, $([int]$ctx.EmailReceive) inbound over the last ${rpDays} days, $mbDisplay stored, no interactive sign-in for $daysSinceSignIn days. Two paths are available: (a) convert to a SharedMailbox and retain a standalone Defender for Office 365 P1 add-on (about $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policies that currently cover this mailbox stay enforceable -- net annual savings $([char]0x20AC)$($netSavings.ToString('N2')); or (b) convert to a SharedMailbox, scope-exclude it from MDO policies, and accept the protection trade-off -- net annual savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). Conditional Access policies do not apply once the mailbox has no interactive sign-ins. The conservative figure ($([char]0x20AC)$($netSavings.ToString('N2'))/yr) is shown."
+                $rec2.Savings    = $netSavings
+                $rec2.Confidence = 'High'
+            } else {
+                $rec2.Text = "This UserMailbox shows the shape of a group / distribution endpoint -- 0 outbound, $([int]$ctx.EmailReceive) inbound over the last ${rpDays} days, $mbDisplay stored, no interactive sign-in for $daysSinceSignIn days. Consider converting to a SharedMailbox: shared mailboxes are free under 50 GB and preserve the existing primary SMTP and aliases so any mail-routing dependencies stay intact. Conditional Access policies do not apply once the mailbox has no interactive sign-ins. Annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
+                $rec2.Savings    = $ctx.AnnualCost
+                $rec2.Confidence = 'High'
+            }
+            $results.Add($rec2)
+        }
+
         # Only add the generic DORMANT base rec if no more specific sub-tag fired
         if (-not $hasSubTag -and $baseRec) { $results.Add($baseRec) }
 

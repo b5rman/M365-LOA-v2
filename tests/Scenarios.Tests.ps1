@@ -341,6 +341,83 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $dormant.Savings | Should -Be 100.00   # Full annual cost reclaimable
     }
 
+    It 'Fires SHARED_MBX_CANDIDATE for UserMailbox with group-receive shape (no MDO coverage)' {
+        # Pattern: UserMailbox + dormant + zero outbound + significant inbound +
+        # significant retained content. The mailbox is functionally a distribution
+        # endpoint masquerading as a licensed user. Expected rec: convert to
+        # SharedMailbox (free <50GB), full annual savings.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 279
+        $ctx.AnnualCost = 114.96
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 1053       # heavy receive
+        $ctx.MailboxSizeMB = 3934.4    # significant retained content
+        $ctx.MdoCoverageNonBuiltIn = $false  # no MDO -> simple conversion path
+        $ctx.HasAnyActivity = $true     # EmailReceive>0 sets this in real Build-UserContext
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 1
+        $rec.Confidence | Should -Be 'High'
+        $rec.Savings | Should -Be 114.96    # full annual cost reclaimable
+        $rec.Text | Should -Match 'group / distribution endpoint'
+        $rec.Text | Should -Match 'convert.*to a SharedMailbox'
+        # The MDO branch must NOT have fired
+        $rec.Text | Should -Not -Match 'standalone Defender for Office 365 P1 add-on'
+        # Generic DORMANT must be suppressed (sub-tag wins)
+        ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
+    }
+
+    It 'Fires SHARED_MBX_CANDIDATE with MDO-aware net savings when mailbox is MDO-covered' {
+        # Same pattern as above but with non-builtin MDO coverage on the mailbox.
+        # Expected rec: net savings = AnnualCost - ATP_ENTERPRISE annual price (~EUR 20.76)
+        # because the customer needs to retain a standalone MDO P1 add-on to keep
+        # MDO policies enforceable on the converted SharedMailbox.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 279
+        $ctx.AnnualCost = 114.96
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 1053
+        $ctx.MailboxSizeMB = 3934.4
+        $ctx.MdoCoverageNonBuiltIn = $true   # MDO-covered -> path A figure
+        $ctx.MdoPolicyCoverage = 'SafeLinks:Default; SafeAttach:Default; AntiPhish:Default'
+        $ctx.HasAnyActivity = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 1
+        # Net savings = 114.96 - (1.73 * 12) = 114.96 - 20.76 = 94.20
+        # Use explicit [decimal] in the comparison to avoid double-precision FP drift
+        # (PowerShell numeric literals default to [double]).
+        $rec.Savings | Should -Be ([decimal]94.20)
+        $rec.Text | Should -Match 'standalone Defender for Office 365 P1 add-on'
+        $rec.Text | Should -Match 'two paths|Two paths'
+        ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
+    }
+
+    It 'Does NOT fire SHARED_MBX_CANDIDATE for a real user with outbound mail' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $ctx.AnnualCost = 100.00
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.EmailSend = 50              # real outbound -> not a group endpoint
+        $ctx.EmailReceive = 1000
+        $ctx.MailboxSizeMB = 2000
+        $ctx.HasAnyActivity = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0
+    }
+
     It 'Fires STALE_SIGNIN (not DORMANT) when interactive activity exists despite no sign-in' {
         # Counterpart test: real interactive activity (EmailSend>0, Teams use, etc.)
         # MUST still trip STALE_SIGNIN with savings=0 -- the user IS active, just
