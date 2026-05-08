@@ -26,9 +26,13 @@
             # No protection at all
             if ($onBusinessNoSec -and -not $hasAnyDefenderCap -and -not $onBusinessPrem -and -not $hasFlwDefender) {
                 $bizSku = ($ctx.SkuList | Where-Object { $_ -in $businessNoSecurity } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+                # Defender Suite for Business is an add-on to Microsoft 365 Business Premium ONLY.
+                # Recommending it for Business Basic/Standard users is misleading -- those users
+                # must first upgrade to Business Premium. List standalone Defender for Business
+                # as the directly-attachable option, and surface the upgrade path explicitly.
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'SECURITY_GAP'
-                $rec.Text = "$bizSku includes no endpoint or email threat protection. Options: (1) Consider upgrading to Business Premium (adds Defender for Business, MDO P1, Intune, Entra ID P1), (2) add standalone Defender for Business, or (3) add Microsoft Defender Suite for Business (Entra P2, Defender for Identity, Endpoint P2, MDO P2, Cloud Apps)."
+                $rec.Text = "$bizSku includes no endpoint or email threat protection. Options: (1) upgrade to Microsoft 365 Business Premium (adds Defender for Business, MDO P1, Intune, Entra ID P1), or (2) add standalone Defender for Business. Note: the Microsoft Defender Suite for Business Premium add-on (Entra P2, Defender for Identity, Endpoint P2, MDO P2, Cloud Apps) requires Business Premium as the base license, so option (1) is the prerequisite for that upgrade path."
                 $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
                 $results.Add($rec)
             }
@@ -44,7 +48,35 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'DEFENDER_REVIEW'
                     $isE3orE5 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E[35]|ENTERPRISEPACK|ENTERPRISEPREMIUM|MICROSOFT365_E[35])' }).Count -gt 0
-                    $upgradeNote = if ($isE3orE5) { "Consider the Microsoft Defender Suite add-on or a full E5 upgrade if multiple add-ons are stacking up." } else { "Defender Suite for Business may be a good fit." }
+                    # Detect standalone Defender / Entra P2 add-ons already stacked on the user.
+                    # When present, the customer is deliberately layering security; the rec text
+                    # should acknowledge that and frame the remaining gap as a consolidation
+                    # decision, not a fresh upgrade.
+                    $standaloneSecurityAddOns = @(
+                        'MDATP_XPLAT', 'WIN_DEF_ATP', 'MDE_LITE',
+                        'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE',
+                        'ATA',
+                        'ADALLOM_STANDALONE', 'ADALLOM_O365',
+                        'AAD_PREMIUM_P2',
+                        'DEFENDER_SUITE_FLW', 'IDENTITY_THREAT_PROTECTION'
+                    )
+                    $hasStandaloneSecurity = @($ctx.SkuList | Where-Object { $_ -in $standaloneSecurityAddOns }).Count -gt 0
+                    # Defender Suite for Business Premium add-on requires SPB (Microsoft 365
+                    # Business Premium) as the base license. The wording must reflect that
+                    # prerequisite -- recommending it to Business Basic/Standard or EXO Plan 1
+                    # users is misleading.
+                    $onBusinessPremise = ($onBusinessPrem -or $isE3orE5)
+                    $upgradeNote = if ($isE3orE5) {
+                        "Consider the Microsoft Defender Suite add-on or a full E5 upgrade if multiple add-ons are stacking up."
+                    } elseif ($hasStandaloneSecurity -and $onBusinessPrem) {
+                        "Standalone Defender add-ons already cover part of the stack -- consider whether the missing capabilities are worth adding, or consolidate via Defender Suite for Business Premium if multiple add-ons are stacking up."
+                    } elseif ($hasStandaloneSecurity) {
+                        "Standalone Defender add-ons already cover part of the stack -- consider whether the missing capabilities are worth adding. Note: the Microsoft Defender Suite for Business Premium add-on requires a Microsoft 365 Business Premium base license; if consolidation matters more than the a-la-carte stack, that upgrade would be the prerequisite."
+                    } elseif ($onBusinessPrem) {
+                        "Defender Suite for Business Premium may be a good fit."
+                    } else {
+                        "Closing the gap typically requires either Microsoft 365 E3+ (with the Microsoft Defender Suite add-on) or Microsoft 365 Business Premium (with the Defender Suite for Business Premium add-on)."
+                    }
                     $rec.Text = "Partial Defender coverage. Missing: $($missingDef -join ', '). $upgradeNote"
                     $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
                     $results.Add($rec)

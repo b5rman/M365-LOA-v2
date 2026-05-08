@@ -20,6 +20,19 @@
         if ($managedDevicesLoaded -and $ctx.ManagedDeviceCount -gt 0) { return $null }
         # 2. Targeted by scoped CA policy (beyond tenant-wide)
         if ($ctx.MatchedScopedCaPolicy) { return $null }
+        # 3. Standalone Defender / Entra add-ons stacked on top of Business Premium are
+        # a deliberate security investment, not waste. A "downgrade to Business Standard"
+        # rec contradicts that intent and pairs poorly with 140-SecurityGap's upgrade
+        # advice. Suppress when any standalone Defender or Entra P2 add-on is present.
+        $standaloneSecurityAddOns = @(
+            'MDATP_XPLAT', 'WIN_DEF_ATP', 'MDE_LITE',                # Endpoint
+            'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE',                  # Office 365
+            'ATA',                                                    # Identity
+            'ADALLOM_STANDALONE', 'ADALLOM_O365',                     # Cloud Apps
+            'AAD_PREMIUM_P2',                                         # Entra ID P2
+            'DEFENDER_SUITE_FLW', 'IDENTITY_THREAT_PROTECTION'        # Bundles that imply intent
+        )
+        if (@($ctx.SkuList | Where-Object { $_ -in $standaloneSecurityAddOns }).Count -gt 0) { return $null }
 
         # Suppress if already flagged
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or

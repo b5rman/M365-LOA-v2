@@ -718,6 +718,34 @@
     "SPE_F5_SECCOMP": ["ATP_ENTERPRISE", "THREAT_INTELLIGENCE", "MDE_LITE", "WIN_DEF_ATP", "AAD_PREMIUM_P2", "ATA", "ADALLOM_S_STANDALONE", "INFORMATION_PROTECTION_COMPLIANCE"]
   },
   "planCapabilities": {
+    "AAD_PREMIUM": {
+      "EntraIdTier": "P1",
+      "Family": "Entra ID P1",
+      "Tier": "Add-on"
+    },
+    "AAD_PREMIUM_P2": {
+      "EntraIdTier": "P2",
+      "Family": "Entra ID P2",
+      "Tier": "Add-on"
+    },
+    "ADALLOM_STANDALONE": {
+      "CloudAppSecurity": true,
+      "Family": "Defender for Cloud Apps",
+      "MdcApps": true,
+      "Tier": "Add-on"
+    },
+    "ATA": {
+      "DefenderForIdentity": true,
+      "Family": "Defender for Identity",
+      "Mdi": true,
+      "Tier": "Add-on"
+    },
+    "ATP_ENTERPRISE": {
+      "DefenderForO365": true,
+      "Family": "Defender for Office 365 P1",
+      "MdoP1": true,
+      "Tier": "Add-on"
+    },
     "DEFENDER_SUITE_FLW": {
       "CloudAppSecurity": true,
       "DefenderForEndpoint": true,
@@ -940,6 +968,25 @@
       "EndpointDlp": true,
       "Family": "Purview Suite Business",
       "InsiderRisk": true,
+      "Tier": "Add-on"
+    },
+    "MDATP_XPLAT": {
+      "DefenderForEndpoint": true,
+      "Family": "Defender for Endpoint P2",
+      "MdeP1": true,
+      "MdeP2OrBusiness": true,
+      "Tier": "Add-on"
+    },
+    "MDE_LITE": {
+      "DefenderForEndpoint": true,
+      "Family": "Defender for Endpoint P1",
+      "MdeP1": true,
+      "Tier": "Add-on"
+    },
+    "MDE_SMB": {
+      "DefenderForEndpoint": true,
+      "Family": "Defender for Business",
+      "MdeP2OrBusiness": true,
       "Tier": "Add-on"
     },
     "O365_BUSINESS": {
@@ -1285,6 +1332,20 @@
       "Tier": "Enterprise",
       "WebApps": true,
       "WindowsEnterprise": false
+    },
+    "THREAT_INTELLIGENCE": {
+      "DefenderForO365": true,
+      "Family": "Defender for Office 365 P2",
+      "MdoP1": true,
+      "MdoP2": true,
+      "Tier": "Add-on"
+    },
+    "WIN_DEF_ATP": {
+      "DefenderForEndpoint": true,
+      "Family": "Defender for Endpoint P2",
+      "MdeP1": true,
+      "MdeP2OrBusiness": true,
+      "Tier": "Add-on"
     }
   },
   "planCapabilityAliases": {

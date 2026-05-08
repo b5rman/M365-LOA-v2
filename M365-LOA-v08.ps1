@@ -70,6 +70,34 @@ Import-Module "$PSScriptRoot\modules\SummaryEngine.psm1" -Force -DisableNameChec
 Import-Module "$PSScriptRoot\modules\ComplianceCollection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\ExcelWriter.psm1"   -Force -DisableNameChecking
 
+# ── Stale-class guard ────────────────────────────────────────────────────────
+# `using module .\modules\Classes.psm1` pins the [UserContext] type to the
+# session at first parse. Import-Module -Force reloads functions but NOT
+# classes. If Classes.psm1 was modified in a long-lived pwsh session, the new
+# property will be missing here and Build-UserContext fails silently with
+# `InvalidOperation: The property 'X' cannot be found on this object`,
+# producing a degraded report (e.g. scenario 226 will not fire).
+# Probe the most recently added properties; append to this list when adding more.
+$_requiredCtxProps = @(
+    'ManagedDeviceOldestSync',
+    'ManagedDeviceNewestSync',
+    'ManagedDeviceStaleCount',
+    'ManagedDeviceNeverSyncedCount'
+)
+$_probe = [UserContext]::new()
+$_missing = @($_requiredCtxProps | Where-Object { -not $_probe.PSObject.Properties[$_] })
+if ($_missing.Count -gt 0) {
+    Write-Host ""
+    Write-Host "ERROR: Stale [UserContext] class definition detected." -ForegroundColor Red
+    Write-Host "Missing properties: $($_missing -join ', ')" -ForegroundColor Red
+    Write-Host ""
+    Write-Host "PowerShell caches classes loaded via 'using module' for the lifetime" -ForegroundColor Yellow
+    Write-Host "of the session. Import-Module -Force does NOT reload them." -ForegroundColor Yellow
+    Write-Host "Close this pwsh window and start a fresh one, then re-run." -ForegroundColor Yellow
+    Write-Host ""
+    throw "Stale UserContext class cache. Restart pwsh and re-run."
+}
+
 # ==============================================================================
 # STAGE 1: INITIALIZATION
 # ==============================================================================
