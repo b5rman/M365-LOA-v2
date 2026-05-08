@@ -105,6 +105,8 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 1" "Copilot At Risk (zero usage, active in M365)" (& $catCount "Copilot At Risk") (& $catSavings "Copilot At Risk") ""
     & $addRow "Tier 1" "Shared Mailbox (no license needed under 50 GB)" (& $catCount "Shared Mailbox") (& $catSavings "Shared Mailbox") ""
     & $addRow "Tier 1" "Never Signed In (no Entra sign-in record)" (& $catCount "Never Signed In") (& $catSavings "Never Signed In") ""
+    & $addRow "Tier 1" "Shared Mailbox Candidate (UserMailbox acting as group endpoint)" (& $catCount "Shared Mailbox Candidate") (& $catSavings "Shared Mailbox Candidate") ""
+    & $addRow "Tier 1" "Automation Account (service-account UPN pattern or non-interactive auth)" (& $catCount "Automation Account") (& $catSavings "Automation Account") ""
     & $addRow "Tier 1" "Guest Users with Paid Licenses" (& $catCount "Guest Account Review") (& $catSavings "Guest Account Review") ""
     & $addRow "Tier 1" "Non-Human Premium (shared/room on premium suite)" (& $catCount "Non-Human Account Review") (& $catSavings "Non-Human Account Review") ""
     & $addRow "Tier 1" "Duplicate Licenses (standalone included in suite)" ((& $catCount "Duplicate Coverage") + (& $catCount "Overlapping License")) ((& $catSavings "Duplicate Coverage") + (& $catSavings "Overlapping License")) ""
@@ -112,7 +114,10 @@ function Build-ExecutiveSummary {
 
     # Note: "Copilot At Risk" is intentionally excluded from the Tier 1 subtotal.
     # It is advisory only (savings=0 by design), matching v0.7 behavior.
-    $tier1Savings = ($UserRows | Where-Object { $_.'Recommendation Category' -in @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review') } |
+    # 'Shared Mailbox Candidate' and 'Automation Account' added to Tier 1 -- both
+    # are full-reclaim recommendations (Tier=1 in their scenarios) so they belong
+    # in the Quick Wins subtotal alongside Never Signed In etc.
+    $tier1Savings = ($UserRows | Where-Object { $_.'Recommendation Category' -in @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review') } |
         Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Savings) { $tier1Savings = 0 }
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -145,10 +150,14 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "Business Premium Inversion (Standard + add-ons)" (& $catCount "Frankenstein Suite") (& $catSavings "Frankenstein Suite") ""
     & $addRow "Tier 2" "Windows License Waste (no Windows activation)" (& $catCount "Windows License Waste") "" ""
     & $addRow "Tier 2" "E5 Voice Review (0 PSTN calls)" (& $catCount "E5 Voice Review") (& $catSavings "E5 Voice Review") ""
+    & $addRow "Tier 2" "Teams Unbundling (zero Teams activity on bundled suite)" (& $catCount "Teams Unbundling") (& $catSavings "Teams Unbundling") ""
+    & $addRow "Tier 2" "Device Account / Stale Intune device reclaim" (& $catCount "Device Account Review") (& $catSavings "Device Account Review") ""
+    & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $catCount "Admin Review") (& $catSavings "Admin Review") ""
+    & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $catCount "Forwarding Mailbox") (& $catSavings "Forwarding Mailbox") ""
 
     $tier2Savings = ($UserRows | Where-Object {
         $_.'Estimated Annual Savings (EUR)' -gt 0 -and
-        $_.'Recommendation Category' -notin @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review')
+        $_.'Recommendation Category' -notin @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review')
     } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier2Savings) { $tier2Savings = 0 }
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -517,7 +526,9 @@ function Export-OptimizationSummaryText {
     $totalAnnualSpendWithPool = [math]::Round([decimal]$totalAnnualSpend + $unassignedPoolTotal, 2)
 
     # ── Tier 1 / Tier 2 subtotals ──
-    $tier1Cats = @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review')
+    # 'Shared Mailbox Candidate' and 'Automation Account' added to Tier 1 -- both
+    # are full-reclaim categories (Tier=1 in their scenarios) belonging in Quick Wins.
+    $tier1Cats = @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review')
     $tier1Total = ($UserRows | Where-Object { $_.'Recommendation Category' -in $tier1Cats } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Total) { $tier1Total = 0 }
     $tier1Total = [math]::Round($tier1Total, 2)
@@ -547,6 +558,25 @@ function Export-OptimizationSummaryText {
     $bizPremInversionSavings  = & $tagSavings '(^|\| )BUSINESS PREMIUM INVERSION'
     $frontlineRescueSavings   = & $tagSavings '(^|\| )FRONTLINE RESCUE'
     $teamsUnbundlingSavings   = & $catSavings "Teams Unbundling"
+    $teamsUnbundlingCount     = & $catCount   "Teams Unbundling"
+    # Categories that previously had no displayed line item but DO contribute to the Tier subtotals.
+    $neverSignedInSav         = & $catSavings "Never Signed In"
+    $sharedMbxCandSav         = & $catSavings "Shared Mailbox Candidate"
+    $sharedMbxCandCount       = & $catCount   "Shared Mailbox Candidate"
+    $automationSav            = & $catSavings "Automation Account"
+    $automationCatCount       = & $catCount   "Automation Account"
+    $guestPaidSav             = & $catSavings "Guest Account Review"
+    $guestPaidCount           = & $catCount   "Guest Account Review"
+    $nonHumanSav              = & $catSavings "Non-Human Account Review"
+    $nonHumanCount            = & $catCount   "Non-Human Account Review"
+    $exoShelfwareSav          = & $catSavings "Exchange Shelfware"
+    $exoShelfwareCount        = & $catCount   "Exchange Shelfware"
+    $deviceAcctSav            = & $catSavings "Device Account Review"   # mostly from INTUNE_DEVICE_STALE co-fires
+    $deviceAcctCount          = & $catCount   "Device Account Review"
+    $adminReviewSav           = & $catSavings "Admin Review"
+    $adminReviewCount         = & $catCount   "Admin Review"
+    $forwardingSav            = & $catSavings "Forwarding Mailbox"
+    $forwardingCount          = & $catCount   "Forwarding Mailbox"
 
     # ── Inactive mailbox count ──
     $inactiveMailboxCount = @($UserRows | Where-Object {
@@ -691,6 +721,12 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Copilot reclaim (zero usage/readiness) : $E$($copilotReclaimSav.ToString('N2'))  ($copilotReclaim users)")
     [void]$sb.AppendLine("    Copilot at risk (zero usage, active)   : $E$($copilotAtRiskSav.ToString('N2'))  ($copilotAtRisk users)  [advisory -- not in subtotal]")
     [void]$sb.AppendLine("    Shared mailbox (no license needed <50 GB) : $E$($sharedMbxSav.ToString('N2'))  ($sharedMbxCat flagged)")
+    [void]$sb.AppendLine("    Never signed in (no Entra sign-in record) : $E$($neverSignedInSav.ToString('N2'))  ($neverSignedIn flagged)")
+    [void]$sb.AppendLine("    Shared mailbox candidate (UserMbx as group endpoint) : $E$($sharedMbxCandSav.ToString('N2'))  ($sharedMbxCandCount flagged)")
+    [void]$sb.AppendLine("    Automation account (service-account pattern) : $E$($automationSav.ToString('N2'))  ($automationCatCount flagged)")
+    [void]$sb.AppendLine("    Guest with paid license            : $E$($guestPaidSav.ToString('N2'))  ($guestPaidCount flagged)")
+    [void]$sb.AppendLine("    Non-human premium (shared/room on premium) : $E$($nonHumanSav.ToString('N2'))  ($nonHumanCount flagged)")
+    [void]$sb.AppendLine("    Exchange shelfware (zero email)    : $E$($exoShelfwareSav.ToString('N2'))  ($exoShelfwareCount flagged)")
     [void]$sb.AppendLine("    Duplicate licenses (standalone in suite)  : $E$($duplicateSav.ToString('N2'))  ($duplicateCov flagged)")
     [void]$sb.AppendLine("    ----------------------------------------")
     [void]$sb.AppendLine("    Tier 1 Subtotal             : $E$($tier1Total.ToString('N2'))/yr  ($tier1Pct%)")
@@ -721,6 +757,10 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Web-Only Mailbox (EXO Plan 1, <2 GB)              : $E$($exoKioskSavings.ToString('N2'))  ($exoKioskDowngrade users)")
     [void]$sb.AppendLine("    Biz Std + Add-Ons -> Premium (cheaper)            : $E$($bizPremInversionSavings.ToString('N2'))  ($bizPremInversion users)")
     [void]$sb.AppendLine("    F-License blocked -> E1/Basic alternative         : $E$($frontlineRescueSavings.ToString('N2'))  ($frontlineRescue users)")
+    [void]$sb.AppendLine("    Teams Unbundling (zero Teams on bundled suite)    : $E$($teamsUnbundlingSavings.ToString('N2'))  ($teamsUnbundlingCount users)")
+    [void]$sb.AppendLine("    Device account / Stale Intune device reclaim     : $E$($deviceAcctSav.ToString('N2'))  ($deviceAcctCount users)")
+    [void]$sb.AppendLine("    Admin review (admin on paid productivity SKU)     : $E$($adminReviewSav.ToString('N2'))  ($adminReviewCount users)")
+    [void]$sb.AppendLine("    Forwarding mailbox                                : $E$($forwardingSav.ToString('N2'))  ($forwardingCount users)")
     [void]$sb.AppendLine("    ----------------------------------------")
     [void]$sb.AppendLine("    Tier 2 Subtotal             : $E$($tier2Total.ToString('N2'))/yr  ($tier2Pct%)")
     [void]$sb.AppendLine("")
