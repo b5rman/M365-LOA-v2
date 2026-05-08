@@ -482,17 +482,23 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx.DaysSinceNonInteractive = 2
         $ctx.LastNonInteractiveSignIn = '2025-03-27'
         $ctx.IsAdmin = $false
+        $ctx.ManagedDeviceCount = 1
+        $ctx.ManagedDeviceOldestSync = (Get-Date).AddDays(-200)   # last sync 200 days ago
         # Run 028 then 040 so 040 sees priorResults['DEVICE_ACCOUNT'] and bails.
-        $results = Invoke-Scenarios -Scenarios @($script:scenario028, $script:scenario040) -Context $ctx -TenantContext $script:tenant
+        $tenantWithDevices = @{} + $script:tenant
+        $tenantWithDevices['ManagedDevicesLoaded'] = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario028, $script:scenario040) -Context $ctx -TenantContext $tenantWithDevices
         $deviceAcct = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
         $deviceAcct | Should -Not -BeNullOrEmpty
         $deviceAcct.Savings | Should -Be 0
         $deviceAcct.Confidence | Should -Be 'Review'
         $deviceAcct.Priority | Should -Be 28
-        # Advisory tone -- no directive language. Old text said
-        # "Confirm the enrolled device is still in service before reclaiming
-        # the license." Reworded to advisory framing.
-        $deviceAcct.Text | Should -Match 'worth confirming before considering any license change'
+        # Advisory tone -- no directive language. The compact rec must:
+        # - use the 'Kiosk-shape account' header
+        # - include the dormant-only "Confirm device is still in service" caveat
+        # - never use the old directive "before reclaiming the license" phrasing
+        $deviceAcct.Text | Should -Match 'Kiosk-shape account'
+        $deviceAcct.Text | Should -Match 'Confirm device is still in service'
         $deviceAcct.Text | Should -Not -Match 'before reclaiming the license'
         # DORMANT and AUTOMATION_ACCOUNT must NOT fire on this account.
         ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
@@ -518,10 +524,16 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $r | Should -Not -BeNullOrEmpty
         $r.Priority | Should -Be 28
         $r.Savings | Should -Be 0
-        # Active-kiosk branch wording -- not the dormant "Confirm the enrolled device" framing
-        $r.Text | Should -Match 'authenticates via the enrolled device'
-        $r.Text | Should -Not -Match 'Confirm the enrolled device is still in service'
-        $r.Text | Should -Not -Match 'no Intune device is currently enrolled'
+        # Compact rec text -- 'Kiosk-shape account' header + actual device-sync data
+        $r.Text | Should -Match 'Kiosk-shape account'
+        $r.Text | Should -Match '1 device'   # uses the real ManagedDeviceCount value
+        # Active-kiosk path: no "Confirm device is still in service" caveat (only fires
+        # for dormant kiosks); no "no Intune device enrolled" wording (device is enrolled).
+        $r.Text | Should -Not -Match 'Confirm device is still in service'
+        $r.Text | Should -Not -Match 'no Intune device enrolled'
+        # Old verbose wording must be gone
+        $r.Text | Should -Not -Match 'SkuList contains only device-class licenses'
+        $r.Text | Should -Not -Match 'productivity entitlement'
     }
 
     It 'Does NOT fire DEVICE_ACCOUNT for user with only MDATP_XPLAT (regression: kiosk anchor must be INTUNE_A_D)' {
@@ -560,15 +572,17 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $r | Should -Not -BeNullOrEmpty
         $r.Priority | Should -Be 28
         $r.Savings | Should -Be 0
-        # No-device branch wording
-        $r.Text | Should -Match 'no Intune device is currently enrolled'
+        # No-device branch wording in the new compact format
+        $r.Text | Should -Match 'Kiosk-shape account'
+        $r.Text | Should -Match 'no Intune device enrolled'
         $r.Text | Should -Match 'Review whether a device was ever provisioned'
-        # Must NOT carry the (now-inaccurate) "authenticates via the enrolled device"
-        # framing or the dormant "Confirm the enrolled device is still in service" text.
-        $r.Text | Should -Not -Match 'authenticates via the enrolled device'
-        $r.Text | Should -Not -Match 'Confirm the enrolled device is still in service'
+        # Must NOT carry the dormant "Confirm device is still in service" caveat
+        # (only fires when there IS a device whose status needs verifying).
+        $r.Text | Should -Not -Match 'Confirm device is still in service'
         # Advisory tone -- no directive "release the license"
         $r.Text | Should -Not -Match 'release the license'
+        # Old verbose wording must be gone
+        $r.Text | Should -Not -Match 'SkuList contains only device-class licenses'
     }
 }
 
@@ -947,12 +961,12 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps' {
         ($results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }).Count   | Should -Be 1
         ($results | Where-Object { $_.Tag -in @('CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED') }).Count | Should -Be 0
         # And the DEVICE_ACCOUNT rec text should surface the policy-scope trade-off
-        # in advisory tone -- presenting the two paths (scope-exclude vs license-up)
-        # rather than prescribing a single "appropriate remediation".
+        # in advisory tone. Compact format: 'Typical path: scope-exclude (...);
+        # alternative: license up with Entra ID P1 + MDO P1.'
         $deviceRec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
-        $deviceRec.Text | Should -Match 'two paths exist'
-        $deviceRec.Text | Should -Match 'scope-exclude'
-        $deviceRec.Text | Should -Match 'extend Entra ID P1 / MDO P1 entitlements'
+        $deviceRec.Text | Should -Match 'Typical path: scope-exclude'
+        $deviceRec.Text | Should -Match 'license up with Entra ID P1 \+ MDO P1'
+        $deviceRec.Text | Should -Match 'in scope of'
         $deviceRec.Text | Should -Not -Match 'the appropriate remediation is'
     }
 }

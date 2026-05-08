@@ -44,22 +44,55 @@
         $nonDeviceSkus = @($ctx.SkuList | Where-Object { $_ -and ($_ -notin $deviceClassSkus) })
         if ($nonDeviceSkus.Count -gt 0) { return $null }
 
-        # Build CA/MDO policy-scope note when applicable. Advisory framing -- the LOA
-        # presents the trade-off (scope-exclude vs license-up) without prescribing one.
+        # Build the rec text from compact, data-driven fragments. The previous version
+        # had ~80 words of mostly boilerplate; this one uses the actual device-sync data
+        # we already collect and drops information already in adjacent CSV columns.
+
+        # 1. Device-state phrase (uses real ManagedDeviceCount / ManagedDeviceOldestSync)
+        $managedDevicesLoaded = if ($tenant -and $tenant.ContainsKey('ManagedDevicesLoaded')) { $tenant.ManagedDevicesLoaded } else { $false }
+        $deviceFragment = ''
+        if ($managedDevicesLoaded) {
+            if ($ctx.ManagedDeviceCount -eq 0) {
+                $deviceFragment = ' -- no Intune device enrolled'
+            } else {
+                $deviceWord = if ($ctx.ManagedDeviceCount -eq 1) { 'device' } else { 'devices' }
+                if ($ctx.ManagedDeviceOldestSync) {
+                    $daysSince = [math]::Round(([datetime]::UtcNow - [datetime]$ctx.ManagedDeviceOldestSync).TotalDays, 0)
+                    $syncDate  = ([datetime]$ctx.ManagedDeviceOldestSync).ToString('yyyy-MM-dd')
+                    $deviceFragment = " -- $($ctx.ManagedDeviceCount) $deviceWord, last sync $syncDate (${daysSince}d ago)"
+                } else {
+                    $deviceFragment = " -- $($ctx.ManagedDeviceCount) $deviceWord, sync date unknown"
+                }
+            }
+        }
+
+        # 2. Policy-scope phrase + advisory path-guidance (only when there's a scope to talk about)
         $caCount  = if ($ctx.CaPolicies) { @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count } else { 0 }
         $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
             @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
         } else { 0 }
-        $scopeNote = ""
+        $scopeFragment = ''
+        $pathFragment  = ''
         if ($caCount -gt 0 -or $mdoCount -gt 0) {
             $parts = @()
             if ($caCount  -gt 0) { $parts += "$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
             if ($mdoCount -gt 0) { $parts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
-            $scopeNote = " This account is in scope of $($parts -join ' and '). For non-interactive device accounts, two paths exist: scope-exclude the account from the policies, or extend Entra ID P1 / MDO P1 entitlements to keep enforcement in place. Device accounts are commonly excluded because they do not perform interactive sign-ins for the policies to enforce on."
+            $scopeFragment = " -- in scope of $($parts -join ' + ')"
+            $pathFragment  = ' Typical path: scope-exclude (CA can''t enforce on non-interactive accounts); alternative: license up with Entra ID P1 + MDO P1.'
+        }
+
+        # 3. Action conditional on device state
+        $actionFragment = ''
+        if ($managedDevicesLoaded) {
+            if ($ctx.ManagedDeviceCount -eq 0) {
+                $actionFragment = ' Review whether a device was ever provisioned.'
+            } elseif ($ctx.IsDormant) {
+                $actionFragment = ' Confirm device is still in service before any change.'
+            }
+            # Active kiosk with a recently-syncing device -- no extra action needed.
         }
 
         $E = [char]0x20AC
-        $skuListStr = $ctx.SkuList -join ', '
         $rec = [Recommendation]::new()
         $rec.Tag        = 'DEVICE_ACCOUNT'
         $rec.Category   = 'Device Account Review'
@@ -67,24 +100,7 @@
         $rec.Tier       = 2
         $rec.Confidence = 'Review'
         $rec.Savings    = 0
-
-        # Three text branches:
-        #   1. Device-data loaded AND 0 enrolled devices -- the "authenticates via the
-        #      enrolled device" framing is not accurate (there is no device); the
-        #      productive note is that a device was either never provisioned or
-        #      was unenrolled.
-        #   2. Dormant kiosk with enrolled device(s) -- existing wording.
-        #   3. Active kiosk with enrolled device(s) -- existing wording.
-        $managedDevicesLoaded = if ($tenant -and $tenant.ContainsKey('ManagedDevicesLoaded')) { $tenant.ManagedDevicesLoaded } else { $false }
-        if ($managedDevicesLoaded -and $ctx.ManagedDeviceCount -eq 0) {
-            $rec.Text = "Device-managed account: SkuList contains only device-class licenses ($skuListStr) and no productivity entitlement, but no Intune device is currently enrolled to this account. Review whether a device was ever provisioned for this license.$scopeNote Annual cost: $E$($ctx.AnnualCost.ToString('N2'))"
-        } elseif ($ctx.IsDormant) {
-            # Dormant kiosk -- advisory framing, no directive language
-            $rec.Text = "Device-managed account: SkuList contains only device-class licenses ($skuListStr) and no productivity entitlement. The 'no interactive sign-in' pattern is expected for shared/kiosk terminals authenticated by the device. Whether the enrolled device is still in service is worth confirming before considering any license change.$scopeNote Annual cost: $E$($ctx.AnnualCost.ToString('N2'))"
-        } else {
-            # Active kiosk: device is currently signing in / syncing -- no dormancy framing
-            $rec.Text = "Device-managed account: SkuList contains only device-class licenses ($skuListStr) and no productivity entitlement. The account authenticates via the enrolled device -- productivity workload activity is not expected.$scopeNote Annual cost: $E$($ctx.AnnualCost.ToString('N2'))"
-        }
+        $rec.Text       = "Kiosk-shape account (INTUNE_A_D only)$deviceFragment$scopeFragment.$pathFragment$actionFragment Annual cost: $E$($ctx.AnnualCost.ToString('N2'))."
 
         return $rec
     }
