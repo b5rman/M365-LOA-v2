@@ -48,25 +48,36 @@
             } catch {}
         }
 
-        # Build context-aware blockers list before suggesting alternatives
+        # Compact blocker list. Each entry names the constraint with the actionable
+        # detail; full pedagogical phrases like '(requires Entra ID P1)' are tightened
+        # to short parentheticals to keep the rec scannable.
         $blockers = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 2048) { [void]$blockers.Add("mailbox $([int]$ctx.MailboxSizeMB) MB (exceeds F-series 2 GB limit)") }
-        if ($ctx.ArchiveStatus -eq 'Active') { [void]$blockers.Add("active archive mailbox (F-series has no archive rights)") }
-        if ($ctx.HasCpcEnterprise) { [void]$blockers.Add("Cloud PC assigned (requires E3 minimum)") }
-        if ($ctx.ODSynced -gt 0) { [void]$blockers.Add("OneDrive sync active ($($ctx.ODSynced) files synced)") }
-        if ($ctx.CaPolicies) { [void]$blockers.Add("targeted by CA policies (requires Entra ID P1)") }
-        if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) { [void]$blockers.Add("covered by MDO policies (requires MDO P1)") }
+        if ($ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 2048) {
+            $mbDisp = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }
+            [void]$blockers.Add("mailbox $mbDisp (>F-series 2 GB)")
+        }
+        if ($ctx.ArchiveStatus -eq 'Active') { [void]$blockers.Add("active archive (no archive in F-series)") }
+        if ($ctx.HasCpcEnterprise)            { [void]$blockers.Add("Cloud PC assigned (needs E3+)") }
+        if ($ctx.ODSynced -gt 0)              { [void]$blockers.Add("OneDrive sync ($([int]$ctx.ODSynced) files)") }
+        if ($ctx.CaPolicies) {
+            $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
+            [void]$blockers.Add("$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) in scope (target needs Entra P1)")
+        }
+        if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
+            $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+            if ($mdoCount -gt 0) { [void]$blockers.Add("$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) in scope (target needs MDO P1)") }
+        }
 
-        $altText = if ($blockers.Count -gt 0) {
-            " Current usage constraints: $($blockers -join '; '). A web-only license (E1 or Business Basic) may be more appropriate than desktop apps, but verify whether the user accesses apps through other means (e.g., Cloud PC, Citrix, or web browser)."
+        $closingText = if ($blockers.Count -gt 0) {
+            " Right-size candidate: E1 or Business Basic. Constraints: $($blockers -join '; '). Verify access via Cloud PC / Citrix / web first."
         } else {
-            " A lighter license (E1, Business Basic) may be more appropriate if desktop apps are not needed."
+            " Right-size candidate: E1 or Business Basic if desktop apps are not needed."
         }
 
         $rec = [Recommendation]::new()
         $rec.Tag        = 'NEVER_ACTIVATED'
         $rec.Category   = 'Never Activated'
-        $rec.Text       = "User has an M365 Apps-bearing license but has never activated desktop Word, Excel, Outlook, or the other Office desktop apps on any tracked platform (Windows, Mac, iOS, Android). The Office activations report tracks click-to-run installs only -- web (OWA, Office for the web) and standalone mobile usage are tracked separately and may still be in use.$licenseAge$altText"
+        $rec.Text       = "Never activated desktop Office on any tracked platform -- web/mobile usage tracked separately and may still be active.$licenseAge$closingText"
         $rec.Savings    = 0
         $rec.Confidence = 'Medium'
         $rec.Tier       = 2
