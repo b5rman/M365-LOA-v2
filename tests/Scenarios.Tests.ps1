@@ -363,6 +363,11 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $deviceAcct.Savings | Should -Be 0
         $deviceAcct.Confidence | Should -Be 'Review'
         $deviceAcct.Priority | Should -Be 28
+        # Advisory tone -- no directive language. Old text said
+        # "Confirm the enrolled device is still in service before reclaiming
+        # the license." Reworded to advisory framing.
+        $deviceAcct.Text | Should -Match 'worth confirming before considering any license change'
+        $deviceAcct.Text | Should -Not -Match 'before reclaiming the license'
         # DORMANT and AUTOMATION_ACCOUNT must NOT fire on this account.
         ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
         ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
@@ -798,9 +803,14 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps' {
         $results = Invoke-Scenarios -Scenarios @($scenario028, $scenario040, $script:scenario110) -Context $ctx -TenantContext $script:tenant
         ($results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }).Count   | Should -Be 1
         ($results | Where-Object { $_.Tag -in @('CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED') }).Count | Should -Be 0
-        # And the DEVICE_ACCOUNT rec text should mention the policy-scope situation
+        # And the DEVICE_ACCOUNT rec text should surface the policy-scope trade-off
+        # in advisory tone -- presenting the two paths (scope-exclude vs license-up)
+        # rather than prescribing a single "appropriate remediation".
         $deviceRec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
-        $deviceRec.Text | Should -Match 'exclude the device account from the policy scope'
+        $deviceRec.Text | Should -Match 'two paths exist'
+        $deviceRec.Text | Should -Match 'scope-exclude'
+        $deviceRec.Text | Should -Match 'extend Entra ID P1 / MDO P1 entitlements'
+        $deviceRec.Text | Should -Not -Match 'the appropriate remediation is'
     }
 }
 

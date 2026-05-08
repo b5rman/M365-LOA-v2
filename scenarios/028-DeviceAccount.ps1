@@ -37,8 +37,8 @@
         $nonDeviceSkus = @($ctx.SkuList | Where-Object { $_ -and ($_ -notin $deviceClassSkus) })
         if ($nonDeviceSkus.Count -gt 0) { return $null }
 
-        # Build CA/MDO policy-scope note when applicable. The remediation for a
-        # kiosk in policy scope is to exclude the device account, not to license it.
+        # Build CA/MDO policy-scope note when applicable. Advisory framing -- the LOA
+        # presents the trade-off (scope-exclude vs license-up) without prescribing one.
         $caCount  = if ($ctx.CaPolicies) { @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count } else { 0 }
         $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
             @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
@@ -48,7 +48,7 @@
             $parts = @()
             if ($caCount  -gt 0) { $parts += "$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
             if ($mdoCount -gt 0) { $parts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
-            $scopeNote = " This account is in scope of $($parts -join ' and ') -- the appropriate remediation is to exclude the device account from the policy scope rather than purchase Entra ID P1 / MDO P1 add-ons."
+            $scopeNote = " This account is in scope of $($parts -join ' and '). For non-interactive device accounts, two paths exist: scope-exclude the account from the policies, or extend Entra ID P1 / MDO P1 entitlements to keep enforcement in place. Device accounts are commonly excluded because they do not perform interactive sign-ins for the policies to enforce on."
         }
 
         $E = [char]0x20AC
@@ -72,8 +72,8 @@
         if ($managedDevicesLoaded -and $ctx.ManagedDeviceCount -eq 0) {
             $rec.Text = "Device-managed account: SkuList contains only device-class licenses ($skuListStr) and no productivity entitlement, but no Intune device is currently enrolled to this account. Review whether a device was ever provisioned for this license.$scopeNote Annual cost: $E$($ctx.AnnualCost.ToString('N2'))"
         } elseif ($ctx.IsDormant) {
-            # Dormant kiosk: same wording as the prior 040-Dormant sub-tag
-            $rec.Text = "Device-managed account: SkuList contains only device-class licenses ($skuListStr) and no productivity entitlement. The 'no interactive sign-in' pattern is expected for shared/kiosk terminals authenticated by the device. Confirm the enrolled device is still in service before reclaiming the license.$scopeNote Annual cost: $E$($ctx.AnnualCost.ToString('N2'))"
+            # Dormant kiosk -- advisory framing, no directive language
+            $rec.Text = "Device-managed account: SkuList contains only device-class licenses ($skuListStr) and no productivity entitlement. The 'no interactive sign-in' pattern is expected for shared/kiosk terminals authenticated by the device. Whether the enrolled device is still in service is worth confirming before considering any license change.$scopeNote Annual cost: $E$($ctx.AnnualCost.ToString('N2'))"
         } else {
             # Active kiosk: device is currently signing in / syncing -- no dormancy framing
             $rec.Text = "Device-managed account: SkuList contains only device-class licenses ($skuListStr) and no productivity entitlement. The account authenticates via the enrolled device -- productivity workload activity is not expected.$scopeNote Annual cost: $E$($ctx.AnnualCost.ToString('N2'))"
