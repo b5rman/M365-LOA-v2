@@ -46,16 +46,35 @@
         $allNeverSynced = ($ctx.ManagedDeviceNeverSyncedCount -ge $ctx.ManagedDeviceCount)
         $allStale       = ($ctx.ManagedDeviceStaleCount       -ge $ctx.ManagedDeviceCount)
 
+        # Co-license enrichment: when the user also holds endpoint-Defender add-ons that
+        # only protect the same stale/never-synced device(s), surface that waste in the
+        # rec text. Savings stay at $deviceAnnual to avoid double-counting if 230-DefenderOverlap
+        # or other scenarios later fire on the same SKUs -- this is a text-only enrichment.
+        $endpointDefenderSkus = @('MDATP_XPLAT', 'WIN_DEF_ATP', 'MDE_LITE', 'MDE_SMB')
+        $coAnnual = 0
+        $coNames  = @()
+        foreach ($co in @($ctx.SkuList | Where-Object { $_ -in $endpointDefenderSkus })) {
+            $coMonthly = Get-SkuMonthlyPrice $co
+            if ($coMonthly -gt 0) {
+                $coAnnual += [math]::Round($coMonthly * 12, 2)
+                $coNames  += (Resolve-SkuFriendlyName $co)
+            }
+        }
+
         if ($allNeverSynced) {
             $verb = if ($ctx.ManagedDeviceCount -eq 1) { 'has' } else { 'have' }
+            $daysSinceEnroll = $null
             $enrolledNote = if ($ctx.ManagedDeviceOldestSync) {
-                $daysSince = [math]::Round(([datetime]::UtcNow - [datetime]$ctx.ManagedDeviceOldestSync).TotalDays, 0)
-                " (enrolled $daysSince days ago, never connected)"
+                $daysSinceEnroll = [math]::Round(([datetime]::UtcNow - [datetime]$ctx.ManagedDeviceOldestSync).TotalDays, 0)
+                " (enrolled $daysSinceEnroll days ago, never connected)"
             } else { ' (no sync record)' }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'INTUNE_DEVICE_NEVER_SYNCED'
             $rec.Category   = 'Intune Shelfware'
             $rec.Text       = "User has $($ctx.ManagedDeviceCount) enrolled Intune $deviceWord that $verb never synced$enrolledNote. Per-device Intune license (INTUNE_A_D) is paid but unused -- typically indicates a failed provisioning or undelivered hardware. Annual cost: $E$($deviceAnnual.ToString('N2'))."
+            if ($coAnnual -gt 0) {
+                $rec.Text += " The user also holds $E$($coAnnual.ToString('N2'))/yr in $($coNames -join ', ') covering the same never-connected $deviceWord -- consider reclaiming the full license stack."
+            }
             $rec.Savings    = $deviceAnnual
             $rec.Confidence = 'High'
             $rec.Tier       = 2
@@ -65,12 +84,17 @@
             $rec = [Recommendation]::new()
             $rec.Tag        = 'INTUNE_DEVICE_STALE'
             $rec.Category   = 'Intune Shelfware'
+            $daysSince = $null
             $oldestNote = if ($ctx.ManagedDeviceOldestSync) {
                 $daysSince = [math]::Round(([datetime]::UtcNow - [datetime]$ctx.ManagedDeviceOldestSync).TotalDays, 0)
                 $oldestStr = ([datetime]$ctx.ManagedDeviceOldestSync).ToString('yyyy-MM-dd')
                 " (last sync: $oldestStr, $daysSince days ago)"
             } else { '' }
             $rec.Text       = "User has $($ctx.ManagedDeviceCount) enrolled Intune $deviceWord but none have synced in the last 90 days$oldestNote. The $deviceWord may be retired or stuck -- consider reclaiming the per-device Intune license (INTUNE_A_D, $E$($deviceAnnual.ToString('N2'))/yr) or investigating the $deviceWord. Annual cost: $E$($deviceAnnual.ToString('N2'))."
+            if ($coAnnual -gt 0) {
+                $staleClause = if ($daysSince) { "the same $daysSince-day stale $deviceWord" } else { "the same stale $deviceWord" }
+                $rec.Text += " The user also holds $E$($coAnnual.ToString('N2'))/yr in $($coNames -join ', ') covering $staleClause -- consider reclaiming the full license stack."
+            }
             $rec.Savings    = $deviceAnnual
             $rec.Confidence = 'Medium'
             $rec.Tier       = 2
