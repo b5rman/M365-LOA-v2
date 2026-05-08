@@ -40,49 +40,76 @@
                 $results.Add($rec)
             }
 
-            # Partial coverage
-            if ($hasAnyDefenderCap) {
-                $missingDef = @()
-                if (-not $userCaps.MdoP2)          { $missingDef += "MDO P2" }
-                if (-not $userCaps.MdeP2OrBusiness) { $missingDef += "Endpoint P2" }
-                if (-not $userCaps.Mdi)             { $missingDef += "Identity" }
-                if (-not $userCaps.MdcApps)          { $missingDef += "Cloud Apps" }
-                if ($missingDef.Count -gt 0) {
-                    $rec = [Recommendation]::new()
-                    $rec.Tag = 'DEFENDER_REVIEW'
-                    $isE3orE5 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E[35]|ENTERPRISEPACK|ENTERPRISEPREMIUM|MICROSOFT365_E[35])' }).Count -gt 0
-                    # Detect standalone Defender / Entra P2 add-ons already stacked on the user.
-                    # When present, the customer is deliberately layering security; the rec text
-                    # should acknowledge that and frame the remaining gap as a consolidation
-                    # decision, not a fresh upgrade.
-                    $standaloneSecurityAddOns = @(
-                        'MDATP_XPLAT', 'WIN_DEF_ATP', 'MDE_LITE',
-                        'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE',
-                        'ATA',
-                        'ADALLOM_STANDALONE', 'ADALLOM_O365',
-                        'AAD_PREMIUM_P2',
-                        'DEFENDER_SUITE_FLW', 'IDENTITY_THREAT_PROTECTION'
-                    )
-                    $hasStandaloneSecurity = @($ctx.SkuList | Where-Object { $_ -in $standaloneSecurityAddOns }).Count -gt 0
-                    # Defender Suite for Business Premium add-on requires SPB (Microsoft 365
-                    # Business Premium) as the base license. The wording must reflect that
-                    # prerequisite -- recommending it to Business Basic/Standard or EXO Plan 1
-                    # users is misleading.
-                    $onBusinessPremise = ($onBusinessPrem -or $isE3orE5)
-                    $upgradeNote = if ($isE3orE5) {
-                        "Consider the Microsoft Defender Suite add-on or a full E5 upgrade if multiple add-ons are stacking up."
-                    } elseif ($hasStandaloneSecurity -and $onBusinessPrem) {
-                        "Standalone Defender add-ons already cover part of the stack -- consider whether the missing capabilities are worth adding, or consolidate via Defender Suite for Business Premium if multiple add-ons are stacking up."
-                    } elseif ($hasStandaloneSecurity) {
-                        "Standalone Defender add-ons already cover part of the stack -- consider whether the missing capabilities are worth adding. Note: the Microsoft Defender Suite for Business Premium add-on requires a Microsoft 365 Business Premium base license; if consolidation matters more than the a-la-carte stack, that upgrade would be the prerequisite."
-                    } elseif ($onBusinessPrem) {
-                        "Defender Suite for Business Premium may be a good fit."
-                    } else {
-                        "Closing the gap typically requires either Microsoft 365 E3+ (with the Microsoft Defender Suite add-on) or Microsoft 365 Business Premium (with the Defender Suite for Business Premium add-on)."
+            # DEFENDER_REVIEW: arbitrage analysis on stacked standalone Defender add-ons.
+            #
+            # An LOA is about right-sizing and reclaim, not security upsell. The previous
+            # logic fired DEFENDER_REVIEW for any user with partial Defender coverage
+            # (~658 firings in the Protection Unit tenant) and recommended adding the
+            # missing capabilities -- pure upsell framing with no number to act on.
+            #
+            # New logic: only fire when the user holds >=2 atomic Defender add-ons stacked
+            # on a base where Defender Suite consolidation is realistic (M365 E3 / SPB).
+            # Compute the actual arbitrage between the stack cost and the equivalent
+            # Defender Suite cost, and surface the delta as a real LOA finding.
+            #
+            # Users on Business Basic / Standard / EXO Plan 1 with stacked add-ons: no
+            # consolidation path without a base upgrade, so don't fire here -- that's
+            # out of LOA scope. Users on SPB/E3 with 0-1 add-ons: nothing to arbitrage,
+            # don't fire (drops the previous upsell-noise firings).
+            $atomicDefenderAddOns = @(
+                'MDATP_XPLAT', 'WIN_DEF_ATP', 'MDE_LITE',
+                'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE',
+                'ATA',
+                'ADALLOM_STANDALONE', 'ADALLOM_O365',
+                'AAD_PREMIUM_P2'
+            )
+            $userAddOns = @($ctx.SkuList | Where-Object { $_ -in $atomicDefenderAddOns })
+            if ($userAddOns.Count -ge 2) {
+                $isE3 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|ENTERPRISEPACK|MICROSOFT365_E3)' }).Count -gt 0
+                $isSPB = ($ctx.SkuList -contains 'SPB')
+                $suiteSku = $null
+                $suiteName = $null
+                if ($isE3) {
+                    $suiteSku  = 'IDENTITY_THREAT_PROTECTION'
+                    $suiteName = 'Microsoft Defender Suite (E3 base)'
+                } elseif ($isSPB) {
+                    $suiteSku  = 'M365_DEFENDER_SUITE_BUSINESS'
+                    $suiteName = 'Defender Suite for Business Premium'
+                }
+                if ($suiteSku) {
+                    [decimal]$stackAnnual = 0
+                    $stackNames = @()
+                    foreach ($a in $userAddOns) {
+                        $price = [decimal](Get-SkuMonthlyPrice $a)
+                        if ($price -gt 0) {
+                            $stackAnnual += [math]::Round($price * 12, 2)
+                            $stackNames  += $a
+                        }
                     }
-                    $rec.Text = "Partial Defender coverage. Missing: $($missingDef -join ', '). $upgradeNote"
-                    $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
-                    $results.Add($rec)
+                    [decimal]$suitePrice  = [decimal](Get-SkuMonthlyPrice $suiteSku)
+                    [decimal]$suiteAnnual = [math]::Round($suitePrice * 12, 2)
+                    if ($stackAnnual -gt 0 -and $suiteAnnual -gt 0 -and $stackNames.Count -ge 2) {
+                        $delta = [math]::Round($stackAnnual - $suiteAnnual, 2)
+                        $E = [char]0x20AC
+                        $rec = [Recommendation]::new()
+                        $rec.Tag      = 'DEFENDER_REVIEW'
+                        $rec.Category = 'Defender Coverage Review'
+                        $rec.Tier     = 2
+                        $rec.ComplianceCost = 0
+                        if ($delta -gt 0) {
+                            # Positive arbitrage -- consolidating saves money AND extends coverage
+                            $rec.Text       = "Defender add-on stack: $($stackNames -join ' + ') = $E$($stackAnnual.ToString('N2'))/yr. $suiteName ($E$($suiteAnnual.ToString('N2'))/yr) covers the same capabilities and adds the missing pieces (MDO P2, Identity, Cloud Apps). Consolidating saves $E$($delta.ToString('N2'))/yr."
+                            $rec.Savings    = $delta
+                            $rec.Confidence = 'High'
+                        } else {
+                            # Negative arbitrage -- stack is the cheaper path, suite would extend coverage
+                            $extra = [math]::Abs($delta)
+                            $rec.Text       = "Defender add-on stack: $($stackNames -join ' + ') = $E$($stackAnnual.ToString('N2'))/yr. $suiteName ($E$($suiteAnnual.ToString('N2'))/yr) would extend to the missing capabilities (MDO P2, Identity, Cloud Apps) for $E$($extra.ToString('N2'))/yr more. Current stack is the cheaper path if those are not needed."
+                            $rec.Savings    = 0
+                            $rec.Confidence = 'Review'
+                        }
+                        $results.Add($rec)
+                    }
                 }
             }
         }

@@ -2630,7 +2630,12 @@ Describe 'Scenario evaluation -- 140-SecurityGap extended' {
         $script:tenant140ext = New-TestTenantContext
     }
 
-    It 'Fires DEFENDER_REVIEW when user has partial Defender coverage (MdoP1 only, rest missing)' {
+    It 'Does NOT fire DEFENDER_REVIEW for partial coverage with no stacked add-ons (LOA-irrelevant)' {
+        # SPE_E3 user with MDO P1 capability but no atomic Defender add-ons in SkuList.
+        # Old logic fired DEFENDER_REVIEW with an upsell-style "consider adding MDO P2,
+        # Identity, Cloud Apps" message. New logic: no arbitrage opportunity (need >=2
+        # atomic add-ons stacked), so no DEFENDER_REVIEW. The customer's security
+        # posture is a separate question from license optimization.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3')
         $ctx.Capabilities = @{
@@ -2638,10 +2643,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap extended' {
             MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
         }
         $results = Invoke-Scenarios -Scenarios @($script:scenario140ext) -Context $ctx -TenantContext $script:tenant140ext
-        $defReview = $results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }
-        $defReview | Should -Not -BeNullOrEmpty
-        $defReview.Text | Should -Match 'MDO P2'
-        $defReview.Tier | Should -Be 3
+        ($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
     }
 
     It 'Does not fire for disabled account' {
@@ -2656,16 +2658,77 @@ Describe 'Scenario evaluation -- 140-SecurityGap extended' {
         $results.Count | Should -Be 0
     }
 
-    It 'SECURITY_GAP and DEFENDER_REVIEW are mutually exclusive -- partial coverage yields only DEFENDER_REVIEW' {
+    It 'Fires DEFENDER_REVIEW with positive arbitrage when E3 user has >=2 add-ons whose stack exceeds Defender Suite cost' {
+        # SPE_E3 + 4 atomic add-ons summing to ~EUR 176/yr vs IDENTITY_THREAT_PROTECTION
+        # at EUR 124.80/yr. Consolidation saves real money.
         $ctx = New-BaseUserContext
-        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.SkuList = @('SPE_E3','ATP_ENTERPRISE','WIN_DEF_ATP','ATA','ADALLOM_STANDALONE')
         $ctx.Capabilities = @{
             MdoP1 = $true; MdoP2 = $false; MdeP1 = $false
             MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
         }
         $results = Invoke-Scenarios -Scenarios @($script:scenario140ext) -Context $ctx -TenantContext $script:tenant140ext
-        ($results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }).Count   | Should -Be 0
-        ($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 1
+        $rec = $results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 2          # right-size, not compliance
+        $rec.Confidence | Should -Be 'High'
+        $rec.Savings | Should -BeGreaterThan 0
+        # Stack: 20.76 + 62.40 + 57.60 + 36.00 = 176.76; Suite: 124.80; delta = 51.96
+        $rec.Savings | Should -Be ([decimal]51.96)
+        $rec.Text | Should -Match 'Defender Suite \(E3 base\)'
+        $rec.Text | Should -Match 'Consolidating saves'
+        $rec.Text | Should -Not -Match 'consider whether the missing capabilities are worth adding'
+    }
+
+    It 'Fires DEFENDER_REVIEW with negative arbitrage (informational) when SPB user has light add-on stack' {
+        # SPB + 2 light add-ons -- stack is cheaper than Defender Suite for Business
+        # Premium, but we still fire so the consultant sees the trade-off (would
+        # extending coverage be worth EUR X/yr more?). Savings = 0, Confidence = Review.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB','MDATP_XPLAT','ADALLOM_STANDALONE')
+        $ctx.Capabilities = @{
+            MdoP1 = $true; MdoP2 = $false; MdeP1 = $true
+            MdeP2OrBusiness = $true; Mdi = $false; MdcApps = $true
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario140ext) -Context $ctx -TenantContext $script:tenant140ext
+        $rec = $results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0       # negative arbitrage -- no savings to report
+        # Stack: 52.20 + 36.00 = 88.20; Suite: 120.00; would cost 31.80 more
+        $rec.Text | Should -Match 'Defender Suite for Business Premium'
+        $rec.Text | Should -Match 'Current stack is the cheaper path'
+    }
+
+    It 'Does NOT fire DEFENDER_REVIEW for stacked add-ons on a base without consolidation path (e.g. EXO Plan 1)' {
+        # j.lambeau-style profile: ATP_ENTERPRISE + EXCHANGESTANDARD + MDATP_XPLAT.
+        # 2 atomic add-ons but base is EXO Plan 1 -- IDENTITY_THREAT_PROTECTION requires
+        # M365 E3 base, M365_DEFENDER_SUITE_BUSINESS requires SPB base. No arbitrage
+        # path exists without a base upgrade, which is out of LOA scope. Don't fire.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD','ATP_ENTERPRISE','MDATP_XPLAT')
+        $ctx.Capabilities = @{
+            MdoP1 = $true; MdoP2 = $false; MdeP1 = $true
+            MdeP2OrBusiness = $true; Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario140ext) -Context $ctx -TenantContext $script:tenant140ext
+        ($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+    }
+
+    It 'Does NOT fire DEFENDER_REVIEW for SPB user with no atomic Defender add-ons (LOA-irrelevant)' {
+        # Plain Business Premium user with the bundled MDO P1 + Defender for Business
+        # but no extras. Old logic told them "you don't have E5 security, consider
+        # adding it" -- the kind of upsell noise that was 40% of total firings.
+        # New logic: nothing to arbitrage, no LOA finding.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB')
+        $ctx.Capabilities = @{
+            MdoP1 = $true; MdoP2 = $false; MdeP1 = $true
+            MdeP2OrBusiness = $true; Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario140ext) -Context $ctx -TenantContext $script:tenant140ext
+        ($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
     }
 }
 
