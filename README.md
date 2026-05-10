@@ -36,7 +36,7 @@ generates per-user assessments.
 | Assigned Licenses | Graph v1.0 | SKU IDs and disabled plans per user |
 | Subscribed SKUs | Graph v1.0 | Tenant license inventory |
 
-### Optimization Checks (162 Scenarios across 60 files + Compliance Cost Tracking)
+### Optimization Checks (162 Scenarios across 61 files + Compliance Cost Tracking)
 
 #### Tier 0 — Unlicensed & Non-Human Accounts
 | # | Check | Description |
@@ -486,7 +486,16 @@ App registration\
 
 ## Version
 
-Current: **v0.8.5**
+Current: **v0.8.6**
+
+### v0.8.6 — Microsoft licensing source-of-truth alignment and heatmap polish
+
+- **Source-of-truth refactor**: 230-DefenderOverlap, 140-SecurityGap, and 080-FrontlinePipeline no longer carry their own hardcoded SKU friendly-name maps. All user-visible product names now resolve through `Resolve-SkuFriendlyName` against `M365SkuData.json`, so a Microsoft rename only needs a single JSON edit. Fixes a user-reported bug where `MDATP_XPLAT` was labelled "Defender for Endpoint Plan 1" when it is in fact Microsoft Defender for Endpoint **P2**
+- **Litigation-hold guard on SHARED_MBX_CANDIDATE**: 040-Dormant's distribution-style sub-tag now checks `-not $ctx.IsLitigationHold` before recommending conversion to a free SharedMailbox. License removal on a hold-bound mailbox triggers Microsoft's 30-day grace then permanent deletion — same invariant 010 and 020 already enforce
+- **E5 No-PSTN savings annotation**: 285-PurviewUnderutilized's `$_e5ToE3` lookup now includes `ENTERPRISEPREMIUM_NOPSTNCONF` → `ENTERPRISEPACK`, so users on Office 365 E5 without PSTN Conferencing see a savings figure in the rec text instead of a blank
+- **Heatmap subtitle accuracy**: 22 live scenario categories that previously fell through to a generic "Auto-detected category" subtitle on the heatmap tiles now show meaningful descriptions. Audited cross-reference between every `Recommendation.Category` emitted by `scenarios/*.ps1` and the heatmap's `$_autoTileDesc` map. Affected categories include Storage Warning, OneDrive Kiosk Risk, Defender Overlap, License Arbitrage, Cloud Licensing Health, Frankenstein Suite, Stale App Activation, and 15 more
+- **Assessment Guide enrichment**: 21 new `actionMap` entries added to the in-HTML Assessment Guide modal so the "Considerations" column shows full advisory text per category rather than the brief tile subtitle as a fallback
+- **Test coverage**: 329 → 350 tests. New regression tests for the litigation-hold guard, the MDATP_XPLAT P2 naming, PURVIEW_DLP_EXCLUDED suppression, and ENTERPRISEPREMIUM_NOPSTNCONF mapping
 
 ### v0.8.5 — Performance, security, and assessment accuracy
 
