@@ -2438,7 +2438,29 @@ function showTileGuide() {
     'Never Activated':'License was assigned but no app activations have been recorded on any platform (desktop, web, mobile). Verify the user has installed and signed into the required applications.',
     'Overlapping License':'Standalone license is redundant with an assigned suite, or the same SKU is assigned via both direct and group-based licensing. Review whether the overlap is intentional.',
     'Viral Cleanup':'Self-service or exploratory SKU (Teams Exploratory, Power Apps Viral, Flow Viral) assigned alongside a paid suite. May cause provisioning conflicts and should be removed.',
-    'Shared Mailbox Gap':'Unlicensed shared mailbox targeted by Conditional Access or Defender for Office 365 policies. Either assign the required entitlement (Entra P1, MDO P1) or exclude the mailbox from policy scope.'
+    'Shared Mailbox Gap':'Unlicensed shared mailbox targeted by Conditional Access or Defender for Office 365 policies. Either assign the required entitlement (Entra P1, MDO P1) or exclude the mailbox from policy scope.',
+    // Auto-tile categories (label = Recommendation.Category emitted by the scenario)
+    'Archive Waste':'Exchange Online Archiving add-on either redundant (suite already provides a 50 GB archive), assigned without an archive mailbox provisioned, or over-licensed for the actual archive size. Review whether the add-on is still required.',
+    'Business Premium Review':'Business Premium adds Intune device management, Entra ID P1, and Defender for Business over Business Standard. If no Intune enrollment or Conditional Access policy is in place, those premium features are unused. Verify before downgrading.',
+    'Cloud Licensing Health':'Trial or preview SKU still assigned. Review whether to convert to a paid subscription or remove the assignment before expiry.',
+    'Copilot Adoption':'Copilot license assigned. Review prerequisites (qualifying base license), actual usage signals (Word/Excel/Teams/Outlook), and any overlap with other AI add-ons (e.g., Teams Premium AI, Copilot Studio).',
+    'Defender Overlap':'Standalone Defender add-on (MDO P1/P2, MDE, Cloud Apps, or Identity) assigned to a user who already holds an E5 suite. The suite already includes equivalent capability — the standalone is redundant.',
+    'E3 to E1 Review':'E3 user with web/mobile-only app activity and a small mailbox. Office 365 E1 may provide equivalent functionality at a lower price (no desktop apps, 50 GB mailbox).',
+    'Exchange Kiosk Candidate':'User holds Exchange Online Plan 1 but only uses Outlook on the Web with a small mailbox. Exchange Online Kiosk (2 GB) may match the actual usage at a lower cost.',
+    'Exchange Shelfware':'Standalone Exchange Online plan assigned but zero email activity in the reporting period. Verify whether the mailbox is still in use.',
+    'EXO Right-Sizing':'User holds Exchange Online Plan 2 (100 GB mailbox) but actual mailbox use is well below the Plan 1 ceiling (50 GB) and there is no archive or litigation hold. Plan 1 may suffice.',
+    'F3 to F1 Review':'F3 user with no email and no OneDrive activity. F1 (Teams + SharePoint read-only) may match the actual usage profile. Note: F1 has no mailbox rights.',
+    'Forwarding Mailbox':'Mailbox is configured to forward inbound mail externally with little or no direct user activity. A Mail Contact or shared mailbox may be a more appropriate fit, depending on the use case.',
+    'Frankenstein Suite':'F-series license stacked with enough add-ons that the combined cost exceeds an E3 (or Business Basic + Apps exceeds Business Standard) suite. Consolidating into the bundled suite may be cheaper.',
+    'Intune Shelfware':'Intune entitlement is part of the user licensing but no enrolled devices were found. Either enroll the device(s), or move to a SKU without Intune.',
+    'License Arbitrage':'User holds an Enterprise SKU (E1, E3, Apps Enterprise) at a tenant size where the Business-family equivalent is still available (combined eligible seats under 250). Switching family may reduce per-seat cost while delivering equivalent functionality.',
+    'OneDrive Kiosk Risk':'F1/F3 user is approaching the 2 GB OneDrive Kiosk ceiling. Sync stops at the limit. Upgrading the user, or migrating files to a shared SharePoint location, may prevent data loss.',
+    'Power BI Review':'User holds both Power BI Premium Per User (PPU) and Power BI Pro. PPU is a superset of Pro — the Pro assignment is redundant unless intentionally retained for a specific licensing scenario.',
+    'SharePoint Underutilization':'E3/E5 user with no SharePoint activity in the reporting period. Verify whether the SharePoint entitlement is actually required for this user.',
+    'Stale App Activation':'Office apps were activated long ago but no current usage was detected. Review whether the desktop entitlement is still needed, or whether the user has moved off the device.',
+    'Storage Warning':'Mailbox is approaching its plan ceiling (50 GB on Plan 1, 100 GB on Plan 2, 2 GB on Kiosk) or OneDrive is approaching 1 TB. Mail flow or sync stops at the limit. Right-sizing, archive add-ons, or content cleanup may apply.',
+    'Unlicensed Data Risk':'Account is unlicensed but still has a mailbox and/or OneDrive with data. Microsoft purges unlicensed mailboxes after 30 days. Either re-license, convert to an Inactive Mailbox (requires Litigation Hold + qualifying license at the time of conversion), or accept the data loss timeline.',
+    'Usage Observation':'Per-workload observation on a user with standalone (non-suite) licensing. Examples: low Exchange or Teams volume, web/mobile-only, no app client detected. Informational — no automated savings, but worth a manual sanity check.'
   };
   let html = '<div style="width:100%;text-align:left">';
   html += '<h2 style="color:#3ddad7;margin-bottom:4px">Assessment Guide</h2>';
