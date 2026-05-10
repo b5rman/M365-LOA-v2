@@ -25,24 +25,27 @@
         $hasE5 = @($ctx.SkuList | Where-Object { $_ -in $e5Suites }).Count -gt 0
         if (-not $hasE5) { return $null }
 
-        # Standalone Defender add-ons that E5 already covers.
+        # Standalone Defender add-ons that E5 already covers. Friendly name is resolved
+        # via Resolve-SkuFriendlyName (reads M365SkuData.json) — single source of truth,
+        # avoids drift from hardcoded labels (prior versions had WIN_DEF_ATP / MDATP_XPLAT
+        # P1 / P2 swapped, surfacing wrong tier names in user-facing rec text).
         # INTENTIONAL EXCLUSIONS (do NOT add these — they are valid alongside E5):
         #   MDVM Premium add-on: E5 includes MDVM Core only; Premium tier (firmware/cert/browser assessments) requires standalone add-on + MDE P2 prerequisite
         #   Defender Experts for Hunting / XDR: managed service, not a software overlap; requires E5/MDE P2 as prerequisite
         #   Standalone MDO held unassigned at tenant level: legitimately purchased to license shared mailboxes (never appears in a user's SkuList)
-        $defenderAddOns = @{
-            'ATP_ENTERPRISE'           = 'Defender for Office 365 Plan 1'
-            'THREAT_INTELLIGENCE'      = 'Defender for Office 365 Plan 2'
-            'WIN_DEF_ATP'              = 'Defender for Endpoint Plan 2'
-            'MDATP_XPLAT'             = 'Defender for Endpoint Plan 1'
-            'ATA'                     = 'Defender for Identity'
-            'ADALLOM_STANDALONE'      = 'Defender for Cloud Apps'
-        }
+        $defenderAddOns = @(
+            'ATP_ENTERPRISE',       # MDO P1
+            'THREAT_INTELLIGENCE',  # MDO P2
+            'WIN_DEF_ATP',          # Microsoft Defender for Endpoint
+            'MDATP_XPLAT',          # MDE P2
+            'ATA',                  # Defender for Identity
+            'ADALLOM_STANDALONE'    # Defender for Cloud Apps
+        )
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         foreach ($sku in $ctx.SkuList) {
-            if ($defenderAddOns.ContainsKey($sku)) {
-                $addOnName = $defenderAddOns[$sku]
+            if ($defenderAddOns -contains $sku) {
+                $addOnName = Resolve-SkuFriendlyName $sku
                 $addOnPrice = Get-SkuMonthlyPrice $sku
                 $addOnAnnual = [math]::Round($addOnPrice * 12, 2)
 

@@ -1621,7 +1621,23 @@ Describe 'Scenario evaluation -- 230-DefenderOverlap' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario230) -Context $ctx -TenantContext $script:tenant
         $overlap = $results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
         $overlap.Count | Should -BeGreaterThan 0
-        ($overlap.Text -join ' ') | Should -Match 'Defender for Office 365 Plan 1'
+        ($overlap.Text -join ' ') | Should -Match 'Defender for Office 365'
+    }
+
+    It 'Surfaces correct tier name when E5 user has standalone MDATP_XPLAT (MDE P2, not P1)' {
+        # Regression test for the WIN_DEF_ATP / MDATP_XPLAT P1/P2 swap bug. Pre-fix the
+        # scenario hardcoded MDATP_XPLAT as "Defender for Endpoint Plan 1" — wrong: per
+        # Microsoft Learn licensing-service-plan-reference, MDATP_XPLAT is MDE P2 and
+        # WIN_DEF_ATP has no tier marker. Now the rec text resolves names via
+        # Resolve-SkuFriendlyName so the JSON canonical naming is the single source of truth.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'MDATP_XPLAT')
+        $ctx.AnnualCost = 900
+        $results = Invoke-Scenarios -Scenarios @($script:scenario230) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Microsoft Defender for Endpoint P2'
+        $rec.Text | Should -Not -Match 'Plan 1'
     }
 }
 
