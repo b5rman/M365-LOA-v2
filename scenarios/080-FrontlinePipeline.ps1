@@ -51,10 +51,12 @@
             if ($null -eq $ctx.MailboxSizeMB -or $ctx.MailboxSizeMB -lt 45000) {
                 $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
                 if ($tenantFamily -ne 'Enterprise') {
-                    $rescueSku = "O365_BUSINESS_ESSENTIALS"; $rescueTarget = "M365 Business Basic"
+                    $rescueSku = "O365_BUSINESS_ESSENTIALS"
                 } else {
-                    $rescueSku = "STANDARDPACK"; $rescueTarget = "Office 365 E1"
+                    $rescueSku = "STANDARDPACK"
                 }
+                # Friendly name resolved from M365SkuData.json (single source of truth).
+                $rescueTarget = Resolve-SkuFriendlyName $rescueSku
                 $rescuePrice = Get-SkuMonthlyPrice $rescueSku
                 # Compliance add-on netting: neither E1 nor Business Basic includes Entra P1 or MDO P1
                 [decimal]$compAddon = 0; $complianceNote = ""

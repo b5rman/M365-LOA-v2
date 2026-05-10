@@ -80,20 +80,9 @@
                     $suiteName = 'Defender Suite for Business Premium'
                 }
                 if ($suiteSku) {
-                    # Friendly product names per Microsoft Learn licensing-service-plan-reference
-                    # (single source of truth -- do NOT inject P-tier markers Microsoft does not use).
-                    $defenderProductNames = @{
-                        'MDATP_XPLAT'          = 'Microsoft Defender for Endpoint P2'
-                        'WIN_DEF_ATP'          = 'Microsoft Defender for Endpoint'
-                        'DEFENDER_ENDPOINT_P1' = 'Microsoft Defender for Endpoint P1'
-                        'ATP_ENTERPRISE'       = 'Microsoft Defender for Office 365 (Plan 1)'
-                        'THREAT_INTELLIGENCE'  = 'Microsoft Defender for Office 365 (Plan 2)'
-                        'ATA'                  = 'Microsoft Defender for Identity'
-                        'ADALLOM_STANDALONE'   = 'Microsoft Defender for Cloud Apps'
-                        'ADALLOM_O365'         = 'Microsoft Defender for Cloud Apps for Office 365'
-                        'AAD_PREMIUM_P2'       = 'Microsoft Entra ID P2'
-                    }
                     # Suite-vs-stack capability map (internal tracking -- not user-visible text).
+                    # Friendly product names for $stackNames are resolved via Resolve-SkuFriendlyName
+                    # (reads M365SkuData.json -- single source of truth, no hardcoded names to drift).
                     # MDATP_XPLAT and WIN_DEF_ATP both deliver the WINDEFATP service plan
                     # (full MDE feature set), so both cover the Suite's MDE-P2 capability.
                     # DEFENDER_ENDPOINT_P1 only delivers MDE_LITE (P1 features) -- does NOT
@@ -115,7 +104,7 @@
                         $price = [decimal](Get-SkuMonthlyPrice $a)
                         if ($price -gt 0) {
                             $stackAnnual += [math]::Round($price * 12, 2)
-                            $stackNames  += if ($defenderProductNames.ContainsKey($a)) { $defenderProductNames[$a] } else { $a }
+                            $stackNames  += Resolve-SkuFriendlyName $a
                         }
                         if ($atomicCovers.ContainsKey($a)) { [void]$alreadyCovered.Add($atomicCovers[$a]) }
                     }
