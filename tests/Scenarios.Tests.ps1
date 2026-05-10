@@ -420,6 +420,27 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0
     }
 
+    It 'Does NOT fire SHARED_MBX_CANDIDATE when mailbox is on Litigation Hold (data-loss prevention)' {
+        # Regression test: SHARED_MBX_CANDIDATE recommends "convert to free SharedMailbox"
+        # which removes the license. Microsoft triggers a 30-day destruction timer when a
+        # license is removed from a litigation-hold mailbox. Same data-loss class as 010
+        # and 020 already guard against. The sub-tag MUST suppress on IsLitigationHold=true.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 286
+        $ctx.AnnualCost = 114.96
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 1500   # high inbound, would otherwise match group-receive shape
+        $ctx.MailboxSizeMB = 4800
+        $ctx.IsLitigationHold = $true   # the guard under test
+        $ctx.HasAnyActivity = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0
+    }
+
     It 'Fires STALE_SIGNIN (not DORMANT) when interactive activity exists despite no sign-in' {
         # Counterpart test: real interactive activity (EmailSend>0, Teams use, etc.)
         # MUST still trip STALE_SIGNIN with savings=0 -- the user IS active, just

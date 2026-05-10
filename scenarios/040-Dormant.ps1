@@ -102,7 +102,7 @@
         # Sub-tag detection — more specific finding replaces the generic DORMANT base.
         # NOTE: device-class kiosk accounts (DEVICE_ACCOUNT) are now handled by
         # 028-DeviceAccount.ps1, which runs before this scenario. The early-exit
-        # at the top of Evaluate suppresses the dormant flow when 035 already fired.
+        # at the top of Evaluate suppresses the dormant flow when 028 already fired.
         $hasSubTag = $false
 
         # Automation account: non-interactive sign-in recent but interactive dormant
@@ -162,9 +162,14 @@
         # strip the mailbox of MDO P1 entitlement (license carries the entitlement, not the
         # mailbox object). Surface that trade-off in the rec text and adjust the savings
         # figure to reflect the realistic 'convert + retain MDO P1 add-on' net.
+        # Litigation-hold guard: SHARED_MBX_CANDIDATE recommends "convert to free SharedMailbox"
+        # which removes the user's license. Removing a license from a mailbox under litigation
+        # hold triggers Microsoft's 30-day grace period, after which content is permanently
+        # deleted. 010 and 020 enforce this guard explicitly; 040's sub-tag must too.
         if (-not $hasSubTag -and
             $ctx.MailboxType -eq 'UserMailbox' -and
             -not $ctx.IsAdmin -and
+            -not $ctx.IsLitigationHold -and
             $ctx.EmailSend -eq 0 -and
             [int]$ctx.EmailReceive -gt 100 -and
             [decimal]$ctx.MailboxSizeMB -gt 100) {

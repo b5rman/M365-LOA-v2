@@ -228,9 +228,10 @@
                 # actionable. Savings stays 0 to avoid bleeding into Tier 2 subtotals
                 # (this is a Tier 3 advisory rec, not a right-sizing claim).
                 $_e5ToE3 = @{
-                    'SPE_E5'          = 'SPE_E3'
-                    'MICROSOFT365_E5' = 'MICROSOFT365_E3'
-                    'ENTERPRISEPREMIUM' = 'ENTERPRISEPACK'
+                    'SPE_E5'                       = 'SPE_E3'
+                    'MICROSOFT365_E5'              = 'MICROSOFT365_E3'
+                    'ENTERPRISEPREMIUM'            = 'ENTERPRISEPACK'
+                    'ENTERPRISEPREMIUM_NOPSTNCONF' = 'ENTERPRISEPACK'
                 }
                 $_userE5Sku = @($ctx.SkuList | Where-Object { $_e5ToE3.ContainsKey($_) }) | Select-Object -First 1
                 $savingsNote = ''
