@@ -26,17 +26,21 @@
         $daysSinceSignIn = $ctx.DaysSinceSignIn
         $inactiveDays = if ($tenant -and $tenant.ContainsKey('InactiveSignInDays')) { $tenant.InactiveSignInDays } else { 30 }
 
-        # Policy dependency note (CA/MDO) with counts
-        $policyNotes = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.CaPolicies) {
-            $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
-            [void]$policyNotes.Add("$caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) (requires Entra ID P1)")
-        }
-        if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
-            $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
-            if ($mdoCount -gt 0) { [void]$policyNotes.Add("$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) (requires MDO P1)") }
-        }
-        $policyWarning = if ($policyNotes.Count -gt 0) { " Note: this user is covered by $($policyNotes -join ' and '). Removing the license may affect security/compliance posture -- review policy dependencies before acting." } else { "" }
+        # Policy dependency note (CA/MDO) -- compact form. Only include the "(Entra P1 /
+        # MDO P1 required)" suffix for capabilities the user does NOT already have via
+        # their current license stack; otherwise the note misleadingly implies missing
+        # entitlement (e.g., F3 + F5 Security Add-on already includes Entra P2 + MDO P2).
+        $caCount = if ($ctx.CaPolicies) { @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count } else { 0 }
+        $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
+            @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+        } else { 0 }
+        $_hasEntraP1Plus = $ctx.Capabilities -and $ctx.Capabilities.ContainsKey('EntraIdTier') -and ($ctx.Capabilities['EntraIdTier'] -in @('P1','P2'))
+        $_hasMdoP1Plus   = $ctx.Capabilities -and (($ctx.Capabilities['MdoP1'] -eq $true) -or ($ctx.Capabilities['MdoP2'] -eq $true))
+        $_pParts = @(); $_rParts = @()
+        if ($caCount  -gt 0) { $_pParts += "$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })";   if (-not $_hasEntraP1Plus) { $_rParts += 'Entra P1' } }
+        if ($mdoCount -gt 0) { $_pParts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"; if (-not $_hasMdoP1Plus)   { $_rParts += 'MDO P1' } }
+        $_reqText = if ($_rParts.Count -gt 0) { " ($($_rParts -join ' / ') required)" } else { '' }
+        $policyWarning = if ($_pParts.Count -gt 0) { " In scope of $($_pParts -join ' + ')$_reqText -- review scope before reclaiming." } else { "" }
 
         # Service account UPN pattern detection
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
@@ -81,8 +85,15 @@
             $niNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
                 " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
             } else { "" }
+            # Sign-in log retention: Entra Free retains 7 days, P1 retains 30 days, P2 retains
+            # 90 days. The signInActivity.lastSignInDateTime API extends this to ~1 year, but
+            # very old dates (>365 days) are at the edge of report fidelity. Surface a verify
+            # caveat past that horizon -- the precise date may be approximate.
+            $retentionNote = if ([int]$daysSinceSignIn -gt 365) {
+                ' Note: sign-in record dates beyond ~1 year may exceed Entra log retention; verify in the Entra Admin Center if a precise last-sign-in date matters for the decision.'
+            } else { '' }
             $baseRec = [Recommendation]::new()
-            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote The license may be a candidate for removal or reassignment.$policyWarning$costSuffix"
+            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote The license may be a candidate for removal or reassignment.$policyWarning$costSuffix$retentionNote"
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
             $baseRec.Confidence = 'High'
             $baseRec.Tier       = 1
@@ -175,11 +186,11 @@
                 # and truncate the decimal result.
                 $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
                 $netSavings = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
-                $rec2.Text = "This UserMailbox shows the shape of a group / distribution endpoint -- 0 outbound, $([int]$ctx.EmailReceive) inbound over the last ${rpDays} days, $mbDisplay stored, no interactive sign-in for $daysSinceSignIn days. Two paths are available: (a) convert to a SharedMailbox and retain a standalone Defender for Office 365 P1 add-on (about $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policies that currently cover this mailbox stay enforceable -- net annual savings $([char]0x20AC)$($netSavings.ToString('N2')); or (b) convert to a SharedMailbox, scope-exclude it from MDO policies, and accept the protection trade-off -- net annual savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). Conditional Access policies do not apply once the mailbox has no interactive sign-ins. The conservative figure ($([char]0x20AC)$($netSavings.ToString('N2'))/yr) is shown."
+                $rec2.Text = "Group/distribution shape -- 0 sent, $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay, no sign-in for ${daysSinceSignIn}d -- in MDO scope. Convert to SharedMailbox + retain Defender for O365 P1 ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) to keep policies enforceable: net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Scope-excluding from MDO instead recovers full $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr."
                 $rec2.Savings    = $netSavings
                 $rec2.Confidence = 'High'
             } else {
-                $rec2.Text = "This UserMailbox shows the shape of a group / distribution endpoint -- 0 outbound, $([int]$ctx.EmailReceive) inbound over the last ${rpDays} days, $mbDisplay stored, no interactive sign-in for $daysSinceSignIn days. Consider converting to a SharedMailbox: shared mailboxes are free under 50 GB and preserve the existing primary SMTP and aliases so any mail-routing dependencies stay intact. Conditional Access policies do not apply once the mailbox has no interactive sign-ins. Annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
+                $rec2.Text = "Group/distribution shape -- 0 sent, $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay, no sign-in for ${daysSinceSignIn}d. Convert to SharedMailbox: free under 50 GB, primary SMTP and aliases preserved. Annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
                 $rec2.Savings    = $ctx.AnnualCost
                 $rec2.Confidence = 'High'
             }

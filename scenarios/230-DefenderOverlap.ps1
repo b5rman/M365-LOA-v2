@@ -9,8 +9,19 @@
         if ($ctx.SkuList.Count -lt 2) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
-        # E5 suites that include both MDE P2 and MDO P2
-        $e5Suites = @('SPE_E5','MICROSOFT365_E5','ENTERPRISEPREMIUM','ENTERPRISEPREMIUM_NOPSTNCONF')
+        # E5-equivalent bases that bundle MDO P2 + MDE P2 + Identity + Cloud Apps. Any of
+        # these alongside a standalone Defender add-on = overlap. Prior list only included
+        # the 4 core E5 suite SKUs and silently missed users with E5-Security-as-add-on
+        # (IDENTITY_THREAT_PROTECTION on E3, M365_DEFENDER_SUITE_BUSINESS on SPB, F5_SEC
+        # on F-series). Real money on the table for redundant licenses in those tenants.
+        $e5Suites = @(
+            'SPE_E5','MICROSOFT365_E5','ENTERPRISEPREMIUM','ENTERPRISEPREMIUM_NOPSTNCONF',
+            'IDENTITY_THREAT_PROTECTION',                  # Microsoft 365 E5 Security (E3 add-on)
+            'IDENTITY_THREAT_PROTECTION_FOR_EMS_E5',       # E5 Security for EMS E5
+            'M365_DEFENDER_SUITE_BUSINESS',                # Defender Suite for Business Premium
+            'SPE_F5_SEC',                                  # Microsoft 365 F5 Security Add-on
+            'SPE_F5_SECCOMP'                               # Microsoft 365 F5 Security + Compliance Add-on
+        )
         $hasE5 = @($ctx.SkuList | Where-Object { $_ -in $e5Suites }).Count -gt 0
         if (-not $hasE5) { return $null }
 
@@ -34,11 +45,10 @@
                 $addOnName = $defenderAddOns[$sku]
                 $addOnPrice = Get-SkuMonthlyPrice $sku
                 $addOnAnnual = [math]::Round($addOnPrice * 12, 2)
-                $e5Name = Resolve-SkuFriendlyName ($ctx.SkuList | Where-Object { $_ -in $e5Suites } | Select-Object -First 1)
 
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'DEFENDER_OVERLAP'
-                $rec.Text = "Standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) assigned alongside $e5Name, which already includes this capability. The add-on appears redundant -- the standalone license may be removable. Potential annual savings: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"
+                $rec.Text = "Standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) assigned alongside an E5 suite that already includes this capability. The add-on appears redundant -- the standalone license may be removable. Potential annual savings: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"
                 $rec.Savings = $addOnAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }

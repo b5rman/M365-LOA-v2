@@ -49,14 +49,14 @@
             if ($kioskNeedsP1) {
                 $caCount = @($ctx.CaPolicies -split ';').Count
                 $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
-                $compParts += "Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) for $caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })"
+                $compParts += "Entra P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) for $caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })"
             }
             if ($kioskNeedsMdo) {
                 $mdoCount = @($ctx.MdoPolicyCoverage -split ';').Count
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
                 $compParts += "MDO P1 ($([char]0x20AC)$($mdoPrice.ToString('N2'))/mo) for $mdoCount Defender $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"
             }
-            $kioskCompNote = " Note: Exchange Kiosk does not include $($compParts -join ' or ') -- add these to maintain compliance coverage, or exclude the user from the policies."
+            $kioskCompNote = " Exchange Kiosk lacks $($compParts -join ' and ') -- add to retain coverage or exclude from scope."
         }
 
         $emailVolume = if ($ctx.EmailTotal -gt 0) { ", $($ctx.EmailTotal) emails ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)" } else { "" }

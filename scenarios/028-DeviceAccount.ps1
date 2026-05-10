@@ -87,9 +87,20 @@
             if ($ctx.ManagedDeviceCount -eq 0) {
                 $actionFragment = ' Review whether a device was ever provisioned.'
             } elseif ($ctx.IsDormant) {
-                $actionFragment = ' Confirm device is still in service before any change.'
+                # Suppress the "confirm device is still in service" caution when
+                # 226-IntuneDeviceStale will fire (all enrolled devices already
+                # stale or never-synced) -- it gives a definitive reclaim path
+                # and the soft caution would contradict it.
+                $stale = [int]$ctx.ManagedDeviceStaleCount
+                $never = [int]$ctx.ManagedDeviceNeverSyncedCount
+                $count = [int]$ctx.ManagedDeviceCount
+                $allStale = ($count -gt 0) -and (($stale -ge $count) -or ($never -ge $count))
+                if (-not $allStale) {
+                    $actionFragment = ' Confirm device is still in service before any change.'
+                }
             }
-            # Active kiosk with a recently-syncing device -- no extra action needed.
+            # Active device-managed account with a recently-syncing device --
+            # no extra action needed.
         }
 
         $E = [char]0x20AC
@@ -100,7 +111,7 @@
         $rec.Tier       = 2
         $rec.Confidence = 'Review'
         $rec.Savings    = 0
-        $rec.Text       = "Kiosk-shape account (INTUNE_A_D only)$deviceFragment$scopeFragment.$pathFragment$actionFragment Annual cost: $E$($ctx.AnnualCost.ToString('N2'))."
+        $rec.Text       = "Device-managed account$deviceFragment$scopeFragment.$pathFragment$actionFragment Annual cost: $E$($ctx.AnnualCost.ToString('N2'))."
 
         return $rec
     }

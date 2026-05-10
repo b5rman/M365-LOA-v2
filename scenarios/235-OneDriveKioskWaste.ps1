@@ -8,6 +8,16 @@
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
 
+        # Suppress when a Tier 1 reclaim category has already fired -- the "if storage
+        # needs continue to grow" framing assumes ongoing user activity. For dormant /
+        # never-signed-in / no-activity / disabled / stale-signin / device-only / automation
+        # accounts, storage growth is not happening; the rec becomes upsell noise on top
+        # of the headline reclaim. Same suppression pattern as 142 and 280.
+        if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
+            $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DEVICE_ACCOUNT') -or
+            $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or $priorResults.ContainsKey('DORMANT_ADMIN')) { return $null }
+
         # Only frontline SKUs with OneDrive Kiosk (2 GB)
         $kioskSkus = @('SPE_F1','DESKLESSPACK')
         $hasKioskSku = @($ctx.SkuList | Where-Object { $_ -in $kioskSkus }).Count -gt 0

@@ -36,8 +36,13 @@
                 $ppuAnnSavings = [math]::Round($ppuSavings * 12, 2)
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'PBI_OVERLAP'
-                $rec.Text = "Has full Power BI Premium Per User ($([char]0x20AC)$($ppuPrice.ToString('N2'))/mo) but already gets Power BI Pro from their base suite. Swapping to the PPU Add-On ($([char]0x20AC)$($ppuAddonPrice.ToString('N2'))/mo), which layers Premium features on top of the included Pro, may be worth considering. Potential savings: $([char]0x20AC)$($ppuSavings.ToString('N2'))/mo ($([char]0x20AC)$($ppuAnnSavings.ToString('N2'))/yr)."
-                $rec.Savings = $ppuAnnSavings; $rec.Confidence = 'High'; $rec.Tier = 2
+                # Per Microsoft Learn (NotebookLM Q7): PPU + Pro can be intentional --
+                # Microsoft offers a "PPU add-on" billing model that requires Pro as the
+                # base. We cannot tell from SKU partnumbers alone whether a user holds
+                # standalone PPU + included Pro by mistake or by deliberate billing
+                # choice. Confidence is Review until consultant confirms.
+                $rec.Text = "Has full Power BI Premium Per User ($([char]0x20AC)$($ppuPrice.ToString('N2'))/mo) and already gets Power BI Pro from their base suite. Swapping to the PPU Add-On ($([char]0x20AC)$($ppuAddonPrice.ToString('N2'))/mo), which layers Premium features on top of the included Pro, may be worth considering. Note: Microsoft permits PPU + Pro to coexist intentionally via the PPU add-on billing model -- verify the assignment is not deliberate before changing. Potential savings: $([char]0x20AC)$($ppuSavings.ToString('N2'))/mo ($([char]0x20AC)$($ppuAnnSavings.ToString('N2'))/yr)."
+                $rec.Savings = $ppuAnnSavings; $rec.Confidence = 'Review'; $rec.Tier = 2
                 $results.Add($rec)
             }
         }
@@ -47,8 +52,11 @@
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_OVERLAP'
-            $rec.Text = "User has both Power BI Premium Per User and Power BI Pro. Premium Per User is a superset of Pro -- the separate Pro license may be removable. Annual savings: $([char]0x20AC)$($pbiProCost.ToString('N2'))"
-            $rec.Savings = $pbiProCost; $rec.Confidence = 'High'; $rec.Tier = 2
+            # Per Microsoft Learn (NotebookLM Q7): PPU is a superset of Pro but Microsoft
+            # does NOT auto-deactivate Pro -- both can coexist intentionally (Pro + PPU
+            # add-on billing). Lower confidence until consultant confirms intent.
+            $rec.Text = "User has both Power BI Premium Per User and Power BI Pro. Premium Per User is a superset of Pro, so the separate Pro license appears removable. Note: Microsoft permits PPU + Pro to coexist intentionally via the PPU add-on billing model -- verify before removing. Annual savings if independent: $([char]0x20AC)$($pbiProCost.ToString('N2'))"
+            $rec.Savings = $pbiProCost; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }
 

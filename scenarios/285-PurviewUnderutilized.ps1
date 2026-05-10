@@ -76,9 +76,13 @@
         }
         if ($ctx.MdoCoverageNonBuiltIn) { [void]$e5Workloads.Add("MDO protection ($($ctx.MdoPolicySummary))") }
         if ($ctx.Capabilities) {
-            if ($ctx.Capabilities['MdeP2'] -eq $true) { [void]$e5Workloads.Add("Defender for Endpoint P2") }
-            if ($ctx.Capabilities['MCAS'] -eq $true) { [void]$e5Workloads.Add("Defender for Cloud Apps") }
-            if ($ctx.Capabilities['DefenderIdentity'] -eq $true -and $ctx.IsAdmin) { [void]$e5Workloads.Add("Defender for Identity (admin)") }
+            # Use the field names actually emitted by Merge-UserCapabilities (Helpers.psm1).
+            # Prior code referenced 'MdeP2'/'MCAS'/'DefenderIdentity' which never exist on
+            # the merged capability map, so these checks were silently dead for E5 / F5_SEC /
+            # IDENTITY_THREAT_PROTECTION users since the day the code was written.
+            if ($ctx.Capabilities['MdeP2OrBusiness'] -eq $true) { [void]$e5Workloads.Add("Defender for Endpoint P2") }
+            if ($ctx.Capabilities['CloudAppSecurity'] -eq $true) { [void]$e5Workloads.Add("Defender for Cloud Apps") }
+            if ($ctx.Capabilities['DefenderForIdentity'] -eq $true -and $ctx.IsAdmin) { [void]$e5Workloads.Add("Defender for Identity (admin)") }
         }
         $e5WorkloadNote = if ($e5Workloads.Count -gt 0) {
             " E5 workloads detected for this user: $($e5Workloads -join '; '). Downgrading to E3 would remove these capabilities."
@@ -200,7 +204,16 @@
                     return $rec
                 }
 
-                # User NOT in any detected DLP scope -- genuine per-user finding
+                # FIX A: Suppress when the user has any non-Purview E5 justification
+                # (Teams Phone calls, Audio Conferencing, Risk-CA, MDO non-builtin, MDE P2,
+                # Cloud Apps, Defender for Identity, PIM). The DLP-exclusion observation is
+                # accurate but inert in that case -- the user's E5 is justified for other
+                # reasons, and emitting "you're excluded from DLP scope...but here's why
+                # you can't act on it" is non-actionable noise.
+                if ($e5Workloads.Count -gt 0) { return $null }
+
+                # User NOT in any detected DLP scope AND no other E5 justification --
+                # genuine per-user finding worth flagging with an actionable savings figure.
                 $groupNote = if ($dlpGroupScopeCount -gt 0) {
                     " note: $dlpGroupScopeCount DLP policies target groups that the LOA cannot resolve to individual members -- this user may be covered via group membership."
                 } else { "" }
@@ -211,10 +224,31 @@
                     " Low activity profile -- the E5 compliance premium may not be warranted for this user."
                 } else { "" }
 
+                # FIX C: Compute E5 -> E3 savings figure where possible so the rec is
+                # actionable. Savings stays 0 to avoid bleeding into Tier 2 subtotals
+                # (this is a Tier 3 advisory rec, not a right-sizing claim).
+                $_e5ToE3 = @{
+                    'SPE_E5'          = 'SPE_E3'
+                    'MICROSOFT365_E5' = 'MICROSOFT365_E3'
+                    'ENTERPRISEPREMIUM' = 'ENTERPRISEPACK'
+                }
+                $_userE5Sku = @($ctx.SkuList | Where-Object { $_e5ToE3.ContainsKey($_) }) | Select-Object -First 1
+                $savingsNote = ''
+                if ($_userE5Sku) {
+                    $_e5Price = [decimal](Get-SkuMonthlyPrice $_userE5Sku)
+                    $_e3Price = [decimal](Get-SkuMonthlyPrice $_e5ToE3[$_userE5Sku])
+                    if ($_e5Price -gt 0 -and $_e3Price -gt 0 -and $_e5Price -gt $_e3Price) {
+                        $_monthlyDelta = [math]::Round($_e5Price - $_e3Price, 2)
+                        $_annualDelta  = [math]::Round($_monthlyDelta * 12, 2)
+                        $_e3Friendly = Resolve-SkuFriendlyName $_e5ToE3[$_userE5Sku]
+                        $savingsNote = " $_e3Friendly may be sufficient -- potential savings: $([char]0x20AC)$($_monthlyDelta.ToString('N2'))/mo ($([char]0x20AC)$($_annualDelta.ToString('N2'))/yr)."
+                    }
+                }
+
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'PURVIEW_DLP_EXCLUDED'
                 $rec.Category   = 'Compliance Posture Review'
-                $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.$groupNote$actContext$lowNote$e5WorkloadNote"
+                $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.$groupNote$actContext$lowNote No E5-exclusive workload usage detected (no Teams Phone calls, no Audio Conferencing meetings organized, no Risk-based CA, no MDO non-built-in protection, no Defender for Endpoint P2 / Cloud Apps / Identity).$savingsNote"
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 3

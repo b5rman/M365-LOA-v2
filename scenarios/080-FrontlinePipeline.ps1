@@ -168,7 +168,11 @@
         if (-not $isF1Target) {
             $notes.Add("F3 Viva Insights limited to personal insights only (no manager/leader analytics available in E3/E5)")
         }
-        $notes.Add("F-series mobile apps restricted to screens under 10.9 inches")
+        # Per Microsoft Learn (NotebookLM Q11): F-series eligibility is a LEGAL prerequisite --
+        # the user's primary device must either have a screen <10.9 inches (mobile/tablet) OR
+        # be shared across shifts. We have no telemetry for screen size or device sharing, so
+        # we surface this as a verify-before-acting note rather than a programmatic block.
+        $notes.Add("F-series eligibility requires the user's primary device to have a screen under 10.9 inches OR be shared across shifts (Microsoft licensing terms) -- verify before downgrading")
         # DLP compliance warning: E5-exclusive workloads (Teams Chat, Endpoint DLP) need E5
         if ($tenant.ContainsKey('ComplianceData') -and $tenant.ComplianceData.Loaded -and $tenant.ComplianceData.DlpHasE5Any) {
             $e5Wl = if ($tenant.ComplianceData.DlpE5ScopedWorkloads) { $tenant.ComplianceData.DlpE5ScopedWorkloads } else { "Teams Chat/Endpoint DLP" }

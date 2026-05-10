@@ -434,6 +434,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Zero M365 Usage';        Desc='No app activity in period';        CatKey='no.activity|zero.*usage';          RecKey='NO ACTIVITY detected'; Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Admin Review';           Desc='Admin with productivity license';  CatKey='^admin review$';                   RecKey='';                    Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Shared Mailbox';         Desc='Licensed shared mailbox, review'; CatKey='^shared.mailbox$';              RecKey='';                    Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Shared Mailbox Candidate'; Desc='Distribution-style mailbox'; CatKey='^shared.mailbox.candidate$'; RecKey=''; Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Guest w/ Paid Licenses'; Desc='B2B guest holding a paid license'; CatKey='guest';                            RecKey='';                    Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Automation Accounts';    Desc='Service/automation account';       CatKey='^automation.account$';             RecKey='';                    Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Dormant Admin Accounts'; Desc='Admin with no sign-in detected';   CatKey='dormant.admin';                    RecKey='';                    Color='#3ddad7'; Tier=1 }
@@ -459,9 +460,9 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Copilot At Risk';        Desc='Zero usage, active in M365';       CatKey='copilot.watchlist';            RecKey='(^|\| )COPILOT WATCHLIST';   Color='#ffd166'; Tier=2 }
 
     # ── Tier 3: Compliance & review (no direct savings) ──────────────────────
-    [PSCustomObject]@{ Label='Licensing Compliance';      Desc='Policy/entitlement gap detected';  CatKey='licensing.compliance|compliance.gap'; RecKey='';                  Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Licensing Compliance';      Desc='Missing CA/MDO entitlement';        CatKey='licensing.compliance|compliance.gap'; RecKey='';                  Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Compliance Posture Review'; Desc='E5 Purview underutilized';         CatKey='^compliance.posture';               RecKey='';                    Color='#ff9f80'; Tier=3 }
-    [PSCustomObject]@{ Label='Shared Mailbox Compliance'; Desc='Unlicensed, in CA/MDO scope';      CatKey='^shared.mailbox.compliance$';       RecKey='';                    Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Shared Mailbox Gap'; Desc='Unlicensed; policy gap';      CatKey='^shared.mailbox.compliance$';       RecKey='';                    Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Data Gap';               Desc='Unknown SKU, incomplete analysis'; CatKey='data.gap';                         RecKey='';                    Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Mailbox Storage Warning'; Desc='Mailbox near capacity limit';     CatKey='mailbox.storage';                  RecKey='';                    Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Unlicensed With Data';   Desc='No license but has mailbox data';  CatKey='unlicensed.with.data';             RecKey='';                    Color='#ff9f80'; Tier=3 }
@@ -504,6 +505,7 @@ $_autoTileDesc = @{
     'Litigation Hold'                  = 'Active hold on mailbox'
     'Room/Equipment'                   = 'Room or equipment mailbox'
     'Non-Human Account Review'         = 'Shared/room with premium suite'
+    'Device Account Review'            = 'Only device-class SKUs assigned'
     'Legacy Service Account'           = 'Legacy service account pattern'
     'Teams Unbundling'                 = 'Zero Teams usage on suite'
     'Frontline Right-Sizing'           = 'Web/mobile only, F1/F3 viable'
@@ -513,7 +515,7 @@ $_autoTileDesc = @{
     'Never Activated'                  = 'Zero app activations'
     'Overlapping License'              = 'Redundant or duplicate SKU'
     'Viral Cleanup'                    = 'Viral/trial SKU with paid suite'
-    'Shared Mailbox Compliance'        = 'Unlicensed, in CA/MDO scope'
+    'Shared Mailbox Gap'               = 'Unlicensed; policy gap'
     'Stale Sign-In'                    = 'No sign-in but has M365 activity'
     'No Desktop'                       = 'Web-only Office usage detected'
     'Mobile Only'                      = 'Mobile-only Office usage detected'
@@ -694,8 +696,11 @@ if ($summaryRows) {
 if ($kpiTotalSpend -eq 0) {
     $kpiTotalSpend = ($rows | ForEach-Object { Parse-Decimal $_.'Annual License Cost (EUR)' } | Measure-Object -Sum).Sum
 }
-# Derive headline savings from tile sums (includes pool waste for total optimization potential)
-$kpiSavingsPot = [decimal]($tileData | Measure-Object -Property savings -Sum).Sum
+# Headline savings = per-user savings (each user counted once) + unassigned pool waste.
+# Do NOT sum $tileData savings here -- tiles can overlap (a user with two findings
+# appears in two tiles), inflating the figure. The exec summary, .txt summary, and
+# Word doc all use the per-user-once basis -- the heatmap KPI must match.
+$kpiSavingsPot = [decimal]($userData | Measure-Object -Property Savings -Sum).Sum + $unassignedWaste
 # Exec summary Total Annual M365 Spend already includes unassigned pool waste - use as-is
 $kpiTotalSpendWithPool = $kpiTotalSpend
 $kpiSavingsPct = if ($kpiTotalSpendWithPool -gt 0) { [math]::Round($kpiSavingsPot / $kpiTotalSpendWithPool * 100, 1) } else { 0 }
@@ -2365,6 +2370,8 @@ function showTileGuide() {
     'Zero M365 Usage':'Licensed but no workload activity detected. Review whether the account is still in use.',
     'Admin Review':'Admin accounts typically require only identity and security SKUs, not full productivity suites.',
     'Shared Mailbox':'Shared mailboxes under 50 GB do not require a user license unless MDO policy coverage is needed.',
+    'Shared Mailbox Candidate':'Licensed user mailbox showing the shape of a group/distribution endpoint (zero outbound, inbound only, no interactive sign-in). Converting to a SharedMailbox makes it free under 50 GB; if the mailbox is in MDO scope, retain a standalone Defender for Office 365 P1 add-on so policies stay enforceable.',
+    'Device Account Review':'Device-managed account holding only device-class licenses (e.g. per-device Intune, Defender for Endpoint). The device itself is enrolled (phone, tablet, kiosk, or shared device); the account authenticates via the enrolled device rather than as an interactive user. Typical path is to scope-exclude from CA/MDO policies (which cannot enforce on non-interactive accounts) rather than buying P1/MDO add-ons.',
     'Guest w/ Paid Licenses':'Guests are typically covered for basic access, but paid licenses or metered charges may be required depending on their activity. Guests accessing Power Platform services must be explicitly licensed.',
     'Automation Accounts':'Non-interactive sign-in pattern detected. Review whether a Workload Identity would be more appropriate.',
     'Dormant Admin Accounts':'Represents both unused license spend and a potential security exposure.',
@@ -2407,7 +2414,7 @@ function showTileGuide() {
     'Never Activated':'License was assigned but no app activations have been recorded on any platform (desktop, web, mobile). Verify the user has installed and signed into the required applications.',
     'Overlapping License':'Standalone license is redundant with an assigned suite, or the same SKU is assigned via both direct and group-based licensing. Review whether the overlap is intentional.',
     'Viral Cleanup':'Self-service or exploratory SKU (Teams Exploratory, Power Apps Viral, Flow Viral) assigned alongside a paid suite. May cause provisioning conflicts and should be removed.',
-    'Shared Mailbox Compliance':'Unlicensed shared mailbox targeted by Conditional Access or Defender for Office 365 policies. Either assign the required entitlement (Entra P1, MDO P1) or exclude the mailbox from policy scope.'
+    'Shared Mailbox Gap':'Unlicensed shared mailbox targeted by Conditional Access or Defender for Office 365 policies. Either assign the required entitlement (Entra P1, MDO P1) or exclude the mailbox from policy scope.'
   };
   let html = '<div style="width:100%;text-align:left">';
   html += '<h2 style="color:#3ddad7;margin-bottom:4px">Assessment Guide</h2>';

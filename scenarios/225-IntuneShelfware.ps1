@@ -32,12 +32,11 @@
 
         if ($managedDevicesLoaded -and $userManagedDevices -eq 0) {
             # Tier 1: zero enrolled devices - standalone Intune/EMS is pure shelfware
-            $intuneSkuNames = @($matchedIntuneSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ", "
             $rec = [Recommendation]::new()
             if ($hasDeviceLicenseOnly) {
-                $rec.Text = "User holds a per-device Intune license ($intuneSkuNames) but has 0 enrolled devices. The device account or shared/kiosk terminal may have been retired -- review whether the license can be released."
+                $rec.Text = "User holds a per-device Intune license but has 0 enrolled devices. The device account or shared/kiosk terminal may have been retired -- review whether the license can be released."
             } else {
-                $rec.Text = "User holds a standalone Intune/EMS license ($intuneSkuNames) but has 0 enrolled devices. The MDM/MAM capability is entirely unused -- removing the standalone license or enrolling devices may be worth considering."
+                $rec.Text = "User holds a standalone Intune/EMS license but has 0 enrolled devices. The MDM/MAM capability is entirely unused -- removing the standalone license or enrolling devices may be worth considering."
             }
             $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
             $results.Add($rec)

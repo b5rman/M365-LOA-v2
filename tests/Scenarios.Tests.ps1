@@ -364,10 +364,11 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $rec.Tier | Should -Be 1
         $rec.Confidence | Should -Be 'High'
         $rec.Savings | Should -Be 114.96    # full annual cost reclaimable
-        $rec.Text | Should -Match 'group / distribution endpoint'
-        $rec.Text | Should -Match 'convert.*to a SharedMailbox'
+        $rec.Text | Should -Match 'Group/distribution shape'
+        $rec.Text | Should -Match 'Convert to SharedMailbox'
         # The MDO branch must NOT have fired
-        $rec.Text | Should -Not -Match 'standalone Defender for Office 365 P1 add-on'
+        $rec.Text | Should -Not -Match 'in MDO scope'
+        $rec.Text | Should -Not -Match 'Defender for O365 P1'
         # Generic DORMANT must be suppressed (sub-tag wins)
         ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
     }
@@ -398,8 +399,9 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         # Use explicit [decimal] in the comparison to avoid double-precision FP drift
         # (PowerShell numeric literals default to [double]).
         $rec.Savings | Should -Be ([decimal]94.20)
-        $rec.Text | Should -Match 'standalone Defender for Office 365 P1 add-on'
-        $rec.Text | Should -Match 'two paths|Two paths'
+        $rec.Text | Should -Match 'in MDO scope'
+        $rec.Text | Should -Match 'Defender for O365 P1'
+        $rec.Text | Should -Match 'Scope-excluding'
         ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
     }
 
@@ -497,7 +499,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         # - use the 'Kiosk-shape account' header
         # - include the dormant-only "Confirm device is still in service" caveat
         # - never use the old directive "before reclaiming the license" phrasing
-        $deviceAcct.Text | Should -Match 'Kiosk-shape account'
+        $deviceAcct.Text | Should -Match 'Device-managed account'
         $deviceAcct.Text | Should -Match 'Confirm device is still in service'
         $deviceAcct.Text | Should -Not -Match 'before reclaiming the license'
         # DORMANT and AUTOMATION_ACCOUNT must NOT fire on this account.
@@ -525,7 +527,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $r.Priority | Should -Be 28
         $r.Savings | Should -Be 0
         # Compact rec text -- 'Kiosk-shape account' header + actual device-sync data
-        $r.Text | Should -Match 'Kiosk-shape account'
+        $r.Text | Should -Match 'Device-managed account'
         $r.Text | Should -Match '1 device'   # uses the real ManagedDeviceCount value
         # Active-kiosk path: no "Confirm device is still in service" caveat (only fires
         # for dormant kiosks); no "no Intune device enrolled" wording (device is enrolled).
@@ -534,6 +536,31 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         # Old verbose wording must be gone
         $r.Text | Should -Not -Match 'SkuList contains only device-class licenses'
         $r.Text | Should -Not -Match 'productivity entitlement'
+    }
+
+    It 'Suppresses Confirm-device caveat when all enrolled devices are stale' {
+        # When every enrolled device on a dormant device-managed account is already
+        # known-stale (>90d no sync), 226-IntuneDeviceStale will fire next and gives
+        # the customer a definitive reclaim path. The 028 actionFragment "Confirm
+        # device is still in service before any change" would contradict that, so
+        # it must be suppressed in this case.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 1803
+        $ctx.SkuList = @('INTUNE_A_D')
+        [void]$ctx.EffectiveSkuSet.Add('INTUNE_A_D')
+        $ctx.IsAdmin = $false
+        $ctx.AnnualCost = 21.84
+        $ctx.ManagedDeviceCount = 1
+        $ctx.ManagedDeviceStaleCount = 1     # All enrolled devices stale
+        $ctx.ManagedDeviceOldestSync = (Get-Date).AddDays(-242)
+        $tenantWithDevices = @{} + $script:tenant
+        $tenantWithDevices['ManagedDevicesLoaded'] = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario028) -Context $ctx -TenantContext $tenantWithDevices
+        $r = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'Device-managed account'
+        # actionFragment must be suppressed -- INTUNE_DEVICE_STALE will handle it
+        $r.Text | Should -Not -Match 'Confirm device is still in service'
     }
 
     It 'Does NOT fire DEVICE_ACCOUNT for user with only MDATP_XPLAT (regression: kiosk anchor must be INTUNE_A_D)' {
@@ -573,7 +600,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $r.Priority | Should -Be 28
         $r.Savings | Should -Be 0
         # No-device branch wording in the new compact format
-        $r.Text | Should -Match 'Kiosk-shape account'
+        $r.Text | Should -Match 'Device-managed account'
         $r.Text | Should -Match 'no Intune device enrolled'
         $r.Text | Should -Match 'Review whether a device was ever provisioned'
         # Must NOT carry the dormant "Confirm device is still in service" caveat
@@ -1340,8 +1367,8 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '2 Conditional Access'
-        $rec.Text | Should -Match '1 MDO'
+        $rec.Text | Should -Match '2 CA policies'
+        $rec.Text | Should -Match '1 MDO policy'
     }
 
     It 'Fires AUTOMATION_ACCOUNT for service account UPN pattern' {
@@ -1366,8 +1393,8 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'Workload activity'
-        $rec.Text | Should -Match '0 emails sent, 5 received'
+        $rec.Text | Should -Match 'Last 90d'
+        $rec.Text | Should -Match '0 sent, 5 received'
         $rec.Text | Should -Match 'Teams 0'
     }
 }
@@ -1391,8 +1418,8 @@ Describe 'Scenario evaluation -- 040-Dormant extended' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario040ext) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '3 Conditional Access'
-        $rec.Text | Should -Match '2 MDO'
+        $rec.Text | Should -Match '3 CA policies'
+        $rec.Text | Should -Match '2 MDO policies'
     }
 
     It 'Fires STALE_SIGNIN for dormant user with workload activity' {
@@ -1562,6 +1589,19 @@ Describe 'Scenario evaluation -- 230-DefenderOverlap' {
         $overlap = $results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
         $overlap.Count | Should -Be 2
     }
+
+    It 'Fires DEFENDER_OVERLAP for F3 + F5 Security Add-on + standalone ATP_ENTERPRISE' {
+        # Regression test for the post-F5_SEC bug: F5 Security Add-on includes MDO P1+P2,
+        # so a standalone ATP_ENTERPRISE alongside it is redundant. Pre-fix, 230 only fired
+        # for the 4 core E5 suites and silently missed this combo.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_F1', 'SPE_F5_SEC', 'ATP_ENTERPRISE')
+        $ctx.AnnualCost = 250
+        $results = Invoke-Scenarios -Scenarios @($script:scenario230) -Context $ctx -TenantContext $script:tenant
+        $overlap = $results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
+        $overlap.Count | Should -BeGreaterThan 0
+        ($overlap.Text -join ' ') | Should -Match 'Defender for Office 365 Plan 1'
+    }
 }
 
 # ============================================================
@@ -1698,6 +1738,29 @@ Describe 'Scenario evaluation -- 285-PurviewUnderutilized' {
         }
         $results = Invoke-Scenarios -Scenarios @($script:scenario285) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 0
+    }
+
+    It 'PURVIEW_UNDERUTILIZED workload note detects MDE P2 / Cloud Apps / Defender for Identity (regression for dead capability checks)' {
+        # Pre-fix, scenario 285 checked $ctx.Capabilities['MdeP2'] / 'MCAS' / 'DefenderIdentity'
+        # which never exist -- those checks were silently dead. The fix renames to the actual
+        # field names emitted by Merge-UserCapabilities: MdeP2OrBusiness / CloudAppSecurity /
+        # DefenderForIdentity. This test would have permanently failed pre-fix.
+        # PURVIEW_UNDERUTILIZED fires when HasAnyPurviewConfig=$false (PATH 1 in 285).
+        $ctx = New-E5ComplianceContext
+        $ctx.IsAdmin = $true   # Defender for Identity check requires admin
+        $ctx.Capabilities['MdeP2OrBusiness']    = $true
+        $ctx.Capabilities['CloudAppSecurity']   = $true
+        $ctx.Capabilities['DefenderForIdentity'] = $true
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-ComplianceData @{
+            HasAnyPurviewConfig = $false   # zero Purview deployment triggers PATH 1
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Defender for Endpoint P2'
+        $rec.Text | Should -Match 'Defender for Cloud Apps'
+        $rec.Text | Should -Match 'Defender for Identity'
     }
 }
 
@@ -2041,6 +2104,53 @@ Describe 'Scenario evaluation -- 120-ExoRightSizing' {
         $ctx = New-BaseUserContext
         $ctx.IsAccountEnabled = $false
         $ctx.SkuList = @('EXCHANGEENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Fires for standalone-Plan-2-only user (regression: EXCHANGEENTERPRISE is its own suiteIncludes key)' {
+        # Regression for the incidental finding from code review: M365SkuData.json registers
+        # EXCHANGEENTERPRISE as a key in suiteIncludes (it bundles its own service plan), so the
+        # original "no suite with EXO" gate would early-exit on standalone-Plan-2-only users.
+        # The fix excludes the rec's TARGET SKUs (EXCHANGEENTERPRISE / EXCHANGE_S_ENTERPRISE)
+        # from that gate. This test uses the DEFAULT tenant (full SkuData) -- if it passes,
+        # standalone Plan 2 users in production now get a rec that they previously didn't.
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEENTERPRISE')
+        $ctx.MailboxSizeMB = 5120
+        $ctx.Mailbox = $true; $ctx.Email = $true
+        $ctx.EmailIntensity = 'Low'
+        $ctx.HasArchiveMailbox = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -BeGreaterThan 0
+        $results[0].Confidence | Should -Be 'Medium'
+    }
+
+    It 'Drops confidence to Review when archive present (size unknown -- consultant must verify <50 GB)' {
+        # No per-archive size collection -- when archive is active we can't tell if it fits
+        # Plan 1's 50 GB ceiling, so confidence drops to Review and the consultant verifies.
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEENTERPRISE')
+        $ctx.MailboxSizeMB = 5120
+        $ctx.Mailbox = $true; $ctx.Email = $true
+        $ctx.EmailIntensity = 'Low'
+        $ctx.HasArchiveMailbox = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -BeGreaterThan 0
+        $results[0].Confidence | Should -Be 'Review'
+    }
+
+    It 'Suppresses rec entirely when auto-expanding archive is active (guaranteed data loss)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEENTERPRISE')
+        $ctx.MailboxSizeMB = 5120
+        $ctx.Mailbox = $true; $ctx.Email = $true
+        $ctx.EmailIntensity = 'Low'
+        $ctx.HasArchiveMailbox = $true
+        $ctx.AutoExpandingArchive = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }

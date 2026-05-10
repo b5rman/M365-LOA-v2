@@ -15,10 +15,14 @@
         $hasExoPlan2 = @($ctx.SkuList | Where-Object { $_ -in $exoPlan2Skus }).Count -gt 0
         if (-not $hasExoPlan2) { return $null }
 
-        # Guard: must not have a productivity suite that already includes Exchange
+        # Guard: must not have a productivity suite that already includes Exchange.
+        # EXCHANGEENTERPRISE / EXCHANGE_S_ENTERPRISE are themselves registered as keys
+        # in suiteIncludes (they bundle their own service plans), but they ARE the SKU
+        # this rec is trying to right-size -- excluding them from the "suite with EXO"
+        # check is essential, otherwise standalone-Plan-2 users never get the rec.
         $suiteIncludes = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { @{} }
         $addOnBundles = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('AddOnBundles')) { $tenant.SkuData.AddOnBundles } else { [System.Collections.Generic.HashSet[string]]::new() }
-        $noSuiteWithExo = @($ctx.SkuList | Where-Object { $suiteIncludes.ContainsKey($_) -and -not $addOnBundles.Contains($_) }).Count -eq 0
+        $noSuiteWithExo = @($ctx.SkuList | Where-Object { $_ -notin $exoPlan2Skus -and $suiteIncludes.ContainsKey($_) -and -not $addOnBundles.Contains($_) }).Count -eq 0
         if (-not $noSuiteWithExo) { return $null }
 
         # Guard: require mailbox and email report rows (missing data ≠ zero)
@@ -27,17 +31,32 @@
 
         if ($hasMailboxRow -and $hasEmailRow) {
             $mbSizeMB = $ctx.MailboxSizeMB
-            if ($null -ne $mbSizeMB -and $mbSizeMB -lt 51200 -and $ctx.EmailIntensity -ne "High" -and -not $ctx.IsLitigationHold) {
+            # Per Microsoft Learn (NotebookLM Q12): Plan 2 includes auto-expanding archive (up to
+            # 1.5 TB). Downgrading to Plan 1 without retaining the EXO Archiving add-on triggers
+            # permanent deletion of archive content over 50 GB after the 30-day grace period.
+            # Hard suppress when auto-expanding is active -- guaranteed data loss.
+            # For non-auto-expanding archives we don't have the actual size (would require a
+            # per-mailbox EXO call), so we drop confidence to Review and warn the consultant
+            # about the 50 GB ceiling. Verifying size manually is the consultant's call.
+            if ($null -ne $mbSizeMB -and $mbSizeMB -lt 51200 -and $ctx.EmailIntensity -ne "High" -and -not $ctx.IsLitigationHold -and -not $ctx.AutoExpandingArchive) {
                 $exo2Price = Get-SkuMonthlyPrice "EXCHANGEENTERPRISE"
                 $exo1Price = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
                 $exoSavings = [math]::Round($exo2Price - $exo1Price, 2)
                 $exoAnnualSavings = [math]::Round($exoSavings * 12, 2)
                 $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "$([math]::Round($mbSizeMB, 0)) MB" }
                 $emailNote = "$($ctx.EmailTotal) emails in the report period ($($ctx.EmailIntensity) intensity)"
-                $archiveNote = if ($ctx.HasArchiveMailbox) { ", archive mailbox active" } else { ", no archive mailbox" }
+                # When archive is present we drop confidence to Review (size unknown -- consultant
+                # must verify the archive fits Plan 1's 50 GB ceiling before acting).
+                if ($ctx.HasArchiveMailbox) {
+                    $archiveNote = ", archive mailbox active (verify total archive size <50 GB before downgrading -- Plan 1 archive ceiling is 50 GB; archive content above the ceiling is permanently deleted after the 30-day grace period)"
+                    $exoConfidence = 'Review'
+                } else {
+                    $archiveNote = ", no archive mailbox"
+                    $exoConfidence = 'Medium'
+                }
                 $rec = [Recommendation]::new()
                 $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned but mailbox is $mbDisplay (under 50 GB), $emailNote$archiveNote. Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr)."
-                $rec.Savings = $exoAnnualSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                $rec.Savings = $exoAnnualSavings; $rec.Confidence = $exoConfidence; $rec.Tier = 2
                 return $rec
             }
         } else {

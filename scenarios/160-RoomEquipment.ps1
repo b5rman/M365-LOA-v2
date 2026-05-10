@@ -32,7 +32,7 @@
 
         if ($userNonRoomSkus.Count -gt 0) {
             $rec = [Recommendation]::new()
-            $rec.Text = "$($ctx.MailboxType) - resource account with $($ctx.LicenseFriendly). Room/Equipment mailboxes typically only need a Teams Rooms license. A Teams Rooms license may be a better fit."
+            $rec.Text = "$($ctx.MailboxType) - resource account holds a paid license. Room/Equipment mailboxes typically only need a Teams Rooms license -- consider whether a Teams Rooms license would be a better fit."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }

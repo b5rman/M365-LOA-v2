@@ -29,15 +29,38 @@
         $appBearingSkus = @($ctx.SkuList | Where-Object { $_ -notin $adminSafeSkus })
         if ($appBearingSkus.Count -eq 0) { return $null }
 
-        $appBearingFriendly = ($appBearingSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
-        $pimNote = if ($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) { " Note: PIM role assignments detected -- Entra ID P2 is required for PIM and needs to be retained." } else { "" }
-        $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
+        # Differentiate active PIM elevation from eligible-only assignment. Eligible-but-never-
+        # activated may indicate stale role assignment (project handover, ex-employee cleanup
+        # gap, emergency-access ghost) rather than functional admin work -- worth flagging
+        # so the consultant verifies before insisting on retaining Entra ID P2.
+        $pimNote = if ($ctx.PimActiveRoles) {
+            ' PIM activations detected -- retain Entra ID P2.'
+        } elseif ($ctx.PimEligibleRoles) {
+            ' PIM-eligible (no recent activations on record) -- retain Entra ID P2 if elevation is still expected; verify the eligibility is intentional.'
+        } else { '' }
+        # Show role count rather than the full role list (some admins carry 15+ roles).
+        $roleCount = if ($ctx.AdminRolesDisplay) {
+            @($ctx.AdminRolesDisplay -split ',\s*' | Where-Object { $_ }).Count
+        } else { 0 }
+        $rolePart = if ($roleCount -gt 0) {
+            $roleWord = if ($roleCount -eq 1) { 'role' } else { 'roles' }
+            $privQual = if ($ctx.IsLowPrivAdmin) { 'low-priv ' } else { '' }
+            " ($roleCount $privQual$roleWord)"
+        } else { '' }
+        # Hybrid SKU display: name them inline when there are 1-3 (compact, self-contained);
+        # collapse to count when 4+ to avoid a wall-of-text on outliers.
+        $skuCount = $appBearingSkus.Count
+        if ($skuCount -le 3) {
+            $skuPart = ($appBearingSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
+        } else {
+            $skuPart = "$skuCount paid productivity licenses"
+        }
 
         $rec = [Recommendation]::new()
         if ($ctx.IsLowPrivAdmin) {
-            $rec.Text = "Admin account$adminDisplay holds low-privilege roles. Current paid productivity/mailbox licenses: $appBearingFriendly. The common pattern for low-privilege admins is to fold the role into the user's primary account rather than carry a separate licensed admin identity. Consider whether this account still needs its own paid licenses.$pimNote"
+            $rec.Text = "Admin account$rolePart holds $skuPart. Common pattern is to fold low-priv roles into the user's primary account rather than maintain a separate licensed admin identity.$pimNote"
         } else {
-            $rec.Text = "Admin account$adminDisplay carries paid productivity/mailbox licenses ($appBearingFriendly). Many tenants reserve admin-only accounts for elevated work and run daily productivity tasks (mail, files, Teams) from a separate user account, which keeps the admin identity minimally licensed and reduces the blast radius of credential compromise. Consider whether this account needs the paid licenses or whether daily-driver work should run from a separate account.$pimNote"
+            $rec.Text = "Admin account$rolePart carries $skuPart. Consider whether daily productivity work should run from a separate non-admin account.$pimNote"
         }
         $rec.Confidence = 'Review'
         $rec.Tier       = 2

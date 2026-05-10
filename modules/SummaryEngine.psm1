@@ -154,39 +154,28 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "Device Account / Stale Intune device reclaim" (& $catCount "Device Account Review") (& $catSavings "Device Account Review") ""
     & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $catCount "Admin Review") (& $catSavings "Admin Review") ""
     & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $catCount "Forwarding Mailbox") (& $catSavings "Forwarding Mailbox") ""
+    & $addRow "Tier 2" "Stale Sign-In (workload activity but no recent sign-in)" (& $catCount "Stale Sign-In") (& $catSavings "Stale Sign-In") ""
 
+    # 'Compliance Gap' is excluded from the Tier 2 subtotal: it is a Tier 3 category
+    # (compliance-cost focus) and any savings on those rows come from secondary recs --
+    # they would inflate the displayed Tier 2 total without a matching display line.
     $tier2Savings = ($UserRows | Where-Object {
         $_.'Estimated Annual Savings (EUR)' -gt 0 -and
-        $_.'Recommendation Category' -notin @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review')
+        $_.'Recommendation Category' -notin @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review','Compliance Gap')
     } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier2Savings) { $tier2Savings = 0 }
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
     & $addRow "Tier 2" "TIER 2 SUBTOTAL" "" ([math]::Round($tier2Savings, 2)) "$tier2Pct%"
 
     # -- Pool Waste --
-    # Helper: count UserRows whose 'All Tags' column contains an exact tag (semicolon-delimited)
-    $tagInAllTags = { param($tag)
-        @($UserRows | Where-Object {
-            $_.'All Tags' -and (($_.'All Tags' -split ';' | ForEach-Object { $_.Trim() }) -contains $tag)
-        }).Count
-    }
     foreach ($p in $unassignedPool) {
         $poolPct = if ($totalAnnualSpendWithPool -gt 0) { "$([math]::Round($p.AnnualWaste / $totalAnnualSpendWithPool * 100, 1))%" } else { "" }
         & $addRow "Pool" "$($p.FriendlyName) ($($p.Unassigned)/$($p.Total) unassigned)" $p.Unassigned $p.AnnualWaste $poolPct
-        # Enrich the per-device Intune pool with usage-state breakdown from scenario 226.
-        # Use only INTUNE_A_D pricing -- INTUNE_A is a different (per-user) SKU and would
-        # overstate savings ~4x if substituted. Skip the breakdown if pricing missing.
-        if ($p.FriendlyName -eq 'Microsoft Intune Device') {
-            $staleCount  = & $tagInAllTags 'INTUNE_DEVICE_STALE'
-            $neverCount  = & $tagInAllTags 'INTUNE_DEVICE_NEVER_SYNCED'
-            $intunePrice = Get-SkuMonthlyPrice 'INTUNE_A_D'
-            if ($intunePrice -gt 0) {
-                $staleAnnual = [math]::Round($intunePrice * 12 * $staleCount, 2)
-                $neverAnnual = [math]::Round($intunePrice * 12 * $neverCount, 2)
-                if ($staleCount -gt 0) { & $addRow "Pool" "  -- of which assigned but stale (>90d no sync)" $staleCount $staleAnnual "" }
-                if ($neverCount -gt 0) { & $addRow "Pool" "  -- of which assigned but never synced" $neverCount $neverAnnual "" }
-            }
-        }
+        # Note: per-device Intune sub-bullets (assigned-but-stale / never-synced) were
+        # previously rendered here but caused a double-count -- those licenses are ASSIGNED
+        # (not unassigned) and the per-user reclaim savings are already counted in the
+        # Tier 2 "Device account / Stale Intune device reclaim" line. The Unassigned
+        # Licenses tile must only show truly-unassigned seats.
     }
     if ($unassignedPool.Count -gt 0) {
         & $addRow "Pool" "POOL WASTE TOTAL" "" ([math]::Round($unassignedPoolTotal, 2)) ""
@@ -534,9 +523,11 @@ function Export-OptimizationSummaryText {
     $tier1Total = [math]::Round($tier1Total, 2)
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Total / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
 
+    # 'Compliance Gap' excluded -- Tier 3 category; savings on those rows come from
+    # secondary recs and would inflate Tier 2 without a matching display line.
     $tier2Total = ($UserRows | Where-Object {
         $_.'Estimated Annual Savings (EUR)' -gt 0 -and
-        $_.'Recommendation Category' -notin ($tier1Cats + @('No Findings','Unlicensed','Copilot Active','Copilot At Risk'))
+        $_.'Recommendation Category' -notin ($tier1Cats + @('No Findings','Unlicensed','Copilot Active','Copilot At Risk','Compliance Gap'))
     } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier2Total) { $tier2Total = 0 }
     $tier2Total = [math]::Round($tier2Total, 2)
@@ -761,6 +752,9 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Device account / Stale Intune device reclaim     : $E$($deviceAcctSav.ToString('N2'))  ($deviceAcctCount users)")
     [void]$sb.AppendLine("    Admin review (admin on paid productivity SKU)     : $E$($adminReviewSav.ToString('N2'))  ($adminReviewCount users)")
     [void]$sb.AppendLine("    Forwarding mailbox                                : $E$($forwardingSav.ToString('N2'))  ($forwardingCount users)")
+    $staleSignInSav   = & $catSavings "Stale Sign-In"
+    $staleSignInCount = & $catCount   "Stale Sign-In"
+    [void]$sb.AppendLine("    Stale Sign-In (workload activity, no recent SI)   : $E$($staleSignInSav.ToString('N2'))  ($staleSignInCount users)")
     [void]$sb.AppendLine("    ----------------------------------------")
     [void]$sb.AppendLine("    Tier 2 Subtotal             : $E$($tier2Total.ToString('N2'))/yr  ($tier2Pct%)")
     [void]$sb.AppendLine("")

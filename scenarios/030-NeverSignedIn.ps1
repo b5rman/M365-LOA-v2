@@ -25,17 +25,21 @@
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
-        # Policy dependency note (CA/MDO) with counts
-        $policyNotes = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.CaPolicies) {
-            $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
-            [void]$policyNotes.Add("$caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) (requires Entra ID P1)")
-        }
-        if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
-            $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
-            if ($mdoCount -gt 0) { [void]$policyNotes.Add("$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) (requires MDO P1)") }
-        }
-        $policyWarning = if ($policyNotes.Count -gt 0) { " Note: this user is covered by $($policyNotes -join ' and '). Removing the license may affect security/compliance posture -- review policy dependencies before acting." } else { "" }
+        # Policy dependency note (CA/MDO) -- compact form. Only include the "(Entra P1 /
+        # MDO P1 required)" suffix for capabilities the user does NOT already have via
+        # their current license stack; otherwise the note misleadingly implies missing
+        # entitlement (e.g., F3 + F5 Security Add-on already includes Entra P2 + MDO P2).
+        $caCount = if ($ctx.CaPolicies) { @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count } else { 0 }
+        $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
+            @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+        } else { 0 }
+        $_hasEntraP1Plus = $ctx.Capabilities -and $ctx.Capabilities.ContainsKey('EntraIdTier') -and ($ctx.Capabilities['EntraIdTier'] -in @('P1','P2'))
+        $_hasMdoP1Plus   = $ctx.Capabilities -and (($ctx.Capabilities['MdoP1'] -eq $true) -or ($ctx.Capabilities['MdoP2'] -eq $true))
+        $_pParts = @(); $_rParts = @()
+        if ($caCount  -gt 0) { $_pParts += "$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })";   if (-not $_hasEntraP1Plus) { $_rParts += 'Entra P1' } }
+        if ($mdoCount -gt 0) { $_pParts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"; if (-not $_hasMdoP1Plus)   { $_rParts += 'MDO P1' } }
+        $_reqText = if ($_rParts.Count -gt 0) { " ($($_rParts -join ' / ') required)" } else { '' }
+        $policyWarning = if ($_pParts.Count -gt 0) { " In scope of $($_pParts -join ' + ')$_reqText -- review scope before reclaiming." } else { "" }
 
         # Service account pattern detection
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
@@ -72,18 +76,23 @@
             $results.Add($rec)
         } else {
             $rpd = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
-            # Full workload summary for consultant reference
-            $wlSummary = " Workload activity (last ${rpd}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
-            $functionalNote = if ($ctx.EmailReceive -gt 0 -and $ctx.EmailSend -eq 0) {
-                " This account receives email but has no interactive sign-in or sent activity."
-            } else { "" }
+            # NEVER_SIGNED_IN only declares 'SignInData' as a dependency, so it can fire even
+            # when ActivityData is unavailable -- in that case the per-workload counts are all
+            # 0 because the source reports were never loaded, NOT because there's no activity.
+            # Emitting "0 sent, 0 received, Teams 0..." in that case would be misleading.
+            $hasActivityData = $tenant -and $tenant.ContainsKey('AvailableData') -and ($tenant.AvailableData -contains 'ActivityData')
+            $activityLine = if ($hasActivityData) {
+                "Last ${rpd}d - emails: $([int]$ctx.EmailSend) sent, $([int]$ctx.EmailReceive) received, Teams $([int]$ctx.TeamsTotal), OneDrive $([int]$ctx.ODTotal), SharePoint $([int]$ctx.SPTotal)."
+            } else {
+                "No interactive sign-in on record (workload activity reports not loaded -- counts unavailable)."
+            }
 
             $rec = [Recommendation]::new()
             if ($ctx.AnnualCost -gt 0) {
-                $rec.Text = "NEVER SIGNED IN - no interactive sign-in on record. Review whether the license is still needed before next renewal.$functionalNote$wlSummary$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                $rec.Text = "$activityLine$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                 $rec.Savings = $ctx.AnnualCost
             } else {
-                $rec.Text = "NEVER SIGNED IN - no interactive sign-in on record.$functionalNote$wlSummary No financial impact - cleanup candidate."
+                $rec.Text = "$activityLine No financial impact - cleanup candidate."
                 $rec.Savings = 0
             }
             $rec.Confidence = 'High'

@@ -56,8 +56,11 @@
             # consolidation path without a base upgrade, so don't fire here -- that's
             # out of LOA scope. Users on SPB/E3 with 0-1 add-ons: nothing to arbitrage,
             # don't fire (drops the previous upsell-noise firings).
+            # SKU partnumbers per Microsoft Learn licensing-service-plan-reference.
+            # MDE_LITE is a service-plan name (not a user-purchasable SKU), so it never
+            # appears in $ctx.SkuList -- the actual P1 SKU is DEFENDER_ENDPOINT_P1.
             $atomicDefenderAddOns = @(
-                'MDATP_XPLAT', 'WIN_DEF_ATP', 'MDE_LITE',
+                'MDATP_XPLAT', 'WIN_DEF_ATP', 'DEFENDER_ENDPOINT_P1',
                 'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE',
                 'ATA',
                 'ADALLOM_STANDALONE', 'ADALLOM_O365',
@@ -77,15 +80,47 @@
                     $suiteName = 'Defender Suite for Business Premium'
                 }
                 if ($suiteSku) {
+                    # Friendly product names per Microsoft Learn licensing-service-plan-reference
+                    # (single source of truth -- do NOT inject P-tier markers Microsoft does not use).
+                    $defenderProductNames = @{
+                        'MDATP_XPLAT'          = 'Microsoft Defender for Endpoint P2'
+                        'WIN_DEF_ATP'          = 'Microsoft Defender for Endpoint'
+                        'DEFENDER_ENDPOINT_P1' = 'Microsoft Defender for Endpoint P1'
+                        'ATP_ENTERPRISE'       = 'Microsoft Defender for Office 365 (Plan 1)'
+                        'THREAT_INTELLIGENCE'  = 'Microsoft Defender for Office 365 (Plan 2)'
+                        'ATA'                  = 'Microsoft Defender for Identity'
+                        'ADALLOM_STANDALONE'   = 'Microsoft Defender for Cloud Apps'
+                        'ADALLOM_O365'         = 'Microsoft Defender for Cloud Apps for Office 365'
+                        'AAD_PREMIUM_P2'       = 'Microsoft Entra ID P2'
+                    }
+                    # Suite-vs-stack capability map (internal tracking -- not user-visible text).
+                    # MDATP_XPLAT and WIN_DEF_ATP both deliver the WINDEFATP service plan
+                    # (full MDE feature set), so both cover the Suite's MDE-P2 capability.
+                    # DEFENDER_ENDPOINT_P1 only delivers MDE_LITE (P1 features) -- does NOT
+                    # cover MDE-P2, so leaving it out of the cover-map is intentional.
+                    $suiteCapsOrder = @('Defender for Office 365 P2','Defender for Identity','Defender for Cloud Apps','Defender for Endpoint P2','Entra ID P2')
+                    $atomicCovers = @{
+                        'THREAT_INTELLIGENCE' = 'Defender for Office 365 P2'
+                        'MDATP_XPLAT'         = 'Defender for Endpoint P2'
+                        'WIN_DEF_ATP'         = 'Defender for Endpoint P2'
+                        'ATA'                 = 'Defender for Identity'
+                        'ADALLOM_STANDALONE'  = 'Defender for Cloud Apps'
+                        'ADALLOM_O365'        = 'Defender for Cloud Apps'
+                        'AAD_PREMIUM_P2'      = 'Entra ID P2'
+                    }
                     [decimal]$stackAnnual = 0
                     $stackNames = @()
+                    $alreadyCovered = [System.Collections.Generic.HashSet[string]]::new()
                     foreach ($a in $userAddOns) {
                         $price = [decimal](Get-SkuMonthlyPrice $a)
                         if ($price -gt 0) {
                             $stackAnnual += [math]::Round($price * 12, 2)
-                            $stackNames  += $a
+                            $stackNames  += if ($defenderProductNames.ContainsKey($a)) { $defenderProductNames[$a] } else { $a }
                         }
+                        if ($atomicCovers.ContainsKey($a)) { [void]$alreadyCovered.Add($atomicCovers[$a]) }
                     }
+                    $gainCaps = @($suiteCapsOrder | Where-Object { -not $alreadyCovered.Contains($_) })
+                    $gainCapsText = if ($gainCaps.Count -gt 0) { $gainCaps -join ', ' } else { 'no additional capabilities beyond what the current stack already provides' }
                     [decimal]$suitePrice  = [decimal](Get-SkuMonthlyPrice $suiteSku)
                     [decimal]$suiteAnnual = [math]::Round($suitePrice * 12, 2)
                     if ($stackAnnual -gt 0 -and $suiteAnnual -gt 0 -and $stackNames.Count -ge 2) {
@@ -98,13 +133,14 @@
                         $rec.ComplianceCost = 0
                         if ($delta -gt 0) {
                             # Positive arbitrage -- consolidating saves money AND extends coverage
-                            $rec.Text       = "Defender add-on stack: $($stackNames -join ' + ') = $E$($stackAnnual.ToString('N2'))/yr. $suiteName ($E$($suiteAnnual.ToString('N2'))/yr) covers the same capabilities and adds the missing pieces (MDO P2, Identity, Cloud Apps). Consolidating saves $E$($delta.ToString('N2'))/yr."
+                            $gainPhrase = if ($gainCaps.Count -gt 0) { "and adds $gainCapsText" } else { 'with no new capabilities lost' }
+                            $rec.Text       = "Defender add-on stack: $($stackNames -join ' + ') = $E$($stackAnnual.ToString('N2'))/yr. $suiteName ($E$($suiteAnnual.ToString('N2'))/yr) covers the same capabilities $gainPhrase. Consolidating saves $E$($delta.ToString('N2'))/yr."
                             $rec.Savings    = $delta
                             $rec.Confidence = 'High'
                         } else {
                             # Negative arbitrage -- stack is the cheaper path, suite would extend coverage
                             $extra = [math]::Abs($delta)
-                            $rec.Text       = "Defender add-on stack: $($stackNames -join ' + ') = $E$($stackAnnual.ToString('N2'))/yr. $suiteName ($E$($suiteAnnual.ToString('N2'))/yr) would extend to the missing capabilities (MDO P2, Identity, Cloud Apps) for $E$($extra.ToString('N2'))/yr more. Current stack is the cheaper path if those are not needed."
+                            $rec.Text       = "Defender add-on stack: $($stackNames -join ' + ') = $E$($stackAnnual.ToString('N2'))/yr. $suiteName ($E$($suiteAnnual.ToString('N2'))/yr) would extend to $gainCapsText for $E$($extra.ToString('N2'))/yr more. Current stack is the cheaper path if those are not needed."
                             $rec.Savings    = 0
                             $rec.Confidence = 'Review'
                         }

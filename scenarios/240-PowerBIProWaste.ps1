@@ -19,10 +19,9 @@
 
         $pbiPrice = Get-SkuMonthlyPrice 'POWER_BI_PRO'
         $pbiAnnual = [math]::Round($pbiPrice * 12, 2)
-        $e5Name = Resolve-SkuFriendlyName ($ctx.SkuList | Where-Object { $_ -in $pbiProSuites } | Select-Object -First 1)
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Standalone Power BI Pro ($([char]0x20AC)$($pbiPrice.ToString('N2'))/mo) assigned alongside $e5Name, which already includes Power BI Pro. The standalone license appears redundant -- removing it may be worth considering. Potential annual savings: $([char]0x20AC)$($pbiAnnual.ToString('N2'))"
+        $rec.Text = "Standalone Power BI Pro ($([char]0x20AC)$($pbiPrice.ToString('N2'))/mo) assigned alongside an E5 suite that already includes Power BI Pro. The standalone license appears redundant -- removing it may be worth considering. Potential annual savings: $([char]0x20AC)$($pbiAnnual.ToString('N2'))"
         $rec.Savings = $pbiAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
         return $rec
     }

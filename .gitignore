@@ -57,3 +57,7 @@ BUGS/
 
 # Dev-only anonymization utility (hardcoded OneDrive paths)
 anonymize_heatmap.py
+
+# Local scratch / agent notes
+AGENTS.md
+LOA.md

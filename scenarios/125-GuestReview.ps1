@@ -15,7 +15,7 @@
         # Free SKU path - no financial waste
         if ($ctx.AnnualCost -le 0) {
             $rec = [Recommendation]::new()
-            $rec.Text = "Guest user with free SKU ($($ctx.LicenseFriendly)) -- no financial waste but review whether the license assignment is intentional."
+            $rec.Text = "Guest user with free SKU only -- no financial waste but review whether the license assignment is intentional."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 1
             return $rec
         }
@@ -25,17 +25,32 @@
         $hasMDO = $ctx.MdoCoverageNonBuiltIn
         $hasMailbox = ($ctx.MailboxType -and $ctx.MailboxType -ne '' -and $ctx.MailboxType -ne 'None')
 
+        # Capability check: only describe an entitlement as "required" or include it in the
+        # alt-stack math when the guest does NOT already have it via current license. A guest
+        # holding M365 E5 already has Entra P2 + MDO P2; claiming "Entra P1 / MDO P1 required"
+        # and adding both into the cheaper-alternative cost is misleading.
+        $_hasEntraP1Plus = $ctx.Capabilities -and $ctx.Capabilities.ContainsKey('EntraIdTier') -and ($ctx.Capabilities['EntraIdTier'] -in @('P1','P2'))
+        $_hasMdoP1Plus   = $ctx.Capabilities -and (($ctx.Capabilities['MdoP1'] -eq $true) -or ($ctx.Capabilities['MdoP2'] -eq $true))
+
         # Build context notes
         $notes = [System.Collections.Generic.List[string]]::new()
         if ($hasCA) {
             $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
             if ($b2bGuestsCovered) {
                 [void]$notes.Add("targeted by $caCount CA policy/policies (Entra P1 coverage provided by tenant B2B guest entitlement)")
+            } elseif ($_hasEntraP1Plus) {
+                [void]$notes.Add("targeted by $caCount Conditional Access policy/policies")
             } else {
                 [void]$notes.Add("targeted by $caCount Conditional Access policy/policies (requires Entra ID P1)")
             }
         }
-        if ($hasMDO) { [void]$notes.Add("covered by Defender for Office 365 policies (requires MDO P1)") }
+        if ($hasMDO) {
+            if ($_hasMdoP1Plus) {
+                [void]$notes.Add("covered by Defender for Office 365 policies")
+            } else {
+                [void]$notes.Add("covered by Defender for Office 365 policies (requires MDO P1)")
+            }
+        }
         if ($hasMailbox) {
             $mbSize = if ($ctx.MailboxSizeMB -gt 0) { " ($($ctx.MailboxSizeMB) MB)" } else { "" }
             [void]$notes.Add("has a $($ctx.MailboxType) mailbox$mbSize")
@@ -46,16 +61,18 @@
         $rec = [Recommendation]::new()
 
         if ($hasCA -or $hasMDO -or $hasMailbox) {
-            # Guest has dependencies — calculate cheaper alternative stack
+            # Guest has dependencies — calculate cheaper alternative stack.
+            # Only include components the guest does NOT already have via current license,
+            # otherwise the "swap to" total is fictitious and overstates savings.
             [decimal]$altMonthly = 0
             $altParts = [System.Collections.Generic.List[string]]::new()
 
-            if ($hasCA -and -not $b2bGuestsCovered) {
+            if ($hasCA -and -not $b2bGuestsCovered -and -not $_hasEntraP1Plus) {
                 $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
                 $altMonthly += $p1Price
                 [void]$altParts.Add("Entra ID P1 ($E$($p1Price.ToString('N2'))/mo)")
             }
-            if ($hasMDO) {
+            if ($hasMDO -and -not $_hasMdoP1Plus) {
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
                 $altMonthly += $mdoPrice
                 [void]$altParts.Add("MDO P1 ($E$($mdoPrice.ToString('N2'))/mo)")
@@ -72,7 +89,7 @@
 
             if ($savings -gt 0 -and $altParts.Count -gt 0) {
                 $altStack = $altParts -join ' + '
-                $rec.Text = "External/guest user holding a paid license ($($ctx.LicenseFriendly), $E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) is appropriate. " +
                     "Potential savings: $E$($savings.ToString('N2'))/yr. " +
@@ -81,7 +98,7 @@
                 $rec.Confidence = 'Review'
             } else {
                 # Alternative stack is not cheaper (unlikely but handle gracefully)
-                $rec.Text = "External/guest user holding a paid license ($($ctx.LicenseFriendly), $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     "A lower-cost alternative may exist for the required policy coverage."
                 $rec.Savings = 0
@@ -89,7 +106,7 @@
             }
         } else {
             # No dependencies — full removal candidate
-            $rec.Text = "External/guest user holding a paid license ($($ctx.LicenseFriendly), $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+            $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                 "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                 "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected. The license may be a candidate for removal. " +
                 "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license."

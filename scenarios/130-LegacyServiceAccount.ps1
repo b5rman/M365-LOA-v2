@@ -46,14 +46,14 @@
             if ($lsaNeedsP1) {
                 $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
                 $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
-                $compParts += "Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) for $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' })"
+                $compParts += "Entra P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) for $caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })"
             }
             if ($lsaNeedsMdo) {
                 $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_.Trim() }).Count
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
                 $compParts += "MDO P1 ($([char]0x20AC)$($mdoPrice.ToString('N2'))/mo) for $mdoCount Defender $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"
             }
-            $lsaCompNote = " Note: standalone Exchange does not include $($compParts -join ' or ') -- add these to maintain compliance coverage, or exclude the account from the policies."
+            $lsaCompNote = " Standalone Exchange lacks $($compParts -join ' and ') -- add to retain coverage or exclude from scope."
         }
 
         $rec = [Recommendation]::new()

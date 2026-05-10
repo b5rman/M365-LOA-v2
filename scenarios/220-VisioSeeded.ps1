@@ -18,10 +18,9 @@
         $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
         $visioCost = Get-SkuMonthlyPrice "VISIOONLINE_PLAN1"
         $visioAnnual = [math]::Round($visioCost * 12, 2)
-        $suiteName = Resolve-SkuFriendlyName ($ctx.SkuList | Where-Object { $_ -in $visioSeededSuites } | Select-Object -First 1)
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Visio Plan 1 ($([char]0x20AC)$($visioCost.ToString('N2'))/mo) alongside $suiteName, which includes the 'Visio in Microsoft 365' web app. Low SharePoint activity ($($ctx.SPViewed) files in $reportPeriod) suggests the native app may be sufficient. Annual savings: $([char]0x20AC)$($visioAnnual.ToString('N2'))"
+        $rec.Text = "Visio Plan 1 ($([char]0x20AC)$($visioCost.ToString('N2'))/mo) alongside a Microsoft 365 suite that already includes the 'Visio in Microsoft 365' web app. Low SharePoint activity ($($ctx.SPViewed) files in $reportPeriod) suggests the native app may be sufficient. Annual savings: $([char]0x20AC)$($visioAnnual.ToString('N2'))"
         $rec.Savings = $visioAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }
