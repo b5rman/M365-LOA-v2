@@ -10,6 +10,11 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if (-not $ctx.Capabilities) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+        # Admin accounts are not the right audience for Purview coverage analysis:
+        # they aren't authoring business content, aren't the subject of eDiscovery,
+        # and aren't a meaningful DLP scope target. Firing here was producing
+        # upsell-noise on identities that don't handle the data Purview protects.
+        if ($ctx.IsAdmin) { return $null }
         # Kiosk-shape accounts (covered by 028-DeviceAccount) are not productivity
         # users; Purview/compliance coverage analysis does not apply.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
@@ -33,17 +38,21 @@
                           $caps['eDiscoveryPremium'] -eq $true -or $caps['InsiderRisk'] -eq $true)
         if ($hasAnyPurview) { return $null }
 
-        # Determine SKU family for contextual recommendation
+        # Only fire when a concrete SKU target exists for the recommendation. The previous
+        # generic-fallback branch ("DLP, Information Protection, or eDiscovery Premium may
+        # apply depending on this user's data handling requirements") had no target SKU and
+        # no per-user data signal -- pure upsell scaffolding, contrary to the LOA's
+        # reclaim-not-upsell philosophy. Suppressing it here also removes the rec for
+        # users on identity-only / security-only stacks where Purview targeting is unclear.
         $onBusiness = @($ctx.SkuList | Where-Object { $_ -match '^(SPB|O365_BUSINESS|SMB_BUSINESS|M365_BUSINESS|MICROSOFT_BUSINESS)' }).Count -gt 0
         $onE3 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|ENTERPRISEPACK|MICROSOFT365_E3)' }).Count -gt 0
+        if (-not ($onBusiness -or $onE3)) { return $null }
 
         $rec = [Recommendation]::new()
         if ($onBusiness) {
             $rec.Text = "User has Defender protection but no advanced compliance capabilities (DLP, Information Protection, eDiscovery Premium, Insider Risk). Consider Microsoft Purview add-ons if data protection requirements apply to this user."
-        } elseif ($onE3) {
-            $rec.Text = "User has E3-level Defender coverage but no advanced Purview compliance (DLP, eDiscovery Premium, Insider Risk, Advanced Audit). An E5 upgrade may be justified if compliance requirements are significant, or add targeted Purview add-ons."
         } else {
-            $rec.Text = "User has security protection but no advanced compliance capabilities. DLP, Information Protection, or eDiscovery Premium may apply depending on this user's data handling requirements."
+            $rec.Text = "User has E3-level Defender coverage but no advanced Purview compliance (DLP, eDiscovery Premium, Insider Risk, Advanced Audit). An E5 upgrade may be justified if compliance requirements are significant, or add targeted Purview add-ons."
         }
         $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
         return $rec

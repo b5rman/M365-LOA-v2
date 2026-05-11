@@ -191,11 +191,11 @@
                 # and truncate the decimal result.
                 $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
                 $netSavings = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
-                $rec2.Text = "Group/distribution shape -- 0 sent, $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay, no sign-in for ${daysSinceSignIn}d -- in MDO scope. Convert to SharedMailbox + retain Defender for O365 P1 ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) to keep policies enforceable: net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Scope-excluding from MDO instead recovers full $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr."
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr."
                 $rec2.Savings    = $netSavings
                 $rec2.Confidence = 'High'
             } else {
-                $rec2.Text = "Group/distribution shape -- 0 sent, $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay, no sign-in for ${daysSinceSignIn}d. Convert to SharedMailbox: free under 50 GB, primary SMTP and aliases preserved. Annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
                 $rec2.Savings    = $ctx.AnnualCost
                 $rec2.Confidence = 'High'
             }

@@ -37,7 +37,7 @@
             $pimDetail = if ($pimEligCount -gt 0 -and $pimActCount -gt 0) { "eligible for $pimEligCount role(s), $pimActCount active" }
                          elseif ($pimEligCount -gt 0) { "eligible for $pimEligCount role(s)" }
                          else { "$pimActCount active role(s)" }
-            $rec.Text = "PIM role assignments detected ($pimDetail) but has no Entra ID P2 entitlement. Entra ID P2 is required for PIM (standalone: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Review whether assigning Entra ID P2 is appropriate -- it is a superset of P1 and also covers Conditional Access requirements."
+            $rec.Text = "PIM role assignments detected ($pimDetail) but has no Entra ID P2 entitlement. Entra ID P2 is required for PIM (standalone: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Review whether assigning Entra ID P2 or removing the PIM-eligible role assignment is the appropriate action -- P2 is a superset of P1 and also covers Conditional Access requirements."
             $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }

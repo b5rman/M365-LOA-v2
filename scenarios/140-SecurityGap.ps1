@@ -112,28 +112,26 @@
                     $gainCapsText = if ($gainCaps.Count -gt 0) { $gainCaps -join ', ' } else { 'no additional capabilities beyond what the current stack already provides' }
                     [decimal]$suitePrice  = [decimal](Get-SkuMonthlyPrice $suiteSku)
                     [decimal]$suiteAnnual = [math]::Round($suitePrice * 12, 2)
+                    # Only fire on positive arbitrage -- consolidating saves real money.
+                    # Negative-arbitrage (suite costs more than the stack) is upsell framing
+                    # with no LOA action attached, so it's intentionally suppressed -- see
+                    # the comment block above on the original 658-firing noise problem this
+                    # scenario was rewritten to eliminate.
                     if ($stackAnnual -gt 0 -and $suiteAnnual -gt 0 -and $stackNames.Count -ge 2) {
                         $delta = [math]::Round($stackAnnual - $suiteAnnual, 2)
-                        $E = [char]0x20AC
-                        $rec = [Recommendation]::new()
-                        $rec.Tag      = 'DEFENDER_REVIEW'
-                        $rec.Category = 'Defender Coverage Review'
-                        $rec.Tier     = 2
-                        $rec.ComplianceCost = 0
                         if ($delta -gt 0) {
-                            # Positive arbitrage -- consolidating saves money AND extends coverage
+                            $E = [char]0x20AC
                             $gainPhrase = if ($gainCaps.Count -gt 0) { "and adds $gainCapsText" } else { 'with no new capabilities lost' }
+                            $rec = [Recommendation]::new()
+                            $rec.Tag      = 'DEFENDER_REVIEW'
+                            $rec.Category = 'Defender Coverage Review'
+                            $rec.Tier     = 2
+                            $rec.ComplianceCost = 0
                             $rec.Text       = "Defender add-on stack: $($stackNames -join ' + ') = $E$($stackAnnual.ToString('N2'))/yr. $suiteName ($E$($suiteAnnual.ToString('N2'))/yr) covers the same capabilities $gainPhrase. Consolidating saves $E$($delta.ToString('N2'))/yr."
                             $rec.Savings    = $delta
                             $rec.Confidence = 'High'
-                        } else {
-                            # Negative arbitrage -- stack is the cheaper path, suite would extend coverage
-                            $extra = [math]::Abs($delta)
-                            $rec.Text       = "Defender add-on stack: $($stackNames -join ' + ') = $E$($stackAnnual.ToString('N2'))/yr. $suiteName ($E$($suiteAnnual.ToString('N2'))/yr) would extend to $gainCapsText for $E$($extra.ToString('N2'))/yr more. Current stack is the cheaper path if those are not needed."
-                            $rec.Savings    = 0
-                            $rec.Confidence = 'Review'
+                            $results.Add($rec)
                         }
-                        $results.Add($rec)
                     }
                 }
             }

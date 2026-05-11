@@ -7,6 +7,10 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # Admin identities routinely use SMTP/IMAP for scripted operations (mail-flow
+        # automation, monitoring, alerting) -- that's not a "legacy service account"
+        # mis-licensing pattern, it's normal admin tooling. Suppress on admins.
+        if ($ctx.IsAdmin) { return $null }
         if ($ctx.EmailTotal -eq 0) { return $null }
         if (-not $ctx.EmailApp) { return $null }
         if ($ctx.AnnualCost -le 50) { return $null }

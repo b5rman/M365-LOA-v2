@@ -73,6 +73,25 @@ function Build-UserContext {
     $ctx.IsAccountEnabled = if ($userObj) { $userObj.AccountEnabled } else { $true }
     $ctx.IsGuest     = ($ctx.UserType -eq "Guest")
 
+    # ── Account creation date (used by 030-NeverSignedIn to disambiguate truly-never
+    # from beyond-Graph-retention). Property is null on the Graph user resource for
+    # users created before June 2018 or on-prem-synced before June 2018 -- so the
+    # missing case is real and consumers must handle the empty string.
+    $createdRaw = if ($userObj -and $userObj.PSObject.Properties['CreatedDateTime']) { $userObj.CreatedDateTime } else { $null }
+    if ($createdRaw) {
+        try {
+            $createdDt = [datetime]::Parse($createdRaw)
+            $ctx.AccountCreatedDate = $createdDt.ToString('yyyy-MM-dd')
+            $ctx.DaysSinceAccountCreated = [int]((Get-Date) - $createdDt).TotalDays
+        } catch {
+            $ctx.AccountCreatedDate = ""
+            $ctx.DaysSinceAccountCreated = ""
+        }
+    } else {
+        $ctx.AccountCreatedDate = ""
+        $ctx.DaysSinceAccountCreated = ""
+    }
+
     # ── License data ──
     $assignedSkus = if ($SkuInventoryData.UserLicenseMap.ContainsKey($upn)) { $SkuInventoryData.UserLicenseMap[$upn] } else { "[NOT IN DIRECTORY]" }
     $ctx.AssignedSkus = $assignedSkus

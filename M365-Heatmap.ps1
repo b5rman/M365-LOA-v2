@@ -272,7 +272,6 @@ $_tagDisplayMap = @{
     'UNLICENSED_OD_DATA'   = 'Unlicensed With Data'
     'ROOM_EQUIPMENT'       = 'Room/Equipment Review'
     'VIRAL_CLEANUP'        = 'Free License Overlap'
-    'STORAGE_WARNING'      = 'Storage Warning'
     'MAILBOX_STORAGE'      = 'Mailbox Storage Warning'
     'ONEDRIVE_STORAGE'     = 'OneDrive Storage Warning'
     'PBI_REVIEW'           = 'Power BI Pro Review'
@@ -565,7 +564,6 @@ $_autoTileDesc = @{
     'Power BI Review'                  = 'Power BI PPU + Pro overlap'
     'SharePoint Underutilization'      = 'E3/E5 user, zero SharePoint activity'
     'Stale App Activation'             = 'App activated long ago, zero usage'
-    'Storage Warning'                  = 'Mailbox or OneDrive near capacity'
     'Unlicensed Data Risk'             = 'Unlicensed user with mailbox/OD data'
     'Usage Observation'                = 'Per-workload usage observation'
 }
@@ -934,7 +932,7 @@ $_tagColorAssignment = @{
     'PURVIEW_UNDERUTILIZED'='peach'; 'PURVIEW_DLP_OVERLAP'='peach'
     'PURVIEW_DLP_SCOPE'='peach'; 'PURVIEW_DLP_EXCLUDED'='peach'
     # Tier 3 — pink (storage / data risk)
-    'MAILBOX_STORAGE'='pink'; 'ONEDRIVE_STORAGE'='pink'; 'STORAGE_WARNING'='pink'
+    'MAILBOX_STORAGE'='pink'; 'ONEDRIVE_STORAGE'='pink'
     'OD_KIOSK_WASTE'='pink'
     # Cloud PC — teal
     'CPC_NEVER_SIGNED_IN'='teal'; 'CPC_LOW_USAGE'='gold'; 'CPC_DORMANT'='teal'; 'CPC_PREREQUISITE'='peach'
@@ -2419,7 +2417,8 @@ function showTileGuide() {
     'Copilot At Risk':'Zero Copilot usage but the user is active in M365. Enablement or training may drive adoption.',
     'Licensing Compliance':'User is targeted by security policies but lacks the required license entitlement. Either add the entitlement or exclude the user from the policies.',
     'Data Gap':'Incomplete data available for this user. Assessment findings may not reflect full usage.',
-    'Mailbox Storage Warning':'Mailbox approaching its storage quota. May require a higher-tier plan.',
+    'Mailbox Storage Warning':'Mailbox is approaching its plan ceiling (50 GB on Plan 1, 100 GB on Plan 2, 2 GB on Kiosk). Mail flow stops at the limit. Adding Exchange Online Archiving, upgrading to Plan 2, or content cleanup may apply.',
+    'OneDrive Storage Warning':'OneDrive is approaching the 1 TB ceiling for Business and E1 plans. Sync stops at capacity. OneDrive Plan 2 or an E3/E5 suite upgrade may apply.',
     'Unlicensed With Data':'No license assigned but mailbox or OneDrive data exists. Data retention is at risk.',
     'Free License Overlap':'Free or trial SKU already covered by a paid suite. Cleanup candidate with no cost impact.',
     'Windows License Review':'Windows subscription with no sign-in detected. Review whether it is still needed.',
@@ -2458,7 +2457,6 @@ function showTileGuide() {
     'Power BI Review':'User holds both Power BI Premium Per User (PPU) and Power BI Pro. PPU is a superset of Pro — the Pro assignment is redundant unless intentionally retained for a specific licensing scenario.',
     'SharePoint Underutilization':'E3/E5 user with no SharePoint activity in the reporting period. Verify whether the SharePoint entitlement is actually required for this user.',
     'Stale App Activation':'Office apps were activated long ago but no current usage was detected. Review whether the desktop entitlement is still needed, or whether the user has moved off the device.',
-    'Storage Warning':'Mailbox is approaching its plan ceiling (50 GB on Plan 1, 100 GB on Plan 2, 2 GB on Kiosk) or OneDrive is approaching 1 TB. Mail flow or sync stops at the limit. Right-sizing, archive add-ons, or content cleanup may apply.',
     'Unlicensed Data Risk':'Account is unlicensed but still has a mailbox and/or OneDrive with data. Microsoft purges unlicensed mailboxes after 30 days. Either re-license, convert to an Inactive Mailbox (requires Litigation Hold + qualifying license at the time of conversion), or accept the data loss timeline.',
     'Usage Observation':'Per-workload observation on a user with standalone (non-suite) licensing. Examples: low Exchange or Teams volume, web/mobile-only, no app client detected. Informational — no automated savings, but worth a manual sanity check.'
   };

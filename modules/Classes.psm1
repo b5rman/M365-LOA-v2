@@ -59,6 +59,8 @@ class UserContext {
     [object]$DaysSinceSignIn                 # [int] or "" when no sign-in data
     [string]$LastNonInteractiveSignIn
     [object]$DaysSinceNonInteractive          # [int] or "" when no non-interactive sign-in data
+    [string]$AccountCreatedDate              # yyyy-MM-dd or "" when null (pre-June-2018 / on-prem-synced)
+    [object]$DaysSinceAccountCreated          # [int] or "" when AccountCreatedDate is empty
     [bool]$HasRecentNonInteractive
     [bool]$HasAnyActivity
     [bool]$SignInDataLoaded

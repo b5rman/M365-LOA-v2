@@ -27,8 +27,22 @@
         if ($null -eq $ctx.ODStorageMB -or $ctx.ODStorageMB -lt 1500) { return $null }  # < 1.5 GB = not at risk
 
         $usagePct = [math]::Round($ctx.ODStorageMB / 2048 * 100, 0)  # 2 GB = 2048 MB
+        # Display in GB once the raw MB figure passes 1024 -- otherwise a value like
+        # "3,842 MB" renders as "3.842 MB" under European locale and reads as ~4 MB.
+        $odDisplay = if ($ctx.ODStorageMB -ge 1024) {
+            "$([math]::Round([decimal]$ctx.ODStorageMB / 1024, 1)) GB"
+        } else {
+            "$($ctx.ODStorageMB.ToString('N0')) MB"
+        }
         $rec = [Recommendation]::new()
-        $rec.Text = "Frontline user has a 2 GB OneDrive Kiosk limit and is currently using $($ctx.ODStorageMB.ToString('N0')) MB ($usagePct%). If storage needs continue to grow, data loss may occur at the ceiling. Upgrading to a license with OneDrive Plan 1 (1 TB), or migrating files to a shared location, may be worth considering."
+        if ($usagePct -ge 100) {
+            # Already past the ceiling -- forward-conditional framing ("if it grows...")
+            # is wrong here. Sync is already rejecting writes; existing data is preserved
+            # by Microsoft and is not lost on a license downgrade.
+            $rec.Text = "Frontline user has a 2 GB OneDrive Kiosk limit and is currently using $odDisplay (${usagePct}%). OneDrive is over the licensed quota -- new uploads and local sync changes will be rejected by the server, while existing data remains in place. This typically occurs after a license downgrade from a plan that included OneDrive Plan 1 (E3, Business Standard, Business Premium -- 1 TB). Restoring the user to a license with OneDrive Plan 1, or migrating files to a shared location, may be worth considering."
+        } else {
+            $rec.Text = "Frontline user has a 2 GB OneDrive Kiosk limit and is currently using $odDisplay (${usagePct}%). If storage needs continue to grow, sync will stop at the ceiling. Upgrading to a license with OneDrive Plan 1 (1 TB), or migrating files to a shared location, may be worth considering."
+        }
         $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
         return $rec
     }

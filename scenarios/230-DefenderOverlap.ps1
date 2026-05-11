@@ -22,8 +22,13 @@
             'SPE_F5_SEC',                                  # Microsoft 365 F5 Security Add-on
             'SPE_F5_SECCOMP'                               # Microsoft 365 F5 Security + Compliance Add-on
         )
-        $hasE5 = @($ctx.SkuList | Where-Object { $_ -in $e5Suites }).Count -gt 0
-        if (-not $hasE5) { return $null }
+        $triggeringSuites = @($ctx.SkuList | Where-Object { $_ -in $e5Suites })
+        if ($triggeringSuites.Count -eq 0) { return $null }
+        # Name the actual triggering SKU(s) in the rec text instead of the generic
+        # "an E5 suite". Users on E3 + IDENTITY_THREAT_PROTECTION (M365 E5 Security
+        # add-on) or SPB + M365_DEFENDER_SUITE_BUSINESS were being told they "have
+        # an E5 suite" -- which is wrong even though the detection itself is correct.
+        $triggeringNames = ($triggeringSuites | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
 
         # Standalone Defender add-ons that E5 already covers. Friendly name is resolved
         # via Resolve-SkuFriendlyName (reads M365SkuData.json) — single source of truth,
@@ -51,7 +56,7 @@
 
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'DEFENDER_OVERLAP'
-                $rec.Text = "Standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) assigned alongside an E5 suite that already includes this capability. The add-on appears redundant -- the standalone license may be removable. Potential annual savings: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"
+                $rec.Text = "Standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) assigned alongside $triggeringNames, which already includes this capability. The add-on appears redundant -- the standalone license may be removable. Potential annual savings: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"
                 $rec.Savings = $addOnAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }

@@ -9,6 +9,12 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsDormant) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+        # Admin identities need full mail access for tenant management (alerts, signed
+        # reports, vendor notifications). A small/OWA-only admin mailbox reflects that
+        # the admin doesn't use the account for daily mail, not that Kiosk is the
+        # right shape -- Kiosk's 2 GB cap and no-Outlook-desktop posture would block
+        # legitimate admin operations. Suppress.
+        if ($ctx.IsAdmin) { return $null }
         # Exchange Kiosk (EXCHANGEDESKLESS) does not include in-place archive.
         # Recommending Plan 1 -> Kiosk for users with an active archive would
         # silently disable the archive on conversion -- data-loss risk.

@@ -408,7 +408,12 @@ function Get-TenantSkuInventory {
     Write-Host "`n[5/12] Retrieving users ..." -ForegroundColor Cyan
     Write-Log "[5/12] Retrieving users"
     $userLicenseMap      = @{}
-    $selectProps = "id,userPrincipalName,displayName,accountEnabled,department,jobTitle,usageLocation,userType,assignedLicenses,companyName,country"
+    # createdDateTime: non-default property, requires explicit $select (per Microsoft Learn
+    # user resource type reference). Used by 030-NeverSignedIn to disambiguate "truly never
+    # signed in" from "sign-in beyond Graph retention (~180 days)". Property is null for
+    # users created before June 2018 or on-prem-synced before June 2018 -- consumers must
+    # handle null.
+    $selectProps = "id,userPrincipalName,displayName,accountEnabled,department,jobTitle,usageLocation,userType,assignedLicenses,companyName,country,createdDateTime"
     $userGraphUri = "/v1.0/users?`$select=$selectProps&`$top=999"
     $lkpUserObj   = @{}; $idToUpn = @{}; $upnToId = @{}; $lkpAssignedLicenses = @{}
     $totalUserCount = 0; $disabledAccountCount = 0
@@ -418,7 +423,7 @@ function Get-TenantSkuInventory {
         foreach ($u in $response['value']) {
             $upn = $u['userPrincipalName']; if (-not $upn) { continue }
             $upnKey = $upn.ToString().Trim().ToLower(); $totalUserCount++
-            $lkpUserObj[$upnKey] = [PSCustomObject]@{ DisplayName = $u['displayName']; UserType = $u['userType']; Department = $u['department']; CompanyName = $u['companyName']; Country = $u['country']; AccountEnabled = $u['accountEnabled'] }
+            $lkpUserObj[$upnKey] = [PSCustomObject]@{ DisplayName = $u['displayName']; UserType = $u['userType']; Department = $u['department']; CompanyName = $u['companyName']; Country = $u['country']; AccountEnabled = $u['accountEnabled']; CreatedDateTime = $u['createdDateTime'] }
             if ($u['id']) { $idToUpn[$u['id']] = $upnKey; $upnToId[$upnKey] = $u['id'] }
             $assigned = $u['assignedLicenses']
             if ($assigned -and $assigned.Count -gt 0) { $lkpAssignedLicenses[$upnKey] = $assigned } else { $userLicenseMap[$upnKey] = "[UNLICENSED]" }

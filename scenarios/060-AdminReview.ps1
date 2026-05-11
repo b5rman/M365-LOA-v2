@@ -29,14 +29,23 @@
         $appBearingSkus = @($ctx.SkuList | Where-Object { $_ -notin $adminSafeSkus })
         if ($appBearingSkus.Count -eq 0) { return $null }
 
-        # Differentiate active PIM elevation from eligible-only assignment. Eligible-but-never-
-        # activated may indicate stale role assignment (project handover, ex-employee cleanup
-        # gap, emergency-access ghost) rather than functional admin work -- worth flagging
-        # so the consultant verifies before insisting on retaining Entra ID P2.
-        $pimNote = if ($ctx.PimActiveRoles) {
+        # Differentiate active PIM elevation from eligible-only assignment, and gate the
+        # "retain Entra ID P2" advisory on whether the user actually holds a PIM-licensed
+        # SKU. PIM (eligible + activation flow) requires Entra ID P2, Entra ID Governance,
+        # or Entra Suite. Eligible-but-no-license is a real anomaly worth surfacing --
+        # the assignment cannot be activated and is likely stale (project handover,
+        # ex-employee cleanup gap, license-swap remnant, or emergency-access ghost).
+        $hasPimLicense = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2") -or
+                          $ctx.EffectiveSkuSet.Contains("ENTRA_ID_GOVERNANCE") -or
+                          $ctx.EffectiveSkuSet.Contains("ENTRA_SUITE"))
+        $pimNote = if ($ctx.PimActiveRoles -and $hasPimLicense) {
             ' PIM activations detected -- retain Entra ID P2.'
-        } elseif ($ctx.PimEligibleRoles) {
+        } elseif ($ctx.PimActiveRoles -and -not $hasPimLicense) {
+            ' PIM activations detected but the user no longer holds a PIM-licensed SKU (Entra ID P2, Entra ID Governance, or Entra Suite) -- verify the licensing.'
+        } elseif ($ctx.PimEligibleRoles -and $hasPimLicense) {
             ' PIM-eligible (no recent activations on record) -- retain Entra ID P2 if elevation is still expected; verify the eligibility is intentional.'
+        } elseif ($ctx.PimEligibleRoles -and -not $hasPimLicense) {
+            ' PIM-eligible role assignments detected but the user does not hold a PIM-licensed SKU (Entra ID P2, Entra ID Governance, or Entra Suite) -- the eligible assignments cannot be activated and may be stale.'
         } else { '' }
         # Show role count rather than the full role list (some admins carry 15+ roles).
         $roleCount = if ($ctx.AdminRolesDisplay) {

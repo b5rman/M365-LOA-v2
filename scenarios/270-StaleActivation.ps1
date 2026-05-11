@@ -32,8 +32,18 @@
             $priorResults.ContainsKey('FRONTLINE_BLOCKED')) { return $null }
 
         $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
+        # Normalize semicolon-joined platform list to natural English so multi-platform
+        # activations read as "Android and Windows" rather than the ambiguous "Android; Windows".
+        $_platforms = @($ctx.ActivatedPlatforms -split '\s*;\s*' | Where-Object { $_ })
+        $platformsDisplay = switch ($_platforms.Count) {
+            0       { $ctx.ActivatedPlatforms }
+            1       { $_platforms[0] }
+            2       { "$($_platforms[0]) and $($_platforms[1])" }
+            default { ($_platforms[0..($_platforms.Count - 2)] -join ', ') + ', and ' + $_platforms[-1] }
+        }
+        $platformLabel = if ($_platforms.Count -gt 1) { 'multiple platforms (' + $platformsDisplay + ')' } else { $platformsDisplay }
         $rec = [Recommendation]::new()
-        $rec.Text = "Has M365 Apps activated on $($ctx.ActivatedPlatforms) but shows zero app usage in $reportPeriod. The activations may be on devices no longer in active use. Desktop app access may be worth reviewing for this user. Annual license cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+        $rec.Text = "Has M365 Apps activated on $platformLabel but shows zero app usage in $reportPeriod. The activations may be on devices no longer in active use. Desktop app access may be worth reviewing for this user. Annual license cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
         $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

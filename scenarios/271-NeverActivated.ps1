@@ -48,36 +48,64 @@
             } catch {}
         }
 
-        # Compact blocker list. Each entry names the constraint with the actionable
-        # detail; full pedagogical phrases like '(requires Entra ID P1)' are tightened
-        # to short parentheticals to keep the rec scannable.
-        $blockers = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 2048) {
+        # Trade-off list keyed to the recommended target (E1 or Business Basic).
+        # Earlier versions of this list compared against F-series limits (2 GB mailbox,
+        # F1/F3 OneDrive caps) even though the rec recommends E1/BB -- that produced
+        # noise for users who fit E1/BB comfortably (50 GB mailbox, 1 TB OneDrive) but
+        # tripped F-series thresholds. Thresholds now match the actual target.
+        $tradeoffs = [System.Collections.Generic.List[string]]::new()
+        if ($ctx.MailboxSizeMB -and [decimal]$ctx.MailboxSizeMB -gt 51200) {
             $mbDisp = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }
-            [void]$blockers.Add("mailbox $mbDisp (>F-series 2 GB)")
+            [void]$tradeoffs.Add("mailbox $mbDisp exceeds the 50 GB EXO Plan 1 cap on the target")
         }
-        if ($ctx.ArchiveStatus -eq 'Active') { [void]$blockers.Add("active archive (no archive in F-series)") }
-        if ($ctx.HasCpcEnterprise)            { [void]$blockers.Add("Cloud PC assigned (needs E3+)") }
-        if ($ctx.ODSynced -gt 0)              { [void]$blockers.Add("OneDrive sync ($([int]$ctx.ODSynced) files)") }
+        if ($ctx.ArchiveStatus -eq 'Active')  { [void]$tradeoffs.Add("active archive (E1/Business Basic do not include archive -- add EOA or keep a plan with archive)") }
+        if ($ctx.HasCpcEnterprise)            { [void]$tradeoffs.Add("Cloud PC Enterprise assigned (requires E3+ as base; downgrade would unbind it)") }
         if ($ctx.CaPolicies) {
             $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
-            [void]$blockers.Add("$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) in scope (target needs Entra P1)")
+            [void]$tradeoffs.Add("$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) require Entra ID P1 (add via EMS or scope-exclude)")
         }
         if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
-            if ($mdoCount -gt 0) { [void]$blockers.Add("$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) in scope (target needs MDO P1)") }
+            if ($mdoCount -gt 0) { [void]$tradeoffs.Add("$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) require MDO P1 (add standalone or scope-exclude)") }
         }
 
-        $closingText = if ($blockers.Count -gt 0) {
-            " Right-size candidate: E1 or Business Basic. Constraints: $($blockers -join '; '). Verify access via Cloud PC / Citrix / web first."
+        # Replace the generic "may still be active" hedge with the actual measured signal.
+        # UsesWeb/UsesMobile + WebApps/MobileApps come from the M365 Apps Usage report,
+        # which is a different source from the Activations report that ActivatedPlatforms
+        # reads. So a NEVER_ACTIVATED user (no desktop activations) can still have
+        # confirmed web/mobile usage, and we can report it as fact.
+        $webMobileStatement = if (-not $ctx.M365App) {
+            " M365 Apps Usage data is not present for this user in the report -- web/mobile use cannot be confirmed."
+        } elseif ($ctx.UsesWeb -and $ctx.UsesMobile) {
+            " Office apps used on web ($($ctx.WebApps -join ', ')) and mobile ($($ctx.MobileApps -join ', ')) in the report period."
+        } elseif ($ctx.UsesWeb) {
+            " Office apps used on web in the report period ($($ctx.WebApps -join ', '))."
+        } elseif ($ctx.UsesMobile) {
+            " Office apps used on mobile in the report period ($($ctx.MobileApps -join ', '))."
         } else {
-            " Right-size candidate: E1 or Business Basic if desktop apps are not needed."
+            " No web or mobile Office app use detected in the report period either."
+        }
+
+        # The "verify another route" sentence is only useful when we don't already have a
+        # confirmed route. If web/mobile use is measured, the route is proven; if it isn't,
+        # the consultant still has to verify against out-of-band sources (Cloud PC, Citrix).
+        $hasConfirmedRoute = ($ctx.UsesWeb -or $ctx.UsesMobile)
+        $verifyClause = if ($hasConfirmedRoute) {
+            ""
+        } else {
+            " Verify the user has another route to Office (Cloud PC, Citrix, or any web/mobile usage outside the report window) before any change."
+        }
+
+        $closingText = if ($tradeoffs.Count -gt 0) {
+            " Right-size candidate: E1 or Business Basic (web apps only). Trade-offs vs. that target: $($tradeoffs -join '; ').$verifyClause"
+        } else {
+            " Right-size candidate: E1 or Business Basic, if desktop apps are not needed.$verifyClause"
         }
 
         $rec = [Recommendation]::new()
         $rec.Tag        = 'NEVER_ACTIVATED'
         $rec.Category   = 'Never Activated'
-        $rec.Text       = "Never activated desktop Office on any tracked platform -- web/mobile usage tracked separately and may still be active.$licenseAge$closingText"
+        $rec.Text       = "No desktop Office activations on any tracked platform.$webMobileStatement$licenseAge$closingText"
         $rec.Savings    = 0
         $rec.Confidence = 'Medium'
         $rec.Tier       = 2

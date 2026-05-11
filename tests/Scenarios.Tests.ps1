@@ -364,8 +364,8 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $rec.Tier | Should -Be 1
         $rec.Confidence | Should -Be 'High'
         $rec.Savings | Should -Be 114.96    # full annual cost reclaimable
-        $rec.Text | Should -Match 'Group/distribution shape'
-        $rec.Text | Should -Match 'Convert to SharedMailbox'
+        $rec.Text | Should -Match 'Distribution-shape mailbox'
+        $rec.Text | Should -Match 'candidate for conversion to a shared mailbox'
         # The MDO branch must NOT have fired
         $rec.Text | Should -Not -Match 'in MDO scope'
         $rec.Text | Should -Not -Match 'Defender for O365 P1'
@@ -399,9 +399,9 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         # Use explicit [decimal] in the comparison to avoid double-precision FP drift
         # (PowerShell numeric literals default to [double]).
         $rec.Savings | Should -Be ([decimal]94.20)
-        $rec.Text | Should -Match 'in MDO scope'
+        $rec.Text | Should -Match 'currently in MDO policy scope'
         $rec.Text | Should -Match 'Defender for O365 P1'
-        $rec.Text | Should -Match 'Scope-excluding'
+        $rec.Text | Should -Match 'excluding this mailbox from MDO policy scope'
         ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
     }
 
@@ -2827,10 +2827,11 @@ Describe 'Scenario evaluation -- 140-SecurityGap extended' {
         $rec.Text | Should -Not -Match 'consider whether the missing capabilities are worth adding'
     }
 
-    It 'Fires DEFENDER_REVIEW with negative arbitrage (informational) when SPB user has light add-on stack' {
-        # SPB + 2 light add-ons -- stack is cheaper than Defender Suite for Business
-        # Premium, but we still fire so the consultant sees the trade-off (would
-        # extending coverage be worth EUR X/yr more?). Savings = 0, Confidence = Review.
+    It 'Does NOT fire DEFENDER_REVIEW on negative arbitrage when SPB user stack is cheaper than the Suite' {
+        # SPB + 2 light add-ons -- stack (~EUR 88.20/yr) is cheaper than Defender Suite for
+        # Business Premium (EUR 120.00/yr). An LOA is about reclaim, not upsell, so the
+        # negative-arbitrage path is intentionally suppressed (no savings to report,
+        # no actionable recommendation, just upsell-adjacent noise).
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPB','MDATP_XPLAT','ADALLOM_STANDALONE')
         $ctx.Capabilities = @{
@@ -2838,14 +2839,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap extended' {
             MdeP2OrBusiness = $true; Mdi = $false; MdcApps = $true
         }
         $results = Invoke-Scenarios -Scenarios @($script:scenario140ext) -Context $ctx -TenantContext $script:tenant140ext
-        $rec = $results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' } | Select-Object -First 1
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Tier | Should -Be 2
-        $rec.Confidence | Should -Be 'Review'
-        $rec.Savings | Should -Be 0       # negative arbitrage -- no savings to report
-        # Stack: 52.20 + 36.00 = 88.20; Suite: 120.00; would cost 31.80 more
-        $rec.Text | Should -Match 'Defender Suite for Business Premium'
-        $rec.Text | Should -Match 'Current stack is the cheaper path'
+        ($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
     }
 
     It 'Does NOT fire DEFENDER_REVIEW for stacked add-ons on a base without consolidation path (e.g. EXO Plan 1)' {

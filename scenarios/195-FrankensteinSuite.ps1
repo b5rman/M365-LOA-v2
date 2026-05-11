@@ -9,6 +9,11 @@
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
+        # Shared mailboxes and room/equipment mailboxes shouldn't carry user licenses
+        # at all -- the right finding is shared-mailbox cleanup (scenarios 020/160),
+        # not F-vs-E3 frankenstein arithmetic. Firing FRANKENSTEIN_FRONTLINE here
+        # produces an "upgrade to E3" rec on an identity that should be unlicensed.
+        if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         # Suppress if already flagged for removal by Tier 1
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or

@@ -12,6 +12,13 @@
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+        # Admin identities don't fit any of this scenario's productivity-user heuristics:
+        # NO_APP_CLIENT (admins use admin portals, not Outlook desktop), LOW_EXCHANGE /
+        # LOW_TEAMS (admin accounts aren't used for normal email/Teams volume), and
+        # WEB_MOBILE_ONLY (admin licensing isn't right-sized on a "web vs desktop"
+        # axis). The earlier identity-only guard only caught admins with zero paid
+        # non-identity SKUs; admins on EXCHANGESTANDARD etc. slipped through.
+        if ($ctx.IsAdmin) { return $null }
         # Kiosk-shape accounts (covered by 028-DeviceAccount) have no productivity
         # workload entitlement; per-workload usage observations do not apply.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }

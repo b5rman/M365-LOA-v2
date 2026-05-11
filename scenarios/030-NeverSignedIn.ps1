@@ -87,12 +87,30 @@
                 "No interactive sign-in on record (workload activity reports not loaded -- counts unavailable)."
             }
 
+            # Disambiguate "truly never signed in" from "sign-in beyond Graph retention" using
+            # the account's createdDateTime. Per Microsoft Learn (user resource type), Graph
+            # sign-in retention is typically ~180 days. Four buckets:
+            #   - createdDateTime null (pre-June-2018 / on-prem-synced before then): cannot tell
+            #   - account < 30d old: too new to have lost sign-in to retention -> likely truly never
+            #   - account 30-180d old: still within retention window -> likely truly never
+            #   - account > 180d old: sign-in could have aged out of Graph -> ambiguous
+            $createdAge = $ctx.DaysSinceAccountCreated
+            $signInQualifier = if ($createdAge -eq "" -or $null -eq $createdAge) {
+                " Account creation date is not reported (account predates June 2018 or was on-prem-synced before then) -- cannot distinguish 'never signed in' from 'sign-in beyond Graph's ~180-day retention'."
+            } elseif ([int]$createdAge -lt 30) {
+                " Account is $createdAge days old (created $($ctx.AccountCreatedDate)) -- too recent for sign-in records to have aged out of Graph retention, so the absence is meaningful."
+            } elseif ([int]$createdAge -le 180) {
+                " Account is $createdAge days old (created $($ctx.AccountCreatedDate)) -- within Graph's typical ~180-day sign-in retention window, so the absence is meaningful."
+            } else {
+                " Account is $createdAge days old (created $($ctx.AccountCreatedDate)) -- older than Graph's typical ~180-day sign-in retention, so the user may have signed in beyond what Entra still reports."
+            }
+
             $rec = [Recommendation]::new()
             if ($ctx.AnnualCost -gt 0) {
-                $rec.Text = "$activityLine$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                $rec.Text = "$activityLine$signInQualifier$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                 $rec.Savings = $ctx.AnnualCost
             } else {
-                $rec.Text = "$activityLine No financial impact - cleanup candidate."
+                $rec.Text = "$activityLine$signInQualifier No financial impact - cleanup candidate."
                 $rec.Savings = 0
             }
             $rec.Confidence = 'High'
