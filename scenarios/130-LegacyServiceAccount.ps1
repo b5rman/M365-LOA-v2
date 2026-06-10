@@ -37,6 +37,8 @@
         if (-not $hasLegacy -or $hasModern) { return $null }
 
         $legacyProtos = ($emailClients | Where-Object { $_ -in $legacyOnlyProtocols }) -join "/"
+        # Exchange Kiosk supports POP but not IMAP -- only offer Kiosk when IMAP4 is not in use
+        $kioskAlt = if ($emailClients -notcontains 'IMAP4') { " or Exchange Kiosk (note: Kiosk supports POP but not IMAP)" } else { "" }
         $exo1Price = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'
         $lsaSavings = [math]::Round(($ctx.MonthlyCost - $exo1Price) * 12, 2)
         $savingsNote = if ($lsaSavings -gt 0) { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { "" }
@@ -61,7 +63,7 @@
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo) or Kiosk may be a better fit.$savingsNote Note: legacy protocols bypass most Conditional Access policies.$lsaCompNote"
+        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)$kioskAlt may be a better fit.$savingsNote Note: legacy protocols do not support MFA or other modern authentication controls -- Microsoft recommends blocking legacy authentication via Conditional Access.$lsaCompNote"
         $rec.Savings = [math]::Max(0, $lsaSavings); $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

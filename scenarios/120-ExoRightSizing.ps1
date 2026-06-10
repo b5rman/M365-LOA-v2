@@ -31,10 +31,10 @@
 
         if ($hasMailboxRow -and $hasEmailRow) {
             $mbSizeMB = $ctx.MailboxSizeMB
-            # Per Microsoft Learn (NotebookLM Q12): Plan 2 includes auto-expanding archive (up to
-            # 1.5 TB). Downgrading to Plan 1 without retaining the EXO Archiving add-on triggers
-            # permanent deletion of archive content over 50 GB after the 30-day grace period.
-            # Hard suppress when auto-expanding is active -- guaranteed data loss.
+            # Plan 2 includes auto-expanding archive (up to 1.5 TB per the EXO service
+            # description); Plan 1 without the EXO Archiving add-on caps the archive at 50 GB.
+            # An auto-expanding archive therefore exceeds Plan 1's entitlement outright --
+            # hard suppress when auto-expanding is active (data loss risk).
             # For non-auto-expanding archives we don't have the actual size (would require a
             # per-mailbox EXO call), so we drop confidence to Review and warn the consultant
             # about the 50 GB ceiling. Verifying size manually is the consultant's call.
@@ -48,7 +48,7 @@
                 # When archive is present we drop confidence to Review (size unknown -- consultant
                 # must verify the archive fits Plan 1's 50 GB ceiling before acting).
                 if ($ctx.HasArchiveMailbox) {
-                    $archiveNote = ", archive mailbox active (verify total archive size <50 GB before downgrading -- Plan 1 archive ceiling is 50 GB; archive content above the ceiling is permanently deleted after the 30-day grace period)"
+                    $archiveNote = ", archive mailbox active (verify total archive size <50 GB before downgrading -- Plan 1's archive ceiling is 50 GB and content above the ceiling is at risk of permanent loss when the entitlement is reduced)"
                     $exoConfidence = 'Review'
                 } else {
                     $archiveNote = ", no archive mailbox"

@@ -85,12 +85,14 @@
             $niNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
                 " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
             } else { "" }
-            # Sign-in log retention: Entra Free retains 7 days, P1 retains 30 days, P2 retains
-            # 90 days. The signInActivity.lastSignInDateTime API extends this to ~1 year, but
-            # very old dates (>365 days) are at the edge of report fidelity. Surface a verify
-            # caveat past that horizon -- the precise date may be approximate.
+            # Sign-in LOG retention is short (Entra Free 7 days, P1/P2 30 days; the 90-day
+            # figure applies to risky sign-ins, not sign-in logs). The last-sign-in date here
+            # comes from signInActivity.lastSignInDateTime, which is stored on the user object
+            # for as long as it exists (interactive sign-ins recorded since April 2020) and is
+            # the same property the Entra admin center shows. For very old dates, surface a
+            # note explaining the data source so the reader doesn't distrust an accurate date.
             $retentionNote = if ([int]$daysSinceSignIn -gt 365) {
-                ' Note: sign-in record dates beyond ~1 year may exceed Entra log retention; verify in the Entra Admin Center if a precise last-sign-in date matters for the decision.'
+                ' Note: the last-sign-in date comes from the Entra signInActivity property, which is retained for the life of the account -- dates older than a year remain reliable, though the property only reflects sign-in attempts recorded since April 2020.'
             } else { '' }
             $baseRec = [Recommendation]::new()
             $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote The license may be a candidate for removal or reassignment.$policyWarning$costSuffix$retentionNote"

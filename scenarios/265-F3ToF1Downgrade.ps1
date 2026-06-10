@@ -47,7 +47,7 @@
         } else { "" }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote Microsoft 365 F1 provides calendar-only Exchange access without email or OneDrive at a lower cost -- a downgrade may be worth considering if email and file storage are not needed. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote Microsoft 365 F1 provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering if email is not needed. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
         $rec.Savings = $annualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

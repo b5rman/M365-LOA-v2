@@ -34,10 +34,13 @@
                 $rec.Savings    = 0
                 $results.Add($rec)
             } else {
-                # Inactive-Mailbox conversion eligibility per Microsoft Learn (NotebookLM Q5):
-                # qualifying base SKUs include Enterprise (E3/E5), Business Premium (uniquely
-                # bundles Litigation Hold + EXO Archiving), Education (A3/A5), and Government
-                # (G3/G5). Frontline (F1/F3) does NOT qualify -- 2 GB Kiosk mailbox + no native
+                # Inactive-Mailbox conversion eligibility: qualifying base SKUs include
+                # Enterprise (E3/E5), Education (A3/A5), and Government (G3/G5). Business
+                # Premium bundles Litigation Hold + EXO Archiving, but the EXO service
+                # description's feature table lists Inactive mailboxes as NOT available on
+                # Business Premium (conflicting with Purview's Plan2/Plan1+EOA framing) --
+                # so BP is surfaced with a verify caveat rather than as a confirmed path.
+                # Frontline (F1/F3) does NOT qualify -- 2 GB Kiosk mailbox + no native
                 # Litigation Hold capability. Recommending Inactive Mailbox on F-series would
                 # drive a license-removal action that destroys mailbox content after 30-day grace.
                 $expensiveHoldSkus = @(
@@ -53,11 +56,11 @@
                 $rec.Tag  = 'INACTIVE_HOLD'
                 $rec.Tier = 1
                 if ($hasExpensiveHoldSku) {
-                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. One alternative for organizations on a qualifying Enterprise / Business Premium / Education / Government subscription is to convert the mailbox to an Inactive Mailbox (achieved by deleting the user account while the hold is active), which retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. One alternative for organizations on a qualifying Enterprise / Education / Government subscription is to convert the mailbox to an Inactive Mailbox (achieved by deleting the user account while the hold is active), which retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 } elseif ($hasFSeries) {
-                    $rec.Text = "Account is disabled and on litigation hold but holds an F-series license. F1/F3 do not include Litigation Hold or the Exchange Online Archiving capability natively, so Inactive Mailbox conversion is not available on the current SKU. Options: (a) upgrade the base SKU to Enterprise / Business Premium first to enable Inactive Mailbox conversion, or (b) remove the hold and reclaim the F-series license. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                    $rec.Text = "Account is disabled and on litigation hold but holds an F-series license. F1/F3 do not include Litigation Hold or the Exchange Online Archiving capability natively, so Inactive Mailbox conversion is not available on the current SKU. Options: (a) upgrade the base SKU to an Enterprise plan (E3/E5) or assign Exchange Online Plan 2 to enable Inactive Mailbox conversion, or (b) remove the hold and reclaim the F-series license. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 } else {
-                    $rec.Text = "Account is disabled and on litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. Inactive-Mailbox conversion is available only on subscriptions that include Litigation Hold + EXO Archiving (Enterprise E3/E5/A3/A5/G3/G5, Business Premium, or Plan 1 + Exchange Online Archiving add-on). Confirm the entitlement before proceeding. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                    $rec.Text = "Account is disabled and on litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. Inactive-Mailbox conversion is available only on subscriptions that include Litigation Hold + EXO Archiving (Enterprise E3/E5/A3/A5/G3/G5, Exchange Online Plan 2, or Plan 1 + Exchange Online Archiving add-on; Microsoft documentation is inconsistent on Business Premium support -- verify before relying on it). Confirm the entitlement before proceeding. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 }
                 $rec.Savings    = $userAnnualCost
                 $rec.Confidence = 'High'

@@ -102,7 +102,7 @@
             if ($hasE3Suite) {
                 $caveat = [Recommendation]::new()
                 $caveat.Tag = 'DUPLICATE_NOTE'
-                $caveat.Text = "Microsoft has signaled future inclusion of MDO P1 in M365 E3 / O365 E3. Once entitlement is confirmed in your tenant (Message Center / Product Terms / service plan list), the standalone MDO P1 add-on may become removable."
+                $caveat.Text = "If Microsoft adds MDO P1 entitlement to M365 E3 / O365 E3 in the future, the standalone MDO P1 add-on may become removable. Verify entitlement in your tenant (Message Center / Product Terms / service plan list) before acting."
                 $caveat.Savings = 0; $caveat.Confidence = 'Review'; $caveat.Tier = 2
                 $results.Add($caveat)
             }

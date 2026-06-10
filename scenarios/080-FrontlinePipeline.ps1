@@ -149,7 +149,7 @@
         # Build notes
         $notes = [System.Collections.Generic.List[string]]::new()
         if ($isF1Target) {
-            $notes.Add("F1 has NO mailbox rights (Exchange Kiosk only for calendar in Teams), NO OneDrive storage, SharePoint is READ-ONLY (no content creation or editing), and Office web apps are VIEW-ONLY (no document editing). F1 also has NO Power Apps/Automate rights (note: Power Platform usage is invisible to activity reports -- verify manually)")
+            $notes.Add("F1 has NO mailbox rights (Exchange Kiosk only for calendar in Teams), OneDrive limited to 2 GB (Kiosk), SharePoint is READ-ONLY (no content creation or editing), and Office web apps are VIEW-ONLY (no document editing). F1 also has NO Power Apps/Automate rights (note: Power Platform usage is invisible to activity reports -- verify manually)")
         } else {
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) {
                 $notes.Add("mailbox $($ctx.MailboxSizeMB) MB (F3 Kiosk 2 GB limit: $(if ($ctx.MailboxSizeMB -le 2048) {'OK'} else {'OVER'}))")
