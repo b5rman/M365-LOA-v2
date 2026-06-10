@@ -11,8 +11,12 @@
         $hasEoaStandalone = @($ctx.SkuList | Where-Object { $_ -eq "EXCHANGE_ARCHIVE" }).Count -gt 0
         if (-not $hasEoaStandalone) { return $null }
 
-        # Redundant archive on shared mailbox with Plan 2
-        $hasExoPlan2 = @($ctx.SkuList | Where-Object { $_ -in @("EXCHANGEENTERPRISE","EXCHANGE_S_ENTERPRISE") }).Count -gt 0
+        # Redundant archive on shared mailbox with Plan 2 entitlement. Check EffectiveSkuSet
+        # (service-plan expansion) as well as SkuList: an E3/E5 shared mailbox carries
+        # ENTERPRISEPACK/SPE_E3/... in SkuList, not the standalone EXCHANGEENTERPRISE
+        # partnumber, but its EffectiveSkuSet contains the Plan 2 entitlement.
+        $hasExoPlan2 = ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains("EXCHANGEENTERPRISE")) -or
+            @($ctx.SkuList | Where-Object { $_ -in @("EXCHANGEENTERPRISE","EXCHANGE_S_ENTERPRISE") }).Count -gt 0
         if ($ctx.IsSharedMailbox -and $hasExoPlan2) {
             $eoaCost = Get-SkuMonthlyPrice "EXCHANGE_ARCHIVE"
             $eoaAnnual = [math]::Round($eoaCost * 12, 2)

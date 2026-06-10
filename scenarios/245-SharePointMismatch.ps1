@@ -18,11 +18,11 @@
         # Check for zero SharePoint activity
         if ($ctx.SPTotal -gt 0) { return $null }
 
-        if (-not $ctx.IsAccountEnabled) { return $null }
         # Suppress if already flagged for Tier 1 removal or frontline
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
             $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
             $priorResults.ContainsKey('FRONTLINE_BLOCKED')) { return $null }
 

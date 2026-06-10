@@ -84,8 +84,8 @@
             $combinedAnnual = [math]::Round($p1Annual + $mdoP1Annual, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'CA_MDO_COMBINED'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
-            $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count
-            $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
+            $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
+            $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ }).Count
             $rec.Text = "User is targeted by $caCount Conditional Access and $mdoCount Defender for Office 365 policies but has no Entra ID P1 or MDO P1 entitlement. Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo) and MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo) are required -- combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr. Review whether assigning the required licenses or excluding this user from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $combinedAnnual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
@@ -93,7 +93,7 @@
             $p1Cost = Get-SkuMonthlyPrice "AAD_PREMIUM"; $p1Annual = [math]::Round($p1Cost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
-            $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count
+            $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
             $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) but has no Entra ID P1 entitlement. Conditional Access requires Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr). Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action."
             $rec.ComplianceCost = $p1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
@@ -101,7 +101,7 @@
             $mdoP1Cost = Get-SkuMonthlyPrice "ATP_ENTERPRISE"; $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'MDO_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
-            $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
+            $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ }).Count
             $rec.Text = "Mailbox is covered by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) but has no MDO P1 entitlement. MDO P1 is required ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) -- note that M365 E3/E5/Business Premium already include MDO P1. Review whether assigning MDO P1 or excluding this mailbox from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $mdoP1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
@@ -117,9 +117,9 @@
         if (-not $ctx.IsLicensed) {
             foreach ($r in $results) {
                 $r.ComplianceCost = 0
-                $caCount  = if ($ctx.CaPolicies)        { @($ctx.CaPolicies        -split ';' | Where-Object { $_.Trim() }).Count } else { 0 }
+                $caCount  = if ($ctx.CaPolicies)        { @($ctx.CaPolicies        -split ';\s*' | Where-Object { $_.Trim() }).Count } else { 0 }
                 $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
-                    @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+                    @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
                 } else { 0 }
                 $parts = @()
                 if ($caCount  -gt 0) { $parts += "$caCount Conditional Access $(if ($caCount  -eq 1) { 'policy' } else { 'policies' })" }

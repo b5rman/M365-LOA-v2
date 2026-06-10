@@ -18,15 +18,22 @@
         # Check for mixed room + non-room SKUs
         $roomSkuPatterns = @("MEETING_ROOM","MTR_PREM","MCOCAP","Microsoft_Teams_Rooms")
         $userRoomSkus    = @($ctx.SkuList | Where-Object { $rn = $_; @($roomSkuPatterns | Where-Object { $rn -match $_ }).Count -gt 0 })
-        $userNonRoomSkus = @($ctx.SkuList | Where-Object { $rn = $_; @($roomSkuPatterns | Where-Object { $rn -match $_ }).Count -eq 0 -and (Get-SkuMonthlyPrice $rn) -gt 0 })
+        # No price filter on detection: a non-room SKU missing from the pricing CSV is still
+        # a licensing concern on a resource account. Price only gates the savings figure.
+        $userNonRoomSkus = @($ctx.SkuList | Where-Object { $rn = $_; @($roomSkuPatterns | Where-Object { $rn -match $_ }).Count -eq 0 })
 
         if ($userNonRoomSkus.Count -gt 0 -and $userRoomSkus.Count -gt 0) {
             $nonRoomFriendly = ($userNonRoomSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
             [decimal]$nonRoomCost = 0; foreach ($nrs in $userNonRoomSkus) { $nonRoomCost += Get-SkuMonthlyPrice $nrs }
             $nonRoomAnnual = [math]::Round($nonRoomCost * 12, 2)
             $rec = [Recommendation]::new()
-            $rec.Text = "$($ctx.MailboxType) - resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal. Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
-            $rec.Savings = $nonRoomAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+            if ($nonRoomAnnual -gt 0) {
+                $rec.Text = "$($ctx.MailboxType) - resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal. Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
+                $rec.Savings = $nonRoomAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+            } else {
+                $rec.Text = "$($ctx.MailboxType) - resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal (no pricing data available for these SKUs -- verify cost before acting)."
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            }
             return $rec
         }
 

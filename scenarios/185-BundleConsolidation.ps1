@@ -9,7 +9,8 @@
         # Suppress if already flagged for removal by Tier 1
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
         # Skip if already has unified M365 suite or suite inversion already fired
         $hasUnifiedM365 = @($ctx.SkuList | Where-Object { $_ -in @("SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features") }).Count -gt 0
         if ($hasUnifiedM365) { return $null }
@@ -26,7 +27,9 @@
             $alaCarte = (Get-SkuMonthlyPrice "ENTERPRISEPACK") + (Get-SkuMonthlyPrice "EMS") + (Get-SkuMonthlyPrice "WIN10_PRO_ENT_SUB")
             $bundleCost = Get-SkuMonthlyPrice "SPE_E3"
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
-            if ($delta -gt 0) {
+            # $bundleCost guard: a missing SPE_E3 price (returns 0) would make delta equal the
+            # full a-la-carte cost and inflate savings by 100%.
+            if ($bundleCost -gt 0 -and $delta -gt 0) {
                 $annSave = [math]::Round($delta * 12, 2)
                 $rec = [Recommendation]::new()
                 $rec.Text = "O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr)."
@@ -40,7 +43,7 @@
             $alaCarte = (Get-SkuMonthlyPrice $o365E5Sku) + (Get-SkuMonthlyPrice "EMSPREMIUM") + (Get-SkuMonthlyPrice "WIN10_VDA_E5")
             $bundleCost = Get-SkuMonthlyPrice "SPE_E5"
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
-            if ($delta -gt 0) {
+            if ($bundleCost -gt 0 -and $delta -gt 0) {
                 $annSave = [math]::Round($delta * 12, 2)
                 $rec = [Recommendation]::new()
                 $rec.Text = "O365 E5 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E5 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr)."

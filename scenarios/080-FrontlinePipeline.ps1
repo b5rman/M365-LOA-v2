@@ -77,10 +77,17 @@
                     $rec.Savings = $netSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     return $rec
                 } else {
-                    # Savings negated by compliance add-ons - emit review instead of blocked
+                    # Savings negated - emit review instead of blocked. When $compAddon is 0,
+                    # a non-positive netSave means the current SKU price is missing from the
+                    # pricing CSV (Get-SkuMonthlyPrice returned 0) -- blaming compliance
+                    # add-ons at EUR 0.00/mo would be misleading.
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable. Downgrading to $rescueTarget would also require compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo for CA/MDO coverage), negating the cost benefit."
+                    if ($compAddon -gt 0) {
+                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable. Downgrading to $rescueTarget would also require compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo for CA/MDO coverage), negating the cost benefit."
+                    } else {
+                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable. A downgrade to $rescueTarget shows no cost benefit at current pricing data -- verify the current SKU's price before acting."
+                    }
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return $rec
                 }
@@ -183,10 +190,8 @@
         $noteStr = if ($notes.Count -gt 0) { " Note: $($notes -join '; ')." } else { "" }
 
         # Confidence tiering based on desktop activations
-        $confidencePrefix = "FRONTLINE CANDIDATE"
         $confidence = 'Medium'
         if ($winActTotal -gt 0) {
-            $confidencePrefix = "FRONTLINE REVIEW"
             $confidence = 'Review'
         }
 

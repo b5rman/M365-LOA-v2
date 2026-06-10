@@ -13,8 +13,13 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.AnnualCost -le 0) { return $null }
 
-        # Skip if shared mailbox was already recommended for full license removal by 020-SharedMailbox
-        if ($priorResults.ContainsKey('SHARED_MAILBOX')) { return $null }
+        # Skip if shared mailbox was already handled by 020-SharedMailbox / 010-DisabledAccount:
+        # full removal recommended (SHARED_MAILBOX / DISABLED_SHARED_MAILBOX), or the license
+        # must be RETAINED for a litigation hold (SHARED_MAILBOX_HOLD) -- a downgrade rec with
+        # savings would contradict the hold requirement.
+        if ($priorResults.ContainsKey('SHARED_MAILBOX') -or
+            $priorResults.ContainsKey('SHARED_MAILBOX_HOLD') -or
+            $priorResults.ContainsKey('DISABLED_SHARED_MAILBOX')) { return $null }
 
         $premiumSuites = @(
             "SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features",

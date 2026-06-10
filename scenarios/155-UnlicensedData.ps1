@@ -20,6 +20,9 @@
 
         if ($hasOrphanedMail -and $ctx.IsLitigationHold) {
             $rec.Tag = 'INACTIVE_MAILBOX_FREE'
+            # Explicit Category: the engine default would fill 'Unlicensed Data Risk', leaving
+            # the heatmap's 'Inactive Mailbox' tile permanently empty.
+            $rec.Category = 'Inactive Mailbox'
             $rec.Text = "Mailbox (${mbSizeMB} MB) is unlicensed and on Litigation Hold -- retained as an Inactive Mailbox for eDiscovery at no cost."
             $rec.Savings = 0
             $results = [System.Collections.Generic.List[Recommendation]]::new()

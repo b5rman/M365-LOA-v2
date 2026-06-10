@@ -102,7 +102,8 @@
                     $rec = [Recommendation]::new()
                     $rec.Savings = $cpcAnnualCost
                     if ($ctx.IsDormant -or $ctx.LastSignIn -eq '') {
-                        $rec.Tag = 'CPC_DORMANT'; $rec.Confidence = 'High'
+                        $rec.Tag = if ($ctx.CpcNeverSignedIn) { 'CPC_NEVER_SIGNED_IN' } else { 'CPC_DORMANT' }
+                        $rec.Confidence = 'High'
                         $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the last 90 days and no recent sign-in activity.$cpcNeverNote$cpcActivityStr The Cloud PC license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
                     } else {
                         $rec.Tag = 'CPC_LOW_USAGE'; $rec.Confidence = 'Medium'
@@ -122,7 +123,8 @@
                 $rec = [Recommendation]::new()
                 $rec.Savings = $cpcAnnualCost
                 if ($ctx.IsDormant -or $ctx.LastSignIn -eq '') {
-                    $rec.Tag = 'CPC_DORMANT'; $rec.Confidence = 'High'
+                    $rec.Tag = if ($ctx.CpcNeverSignedIn) { 'CPC_NEVER_SIGNED_IN' } else { 'CPC_DORMANT' }
+                    $rec.Confidence = 'High'
                     $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and there is no recent sign-in activity.$cpcNeverNote$cpcActivityStr The license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
                 } else {
                     $rec.Tag = 'CPC_LOW_USAGE'; $rec.Confidence = 'Medium'

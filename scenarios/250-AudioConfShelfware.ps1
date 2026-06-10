@@ -31,18 +31,25 @@
         # Suppress if already flagged for Tier 1 removal or E5 Voice already covers this
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
             $priorResults.ContainsKey('E5_VOICE') -or
-            $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE')) { return $null }
+            $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
+            $priorResults.ContainsKey('FRONTLINE_BLOCKED')) { return $null }
 
         $e5Name = Resolve-SkuFriendlyName $userE5
         $e5Price = Get-SkuMonthlyPrice $userE5
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
-        $noAudioSku = if ($userE5 -eq 'ENTERPRISEPREMIUM') { 'ENTERPRISEPREMIUM_NOPSTNCONF' } else { $null }
-        if ($noAudioSku) {
-            $noAudioPrice = Get-SkuMonthlyPrice $noAudioSku
-            $delta = $e5Price - $noAudioPrice
-            $annualSave = [math]::Round($delta * 12, 2)
+        # Map each E5 family to its no-PSTN-conferencing variant (SPE_E5 was previously
+        # unmapped, zeroing out real savings).
+        $noAudioMap = @{ 'ENTERPRISEPREMIUM' = 'ENTERPRISEPREMIUM_NOPSTNCONF'; 'SPE_E5' = 'SPE_E5_NOPSTNCONF' }
+        $noAudioSku = if ($noAudioMap.ContainsKey($userE5)) { $noAudioMap[$userE5] } else { $null }
+        $noAudioPrice = if ($noAudioSku) { Get-SkuMonthlyPrice $noAudioSku } else { [decimal]0 }
+        $annualSave = if ($noAudioSku) { [math]::Round(($e5Price - $noAudioPrice) * 12, 2) } else { [decimal]0 }
+        # Only emit the savings-bearing variant when there is a real positive delta --
+        # identically-priced variants (e.g. ENTERPRISEPREMIUM vs its NOPSTN twin) would
+        # otherwise produce "savings: EUR 0.00" text.
+        if ($noAudioSku -and $noAudioPrice -gt 0 -and $annualSave -gt 0) {
             $noAudioName = Resolve-SkuFriendlyName $noAudioSku
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $e5Name ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but organized 0 meetings and made 0 Teams calls in the last $rpDays days. If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo) may be a better fit. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"

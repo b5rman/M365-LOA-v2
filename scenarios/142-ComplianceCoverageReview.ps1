@@ -23,7 +23,8 @@
         # security but no Purview" is upsell noise on top of a Tier-1 removal rec --
         # the customer is going to reclaim the license, not buy more.
         if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
             $priorResults.ContainsKey('STALE_SIGNIN')) { return $null }
 
         $caps = $ctx.Capabilities
@@ -44,8 +45,10 @@
         # no per-user data signal -- pure upsell scaffolding, contrary to the LOA's
         # reclaim-not-upsell philosophy. Suppressing it here also removes the rec for
         # users on identity-only / security-only stacks where Purview targeting is unclear.
-        $onBusiness = @($ctx.SkuList | Where-Object { $_ -match '^(SPB|O365_BUSINESS|SMB_BUSINESS|M365_BUSINESS|MICROSOFT_BUSINESS)' }).Count -gt 0
-        $onE3 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|ENTERPRISEPACK|MICROSOFT365_E3)' }).Count -gt 0
+        # Prefix patterns include the EEA (no Teams) and w/o-Teams-Bundle partnumber variants
+        # (e.g. Microsoft_365_Business_Standard_EEA_(no_Teams), Office_365_w/o_Teams_Bundle_Business_Premium)
+        $onBusiness = @($ctx.SkuList | Where-Object { $_ -match '^(SPB|O365_BUSINESS|SMB_BUSINESS|M365_BUSINESS|MICROSOFT_BUSINESS|Microsoft_365_Business|Office_365_w/o_Teams_Bundle_Business)' }).Count -gt 0
+        $onE3 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|ENTERPRISEPACK|MICROSOFT365_E3|Microsoft_365_E3)' }).Count -gt 0
         if (-not ($onBusiness -or $onE3)) { return $null }
 
         $rec = [Recommendation]::new()

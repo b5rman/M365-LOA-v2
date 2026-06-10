@@ -121,7 +121,10 @@
                 } else {
                     $rec.Tag = 'AI_OVERLAP_REVIEW'; $rec.Category = 'Copilot Adoption'
                     $rec.Text = "Has both Teams Premium ($([char]0x20AC)$($tpCost.ToString('N2'))/mo) and Microsoft 365 Copilot. Copilot includes Teams Intelligent Recap. This user organized $($ctx.TeamsMeetingsOrganized) meeting(s) -- review whether Premium's advanced webinar branding is needed. Potential savings: $([char]0x20AC)$($tpCost.ToString('N2'))/mo ($([char]0x20AC)$($tpAnnual.ToString('N2'))/yr)."
-                    $rec.Savings = $tpAnnual; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    # Savings stay 0: the user IS organizing meetings, so Teams Premium may be
+                    # in legitimate use -- claiming the full annual cost would inflate the
+                    # savings column for a Review-confidence finding (text says "potential").
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 }
                 $results.Add($rec)
             }

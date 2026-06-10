@@ -168,7 +168,11 @@
         # which removes the user's license. Removing a license from a mailbox under litigation
         # hold triggers Microsoft's 30-day grace period, after which content is permanently
         # deleted. 010 and 020 enforce this guard explicitly; 040's sub-tag must too.
-        if (-not $hasSubTag -and
+        # -not $hasInteractiveActivity: the STALE_SIGNIN branch does not set $hasSubTag, so
+        # without this guard a workload-active user (Teams/OD usage, receive-only mailbox
+        # shape) would get a contradictory SHARED_MBX_CANDIDATE conversion rec with full
+        # AnnualCost savings on top of the STALE_SIGNIN hygiene-review rec.
+        if (-not $hasSubTag -and -not $hasInteractiveActivity -and
             $ctx.MailboxType -eq 'UserMailbox' -and
             -not $ctx.IsAdmin -and
             -not $ctx.IsLitigationHold -and

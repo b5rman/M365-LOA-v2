@@ -26,12 +26,16 @@
             $sharedPrice = Get-SkuMonthlyPrice "MCOCAP"
             $phoneSaving = [math]::Round($mcoevPrice - $sharedPrice, 2)
             $phoneAnnual = [math]::Round($phoneSaving * 12, 2)
-            $nhType = if ($ctx.IsSharedMailbox) { "Shared Mailbox" } else { $ctx.MailboxType }
-            $rec = [Recommendation]::new()
-            $rec.Tag = 'TEAMS_PHONE_RIGHTSIZE'
-            $rec.Text = "$nhType has Teams Phone ($([char]0x20AC)$($mcoevPrice.ToString('N2'))/mo) but non-human accounts only need Teams Shared Devices ($([char]0x20AC)$($sharedPrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($phoneSaving.ToString('N2'))/mo ($([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr)."
-            $rec.Savings = $phoneAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
-            $results.Add($rec)
+            # Price guard: a SKU missing from the pricing CSV returns 0, which would emit a
+            # negative or inflated savings figure (same pattern as the calling-plan path below).
+            if ($mcoevPrice -gt 0 -and $phoneSaving -gt 0) {
+                $nhType = if ($ctx.IsSharedMailbox) { "Shared Mailbox" } else { $ctx.MailboxType }
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'TEAMS_PHONE_RIGHTSIZE'
+                $rec.Text = "$nhType has Teams Phone ($([char]0x20AC)$($mcoevPrice.ToString('N2'))/mo) but non-human accounts only need Teams Shared Devices ($([char]0x20AC)$($sharedPrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($phoneSaving.ToString('N2'))/mo ($([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr)."
+                $rec.Savings = $phoneAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                $results.Add($rec)
+            }
         }
 
         # Teams Phone without calling plan

@@ -21,14 +21,19 @@
         if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') { return $null }
         # Suppress when Tier-1 removal already recommended (downgrade is moot)
         if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
+            $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('DISABLED_ACCOUNT')) { return $null }
 
         $hasStandaloneExoPlan1 = @($ctx.SkuList | Where-Object { $_ -eq "EXCHANGESTANDARD" }).Count -gt 0
         if (-not $hasStandaloneExoPlan1) { return $null }
         # Skip if EXCHANGESTANDARD specifically was flagged as duplicate (not blanket tag check)
         if ($priorResults.ContainsKey('DUPLICATE') -or $priorResults.ContainsKey('DUPLICATE_REVIEW')) {
-            $dupKey = if ($priorResults.ContainsKey('DUPLICATE')) { 'DUPLICATE' } else { 'DUPLICATE_REVIEW' }
-            $dupRecs = $priorResults[$dupKey]
+            # Union FlaggedSkus from BOTH keys -- when both fired, checking only DUPLICATE
+            # would miss an EXCHANGESTANDARD flagged under DUPLICATE_REVIEW.
+            $dupRecs = @()
+            foreach ($dk in @('DUPLICATE','DUPLICATE_REVIEW')) {
+                if ($priorResults.ContainsKey($dk)) { $dupRecs += @($priorResults[$dk]) }
+            }
             $flaggedSkus = @($dupRecs | Where-Object { $_.Metadata -and $_.Metadata.FlaggedSkus } | ForEach-Object { $_.Metadata.FlaggedSkus }) | Select-Object -Unique
             if ($flaggedSkus -contains 'EXCHANGESTANDARD') { return $null }
         }

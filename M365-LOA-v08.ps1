@@ -222,7 +222,13 @@ $TenantContext = @{
     Lookups         = $Lookups
     ReportPeriod    = $ReportPeriod
     ExoConnected    = $ConnectionState.ExoConnected
-    AvailableData   = @('ActivityData') + $(if ($SkuInventoryData.SignInDataLoaded) { @('SignInData') } else { @() })
+    # ActivityData is only advertised when the core activity report lookups actually have
+    # rows -- otherwise scenarios gated on ActivityData would read missing reports as
+    # genuine zero usage and flood the report with false inactivity findings.
+    AvailableData   = $(if (($Lookups.Email.Count + $Lookups.Teams.Count + $Lookups.OneDrive.Count + $Lookups.SharePoint.Count) -gt 0) { @('ActivityData') } else {
+            Write-Log "Activity report lookups are all empty -- ActivityData withheld from scenario gating (activity-dependent scenarios will be skipped)" -Level WARN
+            @()
+        }) + $(if ($SkuInventoryData.SignInDataLoaded) { @('SignInData') } else { @() })
     InactiveSignInDays = $InactiveSignInDays
     MdoCoverageChecked = ($ExoData.MdoCoverageChecked -eq $true)
     UserDisabledPlansMap = $SkuInventoryData.UserDisabledPlansMap

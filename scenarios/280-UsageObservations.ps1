@@ -29,7 +29,8 @@
         # headline rec fires. Stacking three more recs on top is noise for the
         # consultant.
         if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
             $priorResults.ContainsKey('STALE_SIGNIN')) { return $null }
 
         # Only fire for non-suite (standalone) licenses where per-workload notes are actionable

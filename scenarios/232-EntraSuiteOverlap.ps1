@@ -20,11 +20,14 @@
         # Check 1: Entra Governance + Entra Suite = redundant (Suite includes Governance)
         if ($hasEntraSuite -and $hasEntraGov) {
             $govPrice = [math]::Round((Get-SkuMonthlyPrice "ENTRA_ID_GOVERNANCE") * 12, 2)
-            $rec = [Recommendation]::new()
-            $rec.Tag = 'ENTRA_SUITE_OVERLAP'
-            $rec.Text = "User has both Entra Suite and standalone Entra ID Governance. Entra Suite natively includes Governance -- the standalone license is redundant. Annual overlap cost: $([char]0x20AC)$($govPrice.ToString('N2'))"
-            $rec.Savings = $govPrice; $rec.Confidence = 'High'; $rec.Tier = 2
-            $results.Add($rec)
+            # Price guard scoped to this check only -- checks 2 and 3 below must still run
+            if ($govPrice -gt 0) {
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'ENTRA_SUITE_OVERLAP'
+                $rec.Text = "User has both Entra Suite and standalone Entra ID Governance. Entra Suite natively includes Governance -- the standalone license is redundant. Annual overlap cost: $([char]0x20AC)$($govPrice.ToString('N2'))"
+                $rec.Savings = $govPrice; $rec.Confidence = 'High'; $rec.Tier = 2
+                $results.Add($rec)
+            }
         }
 
         # Check 2: Entra P2 + Governance without Suite -> consolidate into Suite

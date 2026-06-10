@@ -10,7 +10,8 @@
         # Suppress if already flagged for removal by Tier 1
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
 
         $expensiveStandalone = $tenant.SkuData.ExpensiveStandalone
         $results = [System.Collections.Generic.List[Recommendation]]::new()
@@ -34,6 +35,7 @@
             if ($sku -eq "Microsoft_Teams_Premium") {
                 if ($ctx.TeamsMeetingsOrganized -lt 3) {
                     $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
+                    if ($shelfCost -le 0) { continue }
                     $mtgNote = if ($ctx.TeamsMeetingsOrganized -eq 0) { "organized 0 meetings" } else { "organized only $($ctx.TeamsMeetingsOrganized) meeting(s)" }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "Add-on license assigned but $mtgNote in $reportPeriod. Premium features are organizer-driven.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
@@ -55,6 +57,7 @@
                 }
                 if (-not $hasProductActivation) {
                     $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
+                    if ($shelfCost -le 0) { continue }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "Add-on license assigned but no $targetProduct activation detected.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                     $rec.Savings = $shelfCost; $rec.Confidence = 'High'; $rec.Tier = 2
@@ -67,6 +70,7 @@
             $hasAnyAppActivity = $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or ($ctx.SPTotal -gt 0)
             if (-not $hasAnyAppActivity) {
                 $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
+                if ($shelfCost -le 0) { continue }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "Add-on license assigned but no app/SharePoint activity detected.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                 $rec.Savings = $shelfCost; $rec.Confidence = 'High'; $rec.Tier = 2

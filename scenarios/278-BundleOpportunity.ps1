@@ -15,14 +15,20 @@
         # Right-sizing/consolidation is moot if the customer is being told to remove the
         # licenses entirely.
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
         if ($tenantFamily -eq 'Enterprise') { return $null }
 
         # 250-seat safety buffer (300-seat hard limit minus headroom)
-        $bizFamilyConsumed = if ($tenant.ContainsKey('BusinessFamilyConsumed')) { $tenant.BusinessFamilyConsumed } else { 999 }
+        $bizFamilyConsumed = if ($tenant.ContainsKey('BusinessFamilyConsumed')) { $tenant.BusinessFamilyConsumed } else {
+            # Missing key suppresses every BUNDLE_OPPORTUNITY rec (safe default) -- log it
+            # so a misconfigured tenantCtx doesn't silently zero this scenario's findings.
+            Write-Log "BusinessFamilyConsumed missing from TenantContext -- BUNDLE_OPPORTUNITY suppressed" -Level WARN
+            999
+        }
         if ($bizFamilyConsumed -ge 250) { return $null }
 
         # Check for standalone app SKUs

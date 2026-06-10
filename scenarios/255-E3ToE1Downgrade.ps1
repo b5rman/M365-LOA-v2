@@ -24,10 +24,19 @@
         # No active archive (E1 has limited archive)
         if ($ctx.ArchiveStatus -eq 'Active') { return $null }
 
-        # Suppress if already flagged for frontline, Tier 1, or arbitrage
+        # Suppress if already flagged for frontline, Tier 1, or arbitrage.
+        # E3_TO_BP: 190-Arbitrage's E3->Business Premium path includes TeamsUsesDesktop in
+        # its desktop test while this scenario checks only UsesDesktop -- without this
+        # suppression a Teams-desktop-only user would get contradictory downgrade targets
+        # (BP from 190 AND E1 from here). DORMANT_ADMIN/AUTOMATION_ACCOUNT: 040 emits these
+        # sub-tags INSTEAD of DORMANT, so checking DORMANT alone misses them (265 already
+        # lists both).
         if ($priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
             $priorResults.ContainsKey('FRONTLINE_BLOCKED') -or $priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('E3_TO_BP') -or
             $priorResults.ContainsKey('E3_TO_E1')) { return $null }
 
         $e3Price = Get-SkuMonthlyPrice $userE3

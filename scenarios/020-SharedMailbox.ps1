@@ -38,7 +38,7 @@
             $rec.Text       = "Shared mailbox ($mbDisplay) is on litigation hold and requires an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Savings    = 0
             $rec.Confidence = 'High'
-            $rec.Tier       = 2
+            $rec.Tier       = 3
             $results.Add($rec)
             return $results.ToArray()
         }

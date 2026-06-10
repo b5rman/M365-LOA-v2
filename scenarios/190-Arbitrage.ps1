@@ -12,7 +12,8 @@
         # Suppress if already flagged for removal by Tier 1
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
@@ -85,7 +86,7 @@
 
         # -- Apps Enterprise -> Apps Business --
         $hasAppsEnt = @($ctx.SkuList | Where-Object { $_ -eq "OFFICESUBSCRIPTION" }).Count -gt 0
-        if ($hasAppsEnt -and $appsEntToBizEligible) {
+        if ($hasAppsEnt -and $appsEntToBizEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
             $entAppPrice = Get-SkuMonthlyPrice "OFFICESUBSCRIPTION"
             $bizAppPrice = Get-SkuMonthlyPrice "O365_BUSINESS"
             $appArbSavings = [math]::Round(($entAppPrice - $bizAppPrice) * 12, 2)

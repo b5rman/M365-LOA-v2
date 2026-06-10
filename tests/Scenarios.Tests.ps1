@@ -1974,12 +1974,22 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $ctx.LicenseFriendly = 'Microsoft 365 Business Premium'
         $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
         $tenant = New-TestTenantContext
-        $tenant.ManagedDevicesLoaded = $false
+        $tenant.ManagedDevicesLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Tier | Should -Be 2
         $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Does not fire when Intune device data was not loaded (premise unverifiable)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB')
+        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 0
     }
 
     It 'Does not fire when managed devices are loaded and user has enrolled devices' {
@@ -2005,7 +2015,7 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $ctx.SkuList = @('SPB', 'M365_DEFENDER_SUITE_BUSINESS')
         $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
         $tenant = New-TestTenantContext
-        $tenant.ManagedDevicesLoaded = $false
+        $tenant.ManagedDevicesLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
         $defRec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -match 'Defender Suite' }
         $defRec | Should -Not -BeNullOrEmpty
@@ -2017,7 +2027,7 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $ctx.SkuList = @('SPB', 'M365_PURVIEW_SUITE_BUSINESS')
         $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
         $tenant = New-TestTenantContext
-        $tenant.ManagedDevicesLoaded = $false
+        $tenant.ManagedDevicesLoaded = $true
         $tenant.ComplianceData = @{
             Loaded              = $true
             HasAnyPurviewConfig = $false
@@ -3034,5 +3044,163 @@ Describe 'Scenario evaluation -- 142 + 280 suppression on Tier-1 removal recs' {
         $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
         $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario142) -Context $ctx -TenantContext $script:tenantPileOn
         ($results | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' }).Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# Logic-audit regression tests (2026-06-10 scenario logic pass)
+# ============================================================
+Describe 'Logic-audit regressions -- suppression and savings fixes' {
+    BeforeAll {
+        $script:laTenant = New-TestTenantContext
+        $script:la020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $script:la025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $script:la040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:la100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:la150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        $script:la210 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARCHIVE_WASTE' }
+        $script:la250 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $script:la255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+    }
+
+    It '025 does not fire NON_HUMAN_PREMIUM for a hold-bound shared mailbox (SHARED_MAILBOX_HOLD suppression)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.IsLitigationHold = $true
+        $ctx.MailboxSizeMB = 2048
+        $ctx.SkuList = @('SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:la020, $script:la025) -Context $ctx -TenantContext $script:laTenant
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_HOLD' }).Count | Should -BeGreaterThan 0
+        ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Count | Should -Be 0
+    }
+
+    It '020 SHARED_MAILBOX_HOLD is Tier 3 (spec alignment with 010)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.IsLitigationHold = $true
+        $ctx.MailboxSizeMB = 2048
+        $ctx.SkuList = @('SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:la020) -Context $ctx -TenantContext $script:laTenant
+        $hold = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_HOLD' }
+        $hold | Should -Not -BeNullOrEmpty
+        $hold.Tier | Should -Be 3
+        $hold.Savings | Should -Be 0
+    }
+
+    It '040 does not co-fire SHARED_MBX_CANDIDATE with STALE_SIGNIN (workload-active receive-only mailbox)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 90
+        $ctx.HasAnyActivity = $true
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.TeamsTotal = 50          # interactive workload activity -> STALE_SIGNIN
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 250       # distribution-shape mailbox
+        $ctx.MailboxSizeMB = 500
+        $results = Invoke-Scenarios -Scenarios @($script:la040) -Context $ctx -TenantContext $script:laTenant
+        ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -BeGreaterThan 0
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0
+    }
+
+    It '255 is suppressed when 190 already proposed E3_TO_BP (no contradictory downgrade targets)' {
+        $stub190 = @{
+            Tag = 'E3_TO_BP'; Category = 'Arbitrage'; Tier = 2; Confidence = 'Medium'; Priority = 190
+            Evaluate = {
+                param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'E3_TO_BP'; $r.Text = 'stub'; $r.Savings = 10; $r.Confidence = 'Medium'; $r.Tier = 2
+                return $r
+            }
+        }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.UsesDesktop = $false
+        $ctx.MailboxSizeMB = 1024
+        $results = Invoke-Scenarios -Scenarios @($stub190, $script:la255) -Context $ctx -TenantContext $script:laTenant
+        ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 0
+    }
+
+    It '210 fires REDUNDANT_ARCHIVE for an E3 shared mailbox with standalone EOA (EffectiveSkuSet path)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('SPE_E3', 'EXCHANGE_ARCHIVE')
+        [void]$ctx.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($script:la210) -Context $ctx -TenantContext $script:laTenant
+        $redundant = $results | Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' }
+        $redundant | Should -Not -BeNullOrEmpty
+        $redundant.Savings | Should -BeGreaterThan 0
+    }
+
+    It '100 AI_OVERLAP_REVIEW carries zero savings when the user organizes meetings' {
+        $copilotSku = @($script:minimalSkuData.CopilotProductivitySkus)[0]
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_Teams_Premium', $copilotSku)
+        $ctx.TeamsMeetingsOrganized = 12
+        $ctx.HasAnyActivity = $true
+        $ctx.TeamsTotal = 40
+        $results = Invoke-Scenarios -Scenarios @($script:la100) -Context $ctx -TenantContext $script:laTenant
+        $overlap = $results | Where-Object { $_.Tag -eq 'AI_OVERLAP_REVIEW' }
+        $overlap | Should -Not -BeNullOrEmpty
+        $overlap.Savings | Should -Be 0
+        $overlap.Confidence | Should -Be 'Review'
+    }
+
+    It '250 maps SPE_E5 to SPE_E5_NOPSTNCONF and reports a real savings delta' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $ctx.TeamsMeetingsOrganized = 0
+        $results = Invoke-Scenarios -Scenarios @($script:la250) -Context $ctx -TenantContext $script:laTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Match 'Potential annual savings'
+    }
+
+    It '150 emits CPC_NEVER_SIGNED_IN (not CPC_DORMANT) when the Cloud PC was never signed into' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+        [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+        [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+        $ctx.IsDormant = $true; $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = 60
+        $ctx.CpcNeverSignedIn = $true
+        $tenant = New-TestTenantContext
+        $tenant.CloudPcUsageLoaded = $true
+        $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+        $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 60 }
+        $results = Invoke-Scenarios -Scenarios @($script:la150) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'CPC_NEVER_SIGNED_IN' }).Count | Should -BeGreaterThan 0
+        ($results | Where-Object { $_.Tag -eq 'CPC_DORMANT' }).Count | Should -Be 0
+    }
+
+    It '155 INACTIVE_MAILBOX_FREE carries the Inactive Mailbox category (heatmap tile contract)' {
+        $scenario155 = $script:allScenarios | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' }
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.AnnualCost = 0
+        $ctx.SkuList = @()
+        $ctx.IsLitigationHold = $true
+        $ctx.MailboxSizeMB = 4096
+        $results = Invoke-Scenarios -Scenarios @($scenario155) -Context $ctx -TenantContext $script:laTenant
+        $inactive = $results | Where-Object { $_.Tag -eq 'INACTIVE_MAILBOX_FREE' }
+        $inactive | Should -Not -BeNullOrEmpty
+        $inactive.Category | Should -Be 'Inactive Mailbox'
+    }
+
+    It 'Right-sizers are suppressed for BACKGROUND_SYNC users (passive sync = removal candidate)' {
+        $stub050 = @{
+            Tag = 'BACKGROUND_SYNC'; Category = 'No Activity'; Tier = 1; Confidence = 'High'; Priority = 50
+            Evaluate = {
+                param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'BACKGROUND_SYNC'; $r.Text = 'stub'; $r.Savings = 100; $r.Confidence = 'High'; $r.Tier = 1
+                return $r
+            }
+        }
+        $scenario085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_Teams_Premium')
+        $results = Invoke-Scenarios -Scenarios @($stub050, $scenario085) -Context $ctx -TenantContext $script:laTenant
+        ($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }).Count | Should -Be 0
     }
 }

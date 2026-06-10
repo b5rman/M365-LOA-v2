@@ -2,7 +2,10 @@
 # Source: M365-LOA.ps1 lines 6027-6039
 @{
     Tag = 'FORWARDING_MAILBOX'; Category = 'Forwarding Mailbox'; Tier = 2; Confidence = 'Medium'; Priority = 135
-    DependsOn = @('SignInData', 'ActivityData')
+    # ActivityData only: the low-email forward-only branch needs no sign-in data. The
+    # dormant/no-sign-in branch checks SignInData availability inside Evaluate instead,
+    # so a -SkipEXO / no-sign-in run still surfaces forward-only findings.
+    DependsOn = @('ActivityData')
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if ($ctx.ForwardingTarget -eq "") { return $null }
@@ -34,7 +37,8 @@
             " Note: this mailbox is $($compNotes -join ' and '). Converting to a Mail Contact would remove it from policy scope -- verify this is acceptable."
         } else { "" }
 
-        if ($ctx.IsDormant -or ($ctx.LastSignIn -eq "" -and $ctx.EmailTotal -eq 0)) {
+        $signInDataAvailable = ($tenant -and $tenant.ContainsKey('AvailableData') -and $tenant.AvailableData -contains 'SignInData')
+        if ($signInDataAvailable -and ($ctx.IsDormant -or ($ctx.LastSignIn -eq "" -and $ctx.EmailTotal -eq 0))) {
             $daysPart = if ($ctx.DaysSinceSignIn -ne '' -and $null -ne $ctx.DaysSinceSignIn) { "for $($ctx.DaysSinceSignIn) days" } else { 'on record' }
             $rec = [Recommendation]::new()
             $rec.Text = "Mailbox auto-forwards all mail to $fwdTargetDisplay ($fwdMode) with no interactive sign-in $daysPart. This mailbox appears to exist only to forward email. Converting to a free Mail Contact or shared mailbox is an option. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$compWarning"

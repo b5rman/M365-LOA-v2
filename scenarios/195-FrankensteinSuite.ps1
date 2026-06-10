@@ -17,7 +17,8 @@
         # Suppress if already flagged for removal by Tier 1
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
@@ -40,7 +41,7 @@
                     $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate into 1 SKU with full desktop apps and 1 TB OneDrive is an option."
                     $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
-                } elseif ($ctx.MonthlyCost -gt $bizPremPrice -and $tenantFamily -ne 'Enterprise') {
+                } elseif ($bizPremPrice -gt 0 -and $ctx.MonthlyCost -gt $bizPremPrice -and $tenantFamily -ne 'Enterprise') {
                     # Exceeds Business Premium - recommend BP (non-Enterprise tenants only)
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRANKENSTEIN_FRONTLINE'
@@ -91,8 +92,11 @@
             $basicPrice = Get-SkuMonthlyPrice $basicSku
             $appsPrice = Get-SkuMonthlyPrice $appsSku
             $combinedBI = $basicPrice + $appsPrice
-            $bizStdPrBI = Get-SkuMonthlyPrice "O365_BUSINESS_PREMIUM"
-            if ($combinedBI -gt $bizStdPrBI) {
+            # M365_BUSINESS_STANDARD is the current Business Standard partnumber;
+            # O365_BUSINESS_PREMIUM is the prepaid-legacy alias kept as fallback.
+            $bizStdPrBI = Get-SkuMonthlyPrice "M365_BUSINESS_STANDARD"
+            if ($bizStdPrBI -le 0) { $bizStdPrBI = Get-SkuMonthlyPrice "O365_BUSINESS_PREMIUM" }
+            if ($bizStdPrBI -gt 0 -and $combinedBI -gt $bizStdPrBI) {
                 $savingsBI = [math]::Round($combinedBI - $bizStdPrBI, 2)
                 $annSavingsBI = [math]::Round($savingsBI * 12, 2)
                 $rec = [Recommendation]::new()

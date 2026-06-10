@@ -53,6 +53,9 @@
                 $addOnName = Resolve-SkuFriendlyName $sku
                 $addOnPrice = Get-SkuMonthlyPrice $sku
                 $addOnAnnual = [math]::Round($addOnPrice * 12, 2)
+                # Skip when the price is unknown (0) -- a High-confidence rec claiming
+                # "savings: EUR 0.00" is misleading.
+                if ($addOnAnnual -le 0) { continue }
 
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'DEFENDER_OVERLAP'

@@ -96,6 +96,17 @@
                     "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license."
                 $rec.Savings = $savings
                 $rec.Confidence = 'Review'
+            } elseif ($altParts.Count -eq 0 -and $savings -gt 0) {
+                # All detected dependencies are already covered at no extra per-guest cost
+                # (B2B tenant coverage / entitlements already in place, no mailbox) -- the
+                # paid license may be removable outright rather than swapped.
+                $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                    "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
+                    "The detected policy dependencies appear to be covered without this license (B2B coverage or existing entitlements) -- review whether the license can be removed. " +
+                    "Potential savings: $E$($savings.ToString('N2'))/yr. " +
+                    "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license."
+                $rec.Savings = $savings
+                $rec.Confidence = 'Review'
             } else {
                 # Alternative stack is not cheaper (unlikely but handle gracefully)
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +

@@ -15,9 +15,12 @@
         if (-not $userBizPrem) { return $null }
 
         # Check for security feature usage
-        # 1. Intune managed devices (only gate when data was actually loaded)
+        # 1. Intune managed devices. When device data was NOT loaded (collection failed or
+        # skipped), the "no Intune usage" premise is unverifiable -- suppress rather than
+        # fire a security-waste claim on missing data (same gating posture as 225).
         $managedDevicesLoaded = if ($tenant.ContainsKey('ManagedDevicesLoaded')) { $tenant.ManagedDevicesLoaded } else { $false }
-        if ($managedDevicesLoaded -and $ctx.ManagedDeviceCount -gt 0) { return $null }
+        if (-not $managedDevicesLoaded) { return $null }
+        if ($ctx.ManagedDeviceCount -gt 0) { return $null }
         # 2. Targeted by scoped CA policy (beyond tenant-wide)
         if ($ctx.MatchedScopedCaPolicy) { return $null }
         # 3. Standalone Defender / Entra add-ons stacked on top of Business Premium are
@@ -37,7 +40,8 @@
         # Suppress if already flagged
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
             $priorResults.ContainsKey('BIZ_DOWNGRADE')) { return $null }
 
         $premPrice = Get-SkuMonthlyPrice $userBizPrem
