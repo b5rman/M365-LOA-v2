@@ -567,3 +567,63 @@ Describe 'ConvertTo-CsvSafeRows (Export-Csv path sanitization)' {
         $safe[0].Seats | Should -Be 5
     }
 }
+
+Describe 'Get-AvailableDataTokens (AvailableData scenario gating)' {
+    # Regression: the orchestrator once built AvailableData as $(if..)+$(if..), which
+    # PowerShell collapsed to the concatenated STRING 'ActivityDataSignInData'.
+    # ScenarioEngine then found neither token and silently skipped all 29
+    # ActivityData-gated scenarios (June 11 2026 run: DORMANT 78 -> 0, etc.).
+    It 'Returns BOTH tokens as distinct array elements when activity rows exist and sign-in loaded' {
+        $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{} }
+        $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true
+        $tokens -is [System.Array] | Should -BeTrue
+        $tokens.Count | Should -Be 2
+        $tokens | Should -Contain 'ActivityData'
+        $tokens | Should -Contain 'SignInData'
+        $tokens | Should -Not -Contain 'ActivityDataSignInData'
+    }
+    It 'Withholds ActivityData when all four activity lookups are empty' {
+        $lookups = @{ Email = @{}; Teams = @{}; OneDrive = @{}; SharePoint = @{} }
+        $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true
+        $tokens | Should -Not -Contain 'ActivityData'
+        $tokens | Should -Contain 'SignInData'
+    }
+    It 'Logs the withheld WARN exactly once when activity lookups are empty' {
+        Mock Write-Log {} -ModuleName Helpers
+        $lookups = @{ Email = @{}; Teams = @{}; OneDrive = @{}; SharePoint = @{} }
+        Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true | Out-Null
+        Should -Invoke Write-Log -ModuleName Helpers -Times 1 -Exactly -ParameterFilter {
+            $Level -eq 'WARN' -and $Message -like '*ActivityData withheld*'
+        }
+    }
+    It 'Does not log the WARN when activity data is present' {
+        Mock Write-Log {} -ModuleName Helpers
+        $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{} }
+        Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true | Out-Null
+        Should -Invoke Write-Log -ModuleName Helpers -Times 0 -Exactly -ParameterFilter { $Level -eq 'WARN' }
+    }
+    It 'Advertises ActivityData when only one of the four reports has rows' {
+        $lookups = @{ Email = @{}; Teams = @{ a = 1 }; OneDrive = @{}; SharePoint = @{} }
+        $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false
+        $tokens | Should -Contain 'ActivityData'
+        $tokens | Should -Not -Contain 'SignInData'
+    }
+    It 'Returns an empty array (not null) when nothing is available' {
+        $lookups = @{ Email = @{}; Teams = @{}; OneDrive = @{}; SharePoint = @{} }
+        $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false
+        @($tokens).Count | Should -Be 0
+    }
+    It 'Handles a null Lookups hashtable without throwing' {
+        $tokens = Get-AvailableDataTokens -Lookups $null -SignInDataLoaded $true
+        $tokens | Should -Not -Contain 'ActivityData'
+        $tokens | Should -Contain 'SignInData'
+    }
+    It 'Single-token result still satisfies a -Contains check after array unwrap' {
+        # Guards against PowerShell unrolling a 1-element return into a scalar
+        $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{} }
+        $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false
+        $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($d in $tokens) { [void]$set.Add($d) }
+        $set.Contains('ActivityData') | Should -BeTrue
+    }
+}

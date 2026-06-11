@@ -752,6 +752,38 @@ function Resolve-GroupMembersWithCache {
     return ,$set
 }
 
+function Get-AvailableDataTokens {
+    <#
+    .SYNOPSIS
+        Builds the AvailableData token array for scenario DependsOn gating.
+    .DESCRIPTION
+        'ActivityData' is only advertised when the core activity report lookups
+        (Email/Teams/OneDrive/SharePoint) actually have rows -- otherwise scenarios
+        gated on ActivityData would read missing reports as genuine zero usage and
+        flood the report with false inactivity findings. A WARN is logged when withheld.
+        Always returns a [string[]] array (never a scalar string) -- ScenarioEngine
+        iterates the tokens into a HashSet and a concatenated scalar would silently
+        disable every ActivityData-gated scenario.
+    #>
+    [CmdletBinding()]
+    param(
+        [hashtable]$Lookups,
+        [bool]$SignInDataLoaded
+    )
+    $tokens = [System.Collections.Generic.List[string]]::new()
+    $activityRows = 0
+    foreach ($k in @('Email', 'Teams', 'OneDrive', 'SharePoint')) {
+        if ($Lookups -and $Lookups[$k]) { $activityRows += $Lookups[$k].Count }
+    }
+    if ($activityRows -gt 0) {
+        [void]$tokens.Add('ActivityData')
+    } else {
+        Write-Log "Activity report lookups are all empty -- ActivityData withheld from scenario gating (activity-dependent scenarios will be skipped)" -Level WARN
+    }
+    if ($SignInDataLoaded) { [void]$tokens.Add('SignInData') }
+    return ,[string[]]$tokens.ToArray()
+}
+
 #endregion
 
 Export-ModuleMember -Function @(
@@ -773,5 +805,6 @@ Export-ModuleMember -Function @(
     'Get-PlanCapabilities',
     'Merge-UserCapabilities',
     'Initialize-SkuData',
-    'Resolve-GroupMembersWithCache'
+    'Resolve-GroupMembersWithCache',
+    'Get-AvailableDataTokens'
 )
