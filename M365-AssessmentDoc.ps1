@@ -36,7 +36,27 @@ if (-not $SummaryFile) {
     $SummaryFile = $candidates[0].FullName
 }
 
+# Derive the run timestamp (yyyyMMdd_HHmmss) from the chosen summary filename. The output
+# folder accumulates artifacts across runs, so picking the newest heatmap/SKU-CSV
+# independently could pair files from different runs and produce an internally
+# inconsistent report. Prefer same-run files; fall back to newest-by-time when none match.
+$runStamp = $null
+if ([System.IO.Path]::GetFileName($SummaryFile) -match '_(\d{8}_\d{6})\.txt$') {
+    $runStamp = $Matches[1]
+}
+function Resolve-RunFile([string]$Folder, [string]$Filter, [string]$Stamp) {
+    $all = @(Get-ChildItem -Path $Folder -Filter $Filter -ErrorAction SilentlyContinue |
+             Sort-Object LastWriteTime -Descending)
+    if (-not $all) { return $null }
+    if ($Stamp) {
+        $same = $all | Where-Object { $_.Name -like "*$Stamp*" } | Select-Object -First 1
+        if ($same) { return $same }
+    }
+    return $all[0]
+}
+
 Write-Host "Parsing: $SummaryFile" -ForegroundColor Cyan
+if ($runStamp) { Write-Host "Run timestamp: $runStamp" -ForegroundColor DarkGray }
 $lines = Get-Content -Path $SummaryFile -Encoding UTF8
 
 # ── Helper: extract value after colon ────────────────────────────────────────
@@ -355,8 +375,7 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
 # The HTML dashboard computes savings per-user with primary-category attribution.
 # The Word report must show identical numbers. Text summary is kept only for
 # qualitative/profile data (account flags, activity flags, detailed breakdowns).
-$heatmapHtml = Get-ChildItem -Path $OutputFolder -Filter 'M365_OptimizationHeatmap_*.html' |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$heatmapHtml = Resolve-RunFile $OutputFolder 'M365_OptimizationHeatmap_*.html' $runStamp
 if ($heatmapHtml) {
     try {
         $htmlContent = Get-Content -Path $heatmapHtml.FullName -Raw -Encoding UTF8
@@ -382,7 +401,11 @@ if ($heatmapHtml) {
         Write-Host "  KPIs from heatmap — Spend: $($result.totalAnnualSpend), Savings: $($result.optimizationPotential) ($($result.optimizationPct)), Compliance: $($result.complianceCost)" -ForegroundColor DarkGray
 
         # ── TILES → Tier 1 / Tier 2 items + subtotals ────────────────────────
-        if ($htmlContent -match 'const TILES\s*=\s*(\[.*?\]);') {
+        # Greedy capture (not .*?): the heatmap emits each const as compressed single-line
+        # JSON, so '.' never crosses the line and greedy stops at the LAST ']' on that line --
+        # immune to a literal '];' inside a JSON string value (e.g. a rec text) that would
+        # otherwise make a non-greedy match silently truncate the parsed array.
+        if ($htmlContent -match 'const TILES\s*=\s*(\[.*\]);') {
             $tiles = $Matches[1] | ConvertFrom-Json
             $heatmapTier1 = @()
             $heatmapTier2 = @()
@@ -417,7 +440,7 @@ if ($heatmapHtml) {
         }
 
         # ── POOL_SKUS → Pool waste ───────────────────────────────────────────
-        if ($htmlContent -match 'const POOL_SKUS\s*=\s*(\[.*?\]);') {
+        if ($htmlContent -match 'const POOL_SKUS\s*=\s*(\[.*\]);') {
             $poolSkus = $Matches[1] | ConvertFrom-Json
             if ($poolSkus.Count -gt 0) {
                 $poolItems = @()
@@ -437,7 +460,7 @@ if ($heatmapHtml) {
         }
 
         # ── SUB_ALERTS → Subscription alerts ─────────────────────────────────
-        if ($htmlContent -match 'const SUB_ALERTS\s*=\s*(\[.*?\]);') {
+        if ($htmlContent -match 'const SUB_ALERTS\s*=\s*(\[.*\]);') {
             $subAlerts = $Matches[1] | ConvertFrom-Json
             if ($subAlerts.Count -gt 0) {
                 $alertItems = @()
@@ -454,7 +477,7 @@ if ($heatmapHtml) {
         }
 
         # ── COPILOT_ROI → Copilot metrics ────────────────────────────────────
-        if ($htmlContent -match 'const COPILOT_ROI\s*=\s*(\{.*?\});') {
+        if ($htmlContent -match 'const COPILOT_ROI\s*=\s*(\{.*\});') {
             $cpRoi = $Matches[1] | ConvertFrom-Json
             $result.copilot.totalHolders = [int]$cpRoi.total
             $result.copilot.activeCount = [int]$cpRoi.active
@@ -488,8 +511,7 @@ if ($heatmapHtml) {
 }
 
 # ── Load SKU Inventory from CSV ──────────────────────────────────────────────
-$skuCsvPath = Get-ChildItem -Path $OutputFolder -Filter 'M365_SkuInventory_*.csv' |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$skuCsvPath = Resolve-RunFile $OutputFolder 'M365_SkuInventory_*.csv' $runStamp
 if ($skuCsvPath) {
     $skuRows = @(Import-Csv $skuCsvPath.FullName | Where-Object {
         $consumed = 0; [int]::TryParse(($_.ConsumedUnits -replace ',','.'), [ref]$consumed) | Out-Null
@@ -523,15 +545,21 @@ $result | ConvertTo-Json -Depth 10 | Set-Content -Path $jsonPath -Encoding UTF8
 $scriptDir = $PSScriptRoot
 $generatorPath = Join-Path $scriptDir 'generate-report.js'
 
-# Auto-install docx if missing (package.json is not distributed, install by name directly)
+# Auto-install docx if missing (package.json is not distributed, install by name directly).
+# Pin to major 9 -- the generate-report.js API surface is verified against docx 9.x, so a
+# future breaking major (10+) must not be silently pulled on a customer machine.
+$docxPin = 'docx@^9.6.1'
 $docxModulePath = Join-Path $scriptDir 'node_modules' 'docx'
 if (-not (Test-Path $docxModulePath)) {
-    Write-Host "  Installing required Node package: docx..." -ForegroundColor DarkYellow
+    Write-Host "  Installing required Node package: $docxPin..." -ForegroundColor DarkYellow
     Push-Location $scriptDir
-    & npm install docx --save 2>&1 | Out-Null
+    # Capture install output so it can be surfaced on failure -- silencing npm's stderr with
+    # Out-Null made install failures (proxy, registry, EACCES) undiagnosable in the field.
+    $npmOut = & npm install $docxPin --save 2>&1
     Pop-Location
     if (-not (Test-Path $docxModulePath)) {
-        Write-Error "Failed to install 'docx' npm package. Run 'npm install docx' manually in $scriptDir then retry."
+        if ($npmOut) { Write-Host ($npmOut | Out-String) -ForegroundColor DarkRed }
+        Write-Error "Failed to install '$docxPin' npm package. Run 'npm install $docxPin' manually in $scriptDir then retry."
         return
     }
 }
