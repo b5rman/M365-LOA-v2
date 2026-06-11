@@ -44,6 +44,17 @@ param(
 
 Set-StrictMode -Version 2
 
+# HTML-escape a value before it is interpolated into the report markup on the PowerShell
+# side. The JS layer already escapes every dynamically rendered field via escHtml(), but
+# values spliced into the here-string by PowerShell (e.g. the tenant display name) bypass
+# that path -- without this an angle bracket or '&' in the tenant name would break the
+# layout, and a crafted name could inject markup into a report that gets emailed onward.
+function ConvertTo-HtmlSafe {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    return ($Text -replace '&', '&amp;' -replace '<', '&lt;' -replace '>', '&gt;' -replace '"', '&quot;' -replace "'", '&#39;')
+}
+
 # ── Resolve input files ──────────────────────────────────────────────────────
 if (-not $ReportCsv) {
     $candidates = @(Get-ChildItem -Path $OutputFolder -Filter "M365_LicenseOptimization_*.csv" -ErrorAction SilentlyContinue |
@@ -713,7 +724,7 @@ if ($summaryRows) {
 $tenantDisplayName = ""
 if ($summaryRows) {
     $tenantRow = $summaryRows | Where-Object { $_.'Tier' -eq 'Overview' -and $_.'Category' -eq 'Tenant' } | Select-Object -First 1
-    if ($tenantRow) { $tenantDisplayName = $tenantRow.'Users' }
+    if ($tenantRow) { $tenantDisplayName = ConvertTo-HtmlSafe ([string]$tenantRow.'Users') }
 }
 if ($kpiTotalSpend -eq 0) {
     $kpiTotalSpend = ($rows | ForEach-Object { Parse-Decimal $_.'Annual License Cost (EUR)' } | Measure-Object -Sum).Sum
@@ -958,6 +969,12 @@ $html = @"
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Defense-in-depth CSP. This is a self-contained, file://-opened report built on inline
+     scripts + inline event handlers, so script-src must allow 'unsafe-inline' (a strict
+     nonce/external-script CSP would require rewriting every handler). The real XSS mitigation
+     is escHtml() (JS layer) + ConvertTo-HtmlSafe (PS layer); this header just removes the
+     cheap escalation surface -- no plugins, no remote/base-tag hijack, no outbound calls. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com data:; img-src 'self' data:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>M365 License Optimization Assessment</title>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet">
