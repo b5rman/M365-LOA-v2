@@ -290,6 +290,22 @@ Describe 'Build-UserContext' {
                 -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
             $ctx.IsDormant | Should -BeFalse
         }
+
+        It 'DaysSinceSignIn is exact for a UTC (Z) timestamp against a UTC Now' {
+            # Regression: Graph returns Kind=Utc 'Z' timestamps; $Now must be UTC too, else
+            # TimeSpan subtraction inflates the count by the machine UTC offset. Exactly
+            # 30 days apart -> exactly 30, not 30 +/- offset.
+            $utcNow = [datetime]::Parse('2026-06-11T00:00:00Z', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+            $ski = New-MockSkuInventoryData
+            $ski.LkpSignIn['user@contoso.com'] = @{
+                lastSignInDateTime = '2026-05-12T00:00:00Z'
+                lastNonInteractiveSignInDateTime = $null
+            }
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds) -Now $utcNow
+            $ctx.DaysSinceSignIn | Should -Be 30
+        }
     }
 
     Context 'Admin detection' {

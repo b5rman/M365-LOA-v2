@@ -80,7 +80,10 @@ function Get-CompliancePosture {
     $verifiedDomains = @()
     try {
         $allVerified = @((Get-MgOrganization).VerifiedDomains)
-        $verifiedDomains = @($allVerified | Select-Object -ExpandProperty Name)
+        # Sort longest-first so a sub-domain (sub.contoso.com) is matched before its
+        # parent (contoso.com) when reversing a OneDrive path suffix -- otherwise
+        # "john_sub_contoso_com" would resolve to john.sub@contoso.com (wrong user).
+        $verifiedDomains = @($allVerified | Select-Object -ExpandProperty Name | Sort-Object { $_.Length } -Descending)
         $orgDomain = $allVerified |
             Where-Object { $_.IsInitial -eq $true } |
             Select-Object -First 1 -ExpandProperty Name

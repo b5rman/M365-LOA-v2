@@ -41,7 +41,11 @@ function Build-UserContext {
         [hashtable]$SkuData,
         [Parameter(Mandatory)]
         [hashtable]$Thresholds,
-        [datetime]$Now = [datetime]::Now
+        # UTC: Graph sign-in/created timestamps are parsed as Kind=Utc (RoundtripKind), so
+        # the day-count subtractions below must use a UTC 'now' -- a local [datetime]::Now
+        # would inflate every count by the machine's UTC offset (TimeSpan subtraction does
+        # not normalize Kind). Orchestrator passes [datetime]::UtcNow to match.
+        [datetime]$Now = [datetime]::UtcNow
     )
 
     $upn = $UPN
@@ -418,9 +422,12 @@ function Build-UserContext {
             # licenseAssignmentState.lastUpdatedDateTime (ISO 8601 UTC) -- the most recent
             # across a user's assignment states approximates when their licensing last
             # changed. Feeds scenario 271's 14-day grace guard so freshly-licensed users
-            # are not flagged NEVER_ACTIVATED before they have had time to sign in. Note
-            # it reflects any state change (e.g. a disabled-plan toggle), not strictly the
-            # original assignment, so it is a conservative lower bound on account age.
+            # are not flagged NEVER_ACTIVATED before they have had time to sign in.
+            # CAVEAT: it reflects the most recent STATE CHANGE (e.g. a disabled-plan toggle),
+            # not the original assignment time -- a recent bulk admin operation can make a
+            # long-tenured license look fresh and SUPPRESS a valid NEVER_ACTIVATED finding
+            # (a false negative, the safe failure mode for an advisory tool). Graph does not
+            # expose first-assignment time, so this is the best available signal.
             $luRaw = $las['lastUpdatedDateTime']
             if ($luRaw) {
                 $luDt = [datetime]::MinValue

@@ -359,7 +359,9 @@ foreach ($u in $allUPNs) {
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
 $userCount = 0; $recCount = 0
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
-$now = [datetime]::Now
+# UTC to match Build-UserContext's RoundtripKind (Kind=Utc) parse of Graph timestamps --
+# a local 'now' would inflate DaysSinceSignIn/etc. by the machine's UTC offset.
+$now = [datetime]::UtcNow
 
 foreach ($upn in $allUPNs) {
     $userCount++

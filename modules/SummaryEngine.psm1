@@ -505,8 +505,11 @@ function Export-OptimizationSummaryText {
     $ppuArbitrage        = & $tagCount @('PBI_OVERLAP')
     $exoKioskDowngrade   = & $tagCount @('EXO_KIOSK')
     $bizPremInversion    = & $tagCount @('BIZ_PREMIUM_INVERSION')
-    $suiteInversion      = & $tagCount @('SUITE_INVERSION','E5_CONSOLIDATION')
+    # SUITE_INVERSION (savings>0 upgrade) and E5_CONSOLIDATION (break-even) are mutually
+    # exclusive per user, so the two counts sum to the union without double-counting.
     $e5Upgrade           = & $tagCount @('SUITE_INVERSION')
+    $e5Consolidation     = & $tagCount @('E5_CONSOLIDATION')
+    $suiteInversion      = $e5Upgrade + $e5Consolidation
     $bundleConsolidation = & $tagCount @('BUNDLE')
     $teamsUnbundling     = & $tagCount @('TEAMS_UNBUNDLING')
     $exoPlan2Review      = & $tagCount @('EXO_RIGHTSIZE')
@@ -813,7 +816,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    E3/E5 -> Frontline F1/F3 (web/mobile only)       : $E$($frontlineSavings.ToString('N2'))  ($frontlineCandidate users)")
     [void]$sb.AppendLine("    Biz Standard -> Basic (no desktop apps used)      : $E$($businessBasicSavings.ToString('N2'))  ($businessDowngrade users)")
     [void]$sb.AppendLine("    Exchange Plan 2 -> Plan 1 (mailbox <50 GB)        : $E$($exoPlan2Savings.ToString('N2'))  ($exoPlan2Review users)")
-    [void]$sb.AppendLine("    E3 + Add-Ons -> E5 Upgrade (cheaper as E5)        : $E$($e5UpgradeSavings.ToString('N2'))  ($($suiteInversion + $e5Upgrade) users: $suiteInversion inversion + $e5Upgrade consolidation)")
+    [void]$sb.AppendLine("    E3 + Add-Ons -> E5 Upgrade (cheaper as E5)        : $E$($e5UpgradeSavings.ToString('N2'))  ($suiteInversion users: $e5Upgrade inversion + $e5Consolidation consolidation)")
     [void]$sb.AppendLine("    O365+EMS+Windows -> M365 Bundle (cheaper combined): $E$($bundleConsolidationSavings.ToString('N2'))  ($bundleConsolidation users)")
     [void]$sb.AppendLine("    O365 E1 -> Biz Basic (same features, lower cost)  : $E$($e1DowngradeSavings.ToString('N2'))  ($e1Downgrade users)")
     [void]$sb.AppendLine("    O365 E3 -> E1 (web/mobile only, mailbox <50 GB)   : $E$($o365E3DowngradeSavings.ToString('N2'))  ($o365E3Downgrade users)")
@@ -942,8 +945,8 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Mobile-only app users        : $mobileOnly  <- candidates for frontline license")
     [void]$sb.AppendLine("  No Outlook desktop users     : $noOutlookDesktop <- may not need Outlook desktop license")
     [void]$sb.AppendLine("  Teams no-desktop users       : $teamsNoDesktop <- candidates for F-license")
-    [void]$sb.AppendLine("  E5 suite inversions           : $suiteInversion <- E3 + add-ons exceed E5 price -- upgrade saves money")
-    [void]$sb.AppendLine("  E5 consolidation              : $e5Upgrade   <- E3 + add-ons at break-even -- simplifies to 1 SKU")
+    [void]$sb.AppendLine("  E5 suite inversions           : $e5Upgrade <- E3 + add-ons exceed E5 price -- upgrade saves money")
+    [void]$sb.AppendLine("  E5 consolidation              : $e5Consolidation   <- E3 + add-ons at break-even -- simplifies to 1 SKU")
     [void]$sb.AppendLine("  Bundle consolidation          : $bundleConsolidation <- O365+EMS+Windows separately = cheaper as M365 bundle")
     [void]$sb.AppendLine("  Inactive Teams Entitlement     : $teamsUnbundling <- bundled suite with 0 Teams activity; consider `"Without Teams`" variant")
     [void]$sb.AppendLine("  EXO Plan 2 downgrade         : $exoPlan2Review <- mailbox under 50 GB, Plan 1 may suffice")
