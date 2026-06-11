@@ -22,6 +22,21 @@ Describe 'Get-CompliancePosture' {
             $result.DlpPolicyCount | Should -Be 0
         }
 
+        It 'Empty result carries every DLP key the success path returns (no $null into scenarios)' {
+            # 285/260/080 read these without ContainsKey guards; a short $emptyResult on
+            # any early-return path made them assess tenants as zero-Purview.
+            $cs = @{ ClientId = 'c'; TenantId = 't'; CertificateThumbprint = 'x' }
+            $result = Get-CompliancePosture -ConnectionState $cs -SkipCompliance
+            foreach ($k in @('DlpHasE3Coverage','DlpHasE5Coverage','DlpHasE3Any','DlpHasE5Any',
+                             'DlpE3Workloads','DlpE5Workloads','DlpE3ScopedWorkloads','DlpE5ScopedWorkloads',
+                             'DlpUserScope','DlpGroupScopeCount','DlpGroupsResolved')) {
+                $result.ContainsKey($k) | Should -BeTrue -Because "$k must be present on the empty result"
+            }
+            $result.DlpHasE5Coverage | Should -Be $false
+            $result.DlpUserScope     | Should -BeOfType [hashtable]
+            $result.DlpE5Workloads   | Should -Be ''
+        }
+
         # Connect-LOA always returns ClientId/TenantId/CertificateThumbprint keys,
         # but they may be $null when cert auth metadata wasn't supplied. The
         # function's "skip if any blank" guard must catch that.

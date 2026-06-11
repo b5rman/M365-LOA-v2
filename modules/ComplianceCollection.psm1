@@ -30,10 +30,27 @@ function Get-CompliancePosture {
         [switch]$SkipCompliance
     )
 
+    # Must carry EVERY key the success-path return (line ~387) produces. Consumers
+    # (285-PurviewUnderutilized, 260-BizPremiumSecurityWaste, 080-FrontlinePipeline) read
+    # DlpHasE5Coverage / DlpHasE5Any / DlpUserScope etc. WITHOUT ContainsKey guards, so a
+    # short $emptyResult on any early-return path (-SkipCompliance, missing connection,
+    # failed Connect-IPPSSession) fed $null into those scenarios and made them assess every
+    # tenant as having zero Purview deployed -- false PURVIEW_UNDERUTILIZED / BIZ_PREMIUM_WASTE.
     $emptyResult = @{
         Loaded                = $false
         DlpPolicies           = @()
         DlpPolicyCount        = 0
+        DlpHasE3Coverage      = $false
+        DlpHasE5Coverage      = $false
+        DlpHasE3Any           = $false
+        DlpHasE5Any           = $false
+        DlpE3Workloads        = ''
+        DlpE5Workloads        = ''
+        DlpE3ScopedWorkloads  = ''
+        DlpE5ScopedWorkloads  = ''
+        DlpUserScope          = @{}
+        DlpGroupScopeCount    = 0
+        DlpGroupsResolved     = 0
         SensitivityLabels     = @()
         SensitivityLabelCount = 0
         RetentionPolicies     = @()
@@ -55,10 +72,16 @@ function Get-CompliancePosture {
         return $emptyResult
     }
 
-    # Derive org domain from Graph (needed for Connect-IPPSSession -Organization)
+    # Derive org domain from Graph (needed for Connect-IPPSSession -Organization).
+    # Also capture ALL verified domains -- used to reverse OneDrive personal-site path
+    # segments back to UPNs (the encoding replaces both '.' and '@' with '_', so the
+    # only reliable reconstruction is to match a known verified domain suffix).
     $orgDomain = $null
+    $verifiedDomains = @()
     try {
-        $orgDomain = @((Get-MgOrganization).VerifiedDomains) |
+        $allVerified = @((Get-MgOrganization).VerifiedDomains)
+        $verifiedDomains = @($allVerified | Select-Object -ExpandProperty Name)
+        $orgDomain = $allVerified |
             Where-Object { $_.IsInitial -eq $true } |
             Select-Object -First 1 -ExpandProperty Name
     } catch {
@@ -182,9 +205,30 @@ function Get-CompliancePosture {
                     # Email address -- direct user or group
                     $scopedEntries += @{ Email = $entryStr; Workload = $locProp.Workload }
                 } elseif ($locProp.Prop -eq 'OneDriveLocation' -and $entryStr -match '/personal/([^/]+)') {
-                    # OneDrive URL: extract UPN from personal site path
-                    $odUpn = $Matches[1] -replace '_', '.' -replace '\.([^.]+)$', '@$1'
-                    if ($odUpn -match '@') { $scopedEntries += @{ Email = $odUpn; Workload = 'OneDrive' } }
+                    # OneDrive personal-site path, e.g. ".../personal/john_doe_contoso_com".
+                    # The encoding replaces every '.' AND the '@' with '_', so it is lossy.
+                    # Reconstruct by matching a known verified-domain suffix: for domain
+                    # "contoso.com" the encoded suffix is "_contoso_com"; strip it and turn
+                    # the remaining local-part underscores back into dots. The old code blindly
+                    # replaced the LAST '.' with '@' and produced "john.doe.contoso@com" --
+                    # a guaranteed-invalid address for every multi-label domain.
+                    $odSeg = $Matches[1].ToLower()
+                    $odUpn = $null
+                    foreach ($vd in $verifiedDomains) {
+                        $encDomain = '_' + ($vd.ToLower() -replace '\.', '_')
+                        if ($odSeg.EndsWith($encDomain) -and $odSeg.Length -gt $encDomain.Length) {
+                            $localPart = $odSeg.Substring(0, $odSeg.Length - $encDomain.Length) -replace '_', '.'
+                            $odUpn = "$localPart@$($vd.ToLower())"
+                            break
+                        }
+                    }
+                    if ($odUpn) {
+                        $scopedEntries += @{ Email = $odUpn; Workload = 'OneDrive' }
+                    } else {
+                        # No verified-domain match -- record as unresolvable rather than
+                        # emit a wrong address that silently matches no user.
+                        [void]$dlpGroupScope.Add($entryStr)
+                    }
                 } else {
                     # Non-email entry (group display name without @) -- track as unresolvable group
                     [void]$dlpGroupScope.Add($entryStr)
