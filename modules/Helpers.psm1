@@ -3,6 +3,46 @@
 
 #region Utility Functions
 
+function ConvertTo-CsvSafeValue {
+    # Neutralize spreadsheet formula / DDE injection. A CSV cell whose first character is
+    # = + - @ (or a leading control char) is evaluated as a formula when the file is opened
+    # in Excel / Google Sheets -- a crafted Entra display name, department, or UPN like
+    # '=cmd|...' or '@SUM(...)' becomes live code in the consultant's spreadsheet. Prefix
+    # such a cell with a single quote so the spreadsheet renders it as literal text.
+    # Leading +/- are left alone when the value is a valid number (legitimate negative/positive
+    # amounts) so numeric columns the downstream post-processors parse are never corrupted;
+    # = / @ / control chars never lead a real number, so they are always neutralized.
+    param([string]$Value)
+    if ([string]::IsNullOrEmpty($Value)) { return $Value }
+    $c = $Value[0]
+    $danger = ($c -eq '=' -or $c -eq '@' -or $c -eq "`t" -or $c -eq "`r" -or $c -eq "`n")
+    if (-not $danger -and ($c -eq '+' -or $c -eq '-')) {
+        $n = 0.0
+        $styles = [System.Globalization.NumberStyles]::Any
+        $isNum = [double]::TryParse($Value, $styles, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$n) -or
+                 [double]::TryParse($Value, $styles, [System.Globalization.CultureInfo]::CurrentCulture, [ref]$n)
+        $danger = -not $isNum
+    }
+    if ($danger) { return "'" + $Value }
+    return $Value
+}
+
+function ConvertTo-CsvSafeRows {
+    # Apply ConvertTo-CsvSafeValue to every string-typed property of each row, returning new
+    # objects -- for the Export-Csv paths (SkuInventory / LicenseGroups / ServicePlanDetail)
+    # which carry Entra-sourced group/SKU names. Non-string (numeric) properties pass through
+    # untouched (a plain number is never a formula trigger).
+    param([object[]]$Rows)
+    if (-not $Rows) { return @() }
+    foreach ($r in $Rows) {
+        $h = [ordered]@{}
+        foreach ($p in $r.PSObject.Properties) {
+            $h[$p.Name] = if ($p.Value -is [string]) { ConvertTo-CsvSafeValue $p.Value } else { $p.Value }
+        }
+        [PSCustomObject]$h
+    }
+}
+
 function ConvertTo-CsvLine {
     param (
         [PSCustomObject]$Row,
@@ -14,7 +54,7 @@ function ConvertTo-CsvLine {
         if ($null -eq $val) {
             $parts[$i] = '""'
         } else {
-            [string]$s = $val.ToString()
+            [string]$s = ConvertTo-CsvSafeValue ($val.ToString())
             if ($s -match '[",\r\n]') {
                 $parts[$i] = '"' + ($s -replace '"', '""') + '"'
             } else {
@@ -716,6 +756,8 @@ function Resolve-GroupMembersWithCache {
 
 Export-ModuleMember -Function @(
     'ConvertTo-CsvLine',
+    'ConvertTo-CsvSafeValue',
+    'ConvertTo-CsvSafeRows',
     'Write-Log',
     'Initialize-LogFile',
     'Invoke-GraphWithRetry',

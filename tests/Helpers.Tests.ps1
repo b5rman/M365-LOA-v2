@@ -508,3 +508,62 @@ Describe 'MDO pre-computation equivalence' {
         $preMdo['user@fabrikam.com'].NonBuiltIn | Should -BeTrue
     }
 }
+
+# ============================================================
+# CSV formula / DDE injection neutralization (S3)
+# ============================================================
+Describe 'ConvertTo-CsvSafeValue (CSV formula injection)' {
+    It 'Neutralizes a leading = (formula trigger)' {
+        ConvertTo-CsvSafeValue '=cmd|''/c calc''!A1' | Should -Be "'=cmd|'/c calc'!A1"
+    }
+    It 'Neutralizes a leading @ (DDE/function trigger)' {
+        ConvertTo-CsvSafeValue '@SUM(1+1)*cmd' | Should -Be "'@SUM(1+1)*cmd"
+    }
+    It 'Neutralizes a leading +/- that is NOT a number' {
+        ConvertTo-CsvSafeValue '-2+3+cmd|calc' | Should -Be "'-2+3+cmd|calc"
+        ConvertTo-CsvSafeValue '+cmd'          | Should -Be "'+cmd"
+    }
+    It 'Leaves a legitimate negative/positive NUMBER untouched (no numeric-column corruption)' {
+        ConvertTo-CsvSafeValue '-50.00'   | Should -Be '-50.00'
+        ConvertTo-CsvSafeValue '+1234.50' | Should -Be '+1234.50'
+        ConvertTo-CsvSafeValue '-1234'    | Should -Be '-1234'
+    }
+    It 'Neutralizes a leading control char (tab)' {
+        ConvertTo-CsvSafeValue "`tcmd" | Should -Be "'`tcmd"
+    }
+    It 'Leaves ordinary text and empty/null untouched' {
+        ConvertTo-CsvSafeValue 'PROTECTION UNIT' | Should -Be 'PROTECTION UNIT'
+        ConvertTo-CsvSafeValue 'john.doe@contoso.com' | Should -Be 'john.doe@contoso.com'
+        ConvertTo-CsvSafeValue '' | Should -Be ''
+    }
+}
+
+Describe 'ConvertTo-CsvLine (formula neutralization + quoting)' {
+    It 'Neutralizes an injected DisplayName and still quotes when needed' {
+        $row = [PSCustomObject]@{ Name = '=HYPERLINK("http://evil","clickme")'; Cost = '-50.00' }
+        $line = ConvertTo-CsvLine -Row $row -Columns @('Name','Cost')
+        # leading = neutralized with a quote, comma inside forces CSV-quoting; numeric cost intact
+        $line | Should -BeLike "*'=HYPERLINK*"
+        $line | Should -BeLike '*-50.00*'
+        # un-neutralized would render the quoted field as "=HYPERLINK... (formula-active)
+        $line | Should -Not -BeLike '"=HYPERLINK*'
+    }
+}
+
+Describe 'ConvertTo-CsvSafeRows (Export-Csv path sanitization)' {
+    It 'Sanitizes string properties and leaves numeric properties as-is' {
+        $rows = @([PSCustomObject]@{ Group = '=cmd'; Seats = 5 })
+        $safe = ConvertTo-CsvSafeRows -Rows $rows
+        $safe[0].Group | Should -Be "'=cmd"
+        $safe[0].Seats | Should -Be 5
+    }
+    It 'Returns empty array for null input without throwing' {
+        (ConvertTo-CsvSafeRows -Rows $null).Count | Should -Be 0
+    }
+    It 'Passes through a null-valued property unchanged' {
+        $rows = @([PSCustomObject]@{ Group = $null; Seats = 5 })
+        $safe = ConvertTo-CsvSafeRows -Rows $rows
+        $safe[0].Group | Should -BeNullOrEmpty
+        $safe[0].Seats | Should -Be 5
+    }
+}

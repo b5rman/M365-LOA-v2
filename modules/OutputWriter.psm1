@@ -358,7 +358,7 @@ function Export-SkuInventoryCsv {
         }
     }
 
-    $rows | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
+    (ConvertTo-CsvSafeRows -Rows $rows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
     Write-Log "M365_SkuInventory CSV written: $($rows.Count) SKUs -> $csvPath"
     Write-Host "  M365_SkuInventory: $($rows.Count) SKUs -> $csvPath" -ForegroundColor Green
     return $csvPath
@@ -383,7 +383,7 @@ function Export-LicenseGroupsCsv {
     )
 
     $csvPath = Join-Path $OutputFolder "M365_LicenseGroups_$Timestamp.csv"
-    $GroupInventory | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
+    (ConvertTo-CsvSafeRows -Rows $GroupInventory) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
     Write-Log "M365_LicenseGroups CSV written: $($GroupInventory.Count) groups -> $csvPath"
     Write-Host "  M365_LicenseGroups: $($GroupInventory.Count) groups -> $csvPath" -ForegroundColor Green
     return $csvPath
@@ -451,7 +451,7 @@ function Export-ServicePlanDetailCsv {
         }
     }
 
-    $rows | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
+    (ConvertTo-CsvSafeRows -Rows $rows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
     Write-Log "M365_ServicePlanDetail CSV written: $($rows.Count) rows -> $csvPath"
     Write-Host "  M365_ServicePlanDetail: $($rows.Count) rows -> $csvPath" -ForegroundColor Green
     return $csvPath
