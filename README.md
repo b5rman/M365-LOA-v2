@@ -236,6 +236,17 @@ generates per-user assessments.
 
 ## Requirements
 
+### PowerShell 7
+
+**PowerShell 7.0 or later is required** — run the audit with `pwsh`, not Windows
+PowerShell 5.1 (`powershell.exe` / right-click "Run with PowerShell"). The orchestrator
+and all post-processors carry `#Requires -Version 7.0` and fail immediately with a clear
+message under 5.1.
+
+```powershell
+pwsh -File M365-LOA-v08.ps1
+```
+
 ### PowerShell Modules
 
 | Module | Required | Purpose |
@@ -486,7 +497,38 @@ App registration\
 
 ## Version
 
-Current: **v0.8.6**
+Current: **v0.8.7**
+
+### v0.8.7 — Hardening sprints, security tier, and critical gate fix
+
+- **CRITICAL — AvailableData gate fix**: the activity-data availability gate collapsed to a
+  concatenated scalar string (`$()`+`$()` PowerShell pitfall), silently skipping all 29
+  ActivityData-gated scenarios — a production run showed zero DORMANT/NEVER_ACTIVATED/
+  STALE_SIGNIN findings with no warning. Logic extracted to a testable
+  `Get-AvailableDataTokens` helper with 8 regression tests
+- **PowerShell 7 enforced**: `#Requires -Version 7.0` on the orchestrator and all three
+  post-processors (+ UTF-8 BOM so a standalone 5.1 launch fails fast with the clear
+  #Requires message instead of an ANSI-encoding ParseException cascade)
+- **Security tier**: heatmap HTML-injection escaping for PowerShell-interpolated values +
+  defense-in-depth CSP meta tag; CSV formula/DDE injection neutralized across all four
+  CSV export paths (`ConvertTo-CsvSafeValue` — numeric columns never corrupted)
+- **Guest Conditional Access scoping**: an All-users CA policy that excludes guests is no
+  longer credited to guest users; guest-targeted policies now are — fixes false
+  compliance-gap and false-coverage assessments on B2B accounts
+- **Executive summary counting overhaul**: counts derived from the structured `All Tags`
+  column instead of prose matching — fixes multiple categories that reported 0 users
+  (Web-Only Mailbox, Mailbox Storage, Forwarding, Defender Overlap) and secondary
+  findings hidden by primary-category demotion
+- **Crash resistance**: per-user analysis isolated (one bad user logs WARN and is skipped;
+  a catastrophic guard aborts loudly if every user fails), malformed pricing-CSV cells and
+  subscription dates are skipped instead of thrown, broken scenario files are skipped at load
+- **Collection correctness**: never-synced vs stale Intune devices no longer double-counted;
+  unscoped MDO rules correctly read as tenant-wide; ComplianceCollection empty-result
+  contract completed (a skipped compliance run no longer reads as zero-Purview tenant);
+  locale-robust decimal/date parsing (InvariantCulture, UTC) throughout
+- **AssessmentDoc robustness**: artifact pairing by run timestamp (multi-run folders can't
+  mix outputs), `docx@^9.6.1` pin, extraction regex immune to embedded JSON literals
+- **Test coverage**: 350 → 395 Pester tests
 
 ### v0.8.6 — Microsoft licensing source-of-truth alignment and heatmap polish
 
