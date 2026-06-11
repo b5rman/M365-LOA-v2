@@ -80,9 +80,12 @@ function Build-UserContext {
     $createdRaw = if ($userObj -and $userObj.PSObject.Properties['CreatedDateTime']) { $userObj.CreatedDateTime } else { $null }
     if ($createdRaw) {
         try {
-            $createdDt = [datetime]::Parse($createdRaw)
+            # Graph returns ISO-8601 UTC; parse culture-invariant (RoundtripKind) so a
+            # non-en-US session can't misread it. Use $Now (injectable) not Get-Date for
+            # consistency with the sign-in age below and for deterministic tests.
+            $createdDt = [datetime]::Parse([string]$createdRaw, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
             $ctx.AccountCreatedDate = $createdDt.ToString('yyyy-MM-dd')
-            $ctx.DaysSinceAccountCreated = [int]((Get-Date) - $createdDt).TotalDays
+            $ctx.DaysSinceAccountCreated = [int]($Now - $createdDt).TotalDays
         } catch {
             $ctx.AccountCreatedDate = ""
             $ctx.DaysSinceAccountCreated = ""
@@ -332,16 +335,20 @@ function Build-UserContext {
 
     if ($SkuInventoryData.LkpSignIn.ContainsKey($upn)) {
         $sia = $SkuInventoryData.LkpSignIn[$upn]
+        # Graph sign-in timestamps are ISO-8601 UTC -- parse culture-invariant so a
+        # non-en-US PowerShell session reads them identically to a European one.
         $rawSignIn = $sia['lastSignInDateTime']
         if ($rawSignIn) {
-            $lastSignIn = ([datetime]$rawSignIn).ToString("yyyy-MM-dd")
-            $daysSinceSignIn = [int]($Now - [datetime]$rawSignIn).TotalDays
+            $signInDt = [datetime]::Parse([string]$rawSignIn, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+            $lastSignIn = $signInDt.ToString("yyyy-MM-dd")
+            $daysSinceSignIn = [int]($Now - $signInDt).TotalDays
             $isDormant = ($daysSinceSignIn -ge $Thresholds.InactiveSignInDays)
         }
         $rawNonInteractive = $sia['lastNonInteractiveSignInDateTime']
         if ($rawNonInteractive) {
-            $lastNonInteractiveSignIn = ([datetime]$rawNonInteractive).ToString("yyyy-MM-dd")
-            $daysSinceNonInteractive  = [int]($Now - [datetime]$rawNonInteractive).TotalDays
+            $niDt = [datetime]::Parse([string]$rawNonInteractive, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+            $lastNonInteractiveSignIn = $niDt.ToString("yyyy-MM-dd")
+            $daysSinceNonInteractive  = [int]($Now - $niDt).TotalDays
             $hasRecentNonInteractive  = ($daysSinceNonInteractive -lt $Thresholds.InactiveSignInDays)
         }
     }
