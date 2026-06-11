@@ -23,7 +23,8 @@ BeforeAll {
             [string]$AdminRoles = '',
             [string]$LitigationHold = '',
             [string]$Department = '',
-            [string]$MissingSources = ''
+            [string]$MissingSources = '',
+            [string]$Tags = ''
         )
         [PSCustomObject]@{
             'User Principal Name'            = $UPN
@@ -40,6 +41,7 @@ BeforeAll {
             'Litigation Hold'                = $LitigationHold
             'Department'                     = $Department
             'Missing Data Sources'           = $MissingSources
+            'All Tags'                       = $Tags
         }
     }
 
@@ -156,6 +158,54 @@ Describe 'Build-ExecutiveSummary' {
         $spendRow = $result | Where-Object { $_.Category -eq 'Total Annual M365 Spend' }
         $spendRow | Should -Not -BeNullOrEmpty
         $spendRow.'Annual Amount (EUR)' | Should -Be 0
+    }
+
+    # -- Sprint 1: tag-based counting (counts come from 'All Tags', not primary category) --
+
+    It 'Counts a finding demoted to secondary via the All Tags column' {
+        # User whose PRIMARY category is Compliance Gap but who ALSO carries EXO_KIOSK.
+        # The old $catCount "Exchange Kiosk Candidate" returned 0; tag-based counting finds it.
+        $rows = @(
+            (New-MockUserRow -UPN 'kiosk@c.com' -AnnualCost 96 -Savings 0 -Category 'Compliance Gap' -Tags 'CA_MDO_COMBINED; EXO_KIOSK')
+            (New-MockUserRow -UPN 'kiosk2@c.com' -AnnualCost 96 -Savings 0 -Category 'Compliance Gap' -Tags 'EXO_KIOSK')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $kioskRow = $result | Where-Object { $_.Category -match 'Web-Only Mailbox' }
+        $kioskRow.Users | Should -Be 2
+    }
+
+    It 'Multi-tag rows count distinct users without double-counting' {
+        # One user carries two of the unlicensed-data tags -> counted once.
+        $rows = @(
+            (New-MockUserRow -UPN 'orphan@c.com' -AnnualCost 0 -Category 'Compliance Gap' -Tags 'UNLICENSED_DATA; UNLICENSED_OD_DATA')
+            (New-MockUserRow -UPN 'orphan2@c.com' -AnnualCost 0 -Category 'Dormant' -Tags 'INACTIVE_MAILBOX_FREE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $udRow = $result | Where-Object { $_.Category -match 'Unlicensed Data Risk' }
+        $udRow.Users | Should -Be 2
+    }
+
+    It 'Emits a Never Activated row counted from the NEVER_ACTIVATED tag' {
+        $rows = @(
+            (New-MockUserRow -UPN 'na1@c.com' -AnnualCost 400 -Savings 400 -Category 'Never Activated' -Tags 'NEVER_ACTIVATED')
+            (New-MockUserRow -UPN 'na2@c.com' -AnnualCost 400 -Savings 400 -Category 'Compliance Gap' -Tags 'CA_MDO_COMBINED; NEVER_ACTIVATED')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $naRow = $result | Where-Object { $_.Category -match 'Never Activated' }
+        $naRow | Should -Not -BeNullOrEmpty
+        $naRow.Users | Should -Be 2
+    }
+
+    It 'Excludes free/zero-price SKUs from the Tier 1 Unassigned list' {
+        $skus = @(
+            (New-MockSubscribedSku -SkuPartNumber 'STREAM' -Enabled 1000000 -Consumed 0)   # free, price 0
+            (New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 280 -Consumed 260)          # paid Business Premium
+        )
+        $rows = @( (New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'No Findings') )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
+        $unassigned = $result | Where-Object { $_.Category -match '^Unassigned Licenses:' }
+        ($unassigned | Where-Object { $_.Category -match 'STREAM|Stream' }) | Should -BeNullOrEmpty
+        ($unassigned | Where-Object { $_.Category -match 'Business Premium|SPB' }) | Should -Not -BeNullOrEmpty
     }
 }
 
@@ -290,14 +340,16 @@ Describe 'Export-OptimizationSummaryText' {
         $content | Should -Match '\d+[.,]\d{2}'
     }
 
-    It 'Forwarding waste regex matches "no interactive sign-in"' {
+    It 'Forwarding mailbox count derives from the FORWARDING_MAILBOX tag' {
+        # Counts now come from the structured 'All Tags' column, not advisory rec prose.
+        # Two forwarding mailboxes (tagged) -> the forwarding line should show 2.
         $fwdRows = @(
             (New-MockUserRow -UPN 'fwd@c.com' -AnnualCost 200 -Savings 200 `
-                -Category 'Forwarding Mailbox Review' `
-                -Recommendation 'FORWARDING MAILBOX REVIEW -- no interactive sign-in, all mail forwarded to ext@other.com')
+                -Category 'Forwarding Mailbox' -Tags 'FORWARDING_MAILBOX' `
+                -Recommendation 'Mailbox auto-forwards all mail with no interactive sign-in')
             (New-MockUserRow -UPN 'fwd2@c.com' -AnnualCost 200 -Savings 0 `
-                -Category 'Forwarding Mailbox Review' `
-                -Recommendation 'FORWARDING MAILBOX REVIEW -- active user, low exchange, forward configured')
+                -Category 'Forwarding Mailbox' -Tags 'FORWARDING_MAILBOX' `
+                -Recommendation 'Mailbox forwards all mail with low exchange activity')
         )
         $fwdSummary = Build-ExecutiveSummary -UserRows $fwdRows -SkuInventoryData @{}
 
@@ -308,9 +360,9 @@ Describe 'Export-OptimizationSummaryText' {
             -Timestamp 'TEST007'
         $content = Get-Content $outPath -Raw
 
-        # The forwarding waste line should show 1 (only the "no interactive sign-in" user)
-        $content | Should -Match 'Forwarding mailbox waste\s*:\s*1'
-        # The forwarding review line should show 1 (the active user)
-        $content | Should -Match 'Forwarding mailbox review\s*:\s*1'
+        $content | Should -Match 'Forwarding mailbox waste\s*:\s*2'
+        # Forward-only vs low-activity-forward was a rec-text distinction with no separate
+        # tag, so the review sub-count is no longer derivable and reports 0.
+        $content | Should -Match 'Forwarding mailbox review\s*:\s*0'
     }
 }

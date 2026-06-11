@@ -61,7 +61,38 @@ function Build-ExecutiveSummary {
     }
     $catCount = { param($name) if ($catLookup.ContainsKey($name)) { $catLookup[$name].Count } else { 0 } }
     $catSavings = { param($name) if ($catLookup.ContainsKey($name)) { $catLookup[$name].Savings } else { 0 } }
-    $tagCount = { param($pattern) @($UserRows | Where-Object { $_.'Recommendation' -match $pattern }).Count }
+
+    # -- Tag-based distinct-user counter --
+    # The 'Recommendation Category' column only holds each user's PRIMARY (lowest-priority-
+    # number) category, so a low-priority finding that loses the primary contest (e.g. an
+    # EXO_KIOSK candidate whose primary became 'Compliance Gap') was invisible to $catCount.
+    # The previous $tagCount matched ALL-CAPS prose ('DORMANT CLOUD PC' etc.) that the
+    # advisory-tone rec text no longer contains, so it returned 0 for every tenant.
+    # $tagCount now counts DISTINCT users carrying ANY of the given structured tags from
+    # the 'All Tags' column (the same source the heatmap uses) -- multi-tag rows union
+    # without double-counting a user.
+    $tagUsers = @{}
+    foreach ($_u in $UserRows) {
+        $_at = $_u.'All Tags'
+        if (-not $_at) { continue }
+        $_upn = $_u.'User Principal Name'
+        foreach ($_t in ($_at -split ';\s*')) {
+            $_tt = $_t.Trim()
+            if (-not $_tt) { continue }
+            if (-not $tagUsers.ContainsKey($_tt)) {
+                $tagUsers[$_tt] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            }
+            [void]$tagUsers[$_tt].Add($_upn)
+        }
+    }
+    $tagCount = {
+        param([string[]]$tags)
+        $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($t in $tags) {
+            if ($tagUsers.ContainsKey($t)) { foreach ($x in $tagUsers[$t]) { [void]$set.Add($x) } }
+        }
+        $set.Count
+    }
 
     # -- Unassigned license pool --
     $unassignedPool = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -123,8 +154,14 @@ function Build-ExecutiveSummary {
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
     & $addRow "Tier 1" "TIER 1 SUBTOTAL" "" ([math]::Round($tier1Savings, 2)) "$tier1Pct%"
 
-    # Unassigned licenses
+    # Unassigned licenses -- paid, enabled, per-user SKUs only. Mirrors the Pool-Waste
+    # filter so the Tier 1 list does not surface free/trial/tenant-capacity SKUs as
+    # "waste" (e.g. Microsoft Stream 1,000,000/1,000,000, Fabric (Free), Power Automate
+    # Free, 10k-seat developer/trial SKUs) -- those carry no list price and are noise.
     foreach ($uLic in ($SubscribedSkus | Sort-Object SkuPartNumber)) {
+        if ($uLic.CapabilityStatus -ne 'Enabled') { continue }
+        if ($uLic.AppliesTo -eq 'Company') { continue }
+        if ((Get-SkuMonthlyPrice $uLic.SkuPartNumber) -le 0) { continue }
         $total = $uLic.PrepaidUnits.Enabled + $uLic.PrepaidUnits.Warning
         $unassigned = $total - $uLic.ConsumedUnits
         if ($unassigned -gt 0) {
@@ -141,19 +178,20 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "O365+EMS+Windows to M365 Bundle (cheaper combined)" (& $catCount "Bundle Consolidation") (& $catSavings "Bundle Consolidation") ""
     & $addRow "Tier 2" "O365 E1 to Business Basic (same features, lower cost)" (& $catCount "License Arbitrage") (& $catSavings "License Arbitrage") ""
     & $addRow "Tier 2" "Inactive Audio Conferencing (0 calls/meetings)" (& $catCount "Inactive Audio Conferencing") (& $catSavings "Inactive Audio Conferencing") ""
-    & $addRow "Tier 2" "Web-Only Mailbox (EXO Plan 1, <2 GB)" (& $catCount "Exchange Kiosk Candidate") (& $catSavings "Exchange Kiosk Candidate") ""
+    & $addRow "Tier 2" "Web-Only Mailbox (EXO Plan 1, <2 GB)" (& $tagCount @('EXO_KIOSK')) (& $catSavings "Exchange Kiosk Candidate") ""
     & $addRow "Tier 2" "E3 to E1 (web/mobile only, mailbox <50 GB)" (& $catCount "E3 to E1 Review") (& $catSavings "E3 to E1 Review") ""
     & $addRow "Tier 2" "F3 to F1 (empty mailbox & OneDrive)" (& $catCount "F3 to F1 Review") (& $catSavings "F3 to F1 Review") ""
+    & $addRow "Tier 2" "Never Activated (license assigned, zero activations)" (& $tagCount @('NEVER_ACTIVATED')) (& $catSavings "Never Activated") ""
     & $addRow "Tier 2" "Apps Enterprise to Apps Business (under 300-seat cap)" (& $catCount "License Arbitrage") 0 ""
-    & $addRow "Tier 2" "Standalone Desktop Apps (web/mobile only)" (& $catCount "Standalone Apps Review") "" ""
+    & $addRow "Tier 2" "Standalone Desktop Apps (web/mobile only)" (& $tagCount @('STANDALONE_APPS')) "" ""
     & $addRow "Tier 2" "Bundle Consolidation (a la carte -> suite)" (& $catCount "Bundle Opportunity") (& $catSavings "Bundle Opportunity") ""
     & $addRow "Tier 2" "Business Premium Inversion (Standard + add-ons)" (& $catCount "Frankenstein Suite") (& $catSavings "Frankenstein Suite") ""
-    & $addRow "Tier 2" "Windows License Waste (no Windows activation)" (& $catCount "Windows License Waste") "" ""
+    & $addRow "Tier 2" "Windows License Waste (no Windows activation)" (& $tagCount @('WINDOWS_WASTE')) "" ""
     & $addRow "Tier 2" "E5 Voice Review (0 PSTN calls)" (& $catCount "E5 Voice Review") (& $catSavings "E5 Voice Review") ""
     & $addRow "Tier 2" "Teams Unbundling (zero Teams activity on bundled suite)" (& $catCount "Teams Unbundling") (& $catSavings "Teams Unbundling") ""
     & $addRow "Tier 2" "Device Account / Stale Intune device reclaim" (& $catCount "Device Account Review") (& $catSavings "Device Account Review") ""
     & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $catCount "Admin Review") (& $catSavings "Admin Review") ""
-    & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $catCount "Forwarding Mailbox") (& $catSavings "Forwarding Mailbox") ""
+    & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $tagCount @('FORWARDING_MAILBOX')) (& $catSavings "Forwarding Mailbox") ""
     & $addRow "Tier 2" "Stale Sign-In (workload activity but no recent sign-in)" (& $catCount "Stale Sign-In") (& $catSavings "Stale Sign-In") ""
 
     # 'Compliance Gap' is excluded from the Tier 2 subtotal: it is a Tier 3 category
@@ -182,8 +220,8 @@ function Build-ExecutiveSummary {
     }
 
     # -- Tenant-Level --
-    & $addRow "Tenant" "Overlapping Assignments (same SKU via direct + group)" (& $catCount "Overlapping License") "" ""
-    & $addRow "Tenant" "Intune Entitlement Unused (0 enrolled devices)" (& $catCount "Intune Shelfware") "" ""
+    & $addRow "Tenant" "Overlapping Assignments (same SKU via direct + group)" (& $tagCount @('OVERLAPPING')) "" ""
+    & $addRow "Tenant" "Intune Entitlement Unused (0 enrolled devices)" (& $tagCount @('INTUNE_SHELFWARE')) "" ""
     & $addRow "Tenant" "Inactive Teams Entitlement (Without Teams SKU)" (& $catCount "Teams Unbundling") (& $catSavings "Teams Unbundling") ""
 
     # -- Teams Rooms Basic vs Pro optimization --
@@ -224,19 +262,19 @@ function Build-ExecutiveSummary {
     }
 
     # -- Product-Specific --
-    & $addRow "Product" "Teams Phone Without Calling Plan (verify PSTN route)" (& $catCount "Teams Phone Review") "" ""
-    & $addRow "Product" "Entra P2 to P1 (no admin roles, no PIM, no risk CA)" (& $catCount "Entra P2 Downgrade") "" ""
-    & $addRow "Product" "Premium Add-On Unused (no activity detected)" (& $catCount "Premium Add-On Review") "" ""
-    & $addRow "Product" "Defender Add-On Overlap (redundant with suite)" (& $catCount "Defender Overlap") "" ""
-    & $addRow "Product" "Power BI Pro Overlap (included in E5)" (& $catCount "Power BI Pro Overlap") "" ""
-    & $addRow "Product" "Stale App Activation (activated, zero usage)" (& $catCount "Stale App Activation") "" ""
-    & $addRow "Product" "Business Premium Security Unused" (& $catCount "Business Premium Review") "" ""
+    & $addRow "Product" "Teams Phone Without Calling Plan (verify PSTN route)" (& $tagCount @('TEAMS_PHONE','TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE')) "" ""
+    & $addRow "Product" "Entra P2 to P1 (no admin roles, no PIM, no risk CA)" (& $tagCount @('ENTRA_P2_DOWNGRADE')) "" ""
+    & $addRow "Product" "Premium Add-On Unused (no activity detected)" (& $tagCount @('PBI_REVIEW')) "" ""
+    & $addRow "Product" "Defender Add-On Overlap (redundant with suite)" (& $tagCount @('DEFENDER_OVERLAP')) "" ""
+    & $addRow "Product" "Power BI Pro Overlap (included in E5)" (& $tagCount @('PBI_PRO_WASTE','PBI_OVERLAP')) "" ""
+    & $addRow "Product" "Stale App Activation (activated, zero usage)" (& $tagCount @('STALE_ACTIVATION')) "" ""
+    & $addRow "Product" "Business Premium Security Unused" (& $tagCount @('BIZ_PREMIUM_WASTE','BIZ_PURVIEW_WASTE','BIZ_PURVIEW_REVIEW')) "" ""
 
-    & $addRow "Product" "Visio Seeded Overlap (Plan 1 alongside suite)" (& $catCount "Visio Overlap") "" ""
-    & $addRow "Product" "Archive Add-On Waste (redundant or unprovisioned)" (& $catCount "Archive Waste") "" ""
-    & $addRow "Product" "OneDrive Kiosk Risk (F1/F3 near 2 GB ceiling)" (& $catCount "OneDrive Kiosk Risk") "" ""
-    & $addRow "Product" "SharePoint Underutilization (E3/E5 zero SP)" (& $catCount "SharePoint Underutilization") "" ""
-    & $addRow "Product" "External Sharing Review (DLP gap)" (& $catCount "External Sharing Review") "" ""
+    & $addRow "Product" "Visio Seeded Overlap (Plan 1 alongside suite)" (& $tagCount @('VISIO_SEEDED')) "" ""
+    & $addRow "Product" "Archive Add-On Waste (redundant or unprovisioned)" (& $tagCount @('ARCHIVE_WASTE','REDUNDANT_ARCHIVE','OVER_LICENSED_ARCHIVE')) "" ""
+    & $addRow "Product" "OneDrive Kiosk Risk (F1/F3 near 2 GB ceiling)" (& $tagCount @('OD_KIOSK_WASTE')) "" ""
+    & $addRow "Product" "SharePoint Underutilization (E3/E5 zero SP)" (& $tagCount @('SPO_PLAN_MISMATCH')) "" ""
+    & $addRow "Product" "External Sharing Review (DLP gap)" (& $tagCount @('EXTERNAL_SHARING')) "" ""
 
     # -- Copilot --
     $cpTotal = (& $catCount "Copilot Active") + (& $catCount "Copilot At Risk") + (& $catCount "Copilot Reclaim")
@@ -246,25 +284,25 @@ function Build-ExecutiveSummary {
     & $addRow "Copilot" "Reclaim (zero Copilot, zero M365)" (& $catCount "Copilot Reclaim") (& $catSavings "Copilot Reclaim") ""
 
     # -- Cloud PC --
-    & $addRow "Cloud PC" "Dormant Cloud PC (0 hours in 90 days)" (& $tagCount '(^|\| )DORMANT CLOUD PC') "" ""
-    & $addRow "Cloud PC" "Cloud PC Review (< 10 hours in 90 days)" (& $tagCount '(^|\| )CLOUD PC REVIEW') "" ""
+    & $addRow "Cloud PC" "Dormant Cloud PC (0 hours in 90 days)" (& $tagCount @('CPC_DORMANT','CPC_NEVER_SIGNED_IN')) "" ""
+    & $addRow "Cloud PC" "Cloud PC Review (< 10 hours in 90 days)" (& $tagCount @('CPC_LOW_USAGE')) "" ""
 
     # -- Risk --
     & $addRow "Risk" "Dormant Admin Accounts" (& $catCount "Dormant Admin Review") "" ""
     & $addRow "Risk" "Automation Accounts" (& $catCount "Automation Account") "" ""
-    & $addRow "Risk" "Legacy Service Accounts" (& $catCount "Legacy Service Account") "" ""
-    & $addRow "Risk" "Forwarding-Only Mailbox (replace with Mail Contact)" (& $catCount "Forwarding Mailbox") "" ""
-    & $addRow "Risk" "Mailbox Storage Warning" (& $tagCount '(^|\| )MAILBOX STORAGE') "" ""
-    & $addRow "Risk" "OneDrive Storage Warning" (& $tagCount '(^|\| )ONEDRIVE STORAGE') "" ""
+    & $addRow "Risk" "Legacy Service Accounts" (& $tagCount @('LEGACY_SERVICE')) "" ""
+    & $addRow "Risk" "Forwarding-Only Mailbox (replace with Mail Contact)" (& $tagCount @('FORWARDING_MAILBOX')) "" ""
+    & $addRow "Risk" "Mailbox Storage Warning" (& $tagCount @('MAILBOX_STORAGE')) "" ""
+    & $addRow "Risk" "OneDrive Storage Warning" (& $tagCount @('ONEDRIVE_STORAGE')) "" ""
 
     & $addRow "Risk" "Never Signed In (provisioned, no sign-in)" (& $catCount "Never Signed In") "" ""
-    & $addRow "Risk" "Viral/Exploratory SKU Alongside Paid Suite" (& $catCount "Viral Cleanup") "" ""
-    & $addRow "Risk" "Room/Equipment on Premium Suite" (& $catCount "Room/Equipment") "" ""
-    & $addRow "Risk" "Unlicensed Data Risk (orphaned mailbox/OneDrive)" (& $catCount "Unlicensed Data Risk") "" ""
+    & $addRow "Risk" "Viral/Exploratory SKU Alongside Paid Suite" (& $tagCount @('VIRAL_CLEANUP')) "" ""
+    & $addRow "Risk" "Room/Equipment on Premium Suite" (& $tagCount @('ROOM_EQUIPMENT')) "" ""
+    & $addRow "Risk" "Unlicensed Data Risk (orphaned mailbox/OneDrive)" (& $tagCount @('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE')) "" ""
 
     # -- Admin/Compliance --
     & $addRow "Admin" "Licensing Compliance Gap (Total)" ((& $catCount "Compliance Gap") + (& $catCount "Licensing Compliance Gap")) "" ""
-    & $addRow "Admin" "License Assignment Errors" (& $tagCount '(^|\| )LICENSING ERROR') "" ""
+    & $addRow "Admin" "License Assignment Errors" (& $tagCount @('LICENSE_ERROR')) "" ""
     & $addRow "Admin" "Admin Review (productivity SKU on admin-only)" (& $catCount "Admin Review") "" ""
 
     # -- Security Posture --
@@ -363,13 +401,49 @@ function Export-OptimizationSummaryText {
         $sum = ($UserRows | Where-Object { $_.'Recommendation Category' -eq $name } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
         if (-not $sum) { 0 } else { [math]::Round($sum, 2) }
     }
-    # Helper: count users whose recommendation text contains a tag (anchored)
-    $tagCount = { param($pattern)
-        @($UserRows | Where-Object { $_.'Recommendation' -match $pattern }).Count
+    # Tag-based helpers. The legacy $tagCount/$tagSavings matched ALL-CAPS prose
+    # ('FRONTLINE CANDIDATE', 'E1 DOWNGRADE', etc.) that the advisory-tone rec text no
+    # longer contains, so every tag-derived line in this report read 0. They now resolve
+    # against the structured 'All Tags' column (the heatmap's source of truth). $tagUserSet
+    # maps each tag to the set of UPNs that carry it; counts/savings union over a tag list
+    # without double-counting a user.
+    $tagUserSet = @{}
+    foreach ($_u in $UserRows) {
+        $_at = $_u.'All Tags'
+        if (-not $_at) { continue }
+        $_upn = $_u.'User Principal Name'
+        foreach ($_t in ($_at -split ';\s*')) {
+            $_tt = $_t.Trim()
+            if (-not $_tt) { continue }
+            if (-not $tagUserSet.ContainsKey($_tt)) {
+                $tagUserSet[$_tt] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            }
+            [void]$tagUserSet[$_tt].Add($_upn)
+        }
     }
-    # Helper: sum savings by tag match
-    $tagSavings = { param($pattern)
-        $sum = ($UserRows | Where-Object { $_.'Recommendation' -match $pattern } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
+    # Count of distinct users carrying ANY of the given structured tags. The union is built
+    # inline from $tagUserSet (a plain hashtable reachable via the function scope chain) --
+    # invoking a sibling scriptblock from within another scriptblock does not reliably resolve.
+    $tagCount = {
+        param([string[]]$tags)
+        $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($t in $tags) {
+            if ($tagUserSet.ContainsKey($t)) { foreach ($x in $tagUserSet[$t]) { [void]$set.Add($x) } }
+        }
+        $set.Count
+    }
+    # Sum of per-user Estimated Annual Savings over distinct users carrying any of the tags.
+    # (Savings are per-user capped/blended -- this is illustrative detail; the authoritative
+    # figures are the Tier subtotals computed separately by category filter.)
+    $tagSavings = {
+        param([string[]]$tags)
+        $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($t in $tags) {
+            if ($tagUserSet.ContainsKey($t)) { foreach ($x in $tagUserSet[$t]) { [void]$set.Add($x) } }
+        }
+        if ($set.Count -eq 0) { return 0 }
+        $sum = ($UserRows | Where-Object { $set.Contains($_.'User Principal Name') } |
+            Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
         if (-not $sum) { 0 } else { [math]::Round($sum, 2) }
     }
 
@@ -406,85 +480,87 @@ function Export-OptimizationSummaryText {
     $sharedMbxSav    = & $catSavings "Shared Mailbox"
     $duplicateSav    = (& $catSavings "Duplicate Coverage") + (& $catSavings "Overlapping License")
 
-    # ── Tag-level counters (from Recommendation text) ──
-    $dormantTier1Count   = & $tagCount '(^|\| )DORMANT(?! CLOUD PC| ADMIN)'
-    $dormantAdminCount   = & $tagCount '(^|\| )DORMANT ADMIN'
-    $automationCount     = & $tagCount '(^|\| )AUTOMATION ACCOUNT'
-    $legacyServiceCount  = & $tagCount '(^|\| )LEGACY SERVICE'
-    $coldStorageCount    = & $tagCount '(^|\| )EXPENSIVE COLD STORAGE'
-    $bgSyncCount         = & $tagCount '(^|\| )BACKGROUND SYNC'
-    $lowExchangeCount    = & $tagCount '(^|\| )Low Exchange'
-    $frontlineCandidate  = & $tagCount '(^|\| )FRONTLINE CANDIDATE'
-    $frontlineBlocked    = & $tagCount '(^|\| )FRONTLINE BLOCKED'
-    $frontlineRescue     = & $tagCount '(^|\| )FRONTLINE RESCUE'
-    $frontlineReview     = & $tagCount '(^|\| )FRONTLINE REVIEW'
-    $frontlineAddonBloat = & $tagCount '(^|\| )FRONTLINE ADD-ON'
-    $businessDowngrade   = & $tagCount '(^|\| )BUSINESS BASIC CANDIDATE'
-    $e1Downgrade         = & $tagCount '(^|\| )E1 DOWNGRADE'
-    $o365E3Downgrade     = & $tagCount '(^|\| )O365 E3 TO E1'
-    $e3ToBP              = & $tagCount '(^|\| )E3 TO BP'
-    $e5VoiceWaste        = & $tagCount '(^|\| )E5 VOICE'
-    $appArbitrage        = & $tagCount '(^|\| )APP ARBITRAGE'
-    $ppuArbitrage        = & $tagCount '(^|\| )PBI PPU OVERLAP'
-    $exoKioskDowngrade   = & $tagCount '(^|\| )EXCHANGE KIOSK'
-    $bizPremInversion    = & $tagCount '(^|\| )BUSINESS PREMIUM INVERSION'
-    $suiteInversion      = & $tagCount '(^|\| )SUITE INVERSION'
-    $e5Upgrade           = & $tagCount '(^|\| )E5 UPGRADE'
-    $bundleConsolidation = & $tagCount '(^|\| )BUNDLE CONSOLIDATION'
-    $teamsUnbundling     = & $tagCount '(^|\| )TEAMS UNBUNDLING'
-    $exoPlan2Review      = & $tagCount '(^|\| )EXO PLAN 2'
-    $overlapping         = & $tagCount '(^|\| )OVERLAPPING LICENSE'
-    $guestAccountWaste   = & $tagCount '(^|\| )GUEST ACCOUNT'
-    $nonHumanWaste       = & $tagCount '(^|\| )NON-HUMAN ACCOUNT'
-    $intuneSuiteWaste    = & $tagCount '(^|\| )INTUNE SUITE'
-    $windowsLicenseWaste = & $tagCount '(^|\| )WINDOWS LICENSE'
-    $overLicensedArchive = & $tagCount '(^|\| )OVER-LICENSED ARCHIVE'
-    $redundantArchive    = & $tagCount '(^|\| )REDUNDANT ARCHIVE'
-    $intuneShelfware     = & $tagCount '(^|\| )INTUNE REVIEW'
+    # -- Tag-level counters (from the structured 'All Tags' column) --
+    # Patterns that have no corresponding structured tag (pure rec-text sub-classifications
+    # such as "No Outlook desktop") are set to 0 -- they were text-fragment heuristics that
+    # the advisory-tone rewrite removed; no tag captures them.
+    $dormantTier1Count   = & $tagCount @('DORMANT')
+    $dormantAdminCount   = & $tagCount @('DORMANT_ADMIN')
+    $automationCount     = & $tagCount @('AUTOMATION_ACCOUNT')
+    $legacyServiceCount  = & $tagCount @('LEGACY_SERVICE')
+    $coldStorageCount    = & $tagCount @('COLD_STORAGE')
+    $bgSyncCount         = & $tagCount @('BACKGROUND_SYNC')
+    $lowExchangeCount    = & $tagCount @('LOW_EXCHANGE')
+    $frontlineCandidate  = & $tagCount @('FRONTLINE')
+    $frontlineBlocked    = & $tagCount @('FRONTLINE_BLOCKED')
+    $frontlineRescue     = & $tagCount @('FRONTLINE_RESCUE')
+    $frontlineReview     = 0   # FRONTLINE review vs candidate was a confidence/text distinction, not a separate tag
+    $frontlineAddonBloat = & $tagCount @('FRANKENSTEIN_FRONTLINE')
+    $businessDowngrade   = & $tagCount @('BIZ_DOWNGRADE','BIZ_BASIC_REVIEW')
+    $e1Downgrade         = & $tagCount @('E1_TO_BASIC')
+    $o365E3Downgrade     = & $tagCount @('E3_TO_E1')
+    $e3ToBP              = & $tagCount @('E3_TO_BP')
+    $e5VoiceWaste        = & $tagCount @('E5_VOICE')
+    $appArbitrage        = & $tagCount @('APPS_ARBITRAGE')
+    $ppuArbitrage        = & $tagCount @('PBI_OVERLAP')
+    $exoKioskDowngrade   = & $tagCount @('EXO_KIOSK')
+    $bizPremInversion    = & $tagCount @('BIZ_PREMIUM_INVERSION')
+    $suiteInversion      = & $tagCount @('SUITE_INVERSION','E5_CONSOLIDATION')
+    $e5Upgrade           = & $tagCount @('SUITE_INVERSION')
+    $bundleConsolidation = & $tagCount @('BUNDLE')
+    $teamsUnbundling     = & $tagCount @('TEAMS_UNBUNDLING')
+    $exoPlan2Review      = & $tagCount @('EXO_RIGHTSIZE')
+    $overlapping         = & $tagCount @('OVERLAPPING')
+    $guestAccountWaste   = & $tagCount @('GUEST_REVIEW')
+    $nonHumanWaste       = & $tagCount @('NON_HUMAN_PREMIUM')
+    $intuneSuiteWaste    = & $tagCount @('INTUNE_SUITE_OVERLAP')
+    $windowsLicenseWaste = & $tagCount @('WINDOWS_WASTE')
+    $overLicensedArchive = & $tagCount @('OVER_LICENSED_ARCHIVE')
+    $redundantArchive    = & $tagCount @('REDUNDANT_ARCHIVE')
+    $intuneShelfware     = & $tagCount @('INTUNE_SHELFWARE')
     $mdmMamWaste         = 0  # no dedicated scenario yet in v0.8
-    $forwardingWaste     = & $tagCount '(^|\| )FORWARDING MAILBOX REVIEW.*no interactive sign-in'
-    $forwardingReview    = (& $tagCount '(^|\| )FORWARDING MAILBOX') - $forwardingWaste
-    if ($forwardingReview -lt 0) { $forwardingReview = 0 }
-    $disabledFreeSku     = & $tagCount '(^|\| )DISABLED ACCOUNT.*free'
+    $forwardingWaste     = & $tagCount @('FORWARDING_MAILBOX')
+    $forwardingReview    = 0   # forward-only vs low-activity split was text-based, not tagged
+    $disabledFreeSku     = 0   # disabled-on-free-SKU was a text heuristic; no dedicated tag
     $disabledPaid        = $disabledCount
-    $phoneNoPlan         = & $tagCount '(^|\| )TEAMS PHONE(?! RIGHT)'
-    $callingPlanWaste    = & $tagCount '(^|\| )CALLING PLAN'
-    $aiAddonOverlap      = & $tagCount '(^|\| )AI ADD-ON OVERLAP'
-    $aiOverlapReview     = & $tagCount '(^|\| )AI OVERLAP REVIEW'
-    $entraSuiteOverlap   = & $tagCount '(^|\| )ENTRA SUITE OVERLAP'
-    $copilotPrereq       = & $tagCount '(^|\| )COPILOT PREREQUISITE'
-    $copilotStudioUsers  = & $tagCount '(^|\| )COPILOT STUDIO'
-    $shelfwareReview     = & $tagCount '(^|\| )INACTIVE ADD-ON REVIEW'
-    $pbiProReview        = & $tagCount '(^|\| )POWER BI PRO REVIEW'
-    $mailboxStorageWarn  = & $tagCount '(^|\| )MAILBOX STORAGE'
-    $oneDriveStorageWarn = & $tagCount '(^|\| )ONEDRIVE STORAGE'
-    $unlicensedWithData  = & $tagCount '(^|\| )UNLICENSED (WITH DATA|OD DATA|MAILBOX)'
-    $seededVisioOverlap  = & $tagCount '(^|\| )SEEDED VISIO'
-    $e5DataHoarder       = & $tagCount '(^|\| )INACTIVE HOLD WITH LICENSE'
-    $inactiveHold        = & $tagCount '(^|\| )INACTIVE HOLD(?! WITH)'
-    $viralCleanup        = & $tagCount '(^|\| )FREE LICENSE OVERLAP'
-    $highRiskSharing     = & $tagCount '(^|\| )EXTERNAL SHARING'
-    $noDesktopCount      = & $tagCount 'No M365 desktop'
-    $mobileOnly          = & $tagCount 'Uses mobile apps only'
-    $noOutlookDesktop    = & $tagCount 'No Outlook desktop'
-    $teamsNoDesktop      = & $tagCount 'Teams no-desktop'
-    $standaloneAppsWaste = & $tagCount '(^|\| )STANDALONE APPS'
-    $f3ToF1Downgrade     = & $tagCount '(^|\| )F3 TO F1'
-    $entraP2Downgrade    = & $tagCount '(^|\| )ENTRA P2 DOWNGRADE'
-    $odPlan2Waste        = & $tagCount '(^|\| )ONEDRIVE PLAN 2'
-    $bizPremSecReview    = & $tagCount '(^|\| )BUSINESS PREMIUM.*SECURITY'
-    $securityGap         = & $tagCount '(^|\| )SECURITY GAP'
-    $defenderUpsell      = & $tagCount '(^|\| )DEFENDER REVIEW'
-    $purviewUpsell       = & $tagCount '(^|\| )COMPLIANCE COVERAGE'
-    $licensingCheck      = & $tagCount '(^|\| )LICENSING CHECK'
-    $licensingCheckCA    = & $tagCount '(^|\| )LICENSING CHECK[^|]*Conditional Access'
-    $licensingCheckMDO   = & $tagCount '(^|\| )LICENSING CHECK[^|]*(?:Defender for Office|Safe Links|Safe Attachments|MDO)'
-    $licensingCheckPIM   = & $tagCount '(^|\| )LICENSING CHECK[^|]*PIM'
-    $licensingCheckFrontline = & $tagCount '(^|\| )FRONTLINE COMPLIANCE'
-    $licenseErrors       = & $tagCount '(^|\| )LICENSING ERROR'
-    $trialLicenseUsers   = & $tagCount '(^|\| )TRIAL LICENSE'
+    $phoneNoPlan         = & $tagCount @('TEAMS_PHONE')
+    $callingPlanWaste    = & $tagCount @('CALLING_PLAN_SHELFWARE')
+    $aiAddonOverlap      = & $tagCount @('AI_ADDON_OVERLAP')
+    $aiOverlapReview     = & $tagCount @('AI_OVERLAP_REVIEW')
+    $entraSuiteOverlap   = & $tagCount @('ENTRA_SUITE_OVERLAP','ENTRA_BUNDLE','INTUNE_SUITE_OVERLAP')
+    $copilotPrereq       = & $tagCount @('COPILOT_PREREQUISITE')
+    $copilotStudioUsers  = & $tagCount @('COPILOT_STUDIO')
+    $shelfwareReview     = & $tagCount @('INACTIVE_ADDON')
+    $pbiProReview        = & $tagCount @('PBI_REVIEW','PBI_PRO_WASTE')
+    $mailboxStorageWarn  = & $tagCount @('MAILBOX_STORAGE')
+    $oneDriveStorageWarn = & $tagCount @('ONEDRIVE_STORAGE')
+    $unlicensedWithData  = & $tagCount @('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE')
+    $seededVisioOverlap  = & $tagCount @('VISIO_SEEDED')
+    $e5DataHoarder       = 0   # 'inactive hold with license' was a text variant of INACTIVE_HOLD
+    $inactiveHold        = & $tagCount @('INACTIVE_HOLD')
+    $viralCleanup        = & $tagCount @('VIRAL_CLEANUP')
+    $highRiskSharing     = & $tagCount @('EXTERNAL_SHARING')
+    $noDesktopCount      = & $tagCount @('WEB_MOBILE_ONLY')
+    $mobileOnly          = 0   # text sub-classification, no tag
+    $noOutlookDesktop    = 0   # text sub-classification, no tag
+    $teamsNoDesktop      = 0   # text sub-classification, no tag
+    $standaloneAppsWaste = & $tagCount @('STANDALONE_APPS')
+    $f3ToF1Downgrade     = & $tagCount @('F3_TO_F1')
+    $entraP2Downgrade    = & $tagCount @('ENTRA_P2_DOWNGRADE')
+    $odPlan2Waste        = 0   # no OneDrive Plan 2 scenario in v0.8
+    $bizPremSecReview    = & $tagCount @('BIZ_PREMIUM_WASTE')
+    $securityGap         = & $tagCount @('SECURITY_GAP','DEFENDER_REVIEW')
+    $defenderUpsell      = & $tagCount @('DEFENDER_REVIEW')
+    $purviewUpsell       = & $tagCount @('COMPLIANCE_COVERAGE')
+    $licensingCheck      = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE','PIM_COMPLIANCE','RISK_CA_COMPLIANCE')
+    $licensingCheckCA    = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')
+    $licensingCheckMDO   = & $tagCount @('MDO_COMPLIANCE','CA_MDO_COMBINED')
+    $licensingCheckPIM   = & $tagCount @('PIM_COMPLIANCE')
+    $licensingCheckFrontline = & $tagCount @('FRONTLINE_COMPLIANCE')
+    $licenseErrors       = & $tagCount @('LICENSE_ERROR')
+    $trialLicenseUsers   = & $tagCount @('TRIAL_LICENSE')
     $missingSourceUsers  = @($UserRows | Where-Object { $_.'Missing Data Sources' -and $_.'Missing Data Sources' -ne '' }).Count
-    $dataGapUsers        = & $tagCount 'DATA GAP'
+    $dataGapUsers        = & $tagCount @('DATA_GAP')
 
     # ── Unassigned license pool (must precede tier subtotals that reference $totalAnnualSpendWithPool) ──
     $unassignedPool = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -539,15 +615,15 @@ function Export-OptimizationSummaryText {
     $exoPlan2Savings          = & $catSavings "EXO Right-Sizing"
     $e5UpgradeSavings         = (& $catSavings "Suite Inversion")
     $bundleConsolidationSavings = & $catSavings "Bundle Consolidation"
-    $e1DowngradeSavings       = & $tagSavings '(^|\| )E1 DOWNGRADE'
-    $o365E3DowngradeSavings   = & $tagSavings '(^|\| )O365 E3 TO E1'
-    $e3DowngradeSavings       = & $tagSavings '(^|\| )E3 TO BP'
+    $e1DowngradeSavings       = & $tagSavings @('E1_TO_BASIC')
+    $o365E3DowngradeSavings   = & $tagSavings @('E3_TO_E1')
+    $e3DowngradeSavings       = & $tagSavings @('E3_TO_BP')
     $e5VoiceSavings           = & $catSavings "Inactive Audio Conferencing"
-    $appArbitrageSavings      = & $tagSavings '(^|\| )APP ARBITRAGE'
-    $ppuArbitrageSavings      = & $tagSavings '(^|\| )PBI PPU OVERLAP'
-    $exoKioskSavings          = & $tagSavings '(^|\| )EXCHANGE KIOSK'
-    $bizPremInversionSavings  = & $tagSavings '(^|\| )BUSINESS PREMIUM INVERSION'
-    $frontlineRescueSavings   = & $tagSavings '(^|\| )FRONTLINE RESCUE'
+    $appArbitrageSavings      = & $tagSavings @('APPS_ARBITRAGE')
+    $ppuArbitrageSavings      = & $tagSavings @('PBI_OVERLAP')
+    $exoKioskSavings          = & $tagSavings @('EXO_KIOSK')
+    $bizPremInversionSavings  = & $tagSavings @('BIZ_PREMIUM_INVERSION')
+    $frontlineRescueSavings   = & $tagSavings @('FRONTLINE_RESCUE')
     $teamsUnbundlingSavings   = & $catSavings "Teams Unbundling"
     $teamsUnbundlingCount     = & $catCount   "Teams Unbundling"
     # Categories that previously had no displayed line item but DO contribute to the Tier subtotals.
@@ -910,8 +986,8 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("")
 
     # ── CLOUD PC UTILIZATION ──
-    $cpcDormant = & $tagCount '(^|\| )DORMANT CLOUD PC'
-    $cpcReview  = & $tagCount '(^|\| )CLOUD PC REVIEW'
+    $cpcDormant = & $tagCount @('CPC_DORMANT','CPC_NEVER_SIGNED_IN')
+    $cpcReview  = & $tagCount @('CPC_LOW_USAGE')
     if ($cpcDormant -gt 0 -or $cpcReview -gt 0) {
         [void]$sb.AppendLine("CLOUD PC UTILIZATION:")
         [void]$sb.AppendLine("  Dormant Cloud PC (0 hrs/90d)  : $cpcDormant <- Cloud PC never connected; review whether the assignment is still needed")
@@ -934,7 +1010,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Users with missing sources  : $missingSourceUsers$(if ($missingSourceUsers -gt 0) { ' <- one or more report sources unavailable' } else { '' })")
     [void]$sb.AppendLine("  Users with unknown SKUs     : $dataGapUsers$(if ($dataGapUsers -gt 0) { ' <- cost/right-size data may be incomplete' } else { '' })")
     [void]$sb.AppendLine("  Frontline REVIEW (data gap) : $frontlineReview$(if ($frontlineReview -gt 0) { ' <- missing M365 app platform data' } else { '' })")
-    $businessReview = & $tagCount '(^|\| )BUSINESS BASIC REVIEW'
+    $businessReview = & $tagCount @('BIZ_BASIC_REVIEW')
     [void]$sb.AppendLine("  Business REVIEW (data gap)  : $businessReview$(if ($businessReview -gt 0) { ' <- missing M365 app platform data' } else { '' })")
     [void]$sb.AppendLine("")
 
