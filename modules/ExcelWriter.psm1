@@ -9,6 +9,8 @@
 Set-StrictMode -Version Latest
 
 # ── Private helper: locale-robust decimal parse ─────────────────────────────────
+# KEEP IN SYNC with the identical copy in M365-SummaryXLS.ps1 (that standalone
+# post-processor cannot import this module, so the function is duplicated).
 # CSV/cell amounts may arrive as a native number, or as a string in European
 # ("1135,68" / "1.234,56") or US ("1,234.56") format depending on the writer's
 # culture. The previous `-replace ',','.'` band-aid silently produced 0 (or a

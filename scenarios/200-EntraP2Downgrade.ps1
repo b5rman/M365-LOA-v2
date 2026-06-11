@@ -13,6 +13,14 @@
         if ($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) { return $null }
         if ($ctx.RiskPolicies) { return $null }
 
+        # Suppress when a Tier-1 removal/dormancy rec already covers this user -- a P2->P1
+        # downgrade on a license being recommended for removal is contradictory noise.
+        # Matches the standard suppression set used by peer right-sizers.
+        if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+
         $p2Price = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
         $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
         $savings = [math]::Round($p2Price - $p1Price, 2)

@@ -15,6 +15,14 @@
         $hasExoPlan2 = @($ctx.SkuList | Where-Object { $_ -in $exoPlan2Skus }).Count -gt 0
         if (-not $hasExoPlan2) { return $null }
 
+        # Suppress when a Tier-1 removal/dormancy rec already covers this user -- right-sizing
+        # a license that is being recommended for removal is contradictory noise. Matches the
+        # standard suppression set used by peer right-sizers (275-StandaloneExoShelfware etc.).
+        if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+
         # Guard: must not have a productivity suite that already includes Exchange.
         # EXCHANGEENTERPRISE / EXCHANGE_S_ENTERPRISE are themselves registered as keys
         # in suiteIncludes (they bundle their own service plans), but they ARE the SKU

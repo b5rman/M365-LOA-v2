@@ -30,6 +30,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # ── Locale-robust, non-throwing decimal parse ───────────────────────────────
+# KEEP IN SYNC with the identical copy in modules/ExcelWriter.psm1 (this standalone
+# post-processor cannot import that module, so the function is duplicated).
 # EPPlus cell .Value can be a native number, a culture-formatted string, $null,
 # or an error token (#REF!/#VALUE!). With $ErrorActionPreference='Stop' a bare
 # [decimal] cast on an error token would abort the whole post-processor.
@@ -42,8 +44,8 @@ function ConvertTo-LoaDecimal {
     if (-not $s) { return [decimal]0 }
     $lastComma = $s.LastIndexOf(','); $lastDot = $s.LastIndexOf('.')
     if ($lastComma -ge 0 -and $lastDot -ge 0) {
-        if ($lastComma -gt $lastDot) { $s = ($s -replace '\.', '') -replace ',', '.' }
-        else                         { $s = $s -replace ',', '' }
+        if ($lastComma -gt $lastDot) { $s = ($s -replace '\.', '') -replace ',', '.' }  # European 1.234,56
+        else                         { $s = $s -replace ',', '' }                        # US 1,234.56
     } elseif ($lastComma -ge 0) {
         if ($s -match ',\d{1,2}$') { $s = $s -replace ',', '.' } else { $s = $s -replace ',', '' }
     }

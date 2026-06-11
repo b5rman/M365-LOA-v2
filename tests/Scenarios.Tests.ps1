@@ -2201,6 +2201,21 @@ Describe 'Scenario evaluation -- 120-ExoRightSizing' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
+
+    It 'Suppressed when a Tier-1 removal (DORMANT) already fired -- no contradictory right-size' {
+        $stubDormant = @{
+            Tag = 'DORMANT'; Category = 'Dormant'; Tier = 1; Confidence = 'High'; Priority = 40
+            Evaluate = { param($ctx,$priorResults,$tenant) $r=[Recommendation]::new(); $r.Tag='DORMANT'; $r.Text='stub'; $r.Savings=100; $r.Tier=1; $r.Confidence='High'; return $r }
+        }
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEENTERPRISE')
+        $ctx.MailboxSizeMB = 5120
+        $ctx.Mailbox = $true; $ctx.Email = $true
+        $ctx.EmailIntensity = 'Low'; $ctx.HasArchiveMailbox = $false
+        $results = Invoke-Scenarios -Scenarios @($stubDormant, $script:scenario120) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }).Count | Should -Be 0
+    }
 }
 
 # ============================================================
@@ -2299,6 +2314,17 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
         $ctx.IsLicensed = $false
         $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
+    }
+
+    It 'Suppressed when a Tier-1 removal (NO_ACTIVITY) already fired' {
+        $stubNoAct = @{
+            Tag = 'NO_ACTIVITY'; Category = 'No Activity'; Tier = 1; Confidence = 'High'; Priority = 50
+            Evaluate = { param($ctx,$priorResults,$tenant) $r=[Recommendation]::new(); $r.Tag='NO_ACTIVITY'; $r.Text='stub'; $r.Savings=100; $r.Tier=1; $r.Confidence='High'; return $r }
+        }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('AAD_PREMIUM_P2')
+        $results = Invoke-Scenarios -Scenarios @($stubNoAct, $script:scenario200) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 0
     }
 }
 
