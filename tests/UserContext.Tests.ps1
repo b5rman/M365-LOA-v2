@@ -192,6 +192,34 @@ Describe 'Build-UserContext' {
         }
     }
 
+    Context 'License assignment timestamp' {
+        It 'Populates LastLicenseChange from the most recent lastUpdatedDateTime' {
+            $ski = New-MockSkuInventoryData
+            $ski.SkuIdToPartNumber = @{ 'sku-1' = 'SPE_E3'; 'sku-2' = 'VISIOCLIENT' }
+            $ski.LkpLicAssignment['user@contoso.com'] = @(
+                @{ skuId = 'sku-1'; assignedByGroup = $null; state = 'Active'; error = 'None'; lastUpdatedDateTime = '2026-05-01T08:00:00Z' }
+                @{ skuId = 'sku-2'; assignedByGroup = $null; state = 'Active'; error = 'None'; lastUpdatedDateTime = '2026-06-09T12:30:00Z' }
+            )
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.LastLicenseChange | Should -Be '2026-06-09'
+        }
+
+        It 'Leaves LastLicenseChange empty when no timestamp is present' {
+            $ski = New-MockSkuInventoryData
+            $ski.SkuIdToPartNumber = @{ 'sku-1' = 'SPE_E3' }
+            $ski.LkpLicAssignment['user@contoso.com'] = @(
+                @{ skuId = 'sku-1'; assignedByGroup = $null; state = 'Active'; error = 'None' }
+            )
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            # Unset [string] class field is $null; 271's guard treats $null and '' alike.
+            $ctx.LastLicenseChange | Should -BeNullOrEmpty
+        }
+    }
+
     Context 'License overlap detection' {
         It 'Detects direct+group overlap for same SKU' {
             $ski = New-MockSkuInventoryData

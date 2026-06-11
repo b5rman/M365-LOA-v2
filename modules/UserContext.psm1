@@ -399,6 +399,7 @@ function Build-UserContext {
         $groupNames = [System.Collections.Generic.List[string]]::new()
         $errorStates = [System.Collections.Generic.List[string]]::new()
         $overlapPartNums = [System.Collections.Generic.List[string]]::new()
+        $mostRecentLicChange = [datetime]::MinValue   # max lastUpdatedDateTime across states
 
         foreach ($las in $licAssignment) {
             $skuId     = $las['skuId']
@@ -406,6 +407,20 @@ function Build-UserContext {
             $assignedBy = $las['assignedByGroup']
             $state     = $las['state']
             $errorCode = $las['error']
+
+            # licenseAssignmentState.lastUpdatedDateTime (ISO 8601 UTC) -- the most recent
+            # across a user's assignment states approximates when their licensing last
+            # changed. Feeds scenario 271's 14-day grace guard so freshly-licensed users
+            # are not flagged NEVER_ACTIVATED before they have had time to sign in. Note
+            # it reflects any state change (e.g. a disabled-plan toggle), not strictly the
+            # original assignment, so it is a conservative lower bound on account age.
+            $luRaw = $las['lastUpdatedDateTime']
+            if ($luRaw) {
+                $luDt = [datetime]::MinValue
+                if ([datetime]::TryParse([string]$luRaw, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$luDt)) {
+                    if ($luDt -gt $mostRecentLicChange) { $mostRecentLicChange = $luDt }
+                }
+            }
 
             if ($errorCode -and $errorCode -ne 'None') {
                 $errorStates.Add("$partNum`: $errorCode")
@@ -438,6 +453,9 @@ function Build-UserContext {
         } else { "" }
         $ctx.LicenseGroups = ($groupNames | Sort-Object) -join "; "
         $ctx.LicenseErrors = ($errorStates | Sort-Object) -join "; "
+        if ($mostRecentLicChange -gt [datetime]::MinValue) {
+            $ctx.LastLicenseChange = $mostRecentLicChange.ToString('yyyy-MM-dd')
+        }
     } else {
         $ctx.LicenseAssignmentPath = "Direct"
         $ctx.HasOverlap = $false
