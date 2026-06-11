@@ -112,5 +112,21 @@ Describe 'Add-SubscriptionToLifecycleMap (subscription lifecycle aggregation)' {
             $map['TEST_SKU'].NextLifecycle | Should -Match '^2026-09-01'
             $map['TEST_SKU'].Status        | Should -Be 'Warning'
         }
+
+        It 'A malformed nextLifecycleDateTime does not throw and keeps the existing valid date' {
+            # Regression: an unguarded [datetime] cast on a bad/sentinel date threw and
+            # silently killed ALL lifecycle data for the run. TryParse keeps the good value.
+            $map = @{}
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'SPB'; status = 'Enabled'; nextLifecycleDateTime = '2027-03-01T00:00:00Z'
+                totalLicenses = 100; id = 'good'
+            }
+            { Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'SPB'; status = 'Enabled'; nextLifecycleDateTime = 'not-a-date'
+                totalLicenses = 5; id = 'bad'
+            } } | Should -Not -Throw
+            $map['SPB'].NextLifecycle | Should -Match '^2027-03-01'
+            $map['SPB'].TotalLicenses | Should -Be 105
+        }
     }
 }

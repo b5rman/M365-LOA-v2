@@ -25,8 +25,16 @@ function Add-SubscriptionToLifecycleMap {
         $curRank = if ($stateRank.ContainsKey($existing.Status)) { $stateRank[$existing.Status] } else { 99 }
         if ($newRank -lt $curRank) { $existing.Status = $subStatus }
         if ($subLifecycle -and $isActiveStatus) {
-            if (-not $existing.NextLifecycle -or ([datetime]$subLifecycle -lt [datetime]$existing.NextLifecycle)) {
-                $existing.NextLifecycle = $subLifecycle
+            # TryParse (InvariantCulture/RoundtripKind) -- a malformed or sentinel
+            # nextLifecycleDateTime must not throw and silently kill all lifecycle data for
+            # the run. Compare as parsed datetimes; on parse failure keep the existing value.
+            $_newDt = [datetime]::MinValue
+            if ([datetime]::TryParse($subLifecycle, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_newDt)) {
+                $_curDt = [datetime]::MinValue
+                $_haveCur = $existing.NextLifecycle -and [datetime]::TryParse($existing.NextLifecycle, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_curDt)
+                if (-not $_haveCur -or ($_newDt -lt $_curDt)) {
+                    $existing.NextLifecycle = $subLifecycle
+                }
             }
         }
         $existing.TotalLicenses += [int]($Subscription['totalLicenses'])

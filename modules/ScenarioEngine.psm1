@@ -28,7 +28,16 @@ function Import-Scenarios {
     Write-Log "Loading scenarios from: $Path ($($scenarioFiles.Count) .ps1 files found)"
 
     foreach ($file in $scenarioFiles) {
-        $scenario = & $file.FullName
+        # A malformed scenario file (parse/runtime error at top level) must not abort the
+        # load of all other scenarios -- skip it and continue, mirroring the per-evaluation
+        # guard in Invoke-Scenarios.
+        try {
+            $scenario = & $file.FullName
+        } catch {
+            Write-Log "Scenario '$($file.Name)' threw during load: $($_.Exception.Message) - skipped" -Level WARN
+            Write-Warning "Scenario file '$($file.Name)' failed to load: $($_.Exception.Message) - skipped."
+            continue
+        }
         if ($scenario -isnot [hashtable]) {
             Write-Log "Scenario '$($file.Name)' did not return a hashtable - skipped" -Level WARN
             Write-Warning "Scenario file '$($file.Name)' did not return a hashtable - skipped."

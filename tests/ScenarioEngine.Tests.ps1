@@ -33,6 +33,10 @@ Describe 'Import-Scenarios' {
     Tag = 'INVALID'; Category = 'Invalid'; Tier = 1; Confidence = 'High'; Priority = 30
 }
 '@
+        # Malformed scenario that THROWS at top level -- must be skipped, not abort the load
+        Set-Content -Path (Join-Path $tempDir '005-Throws.ps1') -Value @'
+throw "deliberate scenario load failure"
+'@
     }
 
     It 'Loads valid scenarios sorted by Priority' {
@@ -45,6 +49,15 @@ Describe 'Import-Scenarios' {
     It 'Skips scenarios missing required keys' {
         $scenarios = Import-Scenarios -Path $tempDir
         $scenarios | Where-Object { $_.Tag -eq 'INVALID' } | Should -BeNullOrEmpty
+    }
+
+    It 'Skips a scenario file that throws at load without aborting the rest' {
+        # 005-Throws.ps1 sorts first by name; if its top-level throw aborted the loop,
+        # TEST_A/TEST_B would be lost. They must still load.
+        $scenarios = Import-Scenarios -Path $tempDir -WarningAction SilentlyContinue
+        $scenarios.Count | Should -Be 2
+        ($scenarios | Where-Object { $_.Tag -eq 'TEST_A' }) | Should -Not -BeNullOrEmpty
+        ($scenarios | Where-Object { $_.Tag -eq 'TEST_B' }) | Should -Not -BeNullOrEmpty
     }
 
     It 'Defaults DependsOn to empty array when not specified' {

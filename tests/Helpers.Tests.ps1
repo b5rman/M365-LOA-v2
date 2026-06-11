@@ -106,6 +106,26 @@ Describe 'ConvertTo-CsvLine' {
     }
 }
 
+Describe 'Initialize-SkuData pricing CSV robustness' {
+    It 'A malformed price row does not throw and the good rows still load' {
+        # Regression: an unguarded [decimal] cast on a bad price cell ("N/A") threw and
+        # aborted the entire run at startup. TryParse skips the bad row; good rows load.
+        $tmpCsv = Join-Path $TestDrive 'bad-pricing.csv'
+        @(
+            'SkuPartNumber,MonthlyPriceEUR'
+            'GOOD_SKU,8.70'
+            'BAD_SKU,N/A'
+            'EMPTY_SKU,'
+        ) | Set-Content -Path $tmpCsv -Encoding utf8NoBOM
+        $repoRoot = Split-Path $PSScriptRoot -Parent
+        $sku = $null
+        { $script:sku = Initialize-SkuData -ScriptRoot $repoRoot -PricingCsvPath $tmpCsv -WarningAction SilentlyContinue } | Should -Not -Throw
+        $script:sku.MonthlyPrices['GOOD_SKU'] | Should -Be ([decimal]8.70)
+        $script:sku.MonthlyPrices.ContainsKey('BAD_SKU')   | Should -BeFalse
+        $script:sku.MonthlyPrices.ContainsKey('EMPTY_SKU') | Should -BeFalse
+    }
+}
+
 Describe 'Write-Log' {
     It 'Does not throw when logFile is not set' {
         { Write-Log 'test message' -Level INFO } | Should -Not -Throw

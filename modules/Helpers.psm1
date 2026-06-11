@@ -340,10 +340,25 @@ function Initialize-SkuData {
     $_pricingCsvFile   = if ($PricingCsvPath) { $PricingCsvPath } else { $pricingCsvDefault }
     if (Test-Path $_pricingCsvFile) {
         $csvPrices = Import-Csv $_pricingCsvFile
+        $_priceParseFails = 0
         foreach ($row in $csvPrices) {
-            if ($row.SkuPartNumber -and $row.MonthlyPriceEUR) {
-                $skuMonthlyPrices[$row.SkuPartNumber] = [decimal]$row.MonthlyPriceEUR
+            if (-not $row.SkuPartNumber -or -not $row.MonthlyPriceEUR) { continue }
+            # TryParse (InvariantCulture) -- a single malformed price cell ("N/A", "TBD",
+            # locale-mismatched) must NOT throw and abort the entire run at startup. Bad
+            # rows are skipped (the SKU then resolves to EUR 0.00) and counted for a warning.
+            # NumberStyles::Number (not ::Any) so parentheses-negatives "(8.70)" and currency
+            # symbols are rejected rather than silently sign-flipping/corrupting a price; the
+            # explicit -ge 0 guard rejects an authored leading-minus price as nonsensical.
+            $_price = [decimal]0
+            if ([decimal]::TryParse($row.MonthlyPriceEUR, [System.Globalization.NumberStyles]::Number,
+                [System.Globalization.CultureInfo]::InvariantCulture, [ref]$_price) -and $_price -ge 0) {
+                $skuMonthlyPrices[$row.SkuPartNumber] = $_price
+            } else {
+                $_priceParseFails++
             }
+        }
+        if ($_priceParseFails -gt 0) {
+            Write-Warning "SKU pricing CSV: $_priceParseFails row(s) had an unparseable MonthlyPriceEUR and were skipped (those SKUs default to EUR 0.00)."
         }
         Write-Host "  Loaded $(@($csvPrices).Count) SKU price(s) from $_pricingCsvFile" -ForegroundColor Green
     } else {

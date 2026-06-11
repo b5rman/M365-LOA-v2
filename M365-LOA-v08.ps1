@@ -44,6 +44,7 @@ param(
     [string]$OutputFolder = (Join-Path $PSScriptRoot 'output'),
     [ValidateSet('D7','D30','D90','D180')]
     [string]$ReportPeriod = 'D90',
+    [ValidateRange(1, 365)]   # 0/negative would flag every user as dormant
     [int]$InactiveSignInDays = 30,
     [switch]$SkipEXO,
     [switch]$SkipCompliance,
@@ -357,7 +358,7 @@ foreach ($u in $allUPNs) {
 }
 
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
-$userCount = 0; $recCount = 0
+$userCount = 0; $recCount = 0; $userFailCount = 0
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 # UTC to match Build-UserContext's RoundtripKind (Kind=Utc) parse of Graph timestamps --
 # a local 'now' would inflate DaysSinceSignIn/etc. by the machine's UTC offset.
@@ -366,53 +367,71 @@ $now = [datetime]::UtcNow
 foreach ($upn in $allUPNs) {
     $userCount++
 
-    # Build context
-    $ctx = Build-UserContext -UPN $upn -Lookups $Lookups -SkuInventoryData $SkuInventoryData `
-        -EntraData $EntraData -ExoData $ExoData -SkuData $SkuData -Thresholds $Thresholds -Now $now
-    if ($null -eq $ctx) { continue }
+    # Per-user guard: an unexpected data shape or a scenario throwing a terminating error
+    # must not abort the loop and silently drop every remaining user. Log, count, continue.
+    try {
+        # Build context
+        $ctx = Build-UserContext -UPN $upn -Lookups $Lookups -SkuInventoryData $SkuInventoryData `
+            -EntraData $EntraData -ExoData $ExoData -SkuData $SkuData -Thresholds $Thresholds -Now $now
+        if ($null -eq $ctx) { continue }
 
-    # -- CA/Risk policy coverage (pre-computed) --
-    $ctx.CaPolicies = if ($preCA.ContainsKey($upn)) { $preCA[$upn] } else { "" }
-    $ctx.RiskPolicies = if ($preRisk.ContainsKey($upn)) { $preRisk[$upn] } else { "" }
-    $ctx.MatchedScopedCaPolicy = $_scopedCa.ContainsKey($upn)
-    $ctx.MatchedScopedRiskPolicy = $_scopedRisk.ContainsKey($upn)
+        # -- CA/Risk policy coverage (pre-computed) --
+        $ctx.CaPolicies = if ($preCA.ContainsKey($upn)) { $preCA[$upn] } else { "" }
+        $ctx.RiskPolicies = if ($preRisk.ContainsKey($upn)) { $preRisk[$upn] } else { "" }
+        $ctx.MatchedScopedCaPolicy = $_scopedCa.ContainsKey($upn)
+        $ctx.MatchedScopedRiskPolicy = $_scopedRisk.ContainsKey($upn)
 
-    # -- MDO policy coverage (pre-computed; shared mailbox domain validation stays inline) --
-    if ($preMdo.ContainsKey($upn)) {
-        $ctx.MdoPolicyCoverage = $preMdo[$upn].Coverage
-        $ctx.MdoCoverageNonBuiltIn = $preMdo[$upn].NonBuiltIn
-        $ctx.MdoPolicySummary = $preMdo[$upn].Summary
-    }
-    # Shared mailbox domain validation for MDO
-    if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn -and $ExoData.MdoPolicyDomains) {
-        $userPrimarySmtp = if ($SkuInventoryData.LkpMailboxPrimarySmtp -and $SkuInventoryData.LkpMailboxPrimarySmtp.ContainsKey($upn)) { $SkuInventoryData.LkpMailboxPrimarySmtp[$upn] } else { $upn }
-        $userSmtpDomain = ($userPrimarySmtp -split '@')[-1]
-        if ($ExoData.MdoPolicyDomains.Count -gt 0) {
-            $ctx.MdoSharedDomainOk = $ExoData.MdoPolicyDomains.Contains($userSmtpDomain)
-        } else {
-            $ctx.MdoSharedDomainOk = -not ($userSmtpDomain -like '*.onmicrosoft.com')
+        # -- MDO policy coverage (pre-computed; shared mailbox domain validation stays inline) --
+        if ($preMdo.ContainsKey($upn)) {
+            $ctx.MdoPolicyCoverage = $preMdo[$upn].Coverage
+            $ctx.MdoCoverageNonBuiltIn = $preMdo[$upn].NonBuiltIn
+            $ctx.MdoPolicySummary = $preMdo[$upn].Summary
         }
-        $upnDomain = ($upn -split '@')[-1]
-        if ($upnDomain -ne $userSmtpDomain) {
-            $ctx.MdoUpnNote = " Note: This mailbox's sign-in name uses the $upnDomain domain, but its primary email address (@$userSmtpDomain) is covered by MDO policies."
+        # Shared mailbox domain validation for MDO
+        if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn -and $ExoData.MdoPolicyDomains) {
+            $userPrimarySmtp = if ($SkuInventoryData.LkpMailboxPrimarySmtp -and $SkuInventoryData.LkpMailboxPrimarySmtp.ContainsKey($upn)) { $SkuInventoryData.LkpMailboxPrimarySmtp[$upn] } else { $upn }
+            $userSmtpDomain = ($userPrimarySmtp -split '@')[-1]
+            if ($ExoData.MdoPolicyDomains.Count -gt 0) {
+                $ctx.MdoSharedDomainOk = $ExoData.MdoPolicyDomains.Contains($userSmtpDomain)
+            } else {
+                $ctx.MdoSharedDomainOk = -not ($userSmtpDomain -like '*.onmicrosoft.com')
+            }
+            $upnDomain = ($upn -split '@')[-1]
+            if ($upnDomain -ne $userSmtpDomain) {
+                $ctx.MdoUpnNote = " Note: This mailbox's sign-in name uses the $upnDomain domain, but its primary email address (@$userSmtpDomain) is covered by MDO policies."
+            }
         }
+
+        # Evaluate scenarios
+        $recommendations = Invoke-Scenarios -Scenarios $LoadedScenarios -Context $ctx -TenantContext $TenantContext
+        $primaryCategory = Get-PrimaryCategory -Results $recommendations
+
+        # Build output row
+        $row = Build-UserRow -Context $ctx -Recommendations $recommendations `
+            -PrimaryCategory $primaryCategory -SkuInventoryData $SkuInventoryData
+        $userRows.Add($row)
+
+        if ($recommendations.Count -gt 0) { $recCount += $recommendations.Count }
+    } catch {
+        $userFailCount++
+        Write-Log "Per-user analysis failed for '$upn' (skipped): $($_.Exception.Message)" -Level WARN -ErrorRecord $_
+        continue
     }
-
-    # Evaluate scenarios
-    $recommendations = Invoke-Scenarios -Scenarios $LoadedScenarios -Context $ctx -TenantContext $TenantContext
-    $primaryCategory = Get-PrimaryCategory -Results $recommendations
-
-    # Build output row
-    $row = Build-UserRow -Context $ctx -Recommendations $recommendations `
-        -PrimaryCategory $primaryCategory -SkuInventoryData $SkuInventoryData
-    $userRows.Add($row)
-
-    if ($recommendations.Count -gt 0) { $recCount += $recommendations.Count }
 
     # Progress indicator
     if ($userCount % 100 -eq 0) {
         Write-Host "    $userCount / $($allUPNs.Count) users processed ..." -ForegroundColor DarkGray
     }
+}
+if ($userFailCount -gt 0) {
+    Write-Log "Per-user analysis: $userFailCount of $userCount user(s) failed and were skipped -- see WARN entries above." -Level WARN
+    Write-Host "  WARNING: $userFailCount user(s) failed analysis and were skipped (details in log)." -ForegroundColor Yellow
+}
+# Catastrophic-failure guard: if EVERY user threw (e.g. a renamed Build-UserContext
+# param or a missing UserContext property), the per-user catch would silently swallow
+# all of them and we would write an empty report. Abort loudly instead.
+if ($userFailCount -gt 0 -and $userRows.Count -eq 0) {
+    throw "ABORT: all $userFailCount user(s) failed per-user analysis -- no output rows produced. Check the WARN log entries above for the root cause."
 }
 
 $sw.Stop()
