@@ -318,15 +318,26 @@ function Get-EntraData {
                     }
                     $entry = $lkpManagedDevices[$devKey]
                     $entry.Count++
-                    if ($lastSync) {
+                    # A device that enrolled but never checked in carries either a sentinel
+                    # min-date (Graph returns 0001-01-01 -- a successful sync is always recent)
+                    # or a lastSyncDateTime equal to its enrolledDateTime. Classify those as
+                    # never-synced and do NOT also count them as 90-day-stale -- otherwise a
+                    # sentinel inflates StaleCount, and a lastSync==enrolled device was being
+                    # double-counted as both stale AND never-synced (226 splits the two tags).
+                    $isSentinel    = ($lastSync -and $lastSync.Year -lt 2000)
+                    $isNeverSynced = (-not $lastSync) -or $isSentinel -or
+                                     ($enrolledDate -and [math]::Abs(($lastSync - $enrolledDate).TotalMinutes) -le 1)
+                    if ($isNeverSynced) {
+                        $entry.NeverSyncedCount++
+                        # Record the enrollment date as OldestSync so 226 can render
+                        # "enrolled Xd ago, never connected" instead of "no sync record".
+                        if ($enrolledDate -and (-not $entry.OldestSync -or $enrolledDate -lt $entry.OldestSync)) {
+                            $entry.OldestSync = $enrolledDate
+                        }
+                    } else {
                         if (-not $entry.OldestSync -or $lastSync -lt $entry.OldestSync) { $entry.OldestSync = $lastSync }
                         if (-not $entry.NewestSync -or $lastSync -gt $entry.NewestSync) { $entry.NewestSync = $lastSync }
                         if (($now - $lastSync).TotalDays -ge $staleThresholdDays) { $entry.StaleCount++ }
-                        # Never-synced: lastSync equals enrolledDateTime (within 1 minute tolerance for clock skew)
-                        if ($enrolledDate -and [math]::Abs(($lastSync - $enrolledDate).TotalMinutes) -le 1) { $entry.NeverSyncedCount++ }
-                    } else {
-                        # No lastSync at all -- treat as never-synced
-                        $entry.NeverSyncedCount++
                     }
                 }
                 $mdTotal += $mdItems.Count

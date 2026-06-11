@@ -164,10 +164,10 @@ function Get-ExoData {
     function Get-ScopedMailboxSmtpsFromRule {
         param($Rule)
         $included = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        $arr = Get-RulePropArray -Rule $Rule -PropName 'SentTo'
-        for ($i = 0; $i -lt $arr.Length; $i++) { $smtps = Resolve-IdentityToMailboxSmtps -Identity $arr[$i]; foreach ($smtp in $smtps) { [void]$included.Add($smtp) } }
-        $arr = Get-RulePropArray -Rule $Rule -PropName 'SentToMemberOf'
-        for ($i = 0; $i -lt $arr.Length; $i++) { $smtps = Resolve-IdentityToMailboxSmtps -Identity $arr[$i]; foreach ($smtp in $smtps) { [void]$included.Add($smtp) } }
+        $sentToArr = Get-RulePropArray -Rule $Rule -PropName 'SentTo'
+        for ($i = 0; $i -lt $sentToArr.Length; $i++) { $smtps = Resolve-IdentityToMailboxSmtps -Identity $sentToArr[$i]; foreach ($smtp in $smtps) { [void]$included.Add($smtp) } }
+        $sentToMemberArr = Get-RulePropArray -Rule $Rule -PropName 'SentToMemberOf'
+        for ($i = 0; $i -lt $sentToMemberArr.Length; $i++) { $smtps = Resolve-IdentityToMailboxSmtps -Identity $sentToMemberArr[$i]; foreach ($smtp in $smtps) { [void]$included.Add($smtp) } }
 
         $incDomains = Get-RulePropArray -Rule $Rule -PropName 'RecipientDomainIs'
         for ($d = 0; $d -lt $incDomains.Length; $d++) { if ($incDomains[$d]) { [void]$mdoPolicyDomains.Add($incDomains[$d].ToLower()) } }
@@ -180,7 +180,17 @@ function Get-ExoData {
                 }
             }
         }
-        if ($included.Count -eq 0) { return ,$included }
+        # A rule with NO recipient conditions at all (no SentTo / SentToMemberOf /
+        # RecipientDomainIs) applies tenant-wide to every recipient -- not to nobody. Seed it
+        # with all mailboxes so its coverage is recorded; otherwise a tenant-wide custom/preset
+        # MDO rule reads as zero coverage and 110-ComplianceGaps falsely flags protected users.
+        # When conditions WERE specified but matched no known mailbox, keep the empty result
+        # (the rule genuinely scopes to recipients we cannot resolve), then apply exceptions.
+        $hasScopeCondition = ($sentToArr.Length + $sentToMemberArr.Length + $incDomains.Length) -gt 0
+        if ($included.Count -eq 0) {
+            if ($hasScopeCondition) { return ,$included }
+            foreach ($smtp in $allMailboxSmtps) { [void]$included.Add($smtp) }
+        }
 
         $excluded = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $arr = Get-RulePropArray -Rule $Rule -PropName 'ExceptIfSentTo'
