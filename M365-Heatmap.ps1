@@ -1,3 +1,4 @@
+﻿#Requires -Version 7.0
 # ========================================================
 # M365 License Optimization Assessment
 # Version : 1.1.0

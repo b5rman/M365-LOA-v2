@@ -1,3 +1,4 @@
+﻿#Requires -Version 7.0
 <#
 .SYNOPSIS
     Post-processes the LOA Excel workbook into a customer-facing assessment report.

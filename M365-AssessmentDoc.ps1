@@ -1,3 +1,4 @@
+﻿#Requires -Version 7.0
 <#
 .SYNOPSIS
     Generates a branded Word document from M365 License Assessment summary data.

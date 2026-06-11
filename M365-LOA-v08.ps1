@@ -37,7 +37,7 @@ using module .\modules\Classes.psm1
     Skip automatic heatmap HTML generation after CSV export.
 #>
 
-#Requires -Version 5.1
+#Requires -Version 7.0
 
 [CmdletBinding()]
 param(
