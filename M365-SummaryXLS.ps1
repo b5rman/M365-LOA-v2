@@ -29,6 +29,30 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# ── Locale-robust, non-throwing decimal parse ───────────────────────────────
+# EPPlus cell .Value can be a native number, a culture-formatted string, $null,
+# or an error token (#REF!/#VALUE!). With $ErrorActionPreference='Stop' a bare
+# [decimal] cast on an error token would abort the whole post-processor.
+function ConvertTo-LoaDecimal {
+    param([object]$Value)
+    if ($null -eq $Value) { return [decimal]0 }
+    if ($Value -is [decimal] -or $Value -is [double] -or $Value -is [single] -or
+        $Value -is [int] -or $Value -is [long]) { return [decimal]$Value }
+    $s = ([string]$Value -replace '[^\d,.\-]', '').Trim()
+    if (-not $s) { return [decimal]0 }
+    $lastComma = $s.LastIndexOf(','); $lastDot = $s.LastIndexOf('.')
+    if ($lastComma -ge 0 -and $lastDot -ge 0) {
+        if ($lastComma -gt $lastDot) { $s = ($s -replace '\.', '') -replace ',', '.' }
+        else                         { $s = $s -replace ',', '' }
+    } elseif ($lastComma -ge 0) {
+        if ($s -match ',\d{1,2}$') { $s = $s -replace ',', '.' } else { $s = $s -replace ',', '' }
+    }
+    $r = [decimal]0
+    if ([decimal]::TryParse($s, [System.Globalization.NumberStyles]::Any,
+        [System.Globalization.CultureInfo]::InvariantCulture, [ref]$r)) { return $r }
+    return [decimal]0
+}
+
 # ── Locate latest source XLSX ────────────────────────────────────────────────
 $sourceFiles = @(Get-ChildItem -Path $OutputFolder -Filter 'M365_LicenseOptimization_*.xlsx' |
     Sort-Object LastWriteTime -Descending)
@@ -262,7 +286,7 @@ if ($recTab -and $recTab.Dimension) {
     for ($r = $lastRow; $r -ge 2; $r--) {
         $cellVal = $recTab.Cells[$r, $pivotCatCol].Text
         $costVal = if ($pivotCostCol -gt 0) { $recTab.Cells[$r, $pivotCostCol].Value } else { $null }
-        $isZeroCost = ($null -ne $costVal -and [decimal]$costVal -eq 0)
+        $isZeroCost = ($null -ne $costVal -and (ConvertTo-LoaDecimal $costVal) -eq 0)
         if ($removeCategories.Contains($cellVal) -or $isZeroCost) {
             $reason = if ($removeCategories.Contains($cellVal)) { $cellVal } else { "$cellVal (zero cost)" }
             $recTab.DeleteRow($r)
@@ -297,7 +321,7 @@ if ($recTab -and $recTab.Dimension) {
                 $existingCost = $recTab.Cells[$keepRow, $pivotCostCol].Value
                 $dupeCost     = $recTab.Cells[$r, $pivotCostCol].Value
                 if ($null -ne $existingCost -and $null -ne $dupeCost) {
-                    $recTab.Cells[$keepRow, $pivotCostCol].Value = [decimal]$existingCost + [decimal]$dupeCost
+                    $recTab.Cells[$keepRow, $pivotCostCol].Value = (ConvertTo-LoaDecimal $existingCost) + (ConvertTo-LoaDecimal $dupeCost)
                 }
             }
             Write-Host "[INFO] Merged duplicate '$cat' summary row (row $r into row $keepRow)" -ForegroundColor Yellow

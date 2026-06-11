@@ -8,6 +8,32 @@
 
 Set-StrictMode -Version Latest
 
+# ── Private helper: locale-robust decimal parse ─────────────────────────────────
+# CSV/cell amounts may arrive as a native number, or as a string in European
+# ("1135,68" / "1.234,56") or US ("1,234.56") format depending on the writer's
+# culture. The previous `-replace ',','.'` band-aid silently produced 0 (or a
+# wrong value) on thousands separators and threw on EPPlus error cells (#REF!).
+# This detects the decimal separator (the LAST of ',' or '.') and never throws.
+function ConvertTo-LoaDecimal {
+    param([object]$Value)
+    if ($null -eq $Value) { return [decimal]0 }
+    if ($Value -is [decimal] -or $Value -is [double] -or $Value -is [single] -or
+        $Value -is [int] -or $Value -is [long]) { return [decimal]$Value }
+    $s = ([string]$Value -replace '[^\d,.\-]', '').Trim()
+    if (-not $s) { return [decimal]0 }
+    $lastComma = $s.LastIndexOf(','); $lastDot = $s.LastIndexOf('.')
+    if ($lastComma -ge 0 -and $lastDot -ge 0) {
+        if ($lastComma -gt $lastDot) { $s = ($s -replace '\.', '') -replace ',', '.' }  # European 1.234,56
+        else                         { $s = $s -replace ',', '' }                        # US 1,234.56
+    } elseif ($lastComma -ge 0) {
+        if ($s -match ',\d{1,2}$') { $s = $s -replace ',', '.' } else { $s = $s -replace ',', '' }
+    }
+    $r = [decimal]0
+    if ([decimal]::TryParse($s, [System.Globalization.NumberStyles]::Any,
+        [System.Globalization.CultureInfo]::InvariantCulture, [ref]$r)) { return $r }
+    return [decimal]0
+}
+
 # ── Private helper: currency number format on cost columns ──────────────────────
 function Set-XlsCurrencyFormat {
     param([OfficeOpenXml.ExcelWorksheet]$Worksheet)
@@ -302,8 +328,7 @@ function Export-LicenseOptimizationXlsx {
         ForEach-Object {
             $deptName  = if ($_.Name) { $_.Name } else { '(No Department)' }
             $annualCost = ($_.Group | ForEach-Object {
-                $v = $_.'Annual License Cost (EUR)' -replace ',','.'
-                try { [decimal]$v } catch { 0 }
+                ConvertTo-LoaDecimal $_.'Annual License Cost (EUR)'
             } | Measure-Object -Sum).Sum
             [PSCustomObject]@{
                 Department                  = $deptName
@@ -346,8 +371,7 @@ function Export-LicenseOptimizationXlsx {
         Group-Object -Property 'Recommendation Category' |
         ForEach-Object {
             $annualCost = ($_.Group | ForEach-Object {
-                $v = $_.'Estimated Annual Savings (EUR)' -replace ',','.'
-                try { [decimal]$v } catch { 0 }
+                ConvertTo-LoaDecimal $_.'Estimated Annual Savings (EUR)'
             } | Measure-Object -Sum).Sum
             [PSCustomObject]@{
                 'Recommendation Category' = $_.Name
@@ -424,8 +448,8 @@ function Export-LicenseOptimizationXlsx {
         $savingsRow = $SummaryRows | Where-Object { $_.Tier -eq 'Overview' -and $_.'Category' -match 'Optimization Potential' } | Select-Object -First 1
 
         $tenantName   = if ($tenantRow)  { $tenantRow.Users } else { "" }
-        $totalSpend   = if ($spendRow)   { [decimal]($spendRow.'Annual Amount (EUR)'  -replace ',','.') } else { 0 }
-        $totalSavings = if ($savingsRow) { [decimal]($savingsRow.'Annual Amount (EUR)' -replace ',','.') } else { 0 }
+        $totalSpend   = if ($spendRow)   { ConvertTo-LoaDecimal $spendRow.'Annual Amount (EUR)' }   else { 0 }
+        $totalSavings = if ($savingsRow) { ConvertTo-LoaDecimal $savingsRow.'Annual Amount (EUR)' } else { 0 }
 
         $execWs.Cells["A3"].Value = if ($tenantName) { "Tenant: $tenantName  |  Report date: $(Get-Date -Format 'yyyy-MM-dd')" } else { "Report date: $(Get-Date -Format 'yyyy-MM-dd')" }
         $execWs.Cells["A3"].Style.Font.Color.SetColor([System.Drawing.Color]::Gray)
@@ -465,9 +489,9 @@ function Export-LicenseOptimizationXlsx {
             $execWs.Cells[$eRow, 1].Value = $r.Tier
             $execWs.Cells[$eRow, 2].Value = $r.Category
             $execWs.Cells[$eRow, 3].Value = $r.Users
-            $amtStr = $r.'Annual Amount (EUR)' -replace ',','.'
-            if ($amtStr -match '^\d') {
-                try { $execWs.Cells[$eRow, 4].Value = [decimal]$amtStr; $execWs.Cells[$eRow, 4].Style.Numberformat.Format = [char]0x20AC + '#,##0.00' } catch {}
+            $amtRaw = $r.'Annual Amount (EUR)'
+            if ($null -ne $amtRaw -and "$amtRaw".Trim() -match '\d') {
+                try { $execWs.Cells[$eRow, 4].Value = (ConvertTo-LoaDecimal $amtRaw); $execWs.Cells[$eRow, 4].Style.Numberformat.Format = [char]0x20AC + '#,##0.00' } catch {}
             }
             $execWs.Cells[$eRow, 5].Value = $r.'Pct of Spend'
             $eRow++
