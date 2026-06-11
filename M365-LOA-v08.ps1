@@ -265,14 +265,27 @@ $_riskPerUser = @{}  # UPN -> HashSet of Risk policy names
 $_scopedCa    = @{}  # UPN -> $true (matched a scoped CA policy)
 $_scopedRisk  = @{}  # UPN -> $true (matched a scoped Risk policy)
 
+# Guests/external users carry a distinct CA scope (includeGuestsOrExternalUsers /
+# excludeGuestsOrExternalUsers). Build the guest-UPN set so an All-users policy that
+# EXCLUDES guests is not credited to a guest, and a guest-TARGETED policy is credited to
+# guests (whom the member include-set never enumerates). Keyed off LkpUserObj.UserType --
+# the same UPN space as $allUPNs and the policy include/exclude sets.
+$_guestUpns = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+if ($SkuInventoryData.LkpUserObj) {
+    foreach ($kv in $SkuInventoryData.LkpUserObj.GetEnumerator()) {
+        $_uo = $kv.Value
+        if ($_uo -and $_uo.UserType -eq 'Guest') { [void]$_guestUpns.Add($kv.Key) }
+    }
+}
+
 # Include-all policies: must check every user against exclusions
 if ($EntraData.CaPoliciesIncludeAll) {
     foreach ($cp in @($EntraData.CaPoliciesIncludeAll)) {
         foreach ($u in $allUPNs) {
-            if (-not $cp.ExcludedUpns.Contains($u)) {
-                if (-not $_caPerUser.ContainsKey($u)) { $_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
-                [void]$_caPerUser[$u].Add($cp.Name)
-            }
+            if ($cp.ExcludedUpns.Contains($u)) { continue }
+            if ($cp.ExcludesGuests -and $_guestUpns.Contains($u)) { continue }   # All-users policy that excludes guests
+            if (-not $_caPerUser.ContainsKey($u)) { $_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+            [void]$_caPerUser[$u].Add($cp.Name)
         }
     }
 }
@@ -280,10 +293,22 @@ if ($EntraData.CaPoliciesIncludeAll) {
 if ($EntraData.CaPoliciesScoped) {
     foreach ($cp in @($EntraData.CaPoliciesScoped)) {
         foreach ($u in $cp.IncludedUpns) {
+            if ($cp.ExcludesGuests -and $_guestUpns.Contains($u)) { continue }   # scoped group that included guests, policy excludes guest types
             if ($allUPNs.Contains($u) -and -not $cp.ExcludedUpns.Contains($u)) {
                 if (-not $_caPerUser.ContainsKey($u)) { $_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
                 [void]$_caPerUser[$u].Add($cp.Name)
                 $_scopedCa[$u] = $true
+            }
+        }
+        # Guest-targeted policy: credit guest users the member include-set never enumerates.
+        if ($cp.IncludesGuests) {
+            foreach ($u in $_guestUpns) {
+                if ($_caPerUser.ContainsKey($u) -and $_caPerUser[$u].Contains($cp.Name)) { continue }  # already credited via the member pass above
+                if ($allUPNs.Contains($u) -and -not $cp.ExcludedUpns.Contains($u)) {
+                    if (-not $_caPerUser.ContainsKey($u)) { $_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                    [void]$_caPerUser[$u].Add($cp.Name)
+                    $_scopedCa[$u] = $true
+                }
             }
         }
     }
@@ -291,20 +316,31 @@ if ($EntraData.CaPoliciesScoped) {
 if ($EntraData.RiskPoliciesIncludeAll) {
     foreach ($rp in @($EntraData.RiskPoliciesIncludeAll)) {
         foreach ($u in $allUPNs) {
-            if (-not $rp.ExcludedUpns.Contains($u)) {
-                if (-not $_riskPerUser.ContainsKey($u)) { $_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
-                [void]$_riskPerUser[$u].Add($rp.Name)
-            }
+            if ($rp.ExcludedUpns.Contains($u)) { continue }
+            if ($rp.ExcludesGuests -and $_guestUpns.Contains($u)) { continue }
+            if (-not $_riskPerUser.ContainsKey($u)) { $_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+            [void]$_riskPerUser[$u].Add($rp.Name)
         }
     }
 }
 if ($EntraData.RiskPoliciesScoped) {
     foreach ($rp in @($EntraData.RiskPoliciesScoped)) {
         foreach ($u in $rp.IncludedUpns) {
+            if ($rp.ExcludesGuests -and $_guestUpns.Contains($u)) { continue }
             if ($allUPNs.Contains($u) -and -not $rp.ExcludedUpns.Contains($u)) {
                 if (-not $_riskPerUser.ContainsKey($u)) { $_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
                 [void]$_riskPerUser[$u].Add($rp.Name)
                 $_scopedRisk[$u] = $true
+            }
+        }
+        if ($rp.IncludesGuests) {
+            foreach ($u in $_guestUpns) {
+                if ($_riskPerUser.ContainsKey($u) -and $_riskPerUser[$u].Contains($rp.Name)) { continue }  # already credited via the member pass above
+                if ($allUPNs.Contains($u) -and -not $rp.ExcludedUpns.Contains($u)) {
+                    if (-not $_riskPerUser.ContainsKey($u)) { $_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                    [void]$_riskPerUser[$u].Add($rp.Name)
+                    $_scopedRisk[$u] = $true
+                }
             }
         }
     }

@@ -209,6 +209,24 @@ function Get-EntraData {
 
                     $targetsAll = ($includeUsers -contains "All")
 
+                    # Guest / external-user CA scope. Graph exposes this granular targeting via
+                    # users.includeGuestsOrExternalUsers / excludeGuestsOrExternalUsers (each a
+                    # {guestOrExternalUserTypes; externalTenants} object), distinct from the legacy
+                    # "GuestsOrExternalUsers" string token inside includeUsers/excludeUsers. A
+                    # non-empty, non-'none' guestOrExternalUserTypes means the policy targets guests.
+                    # These flags let the orchestrator avoid two guest-only assessment errors:
+                    # (a) an All-users policy that EXCLUDES guests must not be credited to a guest;
+                    # (b) a guest-TARGETED policy must be credited to guests, whom the member
+                    # include-set (users/groups/roles) never enumerates.
+                    $incGuestObj = $usersCond['includeGuestsOrExternalUsers']
+                    $excGuestObj = $usersCond['excludeGuestsOrExternalUsers']
+                    $incGuestTypes = if ($incGuestObj) { "$($incGuestObj['guestOrExternalUserTypes'])".Trim() } else { '' }
+                    $excGuestTypes = if ($excGuestObj) { "$($excGuestObj['guestOrExternalUserTypes'])".Trim() } else { '' }
+                    $includesGuests = ($includeUsers -contains 'GuestsOrExternalUsers') -or
+                                      ($incGuestTypes -and $incGuestTypes -ne 'none' -and $incGuestTypes -ne 'unknownFutureValue')
+                    $excludesGuests = ($excludeUsers -contains 'GuestsOrExternalUsers') -or
+                                      ($excGuestTypes -and $excGuestTypes -ne 'none' -and $excGuestTypes -ne 'unknownFutureValue')
+
                     $sir = $conds['signInRiskLevels']; $usr = $conds['userRiskLevels']
                     $hasRisk = ($sir -and ($sir -is [System.Collections.IEnumerable]) -and @($sir).Count -gt 0) -or
                                ($usr -and ($usr -is [System.Collections.IEnumerable]) -and @($usr).Count -gt 0)
@@ -216,7 +234,7 @@ function Get-EntraData {
                     if ($hasRisk) {
                         $riskPolicyCount++
                         if ($targetsAll) {
-                            [void]$riskPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded })
+                            [void]$riskPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
                         } else {
                             $included = New-UpnHashSet
                             Add-UpnsFromUserIds  -Set $included -UserIds $includeUsers
@@ -224,15 +242,15 @@ function Get-EntraData {
                             Add-UpnsFromRoleIds  -Set $included -RoleIds $includeRoles
                             if ($included.Contains("[ALL_TENANT]")) {
                                 [void]$included.Remove("[ALL_TENANT]")
-                                [void]$riskPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded })
+                                [void]$riskPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
                             } else {
-                                [void]$riskPoliciesScoped.Add(@{ Name = $polName; IncludedUpns = $included; ExcludedUpns = $excluded })
+                                [void]$riskPoliciesScoped.Add(@{ Name = $polName; IncludedUpns = $included; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
                             }
                         }
                     } else {
                         $caPolicyCount++
                         if ($targetsAll) {
-                            [void]$caPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded })
+                            [void]$caPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
                         } else {
                             $included = New-UpnHashSet
                             Add-UpnsFromUserIds  -Set $included -UserIds $includeUsers
@@ -240,9 +258,9 @@ function Get-EntraData {
                             Add-UpnsFromRoleIds  -Set $included -RoleIds $includeRoles
                             if ($included.Contains("[ALL_TENANT]")) {
                                 [void]$included.Remove("[ALL_TENANT]")
-                                [void]$caPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded })
+                                [void]$caPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
                             } else {
-                                [void]$caPoliciesScoped.Add(@{ Name = $polName; IncludedUpns = $included; ExcludedUpns = $excluded })
+                                [void]$caPoliciesScoped.Add(@{ Name = $polName; IncludedUpns = $included; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
                             }
                         }
                     }

@@ -240,26 +240,36 @@ Describe 'CA/MDO pre-computation equivalence' {
         [void]$script:allUPNs.Add('alice@contoso.com')
         [void]$script:allUPNs.Add('bob@contoso.com')
         [void]$script:allUPNs.Add('charlie@contoso.com')
+        [void]$script:allUPNs.Add('guest@ext.com')
 
-        # CA include-all: "Require MFA" applies to all except charlie
+        # Guest-UPN set (UserType=Guest), mirrors the orchestrator's $_guestUpns
+        $script:guestUpns = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$script:guestUpns.Add('guest@ext.com')
+
+        # CA include-all: "Require MFA" applies to all except charlie, but EXCLUDES guests
+        # (excludeGuestsOrExternalUsers) -- so the guest must NOT be credited with it.
         $charlieExclusion = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         [void]$charlieExclusion.Add('charlie@contoso.com')
         $caIncludeAll = @(
-            @{ Name = 'Require MFA'; ExcludedUpns = $charlieExclusion }
+            @{ Name = 'Require MFA'; ExcludedUpns = $charlieExclusion; IncludesGuests = $false; ExcludesGuests = $true }
         )
 
-        # CA scoped: "Block Legacy Auth" targets alice and bob only
+        # CA scoped: "Block Legacy Auth" targets alice and bob only; "Guest MFA" is a
+        # guest-TARGETED policy (includeGuestsOrExternalUsers, empty member include set) --
+        # it must credit the guest, whom the member include-set never enumerates.
         $scopedInclude = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         [void]$scopedInclude.Add('alice@contoso.com')
         [void]$scopedInclude.Add('bob@contoso.com')
         $emptyExclude = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $guestOnlyInclude = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $caScoped = @(
-            @{ Name = 'Block Legacy Auth'; IncludedUpns = $scopedInclude; ExcludedUpns = $emptyExclude }
+            @{ Name = 'Block Legacy Auth'; IncludedUpns = $scopedInclude;    ExcludedUpns = $emptyExclude; IncludesGuests = $false; ExcludesGuests = $false }
+            @{ Name = 'Guest MFA';         IncludedUpns = $guestOnlyInclude; ExcludedUpns = $emptyExclude; IncludesGuests = $true;  ExcludesGuests = $false }
         )
 
         # Risk policy include-all: "High Risk Sign-In Block" applies to all
         $riskIncludeAll = @(
-            @{ Name = 'High Risk Sign-In Block'; ExcludedUpns = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+            @{ Name = 'High Risk Sign-In Block'; ExcludedUpns = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); IncludesGuests = $false; ExcludesGuests = $false }
         )
 
         # Risk scoped: "Medium Risk MFA" targets alice only, excludes bob
@@ -269,44 +279,67 @@ Describe 'CA/MDO pre-computation equivalence' {
         $riskScopedExclude = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         [void]$riskScopedExclude.Add('bob@contoso.com')
         $riskScoped = @(
-            @{ Name = 'Medium Risk MFA'; IncludedUpns = $riskScopedInclude; ExcludedUpns = $riskScopedExclude }
+            @{ Name = 'Medium Risk MFA'; IncludedUpns = $riskScopedInclude; ExcludedUpns = $riskScopedExclude; IncludesGuests = $false; ExcludesGuests = $false }
         )
 
-        # Run pre-computation (replicated from M365-LOA-v08.ps1 lines 225-280)
+        # Run pre-computation (replicated from M365-LOA-v08.ps1 CA/Risk batch, incl. guest scope)
+        $_guestUpns = $script:guestUpns
         $script:_caPerUser = @{}; $script:_riskPerUser = @{}
         $script:_scopedCa = @{}; $script:_scopedRisk = @{}
 
         foreach ($cp in @($caIncludeAll)) {
             foreach ($u in $script:allUPNs) {
-                if (-not $cp.ExcludedUpns.Contains($u)) {
-                    if (-not $script:_caPerUser.ContainsKey($u)) { $script:_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
-                    [void]$script:_caPerUser[$u].Add($cp.Name)
-                }
+                if ($cp.ExcludedUpns.Contains($u)) { continue }
+                if ($cp.ExcludesGuests -and $_guestUpns.Contains($u)) { continue }
+                if (-not $script:_caPerUser.ContainsKey($u)) { $script:_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                [void]$script:_caPerUser[$u].Add($cp.Name)
             }
         }
         foreach ($cp in @($caScoped)) {
             foreach ($u in $cp.IncludedUpns) {
+                if ($cp.ExcludesGuests -and $_guestUpns.Contains($u)) { continue }
                 if ($script:allUPNs.Contains($u) -and -not $cp.ExcludedUpns.Contains($u)) {
                     if (-not $script:_caPerUser.ContainsKey($u)) { $script:_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
                     [void]$script:_caPerUser[$u].Add($cp.Name)
                     $script:_scopedCa[$u] = $true
                 }
             }
+            if ($cp.IncludesGuests) {
+                foreach ($u in $_guestUpns) {
+                    if ($script:_caPerUser.ContainsKey($u) -and $script:_caPerUser[$u].Contains($cp.Name)) { continue }
+                    if ($script:allUPNs.Contains($u) -and -not $cp.ExcludedUpns.Contains($u)) {
+                        if (-not $script:_caPerUser.ContainsKey($u)) { $script:_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                        [void]$script:_caPerUser[$u].Add($cp.Name)
+                        $script:_scopedCa[$u] = $true
+                    }
+                }
+            }
         }
         foreach ($rp in @($riskIncludeAll)) {
             foreach ($u in $script:allUPNs) {
-                if (-not $rp.ExcludedUpns.Contains($u)) {
-                    if (-not $script:_riskPerUser.ContainsKey($u)) { $script:_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
-                    [void]$script:_riskPerUser[$u].Add($rp.Name)
-                }
+                if ($rp.ExcludedUpns.Contains($u)) { continue }
+                if ($rp.ExcludesGuests -and $_guestUpns.Contains($u)) { continue }
+                if (-not $script:_riskPerUser.ContainsKey($u)) { $script:_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                [void]$script:_riskPerUser[$u].Add($rp.Name)
             }
         }
         foreach ($rp in @($riskScoped)) {
             foreach ($u in $rp.IncludedUpns) {
+                if ($rp.ExcludesGuests -and $_guestUpns.Contains($u)) { continue }
                 if ($script:allUPNs.Contains($u) -and -not $rp.ExcludedUpns.Contains($u)) {
                     if (-not $script:_riskPerUser.ContainsKey($u)) { $script:_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
                     [void]$script:_riskPerUser[$u].Add($rp.Name)
                     $script:_scopedRisk[$u] = $true
+                }
+            }
+            if ($rp.IncludesGuests) {
+                foreach ($u in $_guestUpns) {
+                    if ($script:_riskPerUser.ContainsKey($u) -and $script:_riskPerUser[$u].Contains($rp.Name)) { continue }
+                    if ($script:allUPNs.Contains($u) -and -not $rp.ExcludedUpns.Contains($u)) {
+                        if (-not $script:_riskPerUser.ContainsKey($u)) { $script:_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                        [void]$script:_riskPerUser[$u].Add($rp.Name)
+                        $script:_scopedRisk[$u] = $true
+                    }
                 }
             }
         }
@@ -325,6 +358,21 @@ Describe 'CA/MDO pre-computation equivalence' {
 
     It 'Charlie gets no CA policies (excluded from include-all, not in scoped)' {
         $script:preCA.ContainsKey('charlie@contoso.com') | Should -BeFalse
+    }
+
+    It 'Guest is NOT credited with the All-users policy that excludes guests, only the guest-targeted one' {
+        # C1: "Require MFA" has ExcludesGuests -> guest must not get it; "Guest MFA" has
+        # IncludesGuests -> guest must get it even though it has no member include entry.
+        $script:preCA['guest@ext.com'] | Should -Be 'Guest MFA'
+    }
+
+    It 'Guest-targeted scoped policy marks the guest as scoped-matched' {
+        $script:_scopedCa['guest@ext.com'] | Should -BeTrue
+    }
+
+    It 'Member users are unaffected by guest-scope handling (ExcludesGuests on All does not drop members)' {
+        $script:preCA['alice@contoso.com'] | Should -Be 'Block Legacy Auth; Require MFA'
+        $script:preCA['bob@contoso.com']   | Should -Be 'Block Legacy Auth; Require MFA'
     }
 
     It 'Alice and Bob are marked as having a scoped CA policy' {
