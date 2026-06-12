@@ -160,6 +160,7 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $p1.Count | Should -Be 1
         $p1[0].UserCount | Should -Be 1
         $p1[0].SavingsEUR | Should -Be 500
+        ($plan.Phases | ForEach-Object { $_.Packages }).Count | Should -Be 1
     }
 
     It 'Phase savings sums equal the input total (no double counting)' {
@@ -232,6 +233,14 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         ($plan.Phases | ForEach-Object { $_.Packages }).Count | Should -Be 0
         $plan.Totals.SavingsEUR | Should -Be 0
         $plan.Totals.EffortHours | Should -Be 0
+    }
+
+    It 'Does not drop compliance cost when the savings tag is mapped but the compliance tag is not' {
+        $rows = @( (New-Row 'a@c.com' 'DORMANT;SOME_FUTURE_COMP' '300' '74') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $plan.Unplanned.Count | Should -Be 1
+        $plan.Unplanned[0].ComplianceCostEUR | Should -Be 74
+        ($plan.Phases | Where-Object Number -eq 2).Packages[0].SavingsEUR | Should -Be 300
     }
 
     It 'Computes a band per package and a combined total band' {

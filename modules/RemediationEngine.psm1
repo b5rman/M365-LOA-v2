@@ -121,6 +121,9 @@ function Build-RemediationPlan {
         [hashtable]$Config = @{ HourlyRateEUR = [decimal]125 }
     )
 
+    # A zero rate makes every band 'none' silently -- fall back to the default so proposals are usable.
+    if (-not $Config -or -not $Config.ContainsKey('HourlyRateEUR') -or [decimal]$Config.HourlyRateEUR -le 0) { $Config = @{ HourlyRateEUR = [decimal]125 } }
+
     $actions  = $ActionData.Actions
     $overhead = [int]$ActionData.Settings.ConfirmationOverheadMin
     $rate     = [decimal]$Config.HourlyRateEUR
@@ -129,6 +132,17 @@ function Build-RemediationPlan {
     $pkgAcc  = @{}   # key -> @{ Def; Phase; Tags(HashSet); Users(List) ; SavingsEUR }
     $compAcc = @{}   # same shape, ComplianceCostEUR instead of SavingsEUR
     $unplanned = @{} # tag -> @{ Users; SavingsEUR; ComplianceCostEUR }
+
+    # Precompute lane membership once -- avoids per-row reflection lookups over $actions.
+    $savActions  = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $compActions = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($k in $actions.Keys) {
+        if ($actions[$k].PSObject.Properties['Lane'] -and $actions[$k].Lane -eq 'Compliance') {
+            [void]$compActions.Add($k)
+        } else {
+            [void]$savActions.Add($k)
+        }
+    }
 
     foreach ($row in $UserRows) {
         $tags = @("$($row.'All Tags')" -split '\s*;\s*' | Where-Object { $_ })
@@ -142,8 +156,8 @@ function Build-RemediationPlan {
             SavingsEUR = $savings
         }
 
-        $savTag  = $tags | Where-Object { $actions.ContainsKey($_) -and -not ($actions[$_].PSObject.Properties['Lane'] -and $actions[$_].Lane -eq 'Compliance') } | Select-Object -First 1
-        $compTag = $tags | Where-Object { $actions.ContainsKey($_) -and  ($actions[$_].PSObject.Properties['Lane'] -and $actions[$_].Lane -eq 'Compliance') } | Select-Object -First 1
+        $savTag  = $tags | Where-Object { $savActions.Contains($_)  } | Select-Object -First 1
+        $compTag = $tags | Where-Object { $compActions.Contains($_) } | Select-Object -First 1
 
         if ($savTag) {
             $def = $actions[$savTag]
@@ -179,7 +193,10 @@ function Build-RemediationPlan {
             [void]$compAcc[$key].Tags.Add($compTag)
             $compAcc[$key].Users.Add($userObj)
             $compAcc[$key].ComplianceCostEUR += $comp
-        } elseif ($comp -gt 0 -and -not $savTag) {
+        } elseif ($comp -gt 0) {
+            # Compliance cost and savings route independently -- a compliance cost whose tag is
+            # unmapped must surface in Unplanned even when the user's savings were claimed by a
+            # package (loud-appendix principle: money figures never vanish silently).
             $t = $tags[0]
             if (-not $unplanned.ContainsKey($t)) { $unplanned[$t] = @{ Tag = $t; Users = 0; SavingsEUR = [decimal]0; ComplianceCostEUR = [decimal]0 } }
             $unplanned[$t].Users++; $unplanned[$t].ComplianceCostEUR += $comp
