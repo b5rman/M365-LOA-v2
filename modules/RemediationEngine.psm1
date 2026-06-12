@@ -156,6 +156,11 @@ function Build-RemediationPlan {
             Name = "$($row.'Display Name')"
             Dept = "$($row.'Department')"
             SavingsEUR = $savings
+            # Detail-view enrichment (renderer's per-user modal). Property-guarded:
+            # synthetic test rows and trimmed CSVs may omit these columns.
+            Licenses      = if ($row.PSObject.Properties['Assigned Licenses']) { "$($row.'Assigned Licenses')" } else { '' }
+            AnnualCostEUR = if ($row.PSObject.Properties['Annual License Cost (EUR)']) { ConvertTo-RemDecimal $row.'Annual License Cost (EUR)' } else { [decimal]0 }
+            Rec           = if ($row.PSObject.Properties['Recommendation']) { "$($row.'Recommendation')" } else { '' }
         }
 
         $savTag  = $tags | Where-Object { $savActions.Contains($_)  } | Select-Object -First 1

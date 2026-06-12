@@ -227,6 +227,32 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         ($plan.Phases | Where-Object Number -eq 2).Packages[0].EffortHours | Should -Be 3.5
     }
 
+    It 'Enriches user entries with licenses, annual cost, and recommendation text when present' {
+        $row = [PSCustomObject]@{
+            'User Principal Name' = 'a@c.com'; 'Display Name' = 'A'; 'Department' = 'IT'
+            'All Tags' = 'DISABLED_ACCOUNT'
+            'Estimated Annual Savings (EUR)' = '500'
+            'Estimated Compliance Cost (EUR)' = '0'
+            'Assigned Licenses' = 'Microsoft 365 E3; Visio Plan 2'
+            'Annual License Cost (EUR)' = '662,16'
+            'Recommendation' = 'Account sign-in is blocked -- review whether the license can be removed.'
+        }
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
+        $u.Licenses | Should -Be 'Microsoft 365 E3; Visio Plan 2'
+        $u.AnnualCostEUR | Should -Be 662.16
+        $u.Rec | Should -BeLike '*sign-in is blocked*'
+    }
+
+    It 'Defaults enrichment fields when the columns are absent (minimal fixture rows)' {
+        $rows = @( (New-Row 'a@c.com' 'DISABLED_ACCOUNT' '500') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
+        $u.Licenses | Should -Be ''
+        $u.AnnualCostEUR | Should -Be 0
+        $u.Rec | Should -Be ''
+    }
+
     It 'Always returns all three phases, empty ones included' {
         $plan = Build-RemediationPlan -UserRows @() -ActionData $script:actionData -Config $script:cfg
         $plan.Phases.Count | Should -Be 3

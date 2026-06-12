@@ -13,12 +13,18 @@ BeforeAll {
                 'All Tags' = 'DISABLED_ACCOUNT'
                 'Estimated Annual Savings (EUR)' = '500'
                 'Estimated Compliance Cost (EUR)' = '0'
+                'Assigned Licenses' = 'Microsoft 365 E3'
+                'Annual License Cost (EUR)' = '500'
+                'Recommendation' = 'Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed.'
             }
             [PSCustomObject]@{
                 'User Principal Name' = 'b@contoso.com'; 'Display Name' = 'Bob'; 'Department' = 'IT'
                 'All Tags' = 'DORMANT;CA_COMPLIANCE'
                 'Estimated Annual Savings (EUR)' = '300'
                 'Estimated Compliance Cost (EUR)' = '74'
+                'Assigned Licenses' = 'Office 365 E1'
+                'Annual License Cost (EUR)' = '300'
+                'Recommendation' = 'No interactive sign-in for 95 days. Review whether the license is still needed.'
             }
         ) | Export-Csv -Path $userCsv -NoTypeInformation -Encoding UTF8
         $skuCsv = Join-Path $Folder "M365_SkuInventory_$Ts.csv"
@@ -125,5 +131,31 @@ Describe 'M365-RemediationPlan.ps1 -- modal and anonymization' {
     }
     It 'Ships the demo anonymization toggle' {
         $script:html3 | Should -BeLike '*DEMO_Anonymize*'
+    }
+}
+
+Describe 'M365-RemediationPlan.ps1 -- per-user drill-down' {
+    BeforeAll {
+        $script:html4 = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'userdetail'))
+    }
+    It 'Ships the user-detail modal renderer with back navigation' {
+        $script:html4 | Should -BeLike '*showUserModal*'
+        $script:html4 | Should -BeLike '*Back to package*'
+        $script:html4 | Should -BeLike '*data-back*'
+    }
+    It 'User rows are wired via data-u indices (no user data in handlers)' {
+        $script:html4 | Should -BeLike '*data-u=*'
+        $script:html4 | Should -BeLike '*u-row*'
+    }
+    It 'Carries the enrichment fields in the REMPLAN payload' {
+        $m = [regex]::Match($script:html4, 'const REMPLAN\s*=\s*(\{.*\});')
+        $plan = $m.Groups[1].Value | ConvertFrom-Json
+        $u = $plan.Phases[0].Packages | ForEach-Object { $_.Users } | Where-Object { $_.UPN -eq 'a@contoso.com' } | Select-Object -First 1
+        $u.Licenses | Should -Be 'Microsoft 365 E3'
+        $u.Rec | Should -BeLike '*sign-in is blocked*'
+        [decimal]$u.AnnualCostEUR | Should -Be 500
+    }
+    It 'Hides the assessment text in demo mode (may contain real identifiers)' {
+        $script:html4 | Should -BeLike '*Hidden in demo mode*'
     }
 }

@@ -208,6 +208,10 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
 .modal-table td{padding:5px 8px;border-bottom:1px solid rgba(255,255,255,.05)}
 .modal-table td.num{font-family:'JetBrains Mono',monospace;text-align:right;white-space:nowrap}
 .modal-table th.num{text-align:right}
+.modal-table tr.u-row{cursor:pointer}
+.modal-table tr.u-row:hover td{background:rgba(61,218,215,.07)}
+.back-link{display:inline-block;font-size:12px;color:var(--p-teal);text-decoration:none;margin-top:4px}
+.back-link:hover{text-decoration:underline}
 .comp-card{cursor:pointer;transition:all .18s}
 .comp-card:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(0,0,0,.3);border-color:rgba(255,255,255,.12)}
 main{padding:24px 32px}
@@ -456,8 +460,12 @@ function renderUnplanned() {
 // Shared renderer: works for phase packages (savings) and compliance-lane
 // packages (investment). The pool package reuses the user table as SKU rows
 // by design: UPN=partnumber, Name=friendly name, Dept='N unassigned seat(s)'.
+// State for the second-level user-detail view (back navigation re-renders the package).
+var _modalPkg = null, _modalIsComp = false, _modalUsers = [];
+
 function renderPackageModal(p, isCompliance) {
   if (!p) return;
+  _modalPkg = p; _modalIsComp = !!isCompliance;
   var save = Number(p.SavingsEUR) || 0;
   var isPool = asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0;
   var h = '<h3>' + escHtml(p.Action) + '</h3>';
@@ -499,11 +507,12 @@ function renderPackageModal(p, isCompliance) {
   var users = asArray(p.Users).slice().sort(function(a, b) {
     return (Number(b.SavingsEUR) || 0) - (Number(a.SavingsEUR) || 0);
   });
+  _modalUsers = isPool ? [] : users;  // pool rows are SKUs -- no per-user detail view
   if (users.length > 0) {
-    h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')</div>';
+    h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isPool ? '' : ' -- click a row for detail') + '</div>';
     h += '<table class="modal-table"><thead><tr><th>Name</th><th>' + (isPool ? 'Part number' : 'UPN') + '</th><th>' + (isPool ? 'Seats' : 'Dept') + '</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
-    users.forEach(function(u) {
-      h += '<tr><td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
+    users.forEach(function(u, ui) {
+      h += '<tr' + (isPool ? '' : ' class="u-row" data-u="' + ui + '"') + '><td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
     });
     h += '</tbody></table></div>';
   }
@@ -511,6 +520,41 @@ function renderPackageModal(p, isCompliance) {
   document.getElementById('modal-content').innerHTML = h;
   document.getElementById('modal-root').classList.add('open');
 }
+
+// ---- Per-user detail view (second level inside the modal) -----------------------
+// Mirrors the heatmap's user modal: licenses, costs, and the full assessment text.
+function renderUserModal(u) {
+  if (!u) return;
+  var h = '<h3>' + escHtml(u.Name) + '</h3>';
+  h += '<div class="modal-meta"><span>' + escHtml(u.UPN) + '</span>';
+  if (u.Dept) h += '<span>' + escHtml(u.Dept) + '</span>';
+  h += '</div>';
+  h += '<div class="modal-section"><div class="m-label">Assigned licenses</div><p>' +
+       (u.Licenses ? escHtml(u.Licenses) : '<span class="text-muted">not recorded in this export</span>') + '</p></div>';
+  h += '<div class="modal-section"><div class="m-label">Annual license cost</div><p>' + fmtEur(u.AnnualCostEUR) + ' &#8364;/yr</p></div>';
+  if (Number(u.SavingsEUR) > 0) {
+    h += '<div class="modal-section"><div class="m-label">Savings attributed to this package</div><p>' + fmtEur(u.SavingsEUR) + ' &#8364;/yr</p></div>';
+  }
+  if (DEMO_applied) {
+    // Recommendation text can embed real UPNs/names the demo rewrite cannot reach.
+    h += '<div class="modal-section"><div class="m-label">Assessment</div><p class="text-muted">Hidden in demo mode -- the assessment text may contain real identifiers.</p></div>';
+  } else if (u.Rec) {
+    h += '<div class="modal-section"><div class="m-label">Assessment</div><p>' + escHtml(u.Rec).split(' | ').join('<br><br>') + '</p></div>';
+  }
+  h += '<div class="modal-section"><a href="#" class="back-link" data-back="1">&#8592; Back to package</a></div>';
+  document.getElementById('modal-content').innerHTML = h;
+}
+
+function showUserModal(ui) { renderUserModal(_modalUsers[ui]); }
+
+// Delegated clicks INSIDE the modal: user-row drill-down + back navigation.
+// Indices only in data- attributes (heatmap XSS posture).
+document.getElementById('modal-content').addEventListener('click', function(e) {
+  var back = e.target.closest('[data-back]');
+  if (back) { e.preventDefault(); if (_modalPkg) renderPackageModal(_modalPkg, _modalIsComp); return; }
+  var row = e.target.closest('tr.u-row');
+  if (row) { showUserModal(parseInt(row.getAttribute('data-u'), 10)); }
+});
 
 function showPackageModal(phaseIdx, pkgIdx) {
   var ph = asArray(REMPLAN.Phases)[phaseIdx];
