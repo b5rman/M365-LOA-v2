@@ -44,6 +44,10 @@ M365-LOA-Audit-Package/
 LOA-Connection.json
 *.pfx
 
+# Engagement config (internal hourly rate for remediation payback banding --
+# never rendered in deliverables, never committed)
+LOA-Engagement.json
+
 # Generated output
 output/
 output - Copy/
