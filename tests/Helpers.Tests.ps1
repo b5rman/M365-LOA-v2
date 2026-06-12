@@ -40,6 +40,15 @@ Describe 'ConvertTo-DoubleField' {
     It 'Handles large byte values' {
         ConvertTo-DoubleField '1073741824' | Should -Be 1073741824
     }
+    It 'Preserves a leading minus sign (dot decimal)' {
+        ConvertTo-DoubleField '-3.14' | Should -Be (-3.14)
+    }
+    It 'Preserves a leading minus sign (European comma decimal)' {
+        ConvertTo-DoubleField '-3,14' | Should -Be (-3.14)
+    }
+    It 'Preserves a minus sign with currency prefix' {
+        ConvertTo-DoubleField "-$([char]0x20AC)12.50" | Should -Be (-12.5)
+    }
 }
 
 Describe 'Get-Intensity' {

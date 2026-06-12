@@ -113,7 +113,10 @@ function Get-GraphReports {
                         if ($_.Exception.Response) {
                             try { $statusCode = [int]$_.Exception.Response.StatusCode } catch { }
                         }
-                        $isRetryable = ($statusCode -eq 401) -or ($statusCode -eq 429) -or ($statusCode -ge 500 -and $statusCode -lt 600)
+                        # 401 intentionally NOT retryable: the runspace holds a fixed bearer
+                        # token, so retrying an expired/invalid token without a refresh is
+                        # futile (matches Invoke-GraphWithRetry, which also omits 401)
+                        $isRetryable = ($statusCode -eq 429) -or ($statusCode -ge 500 -and $statusCode -lt 600)
                         if ($isRetryable -and $attempt -lt $maxAttempts) {
                             $delay = $baseDelay * [Math]::Pow(2, $attempt - 1)
                             if ($statusCode -eq 429 -and $_.Exception.Response.Headers) {

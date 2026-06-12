@@ -202,12 +202,18 @@ function ConvertTo-NumericField {
 function ConvertTo-DoubleField {
     param([string]$Value)
     if (-not $Value) { return 0 }
+    # Preserve a leading minus sign -- the character strips below would silently turn
+    # a negative figure positive.
+    $negative = $Value.TrimStart().StartsWith('-')
     if ($Value -match ',\d{1,2}$' -and $Value -notmatch '\.\d') {
         $cleaned = ($Value -replace '[^\d,]','') -replace ',','.'
     } else {
         $cleaned = $Value -replace '[^\d.]',''
     }
-    if ($cleaned) { return [double]$cleaned }
+    if ($cleaned) {
+        $result = [double]$cleaned
+        return $(if ($negative) { -$result } else { $result })
+    }
     return 0
 }
 

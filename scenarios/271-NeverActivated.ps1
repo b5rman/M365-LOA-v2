@@ -43,12 +43,15 @@
         # Check how long ago the license was assigned (if available from LastLicenseChange)
         $licenseAge = ""
         if ($ctx.LastLicenseChange -and $ctx.LastLicenseChange -ne '') {
-            try {
-                $changeDate = [datetime]::Parse($ctx.LastLicenseChange)
-                $daysAgo = [int]((Get-Date) - $changeDate).TotalDays
+            # InvariantCulture/RoundtripKind + UtcNow (matches UserContext sign-in parsing):
+            # a culture-sensitive Parse against local Get-Date can misread the ISO date and
+            # shift the 14-day grace window by the machine UTC offset.
+            $changeDate = [datetime]::MinValue
+            if ([datetime]::TryParse([string]$ctx.LastLicenseChange, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$changeDate)) {
+                $daysAgo = [int]([datetime]::UtcNow - $changeDate).TotalDays
                 if ($daysAgo -lt 14) { return $null }  # Recently assigned, give them time
                 $licenseAge = " License was last changed $daysAgo days ago."
-            } catch {}
+            }
         }
 
         # Trade-off list keyed to the recommended target (E1 or Business Basic).

@@ -2709,6 +2709,33 @@ Describe 'Scenario evaluation -- 271-NeverActivated' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
+
+    It 'Suppressed by the 14-day grace window on a date-only license change (production format)' {
+        $ctx = New-BaseUserContext
+        $ctx.ActivatedPlatforms = ''
+        # UserContext stores LastLicenseChange as yyyy-MM-dd (no time, no Z)
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-5).ToString('yyyy-MM-dd')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Suppressed by the 14-day grace window on a fresh ISO-8601 UTC license change' {
+        $ctx = New-BaseUserContext
+        $ctx.ActivatedPlatforms = ''
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-5).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Fires past the grace window and reports the day count from the ISO-8601 UTC timestamp' {
+        $ctx = New-BaseUserContext
+        $ctx.ActivatedPlatforms = ''
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-40).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'NEVER_ACTIVATED'
+        $results[0].Text | Should -BeLike '*last changed 40 days ago*'
+    }
 }
 
 # ============================================================

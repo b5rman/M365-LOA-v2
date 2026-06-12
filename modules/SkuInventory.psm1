@@ -287,7 +287,13 @@ function Get-TenantSkuInventory {
             try { $dsls = [int]$cpc.DaysSinceLastSignIn } catch { }
         }
         if ($null -eq $dsls -and $cpc.LastActiveTime) {
-            try { $dsls = [int][math]::Floor(((Get-Date) - [datetime]::Parse($cpc.LastActiveTime.ToString())).TotalDays) } catch { }
+            # InvariantCulture/RoundtripKind + UtcNow (matches UserContext sign-in parsing):
+            # a culture-sensitive Parse against local Get-Date misreads non-ISO sessions and
+            # inflates the day count by the machine UTC offset.
+            $_lastActiveDt = [datetime]::MinValue
+            if ([datetime]::TryParse($cpc.LastActiveTime.ToString(), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_lastActiveDt)) {
+                $dsls = [int][math]::Floor(([datetime]::UtcNow - $_lastActiveDt).TotalDays)
+            }
         }
         if ($null -ne $dsls) {
             if ($dsls -lt 0) { $dsls = 0 }
@@ -310,13 +316,21 @@ function Get-TenantSkuInventory {
             if ($lkpCloudPcType.ContainsKey($cpcUpnKey)) { $lkpCloudPcType[$cpcUpnKey] += "; $pt" }
             else { $lkpCloudPcType[$cpcUpnKey] = $pt }
         }
-        # LastActiveTime - most recent across all Cloud PCs for this user
+        # LastActiveTime - most recent across all Cloud PCs for this user.
+        # Compare as parsed datetimes -- a lexicographic string compare breaks when the
+        # API mixes timestamp precisions/offsets; fall back to string compare only when
+        # either side fails to parse.
         if ($cpc.LastActiveTime) {
             $lat = $cpc.LastActiveTime.ToString().Trim()
             if ($lat) {
-                if (-not $lkpCloudPcLastActive.ContainsKey($cpcUpnKey) -or $lat -gt $lkpCloudPcLastActive[$cpcUpnKey]) {
-                    $lkpCloudPcLastActive[$cpcUpnKey] = $lat
+                $_replaceLat = -not $lkpCloudPcLastActive.ContainsKey($cpcUpnKey)
+                if (-not $_replaceLat) {
+                    $_newLat = [datetime]::MinValue; $_curLat = [datetime]::MinValue
+                    $_newOk = [datetime]::TryParse($lat, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_newLat)
+                    $_curOk = [datetime]::TryParse($lkpCloudPcLastActive[$cpcUpnKey], [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_curLat)
+                    $_replaceLat = if ($_newOk -and $_curOk) { $_newLat -gt $_curLat } else { $lat -gt $lkpCloudPcLastActive[$cpcUpnKey] }
                 }
+                if ($_replaceLat) { $lkpCloudPcLastActive[$cpcUpnKey] = $lat }
             }
         }
         # DeviceName - semicolon-joined for multi-CPC users
@@ -376,7 +390,17 @@ function Get-TenantSkuInventory {
                     if ($isTrial) { $ex.IsTrial = $true }
                     $ex.AllottedUnits += $allotted; $ex.ConsumedUnits += $consumed
                     if ($ex.AllottedUnits -gt 0) { $ex.CapacityPct = [math]::Round($ex.ConsumedUnits / $ex.AllottedUnits * 100, 0) }
-                    if ($subNextLifecycle -and (-not $ex.NextLifecycle -or ([datetime]$subNextLifecycle -lt [datetime]$ex.NextLifecycle))) { $ex.NextLifecycle = $subNextLifecycle }
+                    # TryParse Invariant/RoundtripKind (mirrors Add-SubscriptionToLifecycleMap):
+                    # a bare [datetime] cast is culture-sensitive and throws on a malformed
+                    # date, killing the whole Cloud Licensing load under EAP=Stop.
+                    if ($subNextLifecycle) {
+                        $_newLc = [datetime]::MinValue
+                        if ([datetime]::TryParse([string]$subNextLifecycle, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_newLc)) {
+                            $_curLc = [datetime]::MinValue
+                            $_haveCurLc = $ex.NextLifecycle -and [datetime]::TryParse([string]$ex.NextLifecycle, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_curLc)
+                            if (-not $_haveCurLc -or ($_newLc -lt $_curLc)) { $ex.NextLifecycle = $subNextLifecycle }
+                        }
+                    }
                 }
                 if ($consumed -ge $allotted -and $allotted -gt 0) {
                     try {
