@@ -88,6 +88,15 @@ const headerCell = (text, width) => cell(text, {
   bold: true, shading: LIGHT_BG, color: PURPLE, width, size: 18
 });
 
+// Defensive cap on cell text length: a pathological field in the input JSON
+// (corrupted export, runaway rec text) must not bloat the docx or hang layout.
+// 2000 chars comfortably exceeds any legitimate recommendation text.
+const MAX_CELL_TEXT = 2000;
+function capText(v) {
+  const s = String(v ?? '');
+  return s.length > MAX_CELL_TEXT ? s.slice(0, MAX_CELL_TEXT) + '…' : s;
+}
+
 // Build a simple two-column key-value table
 function kvTable(items, labelWidth = 5500, valueWidth = 3860) {
   const totalWidth = labelWidth + valueWidth;
@@ -97,7 +106,7 @@ function kvTable(items, labelWidth = 5500, valueWidth = 3860) {
     rows: items.filter(([k, v]) => v != null && v !== '').map(([k, v]) => new TableRow({
       children: [
         cell(k, { width: labelWidth, bold: true, size: 18, shading: LIGHT_BG }),
-        cell(String(v), { width: valueWidth, size: 18 })
+        cell(capText(v), { width: valueWidth, size: 18 })
       ]
     }))
   });
@@ -114,7 +123,7 @@ function dataTable(headers, rows, widths) {
         children: headers.map((h, i) => headerCell(h, widths[i]))
       }),
       ...rows.map(row => new TableRow({
-        children: row.map((val, i) => cell(String(val ?? ''), { width: widths[i], size: 18 }))
+        children: row.map((val, i) => cell(capText(val), { width: widths[i], size: 18 }))
       }))
     ]
   });

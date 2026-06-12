@@ -378,9 +378,11 @@ function Export-LicenseOptimizationXlsx {
             [PSCustomObject]@{
                 'Recommendation Category' = $_.Name
                 'User Count'              = $_.Count
-                'Annual Cost (EUR)'       = [math]::Round($annualCost, 2)
+                # Header must say what the value IS: this sums Estimated Annual Savings,
+                # not license cost -- the old 'Annual Cost (EUR)' label misled customers
+                'Estimated Annual Savings (EUR)' = [math]::Round($annualCost, 2)
             }
-        } | Sort-Object 'Annual Cost (EUR)' -Descending
+        } | Sort-Object 'Estimated Annual Savings (EUR)' -Descending
 
     if ($recPivot.Count -gt 0) {
         $recPivot | Export-Excel -Path $xlFile -WorksheetName "Recommendations" `

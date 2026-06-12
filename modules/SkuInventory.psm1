@@ -18,6 +18,9 @@ function Add-SubscriptionToLifecycleMap {
     $subStatus      = $Subscription['status']
     $subLifecycle   = $Subscription['nextLifecycleDateTime']
     $isActiveStatus = $subStatus -in @('Enabled','Active','Warning')
+    # companySubscription.isTrial (Graph v1.0): only active-status subscriptions
+    # contribute -- a lapsed trial next to a live paid sub must not flag the SKU
+    $subIsTrial     = ($isActiveStatus -and $Subscription['isTrial'] -eq $true)
     if ($Map.ContainsKey($sku)) {
         $existing = $Map[$sku]
         $stateRank = @{ 'Enabled' = 0; 'Active' = 0; 'Warning' = 1; 'Suspended' = 2; 'LockedOut' = 3; 'Expired' = 4 }
@@ -38,12 +41,14 @@ function Add-SubscriptionToLifecycleMap {
             }
         }
         $existing.TotalLicenses += [int]($Subscription['totalLicenses'])
+        if ($subIsTrial) { $existing.IsTrial = $true }
     } else {
         $Map[$sku] = @{
             Status         = $subStatus
             NextLifecycle  = if ($isActiveStatus) { $subLifecycle } else { $null }
             TotalLicenses  = [int]($Subscription['totalLicenses'])
             SubscriptionId = $Subscription['id']
+            IsTrial        = $subIsTrial
         }
     }
 }

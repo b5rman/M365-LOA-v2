@@ -128,5 +128,49 @@ Describe 'Add-SubscriptionToLifecycleMap (subscription lifecycle aggregation)' {
             $map['SPB'].NextLifecycle | Should -Match '^2027-03-01'
             $map['SPB'].TotalLicenses | Should -Be 105
         }
+
+        It 'Captures isTrial from an active trial subscription (companySubscription.isTrial)' {
+            $map = @{}
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'TRIAL_SKU'; status = 'Enabled'; isTrial = $true
+                nextLifecycleDateTime = '2026-07-01T00:00:00Z'; totalLicenses = 25; id = 't1'
+            }
+            $map['TRIAL_SKU'].IsTrial | Should -BeTrue
+        }
+
+        It 'A lapsed trial next to a live paid sub does not flag the SKU as trial' {
+            $map = @{}
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'SPB'; status = 'Expired'; isTrial = $true
+                nextLifecycleDateTime = '2026-01-01T00:00:00Z'; totalLicenses = 25; id = 'old-trial'
+            }
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'SPB'; status = 'Enabled'; isTrial = $false
+                nextLifecycleDateTime = '2027-02-27T00:00:00Z'; totalLicenses = 280; id = 'paid'
+            }
+            $map['SPB'].IsTrial | Should -BeFalse
+        }
+
+        It 'An active trial seen second still flags an already-mapped SKU' {
+            $map = @{}
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'SPB'; status = 'Enabled'; isTrial = $false
+                nextLifecycleDateTime = '2027-02-27T00:00:00Z'; totalLicenses = 280; id = 'paid'
+            }
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'SPB'; status = 'Enabled'; isTrial = $true
+                nextLifecycleDateTime = '2026-07-01T00:00:00Z'; totalLicenses = 25; id = 'trial'
+            }
+            $map['SPB'].IsTrial | Should -BeTrue
+        }
+
+        It 'IsTrial defaults to false when the subscription has no isTrial key' {
+            $map = @{}
+            Add-SubscriptionToLifecycleMap -Map $map -Subscription @{
+                skuPartNumber = 'SPB'; status = 'Enabled'
+                nextLifecycleDateTime = '2027-02-27T00:00:00Z'; totalLicenses = 280; id = 'paid'
+            }
+            $map['SPB'].IsTrial | Should -BeFalse
+        }
     }
 }

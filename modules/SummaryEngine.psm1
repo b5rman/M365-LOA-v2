@@ -337,7 +337,10 @@ function Build-ExecutiveSummary {
             if ($daysLeft -le 90 -or $sub.Status -ne 'Enabled') {
                 $friendly = Resolve-SkuFriendlyName $partNum
                 $seats = if ($skuObj) { "$($skuObj.ConsumedUnits)/$($skuObj.PrepaidUnits.Enabled + $skuObj.PrepaidUnits.Warning)" } else { "" }
-                & $addRow "Sub" $friendly $seats $sub.Status "${daysLeft}d"
+                # '(Trial)' marker lets the heatmap split warning-tier (trial/suspended)
+                # from informational-tier (healthy auto-renewal) without a schema change
+                $statusDisplay = if ($sub.IsTrial) { "$($sub.Status) (Trial)" } else { $sub.Status }
+                & $addRow "Sub" $friendly $seats $statusDisplay "${daysLeft}d"
             }
         }
     }

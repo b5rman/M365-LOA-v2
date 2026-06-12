@@ -331,6 +331,25 @@ $_tagDisplayMap = @{
     'PURVIEW_DLP_OVERLAP'  = 'Compliance Posture Review'
     'PURVIEW_DLP_SCOPE'    = 'Compliance Posture Review'
     'PURVIEW_DLP_EXCLUDED' = 'Compliance Posture Review'
+    # 2026-06-12 audit: tags below were emitted by scenarios but missing here, so their
+    # bubbles silently did not render. Keep in lockstep with $_tagColorAssignment AND with
+    # every rec.Tag (or scenario-level fallback Tag) in scenarios/*.ps1.
+    'DEVICE_ACCOUNT'       = 'Device Account Review'
+    'DISABLED_SHARED_MAILBOX' = 'Disabled Shared Mailbox'
+    'SHARED_MBX_CANDIDATE' = 'Shared Mailbox Candidate'
+    'INTUNE_DEVICE_STALE'  = 'Stale Intune Device'
+    'INTUNE_DEVICE_NEVER_SYNCED' = 'Never-Synced Intune Device'
+    'E5_CONSOLIDATION'     = 'E5 Consolidation'
+    'E3_TO_BP'             = 'E3 to Business Premium'
+    'BIZ_PREMIUM_INVERSION'= 'Business Premium Inversion'
+    'BIZ_PURVIEW_WASTE'    = 'Purview Add-On Review'
+    'BIZ_PURVIEW_REVIEW'   = 'Purview Add-On Review'
+    'DUPLICATE_NOTE'       = 'Duplicate Review'
+    'LICENSE_ERROR'        = 'License Error'
+    # Scenario-level fallback tags (used when a rec path leaves rec.Tag unset)
+    'COPILOT'              = 'Copilot Adoption'
+    'CLOUD_PC'             = 'Cloud PC Review'
+    'STORAGE_WARNING'      = 'Storage Warning'
 }
 
 $userData = foreach ($r in $rows) {
@@ -808,11 +827,18 @@ $groupJs = @($groupRows | ForEach-Object {
 # ── Subscription lifecycle alerts from exec CSV ──────────────────────────────
 $subAlerts = @($summaryRows | Where-Object { $_.'Tier' -eq 'Sub' } | ForEach-Object {
     $daysStr = $_.'Pct of Spend' -replace '[^-\d]',''
+    $statusRaw = [string]$_.'Annual Amount (EUR)'    # "Suspended", "Warning", "Enabled", "Enabled (Trial)"
+    $days = if ($daysStr -ne '') { [int]$daysStr } else { 0 }  # guard empty-string coercion
     [PSCustomObject]@{
         sku    = $_.'Category'
         seats  = $_.'Users'          # e.g. "487/497"
-        status = $_.'Annual Amount (EUR)'    # "Suspended", "Warning", "Enabled"
-        days   = if ($daysStr -ne '') { [int]$daysStr } else { 0 }  # guard empty-string coercion
+        status = ($statusRaw -replace '\s*\(Trial\)','')
+        trial  = ($statusRaw -match '\(Trial\)')
+        days   = $days
+        # Renewal date as a planning cue for healthy auto-renewing subs (seat
+        # reductions must land before this date) -- computed at report time;
+        # $null for already-expired rows where a past date would mislead
+        renewDate = if ($days -ge 0) { (Get-Date).AddDays($days).ToString('dd/MM/yyyy') } else { $null }
     }
 } | Sort-Object days)
 
@@ -952,6 +978,13 @@ $_tagColorAssignment = @{
     'ROOM_EQUIPMENT'='steel'
     # Data gaps
     'DATA_GAP'='muted'
+    # 2026-06-12 audit additions -- keep in lockstep with $_tagDisplayMap
+    'DEVICE_ACCOUNT'='steel'; 'SHARED_MBX_CANDIDATE'='steel'; 'DUPLICATE_NOTE'='steel'
+    'INTUNE_DEVICE_STALE'='gold'; 'INTUNE_DEVICE_NEVER_SYNCED'='gold'
+    'E3_TO_BP'='purple'; 'BIZ_PREMIUM_INVERSION'='purple'
+    'BIZ_PURVIEW_WASTE'='steel'; 'BIZ_PURVIEW_REVIEW'='steel'
+    'LICENSE_ERROR'='peach'
+    'COPILOT'='dteal'; 'CLOUD_PC'='gold'; 'STORAGE_WARNING'='pink'
 }
 $_tagStyleMap = @{}
 foreach ($tag in $_tagColorAssignment.Keys) {
@@ -1503,24 +1536,43 @@ function renderSubAlerts() {
   // Show the Subscription Alerts tab button
   const tabBtn = document.getElementById('sub-alerts-tab-btn');
   if (tabBtn) tabBtn.style.display = '';
-  const rows = SUB_ALERTS.map(s => {
+  // Two tiers: warning (trials, suspended/warning/expired -- needs action) vs
+  // informational (healthy Enabled auto-renewal -- a planning cue, not an alert).
+  // Never hide data: every row still renders, only the urgency styling differs.
+  const isInfoRow = s => s.status === 'Enabled' && !s.trial && s.days >= 0;
+  const warnAlerts = SUB_ALERTS.filter(s => !isInfoRow(s));
+  const infoAlerts = SUB_ALERTS.filter(isInfoRow);
+  const renderRow = s => {
     const isExp   = s.status === 'Suspended' || s.days < 0;
     const isWarn  = s.status === 'Warning';
-    const color   = isExp ? '#ef6ea7' : isWarn ? '#ff9f80' : '#3ddad7';
-    const bgColor = isExp ? 'rgba(239,110,167,.10)' : isWarn ? 'rgba(255,159,128,.10)' : 'rgba(61,218,215,.08)';
-    const badge   = isExp ? 'Suspended' : isWarn ? 'Warning' : 'Expiring';
+    const isTrial = !!s.trial;
+    const isInfo  = isInfoRow(s);
+    const color   = isInfo ? '#6a6a8e' : isExp ? '#ef6ea7' : isWarn ? '#ff9f80' : '#3ddad7';
+    const bgColor = isInfo ? 'rgba(106,106,142,.08)' : isExp ? 'rgba(239,110,167,.10)' : isWarn ? 'rgba(255,159,128,.10)' : 'rgba(61,218,215,.08)';
+    const badge   = isInfo ? 'Renewal' : isExp ? (s.days < 0 ? 'Expired' : 'Suspended') : isWarn ? 'Warning' : isTrial ? 'Trial' : 'Expiring';
     const daysAbs = Math.abs(s.days);
-    const daysText = s.days < 0 ? `expired ${daysAbs}d ago` : `${daysAbs}d remaining`;
+    const daysText = isInfo
+      ? (s.renewDate ? `renews ${escHtml(s.renewDate)}` : `renews in ${daysAbs}d`)
+      : (s.days < 0 ? `expired ${daysAbs}d ago` : `${daysAbs}d remaining`);
     return `<div style="display:flex;align-items:center;gap:12px;padding:8px 14px;background:${bgColor};border-left:3px solid ${color};border-radius:6px;margin-bottom:6px">
       <span style="font-weight:600;color:${color};font-size:11px;min-width:70px;text-transform:uppercase">${badge}</span>
       <span style="flex:1;font-size:13px">${escHtml(s.sku)}</span>
       <span style="font-size:12px;color:var(--text-secondary)">${escHtml(s.seats)} seats</span>
       <span style="font-size:12px;font-weight:600;color:${color}">${daysText}</span>
     </div>`;
-  }).join('');
+  };
+  const warnRows = warnAlerts.map(renderRow).join('');
+  const infoRows = infoAlerts.map(renderRow).join('');
+  const headerNote = warnAlerts.length
+    ? `${warnAlerts.length} SKU(s) require attention`
+    : 'no subscriptions require attention';
+  const infoBlock = infoAlerts.length
+    ? `<div style="margin-top:14px"><div style="font-size:11px;font-weight:600;color:#6a6a8e;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Upcoming auto-renewals (${infoAlerts.length}) -- plan seat reductions before these dates</div>${infoRows}</div>`
+    : '';
   box.innerHTML = `<div class="card" style="margin-bottom:20px">
-    <h3 style="color:var(--p-pink)">Subscription Alerts <span style="font-size:12px;font-weight:400;color:#6a6a8e;margin-left:8px">${SUB_ALERTS.length} SKU(s) require attention</span></h3>
-    <div style="margin-top:12px">${rows}</div>
+    <h3 style="color:var(--p-pink)">Subscription Alerts <span style="font-size:12px;font-weight:400;color:#6a6a8e;margin-left:8px">${headerNote}</span></h3>
+    <div style="margin-top:12px">${warnRows || '<div style="font-size:13px;color:var(--text-secondary);padding:4px 14px">No expiring, trial, or suspended subscriptions detected.</div>'}</div>
+    ${infoBlock}
   </div>`;
 }
 
