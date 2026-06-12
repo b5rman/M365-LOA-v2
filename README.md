@@ -497,7 +497,37 @@ App registration\
 
 ## Version
 
-Current: **v0.8.8**
+Current: **v0.9.0**
+
+### v0.9.0 — Remediation deliverables: phased work plan, dashboard, and proposal document
+
+The audit now converts directly into a remediation engagement. Every run additionally produces
+two **standalone remediation deliverables** built from a new plan engine:
+
+- **`RemediationEngine.psm1` + `remediation/RemediationActions.json`** — a pure transform that
+  turns the audit's per-user findings into a phased work plan: Phase 1 quick wins (no user
+  interaction, incl. an unassigned-seat true-down package with renewal deadlines), Phase 2
+  verification-gated right-sizing (with per-user verification questions), Phase 3 structural
+  projects, plus a separate compliance-investment lane. Single-claimant rule guarantees the
+  plan's user savings always reconcile exactly with the assessment report; unmapped tags
+  surface loudly in an "unplanned findings" appendix instead of vanishing. Effort estimates
+  per package (scoping-grade) and payback bands (< 1 month / quarter / year) computed from an
+  internal hourly rate in the **gitignored `LOA-Engagement.json`** — the rate and engagement
+  prices are never rendered in any deliverable
+- **`M365_RemediationPlan_<ts>.html`** (`M365-RemediationPlan.ps1`) — proposal dashboard:
+  KPI header, three phase columns of package cards (savings, hours, payback badge, risk,
+  true-down deadline chips), click-through package modals with per-user drill-down (licenses,
+  costs, and the assessment text rendered in the heatmap's tag-bubble format), compliance
+  lane, `?demo=1` anonymization for sales decks
+- **`M365_RemediationProposal_<ts>.docx`** (`M365-RemediationDoc.ps1` + `remediation-doc.js`)
+  — the printable proto-statement-of-work: executive payback summary, a page per phase with
+  package tables and per-package steps/prerequisites/verification questions, compliance
+  investment section, prerequisites & assumptions, methodology footnote, and an editable
+  "proposed next step" closing page for the account manager
+- **`modules/TagDisplay.psm1`** — tag label/colour maps extracted from the heatmap into a
+  single shared source consumed by both dashboards (lockstep-tested)
+- Both deliverables regenerate from any past output folder without tenant access
+- **Test coverage**: 432 → 505 Pester tests
 
 ### v0.8.8 — Sprint 4: report-gate correctness, customer-visible fixes, scenario dedupe, security hygiene
 
