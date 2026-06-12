@@ -572,8 +572,10 @@ if (-not (Test-Path $docxModulePath)) {
     Push-Location $scriptDir
     # Capture install output so it can be surfaced on failure -- silencing npm's stderr with
     # Out-Null made install failures (proxy, registry, EACCES) undiagnosable in the field.
-    $npmOut = & npm install $docxPin --save 2>&1
-    Pop-Location
+    # try/finally: a terminating npm error must not leave the caller (the orchestrator
+    # session) stranded in this directory
+    try { $npmOut = & npm install $docxPin --save 2>&1 }
+    finally { Pop-Location }
     if (-not (Test-Path $docxModulePath)) {
         if ($npmOut) { Write-Host ($npmOut | Out-String) -ForegroundColor DarkRed }
         Write-Error "Failed to install '$docxPin' npm package. Run 'npm install $docxPin' manually in $scriptDir then retry."

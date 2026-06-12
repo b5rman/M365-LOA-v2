@@ -29,6 +29,9 @@ $ErrorActionPreference = 'Stop'
 
 # ── Validate cover image path ─────────────────────────────────────────────────
 # KEEP IN SYNC with LogoPath validation in M365-AssessmentDoc.ps1
+# NOTE: Write-Error + return here is non-fatal BY DESIGN (matches AssessmentDoc):
+# it exits this script without tripping the orchestrator's catch -- the audit run
+# must never fail over an optional cover image. The node-failure path DOES throw.
 if ($LogoPath) {
     if (-not (Test-Path -LiteralPath $LogoPath -PathType Leaf)) {
         Write-Error "Cover image not found: $LogoPath"
@@ -193,8 +196,10 @@ if (-not (Test-Path $docxModulePath)) {
     Push-Location $scriptDir
     # Capture install output so it can be surfaced on failure -- silencing npm's stderr with
     # Out-Null made install failures (proxy, registry, EACCES) undiagnosable in the field.
-    $npmOut = & npm install $docxPin --save 2>&1
-    Pop-Location
+    # try/finally: a terminating npm error must not leave the caller (the orchestrator
+    # session) stranded in this directory
+    try { $npmOut = & npm install $docxPin --save 2>&1 }
+    finally { Pop-Location }
     if (-not (Test-Path $docxModulePath)) {
         if ($npmOut) { Write-Host ($npmOut | Out-String) -ForegroundColor DarkRed }
         Write-Error "Failed to install '$docxPin' npm package. Run 'npm install $docxPin' manually in $scriptDir then retry."

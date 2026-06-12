@@ -276,7 +276,7 @@ function packageDetails(pkgs) {
   for (const pkg of pkgs) {
     const runs = [txt(capText(pkg.Action), { bold: true, color: DARK, size: 20 })];
     out.push(para(runs, { after: 40 }));
-    if (pkg.Steps) {
+    if (pkg.Steps && String(pkg.Steps).trim() !== '') {
       out.push(para([txt(capText(pkg.Steps), { color: GREY, size: 18 })], { after: 40 }));
     }
     const prereqs = asArray(pkg.Prerequisites).filter(p => p != null && String(p).trim() !== '');
