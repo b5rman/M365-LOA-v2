@@ -1,0 +1,80 @@
+# RemediationPlanHtml.Tests.ps1 -- smoke tests for the M365-RemediationPlan.ps1 renderer.
+# Fixture-driven: tiny CSVs in TestDrive (must NOT depend on the gitignored output/ folder).
+BeforeAll {
+    $script:scriptPath = "$PSScriptRoot\..\M365-RemediationPlan.ps1"
+
+    function script:New-FixtureRun {
+        param([string]$Folder, [string]$Ts = '20990101_000000')
+        New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+        $userCsv = Join-Path $Folder "M365_LicenseOptimization_$Ts.csv"
+        @(
+            [PSCustomObject]@{
+                'User Principal Name' = 'a@contoso.com'; 'Display Name' = 'Alice <Sales>'; 'Department' = 'Sales'
+                'All Tags' = 'DISABLED_ACCOUNT'
+                'Estimated Annual Savings (EUR)' = '500'
+                'Estimated Compliance Cost (EUR)' = '0'
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'b@contoso.com'; 'Display Name' = 'Bob'; 'Department' = 'IT'
+                'All Tags' = 'DORMANT;CA_COMPLIANCE'
+                'Estimated Annual Savings (EUR)' = '300'
+                'Estimated Compliance Cost (EUR)' = '74'
+            }
+        ) | Export-Csv -Path $userCsv -NoTypeInformation -Encoding UTF8
+        $skuCsv = Join-Path $Folder "M365_SkuInventory_$Ts.csv"
+        @(
+            [PSCustomObject]@{
+                'SkuPartNumber' = 'SPE_E3'; 'Friendly Name' = 'Microsoft 365 E3'; 'AppliesTo' = 'User'
+                'Total' = 100; 'ConsumedUnits' = 95; 'Available' = 5
+                'Monthly Unit Price (EUR)' = '33.10'
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+        ) | Export-Csv -Path $skuCsv -NoTypeInformation -Encoding UTF8
+        return $Folder
+    }
+
+    function script:Invoke-Renderer {
+        param([string]$Folder, [string]$TenantName = 'Contoso & Co')
+        & $script:scriptPath -OutputFolder $Folder -TenantName $TenantName *> $null
+        $html = Get-ChildItem $Folder -Filter 'M365_RemediationPlan_*.html' | Select-Object -First 1
+        if (-not $html) { throw 'renderer produced no HTML file' }
+        return (Get-Content $html.FullName -Raw)
+    }
+}
+
+Describe 'M365-RemediationPlan.ps1 -- scaffold' {
+    It 'Generates M365_RemediationPlan_<ts>.html with the run timestamp from the user CSV' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'run1')
+        & $script:scriptPath -OutputFolder $folder -TenantName 'Contoso' *> $null
+        Test-Path (Join-Path $folder 'M365_RemediationPlan_20990101_000000.html') | Should -BeTrue
+    }
+
+    It 'Injects the plan as a single-line REMPLAN JS const that round-trips through ConvertFrom-Json' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'run2')
+        $html = Invoke-Renderer -Folder $folder
+        $m = [regex]::Match($html, 'const REMPLAN\s*=\s*(\{.*\});')
+        $m.Success | Should -BeTrue
+        $plan = $m.Groups[1].Value | ConvertFrom-Json
+        $plan.Totals.SavingsEUR | Should -BeGreaterThan 0
+        @($plan.Phases).Count | Should -Be 3
+    }
+
+    It 'HTML-escapes the PS-interpolated tenant display name (S1 contract)' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'run3')
+        $html = Invoke-Renderer -Folder $folder -TenantName '<script>alert(1)</script>'
+        $html | Should -Not -BeLike '*<script>alert(1)</script>*'
+        $html | Should -BeLike '*&lt;script&gt;alert(1)&lt;/script&gt;*'
+    }
+
+    It 'Carries the defense-in-depth CSP meta tag' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'run4')
+        $html = Invoke-Renderer -Folder $folder
+        $html | Should -BeLike '*http-equiv="Content-Security-Policy"*'
+        $html | Should -BeLike "*object-src 'none'*"
+    }
+
+    It 'Fails with a clear error when no LicenseOptimization CSV exists' {
+        $empty = Join-Path $TestDrive 'empty'; New-Item -ItemType Directory $empty -Force | Out-Null
+        { & $script:scriptPath -OutputFolder $empty -TenantName 'X' *> $null } | Should -Throw '*LicenseOptimization*'
+    }
+}
