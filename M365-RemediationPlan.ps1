@@ -324,8 +324,10 @@ function escHtml(s) {
 function asArray(x) { return x == null ? [] : (Array.isArray(x) ? x : [x]); }
 
 function fmtEur(n) {
-  // de-DE grouping to match generate-report.js euro formatting (1.234,56)
-  return Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // de-DE grouping to match generate-report.js euro formatting (1.234,56).
+  // parseFloat + isNaN guard: a malformed field must render 0,00 -- not the string 'NaN'.
+  var v = parseFloat(n);
+  return (isNaN(v) ? 0 : v).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function fmtHours(n) {
@@ -540,7 +542,7 @@ document.getElementById('compliance').addEventListener('click', function(e) {
 // deterministic first-encounter index assignment per unique UPN via
 // DEMO_GetCharacterName(), and '<character>@redacted.local' UPN rewriting.
 // KEEP IN SYNC with anonymize_heatmap.py expectations.
-const DEMO_CHARACTER_NAMES = ['Tony Stark', 'Steve Rogers', 'Natasha Romanoff', 'Bruce Banner', 'Peter Parker', 'Wanda Maximoff', 'Stephen Strange', 'Carol Danvers', 'Scott Lang', 'Hope Van Dyne', 'Sam Wilson', 'Bucky Barnes', 'Clint Barton', 'Nick Fury', 'Maria Hill', 'Pepper Potts', 'Happy Hogan', 'May Parker', 'Shuri Udaku', 'Okoye Milaje', 'Peter Quill', 'Gamora Zen', 'Drax Destroyer', 'Rocket Raccoon', 'Groot Flora', 'Nebula Luphomoid', 'Mantis Empath', 'Thor Odinson', 'Loki Laufeyson', 'Valkyrie Brunnhilde', 'Heimdall Watcher', 'Jane Foster', 'Darcy Lewis', 'Erik Selvig', 'Matt Murdock', 'Jessica Jones', 'Luke Cage', 'Danny Rand', 'Frank Castle', 'Wade Wilson'];
+var DEMO_CHARACTER_NAMES = ['Tony Stark', 'Steve Rogers', 'Natasha Romanoff', 'Bruce Banner', 'Peter Parker', 'Wanda Maximoff', 'Stephen Strange', 'Carol Danvers', 'Scott Lang', 'Hope Van Dyne', 'Sam Wilson', 'Bucky Barnes', 'Clint Barton', 'Nick Fury', 'Maria Hill', 'Pepper Potts', 'Happy Hogan', 'May Parker', 'Shuri Udaku', 'Okoye Milaje', 'Peter Quill', 'Gamora Zen', 'Drax Destroyer', 'Rocket Raccoon', 'Groot Flora', 'Nebula Luphomoid', 'Mantis Empath', 'Thor Odinson', 'Loki Laufeyson', 'Valkyrie Brunnhilde', 'Heimdall Watcher', 'Jane Foster', 'Darcy Lewis', 'Erik Selvig', 'Matt Murdock', 'Jessica Jones', 'Luke Cage', 'Danny Rand', 'Frank Castle', 'Wade Wilson'];
 var DEMO_nameMap = {};
 var DEMO_nameIndex = 0;
 function DEMO_GetCharacterName(key) {
@@ -552,7 +554,12 @@ function DEMO_GetCharacterName(key) {
   return DEMO_nameMap[key];
 }
 
+var DEMO_applied = false;
 function DEMO_Anonymize() {
+  // Idempotence guard: a second pass would read the already-rewritten
+  // @redacted.local UPNs as new keys and hand every user a fresh character.
+  if (DEMO_applied) { return; }
+  DEMO_applied = true;
   function anonPackageUsers(p) {
     // Pool package rows are SKU names, not personal data -- never rewrite them.
     if (asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0) return;
