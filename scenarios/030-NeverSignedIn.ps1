@@ -51,7 +51,7 @@
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
             $rec.Category = 'Automation Account'
             $rec.Priority = 28  # wins over base NEVER_SIGNED_IN (30) for primary category
-            $rec.Text = "AUTOMATION ACCOUNT - $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Text = "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = 'Medium'
             $rec.Tier       = 1
@@ -69,7 +69,7 @@
             # Full workload summary for consultant reference
             $wlSummary = " Workload activity (last ${rpd}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
             $rec = [Recommendation]::new()
-            $rec.Text = "NEVER SIGNED IN - no interactive sign-in on record, however activity was detected in $reportPeriod ($activityStr). The sign-in record may have expired from Entra logs. Review account usage.$wlSummary"
+            $rec.Text = "No interactive sign-in on record, however activity was detected in $reportPeriod ($activityStr). The sign-in record may have expired from Entra logs. Review account usage.$wlSummary"
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 1
@@ -110,7 +110,7 @@
                 $rec.Text = "$activityLine$signInQualifier$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                 $rec.Savings = $ctx.AnnualCost
             } else {
-                $rec.Text = "$activityLine$signInQualifier No financial impact - cleanup candidate."
+                $rec.Text = "$activityLine$signInQualifier No financial impact -- cleanup candidate."
                 $rec.Savings = 0
             }
             $rec.Confidence = 'High'

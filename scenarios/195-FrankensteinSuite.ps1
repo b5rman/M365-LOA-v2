@@ -8,6 +8,11 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # Disabled accounts already get a Tier-1/Tier-3 finding from 010 (every disabled+
+        # licensed path emits one); a right-sizing rec on top contradicts it and
+        # double-claims savings. 010 also emits INACTIVE_HOLD/DISABLED_SHARED_MAILBOX/
+        # etc., which the DISABLED_ACCOUNT suppression below never matched.
+        if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
         # Shared mailboxes and room/equipment mailboxes shouldn't carry user licenses
         # at all -- the right finding is shared-mailbox cleanup (scenarios 020/160),

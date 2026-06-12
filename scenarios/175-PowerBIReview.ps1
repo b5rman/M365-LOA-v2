@@ -47,8 +47,20 @@
             }
         }
 
-        # Path 3: PPU + Pro overlap - PPU is superset of Pro
-        if ($hasPbiPPU -and $hasPbiPro) {
+        # Path 3: PPU + Pro overlap - PPU is superset of Pro.
+        # Single-claimant rule: skip when 070 already flagged the standalone Pro as
+        # duplicate-of-suite (FlaggedSkus metadata) -- e.g. an E5 + PPU + Pro user
+        # would otherwise have the same Pro cost claimed twice.
+        $_proClaimedByDup = $false
+        foreach ($dupTag in @('DUPLICATE', 'DUPLICATE_REVIEW')) {
+            if (-not $priorResults.ContainsKey($dupTag)) { continue }
+            foreach ($dupRec in $priorResults[$dupTag]) {
+                if ($dupRec.Metadata -and $dupRec.Metadata.ContainsKey('FlaggedSkus') -and
+                    ([string[]]$dupRec.Metadata['FlaggedSkus']) -contains 'POWER_BI_PRO') { $_proClaimedByDup = $true; break }
+            }
+            if ($_proClaimedByDup) { break }
+        }
+        if ($hasPbiPPU -and $hasPbiPro -and -not $_proClaimedByDup) {
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_OVERLAP'

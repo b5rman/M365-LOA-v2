@@ -38,10 +38,10 @@
 
         $rec = [Recommendation]::new()
         if ($nhSavingsAnnual -gt 0) {
-            $rec.Text = "NON-HUMAN ACCOUNT REVIEW - $nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2'))/yr"
+            $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2'))/yr"
             $rec.Savings = $nhSavingsAnnual
         } else {
-            $rec.Text = "NON-HUMAN ACCOUNT REVIEW - $nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+            $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
             $rec.Savings = 0
         }
         $rec.Confidence = 'High'; $rec.Tier = 2

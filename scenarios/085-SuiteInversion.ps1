@@ -6,6 +6,11 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # Disabled accounts already get a Tier-1/Tier-3 finding from 010 (every disabled+
+        # licensed path emits one); a right-sizing rec on top contradicts it and
+        # double-claims savings. 010 also emits INACTIVE_HOLD/DISABLED_SHARED_MAILBOX/
+        # etc., which the DISABLED_ACCOUNT suppression below never matched.
+        if (-not $ctx.IsAccountEnabled) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
         # Suppress if already flagged for removal by Tier 1
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or

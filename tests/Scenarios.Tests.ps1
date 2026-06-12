@@ -3285,3 +3285,146 @@ Describe 'Logic-audit regressions -- suppression and savings fixes' {
         ($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }).Count | Should -Be 0
     }
 }
+
+# ============================================================
+# Sprint 4 T4 regressions -- M7 disabled-account guard, M8 PBI
+# single-claimant dedupe, M9 advisory-tone prefixes
+# ============================================================
+Describe 'Sprint 4 T4 -- M7 disabled-account guard on right-sizers' {
+    BeforeAll {
+        $script:t4Tenant = New-TestTenantContext
+    }
+
+    It 'Right-sizers carry the IsAccountEnabled early guard (source check)' {
+        foreach ($n in @('085-SuiteInversion','095-Shelfware','185-BundleConsolidation',
+                         '195-FrankensteinSuite','200-EntraP2Downgrade','230-DefenderOverlap','240-PowerBIProWaste')) {
+            $src = Get-Content "$PSScriptRoot\..\scenarios\$n.ps1" -Raw
+            $src | Should -Match '-not \$ctx\.IsAccountEnabled\) \{ return \$null \}' -Because "$n must skip disabled accounts (010 already claims them)"
+        }
+    }
+
+    It '115 suppresses the overlap note on a disabled account but keeps LICENSE_ERROR' {
+        $s115 = $script:allScenarios | Where-Object { $_.Tag -eq 'OVERLAPPING' }
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.HasOverlap = $true
+        $ctx.OverlappingSkus = 'SPE_E3'
+        $ctx.LicenseGroups = 'LicGroup-E3'
+        $ctx.LicenseErrors = 'MutuallyExclusiveViolation'
+        $results = Invoke-Scenarios -Scenarios @($s115) -Context $ctx -TenantContext $script:t4Tenant
+        @($results | Where-Object { $_.Tag -eq 'OVERLAPPING' }).Count | Should -Be 0
+        @($results | Where-Object { $_.Tag -eq 'LICENSE_ERROR' }).Count | Should -Be 1
+    }
+
+    It '085 does not fire for a disabled E3 + add-on user (behavioral M7 check)' {
+        $s085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.SkuList = @('SPE_E3', 'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE')
+        $results = Invoke-Scenarios -Scenarios @($s085) -Context $ctx -TenantContext $script:t4Tenant
+        $results.Count | Should -Be 0
+    }
+
+    It '240 fires for an enabled E5 user with standalone Power BI Pro' {
+        $s240 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'POWER_BI_PRO')
+        $results = Invoke-Scenarios -Scenarios @($s240) -Context $ctx -TenantContext $script:t4Tenant
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It '240 does not fire for the same user when the account is disabled (M7)' {
+        $s240 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'POWER_BI_PRO')
+        $ctx.IsAccountEnabled = $false
+        $results = Invoke-Scenarios -Scenarios @($s240) -Context $ctx -TenantContext $script:t4Tenant
+        $results.Count | Should -Be 0
+    }
+}
+
+Describe 'Sprint 4 T4 -- M8 Power BI Pro single-claimant dedupe' {
+    BeforeAll {
+        $script:t4Tenant  = New-TestTenantContext
+        $script:s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:s175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        $script:s240 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }
+    }
+
+    It '070 claims the E5-covered Pro and 240 defers (no double-count)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'POWER_BI_PRO')
+        $results = Invoke-Scenarios -Scenarios @($script:s070, $script:s240) -Context $ctx -TenantContext $script:t4Tenant
+        @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }).Count | Should -Be 0
+    }
+
+    It '175 Path 3 claims PPU+Pro overlap and 240 defers on PBI_OVERLAP' {
+        # MICROSOFT365_E5 is in 240's suite list but not in SuiteIncludes, so 070
+        # would not fire here -- this isolates the 175-vs-240 dedupe.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER')
+        $results = Invoke-Scenarios -Scenarios @($script:s175, $script:s240) -Context $ctx -TenantContext $script:t4Tenant
+        @($results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }).Count | Should -Be 0
+    }
+
+    It '175 Path 3 defers to 070 when the suite already covers the Pro' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER')
+        $results = Invoke-Scenarios -Scenarios @($script:s070, $script:s175) -Context $ctx -TenantContext $script:t4Tenant
+        @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -BeGreaterOrEqual 1
+        @($results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 0
+    }
+
+    It '240 still fires standalone when no earlier scenario claimed the Pro' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO')
+        $results = Invoke-Scenarios -Scenarios @($script:s240) -Context $ctx -TenantContext $script:t4Tenant
+        @($results | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }).Count | Should -Be 1
+    }
+
+    It 'Three-way run (070+175+240) yields exactly one claim on the standalone Pro' {
+        # MICROSOFT365_E5 not in SuiteIncludes -> 070 skips, 175 Path 3 claims, 240 defers
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER')
+        $results = Invoke-Scenarios -Scenarios @($script:s070, $script:s175, $script:s240) -Context $ctx -TenantContext $script:t4Tenant
+        $claims = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW', 'PBI_OVERLAP', 'PBI_PRO_WASTE') })
+        $claims.Count | Should -Be 1
+        $claims[0].Tag | Should -Be 'PBI_OVERLAP'
+    }
+}
+
+Describe 'Sprint 4 T4 -- M9 advisory-tone prefixes removed' {
+    BeforeAll {
+        $script:t4Tenant = New-TestTenantContext
+    }
+
+    It '030 AUTOMATION_ACCOUNT rec text has no ALL-CAPS tag prefix' {
+        $s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'svc_backup@contoso.com'
+        $ctx.LastSignIn = ''
+        $ctx.SignInDataLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($s030) -Context $ctx -TenantContext $script:t4Tenant
+        $auto = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }
+        $auto | Should -Not -BeNullOrEmpty
+        # -BeLike (not -Match): Pester string ops are case-insensitive, so an
+        # "ALL-CAPS prefix" regex would also match the corrected lowercase text
+        $auto.Text | Should -Not -BeLike 'AUTOMATION ACCOUNT -*'
+        $auto.Text | Should -BeLike 'Possible automation account --*'
+    }
+
+    It '025 NON_HUMAN_PREMIUM rec text has no ALL-CAPS tag prefix' {
+        $s025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($s025) -Context $ctx -TenantContext $script:t4Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Not -BeLike 'NON-HUMAN ACCOUNT REVIEW -*'
+        $results[0].Text | Should -BeLike 'Shared Mailbox is holding a premium user suite*'
+        $results[0].Savings | Should -BeGreaterThan 0
+    }
+}

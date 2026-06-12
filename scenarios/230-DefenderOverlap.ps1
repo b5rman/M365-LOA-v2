@@ -6,6 +6,11 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # Disabled accounts already get a Tier-1/Tier-3 finding from 010 (every disabled+
+        # licensed path emits one); a right-sizing rec on top contradicts it and
+        # double-claims savings. This scenario
+        # previously had no disabled-account handling at all.
+        if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 

@@ -6,6 +6,11 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # Disabled accounts already get a Tier-1/Tier-3 finding from 010 (every disabled+
+        # licensed path emits one); a right-sizing rec on top contradicts it and
+        # double-claims savings. This scenario
+        # previously had no disabled-account handling at all.
+        if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
 
         # E5 suites that include Power BI Pro
@@ -16,6 +21,21 @@
         # Standalone Power BI Pro
         $hasPbiPro = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PRO' }).Count -gt 0
         if (-not $hasPbiPro) { return $null }
+
+        # Single-claimant rule for the standalone Pro's savings: defer when an earlier
+        # scenario already claimed it -- 070 DUPLICATE/DUPLICATE_REVIEW (FlaggedSkus
+        # metadata names POWER_BI_PRO when SuiteIncludes covers it) or 175 PBI_OVERLAP
+        # (its Path 3 claims the Pro cost; Path 2 cannot have fired here because it
+        # requires the user NOT to hold standalone Pro). Without this, the same Pro
+        # license was counted up to three times in per-user savings.
+        foreach ($dupTag in @('DUPLICATE', 'DUPLICATE_REVIEW')) {
+            if (-not $priorResults.ContainsKey($dupTag)) { continue }
+            foreach ($dupRec in $priorResults[$dupTag]) {
+                if ($dupRec.Metadata -and $dupRec.Metadata.ContainsKey('FlaggedSkus') -and
+                    ([string[]]$dupRec.Metadata['FlaggedSkus']) -contains 'POWER_BI_PRO') { return $null }
+            }
+        }
+        if ($priorResults.ContainsKey('PBI_OVERLAP')) { return $null }
 
         $pbiPrice = Get-SkuMonthlyPrice 'POWER_BI_PRO'
         $pbiAnnual = [math]::Round($pbiPrice * 12, 2)

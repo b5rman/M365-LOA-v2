@@ -6,6 +6,11 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # Disabled accounts already get a Tier-1/Tier-3 finding from 010 (every disabled+
+        # licensed path emits one); a right-sizing rec on top contradicts it and
+        # double-claims savings. 010 also emits INACTIVE_HOLD/DISABLED_SHARED_MAILBOX/
+        # etc., which the DISABLED_ACCOUNT suppression below never matched.
+        if (-not $ctx.IsAccountEnabled) { return $null }
 
         $hasStandaloneP2 = $ctx.SkuList -contains "AAD_PREMIUM_P2"
         if (-not $hasStandaloneP2) { return $null }
