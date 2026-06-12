@@ -75,10 +75,10 @@ function Get-PackageEffortHours {
     param(
         [Parameter(Mandatory)]$ActionDef,
         [Parameter(Mandatory)][int]$UserCount,
-        [int]$ConfirmationOverheadMin = 0
+        [ValidateRange(0, [int]::MaxValue)][int]$ConfirmationOverheadMin = 0
     )
     $minutes = [double]$ActionDef.EffortBaseMin + ([double]$ActionDef.EffortPerUserMin * $UserCount) + $ConfirmationOverheadMin
-    return [double]([math]::Ceiling($minutes / 30) * 0.5)
+    return [decimal]([math]::Ceiling($minutes / 30) * 0.5)
 }
 
 function Get-PaybackBand {

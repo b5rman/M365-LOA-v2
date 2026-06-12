@@ -105,6 +105,10 @@ Describe 'Get-PackageEffortHours' {
         # 30 + 3*10 + 120 = 180 min = 3.0 h
         Get-PackageEffortHours -ActionDef $script:def -UserCount 10 -ConfirmationOverheadMin 120 | Should -Be 3.0
     }
+    It 'Handles zero users (base effort only)' {
+        # 30 + 3*0 = 30 min -> 0.5 h
+        Get-PackageEffortHours -ActionDef $script:def -UserCount 0 | Should -Be 0.5
+    }
 }
 
 Describe 'Get-PaybackBand' {
