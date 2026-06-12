@@ -242,6 +242,7 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $u.Licenses | Should -Be 'Microsoft 365 E3; Visio Plan 2'
         $u.AnnualCostEUR | Should -Be 662.16
         $u.Rec | Should -BeLike '*sign-in is blocked*'
+        $u.AllTags | Should -Be 'DISABLED_ACCOUNT'
     }
 
     It 'Defaults enrichment fields when the columns are absent (minimal fixture rows)' {

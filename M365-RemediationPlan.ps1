@@ -112,6 +112,7 @@ if (-not $TenantName) {
 
 # ── Load RemediationEngine and build plan ───────────────────────────────────────
 Import-Module "$PSScriptRoot\modules\RemediationEngine.psm1" -Force
+Import-Module "$PSScriptRoot\modules\TagDisplay.psm1" -Force
 
 $actionsPath = Join-Path $PSScriptRoot 'remediation\RemediationActions.json'
 $actionData  = Import-RemediationActions -Path $actionsPath
@@ -132,6 +133,11 @@ $htmlOutput = Join-Path $OutputFolder "M365_RemediationPlan_$runStamp.html"
 
 # ── Serialize plan as single-line JSON ──────────────────────────────────────────
 $jsRemPlan = To-JsonString $plan
+
+# Tag label/style data shared with the heatmap (modules/TagDisplay.psm1 = single
+# source of truth) -- feeds the formatRec() assessment renderer in the user modal.
+$jsTagDisplayLabels = To-JsonString (Get-LoaTagDisplay).DisplayMap
+$jsTagLabelStyleMap = To-JsonString (Get-LoaTagDisplay).StyleMap
 
 # Static marker so a file-level grep can confirm the appendix decision even though
 # the section itself is rendered by JS (which only runs in a browser, not in tests).
@@ -298,6 +304,10 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 # regardless of what RemediationActions.json Steps strings may contain.
 # The test regex `const REMPLAN\s*=\s*(\{.*\});` matches this concatenated form unchanged.
 $html += "<script>`nconst REMPLAN = " + $jsRemPlan + ";`n"
+# Tag display consts injected the same concatenation-way as REMPLAN (never through
+# the interpolated here-string) -- consumed by formatRec() in the literal JS below.
+$html += "const TAG_DISPLAY_LABELS = " + $jsTagDisplayLabels + ";`n"
+$html += "const TAG_LABEL_STYLE_MAP = " + $jsTagLabelStyleMap + ";`n"
 
 # Literal JS section -- no PS variable expansion; escHtml and all rendering logic.
 # KEEP IN SYNC with escHtml() in M365-Heatmap.ps1 (JS layer XSS protection).
@@ -521,6 +531,93 @@ function renderPackageModal(p, isCompliance) {
   document.getElementById('modal-root').classList.add('open');
 }
 
+// ---- Heatmap assessment renderer (formatRec pipeline) ---------------------------
+// KEEP IN SYNC with M365-Heatmap.ps1: cleanBody, extractAmount, styleNotes,
+// getTagLabelStyle and formatRec are copied VERBATIM from the heatmap so the
+// remediation user modal renders assessments identically (tag bubbles, amount
+// badges, NOTE/SECURITY/CAUTION/IMPORTANT callouts). TAG_DISPLAY_LABELS and
+// TAG_LABEL_STYLE_MAP are injected as consts above (from modules/TagDisplay.psm1).
+function cleanBody(s) {
+  // Replace em-dashes and double hyphens with commas
+  s = s.replace(/\s*\u2014\s*/g, ', ');
+  s = s.replace(/\s*--\s*/g, ', ');
+  // Replace semicolons with commas
+  s = s.replace(/;\s*/g, ', ');
+  // Clean up double commas
+  s = s.replace(/,\s*,/g, ',');
+  // Trim leading comma after label extraction
+  s = s.replace(/^,\s*/, '');
+  return s;
+}
+function extractAmount(body) {
+  // Pull out trailing cost/savings amounts into a styled badge
+  // Patterns ordered from most specific to most general; first match wins
+  const patterns = [
+    /\.\s*((?:Potential |Estimated )?(?:savings|cost|waste):\s*\u20AC[\d.,]+\/mo\s*\(\u20AC[\d.,]+\/yr\))\.?$/i,
+    /\.\s*(Annual (?:waste|cost|overlap cost|savings|compliance cost|licensing cost):\s*\u20AC[\d.,]+(?:\/yr)?)\.?$/i,
+    /\.\s*(Saves?\s*\u20AC[\d.,]+\/mo\s*\(\u20AC[\d.,]+\/yr\))\.?$/i,
+    /\.\s*(Estimated compliance cost:\s*\u20AC[\d.,]+(?:\/yr)?)\.?$/i,
+    /\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*\u20AC[\d.,]+(?:\/yr)?)\.?$/i
+  ];
+  for (const rx of patterns) {
+    const am = body.match(rx);
+    if (am) {
+      const cleaned = body.replace(rx, '.').replace(/\.\s*\.$/, '.').trim();
+      return { body: cleaned, amount: am[1] };
+    }
+  }
+  return { body: body, amount: null };
+}
+function styleNotes(html) {
+  // Style NOTE:, SECURITY:, CAUTION:, IMPORTANT: as colored callout blocks
+  return html
+    .replace(/\bNOTE:\s*/gi, '<div style="margin-top:6px;padding:5px 8px;background:rgba(91,137,182,.12);border-left:3px solid #5b89b6;border-radius:0 4px 4px 0;font-size:11.5px;color:#5b89b6;line-height:1.5"><strong>Note:</strong> ')
+    .replace(/\bSECURITY:\s*/gi, '<div style="margin-top:6px;padding:5px 8px;background:rgba(239,110,167,.12);border-left:3px solid #ef6ea7;border-radius:0 4px 4px 0;font-size:11.5px;color:#ef6ea7;line-height:1.5"><strong>Security:</strong> ')
+    .replace(/\bCAUTION:\s*/gi, '<div style="margin-top:6px;padding:5px 8px;background:rgba(255,159,128,.12);border-left:3px solid #ff9f80;border-radius:0 4px 4px 0;font-size:11.5px;color:#ff9f80;line-height:1.5"><strong>Caution:</strong> ')
+    .replace(/\bIMPORTANT:\s*/gi, '<div style="margin-top:6px;padding:5px 8px;background:rgba(255,159,128,.12);border-left:3px solid #ff9f80;border-radius:0 4px 4px 0;font-size:11.5px;color:#ff9f80;line-height:1.5"><strong>Important:</strong> ')
+    // Close the div: match from the callout open tag to end of string or next callout/pipe
+    .replace(/(<div style="margin-top:6px[^>]*><strong>\w+:<\/strong>\s*)([\s\S]*?)(?=<div style="margin-top:6px|$)/g, '$1$2</div>');
+}
+function getTagLabelStyle(tag) {
+  return TAG_LABEL_STYLE_MAP[tag] || { border:'#48349a', bg:'rgba(72,52,154,.15)', text:'#9898b8' };
+}
+function formatRec(raw, tags) {
+  if (!raw) return '<span style="color:#6a6a8e">No assessment text available.</span>';
+  const parts = raw.split(' | ').filter(p => p.trim());
+  const tagArr = Array.isArray(tags) ? tags : (tags ? [tags] : []);
+  if (parts.length === 0) return escHtml(raw);
+  const items = parts.map((p, i) => {
+    const tag = (i < tagArr.length) ? tagArr[i] : null;
+    // Skip COPILOT_ACTIVE segments (informational, no card needed)
+    if (tag === 'COPILOT_ACTIVE') return '';
+
+    const cleaned = cleanBody(p.trim());
+    const { body, amount } = extractAmount(cleaned);
+    const bodyHtml = styleNotes(escHtml(body));
+    const amountHtml = amount
+      ? '<div style="margin-top:5px;display:inline-block;background:rgba(255,159,128,.15);color:#ff9f80;font-size:11px;font-weight:600;padding:2px 8px;border-radius:3px">' + escHtml(amount) + '</div>'
+      : '';
+
+    if (tag) {
+      // Tag-based label rendering
+      const label = TAG_DISPLAY_LABELS[tag] || tag.replace(/_/g, ' ');
+      const ls = getTagLabelStyle(tag);
+      return '<li style="margin-bottom:12px;padding:8px 10px;background:#181835;border-radius:6px;border-left:3px solid ' + ls.border + '">'
+        + '<span style="display:inline-block;background:' + ls.bg + ';color:' + ls.text + ';font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;margin-bottom:4px;letter-spacing:0.3px">' + escHtml(label) + '</span>'
+        + '<br><span style="color:#9898b8;line-height:1.6;font-size:12.5px">' + bodyHtml + '</span>'
+        + amountHtml
+        + '</li>';
+    }
+
+    // Fallback: no tag available, render as plain card
+    return '<li style="margin-bottom:12px;padding:8px 10px;background:#181835;border-radius:6px;border-left:3px solid #5b89b6">'
+      + '<span style="color:#9898b8;line-height:1.6;font-size:12.5px">' + bodyHtml + '</span>'
+      + amountHtml
+      + '</li>';
+  }).filter(x => x);
+  return '<ul style="list-style:none;padding:0;margin:0">' + items.join('') + '</ul>';
+}
+
 // ---- Per-user detail view (second level inside the modal) -----------------------
 // Mirrors the heatmap's user modal: licenses, costs, and the full assessment text.
 function renderUserModal(u) {
@@ -539,7 +636,8 @@ function renderUserModal(u) {
     // Recommendation text can embed real UPNs/names the demo rewrite cannot reach.
     h += '<div class="modal-section"><div class="m-label">Assessment</div><p class="text-muted">Hidden in demo mode -- the assessment text may contain real identifiers.</p></div>';
   } else if (u.Rec) {
-    h += '<div class="modal-section"><div class="m-label">Assessment</div><p>' + escHtml(u.Rec).split(' | ').join('<br><br>') + '</p></div>';
+    // Heatmap formatRec pipeline: AllTags is semicolon-joined, 1:1 with ' | ' segments.
+    h += '<div class="modal-section"><div class="m-label">Assessment</div>' + formatRec(u.Rec, String(u.AllTags || '').split(';').map(function(t){return t.trim();}).filter(function(t){return t;})) + '</div>';
   }
   h += '<div class="modal-section"><a href="#" class="back-link" data-back="1">&#8592; Back to package</a></div>';
   document.getElementById('modal-content').innerHTML = h;

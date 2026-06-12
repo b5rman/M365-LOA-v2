@@ -158,4 +158,9 @@ Describe 'M365-RemediationPlan.ps1 -- per-user drill-down' {
     It 'Hides the assessment text in demo mode (may contain real identifiers)' {
         $script:html4 | Should -BeLike '*Hidden in demo mode*'
     }
+    It 'Ships the heatmap-format assessment renderer with tag bubbles' {
+        $script:html4 | Should -BeLike '*function formatRec*'
+        $script:html4 | Should -BeLike '*TAG_DISPLAY_LABELS*'
+        $script:html4 | Should -BeLike '*TAG_LABEL_STYLE_MAP*'
+    }
 }

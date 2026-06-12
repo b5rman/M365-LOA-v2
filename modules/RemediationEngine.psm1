@@ -161,6 +161,9 @@ function Build-RemediationPlan {
             Licenses      = if ($row.PSObject.Properties['Assigned Licenses']) { "$($row.'Assigned Licenses')" } else { '' }
             AnnualCostEUR = if ($row.PSObject.Properties['Annual License Cost (EUR)']) { ConvertTo-RemDecimal $row.'Annual License Cost (EUR)' } else { [decimal]0 }
             Rec           = if ($row.PSObject.Properties['Recommendation']) { "$($row.'Recommendation')" } else { '' }
+            # Raw semicolon-joined tags, 1:1 with the ' | ' segments of Rec --
+            # the renderer's formatRec() maps each segment to its tag bubble.
+            AllTags       = "$($row.'All Tags')"
         }
 
         $savTag  = $tags | Where-Object { $savActions.Contains($_)  } | Select-Object -First 1
