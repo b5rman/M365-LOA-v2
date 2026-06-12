@@ -1,0 +1,83 @@
+# RemediationDoc.Tests.ps1 -- PS-side tests for the remediation proposal generator.
+# -PayloadOnly keeps node out of the test path; the docx step is covered by the
+# real-data smoke in the plan's final task.
+BeforeAll {
+    $script:scriptPath = "$PSScriptRoot\..\M365-RemediationDoc.ps1"
+
+    function script:New-DocFixtureRun {
+        param([string]$Folder, [string]$Ts = '20990101_000000')
+        New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+        @(
+            [PSCustomObject]@{
+                'User Principal Name' = 'a@contoso.com'; 'Display Name' = 'Alice'; 'Department' = 'Sales'
+                'All Tags' = 'DISABLED_ACCOUNT'
+                'Estimated Annual Savings (EUR)' = '500'
+                'Estimated Compliance Cost (EUR)' = '0'
+                'Assigned Licenses' = 'Microsoft 365 E3'
+                'Annual License Cost (EUR)' = '500'
+                'Recommendation' = 'Account sign-in is blocked -- review whether the license can be removed.'
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'b@contoso.com'; 'Display Name' = 'Bob'; 'Department' = 'IT'
+                'All Tags' = 'DORMANT;CA_COMPLIANCE'
+                'Estimated Annual Savings (EUR)' = '300'
+                'Estimated Compliance Cost (EUR)' = '74'
+                'Assigned Licenses' = 'Office 365 E1'
+                'Annual License Cost (EUR)' = '300'
+                'Recommendation' = 'No interactive sign-in for 95 days.'
+            }
+        ) | Export-Csv -Path (Join-Path $Folder "M365_LicenseOptimization_$Ts.csv") -NoTypeInformation -Encoding UTF8
+        @(
+            [PSCustomObject]@{
+                'SkuPartNumber' = 'SPE_E3'; 'Friendly Name' = 'Microsoft 365 E3'; 'AppliesTo' = 'User'
+                'Total' = 100; 'ConsumedUnits' = 95; 'Available' = 5
+                'Monthly Unit Price (EUR)' = '33.10'
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+        ) | Export-Csv -Path (Join-Path $Folder "M365_SkuInventory_$Ts.csv") -NoTypeInformation -Encoding UTF8
+        return $Folder
+    }
+}
+
+Describe 'M365-RemediationDoc.ps1 -- payload generation' {
+    BeforeAll {
+        $script:folder = New-DocFixtureRun -Folder (Join-Path $TestDrive 'doc1')
+        & $script:scriptPath -OutputFolder $script:folder -CustomerName 'Contoso' -PayloadOnly *> $null
+        $script:payloadPath = Join-Path $script:folder 'M365_RemediationProposal_20990101_000000.json'
+    }
+
+    It 'Writes the payload JSON named with the run timestamp' {
+        Test-Path $script:payloadPath | Should -BeTrue
+    }
+
+    It 'Payload carries plan, customer, run metadata -- and never the hourly rate' {
+        $raw = Get-Content $script:payloadPath -Raw
+        $p = $raw | ConvertFrom-Json
+        $p.customerName | Should -Be 'Contoso'
+        $p.reportDate | Should -Be '01/01/2099'
+        $p.runStamp | Should -Be '20990101_000000'
+        @($p.plan.Phases).Count | Should -Be 3
+        $p.plan.Totals.SavingsEUR | Should -BeGreaterThan 0
+        $raw | Should -Not -BeLike '*HourlyRate*'
+    }
+
+    It 'Payload pool package carries the deadline string' {
+        $p = (Get-Content $script:payloadPath -Raw) | ConvertFrom-Json
+        $pool = $p.plan.Phases[0].Packages | Where-Object { $_.Tags -contains 'UNASSIGNED_POOL' }
+        $pool.DeadlineDate | Should -Be '27/06/2099'
+    }
+
+    It 'Strips the per-user detail arrays from the payload (docx tables are package-level)' {
+        # Users[] bloats the payload and the proposal does not print user lists --
+        # only UserCount matters. The engine output keeps them; the payload drops them.
+        $p = (Get-Content $script:payloadPath -Raw) | ConvertFrom-Json
+        $pkg = $p.plan.Phases[0].Packages | Select-Object -First 1
+        $pkg.PSObject.Properties['Users'] | Should -BeNullOrEmpty
+        $pkg.UserCount | Should -BeGreaterThan 0
+    }
+
+    It 'Fails with a clear error when no LicenseOptimization CSV exists' {
+        $empty = Join-Path $TestDrive 'empty'; New-Item -ItemType Directory $empty -Force | Out-Null
+        { & $script:scriptPath -OutputFolder $empty -CustomerName 'X' -PayloadOnly *> $null } | Should -Throw '*LicenseOptimization*'
+    }
+}
