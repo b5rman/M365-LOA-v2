@@ -250,3 +250,54 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $plan.Totals.Band | Should -Be 'green'
     }
 }
+
+Describe 'Build-RemediationPlan -- unassigned pool package' {
+    BeforeAll {
+        $script:actionData2 = Import-RemediationActions -Path $script:actionsPath
+        $script:cfg2 = @{ HourlyRateEUR = [decimal]125 }
+        function script:New-SkuRow {
+            param($Part, $Friendly, $Avail, $Price, $AppliesTo = 'User', $Lifecycle = '', $Status = 'Enabled')
+            [PSCustomObject]@{
+                'SkuPartNumber' = $Part; 'Friendly Name' = $Friendly; 'AppliesTo' = $AppliesTo
+                'Total' = 100; 'ConsumedUnits' = (100 - $Avail); 'Available' = $Avail
+                'Monthly Unit Price (EUR)' = $Price
+                'Next Lifecycle Date' = $Lifecycle; 'Subscription Status' = $Status; 'Is Trial' = 'False'
+            }
+        }
+    }
+
+    It 'Builds a Phase 1 pool package from paid unassigned seats' {
+        $sku = @( (New-SkuRow 'SPE_E3' 'Microsoft 365 E3' 5 '33.10') )
+        $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2
+        $pool = ($plan.Phases | Where-Object Number -eq 1).Packages | Where-Object { $_.Tags -contains 'UNASSIGNED_POOL' }
+        $pool | Should -Not -BeNullOrEmpty
+        $pool.SavingsEUR | Should -Be ([decimal](5 * 33.10 * 12))
+        $pool.UserCount | Should -Be 1   # one contributing SKU
+    }
+
+    It 'Filters free, zero-price, and AppliesTo=Company SKUs (mirrors exec-summary pool rule)' {
+        $sku = @(
+            (New-SkuRow 'FLOW_FREE' 'Power Automate Free' 50 '0')
+            (New-SkuRow 'CDS_FILE_CAPACITY' 'Dataverse Capacity' 3 '10.00' 'Company')
+        )
+        $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2
+        @(($plan.Phases | Where-Object Number -eq 1).Packages) | Should -BeNullOrEmpty
+    }
+
+    It 'Attaches the earliest Enabled renewal date as the deadline' {
+        $sku = @(
+            (New-SkuRow 'SPE_E3' 'Microsoft 365 E3' 5 '33.10' 'User' '27/06/2026')
+            (New-SkuRow 'EXCHANGEENTERPRISE' 'Exchange Online (Plan 2)' 2 '7.10' 'User' '15/06/2026')
+            (New-SkuRow 'OLD_SKU' 'Legacy' 1 '5.00' 'User' '01/01/2026' 'Suspended')  # ignored: not Enabled
+        )
+        $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2
+        $pool = ($plan.Phases | Where-Object Number -eq 1).Packages | Where-Object { $_.Tags -contains 'UNASSIGNED_POOL' }
+        $pool.DeadlineDate | Should -Be '15/06/2026'
+    }
+
+    It 'Pool savings are included in plan totals' {
+        $sku = @( (New-SkuRow 'SPE_E3' 'Microsoft 365 E3' 5 '33.10') )
+        $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2
+        $plan.Totals.SavingsEUR | Should -Be ([decimal](5 * 33.10 * 12))
+    }
+}

@@ -203,8 +203,50 @@ function Build-RemediationPlan {
         }
     }
 
-    # $poolPackage initialized here; Task 5 inserts the pool-building block above the phase loop
+    # -- Unassigned-pool true-down package (Phase 1, synthetic tag UNASSIGNED_POOL) --
+    # Mirrors the exec-summary Pool-Waste rule: paid, user-assignable SKUs only.
     $poolPackage = $null
+    if ($SkuRows.Count -gt 0) {
+        $poolSkus = [System.Collections.Generic.List[object]]::new()
+        [decimal]$poolSavings = 0
+        $poolDeadline = $null; $poolDeadlineDt = [datetime]::MaxValue
+        foreach ($s in $SkuRows) {
+            $avail = 0; [void][int]::TryParse(("$($s.'Available')" -replace '[^-\d]', ''), [ref]$avail)
+            $price = ConvertTo-RemDecimal $s.'Monthly Unit Price (EUR)'
+            if ($avail -le 0 -or $price -le 0) { continue }
+            if ("$($s.'AppliesTo')" -eq 'Company') { continue }
+            $skuSave = [decimal]($avail * $price * 12)
+            $poolSavings += $skuSave
+            $poolSkus.Add(@{ UPN = "$($s.'SkuPartNumber')"; Name = "$($s.'Friendly Name')"; Dept = "$avail unassigned seat(s)"; SavingsEUR = $skuSave })
+            if ("$($s.'Subscription Status')" -eq 'Enabled' -and "$($s.'Next Lifecycle Date')") {
+                $dt = [datetime]::MinValue
+                if ([datetime]::TryParseExact("$($s.'Next Lifecycle Date')", 'dd/MM/yyyy',
+                    [System.Globalization.CultureInfo]::InvariantCulture,
+                    [System.Globalization.DateTimeStyles]::None, [ref]$dt) -and $dt -lt $poolDeadlineDt) {
+                    $poolDeadlineDt = $dt; $poolDeadline = "$($s.'Next Lifecycle Date')"
+                }
+            }
+        }
+        if ($poolSkus.Count -gt 0) {
+            $poolHours = [double]([math]::Ceiling((30 + 5 * $poolSkus.Count) / 30) * 0.5)
+            $poolPackage = [PSCustomObject]@{
+                Action = 'True-down unassigned licenses'
+                Tags = @('UNASSIGNED_POOL')
+                Phase = 1
+                RiskClass = 'Low'
+                Prerequisites = @('Confirm seats are not reserved for planned onboarding', 'Annual subscriptions true down at renewal -- act before the deadline')
+                Steps = 'Reduce seat counts at the next renewal; reassign reclaimed seats before buying new ones'
+                VerificationQuestion = ''
+                Users = @($poolSkus)
+                UserCount = $poolSkus.Count
+                SavingsEUR = $poolSavings
+                ComplianceCostEUR = [decimal]0
+                EffortHours = $poolHours
+                Band = Get-PaybackBand -EffortHours $poolHours -HourlyRateEUR $rate -AnnualSavingsEUR $poolSavings
+                DeadlineDate = $poolDeadline
+            }
+        }
+    }
 
     # Materialize packages as PSCustomObjects -- Measure-Object/Sort-Object property
     # resolution and the renderers (Plans 2/3) need real properties, not hashtable keys
