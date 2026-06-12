@@ -25,6 +25,11 @@ function ConvertTo-HtmlSafe {
 
 # ── Single-line JSON serializer ──────────────────────────────────────────────────
 # KEEP IN SYNC with To-JsonString in M365-Heatmap.ps1
+# NOTE: this copy deliberately uses -Depth 12, NOT the heatmap's -Depth 5.
+# The remediation plan object nests Users[] inside Packages[] inside Phases[]
+# (depth ~7 to leaf values). -Depth 5 would serialize inner hashtables as the
+# literal string "System.Collections.Hashtable", silently breaking the Task-3
+# user-detail modal. Do NOT reduce depth here to match the heatmap.
 function To-JsonString([object]$obj) {
     return (ConvertTo-Json -InputObject $obj -Depth 12 -Compress)
 }
@@ -52,7 +57,8 @@ if ([System.IO.Path]::GetFileName($ReportCsv) -match '_(\d{8}_\d{6})\.csv$') {
 if (-not $runStamp) { $runStamp = (Get-Date).ToString('yyyyMMdd_HHmmss') }
 
 # ── Pair same-run SKU Inventory CSV ─────────────────────────────────────────────
-$reportFolder = Split-Path $ReportCsv
+# Resolve-Path guards bare-filename relative paths passed via -ReportCsv
+$reportFolder = Split-Path -Parent (Resolve-Path -LiteralPath $ReportCsv)
 $skuCsvPath = $null
 $skuCandidates = @(Get-ChildItem -Path $reportFolder -Filter "M365_SkuInventory_$runStamp.csv" -ErrorAction SilentlyContinue)
 if ($skuCandidates) {
@@ -118,11 +124,16 @@ $htmlOutput = Join-Path $OutputFolder "M365_RemediationPlan_$runStamp.html"
 # ── Serialize plan as single-line JSON ──────────────────────────────────────────
 $jsRemPlan = To-JsonString $plan
 
-# ── Escaped tenant name for PS interpolation into HTML ───────────────────────────
+# ── Escaped values for PS interpolation into HTML ────────────────────────────────
 $safeTenantName = ConvertTo-HtmlSafe $TenantName
+$safeReportDate = ConvertTo-HtmlSafe $reportDate
 
 # ── Build HTML ───────────────────────────────────────────────────────────────────
-# The interpolated @"..."@ section carries the head + static HTML + the const injection.
+# Structure: interpolated @"..."@ carries head + static HTML up to (but NOT including)
+# the <script> tag. The REMPLAN const is then appended via plain string concatenation
+# so that PS metacharacters ($( backtick) in $jsRemPlan can never be expanded by the
+# interpolated here-string engine -- critical if RemediationActions.json ever gains
+# Steps strings containing $( or backtick sequences.
 # The literal @'...'@ section carries all JavaScript logic (no PS variable expansion).
 # KEEP IN SYNC with M365-Heatmap.ps1 here-string split convention.
 $html = @"
@@ -182,7 +193,7 @@ main{padding:24px 32px}
 
 <header>
   <h1><span style="background:linear-gradient(135deg,#3ddad7,#8b7ed8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">M365 Remediation Plan</span></h1>
-  <p>$safeTenantName &mdash; Remediation plan -- proposal companion to the License Optimization Assessment of $reportDate</p>
+  <p>$safeTenantName &mdash; Remediation plan -- proposal companion to the License Optimization Assessment of $safeReportDate</p>
 </header>
 
 <main>
@@ -190,10 +201,13 @@ main{padding:24px 32px}
   <div id="compliance"></div>
   <div id="unplanned"></div>
 </main>
-
-<script>
-const REMPLAN = $jsRemPlan;
 "@
+
+# REMPLAN const injected via plain concatenation -- NOT inside the interpolated here-string.
+# This ensures PS metacharacters ($( backtick) inside $jsRemPlan are never expanded,
+# regardless of what RemediationActions.json Steps strings may contain.
+# The test regex `const REMPLAN\s*=\s*(\{.*\});` matches this concatenated form unchanged.
+$html += "<script>`nconst REMPLAN = " + $jsRemPlan + ";`n"
 
 # Literal JS section -- no PS variable expansion; escHtml and stub rendering logic.
 # KEEP IN SYNC with escHtml() in M365-Heatmap.ps1 (JS layer XSS protection).
