@@ -78,3 +78,30 @@ Describe 'M365-RemediationPlan.ps1 -- scaffold' {
         { & $script:scriptPath -OutputFolder $empty -TenantName 'X' *> $null } | Should -Throw '*LicenseOptimization*'
     }
 }
+
+Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
+    BeforeAll {
+        $script:folder = New-FixtureRun -Folder (Join-Path $TestDrive 'render')
+        $script:html = Invoke-Renderer -Folder $script:folder
+    }
+    It 'Renders three phase sections with their titles' {
+        $script:html | Should -BeLike '*Phase 1*Quick wins*'
+        $script:html | Should -BeLike '*Phase 2*Verification*'
+        $script:html | Should -BeLike '*Phase 3*Structural*'
+    }
+    It 'Renders a package card renderer with payback band labels and no euro effort figures' {
+        $script:html | Should -BeLike '*payback*'
+        # option C: the internal rate must never appear anywhere in the page
+        $script:html | Should -Not -BeLike '*HourlyRate*'
+        $script:html | Should -Not -BeLike '*125*EUR/h*'
+    }
+    It 'Has a compliance lane section labeled as investment (not savings)' {
+        $script:html | Should -BeLike '*Compliance investment*'
+    }
+    It 'Renders the unplanned appendix section markup' {
+        $script:html | Should -BeLike '*unplanned*'
+    }
+    It 'Renders empty phases as already-optimized rather than hiding them' {
+        $script:html | Should -BeLike '*already optimized*'
+    }
+}

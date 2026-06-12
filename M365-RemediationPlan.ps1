@@ -124,6 +124,11 @@ $htmlOutput = Join-Path $OutputFolder "M365_RemediationPlan_$runStamp.html"
 # ── Serialize plan as single-line JSON ──────────────────────────────────────────
 $jsRemPlan = To-JsonString $plan
 
+# Static marker so a file-level grep can confirm the appendix decision even though
+# the section itself is rendered by JS (which only runs in a browser, not in tests).
+$unplannedMarker = ''
+if (@($plan.Unplanned).Count -eq 0) { $unplannedMarker = '<!-- unplanned: none -->' }
+
 # ── Escaped values for PS interpolation into HTML ────────────────────────────────
 $safeTenantName = ConvertTo-HtmlSafe $TenantName
 $safeReportDate = ConvertTo-HtmlSafe $reportDate
@@ -179,6 +184,54 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
 .modal-close{position:absolute;top:14px;right:18px;border:none;background:none;font-size:22px;cursor:pointer;color:var(--text-dim);line-height:1;padding:2px 6px;border-radius:4px}
 .modal-close:hover{background:rgba(255,255,255,.08);color:var(--text-primary)}
 main{padding:24px 32px}
+h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-teal);margin-bottom:4px}
+.section-desc{font-size:12px;color:var(--text-dim);margin-bottom:20px}
+.text-muted{color:var(--text-dim)}
+/* KPI row -- KEEP IN SYNC with .kpis/.kpi in M365-Heatmap.ps1 */
+.kpis{display:flex;gap:16px;margin-top:22px;flex-wrap:wrap;position:relative}
+.kpi{background:var(--navy-card);border:1px solid var(--navy-border);border-radius:12px;padding:16px 22px;min-width:160px;flex:1}
+.kpi .label{font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px}
+.kpi .value{font-family:'JetBrains Mono',monospace;font-size:26px;font-weight:700;margin-top:4px}
+.kpi .sub{font-size:11px;color:var(--text-dim);margin-top:2px}
+.kpi.good .value{color:var(--p-teal)}
+/* Phase columns */
+.phase-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;align-items:start;margin-bottom:28px}
+@media(max-width:1100px){.phase-grid{grid-template-columns:1fr}}
+.phase-col{background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:14px;padding:18px}
+.phase-col h2{font-size:14px;margin-bottom:2px}
+.phase-sub{font-size:11px;color:var(--text-dim);font-family:'JetBrains Mono',monospace;margin-bottom:14px}
+/* Package cards -- visual family of .tile-card/.dash-tile in M365-Heatmap.ps1 */
+.pkg-card{background:var(--navy-card);border:1px solid var(--navy-border);border-radius:10px;padding:14px 16px;cursor:pointer;transition:all .18s;border-left:4px solid var(--p-purple);box-shadow:0 2px 8px rgba(0,0,0,.2);margin-bottom:12px}
+.pkg-card:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(0,0,0,.3);border-color:rgba(255,255,255,.12)}
+.pkg-title{font-size:13px;font-weight:600;color:var(--text-primary);margin-bottom:4px}
+.pkg-amount{font-family:'JetBrains Mono',monospace;font-size:18px;font-weight:700;color:var(--p-teal)}
+.pkg-amount.is-zero{color:var(--text-dim);font-size:13px;font-weight:500}
+.pkg-meta{font-size:11px;color:var(--text-secondary);margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-family:'JetBrains Mono',monospace}
+.pkg-chips{margin-top:10px;display:flex;gap:6px;flex-wrap:wrap}
+.chip{display:inline-block;padding:2px 8px;border-radius:20px;font-size:10px;font-weight:600;letter-spacing:.3px;font-family:'Sora',sans-serif}
+.chip-users{background:var(--purple-dim);color:#d0d0e8}
+.chip-risk-low{background:var(--teal-dim);color:var(--p-teal)}
+.chip-risk-medium{background:var(--steel-dim);color:var(--p-steel)}
+.chip-risk-high{background:var(--peach-dim);color:var(--p-peach)}
+.chip-deadline{background:var(--peach-dim);color:var(--p-peach)}
+.band-badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:10px;font-weight:600;letter-spacing:.3px;font-family:'Sora',sans-serif}
+.band-green{background:var(--teal-dim);color:var(--p-teal)}
+.band-gold{background:var(--steel-dim);color:var(--p-steel)}
+.band-grey{background:rgba(106,106,142,.18);color:var(--text-dim)}
+.band-none{background:rgba(106,106,142,.18);color:var(--text-dim)}
+.pkg-empty{background:var(--navy-card);border:1px dashed var(--navy-border);border-radius:10px;padding:18px;font-size:12px;color:var(--text-dim);text-align:center}
+/* Compliance lane */
+.comp-section{background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:14px;padding:18px;margin-bottom:28px}
+.comp-section h2{color:var(--p-peach)}
+.comp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.comp-card{background:var(--navy-card);border:1px solid var(--navy-border);border-left:4px solid var(--p-peach);border-radius:10px;padding:14px 16px}
+.comp-card .pkg-amount{color:var(--p-peach);font-size:16px}
+/* Unplanned appendix (loud-lockstep surface) */
+.unplanned-section{background:var(--pink-dim);border:1px solid var(--p-pink);border-radius:14px;padding:18px;margin-bottom:28px}
+.unplanned-section h2{color:var(--p-pink)}
+.unplanned-row{display:flex;gap:14px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:12px;align-items:center;flex-wrap:wrap}
+.unplanned-row .u-tag{font-family:'JetBrains Mono',monospace;font-weight:600;min-width:220px}
+.methodology{font-size:11px;color:var(--text-dim);line-height:1.7;margin:8px 0 24px;max-width:980px}
 </style>
 </head>
 <body>
@@ -194,12 +247,18 @@ main{padding:24px 32px}
 <header>
   <h1><span style="background:linear-gradient(135deg,#3ddad7,#8b7ed8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">M365 Remediation Plan</span></h1>
   <p>$safeTenantName &mdash; Remediation plan -- proposal companion to the License Optimization Assessment of $safeReportDate</p>
+  <div class="kpis" id="kpis"></div>
 </header>
 
 <main>
   <div id="phases"></div>
   <div id="compliance"></div>
+  $unplannedMarker
   <div id="unplanned"></div>
+  <p class="methodology">Methodology -- effort figures are scoping-grade estimates intended to frame a proposal
+  conversation; they are not fixed quotes. Savings and compliance figures derive from the License Optimization
+  Assessment run of $safeReportDate (run $runStamp) and reflect that point in time. Every item is presented for
+  review and discussion -- consider whether each action fits your environment before acting on it.</p>
 </main>
 "@
 
@@ -232,6 +291,153 @@ function escHtml(s) {
   if (closeBtn) closeBtn.addEventListener('click', function() { overlay.classList.remove('open'); });
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && overlay) overlay.classList.remove('open'); });
 })();
+
+// ---- Formatting helpers (option C: hours + payback bands only, never a rate
+// ---- or euro effort figure -- the engagement economics stay internal) -------
+function asArray(x) { return x == null ? [] : (Array.isArray(x) ? x : [x]); }
+
+function fmtEur(n) {
+  // de-DE grouping to match generate-report.js euro formatting (1.234,56)
+  return Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function fmtHours(n) {
+  var v = Number(n || 0);
+  return (v % 1 === 0 ? String(v) : v.toLocaleString('de-DE', { maximumFractionDigits: 1 })) + 'h';
+}
+
+// Payback badge -- band labels only; 'none' with savings means payback beyond a
+// year, 'none' with zero savings means no badge at all (compliance/informational).
+function bandBadge(band, savings) {
+  if (band === 'green') return '<span class="band-badge band-green">payback &lt; 1 month</span>';
+  if (band === 'gold')  return '<span class="band-badge band-gold">payback &lt; 1 quarter</span>';
+  if (band === 'grey')  return '<span class="band-badge band-grey">payback &lt; 1 year</span>';
+  if (Number(savings) > 0) return '<span class="band-badge band-none">payback &gt; 1 year</span>';
+  return '';
+}
+
+function riskChip(risk) {
+  var r = String(risk || 'Low');
+  var cls = r.toLowerCase() === 'high' ? 'chip-risk-high' : (r.toLowerCase() === 'medium' ? 'chip-risk-medium' : 'chip-risk-low');
+  return '<span class="chip ' + cls + '">risk: ' + escHtml(r) + '</span>';
+}
+
+// ---- Header KPIs ------------------------------------------------------------
+function renderKpis() {
+  var t = REMPLAN.Totals || {};
+  var badge = bandBadge(t.Band, t.SavingsEUR);
+  var h = '';
+  h += '<div class="kpi good"><div class="label">Recoverable</div><div class="value">' + fmtEur(t.SavingsEUR) + ' &#8364;</div><div class="sub">per year, audit-derived</div></div>';
+  h += '<div class="kpi"><div class="label">Estimated effort</div><div class="value">' + fmtHours(t.EffortHours) + '</div><div class="sub">scoping-grade estimate</div></div>';
+  h += '<div class="kpi"><div class="label">Combined payback</div><div class="value">' + (badge || '<span class="text-muted" style="font-size:14px">n/a</span>') + '</div><div class="sub">effort vs annual savings</div></div>';
+  h += '<div class="kpi"><div class="label">Users in scope</div><div class="value">' + Number(t.UserCount || 0) + '</div><div class="sub">across all phases</div></div>';
+  document.getElementById('kpis').innerHTML = h;
+}
+
+// ---- Phase columns + package cards -------------------------------------------
+var PHASE_TITLES = [
+  'Phase 1 -- Quick wins (no user interaction)',
+  'Phase 2 -- Verification-gated',
+  'Phase 3 -- Structural projects'
+];
+
+function pkgCard(p, phaseIdx, pkgIdx) {
+  var save = Number(p.SavingsEUR) || 0;
+  var isPool = asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0;
+  var unit = isPool ? ' SKU(s)' : ' user(s)';
+  var amount = save > 0
+    ? '<div class="pkg-amount">' + fmtEur(save) + ' &#8364;/yr</div>'
+    : '<div class="pkg-amount is-zero">no direct savings</div>';
+  var chips = '<span class="chip chip-users">' + Number(p.UserCount || 0) + unit + '</span>' + riskChip(p.RiskClass);
+  if (p.DeadlineDate) chips += '<span class="chip chip-deadline">true-down before ' + escHtml(p.DeadlineDate) + '</span>';
+  return '<div class="pkg-card" data-phase="' + phaseIdx + '" data-pkg="' + pkgIdx + '">'
+    + '<div class="pkg-title">' + escHtml(p.Action) + '</div>'
+    + amount
+    + '<div class="pkg-meta">~' + fmtHours(p.EffortHours) + ' ' + bandBadge(p.Band, save) + '</div>'
+    + '<div class="pkg-chips">' + chips + '</div>'
+    + '</div>';
+}
+
+function renderPhases() {
+  var phases = asArray(REMPLAN.Phases);
+  var h = '<div class="phase-grid">';
+  phases.forEach(function(ph, pi) {
+    var pkgs = asArray(ph.Packages);
+    var sav = 0, hrs = 0, usr = 0;
+    pkgs.forEach(function(p) { sav += Number(p.SavingsEUR) || 0; hrs += Number(p.EffortHours) || 0; usr += Number(p.UserCount) || 0; });
+    h += '<div class="phase-col"><h2>' + escHtml(PHASE_TITLES[pi] || ('Phase ' + (pi + 1))) + '</h2>';
+    h += '<div class="phase-sub">' + fmtEur(sav) + ' &#8364;/yr &middot; ' + fmtHours(hrs) + ' &middot; ' + usr + ' user(s)</div>';
+    if (pkgs.length === 0) {
+      h += '<div class="pkg-empty">Nothing found -- this area is already optimized.</div>';
+    } else {
+      pkgs.forEach(function(p, ki) { h += pkgCard(p, pi, ki); });
+    }
+    h += '</div>';
+  });
+  h += '</div>';
+  document.getElementById('phases').innerHTML = h;
+}
+
+// ---- Compliance lane (investment, never savings) ------------------------------
+function renderCompliance() {
+  var lane = asArray(REMPLAN.ComplianceLane);
+  var h = '<div class="comp-section"><h2>Compliance investment -- de-risk, not savings</h2>'
+        + '<div class="section-desc">Coverage gaps where features are in use without the matching entitlement. '
+        + 'Figures are investments to consider (or scope changes to discuss), not recoverable savings.</div>';
+  if (lane.length === 0) {
+    h += '<div class="pkg-empty">Nothing found -- no compliance licensing gaps were detected.</div>';
+  } else {
+    h += '<div class="comp-grid">';
+    lane.forEach(function(p) {
+      h += '<div class="comp-card">'
+        + '<div class="pkg-title">' + escHtml(p.Action) + '</div>'
+        + '<div class="pkg-amount">investment ' + fmtEur(p.ComplianceCostEUR) + ' &#8364;/yr</div>'
+        + '<div class="pkg-meta">~' + fmtHours(p.EffortHours) + '</div>'
+        + '<div class="pkg-chips"><span class="chip chip-users">' + Number(p.UserCount || 0) + ' user(s)</span>' + riskChip(p.RiskClass) + '</div>'
+        + '</div>';
+    });
+    h += '</div>';
+  }
+  h += '</div>';
+  document.getElementById('compliance').innerHTML = h;
+}
+
+// ---- Unplanned appendix (loud-lockstep: money figures never vanish silently) --
+// When empty the PS layer already emitted a static <!-- unplanned: none --> marker.
+function renderUnplanned() {
+  var up = asArray(REMPLAN.Unplanned);
+  var el = document.getElementById('unplanned');
+  if (up.length === 0) { el.innerHTML = ''; return; }
+  var h = '<div class="unplanned-section"><h2>Unplanned findings -- categories detected by the audit without a remediation mapping yet</h2>'
+        + '<div class="section-desc">These findings carry money figures but no mapped remediation action. '
+        + 'Review whether each needs a new action mapping -- they must not silently vanish from the proposal.</div>';
+  up.forEach(function(u) {
+    h += '<div class="unplanned-row">'
+      + '<span class="u-tag">' + escHtml(u.Tag) + '</span>'
+      + '<span>' + Number(u.Users || 0) + ' user(s)</span>'
+      + '<span>' + fmtEur(u.SavingsEUR) + ' &#8364;/yr savings</span>'
+      + '<span>' + fmtEur(u.ComplianceCostEUR) + ' &#8364;/yr compliance</span>'
+      + '</div>';
+  });
+  h += '</div>';
+  el.innerHTML = h;
+}
+
+// ---- Package modal stub -- Task 3 fills this in --------------------------------
+function showPackageModal(phaseIdx, pkgIdx) { /* implemented in Task 3 */ }
+
+// ONE delegated click listener; indices travel via data- attributes so no
+// user-derived data ever lands in an inline handler (heatmap XSS posture).
+document.getElementById('phases').addEventListener('click', function(e) {
+  var card = e.target.closest('.pkg-card');
+  if (!card) return;
+  showPackageModal(parseInt(card.getAttribute('data-phase'), 10), parseInt(card.getAttribute('data-pkg'), 10));
+});
+
+renderKpis();
+renderPhases();
+renderCompliance();
+renderUnplanned();
 </script>
 </body>
 </html>
