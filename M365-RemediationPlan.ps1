@@ -295,7 +295,7 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 # The test regex `const REMPLAN\s*=\s*(\{.*\});` matches this concatenated form unchanged.
 $html += "<script>`nconst REMPLAN = " + $jsRemPlan + ";`n"
 
-# Literal JS section -- no PS variable expansion; escHtml and stub rendering logic.
+# Literal JS section -- no PS variable expansion; escHtml and all rendering logic.
 # KEEP IN SYNC with escHtml() in M365-Heatmap.ps1 (JS layer XSS protection).
 $html += @'
 
