@@ -64,8 +64,48 @@ function Get-EngagementConfig {
     return $cfg
 }
 
+function Get-PackageEffortHours {
+    <#
+    .SYNOPSIS
+        hours = ceil-to-half-hour((EffortBaseMin + EffortPerUserMin * users + overhead) / 60).
+        Deliberately coarse -- scoping-grade estimates; the proposal's methodology
+        footnote says so explicitly.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$ActionDef,
+        [Parameter(Mandatory)][int]$UserCount,
+        [int]$ConfirmationOverheadMin = 0
+    )
+    $minutes = [double]$ActionDef.EffortBaseMin + ([double]$ActionDef.EffortPerUserMin * $UserCount) + $ConfirmationOverheadMin
+    return [double]([math]::Ceiling($minutes / 30) * 0.5)
+}
+
+function Get-PaybackBand {
+    <#
+    .SYNOPSIS
+        Payback band from INTERNAL effort cost vs annual savings. The euro effort figure
+        is never returned or rendered -- only the band (option C decision in the spec).
+        green < 1 month, gold < 1 quarter, grey < 1 year, none otherwise or zero savings.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][decimal]$EffortHours,
+        [Parameter(Mandatory)][decimal]$HourlyRateEUR,
+        [Parameter(Mandatory)][AllowNull()][decimal]$AnnualSavingsEUR
+    )
+    if ($AnnualSavingsEUR -le 0) { return 'none' }
+    $months = ($EffortHours * $HourlyRateEUR) / ($AnnualSavingsEUR / 12)
+    if ($months -lt 1) { return 'green' }
+    if ($months -lt 3) { return 'gold' }
+    if ($months -lt 12) { return 'grey' }
+    return 'none'
+}
+
 Export-ModuleMember -Function @(
     'ConvertTo-RemDecimal',
     'Import-RemediationActions',
-    'Get-EngagementConfig'
+    'Get-EngagementConfig',
+    'Get-PackageEffortHours',
+    'Get-PaybackBand'
 )

@@ -88,3 +88,48 @@ Describe 'ConvertTo-RemDecimal (locale-robust CSV amounts)' {
     It 'Preserves a negative European amount with thousands separator' { ConvertTo-RemDecimal '-1.234,56' | Should -Be (-1234.56) }
     It 'Resolves bare 1.234 as a dot-decimal (documented ambiguity)' { ConvertTo-RemDecimal '1.234' | Should -Be 1.234 }
 }
+
+Describe 'Get-PackageEffortHours' {
+    BeforeAll {
+        $script:def = [PSCustomObject]@{ EffortBaseMin = 30; EffortPerUserMin = 3 }
+    }
+    It 'Computes base + per-user minutes as hours' {
+        # 30 + 3*10 = 60 min = 1.0 h
+        Get-PackageEffortHours -ActionDef $script:def -UserCount 10 | Should -Be 1.0
+    }
+    It 'Rounds UP to the next half hour' {
+        # 30 + 3*11 = 63 min -> 1.5 h
+        Get-PackageEffortHours -ActionDef $script:def -UserCount 11 | Should -Be 1.5
+    }
+    It 'Adds the confirmation overhead minutes' {
+        # 30 + 3*10 + 120 = 180 min = 3.0 h
+        Get-PackageEffortHours -ActionDef $script:def -UserCount 10 -ConfirmationOverheadMin 120 | Should -Be 3.0
+    }
+}
+
+Describe 'Get-PaybackBand' {
+    # Bands: effortEUR / (annualSavings/12) months -> green <1, gold <3, grey <12, none otherwise
+    It 'Returns green when payback is under a month' {
+        # 12h * 125 = 1500 EUR effort; 21483/12 = 1790/mo -> 0.84 months
+        Get-PaybackBand -EffortHours 12 -HourlyRateEUR 125 -AnnualSavingsEUR 21483 | Should -Be 'green'
+    }
+    It 'Returns gold when payback is under a quarter' {
+        # 18h * 125 = 2250; 12000/12 = 1000/mo -> 2.25 months
+        Get-PaybackBand -EffortHours 18 -HourlyRateEUR 125 -AnnualSavingsEUR 12000 | Should -Be 'gold'
+    }
+    It 'Returns grey when payback is under a year' {
+        # 10h * 125 = 1250; 2400/12 = 200/mo -> 6.25 months
+        Get-PaybackBand -EffortHours 10 -HourlyRateEUR 125 -AnnualSavingsEUR 2400 | Should -Be 'grey'
+    }
+    It 'Returns none when payback exceeds a year' {
+        # 20h * 125 = 2500; 1200/12 = 100/mo -> 25 months
+        Get-PaybackBand -EffortHours 20 -HourlyRateEUR 125 -AnnualSavingsEUR 1200 | Should -Be 'none'
+    }
+    It 'Returns none for zero savings (compliance lane)' {
+        Get-PaybackBand -EffortHours 5 -HourlyRateEUR 125 -AnnualSavingsEUR 0 | Should -Be 'none'
+    }
+    It 'Exact one-month boundary lands in gold (bands are strict less-than)' {
+        # 8h * 125 = 1000; 12000/12 = 1000/mo -> exactly 1.0 month
+        Get-PaybackBand -EffortHours 8 -HourlyRateEUR 125 -AnnualSavingsEUR 12000 | Should -Be 'gold'
+    }
+}
