@@ -94,6 +94,10 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         # option C: the internal rate must never appear anywhere in the page
         $script:html | Should -Not -BeLike '*HourlyRate*'
         $script:html | Should -Not -BeLike '*125*EUR/h*'
+        # band-badge CSS class must be present (a real package card, not just the KPI label)
+        $script:html | Should -BeLike '*band-badge*'
+        # bandBadge function source must contain the green-band label literal (< is &lt; in JS string literals)
+        $script:html | Should -BeLike '*payback &lt; 1 month*'
     }
     It 'Has a compliance lane section labeled as investment (not savings)' {
         $script:html | Should -BeLike '*Compliance investment*'

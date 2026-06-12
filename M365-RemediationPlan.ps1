@@ -132,6 +132,7 @@ if (@($plan.Unplanned).Count -eq 0) { $unplannedMarker = '<!-- unplanned: none -
 # ── Escaped values for PS interpolation into HTML ────────────────────────────────
 $safeTenantName = ConvertTo-HtmlSafe $TenantName
 $safeReportDate = ConvertTo-HtmlSafe $reportDate
+$safeRunStamp   = ConvertTo-HtmlSafe $runStamp
 
 # ── Build HTML ───────────────────────────────────────────────────────────────────
 # Structure: interpolated @"..."@ carries head + static HTML up to (but NOT including)
@@ -257,7 +258,7 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
   <div id="unplanned"></div>
   <p class="methodology">Methodology -- effort figures are scoping-grade estimates intended to frame a proposal
   conversation; they are not fixed quotes. Savings and compliance figures derive from the License Optimization
-  Assessment run of $safeReportDate (run $runStamp) and reflect that point in time. Every item is presented for
+  Assessment run of $safeReportDate (run $safeRunStamp) and reflect that point in time. Every item is presented for
   review and discussion -- consider whether each action fits your environment before acting on it.</p>
 </main>
 "@
