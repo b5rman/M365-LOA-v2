@@ -43,3 +43,45 @@ Describe 'RemediationActions.json schema' {
         }
     }
 }
+
+Describe 'Import-RemediationActions' {
+    It 'Loads Settings and Actions as hashtable-addressable data' {
+        $data = Import-RemediationActions -Path $script:actionsPath
+        $data.Settings.ConfirmationOverheadMin | Should -BeGreaterThan 0
+        $data.Actions.ContainsKey('DISABLED_ACCOUNT') | Should -BeTrue
+        $data.Actions['DISABLED_ACCOUNT'].Phase | Should -Be 1
+    }
+    It 'Throws a clear error for a missing file' {
+        { Import-RemediationActions -Path 'Z:\does\not\exist.json' } | Should -Throw '*RemediationActions*'
+    }
+}
+
+Describe 'Get-EngagementConfig' {
+    It 'Returns the default rate when no config file exists' {
+        $cfg = Get-EngagementConfig -ScriptRoot $TestDrive
+        $cfg.HourlyRateEUR | Should -Be 125
+    }
+    It 'Reads HourlyRateEUR from LOA-Engagement.json when present' {
+        '{ "HourlyRateEUR": 150 }' | Set-Content (Join-Path $TestDrive 'LOA-Engagement.json')
+        (Get-EngagementConfig -ScriptRoot $TestDrive).HourlyRateEUR | Should -Be 150
+    }
+    It 'Falls back to the default on malformed config without throwing' {
+        'not-json{{' | Set-Content (Join-Path $TestDrive 'LOA-Engagement.json')
+        (Get-EngagementConfig -ScriptRoot $TestDrive).HourlyRateEUR | Should -Be 125
+    }
+    It 'Ignores a non-positive configured rate' {
+        '{ "HourlyRateEUR": 0 }' | Set-Content (Join-Path $TestDrive 'LOA-Engagement.json')
+        (Get-EngagementConfig -ScriptRoot $TestDrive).HourlyRateEUR | Should -Be 125
+    }
+}
+
+Describe 'ConvertTo-RemDecimal (locale-robust CSV amounts)' {
+    It 'Parses European format' { ConvertTo-RemDecimal '1.234,56' | Should -Be 1234.56 }
+    It 'Parses simple comma decimal' { ConvertTo-RemDecimal '114,96' | Should -Be 114.96 }
+    It 'Parses US format' { ConvertTo-RemDecimal '1,234.56' | Should -Be 1234.56 }
+    It 'Parses plain dot decimal' { ConvertTo-RemDecimal '114.96' | Should -Be 114.96 }
+    It 'Returns 0 for empty/null' {
+        ConvertTo-RemDecimal '' | Should -Be 0
+        ConvertTo-RemDecimal $null | Should -Be 0
+    }
+}
