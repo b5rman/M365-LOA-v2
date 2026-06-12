@@ -102,10 +102,153 @@ function Get-PaybackBand {
     return 'none'
 }
 
+function Build-RemediationPlan {
+    <#
+    .SYNOPSIS
+        Pure transform: per-user audit rows -> phased remediation plan object.
+        Single-claimant rule: each user joins exactly ONE savings package (their first
+        mapped non-Compliance tag in All Tags scenario-priority order), carrying their
+        full capped per-user savings -- so phase sums always equal the report total.
+        Compliance cost routes independently to the first Compliance-lane tag.
+        Savings/compliance-bearing users with no mapped tag land in Unplanned (the
+        loud appendix -- a new scenario must never silently vanish from proposals).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][array]$UserRows,
+        [array]$SkuRows = @(),
+        [Parameter(Mandatory)][hashtable]$ActionData,
+        [hashtable]$Config = @{ HourlyRateEUR = [decimal]125 }
+    )
+
+    $actions  = $ActionData.Actions
+    $overhead = [int]$ActionData.Settings.ConfirmationOverheadMin
+    $rate     = [decimal]$Config.HourlyRateEUR
+
+    # Accumulators keyed by "<Phase>|<Action>" so same-Action tags merge
+    $pkgAcc  = @{}   # key -> @{ Def; Phase; Tags(HashSet); Users(List) ; SavingsEUR }
+    $compAcc = @{}   # same shape, ComplianceCostEUR instead of SavingsEUR
+    $unplanned = @{} # tag -> @{ Users; SavingsEUR; ComplianceCostEUR }
+
+    foreach ($row in $UserRows) {
+        $tags = @("$($row.'All Tags')" -split '\s*;\s*' | Where-Object { $_ })
+        if ($tags.Count -eq 0) { continue }
+        $savings = ConvertTo-RemDecimal $row.'Estimated Annual Savings (EUR)'
+        $comp    = ConvertTo-RemDecimal $row.'Estimated Compliance Cost (EUR)'
+        $userObj = @{
+            UPN  = "$($row.'User Principal Name')"
+            Name = "$($row.'Display Name')"
+            Dept = "$($row.'Department')"
+            SavingsEUR = $savings
+        }
+
+        $savTag  = $tags | Where-Object { $actions.ContainsKey($_) -and -not ($actions[$_].PSObject.Properties['Lane'] -and $actions[$_].Lane -eq 'Compliance') } | Select-Object -First 1
+        $compTag = $tags | Where-Object { $actions.ContainsKey($_) -and  ($actions[$_].PSObject.Properties['Lane'] -and $actions[$_].Lane -eq 'Compliance') } | Select-Object -First 1
+
+        if ($savTag) {
+            $def = $actions[$savTag]
+            $key = "$($def.Phase)|$($def.Action)"
+            if (-not $pkgAcc.ContainsKey($key)) {
+                $pkgAcc[$key] = @{
+                    Def = $def; Phase = [int]$def.Phase
+                    Tags = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                    Users = [System.Collections.Generic.List[object]]::new()
+                    SavingsEUR = [decimal]0
+                }
+            }
+            [void]$pkgAcc[$key].Tags.Add($savTag)
+            $pkgAcc[$key].Users.Add($userObj)
+            $pkgAcc[$key].SavingsEUR += $savings
+        } elseif ($savings -gt 0) {
+            $t = $tags[0]
+            if (-not $unplanned.ContainsKey($t)) { $unplanned[$t] = @{ Tag = $t; Users = 0; SavingsEUR = [decimal]0; ComplianceCostEUR = [decimal]0 } }
+            $unplanned[$t].Users++; $unplanned[$t].SavingsEUR += $savings
+        }
+
+        if ($compTag) {
+            $def = $actions[$compTag]
+            $key = "C|$($def.Action)"
+            if (-not $compAcc.ContainsKey($key)) {
+                $compAcc[$key] = @{
+                    Def = $def; Phase = [int]$def.Phase
+                    Tags = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                    Users = [System.Collections.Generic.List[object]]::new()
+                    ComplianceCostEUR = [decimal]0
+                }
+            }
+            [void]$compAcc[$key].Tags.Add($compTag)
+            $compAcc[$key].Users.Add($userObj)
+            $compAcc[$key].ComplianceCostEUR += $comp
+        } elseif ($comp -gt 0 -and -not $savTag) {
+            $t = $tags[0]
+            if (-not $unplanned.ContainsKey($t)) { $unplanned[$t] = @{ Tag = $t; Users = 0; SavingsEUR = [decimal]0; ComplianceCostEUR = [decimal]0 } }
+            $unplanned[$t].Users++; $unplanned[$t].ComplianceCostEUR += $comp
+        }
+    }
+
+    # $poolPackage initialized here; Task 5 inserts the pool-building block above the phase loop
+    $poolPackage = $null
+
+    # Materialize packages as PSCustomObjects -- Measure-Object/Sort-Object property
+    # resolution and the renderers (Plans 2/3) need real properties, not hashtable keys
+    $newPackage = {
+        param($acc, [bool]$isCompliance)
+        $def = $acc.Def
+        $ovh = if (-not $isCompliance -and [int]$def.Phase -eq 2) { $overhead } else { 0 }
+        $hours = Get-PackageEffortHours -ActionDef $def -UserCount $acc.Users.Count -ConfirmationOverheadMin $ovh
+        $sav = if ($isCompliance) { [decimal]0 } else { $acc.SavingsEUR }
+        [PSCustomObject]@{
+            Action = "$($def.Action)"
+            Tags   = @($acc.Tags)
+            Phase  = [int]$def.Phase
+            RiskClass = "$($def.RiskClass)"
+            Prerequisites = @($def.Prerequisites)
+            Steps  = "$($def.Steps)"
+            VerificationQuestion = if ($def.PSObject.Properties['VerificationQuestion']) { "$($def.VerificationQuestion)" } else { '' }
+            Users  = @($acc.Users)
+            UserCount = $acc.Users.Count
+            SavingsEUR = $sav
+            ComplianceCostEUR = if ($isCompliance) { $acc.ComplianceCostEUR } else { [decimal]0 }
+            EffortHours = $hours
+            Band = Get-PaybackBand -EffortHours $hours -HourlyRateEUR $rate -AnnualSavingsEUR $sav
+            DeadlineDate = $null   # attached in the pool/deadline pass (Task 5)
+        }
+    }
+
+    $phases = foreach ($n in 1..3) {
+        $pkgs = @($pkgAcc.Values | Where-Object { $_.Phase -eq $n } |
+            ForEach-Object { & $newPackage $_ $false })
+        if ($n -eq 1 -and $poolPackage) { $pkgs = @($pkgs) + @($poolPackage) }
+        $pkgs = @($pkgs | Sort-Object -Property SavingsEUR -Descending)
+        [PSCustomObject]@{ Number = $n; Packages = $pkgs }
+    }
+    $compliance = @($compAcc.Values | ForEach-Object { & $newPackage $_ $true } |
+        Sort-Object -Property ComplianceCostEUR -Descending)
+
+    $totSav   = [decimal](($phases | ForEach-Object { $_.Packages } | Measure-Object -Property SavingsEUR -Sum).Sum + 0)
+    $totHours = [decimal](($phases | ForEach-Object { $_.Packages } | Measure-Object -Property EffortHours -Sum).Sum + 0)
+    $totUsers = [int](($phases | ForEach-Object { $_.Packages } | Measure-Object -Property UserCount -Sum).Sum + 0)
+    $totComp  = [decimal](($compliance | Measure-Object -Property ComplianceCostEUR -Sum).Sum + 0)
+
+    return @{
+        Phases = @($phases)
+        ComplianceLane = $compliance
+        Unplanned = @($unplanned.Values | ForEach-Object { [PSCustomObject]$_ } | Sort-Object -Property SavingsEUR -Descending)
+        Totals = @{
+            SavingsEUR = $totSav
+            EffortHours = $totHours
+            UserCount = $totUsers
+            ComplianceCostEUR = $totComp
+            Band = Get-PaybackBand -EffortHours $totHours -HourlyRateEUR $rate -AnnualSavingsEUR $totSav
+        }
+    }
+}
+
 Export-ModuleMember -Function @(
     'ConvertTo-RemDecimal',
     'Import-RemediationActions',
     'Get-EngagementConfig',
     'Get-PackageEffortHours',
-    'Get-PaybackBand'
+    'Get-PaybackBand',
+    'Build-RemediationPlan'
 )

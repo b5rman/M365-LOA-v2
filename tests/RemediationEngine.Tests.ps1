@@ -137,3 +137,107 @@ Describe 'Get-PaybackBand' {
         Get-PaybackBand -EffortHours 8 -HourlyRateEUR 125 -AnnualSavingsEUR 12000 | Should -Be 'gold'
     }
 }
+
+Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
+    BeforeAll {
+        $script:actionData = Import-RemediationActions -Path $script:actionsPath
+        $script:cfg = @{ HourlyRateEUR = [decimal]125 }
+        function script:New-Row {
+            param($UPN, $Tags, $Savings = '0', $Comp = '0')
+            [PSCustomObject]@{
+                'User Principal Name' = $UPN; 'Display Name' = $UPN.Split('@')[0]; 'Department' = 'IT'
+                'All Tags' = $Tags
+                'Estimated Annual Savings (EUR)' = $Savings
+                'Estimated Compliance Cost (EUR)' = $Comp
+            }
+        }
+    }
+
+    It 'Assigns a user to the package of their FIRST mapped tag only' {
+        $rows = @( (New-Row 'a@c.com' 'DISABLED_ACCOUNT;MAILBOX_STORAGE' '500') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $p1 = ($plan.Phases | Where-Object Number -eq 1).Packages
+        $p1.Count | Should -Be 1
+        $p1[0].UserCount | Should -Be 1
+        $p1[0].SavingsEUR | Should -Be 500
+    }
+
+    It 'Phase savings sums equal the input total (no double counting)' {
+        $rows = @(
+            (New-Row 'a@c.com' 'DISABLED_ACCOUNT' '500')
+            (New-Row 'b@c.com' 'DORMANT;EXO_RIGHTSIZE' '300')      # both mapped -> DORMANT claims all 300
+            (New-Row 'c@c.com' 'SUITE_INVERSION' '200')
+        )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $sum = ($plan.Phases | ForEach-Object { $_.Packages } | Measure-Object -Property SavingsEUR -Sum).Sum
+        $sum | Should -Be 1000
+        $plan.Totals.SavingsEUR | Should -Be 1000
+    }
+
+    It 'Skips informational tags and claims via the first MAPPED tag' {
+        # USAGE_OBSERVATION is deliberately absent from RemediationActions.json
+        $rows = @( (New-Row 'a@c.com' 'USAGE_OBSERVATION;DORMANT' '300') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        ($plan.Phases | Where-Object Number -eq 2).Packages[0].SavingsEUR | Should -Be 300
+        $plan.Unplanned.Count | Should -Be 0
+    }
+
+    It 'Routes savings-bearing users with no mapped tag to Unplanned' {
+        $rows = @( (New-Row 'a@c.com' 'SOME_FUTURE_TAG' '400') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $plan.Unplanned.Count | Should -Be 1
+        $plan.Unplanned[0].Tag | Should -Be 'SOME_FUTURE_TAG'
+        $plan.Unplanned[0].SavingsEUR | Should -Be 400
+        ($plan.Phases | ForEach-Object { $_.Packages }).Count | Should -Be 0
+    }
+
+    It 'Ignores zero-value users with no mapped tag (no Unplanned noise)' {
+        $rows = @( (New-Row 'a@c.com' 'USAGE_OBSERVATION' '0') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $plan.Unplanned.Count | Should -Be 0
+    }
+
+    It 'Routes compliance cost to the compliance lane independently of savings' {
+        $rows = @( (New-Row 'a@c.com' 'DORMANT;CA_COMPLIANCE' '300' '74') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        ($plan.Phases | Where-Object Number -eq 2).Packages[0].SavingsEUR | Should -Be 300
+        $plan.ComplianceLane.Count | Should -Be 1
+        $plan.ComplianceLane[0].ComplianceCostEUR | Should -Be 74
+        $plan.ComplianceLane[0].Band | Should -Be 'none'
+    }
+
+    It 'Merges tags sharing an Action into one package' {
+        $rows = @(
+            (New-Row 'a@c.com' 'FRANKENSTEIN' '100')
+            (New-Row 'b@c.com' 'FRANKENSTEIN_FRONTLINE' '150')
+        )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $p3 = ($plan.Phases | Where-Object Number -eq 3).Packages
+        $p3.Count | Should -Be 1
+        $p3[0].UserCount | Should -Be 2
+        $p3[0].SavingsEUR | Should -Be 250
+        ($p3[0].Tags | Sort-Object) | Should -Be @('FRANKENSTEIN', 'FRANKENSTEIN_FRONTLINE')
+    }
+
+    It 'Applies the Phase 2 confirmation overhead exactly once per package' {
+        $rows = @( (New-Row 'a@c.com' 'DORMANT' '300'), (New-Row 'b@c.com' 'DORMANT' '300') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        # DORMANT: base 60 + 2*5 + overhead 120 = 190 min -> ceil to 3.5 h
+        ($plan.Phases | Where-Object Number -eq 2).Packages[0].EffortHours | Should -Be 3.5
+    }
+
+    It 'Always returns all three phases, empty ones included' {
+        $plan = Build-RemediationPlan -UserRows @() -ActionData $script:actionData -Config $script:cfg
+        $plan.Phases.Count | Should -Be 3
+        ($plan.Phases | ForEach-Object { $_.Packages }).Count | Should -Be 0
+        $plan.Totals.SavingsEUR | Should -Be 0
+        $plan.Totals.EffortHours | Should -Be 0
+    }
+
+    It 'Computes a band per package and a combined total band' {
+        $rows = @( (New-Row 'a@c.com' 'DISABLED_ACCOUNT' '21483') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        ($plan.Phases | Where-Object Number -eq 1).Packages[0].Band | Should -Be 'green'
+        $plan.Totals.Band | Should -Be 'green'
+    }
+}
