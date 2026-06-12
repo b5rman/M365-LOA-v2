@@ -596,6 +596,13 @@ if (Test-Path $assessmentDocScript) {
 # ==============================================================================
 # COMPLETION
 # ==============================================================================
+# Restore the tenant report privacy setting if Connect-LOA lowered it for this run
+# (GDPR: the unhidden-UPN state must not outlive the audit). All report downloads
+# are long finished at this point.
+if ($ConnectionState.PrivacyChanged) {
+    Restore-LOAPrivacySetting | Out-Null
+}
+
 $totalSavings = ($userRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
 $licensedCount = @($userRows | Where-Object { $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
 

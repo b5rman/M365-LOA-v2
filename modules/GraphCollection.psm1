@@ -1,6 +1,17 @@
 # GraphCollection.psm1 - Graph report downloads + lookup table building
 # Extracted from M365-LOA.ps1 Sections 3+4 (lines 1098-1510)
 
+function Hide-GraphSecret {
+    <#
+    .SYNOPSIS
+        Redacts bearer tokens / JWTs from an error message before it reaches the
+        log file. Same patterns the runspace download block applies to Write-Error;
+        runspace exception messages can echo request headers.
+    #>
+    param([string]$Message)
+    return "$Message" -replace '(Bearer\s+)[A-Za-z0-9\-_\.]{20,}','$1[REDACTED]' -replace '(eyJ[A-Za-z0-9\-_=]{10,}\.[A-Za-z0-9\-_=]+\.[A-Za-z0-9\-_=]*)','[REDACTED-JWT]'
+}
+
 function Get-GraphReports {
     <#
     .SYNOPSIS
@@ -132,7 +143,7 @@ function Get-GraphReports {
                             Start-Sleep -Seconds $delay
                             continue
                         }
-                        $safeMsg = "$($_.Exception.Message)" -replace '(Bearer\s+)[A-Za-z0-9\-_\.]{20,}','$1[REDACTED]' -replace '(eyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]*)','[REDACTED-JWT]'
+                        $safeMsg = "$($_.Exception.Message)" -replace '(Bearer\s+)[A-Za-z0-9\-_\.]{20,}','$1[REDACTED]' -replace '(eyJ[A-Za-z0-9\-_=]{10,}\.[A-Za-z0-9\-_=]+\.[A-Za-z0-9\-_=]*)','[REDACTED-JWT]'
                         Write-Error "[$ReportName] $safeMsg (after $attempt attempt(s))"
                         # Exit emitting NOTHING. A bare $null here is pipeline OUTPUT: the
                         # collector counted it as a row, so a failed download looked loaded
@@ -184,11 +195,11 @@ function Get-GraphReports {
                         $rsErrors = $job.Instance.Streams.Error
                         if ($rsErrors -and $rsErrors.Count -gt 0) {
                             foreach ($rsErr in $rsErrors) {
-                                Write-Log "Parallel download error for $($job.VarName): $($rsErr.Exception.Message)" -Level WARN
+                                Write-Log "Parallel download error for $($job.VarName): $(Hide-GraphSecret $rsErr.Exception.Message)" -Level WARN
                             }
                         }
                     } catch {
-                        Write-Log "Runspace error for $($job.VarName): $($_.Exception.Message)" -Level WARN
+                        Write-Log "Runspace error for $($job.VarName): $(Hide-GraphSecret $_.Exception.Message)" -Level WARN
                         $reportResults[$job.VarName] = $null
                         $reportLoadStatus[$job.VarName] = $false
                     }

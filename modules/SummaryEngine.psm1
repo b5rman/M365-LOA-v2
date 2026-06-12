@@ -1046,7 +1046,8 @@ function Export-OptimizationSummaryText {
     if ($groupLicenseInventory.Count -gt 0) {
         [void]$sb.AppendLine("GROUP-BASED LICENSING INVENTORY:")
         foreach ($g in $groupLicenseInventory) {
-            [void]$sb.AppendLine("  $($g.'Group Name') [$($g.'Membership Type'), $($g.'Member Count') members]: $($g.'Assigned Licenses')")
+            $_gMembers = if ([int]$g.'Member Count' -lt 0) { 'unknown' } else { $g.'Member Count' }
+            [void]$sb.AppendLine("  $($g.'Group Name') [$($g.'Membership Type'), $_gMembers members]: $($g.'Assigned Licenses')")
         }
     }
 

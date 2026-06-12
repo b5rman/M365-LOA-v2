@@ -793,7 +793,10 @@ $_skuGroupTotals = @{}
 foreach ($gr in $groupRows) {
     $sk = ($gr.'Assigned Licenses' -replace '\s*\(\d+ plans? disabled\)', '').Trim()
     if (-not $_skuGroupTotals.ContainsKey($sk)) { $_skuGroupTotals[$sk] = @{ Members = 0; Overlap = 0 } }
-    $_skuGroupTotals[$sk].Members += [int]($gr.'Member Count' -replace '\D','')
+    # Sign-aware parse: a failed member-count lookup is exported as -1, and the old
+    # '\D' strip turned "-1" into 1 (inflated the per-SKU aggregate). Skip unknowns.
+    $_grMembers = [int]($gr.'Member Count' -replace '[^-\d]','')
+    if ($_grMembers -gt 0) { $_skuGroupTotals[$sk].Members += $_grMembers }
     $_skuGroupTotals[$sk].Overlap += [int]($gr.'Also Direct' -replace '\D','')
 }
 
@@ -815,7 +818,7 @@ $groupJs = @($groupRows | ForEach-Object {
     [PSCustomObject]@{
         name      = $_.'Group Name'
         type      = $_.'Membership Type'
-        members   = [int]($_.'Member Count' -replace '\D','')
+        members   = [int]($_.'Member Count' -replace '[^-\d]','')  # -1 = count unavailable, rendered as '?'
         direct    = [int]($_.'Also Direct' -replace '\D','')
         skus      = $rawSku
         skuSeats  = $skuSeats
@@ -2422,7 +2425,7 @@ function renderGroupTable() {
   tbody.innerHTML = filtered.map(g =>
     '<tr><td style="text-align:left;font-weight:500">'+escHtml(g.name)+'</td>'
     +'<td>'+typeBadge(g.type)+'</td>'
-    +'<td style="text-align:center;font-weight:600">'+g.members+'</td>'
+    +'<td style="text-align:center;font-weight:600">'+(g.members < 0 ? '?' : g.members)+'</td>'
     +'<td style="text-align:center">'+(g.directOnly > 0 ? g.directOnly : g.directOnly === 0 ? '0' : '')+'</td>'
     +'<td style="text-align:center;color:#9898b8">'+(g.skuSeats||'')+'</td>'
     +'<td style="text-align:left">'+skuBadges(g.skus)+'</td></tr>'

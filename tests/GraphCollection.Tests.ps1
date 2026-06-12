@@ -139,3 +139,27 @@ Describe 'Build-ReportLookups' {
         $lookups.Email.Count | Should -Be 0
     }
 }
+
+Describe 'Hide-GraphSecret (log redaction, Sprint 4 T5)' {
+    It 'Redacts a bearer token from an error message' {
+        InModuleScope GraphCollection {
+            $msg = 'Request failed: Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789ABCD expired'
+            $out = Hide-GraphSecret $msg
+            $out | Should -Not -BeLike '*abcdefghijklmnopqrstuvwxyz*'
+            $out | Should -BeLike '*Bearer [[]REDACTED]*'
+        }
+    }
+    It 'Redacts a raw JWT' {
+        InModuleScope GraphCollection {
+            $jwt = 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4'
+            $out = Hide-GraphSecret "Token $jwt rejected"
+            $out | Should -Not -BeLike "*$jwt*"
+            $out | Should -BeLike '*[[]REDACTED-JWT]*'
+        }
+    }
+    It 'Leaves an ordinary error message unchanged' {
+        InModuleScope GraphCollection {
+            Hide-GraphSecret 'The remote server returned 503' | Should -Be 'The remote server returned 503'
+        }
+    }
+}

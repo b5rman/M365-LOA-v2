@@ -513,7 +513,13 @@ function Get-TenantSkuInventory {
         foreach ($lg in $licensedGroups) {
             $memberCount = 0
             try { $memberCount = (Invoke-GraphWithRetry -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$($lg.Id)/members/`$count" -Headers @{ 'ConsistencyLevel' = 'eventual' }) }
-            catch { try { $memberCount = @(Get-MgGroupMember -GroupId $lg.Id -All).Count } catch { $memberCount = -1 } }
+            catch {
+                # No Get-MgGroupMember -All fallback: paging EVERY member of a large
+                # group just to count it is unbounded (tens of thousands of objects).
+                # -1 = count unavailable, same sentinel the old double-failure path used.
+                Write-Log "Member count unavailable for licensing group '$($lg.DisplayName)' -- /members/`$count endpoint failed" -Level WARN
+                $memberCount = -1
+            }
             $skuNames = @()
             foreach ($alic in $lg.AssignedLicenses) {
                 $skuObj = $subscribedSkus | Where-Object { $_.SkuId -eq $alic.SkuId } | Select-Object -First 1

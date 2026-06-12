@@ -39,6 +39,11 @@ M365-LOA-Audit-Package/
 .env
 .env.*
 
+# Tenant connection config + auth certificates (Connection.psm1 probes the repo
+# root first -- a real customer config/cert must never land in git)
+LOA-Connection.json
+*.pfx
+
 # Generated output
 output/
 output - Copy/

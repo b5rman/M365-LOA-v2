@@ -26,6 +26,22 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# ── Validate cover image path ────────────────────────────────────────────────
+# $LogoPath is passed verbatim to node as --cover and embedded in the docx --
+# without validation a path like ..\LOA-Connection.json would embed the tenant
+# connection config (client ID, cert thumbprint) in a customer-facing document.
+if ($LogoPath) {
+    if (-not (Test-Path -LiteralPath $LogoPath -PathType Leaf)) {
+        Write-Error "Cover image not found: $LogoPath"
+        return
+    }
+    $_logoExt = [System.IO.Path]::GetExtension($LogoPath).ToLowerInvariant()
+    if ($_logoExt -notin @('.jpg', '.jpeg', '.png')) {
+        Write-Error "Cover image must be a .jpg, .jpeg, or .png file (got '$_logoExt'): $LogoPath"
+        return
+    }
+}
+
 # ── Resolve summary file ─────────────────────────────────────────────────────
 if (-not $SummaryFile) {
     $candidates = @(Get-ChildItem -Path $OutputFolder -Filter 'M365_OptimizationSummary_*.txt' |

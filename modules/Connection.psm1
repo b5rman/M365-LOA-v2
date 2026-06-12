@@ -204,4 +204,29 @@ function Connect-LOA {
     }
 }
 
-Export-ModuleMember -Function Connect-LOA
+function Restore-LOAPrivacySetting {
+    <#
+    .SYNOPSIS
+        Restores the tenant report privacy setting (displayConcealedNames = true)
+        that Connect-LOA lowered for the run. GDPR-relevant: the unhidden state
+        must not outlive the audit. Best-effort -- on failure a prominent warning
+        tells the operator to restore manually.
+    #>
+    [CmdletBinding()]
+    param()
+    try {
+        Write-Host "`n[*] Restoring report privacy setting (displayConcealedNames = true) ..." -ForegroundColor Yellow
+        $body = @{ displayConcealedNames = $true } | ConvertTo-Json
+        Invoke-MgGraphRequest -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
+            -Body $body -ContentType "application/json"
+        Write-Host "  Report privacy setting restored." -ForegroundColor Green
+        Write-Log "Report privacy setting restored (displayConcealedNames = true)"
+        return $true
+    } catch {
+        Write-Log "Failed to restore report privacy setting" -Level ERROR -ErrorRecord $_
+        Write-Warning "Could not restore the tenant report privacy setting (displayConcealedNames). User names remain VISIBLE in usage reports -- restore manually: M365 admin center > Settings > Org settings > Reports, or PATCH /v1.0/admin/reportSettings with {displayConcealedNames:true}."
+        return $false
+    }
+}
+
+Export-ModuleMember -Function Connect-LOA, Restore-LOAPrivacySetting
