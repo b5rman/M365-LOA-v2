@@ -307,3 +307,28 @@ Describe 'Build-RemediationPlan -- unassigned pool package' {
         @(($plan.Phases | Where-Object Number -eq 1).Packages) | Should -BeNullOrEmpty
     }
 }
+
+Describe 'RemediationActions coverage lockstep' {
+    It 'Covers every remediation-relevant tag from the spec phase rules' {
+        $data = Import-RemediationActions -Path $script:actionsPath
+        $required = @(
+            'DISABLED_ACCOUNT','DISABLED_ACCOUNT_REVIEW','DISABLED_SHARED_MAILBOX','NEVER_SIGNED_IN',
+            'GUEST_REVIEW','VIRAL_CLEANUP','DUPLICATE','DUPLICATE_REVIEW','OVERLAPPING','DEFENDER_OVERLAP',
+            'PBI_PRO_WASTE','PBI_OVERLAP','ARCHIVE_WASTE','REDUNDANT_ARCHIVE','OVER_LICENSED_ARCHIVE',
+            'ENTRA_SUITE_OVERLAP','ENTRA_BUNDLE','VISIO_SEEDED',
+            'DORMANT','STALE_SIGNIN','NO_ACTIVITY','AUTOMATION_ACCOUNT','FRONTLINE','FRONTLINE_RESCUE',
+            'EXO_RIGHTSIZE','E3_TO_E1','F3_TO_F1','EXO_KIOSK','BIZ_DOWNGRADE','BIZ_BASIC_REVIEW',
+            'ENTRA_P2_DOWNGRADE','WINDOWS_WASTE','SHELFWARE','E5_VOICE','AUDIO_CONF_SHELFWARE',
+            'TEAMS_UNBUNDLING','CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE',
+            'COPILOT_RECLAIM','COPILOT_WATCHLIST','NEVER_ACTIVATED','STALE_ACTIVATION',
+            'LEGACY_SERVICE','FORWARDING_MAILBOX','NON_HUMAN_PREMIUM','EXO_SHELFWARE',
+            'INACTIVE_HOLD','SHARED_MBX_CANDIDATE','SUITE_INVERSION','BUNDLE','BUNDLE_OPPORTUNITY',
+            'FRANKENSTEIN','FRANKENSTEIN_FRONTLINE','FRANKENSTEIN_BUNDLE','DEVICE_ACCOUNT',
+            'COMPLIANCE_GAP','PIM_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED',
+            'RISK_CA_COMPLIANCE','INTUNE_ENROLLMENT_GAP','FRONTLINE_COMPLIANCE'
+        )
+        foreach ($t in $required) {
+            $data.Actions.ContainsKey($t) | Should -BeTrue -Because "spec phase rules list $t"
+        }
+    }
+}
