@@ -4,12 +4,15 @@
 
 function ConvertTo-RemDecimal {
     # KEEP IN SYNC with Parse-Decimal in M365-Heatmap.ps1 -- same locale-robust contract:
-    # European (1.234,56 / 114,96), US (1,234.56), plain (114.96), empty -> 0, never throws.
+    # Input is a string CSV cell (not a typed [decimal]).
+    # European (1.234,56 / 114,96 / -114,96): comma decimal separator, optional dot thousands,
+    #   accepts 1-2 decimal digits (\d{1,2}), leading minus preserved by the s2 transform.
+    # US (1,234.56), plain (114.96), empty -> 0, never throws.
     param([string]$s)
     $s = ("$s" -replace "[$([char]0x20AC) ]", '').Trim()
     if (-not $s) { return [decimal]0 }
     $v = [decimal]0
-    if ($s -match '^[\d.]+,\d{1,2}$') {
+    if ($s -match '^-?[\d.]+,\d{1,2}$') {
         $s2 = $s -replace '\.', '' -replace ',', '.'
         if ([decimal]::TryParse($s2, [System.Globalization.NumberStyles]::Any,
             [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { return $v }

@@ -84,4 +84,7 @@ Describe 'ConvertTo-RemDecimal (locale-robust CSV amounts)' {
         ConvertTo-RemDecimal '' | Should -Be 0
         ConvertTo-RemDecimal $null | Should -Be 0
     }
+    It 'Preserves a negative European amount' { ConvertTo-RemDecimal '-114,96' | Should -Be (-114.96) }
+    It 'Preserves a negative European amount with thousands separator' { ConvertTo-RemDecimal '-1.234,56' | Should -Be (-1234.56) }
+    It 'Resolves bare 1.234 as a dot-decimal (documented ambiguity)' { ConvertTo-RemDecimal '1.234' | Should -Be 1.234 }
 }
