@@ -497,7 +497,44 @@ App registration\
 
 ## Version
 
-Current: **v0.8.7**
+Current: **v0.8.8**
+
+### v0.8.8 — Sprint 4: report-gate correctness, customer-visible fixes, scenario dedupe, security hygiene
+
+- **Per-report download gate (T1)**: a failed activity-report download is now
+  distinguishable from a legitimately quiet tenant. `Get-GraphReports` tracks per-report
+  status; `ActivityData` requires ALL four core reports downloaded (a failed Email report
+  no longer reads as tenant-wide zero email producing false Tier-1 findings); new
+  `ActivationsData` token gates the activation-dependent scenarios (270/271/215/082) —
+  previously a failed activations report flagged every Apps-SKU user as NEVER_ACTIVATED.
+  Also fixed a latent runspace bug where a failed parallel download leaked `$null` into
+  the output stream, counted as rows, and was never retried
+- **Locale/UTC robustness (T2)**: remaining culture-sensitive datetime parses (Cloud PC
+  sign-in age, Cloud Licensing renewal dedup, 271's grace window) moved to
+  InvariantCulture/RoundtripKind against UTC now; 401 dropped from the parallel-download
+  retry list (fixed token cannot refresh); `ConvertTo-DoubleField` preserves negative signs
+- **Customer-visible fixes (T3)**: Recommendations XLSX column renamed to 'Estimated
+  Annual Savings (EUR)' (value was always savings, not cost); heatmap tag-map audit added
+  15 missing tag labels (Device Account, Intune device staleness, disabled shared mailbox,
+  and more — their bubbles silently did not render); **subscription alerts split into a
+  warning tier (trials/suspended/expired) and a quiet informational tier** — healthy
+  monthly auto-renewing subscriptions now render as "renews <date>" planning cues instead
+  of perpetual "14d remaining" alarms; `companySubscription.isTrial` now collected (also
+  fixes the always-empty 'Is Trial' SkuInventory CSV column)
+- **Scenario logic (T4)**: right-sizing scenarios (085/095/185/195/200/230/240) skip
+  disabled accounts entirely — 010 already claims every disabled+licensed account, and the
+  old suppression missed its INACTIVE_HOLD/SHARED_MAILBOX_HOLD variants (contradictory
+  recs with double-claimed savings); 115 keeps LICENSE_ERROR findings alive on disabled
+  accounts; Power BI Pro savings now have a single claimant (070 duplicate detection,
+  175 PPU overlap, and 240 could all claim the same standalone Pro); ALL-CAPS tag
+  prefixes removed from 025/030 rec text (advisory-tone convention)
+- **Security hygiene (T5)**: `LOA-Connection.json` and `*.pfx` gitignored; the tenant
+  report-privacy setting (`displayConcealedNames`) is restored at end of run when the
+  audit lowered it (GDPR); Assessment-doc cover image validated (extension allowlist)
+  before reaching node; group member-count failures no longer trigger an unbounded
+  full-membership download, and unknown counts render as '?' instead of corrupting
+  per-SKU totals; bearer tokens/JWTs redacted from runspace error logs
+- **Test coverage**: 395 → 432 Pester tests
 
 ### v0.8.7 — Hardening sprints, security tier, and critical gate fix
 
