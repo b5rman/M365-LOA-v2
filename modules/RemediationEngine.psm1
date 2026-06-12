@@ -112,6 +112,8 @@ function Build-RemediationPlan {
         Compliance cost routes independently to the first Compliance-lane tag.
         Savings/compliance-bearing users with no mapped tag land in Unplanned (the
         loud appendix -- a new scenario must never silently vanish from proposals).
+        DeadlineDate on the pool package is a dd/MM/yyyy STRING when a renewal date
+        exists, otherwise $null -- renderers must null-check before displaying it.
     #>
     [CmdletBinding()]
     param(
@@ -228,7 +230,8 @@ function Build-RemediationPlan {
             }
         }
         if ($poolSkus.Count -gt 0) {
-            $poolHours = [double]([math]::Ceiling((30 + 5 * $poolSkus.Count) / 30) * 0.5)
+            $poolDef = [PSCustomObject]@{ EffortBaseMin = 30; EffortPerUserMin = 5 }
+            $poolHours = Get-PackageEffortHours -ActionDef $poolDef -UserCount $poolSkus.Count
             $poolPackage = [PSCustomObject]@{
                 Action = 'True-down unassigned licenses'
                 Tags = @('UNASSIGNED_POOL')
@@ -270,7 +273,7 @@ function Build-RemediationPlan {
             ComplianceCostEUR = if ($isCompliance) { $acc.ComplianceCostEUR } else { [decimal]0 }
             EffortHours = $hours
             Band = Get-PaybackBand -EffortHours $hours -HourlyRateEUR $rate -AnnualSavingsEUR $sav
-            DeadlineDate = $null   # attached in the pool/deadline pass (Task 5)
+            DeadlineDate = $null   # pool package only; per-user packages have no renewal deadline
         }
     }
 

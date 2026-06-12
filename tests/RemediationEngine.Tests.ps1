@@ -300,4 +300,10 @@ Describe 'Build-RemediationPlan -- unassigned pool package' {
         $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2
         $plan.Totals.SavingsEUR | Should -Be ([decimal](5 * 33.10 * 12))
     }
+
+    It 'Does not produce a pool package for over-assigned SKUs (Available < 0)' {
+        $sku = @( (New-SkuRow 'SPE_E3' 'Microsoft 365 E3' -3 '33.10') )
+        $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2
+        @(($plan.Phases | Where-Object Number -eq 1).Packages) | Should -BeNullOrEmpty
+    }
 }
