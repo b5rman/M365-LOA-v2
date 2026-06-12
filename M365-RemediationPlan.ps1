@@ -31,7 +31,16 @@ function ConvertTo-HtmlSafe {
 # literal string "System.Collections.Hashtable", silently breaking the Task-3
 # user-detail modal. Do NOT reduce depth here to match the heatmap.
 function To-JsonString([object]$obj) {
-    return (ConvertTo-Json -InputObject $obj -Depth 12 -Compress)
+    $json = ConvertTo-Json -InputObject $obj -Depth 12 -Compress
+    # HTML-harden the serialized JSON: a literal '</script>' inside a string value
+    # (e.g. a malicious display name) would otherwise terminate the inline <script>
+    # block before escHtml() ever runs. \uXXXX escapes are valid JSON, round-trip
+    # losslessly through JSON.parse/ConvertFrom-Json, and JS source containing
+    # 'const X = {...}' treats them identically. Goes beyond the heatmap's
+    # To-JsonString on purpose (deliberate hardening, not drift).
+    $bs = [string][char]92   # backslash, built from its char code so no editor/tooling
+                             # ever collapses a literal backslash-u escape in this source
+    return $json.Replace('&', $bs + 'u0026').Replace('<', $bs + 'u003c').Replace('>', $bs + 'u003e')
 }
 
 # ── Resolve ReportCsv ────────────────────────────────────────────────────────────
@@ -184,6 +193,23 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
 .modal-box{background:var(--navy-card);border:1px solid var(--navy-border);border-radius:14px;padding:28px 32px;max-width:860px;width:96%;max-height:92vh;overflow-y:auto;position:relative;box-shadow:0 24px 80px rgba(0,0,0,.5)}
 .modal-close{position:absolute;top:14px;right:18px;border:none;background:none;font-size:22px;cursor:pointer;color:var(--text-dim);line-height:1;padding:2px 6px;border-radius:4px}
 .modal-close:hover{background:rgba(255,255,255,.08);color:var(--text-primary)}
+.modal-box h3{font-family:'Sora',sans-serif;font-size:17px;font-weight:700;color:var(--text-primary);margin-bottom:10px;padding-right:30px}
+.modal-meta{display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text-secondary);margin-bottom:16px}
+.modal-meta .m-save{color:var(--p-teal);font-size:16px;font-weight:700}
+.modal-meta .m-invest{color:var(--p-peach);font-size:16px;font-weight:700}
+.modal-section{margin-bottom:14px}
+.modal-section .m-label{font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.modal-section p{font-size:13px;color:var(--text-primary)}
+.modal-section ul{margin-left:18px;font-size:13px}
+.modal-section ul li{margin-bottom:3px}
+.verify-box{background:var(--teal-dim);border:1px solid var(--teal-glow);border-left:4px solid var(--p-teal);border-radius:8px;padding:10px 14px;font-size:13px;margin-bottom:14px}
+.modal-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px}
+.modal-table th{text-align:left;font-size:10px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px;padding:6px 8px;border-bottom:1px solid var(--navy-border)}
+.modal-table td{padding:5px 8px;border-bottom:1px solid rgba(255,255,255,.05)}
+.modal-table td.num{font-family:'JetBrains Mono',monospace;text-align:right;white-space:nowrap}
+.modal-table th.num{text-align:right}
+.comp-card{cursor:pointer;transition:all .18s}
+.comp-card:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(0,0,0,.3);border-color:rgba(255,255,255,.12)}
 main{padding:24px 32px}
 h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-teal);margin-bottom:4px}
 .section-desc{font-size:12px;color:var(--text-dim);margin-bottom:20px}
@@ -389,8 +415,8 @@ function renderCompliance() {
     h += '<div class="pkg-empty">Nothing found -- no compliance licensing gaps were detected.</div>';
   } else {
     h += '<div class="comp-grid">';
-    lane.forEach(function(p) {
-      h += '<div class="comp-card">'
+    lane.forEach(function(p, ci) {
+      h += '<div class="comp-card" data-comp="' + ci + '">'
         + '<div class="pkg-title">' + escHtml(p.Action) + '</div>'
         + '<div class="pkg-amount">investment ' + fmtEur(p.ComplianceCostEUR) + ' &#8364;/yr</div>'
         + '<div class="pkg-meta">~' + fmtHours(p.EffortHours) + '</div>'
@@ -424,8 +450,76 @@ function renderUnplanned() {
   el.innerHTML = h;
 }
 
-// ---- Package modal stub -- Task 3 fills this in --------------------------------
-function showPackageModal(phaseIdx, pkgIdx) { /* implemented in Task 3 */ }
+// ---- Package detail modal ------------------------------------------------------
+// Shared renderer: works for phase packages (savings) and compliance-lane
+// packages (investment). The pool package reuses the user table as SKU rows
+// by design: UPN=partnumber, Name=friendly name, Dept='N unassigned seat(s)'.
+function renderPackageModal(p, isCompliance) {
+  if (!p) return;
+  var save = Number(p.SavingsEUR) || 0;
+  var isPool = asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0;
+  var h = '<h3>' + escHtml(p.Action) + '</h3>';
+
+  // Meta row -- savings/investment, effort, payback band, risk
+  h += '<div class="modal-meta">';
+  if (isCompliance) {
+    h += '<span class="m-invest">investment ' + fmtEur(p.ComplianceCostEUR) + ' &#8364;/yr</span>';
+  } else if (save > 0) {
+    h += '<span class="m-save">' + fmtEur(save) + ' &#8364;/yr</span>';
+  } else {
+    h += '<span class="text-muted">no direct savings</span>';
+  }
+  h += '<span>~' + fmtHours(p.EffortHours) + '</span>';
+  h += bandBadge(p.Band, save);
+  h += riskChip(p.RiskClass);
+  if (p.DeadlineDate) h += '<span class="chip chip-deadline">true-down before ' + escHtml(p.DeadlineDate) + '</span>';
+  h += '</div>';
+
+  // Steps
+  if (p.Steps) {
+    h += '<div class="modal-section"><div class="m-label">Steps</div><p>' + escHtml(p.Steps) + '</p></div>';
+  }
+
+  // Prerequisites
+  var prereqs = asArray(p.Prerequisites);
+  if (prereqs.length > 0) {
+    h += '<div class="modal-section"><div class="m-label">Prerequisites</div><ul>';
+    prereqs.forEach(function(q) { h += '<li>' + escHtml(q) + '</li>'; });
+    h += '</ul></div>';
+  }
+
+  // Verification question (only when the action is verification-gated)
+  if (p.VerificationQuestion) {
+    h += '<div class="verify-box"><strong>Verification</strong> -- Ask per user: ' + escHtml(p.VerificationQuestion) + '</div>';
+  }
+
+  // Affected users (or SKU pseudo-rows for the pool package), savings desc
+  var users = asArray(p.Users).slice().sort(function(a, b) {
+    return (Number(b.SavingsEUR) || 0) - (Number(a.SavingsEUR) || 0);
+  });
+  if (users.length > 0) {
+    h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')</div>';
+    h += '<table class="modal-table"><thead><tr><th>Name</th><th>' + (isPool ? 'Part number' : 'UPN') + '</th><th>' + (isPool ? 'Seats' : 'Dept') + '</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
+    users.forEach(function(u) {
+      h += '<tr><td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
+    });
+    h += '</tbody></table></div>';
+  }
+
+  document.getElementById('modal-content').innerHTML = h;
+  document.getElementById('modal-root').classList.add('open');
+}
+
+function showPackageModal(phaseIdx, pkgIdx) {
+  var ph = asArray(REMPLAN.Phases)[phaseIdx];
+  if (!ph) return;
+  renderPackageModal(asArray(ph.Packages)[pkgIdx], false);
+}
+
+// Second lookup path: compliance-lane cards resolve via REMPLAN.ComplianceLane.
+function showComplianceModal(compIdx) {
+  renderPackageModal(asArray(REMPLAN.ComplianceLane)[compIdx], true);
+}
 
 // ONE delegated click listener; indices travel via data- attributes so no
 // user-derived data ever lands in an inline handler (heatmap XSS posture).
@@ -434,11 +528,59 @@ document.getElementById('phases').addEventListener('click', function(e) {
   if (!card) return;
   showPackageModal(parseInt(card.getAttribute('data-phase'), 10), parseInt(card.getAttribute('data-pkg'), 10));
 });
+document.getElementById('compliance').addEventListener('click', function(e) {
+  var card = e.target.closest('.comp-card');
+  if (!card) return;
+  showComplianceModal(parseInt(card.getAttribute('data-comp'), 10));
+});
+
+// ---- Demo anonymization ---------------------------------------------------------
+// Mirrors the heatmap demo-machinery contract (see anonymize_heatmap.py, which
+// consumes exactly these conventions): a DEMO_CHARACTER_NAMES const pool,
+// deterministic first-encounter index assignment per unique UPN via
+// DEMO_GetCharacterName(), and '<character>@redacted.local' UPN rewriting.
+// KEEP IN SYNC with anonymize_heatmap.py expectations.
+const DEMO_CHARACTER_NAMES = ['Tony Stark', 'Steve Rogers', 'Natasha Romanoff', 'Bruce Banner', 'Peter Parker', 'Wanda Maximoff', 'Stephen Strange', 'Carol Danvers', 'Scott Lang', 'Hope Van Dyne', 'Sam Wilson', 'Bucky Barnes', 'Clint Barton', 'Nick Fury', 'Maria Hill', 'Pepper Potts', 'Happy Hogan', 'May Parker', 'Shuri Udaku', 'Okoye Milaje', 'Peter Quill', 'Gamora Zen', 'Drax Destroyer', 'Rocket Raccoon', 'Groot Flora', 'Nebula Luphomoid', 'Mantis Empath', 'Thor Odinson', 'Loki Laufeyson', 'Valkyrie Brunnhilde', 'Heimdall Watcher', 'Jane Foster', 'Darcy Lewis', 'Erik Selvig', 'Matt Murdock', 'Jessica Jones', 'Luke Cage', 'Danny Rand', 'Frank Castle', 'Wade Wilson'];
+var DEMO_nameMap = {};
+var DEMO_nameIndex = 0;
+function DEMO_GetCharacterName(key) {
+  key = String(key || '').trim();
+  if (!Object.prototype.hasOwnProperty.call(DEMO_nameMap, key)) {
+    DEMO_nameMap[key] = DEMO_CHARACTER_NAMES[DEMO_nameIndex % DEMO_CHARACTER_NAMES.length];
+    DEMO_nameIndex++;
+  }
+  return DEMO_nameMap[key];
+}
+
+function DEMO_Anonymize() {
+  function anonPackageUsers(p) {
+    // Pool package rows are SKU names, not personal data -- never rewrite them.
+    if (asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0) return;
+    asArray(p.Users).forEach(function(user) {
+      var charName = DEMO_GetCharacterName(user.UPN || user.Name || '');
+      user.Name = charName;
+      user.UPN  = charName.toLowerCase().replace(/\s+/g, '.') + '@redacted.local';
+    });
+  }
+  asArray(REMPLAN.Phases).forEach(function(ph) { asArray(ph.Packages).forEach(anonPackageUsers); });
+  asArray(REMPLAN.ComplianceLane).forEach(anonPackageUsers);
+  // Re-render after anonymization
+  document.getElementById('modal-root').classList.remove('open');
+  renderKpis();
+  renderPhases();
+  renderCompliance();
+  renderUnplanned();
+}
 
 renderKpis();
 renderPhases();
 renderCompliance();
 renderUnplanned();
+
+// Demo trigger: ?demo=1 URL param (works on file:// -- append it to the file URL).
+try {
+  if (/[?&]demo=1(&|$)/.test(window.location.search)) { DEMO_Anonymize(); }
+} catch (demoErr) { /* location unavailable in exotic embeddings -- demo stays off */ }
 </script>
 </body>
 </html>

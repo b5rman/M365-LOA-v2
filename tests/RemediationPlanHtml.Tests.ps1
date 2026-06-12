@@ -109,3 +109,21 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*already optimized*'
     }
 }
+
+Describe 'M365-RemediationPlan.ps1 -- modal and anonymization' {
+    BeforeAll {
+        $script:html3 = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'modal'))
+    }
+    It 'Ships a modal renderer that escapes user-derived strings' {
+        $script:html3 | Should -BeLike '*showPackageModal*'
+        # fixture display name contains <Sales> -- must never appear unescaped
+        $script:html3 | Should -Not -BeLike '*Alice <Sales>*'
+    }
+    It 'Modal content covers steps, prerequisites and verification question' {
+        $script:html3 | Should -BeLike '*Prerequisites*'
+        $script:html3 | Should -BeLike '*Verification*'
+    }
+    It 'Ships the demo anonymization toggle' {
+        $script:html3 | Should -BeLike '*DEMO_Anonymize*'
+    }
+}
