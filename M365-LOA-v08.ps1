@@ -607,6 +607,19 @@ if (Test-Path $remediationScript) {
     }
 }
 
+# Remediation proposal document (standalone deliverable -- spec 2026-06-12)
+$remediationDocScript = Join-Path $PSScriptRoot "M365-RemediationDoc.ps1"
+if (Test-Path $remediationDocScript) {
+    Write-Host "  Generating remediation proposal document ..." -ForegroundColor DarkGreen
+    try {
+        & $remediationDocScript -OutputFolder $OutputFolder -CustomerName $tenantDisplayName
+        Write-Log "Remediation proposal document generated successfully"
+    } catch {
+        Write-Log "Remediation proposal generation failed" -Level WARN -ErrorRecord $_
+        Write-Warning "  Remediation proposal generation failed: $($_.Exception.Message)"
+    }
+}
+
 # ==============================================================================
 # COMPLETION
 # ==============================================================================
