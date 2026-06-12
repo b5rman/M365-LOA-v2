@@ -2459,6 +2459,8 @@ function showTileGuide() {
     3:'Add entitlement or consider excluding from policies'
   };
   const actionMap = {
+    'Unassigned Licenses':'Purchased seats not assigned to any user. Review whether they cover planned onboarding or a seasonal buffer; otherwise consider reducing the seat count at the next renewal -- annual subscriptions can usually only be trued down at renewal, so note the renewal date in the Subscription Alerts panel.',
+    'Suite Inversion':'The user\'s E3 base plus standalone add-ons costs more than a single E5. Verify the add-ons are genuinely in use, then consider consolidating to E5 -- one SKU also simplifies assignment and removes duplicate-coverage risk. Confirm EA/CSP pricing before deciding; list-price deltas may not match your agreement.',
     'Dormant Accounts':'Review whether the license is still needed. Full annual cost may be reclaimable.',
     'Disabled Accounts':'If no litigation hold is in place, the license can typically be removed to reduce costs. Warning: User mailboxes on litigation hold do NOT auto-convert to free Inactive Mailboxes when unlicensed. Shared mailboxes on litigation hold require an active Exchange Plan 2 (or Plan 1 + Archive add-on) license.',
     'Never Signed In':'Verify the account purpose. If no longer needed, the license can be reassigned.',
