@@ -2,7 +2,7 @@
 # Matrix: M365 Apps Enterprise/Business have per-device activations
 @{
     Tag = 'STALE_ACTIVATION'; Category = 'Stale App Activation'; Tier = 2; Confidence = 'Medium'; Priority = 270
-    DependsOn = @('ActivityData')
+    DependsOn = @('ActivityData', 'ActivationsData')
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }

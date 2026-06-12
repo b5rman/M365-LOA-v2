@@ -101,6 +101,10 @@
         }
 
         # -- GUARD 2: Multi-PC gate - Office activated on 2+ Windows/Mac devices --
+        # When the activations report failed to download (ActivationsData token absent)
+        # the multi-PC count is unknown -- the guard cannot block, so the final rec is
+        # demoted to Review/savings=0 with an explicit verify note instead.
+        $activationsVerifiable = ($tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
         $winActTotal = 0
         $lookups = $tenant.Lookups
         if ($lookups -and $lookups.Activations -and $lookups.Activations.ContainsKey($ctx.UPN)) {
@@ -187,22 +191,27 @@
             $e5Wl = if ($tenant.ComplianceData.DlpE5ScopedWorkloads) { $tenant.ComplianceData.DlpE5ScopedWorkloads } else { "Teams Chat/Endpoint DLP" }
             $notes.Add("Note: tenant has DLP policies targeting E5-exclusive workloads ($e5Wl) -- if this user is in scope, downgrading below E5 would remove DLP coverage for these workloads")
         }
+        if (-not $activationsVerifiable) {
+            $notes.Add("Office activations report was unavailable for this run -- the multi-device activation check could not be performed; verify the user's activation count before any change")
+        }
         $noteStr = if ($notes.Count -gt 0) { " Note: $($notes -join '; ')." } else { "" }
 
-        # Confidence tiering based on desktop activations
+        # Confidence tiering based on desktop activations; unknown activation data is
+        # at least as uncertain as a known single activation, so it also demotes to Review
         $confidence = 'Medium'
-        if ($winActTotal -gt 0) {
+        if ($winActTotal -gt 0 -or -not $activationsVerifiable) {
             $confidence = 'Review'
         }
 
         $rec = [Recommendation]::new()
         $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
-        if ($confidence -eq 'Review') {
+        if ($winActTotal -gt 0) {
             $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) with no desktop Office app usage in report period, but $winActTotal desktop activation(s) found. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) warrants investigation -- F3 would deactivate Office on all PCs/Macs. Potential savings if confirmed: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr).$noteStr"
             $rec.Savings = 0  # Don't count review items as confirmed savings
         } else {
             $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps (no desktop). A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr).$noteStr"
-            $rec.Savings = $savings
+            # Review items (incl. unverifiable activation data) never count as confirmed savings
+            $rec.Savings = if ($confidence -eq 'Review') { 0 } else { $savings }
         }
         $rec.Confidence = $confidence; $rec.Tier = 2
         return $rec

@@ -13,7 +13,7 @@ BeforeAll {
     function script:New-TestTenantContext {
         return @{
             SkuData              = $script:minimalSkuData
-            AvailableData        = @('SignInData', 'ActivityData')
+            AvailableData        = @('SignInData', 'ActivityData', 'ActivationsData')
             ReportPeriod         = 'D90'
             InactiveSignInDays   = 30
             MdoCoverageChecked   = $true
@@ -75,11 +75,20 @@ Describe 'Scenario contract compliance' {
     }
 
     It 'DependsOn contains only valid dependency names' {
-        $validDeps = @('SignInData', 'ActivityData')
+        $validDeps = @('SignInData', 'ActivityData', 'ActivationsData')
         foreach ($s in $script:allScenarios) {
             foreach ($dep in $s.DependsOn) {
                 $dep | Should -BeIn $validDeps -Because "$($s._SourceFile) declares unknown DependsOn: $dep"
             }
+        }
+    }
+
+    It 'Activation-dependent scenarios declare ActivationsData (T1 gate regression)' {
+        # 271 fires on the ABSENCE of activations -- a failed activations report
+        # download must skip it, not flag every Apps-SKU user NEVER_ACTIVATED.
+        foreach ($tag in @('NEVER_ACTIVATED', 'STALE_ACTIVATION', 'WINDOWS_WASTE', 'FRONTLINE_COMPLIANCE')) {
+            $s = $script:allScenarios | Where-Object { $_.Tag -eq $tag }
+            $s.DependsOn | Should -Contain 'ActivationsData' -Because "$($s._SourceFile) reads activation data"
         }
     }
 
@@ -734,6 +743,25 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline' {
         $ctx.IsDormant = $true; $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
+    }
+
+    It 'Demotes to Review/savings=0 with a verify note when activations report failed (T1 gate)' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $false
+        $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData')  # ActivationsData absent
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'FRONTLINE'
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Savings | Should -Be 0
+        $results[0].Text | Should -BeLike '*activations report was unavailable*'
     }
 }
 

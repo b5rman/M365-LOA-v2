@@ -3,7 +3,9 @@
 # F-series only entitles web/mobile apps - desktop activations are a licensing violation
 @{
     Tag = 'FRONTLINE_COMPLIANCE'; Category = 'Licensing Compliance Gap'; Tier = 3; Confidence = 'High'; Priority = 82
-    DependsOn = @()
+    # Reads lookups.Activations directly -- without the activations report the scenario
+    # can never fire, so gate it explicitly (honest skip in the per-user log).
+    DependsOn = @('ActivationsData')
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }

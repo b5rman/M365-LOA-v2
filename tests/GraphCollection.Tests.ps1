@@ -122,4 +122,20 @@ Describe 'Build-ReportLookups' {
         $lookups = Build-ReportLookups -Reports $reports
         $lookups.ActiveUser.Count | Should -Be 0
     }
+
+    It 'Tolerates the ReportLoadStatus key in the Reports hashtable (T1 contract)' {
+        # Get-GraphReports now returns a ReportLoadStatus hashtable alongside the
+        # report arrays -- Build-ReportLookups must not trip over the non-array value.
+        $reports = @{
+            activeUserDetail   = @([PSCustomObject]@{ 'User Principal Name' = 'u@c.com' })
+            m365AppDetail = $null; emailActivity = $null; teamsActivity = $null
+            oneDriveActivity = $null; sharePointActivity = $null; mailboxUsage = $null
+            emailAppUsage = $null; oneDriveUsage = $null; teamsDeviceUsage = $null
+            copilotUsage = $null
+            ReportLoadStatus   = @{ activeUserDetail = $true; emailActivity = $false }
+        }
+        $lookups = Build-ReportLookups -Reports $reports
+        $lookups.ActiveUser.Count | Should -Be 1
+        $lookups.Email.Count | Should -Be 0
+    }
 }

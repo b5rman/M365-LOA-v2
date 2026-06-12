@@ -8,7 +8,9 @@
 # 270 fires when ActivatedPlatforms is non-empty but usage is zero.
 @{
     Tag = 'NEVER_ACTIVATED'; Category = 'Never Activated'; Tier = 2; Confidence = 'Medium'; Priority = 271
-    DependsOn = @('ActivityData')
+    # ActivationsData: this scenario fires on the ABSENCE of activations, so a failed
+    # activations report download would flag every Apps-SKU user as NEVER_ACTIVATED.
+    DependsOn = @('ActivityData', 'ActivationsData')
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }

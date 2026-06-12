@@ -598,7 +598,7 @@ Describe 'Get-AvailableDataTokens (AvailableData scenario gating)' {
     }
     It 'Does not log the WARN when activity data is present' {
         Mock Write-Log {} -ModuleName Helpers
-        $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{} }
+        $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{}; Activations = @{ a = 1 } }
         Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true | Out-Null
         Should -Invoke Write-Log -ModuleName Helpers -Times 0 -Exactly -ParameterFilter { $Level -eq 'WARN' }
     }
@@ -625,5 +625,86 @@ Describe 'Get-AvailableDataTokens (AvailableData scenario gating)' {
         $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($d in $tokens) { [void]$set.Add($d) }
         $set.Contains('ActivityData') | Should -BeTrue
+    }
+    It 'Legacy fallback advertises ActivationsData when the Activations lookup has rows' {
+        $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{}; Activations = @{ a = 1 } }
+        $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false
+        $tokens | Should -Contain 'ActivationsData'
+    }
+}
+
+Describe 'Get-AvailableDataTokens with ReportLoadStatus (T1 partial-report gate)' {
+    # T1 fix: with per-report download status available, availability is decided per
+    # DOWNLOAD, not per row count. A single failed core report (e.g. Email) withholds
+    # ActivityData; a successfully downloaded but EMPTY report does not.
+    BeforeAll {
+        $script:allLoaded = @{
+            emailActivity = $true; teamsActivity = $true
+            oneDriveActivity = $true; sharePointActivity = $true
+            activations = $true
+        }
+    }
+
+    It 'Advertises ActivityData and ActivationsData when all reports downloaded' {
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $true -ReportLoadStatus $script:allLoaded
+        $tokens | Should -Contain 'ActivityData'
+        $tokens | Should -Contain 'ActivationsData'
+        $tokens | Should -Contain 'SignInData'
+    }
+
+    It 'Advertises ActivityData even when every lookup is EMPTY (quiet tenant is not missing data)' {
+        $lookups = @{ Email = @{}; Teams = @{}; OneDrive = @{}; SharePoint = @{}; Activations = @{} }
+        $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false -ReportLoadStatus $script:allLoaded
+        $tokens | Should -Contain 'ActivityData'
+        $tokens | Should -Contain 'ActivationsData'
+    }
+
+    It 'Withholds ActivityData when one core report failed, even if other lookups have rows' {
+        $status = $script:allLoaded.Clone(); $status['emailActivity'] = $false
+        $lookups = @{ Email = @{}; Teams = @{ a = 1 }; OneDrive = @{ b = 1 }; SharePoint = @{} }
+        $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true -ReportLoadStatus $status
+        $tokens | Should -Not -Contain 'ActivityData'
+        $tokens | Should -Contain 'ActivationsData'
+        $tokens | Should -Contain 'SignInData'
+    }
+
+    It 'Names the failed report in the withheld WARN' {
+        Mock Write-Log {} -ModuleName Helpers
+        $status = $script:allLoaded.Clone(); $status['emailActivity'] = $false
+        Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $true -ReportLoadStatus $status | Out-Null
+        Should -Invoke Write-Log -ModuleName Helpers -Times 1 -Exactly -ParameterFilter {
+            $Level -eq 'WARN' -and $Message -like '*emailActivity*' -and $Message -like '*ActivityData withheld*'
+        }
+    }
+
+    It 'Withholds only ActivationsData when the activations report failed' {
+        $status = $script:allLoaded.Clone(); $status['activations'] = $false
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status
+        $tokens | Should -Contain 'ActivityData'
+        $tokens | Should -Not -Contain 'ActivationsData'
+    }
+
+    It 'Treats a missing status key as a failed download (conservative)' {
+        $status = @{ emailActivity = $true; teamsActivity = $true; oneDriveActivity = $true }
+        # sharePointActivity and activations keys absent entirely
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status
+        $tokens | Should -Not -Contain 'ActivityData'
+        $tokens | Should -Not -Contain 'ActivationsData'
+    }
+
+    It 'Falls back to the legacy rows heuristic when status hashtable is empty' {
+        $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{} }
+        $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false -ReportLoadStatus @{}
+        $tokens | Should -Contain 'ActivityData'
+    }
+
+    It 'Returns a real [string[]] array round-trippable into the ScenarioEngine HashSet' {
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $true -ReportLoadStatus $script:allLoaded
+        $tokens -is [System.Array] | Should -BeTrue
+        $tokens | Should -Not -Contain 'ActivityDataSignInData'
+        $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($d in $tokens) { [void]$set.Add($d) }
+        $set.Contains('ActivityData') | Should -BeTrue
+        $set.Contains('ActivationsData') | Should -BeTrue
     }
 }

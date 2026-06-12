@@ -2,7 +2,9 @@
 # Source: M365-LOA.ps1 lines 4769-4799
 @{
     Tag = 'WINDOWS_WASTE'; Category = 'Windows License Waste'; Tier = 2; Confidence = 'Medium'; Priority = 215
-    DependsOn = @('ActivityData')
+    # ActivationsData: the "no Windows platform activations" premise is unverifiable
+    # when the activations report failed to download.
+    DependsOn = @('ActivityData', 'ActivationsData')
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }

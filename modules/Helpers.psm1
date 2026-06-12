@@ -757,29 +757,64 @@ function Get-AvailableDataTokens {
     .SYNOPSIS
         Builds the AvailableData token array for scenario DependsOn gating.
     .DESCRIPTION
-        'ActivityData' is only advertised when the core activity report lookups
-        (Email/Teams/OneDrive/SharePoint) actually have rows -- otherwise scenarios
-        gated on ActivityData would read missing reports as genuine zero usage and
-        flood the report with false inactivity findings. A WARN is logged when withheld.
-        Always returns a [string[]] array (never a scalar string) -- ScenarioEngine
-        iterates the tokens into a HashSet and a concatenated scalar would silently
-        disable every ActivityData-gated scenario.
+        When -ReportLoadStatus (from Get-GraphReports) is supplied, availability is
+        decided per report DOWNLOAD, not per row count:
+        - 'ActivityData' requires ALL four core activity reports
+          (emailActivity/teamsActivity/oneDriveActivity/sharePointActivity) to have
+          downloaded successfully. A single failed report (e.g. Email) must withhold
+          the token -- otherwise scenarios read the missing report as genuine zero
+          usage and emit false Tier-1 findings (EXO_SHELFWARE/EXO_KIOSK/etc.).
+          A successfully downloaded but EMPTY report is a quiet tenant, not missing
+          data, and does NOT withhold the token.
+        - 'ActivationsData' requires the activations report to have downloaded
+          successfully; gates 270/271/215/082 (271 fires on the ABSENCE of
+          activations, so a failed download would flag every user NEVER_ACTIVATED).
+        Without -ReportLoadStatus (legacy callers/tests), falls back to the old
+        rows-present heuristic on the lookups. A WARN is logged whenever a token
+        is withheld. Always returns a [string[]] array (never a scalar string) --
+        ScenarioEngine iterates the tokens into a HashSet and a concatenated scalar
+        would silently disable every ActivityData-gated scenario.
     #>
     [CmdletBinding()]
     param(
         [hashtable]$Lookups,
-        [bool]$SignInDataLoaded
+        [bool]$SignInDataLoaded,
+        [hashtable]$ReportLoadStatus
     )
     $tokens = [System.Collections.Generic.List[string]]::new()
-    $activityRows = 0
-    foreach ($k in @('Email', 'Teams', 'OneDrive', 'SharePoint')) {
-        if ($Lookups -and $Lookups[$k]) { $activityRows += $Lookups[$k].Count }
-    }
-    if ($activityRows -gt 0) {
-        [void]$tokens.Add('ActivityData')
+
+    if ($ReportLoadStatus -and $ReportLoadStatus.Count -gt 0) {
+        # Per-report download status available: failure vs empty is distinguishable
+        $coreActivityReports = @('emailActivity', 'teamsActivity', 'oneDriveActivity', 'sharePointActivity')
+        $failedCore = @($coreActivityReports | Where-Object { $ReportLoadStatus[$_] -ne $true })
+        if ($failedCore.Count -eq 0) {
+            [void]$tokens.Add('ActivityData')
+        } else {
+            Write-Log "Core activity report download failed ($($failedCore -join ', ')) -- ActivityData withheld from scenario gating (activity-dependent scenarios will be skipped)" -Level WARN
+        }
+        if ($ReportLoadStatus['activations'] -eq $true) {
+            [void]$tokens.Add('ActivationsData')
+        } else {
+            Write-Log "Activations report download failed -- ActivationsData withheld from scenario gating (activation-dependent scenarios will be skipped)" -Level WARN
+        }
     } else {
-        Write-Log "Activity report lookups are all empty -- ActivityData withheld from scenario gating (activity-dependent scenarios will be skipped)" -Level WARN
+        # Legacy fallback: no download status supplied, infer from lookup row counts
+        $activityRows = 0
+        foreach ($k in @('Email', 'Teams', 'OneDrive', 'SharePoint')) {
+            if ($Lookups -and $Lookups[$k]) { $activityRows += $Lookups[$k].Count }
+        }
+        if ($activityRows -gt 0) {
+            [void]$tokens.Add('ActivityData')
+        } else {
+            Write-Log "Activity report lookups are all empty -- ActivityData withheld from scenario gating (activity-dependent scenarios will be skipped)" -Level WARN
+        }
+        if ($Lookups -and $Lookups['Activations'] -and $Lookups['Activations'].Count -gt 0) {
+            [void]$tokens.Add('ActivationsData')
+        } else {
+            Write-Log "Activations lookup is empty -- ActivationsData withheld from scenario gating (activation-dependent scenarios will be skipped)" -Level WARN
+        }
     }
+
     if ($SignInDataLoaded) { [void]$tokens.Add('SignInData') }
     return ,[string[]]$tokens.ToArray()
 }

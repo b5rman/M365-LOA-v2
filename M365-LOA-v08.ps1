@@ -223,13 +223,15 @@ $TenantContext = @{
     Lookups         = $Lookups
     ReportPeriod    = $ReportPeriod
     ExoConnected    = $ConnectionState.ExoConnected
-    # ActivityData is only advertised when the core activity report lookups actually have
-    # rows -- otherwise scenarios gated on ActivityData would read missing reports as
-    # genuine zero usage and flood the report with false inactivity findings.
+    # ActivityData requires ALL four core activity reports to have DOWNLOADED
+    # successfully (per-report status from Get-GraphReports) -- a single failed report
+    # (e.g. Email) would otherwise read as genuine zero usage and emit false Tier-1
+    # findings. ActivationsData gates the activation-dependent scenarios (270/271/215/082)
+    # the same way. A successfully downloaded but empty report does NOT withhold a token.
     # Must be a real [string[]] -- a $()+$() expression here once collapsed to the
     # concatenated string 'ActivityDataSignInData' and silently skipped all 29
     # ActivityData-gated scenarios (zero DORMANT/NEVER_ACTIVATED/etc. in the output).
-    AvailableData   = Get-AvailableDataTokens -Lookups $Lookups -SignInDataLoaded ($SkuInventoryData.SignInDataLoaded -eq $true)
+    AvailableData   = Get-AvailableDataTokens -Lookups $Lookups -SignInDataLoaded ($SkuInventoryData.SignInDataLoaded -eq $true) -ReportLoadStatus $Reports['ReportLoadStatus']
     InactiveSignInDays = $InactiveSignInDays
     MdoCoverageChecked = ($ExoData.MdoCoverageChecked -eq $true)
     UserDisabledPlansMap = $SkuInventoryData.UserDisabledPlansMap

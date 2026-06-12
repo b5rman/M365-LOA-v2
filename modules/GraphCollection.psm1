@@ -5,7 +5,9 @@ function Get-GraphReports {
     <#
     .SYNOPSIS
         Downloads all 11 Graph usage reports (parallel with sequential fallback)
-        and the beta Copilot report. Returns raw report data arrays.
+        and the beta Copilot report. Returns raw report data arrays plus a
+        'ReportLoadStatus' hashtable (report var name -> $true downloaded OK /
+        $false download failed) so callers can tell failure apart from empty.
     .PARAMETER ReportPeriod
         D7, D30, D90, or D180.
     .PARAMETER MaxParallel
@@ -43,6 +45,10 @@ function Get-GraphReports {
     )
 
     $reportResults = @{}
+    # Per-report download status (VarName -> $true downloaded OK / $false failed).
+    # $null = download failure; @() = successfully downloaded but empty -- the two must
+    # not be conflated, or a failed Email report reads as a tenant with zero email.
+    $reportLoadStatus = @{}
 
     try {
         # Extract bearer token by piggybacking on the first report download (activeUserDetail)
@@ -63,6 +69,7 @@ function Get-GraphReports {
                 if ($bodyText -and $bodyText.Length -ge 10) {
                     if ($bodyText[0] -eq [char]0xFEFF) { $bodyText = $bodyText.Substring(1) }
                     $reportResults[$firstDef[0]] = @($bodyText | ConvertFrom-Csv)
+                    $reportLoadStatus[$firstDef[0]] = $true
                     Write-Log "Piggybacked token extraction on $($firstDef[0]): $($reportResults[$firstDef[0]].Count) rows"
                 } else {
                     $reportResults[$firstDef[0]] = $null  # mark for retry
@@ -124,7 +131,10 @@ function Get-GraphReports {
                         }
                         $safeMsg = "$($_.Exception.Message)" -replace '(Bearer\s+)[A-Za-z0-9\-_\.]{20,}','$1[REDACTED]' -replace '(eyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]*)','[REDACTED-JWT]'
                         Write-Error "[$ReportName] $safeMsg (after $attempt attempt(s))"
-                        $null
+                        # Exit emitting NOTHING. A bare $null here is pipeline OUTPUT: the
+                        # collector counted it as a row, so a failed download looked loaded
+                        # and was never retried sequentially.
+                        return
                     }
                 }
             }
@@ -152,13 +162,22 @@ function Get-GraphReports {
                         $result = $job.Instance.EndInvoke($job.Handle)
                         $flat = [System.Collections.Generic.List[object]]::new()
                         foreach ($item in $result) {
+                            # Skip null output items: a failure path that leaks $null into the
+                            # stream must not count as downloaded rows (belt-and-braces with
+                            # the explicit no-output return in the download block)
+                            if ($null -eq $item) { continue }
                             if ($item -is [System.Array]) {
-                                foreach ($sub in $item) { [void]$flat.Add($sub) }
+                                foreach ($sub in $item) { if ($null -ne $sub) { [void]$flat.Add($sub) } }
                             } else {
                                 [void]$flat.Add($item)
                             }
                         }
+                        # Zero rows here is ambiguous (failure vs genuinely empty) -- mark $null
+                        # so the sequential retry below decides authoritatively via the
+                        # Download-GraphReport contract ($null=failed, @()=successfully empty)
+                        # and overwrites this provisional status.
                         $reportResults[$job.VarName] = if ($flat.Count -gt 0) { $flat.ToArray() } else { $null }
+                        $reportLoadStatus[$job.VarName] = ($flat.Count -gt 0)
                         $rsErrors = $job.Instance.Streams.Error
                         if ($rsErrors -and $rsErrors.Count -gt 0) {
                             foreach ($rsErr in $rsErrors) {
@@ -168,6 +187,7 @@ function Get-GraphReports {
                     } catch {
                         Write-Log "Runspace error for $($job.VarName): $($_.Exception.Message)" -Level WARN
                         $reportResults[$job.VarName] = $null
+                        $reportLoadStatus[$job.VarName] = $false
                     }
                     $job.Instance.Dispose()
                 }
@@ -176,7 +196,9 @@ function Get-GraphReports {
                 $pool.Dispose()
             }
 
-            # Retry failed reports sequentially
+            # Retry failed reports sequentially. NOTE: $reportResults must contain only
+            # report VarName keys at this point -- ReportLoadStatus is added just before
+            # return; inserting it earlier would break the $defByVar lookup below.
             $failedReports = @($reportResults.Keys | Where-Object { $null -eq $reportResults[$_] })
             if ($failedReports.Count -gt 0) {
                 Write-Host "    $($failedReports.Count) report(s) failed - retrying sequentially ..." -ForegroundColor Yellow
@@ -191,11 +213,15 @@ function Get-GraphReports {
                     } else {
                         Download-GraphReportNoPeriod -ReportName $def[1]
                     }
-                    if ($null -ne $retryResult -and $retryResult.Count -gt 0) {
-                        $reportResults[$varName] = $retryResult
-                        Write-Log "  Retry succeeded for $varName : $($retryResult.Count) rows"
+                    # Download-GraphReport contract: $null = download failed, @() = downloaded OK
+                    # but the report is genuinely empty. Only $null counts as a failure here.
+                    if ($null -ne $retryResult) {
+                        $reportResults[$varName] = @($retryResult)
+                        $reportLoadStatus[$varName] = $true
+                        Write-Log "  Retry succeeded for $varName : $(@($retryResult).Count) rows"
                     } else {
                         $reportResults[$varName] = @()
+                        $reportLoadStatus[$varName] = $false
                         Write-Log "  Retry also failed for $varName - report data will be missing" -Level WARN
                         if ($SkippedWarnings) { [void]$SkippedWarnings.Add("$($def[1]) report - download failed after retry") }
                     }
@@ -230,6 +256,8 @@ function Get-GraphReports {
         $reportResults["activations"]        = Download-GraphReportNoPeriod -ReportName "getOffice365ActivationsUserDetail"
 
         foreach ($rptName in @('activeUserDetail','m365AppDetail','emailActivity','teamsActivity','oneDriveActivity','sharePointActivity','mailboxUsage','emailAppUsage','oneDriveUsage','teamsDeviceUsage','activations')) {
+            # Overwrite any stale parallel-path status: sequential results are authoritative here
+            $reportLoadStatus[$rptName] = ($null -ne $reportResults[$rptName])
             if ($null -eq $reportResults[$rptName] -and $SkippedWarnings) {
                 [void]$SkippedWarnings.Add("$rptName report - download failed")
             }
@@ -320,6 +348,12 @@ function Get-GraphReports {
 
     $reportResults["copilotUsage"] = $copilotUsageDetail
     $reportResults["copilotUsageLoaded"] = $copilotUsageLoaded
+    $reportLoadStatus["copilotUsage"] = $copilotUsageLoaded
+
+    # Per-report download status for the orchestrator's AvailableData gate
+    # (Get-AvailableDataTokens) -- lets downstream consumers distinguish a failed
+    # download from a legitimately empty report.
+    $reportResults["ReportLoadStatus"] = $reportLoadStatus
 
     return $reportResults
 }
