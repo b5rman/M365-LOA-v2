@@ -396,7 +396,7 @@ foreach ($u in $allUPNs) {
 }
 
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
-$userCount = 0; $recCount = 0; $userFailCount = 0
+$userCount = 0; $recCount = 0; $userFailCount = 0; $userSkipCount = 0
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 # UTC to match Build-UserContext's RoundtripKind (Kind=Utc) parse of Graph timestamps --
 # a local 'now' would inflate DaysSinceSignIn/etc. by the machine's UTC offset.
@@ -411,7 +411,7 @@ foreach ($upn in $allUPNs) {
         # Build context
         $ctx = Build-UserContext -UPN $upn -Lookups $Lookups -SkuInventoryData $SkuInventoryData `
             -EntraData $EntraData -ExoData $ExoData -SkuData $SkuData -Thresholds $Thresholds -Now $now
-        if ($null -eq $ctx) { continue }
+        if ($null -eq $ctx) { $userSkipCount++; continue }  # soft-deleted / absent from inventory
 
         # -- CA/Risk policy coverage (pre-computed) --
         $ctx.CaPolicies = if ($preCA.ContainsKey($upn)) { $preCA[$upn] } else { "" }
@@ -474,8 +474,9 @@ if ($userFailCount -gt 0 -and $userRows.Count -eq 0) {
 
 $sw.Stop()
 $elapsed = $sw.Elapsed.TotalSeconds
-Write-Host "  $($userRows.Count) users analyzed ($recCount recommendations) in $([math]::Round($elapsed, 1))s" -ForegroundColor Green
-Write-Log "[9/12] Per-user analysis complete: $($userRows.Count) users, $recCount recommendations, $([math]::Round($elapsed, 1))s"
+$_skipNote = if ($userSkipCount -gt 0) { ", $userSkipCount skipped (deleted/not in inventory)" } else { "" }
+Write-Host "  $($userRows.Count) users analyzed ($recCount recommendations$_skipNote) in $([math]::Round($elapsed, 1))s" -ForegroundColor Green
+Write-Log "[9/12] Per-user analysis complete: $($userRows.Count) users, $recCount recommendations$_skipNote, $([math]::Round($elapsed, 1))s"
 
 # ==============================================================================
 # STAGE 5: OUTPUT GENERATION

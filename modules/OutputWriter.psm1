@@ -17,7 +17,7 @@ function Build-UserRow {
     .PARAMETER SkuInventoryData
         Hashtable from Get-TenantSkuInventory (for Cloud PC lookups, trial flags, etc.).
     .OUTPUTS
-        PSCustomObject with all 94 CSV columns.
+        PSCustomObject with all 95 CSV columns (column 95 is 'All Tags').
     #>
     [CmdletBinding()]
     param(
