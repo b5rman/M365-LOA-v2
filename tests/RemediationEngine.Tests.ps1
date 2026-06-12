@@ -23,6 +23,7 @@ Describe 'RemediationActions.json schema' {
             [int]$a.EffortPerUserMin | Should -BeGreaterOrEqual 0 -Because "$($p.Name)"
             $a.RiskClass       | Should -BeIn @('Low', 'Medium', 'High') -Because "$($p.Name)"
             $a.Steps           | Should -Not -BeNullOrEmpty -Because "$($p.Name) needs Steps"
+            ($a.Prerequisites -is [array]) | Should -BeTrue -Because "$($p.Name) Prerequisites must be an array"
         }
     }
 
