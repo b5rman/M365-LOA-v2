@@ -312,7 +312,7 @@ Describe 'RemediationActions coverage lockstep' {
     It 'Covers every remediation-relevant tag from the spec phase rules' {
         $data = Import-RemediationActions -Path $script:actionsPath
         $required = @(
-            'DISABLED_ACCOUNT','DISABLED_ACCOUNT_REVIEW','DISABLED_SHARED_MAILBOX','NEVER_SIGNED_IN',
+            'DISABLED_ACCOUNT','DISABLED_ACCOUNT_REVIEW','SHARED_MAILBOX','DISABLED_SHARED_MAILBOX','NEVER_SIGNED_IN',
             'GUEST_REVIEW','VIRAL_CLEANUP','DUPLICATE','DUPLICATE_REVIEW','OVERLAPPING','DEFENDER_OVERLAP',
             'PBI_PRO_WASTE','PBI_OVERLAP','ARCHIVE_WASTE','REDUNDANT_ARCHIVE','OVER_LICENSED_ARCHIVE',
             'ENTRA_SUITE_OVERLAP','ENTRA_BUNDLE','VISIO_SEEDED',
