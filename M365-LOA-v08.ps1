@@ -594,6 +594,19 @@ if (Test-Path $assessmentDocScript) {
     }
 }
 
+# Remediation plan dashboard (standalone deliverable -- spec 2026-06-12)
+$remediationScript = Join-Path $PSScriptRoot "M365-RemediationPlan.ps1"
+if (Test-Path $remediationScript) {
+    Write-Host "  Generating remediation plan dashboard ..." -ForegroundColor DarkGreen
+    try {
+        & $remediationScript -OutputFolder $OutputFolder -TenantName $tenantDisplayName
+        Write-Log "Remediation plan dashboard generated successfully"
+    } catch {
+        Write-Log "Remediation plan generation failed" -Level WARN -ErrorRecord $_
+        Write-Warning "  Remediation plan generation failed: $($_.Exception.Message)"
+    }
+}
+
 # ==============================================================================
 # COMPLETION
 # ==============================================================================
