@@ -701,10 +701,11 @@ function renderPackageModal(p, isCompliance) {
     h += '<div class="verify-box"><strong>Verification</strong> -- Ask per user: ' + escHtml(p.VerificationQuestion) + '</div>';
   }
 
-  // Affected users (or SKU pseudo-rows for the pool package), savings desc
-  var users = asArray(p.Users).slice().sort(function(a, b) {
-    return (Number(b.SavingsEUR) || 0) - (Number(a.SavingsEUR) || 0);
-  });
+  // Affected users sorted A->Z by display name (case-insensitive). Pool SKU rows
+  // are not users -- they stay biggest-reclaim-first.
+  var users = asArray(p.Users).slice().sort(isPool
+    ? function(a, b) { return (Number(b.SavingsEUR) || 0) - (Number(a.SavingsEUR) || 0); }
+    : function(a, b) { return String(a.Name || a.UPN || '').localeCompare(String(b.Name || b.UPN || ''), undefined, { sensitivity: 'base' }); });
   // Every affected row is checkable (auto-saved). Pool rows are SKUs -- still
   // checkable ("trued this SKU down") but no per-user detail drill-down.
   _modalUsers = users;
@@ -724,7 +725,10 @@ function renderPackageModal(p, isCompliance) {
         h += '<tr' + (done ? ' class="done"' : '') + '>' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
       });
     } else {
-      h += '<table class="modal-table"><thead><tr><th class="chk-cell"></th><th>Name</th><th>UPN</th><th class="xt-cell">Other track</th></tr></thead><tbody>';
+      // The cross-tile column is always the OPPOSITE lane (a user has at most one
+      // savings + one compliance tile), so name it after that lane directly.
+      var otherLane = isCompliance ? 'Savings' : 'Compliance';
+      h += '<table class="modal-table"><thead><tr><th class="chk-cell"></th><th>Name</th><th>UPN</th><th class="xt-cell" title="Status in the ' + otherLane + ' track">' + otherLane + '</th></tr></thead><tbody>';
       users.forEach(function(u, ui) {
         var rk = rowKey(p, isCompliance, u), done = progIsDone(rk);
         h += '<tr class="u-row' + (done ? ' done' : '') + '" data-u="' + ui + '">' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td class="xt-cell">' + crossTileHint(u, rk) + '</td></tr>';
