@@ -565,16 +565,16 @@ function renderKpis() {
   var h = '';
   h += '<div class="kpi good"><div class="label">Recoverable</div><div class="value">' + fmtEur(t.SavingsEUR) + ' &#8364;</div><div class="sub">per year, audit-derived</div></div>';
   h += '<div class="kpi"><div class="label">Remediation actions</div><div class="value">' + pkgCount + '</div><div class="sub">work packages across phases</div></div>';
-  h += '<div class="kpi"><div class="label">Compliance investment</div><div class="value">' + fmtEur(comp) + ' &#8364;</div><div class="sub">per year, de-risk -- not savings</div></div>';
+  h += '<div class="kpi"><div class="label">Compliance</div><div class="value">' + fmtEur(comp) + ' &#8364;</div><div class="sub">per year, de-risk -- not savings</div></div>';
   h += '<div class="kpi"><div class="label">Users in scope</div><div class="value">' + Number(t.UserCount || 0) + '</div><div class="sub">across all phases</div></div>';
   document.getElementById('kpis').innerHTML = h;
 }
 
 // ---- Phase columns + package cards -------------------------------------------
 var PHASE_TITLES = [
-  'Phase 1 -- Quick wins (no user interaction)',
-  'Phase 2 -- Verification-gated',
-  'Phase 3 -- Structural projects'
+  'Phase 1',
+  'Phase 2',
+  'Phase 3'
 ];
 
 function pkgCard(p, phaseIdx, pkgIdx) {
@@ -614,10 +614,10 @@ function renderPhases() {
     h += '</div>';
   });
 
-  // 4th column -- Compliance investment (de-risk, not savings)
+  // 4th column -- Compliance (de-risk, not savings)
   var lane = asArray(REMPLAN.ComplianceLane);
   var comp = Number((REMPLAN.Totals || {}).ComplianceCostEUR) || 0;
-  h += '<div class="phase-col comp-col"><h2>Compliance investment</h2>';
+  h += '<div class="phase-col comp-col"><h2>Compliance</h2>';
   h += '<div class="phase-sub">' + fmtEur(comp) + ' &#8364;/yr &middot; de-risk, not savings</div>';
   if (lane.length === 0) {
     h += '<div class="pkg-empty">Nothing found -- no compliance licensing gaps were detected.</div>';

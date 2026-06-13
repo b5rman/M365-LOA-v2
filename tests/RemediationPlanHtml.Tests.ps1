@@ -91,9 +91,9 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html = Invoke-Renderer -Folder $script:folder
     }
     It 'Renders three phase sections with their titles' {
-        $script:html | Should -BeLike '*Phase 1*Quick wins*'
-        $script:html | Should -BeLike '*Phase 2*Verification*'
-        $script:html | Should -BeLike '*Phase 3*Structural*'
+        $script:html | Should -BeLike "*'Phase 1'*"
+        $script:html | Should -BeLike "*'Phase 2'*"
+        $script:html | Should -BeLike "*'Phase 3'*"
     }
     It 'Renders package cards without any effort hours or payback figures (fixed-price model)' {
         # Real package cards still render -- assert via the pkg-card markup and amount/risk
@@ -111,8 +111,9 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         # The internal rate must still never appear anywhere in the page
         $script:html | Should -Not -BeLike '*HourlyRate*'
     }
-    It 'Has a compliance lane section labeled as investment (not savings)' {
-        $script:html | Should -BeLike '*Compliance investment*'
+    It 'Has a compliance lane framed as de-risk (not savings)' {
+        $script:html | Should -BeLike '*comp-col*'
+        $script:html | Should -BeLike '*de-risk -- not savings*'
     }
     It 'Renders the unplanned appendix section markup' {
         $script:html | Should -BeLike '*unplanned*'
