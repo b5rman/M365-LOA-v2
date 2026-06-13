@@ -9,6 +9,8 @@
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsGuest) { return $null }
         if (-not $ctx.IsLicensed) { return $null }
+        # Defer to 010 when it claimed this account for license removal (not SHARED_MAILBOX_HOLD).
+        if (Test-DisabledForRemoval $priorResults) { return $null }
 
         $b2bGuestsCovered = if ($tenant -and $tenant.ContainsKey('B2bGuestsCovered')) { $tenant.B2bGuestsCovered } else { $false }
 

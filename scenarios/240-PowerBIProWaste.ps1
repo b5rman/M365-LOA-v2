@@ -6,11 +6,12 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
-        # Disabled accounts already get a Tier-1/Tier-3 finding from 010 (every disabled+
-        # licensed path emits one); a right-sizing rec on top contradicts it and
-        # double-claims savings. This scenario
-        # previously had no disabled-account handling at all.
-        if (-not $ctx.IsAccountEnabled) { return $null }
+        # Defer when 010 has claimed this account for license REMOVAL (DISABLED_ACCOUNT /
+        # DISABLED_ACCOUNT_REVIEW / DISABLED_SHARED_MAILBOX / INACTIVE_HOLD) -- a redundant
+        # add-on rec would contradict it and double-claim savings. NOT suppressed for
+        # SHARED_MAILBOX_HOLD: a disabled shared mailbox kept licensed for a hold still
+        # benefits from removing a redundant add-on (the base license stays).
+        if (Test-DisabledForRemoval $priorResults) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
 
         # E5 suites that include Power BI Pro

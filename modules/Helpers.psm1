@@ -825,6 +825,32 @@ function Get-AvailableDataTokens {
     return ,[string[]]$tokens.ToArray()
 }
 
+function Test-DisabledForRemoval {
+    <#
+    .SYNOPSIS
+        True when 010-DisabledAccount has already claimed this user for license REMOVAL,
+        so a downstream right-sizer must defer (its downgrade / add-on rec would
+        contradict 010 and double-count savings).
+    .DESCRIPTION
+        Matches ONLY 010's license-removal tags in $priorResults: DISABLED_ACCOUNT,
+        DISABLED_ACCOUNT_REVIEW, DISABLED_SHARED_MAILBOX, INACTIVE_HOLD. It deliberately
+        EXCLUDES SHARED_MAILBOX_HOLD -- a disabled shared mailbox kept LICENSED for a
+        litigation hold. There the base license stays, so add-on reclaims (redundant
+        archive / Defender / Power BI / Visio / Entra overlaps) are still real savings
+        and must NOT be suppressed. This replaces the old blanket `-not IsAccountEnabled`
+        guard, which wrongly suppressed those reclaims on hold-bound shared mailboxes
+        (shared mailboxes are sign-in-disabled by design, so "disabled" != "dead").
+        ScenarioEngine keys $priorResults by every fired rec's Tag (incl. 010 sub-tags),
+        and 010 (Priority 10) runs before every right-sizer, so the tags are present.
+    #>
+    param($priorResults)
+    if ($null -eq $priorResults) { return $false }
+    foreach ($t in 'DISABLED_ACCOUNT', 'DISABLED_ACCOUNT_REVIEW', 'DISABLED_SHARED_MAILBOX', 'INACTIVE_HOLD') {
+        if ($priorResults.ContainsKey($t)) { return $true }
+    }
+    return $false
+}
+
 #endregion
 
 Export-ModuleMember -Function @(
@@ -847,5 +873,6 @@ Export-ModuleMember -Function @(
     'Merge-UserCapabilities',
     'Initialize-SkuData',
     'Resolve-GroupMembersWithCache',
-    'Get-AvailableDataTokens'
+    'Get-AvailableDataTokens',
+    'Test-DisabledForRemoval'
 )

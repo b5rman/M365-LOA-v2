@@ -9,11 +9,13 @@
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
-        # Disabled-account guard applies ONLY to the overlap path: an admin-hygiene
-        # note is noise on an account 010 already flags for reclaim. The LICENSE_ERROR
+        # The removal guard applies ONLY to the overlap path: an admin-hygiene note is
+        # noise on an account 010 already flags for license REMOVAL. The LICENSE_ERROR
         # path below stays -- a broken assignment on a disabled account is a real
-        # data-quality finding (010's savings figure may not be realizable).
-        if ($ctx.HasOverlap -and $ctx.IsAccountEnabled) {
+        # data-quality finding (010's savings figure may not be realizable). A
+        # SHARED_MAILBOX_HOLD account (kept licensed for a hold) is not removal, so its
+        # overlap hygiene note still shows.
+        if ($ctx.HasOverlap -and -not (Test-DisabledForRemoval $priorResults)) {
             $rec = [Recommendation]::new()
             $rec.Text = "$($ctx.OverlappingSkus) assigned both directly and via group ($($ctx.LicenseGroups)). No cost impact (Microsoft deduplicates). Removing the direct assignment would simplify administration."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2

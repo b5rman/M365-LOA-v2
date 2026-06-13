@@ -8,6 +8,8 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # Defer to 010 when it claimed this account for license removal (not SHARED_MAILBOX_HOLD).
+        if (Test-DisabledForRemoval $priorResults) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $hasPbiPro = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PRO' }).Count -gt 0

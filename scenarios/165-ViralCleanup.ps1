@@ -6,6 +6,8 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # Defer to 010 when it claimed this account for license removal (not SHARED_MAILBOX_HOLD).
+        if (Test-DisabledForRemoval $priorResults) { return $null }
 
         $viralSkus = @("TEAMS_EXPLORATORY","POWERAPPS_VIRAL","FLOW_P2_VIRAL","TEAMS_FREE")
         $userViralSkus = @($ctx.SkuList | Where-Object { $_ -in $viralSkus })

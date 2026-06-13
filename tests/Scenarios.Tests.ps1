@@ -3290,39 +3290,42 @@ Describe 'Logic-audit regressions -- suppression and savings fixes' {
 # Sprint 4 T4 regressions -- M7 disabled-account guard, M8 PBI
 # single-claimant dedupe, M9 advisory-tone prefixes
 # ============================================================
-Describe 'Sprint 4 T4 -- M7 disabled-account guard on right-sizers' {
+Describe 'Sprint 4 T4 -- M7 disabled-account guard on right-sizers (license-removal-aware)' {
     BeforeAll {
         $script:t4Tenant = New-TestTenantContext
+        $script:s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
     }
 
-    It 'Right-sizers carry the IsAccountEnabled early guard (source check)' {
-        foreach ($n in @('085-SuiteInversion','095-Shelfware','185-BundleConsolidation',
-                         '195-FrankensteinSuite','200-EntraP2Downgrade','230-DefenderOverlap','240-PowerBIProWaste')) {
+    It 'All 16 right-sizers carry the license-removal-aware guard (source check)' {
+        foreach ($n in @('070-DuplicateDetection','085-SuiteInversion','095-Shelfware','100-CopilotAdoption',
+                         '115-OverlappingLicense','125-GuestReview','165-ViralCleanup','175-PowerBIReview',
+                         '185-BundleConsolidation','195-FrankensteinSuite','200-EntraP2Downgrade','210-ArchiveWaste',
+                         '220-VisioSeeded','230-DefenderOverlap','232-EntraSuiteOverlap','240-PowerBIProWaste')) {
             $src = Get-Content "$PSScriptRoot\..\scenarios\$n.ps1" -Raw
-            $src | Should -Match '-not \$ctx\.IsAccountEnabled\) \{ return \$null \}' -Because "$n must skip disabled accounts (010 already claims them)"
+            $src | Should -Match 'Test-DisabledForRemoval \$priorResults' -Because "$n must defer to 010's license-removal claim, not blanket-skip disabled"
         }
     }
 
-    It '115 suppresses the overlap note on a disabled account but keeps LICENSE_ERROR' {
-        $s115 = $script:allScenarios | Where-Object { $_.Tag -eq 'OVERLAPPING' }
+    It '115 suppresses the overlap note when 010 claims the account for removal, keeps LICENSE_ERROR' {
         $ctx = New-BaseUserContext
-        $ctx.IsAccountEnabled = $false
+        $ctx.IsAccountEnabled = $false   # 010 -> DISABLED_ACCOUNT (license removal)
         $ctx.HasOverlap = $true
         $ctx.OverlappingSkus = 'SPE_E3'
         $ctx.LicenseGroups = 'LicGroup-E3'
         $ctx.LicenseErrors = 'MutuallyExclusiveViolation'
-        $results = Invoke-Scenarios -Scenarios @($s115) -Context $ctx -TenantContext $script:t4Tenant
+        $s115 = $script:allScenarios | Where-Object { $_.Tag -eq 'OVERLAPPING' }
+        $results = Invoke-Scenarios -Scenarios @($script:s010, $s115) -Context $ctx -TenantContext $script:t4Tenant
         @($results | Where-Object { $_.Tag -eq 'OVERLAPPING' }).Count | Should -Be 0
         @($results | Where-Object { $_.Tag -eq 'LICENSE_ERROR' }).Count | Should -Be 1
     }
 
-    It '085 does not fire for a disabled E3 + add-on user (behavioral M7 check)' {
-        $s085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+    It '085 defers once 010 has claimed the disabled E3 + add-on account for removal (behavioral M7)' {
         $ctx = New-BaseUserContext
         $ctx.IsAccountEnabled = $false
         $ctx.SkuList = @('SPE_E3', 'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE')
-        $results = Invoke-Scenarios -Scenarios @($s085) -Context $ctx -TenantContext $script:t4Tenant
-        $results.Count | Should -Be 0
+        $s085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $results = Invoke-Scenarios -Scenarios @($script:s010, $s085) -Context $ctx -TenantContext $script:t4Tenant
+        @($results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }).Count | Should -Be 0
     }
 
     It '240 fires for an enabled E5 user with standalone Power BI Pro' {
@@ -3334,13 +3337,28 @@ Describe 'Sprint 4 T4 -- M7 disabled-account guard on right-sizers' {
         $results[0].Savings | Should -BeGreaterThan 0
     }
 
-    It '240 does not fire for the same user when the account is disabled (M7)' {
-        $s240 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }
+    It '240 defers for the same user once 010 has claimed the disabled account (M7)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E5', 'POWER_BI_PRO')
         $ctx.IsAccountEnabled = $false
-        $results = Invoke-Scenarios -Scenarios @($s240) -Context $ctx -TenantContext $script:t4Tenant
-        $results.Count | Should -Be 0
+        $s240 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }
+        $results = Invoke-Scenarios -Scenarios @($script:s010, $s240) -Context $ctx -TenantContext $script:t4Tenant
+        @($results | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }).Count | Should -Be 0
+    }
+
+    It 'An add-on reclaim STILL fires on a hold-bound shared mailbox (SHARED_MAILBOX_HOLD is not removal)' {
+        # THE FIX: a disabled shared mailbox kept LICENSED for a litigation hold retains
+        # its base license, so reclaiming a redundant Defender add-on is still valid. The
+        # old blanket -not IsAccountEnabled guard wrongly suppressed this.
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsSharedMailbox = $true
+        $ctx.IsLitigationHold = $true
+        $ctx.SkuList = @('SPE_E5', 'ATP_ENTERPRISE')
+        $s230 = $script:allScenarios | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
+        $results = Invoke-Scenarios -Scenarios @($script:s010, $s230) -Context $ctx -TenantContext $script:t4Tenant
+        @($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_HOLD' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 1
     }
 }
 

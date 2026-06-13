@@ -6,11 +6,13 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
-        # Disabled accounts already get a Tier-1/Tier-3 finding from 010 (every disabled+
-        # licensed path emits one); a right-sizing rec on top contradicts it and
-        # double-claims savings. 010 also emits INACTIVE_HOLD/DISABLED_SHARED_MAILBOX/
-        # etc., which the DISABLED_ACCOUNT suppression below never matched.
-        if (-not $ctx.IsAccountEnabled) { return $null }
+        # Defer when 010 has claimed this account for license REMOVAL (DISABLED_ACCOUNT /
+        # DISABLED_ACCOUNT_REVIEW / DISABLED_SHARED_MAILBOX / INACTIVE_HOLD) -- a right-
+        # sizing rec on top would contradict it and double-claim savings. NOT suppressed
+        # for SHARED_MAILBOX_HOLD: a disabled shared mailbox kept licensed for a hold
+        # still benefits from add-on reclaims (the base license stays). Replaces the old
+        # blanket -not IsAccountEnabled, which over-suppressed the hold case.
+        if (Test-DisabledForRemoval $priorResults) { return $null }
 
         $hasStandaloneP2 = $ctx.SkuList -contains "AAD_PREMIUM_P2"
         if (-not $hasStandaloneP2) { return $null }
@@ -21,7 +23,7 @@
         # Suppress when a Tier-1 removal/dormancy rec already covers this user -- a P2->P1
         # downgrade on a license being recommended for removal is contradictory noise.
         # Matches the standard suppression set used by peer right-sizers.
-        if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
+        if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }

@@ -717,3 +717,21 @@ Describe 'Get-AvailableDataTokens with ReportLoadStatus (T1 partial-report gate)
         $set.Contains('ActivationsData') | Should -BeTrue
     }
 }
+
+Describe 'Test-DisabledForRemoval' {
+    It 'Returns true for each of 010''s license-removal tags' {
+        foreach ($t in 'DISABLED_ACCOUNT', 'DISABLED_ACCOUNT_REVIEW', 'DISABLED_SHARED_MAILBOX', 'INACTIVE_HOLD') {
+            Test-DisabledForRemoval @{ $t = @() } | Should -BeTrue -Because "$t removes the license"
+        }
+    }
+    It 'Returns FALSE for SHARED_MAILBOX_HOLD (license retained for the hold -- add-on reclaims stay valid)' {
+        Test-DisabledForRemoval @{ 'SHARED_MAILBOX_HOLD' = @() } | Should -BeFalse
+    }
+    It 'Returns false for empty or null priorResults' {
+        Test-DisabledForRemoval @{} | Should -BeFalse
+        Test-DisabledForRemoval $null | Should -BeFalse
+    }
+    It 'Returns false when only unrelated tags are present' {
+        Test-DisabledForRemoval @{ 'DORMANT' = @(); 'PBI_PRO_WASTE' = @() } | Should -BeFalse
+    }
+}

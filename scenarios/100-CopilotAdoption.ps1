@@ -8,6 +8,8 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # Defer to 010 when it claimed this account for license removal (not SHARED_MAILBOX_HOLD).
+        if (Test-DisabledForRemoval $priorResults) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
         $copilotProductivitySkus = $tenant.SkuData.CopilotProductivitySkus

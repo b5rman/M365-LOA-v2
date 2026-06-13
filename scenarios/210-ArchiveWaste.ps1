@@ -6,6 +6,10 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # Defer to 010 when it claimed this account for license removal. NOT suppressed for
+        # SHARED_MAILBOX_HOLD: a hold-bound shared mailbox keeps Plan 2, so a redundant EOA
+        # archive add-on is still reclaimable (this scenario's shared-mailbox path below).
+        if (Test-DisabledForRemoval $priorResults) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $hasEoaStandalone = @($ctx.SkuList | Where-Object { $_ -eq "EXCHANGE_ARCHIVE" }).Count -gt 0

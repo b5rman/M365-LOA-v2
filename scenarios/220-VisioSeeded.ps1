@@ -6,6 +6,8 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # Defer to 010 when it claimed this account for license removal (not SHARED_MAILBOX_HOLD).
+        if (Test-DisabledForRemoval $priorResults) { return $null }
 
         $hasVisioPlan1 = @($ctx.SkuList | Where-Object { $_ -eq "VISIOONLINE_PLAN1" }).Count -gt 0
         if (-not $hasVisioPlan1) { return $null }
