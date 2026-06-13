@@ -1030,8 +1030,8 @@ function showHowItWorks() {
     +   '<li>Progress survives a reload and the next day on the same machine. Use <strong>Export progress</strong> for a portable backup or to move to another PC; <strong>Import</strong> restores it.</li>'
     +   '<li>Each package shows an <strong>X / Y addressed</strong> bar; the header shows your overall progress.</li>'
     + '</ul></div>'
-    + '<div class="modal-section"><div class="m-label">The "Other track" column</div>'
-    +   '<p>A user can have both a savings item and a compliance item. The <strong>Other track</strong> column flags this with a bubble -- <span class="xt-bub done">done</span> or <span class="xt-bub open">open</span> -- showing whether the counterpart item in the opposite track is handled. The two are tracked independently.</p></div>'
+    + '<div class="modal-section"><div class="m-label">Cross-track status</div>'
+    +   '<p>A user can have both a savings item and a compliance item. In each affected-user table the right-hand column is named after the <em>other</em> track -- <strong>Compliance</strong> in a savings package, <strong>Savings</strong> in a compliance package -- and a <span class="xt-bub done">done</span> or <span class="xt-bub open">open</span> bubble shows whether the counterpart item is already handled. The two tracks are tracked independently.</p></div>'
     + '<div class="modal-section"><div class="m-label">Good to know</div><ul class="lic-list">'
     +   '<li>Every package is <strong>advisory</strong>: it presents options based on observed usage; the decision for each user stays with your organization.</li>'
     +   '<li>Renewal <em>deadlines</em> on a card are hard dates -- act before them to true down at renewal.</li>'
@@ -1053,9 +1053,23 @@ renderUnplanned();
 renderProgressToolbar();
 
 // Demo trigger: ?demo=1 URL param (works on file:// -- append it to the file URL).
+var _isDemoView = false;
 try {
-  if (/[?&]demo=1(&|$)/.test(window.location.search)) { DEMO_Anonymize(); }
+  _isDemoView = /[?&]demo=1(&|$)/.test(window.location.search);
+  if (_isDemoView) { DEMO_Anonymize(); }
 } catch (demoErr) { /* location unavailable in exotic embeddings -- demo stays off */ }
+
+// Auto-open the guide on first visit (once per browser; skipped in demo mode so it
+// never lands in a presentation screenshot). Mirrors the heatmap welcome behaviour:
+// if localStorage is unavailable (private mode), show it rather than suppress it.
+if (!_isDemoView) {
+  try {
+    if (!window.localStorage.getItem('loa_remplan_guide_seen')) {
+      showHowItWorks();
+      window.localStorage.setItem('loa_remplan_guide_seen', '1');
+    }
+  } catch (guideErr) { showHowItWorks(); }
+}
 </script>
 </body>
 </html>
