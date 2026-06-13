@@ -293,8 +293,8 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .row-chk.done::after{content:'';position:absolute;left:4.5px;top:1px;width:4px;height:8px;border:solid var(--p-dark-navy);border-width:0 2px 2px 0;transform:rotate(45deg)}
 .modal-table tr.done td{opacity:.55}
 .modal-table tr.done td:not(.chk-cell){text-decoration:line-through}
-.xt-hint{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:20px;font-size:9.5px;font-weight:600;background:var(--steel-dim);color:var(--p-steel);font-family:'Sora',sans-serif;vertical-align:middle;white-space:nowrap}
-.xt-hint.done{background:rgba(95,220,138,.14);color:#5fdc8a}
+.xt-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-left:9px;background:var(--text-dim);vertical-align:middle;cursor:help;box-shadow:0 0 0 2px rgba(255,255,255,.04)}
+.xt-dot.done{background:#5fdc8a}
 </style>
 </head>
 <body>
@@ -422,7 +422,10 @@ function crossTileHint(u, currentKey) {
     if (occ[i].key === currentKey) continue;   // skip the row we are rendering
     var done = !!PROGRESS[occ[i].key];
     var lane = occ[i].isComp ? 'Compliance' : 'Savings';
-    out += '<span class="xt-hint' + (done ? ' done' : '') + '" title="' + escHtml(occ[i].label) + '">also: ' + lane + ' &middot; ' + (done ? 'done' : 'open') + '</span>';
+    // Colour-only indicator (green = done, grey = not yet). The meaning lives in
+    // the hover tooltip + aria-label so the dot stays accessible without on-row text.
+    var tip = 'Also in ' + lane + ' — ' + (done ? 'done' : 'not yet done') + ': ' + occ[i].label;
+    out += '<span class="xt-dot' + (done ? ' done' : '') + '" title="' + escHtml(tip) + '" role="img" aria-label="' + escHtml(tip) + '"></span>';
   }
   return out;
 }
