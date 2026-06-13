@@ -510,10 +510,19 @@ function renderPackageModal(p, isCompliance) {
   _modalUsers = isPool ? [] : users;  // pool rows are SKUs -- no per-user detail view
   if (users.length > 0) {
     h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isPool ? '' : ' -- click a row for detail') + '</div>';
-    h += '<table class="modal-table"><thead><tr><th>Name</th><th>' + (isPool ? 'Part number' : 'UPN') + '</th><th>' + (isPool ? 'Seats' : 'Dept') + '</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
-    users.forEach(function(u, ui) {
-      h += '<tr' + (isPool ? '' : ' class="u-row" data-u="' + ui + '"') + '><td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
-    });
+    // Pool keeps Seats + per-SKU savings (meaningful, no drill-down); the user table
+    // shows Name + UPN only (per-user savings live in the row's detail view).
+    if (isPool) {
+      h += '<table class="modal-table"><thead><tr><th>Name</th><th>Part number</th><th>Seats</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
+      users.forEach(function(u) {
+        h += '<tr><td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
+      });
+    } else {
+      h += '<table class="modal-table"><thead><tr><th>Name</th><th>UPN</th></tr></thead><tbody>';
+      users.forEach(function(u, ui) {
+        h += '<tr class="u-row" data-u="' + ui + '"><td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td></tr>';
+      });
+    }
     h += '</tbody></table></div>';
   }
 
