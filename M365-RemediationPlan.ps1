@@ -291,10 +291,6 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
   <div id="compliance"></div>
   $unplannedMarker
   <div id="unplanned"></div>
-  <p class="methodology">Methodology -- savings and compliance figures derive from the License Optimization
-  Assessment run of $safeReportDate (run $safeRunStamp) and reflect that point in time. Remediation effort and
-  pricing are scoped separately as a fixed-price engagement quotation. Every item is presented for
-  review and discussion -- consider whether each action fits your environment before acting on it.</p>
 </main>
 "@
 
