@@ -223,7 +223,6 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
 .modal-table tr.u-row:hover td{background:rgba(61,218,215,.07)}
 .back-link{display:inline-block;font-size:12px;color:var(--p-teal);text-decoration:none;margin-top:4px}
 .back-link:hover{text-decoration:underline}
-.comp-card{cursor:pointer;transition:all .18s}
 .comp-card:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(0,0,0,.3);border-color:rgba(255,255,255,.12)}
 main{padding:24px 32px}
 h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-teal);margin-bottom:4px}
@@ -237,10 +236,13 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .kpi .sub{font-size:11px;color:var(--text-dim);margin-top:2px}
 .kpi.good .value{color:var(--p-teal)}
 /* Phase columns */
-.phase-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;align-items:start;margin-bottom:28px}
-@media(max-width:1100px){.phase-grid{grid-template-columns:1fr}}
+.phase-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;align-items:start;margin-bottom:28px}
+@media(max-width:1500px){.phase-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:820px){.phase-grid{grid-template-columns:1fr}}
 .phase-col{background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:14px;padding:18px}
 .phase-col h2{font-size:14px;margin-bottom:2px}
+.phase-col.comp-col{border-color:rgba(255,159,128,.30)}
+.phase-col.comp-col h2{color:var(--p-peach)}
 .phase-sub{font-size:11px;color:var(--text-dim);font-family:'JetBrains Mono',monospace;margin-bottom:14px}
 /* Package cards -- visual family of .tile-card/.dash-tile in M365-Heatmap.ps1 */
 .pkg-card{background:var(--navy-card);border:1px solid var(--navy-border);border-radius:10px;padding:14px 16px;cursor:pointer;transition:all .18s;border-left:4px solid var(--p-purple);box-shadow:0 2px 8px rgba(0,0,0,.2);margin-bottom:12px}
@@ -257,11 +259,8 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .chip-risk-high{background:var(--peach-dim);color:var(--p-peach)}
 .chip-deadline{background:var(--peach-dim);color:var(--p-peach)}
 .pkg-empty{background:var(--navy-card);border:1px dashed var(--navy-border);border-radius:10px;padding:18px;font-size:12px;color:var(--text-dim);text-align:center}
-/* Compliance lane */
-.comp-section{background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:14px;padding:18px;margin-bottom:28px}
-.comp-section h2{color:var(--p-peach)}
-.comp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
-.comp-card{background:var(--navy-card);border:1px solid var(--navy-border);border-left:4px solid var(--p-peach);border-radius:10px;padding:14px 16px}
+/* Compliance cards (rendered as the 4th column in .phase-grid) */
+.comp-card{background:var(--navy-card);border:1px solid var(--navy-border);border-left:4px solid var(--p-peach);border-radius:10px;padding:14px 16px;margin-bottom:12px;cursor:pointer;transition:all .18s}
 .comp-card .pkg-amount{color:var(--p-peach);font-size:16px}
 /* Unplanned appendix (loud-lockstep surface) */
 .unplanned-section{background:var(--pink-dim);border:1px solid var(--p-pink);border-radius:14px;padding:18px;margin-bottom:28px}
@@ -290,7 +289,6 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 
 <main>
   <div id="phases"></div>
-  <div id="compliance"></div>
   $unplannedMarker
   <div id="unplanned"></div>
 </main>
@@ -388,6 +386,9 @@ function pkgCard(p, phaseIdx, pkgIdx) {
     + '</div>';
 }
 
+// Phases render as columns 1-3 of a 4-column grid; the compliance lane is the
+// 4th column (peach) -- it fills the space the short Phase 3 leaves and reads as
+// a parallel track (compliance items are all Phase-3 structural work anyway).
 function renderPhases() {
   var phases = asArray(REMPLAN.Phases);
   var h = '<div class="phase-grid">';
@@ -404,31 +405,27 @@ function renderPhases() {
     }
     h += '</div>';
   });
-  h += '</div>';
-  document.getElementById('phases').innerHTML = h;
-}
 
-// ---- Compliance lane (investment, never savings) ------------------------------
-function renderCompliance() {
+  // 4th column -- Compliance investment (de-risk, not savings)
   var lane = asArray(REMPLAN.ComplianceLane);
-  var h = '<div class="comp-section"><h2>Compliance investment -- de-risk, not savings</h2>'
-        + '<div class="section-desc">Coverage gaps where features are in use without the matching entitlement. '
-        + 'Figures are investments to consider (or scope changes to discuss), not recoverable savings.</div>';
+  var comp = Number((REMPLAN.Totals || {}).ComplianceCostEUR) || 0;
+  h += '<div class="phase-col comp-col"><h2>Compliance investment</h2>';
+  h += '<div class="phase-sub">' + fmtEur(comp) + ' &#8364;/yr &middot; de-risk, not savings</div>';
   if (lane.length === 0) {
     h += '<div class="pkg-empty">Nothing found -- no compliance licensing gaps were detected.</div>';
   } else {
-    h += '<div class="comp-grid">';
     lane.forEach(function(p, ci) {
       h += '<div class="comp-card" data-comp="' + ci + '">'
         + '<div class="pkg-title">' + escHtml(p.Action) + '</div>'
-        + '<div class="pkg-amount">investment ' + fmtEur(p.ComplianceCostEUR) + ' &#8364;/yr</div>'
+        + '<div class="pkg-amount">' + fmtEur(p.ComplianceCostEUR) + ' &#8364;/yr</div>'
         + '<div class="pkg-chips"><span class="chip chip-users">' + Number(p.UserCount || 0) + ' user(s)</span>' + riskChip(p.RiskClass) + '</div>'
         + '</div>';
     });
-    h += '</div>';
   }
   h += '</div>';
-  document.getElementById('compliance').innerHTML = h;
+
+  h += '</div>';
+  document.getElementById('phases').innerHTML = h;
 }
 
 // ---- Unplanned appendix (loud-lockstep: money figures never vanish silently) --
@@ -597,15 +594,25 @@ function formatRecBody(body) {
   }).join('');
 }
 
-function formatRec(raw, tags) {
+// onlyTags (optional): when provided, render only segments whose tag is in the
+// list -- used by the compliance user modal to show just the compliance-gap
+// finding, not the user's unrelated savings findings. Falls back to all segments
+// if the filter would leave nothing.
+function formatRec(raw, tags, onlyTags) {
   if (!raw) return '<span style="color:#6a6a8e">No assessment text available.</span>';
   const parts = raw.split(' | ').filter(p => p.trim());
   const tagArr = Array.isArray(tags) ? tags : (tags ? [tags] : []);
   if (parts.length === 0) return escHtml(raw);
+  var filter = (onlyTags && onlyTags.length) ? onlyTags : null;
+  if (filter && !parts.some(function(p, i){ return filter.indexOf(tagArr[i]) >= 0; })) {
+    filter = null;  // nothing matched -- don't blank the assessment, show all
+  }
   const items = parts.map((p, i) => {
     const tag = (i < tagArr.length) ? tagArr[i] : null;
     // Skip COPILOT_ACTIVE segments (informational, no card needed)
     if (tag === 'COPILOT_ACTIVE') return '';
+    // Compliance modal: keep only the segments matching the package's tags
+    if (filter && filter.indexOf(tag) < 0) return '';
 
     const cleaned = cleanBody(p.trim());
     const { body, amount } = extractAmount(cleaned);
@@ -655,7 +662,11 @@ function renderUserModal(u) {
     h += '<div class="modal-section"><div class="m-label">Assessment</div><p class="text-muted">Hidden in demo mode -- the assessment text may contain real identifiers.</p></div>';
   } else if (u.Rec) {
     // Heatmap formatRec pipeline: AllTags is semicolon-joined, 1:1 with ' | ' segments.
-    h += '<div class="modal-section"><div class="m-label">Assessment</div>' + formatRec(u.Rec, String(u.AllTags || '').split(';').map(function(t){return t.trim();}).filter(function(t){return t;})) + '</div>';
+    // In a compliance package, show ONLY the compliance-gap segment(s) -- pass the
+    // package's tags as the filter so unrelated savings findings are hidden.
+    var recTags = String(u.AllTags || '').split(';').map(function(t){ return t.trim(); }).filter(function(t){ return t; });
+    var onlyTags = (_modalIsComp && _modalPkg) ? asArray(_modalPkg.Tags) : null;
+    h += '<div class="modal-section"><div class="m-label">Assessment</div>' + formatRec(u.Rec, recTags, onlyTags) + '</div>';
   }
   h += '<div class="modal-section"><a href="#" class="back-link" data-back="1">&#8592; Back to package</a></div>';
   document.getElementById('modal-content').innerHTML = h;
@@ -683,17 +694,15 @@ function showComplianceModal(compIdx) {
   renderPackageModal(asArray(REMPLAN.ComplianceLane)[compIdx], true);
 }
 
-// ONE delegated click listener; indices travel via data- attributes so no
-// user-derived data ever lands in an inline handler (heatmap XSS posture).
+// ONE delegated click listener on the grid; indices travel via data- attributes
+// so no user-derived data ever lands in an inline handler (heatmap XSS posture).
+// Handles both phase package cards and the 4th-column compliance cards.
 document.getElementById('phases').addEventListener('click', function(e) {
+  var comp = e.target.closest('.comp-card');
+  if (comp) { showComplianceModal(parseInt(comp.getAttribute('data-comp'), 10)); return; }
   var card = e.target.closest('.pkg-card');
   if (!card) return;
   showPackageModal(parseInt(card.getAttribute('data-phase'), 10), parseInt(card.getAttribute('data-pkg'), 10));
-});
-document.getElementById('compliance').addEventListener('click', function(e) {
-  var card = e.target.closest('.comp-card');
-  if (!card) return;
-  showComplianceModal(parseInt(card.getAttribute('data-comp'), 10));
 });
 
 // ---- Demo anonymization ---------------------------------------------------------
@@ -735,13 +744,11 @@ function DEMO_Anonymize() {
   document.getElementById('modal-root').classList.remove('open');
   renderKpis();
   renderPhases();
-  renderCompliance();
   renderUnplanned();
 }
 
 renderKpis();
 renderPhases();
-renderCompliance();
 renderUnplanned();
 
 // Demo trigger: ?demo=1 URL param (works on file:// -- append it to the file URL).
