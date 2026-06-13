@@ -1,7 +1,7 @@
 # 095-Shelfware.ps1 - Visio/Project/Power BI/Teams Premium shelfware
 # Source: M365-LOA.ps1 lines 4831-4916
 @{
-    Tag = 'SHELFWARE'; Category = 'Shelfware'; Tier = 2; Confidence = 'High'; Priority = 95
+    Tag = 'INACTIVE_ADDON'; Category = 'Shelfware'; Tier = 2; Confidence = 'High'; Priority = 95
     DependsOn = @('ActivityData')
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)

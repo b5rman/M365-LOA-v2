@@ -848,7 +848,7 @@ Describe 'Scenario evaluation -- 085-SuiteInversion' {
 # ============================================================
 Describe 'Scenario evaluation -- 095-Shelfware' {
     BeforeAll {
-        $script:scenario095 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHELFWARE' }
+        $script:scenario095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
         $script:tenant = New-TestTenantContext
     }
 

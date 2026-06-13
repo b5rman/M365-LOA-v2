@@ -38,7 +38,6 @@ function Get-LoaTagDisplay {
         'SUITE_INVERSION'      = 'Suite Inversion'
         'TEAMS_UNBUNDLING'     = 'Inactive Teams Entitlement'
         'INACTIVE_ADDON'       = 'Inactive Add-On'
-        'SHELFWARE'            = 'Inactive Add-On'
         'COPILOT_PREREQUISITE' = 'Copilot Prerequisite'
         'COPILOT_RECLAIM'      = 'Copilot Reclaim'
         'COPILOT_WATCHLIST'    = 'Copilot Watchlist'
@@ -180,7 +179,7 @@ function Get-LoaTagDisplay {
         # Tier 2 — purple (right-sizing / frontline / downgrades)
         'FRONTLINE'='purple'; 'FRONTLINE_RESCUE'='purple'; 'FRONTLINE_BLOCKED'='purple'
         'FRONTLINE_COMPLIANCE'='purple'; 'FRANKENSTEIN'='purple'; 'FRANKENSTEIN_FRONTLINE'='purple'
-        'FRANKENSTEIN_BUNDLE'='purple'; 'INACTIVE_ADDON'='purple'; 'SHELFWARE'='purple'
+        'FRANKENSTEIN_BUNDLE'='purple'; 'INACTIVE_ADDON'='purple'
         'BIZ_DOWNGRADE'='purple'; 'BIZ_BASIC_REVIEW'='purple'; 'BIZ_PREMIUM_WASTE'='purple'
         'E3_TO_E1'='purple'; 'F3_TO_F1'='purple'; 'EXO_RIGHTSIZE'='purple'; 'EXO_KIOSK'='purple'
         'ENTRA_P2_DOWNGRADE'='purple'; 'STANDALONE_APPS'='purple'
