@@ -170,3 +170,37 @@ Describe 'M365-RemediationPlan.ps1 -- per-user drill-down' {
         $script:html4 | Should -BeLike '*TAG_LABEL_STYLE_MAP*'
     }
 }
+
+Describe 'M365-RemediationPlan.ps1 -- progress tracking' {
+    BeforeAll {
+        $script:html5 = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'progress')) -TenantName 'Contoso & Co'
+    }
+    It 'Injects a per-report PROGRESS_KEY namespaced by tenant and run stamp' {
+        $m = [regex]::Match($script:html5, 'const PROGRESS_KEY = "([^"]*)";')
+        $m.Success | Should -BeTrue
+        # ConvertTo-Json may \u-escape the ampersand in the tenant; wildcard the middle.
+        $m.Groups[1].Value | Should -BeLike 'loa-remplan::*::20990101_000000'
+    }
+    It 'Ships the auto-save progress module (localStorage, no Save button)' {
+        $script:html5 | Should -BeLike '*function progSave*'
+        $script:html5 | Should -BeLike '*localStorage.setItem*'
+        $script:html5 | Should -BeLike '*function progToggle*'
+    }
+    It 'Renders the progress toolbar with export/import/reset controls' {
+        $script:html5 | Should -BeLike '*id="progresstoolbar"*'
+        $script:html5 | Should -BeLike '*Export progress*'
+        $script:html5 | Should -BeLike '*Import progress*'
+        $script:html5 | Should -BeLike '*data-prog="reset"*'
+    }
+    It 'Renders per-row checkmarks via index-only data attributes (XSS posture)' {
+        $script:html5 | Should -BeLike '*class="row-chk*'
+        $script:html5 | Should -BeLike '*data-chk="1"*'
+        # toggle resolves the user object by index then derives the key in JS --
+        # no UPN is ever embedded in a data- attribute.
+        $script:html5 | Should -BeLike '*rowKey(_modalPkg*'
+    }
+    It 'Disables persistence in demo mode (throwaway, not saved under fake names)' {
+        $script:html5 | Should -BeLike '*demo: not saved*'
+        $script:html5 | Should -BeLike '*if (DEMO_applied) return;*'
+    }
+}

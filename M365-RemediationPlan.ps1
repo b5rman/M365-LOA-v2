@@ -268,6 +268,31 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .unplanned-row{display:flex;gap:14px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:12px;align-items:center;flex-wrap:wrap}
 .unplanned-row .u-tag{font-family:'JetBrains Mono',monospace;font-weight:600;min-width:220px}
 .methodology{font-size:11px;color:var(--text-dim);line-height:1.7;margin:8px 0 24px;max-width:980px}
+/* ---- Progress tracking (client working tool: localStorage auto-save) -------- */
+.progress-toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:12px;padding:12px 18px;margin-bottom:20px}
+.progress-toolbar .pt-label{font-family:'Sora',sans-serif;font-weight:700;color:var(--text-primary);font-size:13px}
+.progress-toolbar .pt-bar{flex:1;min-width:120px;height:7px;background:rgba(255,255,255,.08);border-radius:4px;overflow:hidden}
+.progress-toolbar .pt-fill{height:100%;background:linear-gradient(90deg,var(--p-teal),var(--p-purple));transition:width .25s}
+.progress-toolbar .pt-count{font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text-secondary);white-space:nowrap}
+.progress-toolbar .pt-demo{color:var(--p-peach)}
+.progress-toolbar .pt-actions{display:flex;gap:8px;flex-wrap:wrap}
+.prog-btn{background:var(--navy-card);color:var(--text-primary);border:1px solid var(--navy-border);border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;font-family:'Sora',sans-serif;transition:all .15s}
+.prog-btn:hover{border-color:var(--p-teal);color:#fff}
+.prog-btn.ghost{background:transparent;color:var(--text-dim)}
+.prog-btn.ghost:hover{color:var(--p-peach);border-color:var(--p-peach)}
+.pkg-progress{margin-top:10px;display:flex;align-items:center;gap:8px}
+.pkg-progress .pp-bar{flex:1;height:5px;background:rgba(255,255,255,.08);border-radius:3px;overflow:hidden}
+.pkg-progress .pp-fill{height:100%;background:var(--p-teal);transition:width .2s}
+.pkg-progress.complete .pp-fill{background:#5fdc8a}
+.pkg-progress .pp-txt{font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--text-secondary);white-space:nowrap}
+#modal-progress{margin:2px 0 12px}
+.modal-table th.chk-cell,.modal-table td.chk-cell{width:34px;text-align:center;padding-left:4px;padding-right:4px}
+.row-chk{display:inline-block;width:16px;height:16px;border:1.5px solid var(--navy-border);border-radius:4px;cursor:pointer;vertical-align:middle;position:relative;transition:all .12s}
+.row-chk:hover{border-color:var(--p-teal)}
+.row-chk.done{background:var(--p-teal);border-color:var(--p-teal)}
+.row-chk.done::after{content:'';position:absolute;left:4.5px;top:1px;width:4px;height:8px;border:solid var(--p-dark-navy);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.modal-table tr.done td{opacity:.55}
+.modal-table tr.done td:not(.chk-cell){text-decoration:line-through}
 </style>
 </head>
 <body>
@@ -288,6 +313,7 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 </header>
 
 <main>
+  <div id="progresstoolbar"></div>
   <div id="phases"></div>
   $unplannedMarker
   <div id="unplanned"></div>
@@ -303,6 +329,12 @@ $html += "<script>`nconst REMPLAN = " + $jsRemPlan + ";`n"
 # the interpolated here-string) -- consumed by formatRec() in the literal JS below.
 $html += "const TAG_DISPLAY_LABELS = " + $jsTagDisplayLabels + ";`n"
 $html += "const TAG_LABEL_STYLE_MAP = " + $jsTagLabelStyleMap + ";`n"
+# Per-report progress namespace (tenant + run stamp). localStorage key for the
+# client's "addressed" checkmarks -- unique per report so two customers' dashboards
+# on the same machine never collide. Serialized via To-JsonString so a tenant name
+# containing '</script>' or other markup is \uXXXX-hardened (S1 XSS contract) --
+# raw ConvertTo-Json would let '<'/'>' through. Injected by concatenation like REMPLAN.
+$html += "const PROGRESS_KEY = " + (To-JsonString "loa-remplan::$TenantName::$runStamp") + ";`n"
 
 # Literal JS section -- no PS variable expansion; escHtml and all rendering logic.
 # KEEP IN SYNC with escHtml() in M365-Heatmap.ps1 (JS layer XSS protection).
@@ -326,6 +358,136 @@ function escHtml(s) {
   if (overlay) overlay.addEventListener('click', function(e) { if (e.target === overlay) overlay.classList.remove('open'); });
   if (closeBtn) closeBtn.addEventListener('click', function() { overlay.classList.remove('open'); });
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && overlay) overlay.classList.remove('open'); });
+})();
+
+// ---- Progress tracking ---------------------------------------------------------
+// The client works the dashboard like a checklist. Every tick auto-saves to
+// localStorage immediately (no Save button) under PROGRESS_KEY (tenant+run stamp,
+// injected above) so two customers' dashboards on one machine never collide.
+// Honest limit: localStorage is browser+machine-local -- it survives reloads and
+// the next day on the same machine, but not a fresh re-download or another PC;
+// the Export/Import buttons cover those. Persistence is disabled in demo mode.
+var PROGRESS = {};            // rowKey -> true (addressed)
+function progLoad() {
+  if (DEMO_applied) return;
+  try {
+    var raw = window.localStorage.getItem(PROGRESS_KEY);
+    if (raw) { var o = JSON.parse(raw); if (o && o.done && typeof o.done === 'object') PROGRESS = o.done; }
+  } catch (e) { /* private mode / disabled storage -- stay in-memory */ }
+}
+function progSave() {
+  if (DEMO_applied) return;
+  try {
+    window.localStorage.setItem(PROGRESS_KEY, JSON.stringify({ v: 1, key: PROGRESS_KEY, savedAt: new Date().toISOString(), done: PROGRESS }));
+  } catch (e) { /* quota / private mode -- progress stays in-memory this session */ }
+}
+// Package identity = the engine's own grouping key (Phase|Action for savings,
+// C|Action for compliance). The engine merges same-Phase-same-Action rows into one
+// package and Action is always set from RemediationActions.json, so this is
+// collision-free AND stable across re-renders. Do NOT substitute a render index --
+// packages re-sort by savings, which would change the key and orphan saved progress.
+function pkgKeyOf(p, isComp) { return (isComp ? 'C' : 'P' + (p.Phase || '')) + '|' + String(p.Action || ''); }
+function userKeyOf(u) { return String((u && (u.UPN || u.Name)) || ''); }
+function rowKey(p, isComp, u) { return pkgKeyOf(p, isComp) + '||' + userKeyOf(u); }
+function pkgKeys(p, isComp) { return asArray(p.Users).map(function(u){ return rowKey(p, isComp, u); }); }
+function progCount(keys) { var d = 0; for (var i = 0; i < keys.length; i++) { if (PROGRESS[keys[i]]) d++; } return d; }
+function progIsDone(k) { return !!PROGRESS[k]; }
+function progToggle(k) { if (PROGRESS[k]) { delete PROGRESS[k]; } else { PROGRESS[k] = true; } progSave(); }
+function pkgProgressHtml(p, isComp) {
+  var total = asArray(p.Users).length;
+  if (total === 0) return '';
+  var done = progCount(pkgKeys(p, isComp));
+  var pct = Math.round(done / total * 100);
+  return '<div class="pkg-progress' + (done === total ? ' complete' : '') + '">'
+    + '<div class="pp-bar"><div class="pp-fill" style="width:' + pct + '%"></div></div>'
+    + '<span class="pp-txt">' + done + ' / ' + total + ' done</span></div>';
+}
+function overallCounts() {
+  var total = 0, done = 0;
+  asArray(REMPLAN.Phases).forEach(function(ph) { asArray(ph.Packages).forEach(function(p) { var k = pkgKeys(p, false); total += k.length; done += progCount(k); }); });
+  asArray(REMPLAN.ComplianceLane).forEach(function(p) { var k = pkgKeys(p, true); total += k.length; done += progCount(k); });
+  return { total: total, done: done };
+}
+function renderProgressToolbar() {
+  var el = document.getElementById('progresstoolbar');
+  if (!el) return;
+  var c = overallCounts();
+  if (c.total === 0) { el.innerHTML = ''; return; }
+  var pct = Math.round(c.done / c.total * 100);
+  var demoNote = DEMO_applied ? ' <span class="pt-demo">&middot; demo: not saved</span>' : '';
+  el.innerHTML = '<div class="progress-toolbar">'
+    + '<span class="pt-label">Progress</span>'
+    + '<div class="pt-bar"><div class="pt-fill" style="width:' + pct + '%"></div></div>'
+    + '<span class="pt-count">' + c.done + ' / ' + c.total + ' addressed' + demoNote + '</span>'
+    + '<span class="pt-actions">'
+    +   '<button type="button" class="prog-btn" data-prog="export">Export progress</button>'
+    +   '<button type="button" class="prog-btn" data-prog="import">Import progress</button>'
+    +   '<button type="button" class="prog-btn ghost" data-prog="reset">Reset</button>'
+    +   '<input type="file" id="prog-file" accept="application/json,.json" style="display:none">'
+    + '</span></div>';
+}
+function progExport() {
+  try {
+    var data = JSON.stringify({ v: 1, key: PROGRESS_KEY, savedAt: new Date().toISOString(), done: PROGRESS }, null, 2);
+    var blob = new Blob([data], { type: 'application/json' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'M365_RemediationProgress_' + String(PROGRESS_KEY).replace(/[^A-Za-z0-9_.-]+/g, '_') + '.json';
+    document.body.appendChild(a); a.click();
+    setTimeout(function() { URL.revokeObjectURL(url); if (a.parentNode) a.parentNode.removeChild(a); }, 0);
+  } catch (e) { window.alert('Could not export progress in this browser.'); }
+}
+function progImportFile(file) {
+  if (DEMO_applied) return;   // demo is throwaway -- never merge progress into the anonymized view
+  if (!file) return;
+  var reader = new FileReader();
+  reader.onload = function() {
+    try {
+      var o = JSON.parse(String(reader.result || '{}'));
+      var done = (o && o.done && typeof o.done === 'object') ? o.done : null;
+      if (!done) { window.alert('No progress data found in that file.'); return; }
+      Object.keys(done).forEach(function(k) { if (done[k]) PROGRESS[k] = true; });
+      progSave();
+      renderPhases(); renderProgressToolbar();
+      if (_modalPkg) renderPackageModal(_modalPkg, _modalIsComp);
+    } catch (e) { window.alert('That file is not a valid progress export.'); }
+  };
+  reader.readAsText(file);
+}
+function progReset() {
+  if (!window.confirm('Clear all "addressed" marks for this report? This cannot be undone.')) return;
+  PROGRESS = {}; progSave();
+  renderPhases(); renderProgressToolbar();
+  if (_modalPkg) renderPackageModal(_modalPkg, _modalIsComp);
+}
+function updateModalProgress() {
+  var el = document.getElementById('modal-progress');
+  if (!el || !_modalPkg) return;
+  var keys = pkgKeys(_modalPkg, _modalIsComp);
+  var total = keys.length, done = progCount(keys);
+  var pct = total ? Math.round(done / total * 100) : 0;
+  el.className = 'pkg-progress' + (total && done === total ? ' complete' : '');
+  el.innerHTML = '<div class="pp-bar"><div class="pp-fill" style="width:' + pct + '%"></div></div>'
+    + '<span class="pp-txt">' + done + ' / ' + total + ' done</span>';
+}
+// Delegated toolbar events (the toolbar innerHTML is re-rendered; delegate from
+// the stable #progresstoolbar parent so handlers survive re-render).
+(function() {
+  var bar = document.getElementById('progresstoolbar');
+  if (!bar) return;
+  bar.addEventListener('click', function(e) {
+    var btn = e.target.closest('[data-prog]');
+    if (!btn) return;
+    var act = btn.getAttribute('data-prog');
+    if (act === 'export') { progExport(); }
+    else if (act === 'reset') { progReset(); }
+    else if (act === 'import') { var f = document.getElementById('prog-file'); if (f) f.click(); }
+  });
+  bar.addEventListener('change', function(e) {
+    var inp = e.target.closest('#prog-file');
+    if (inp && inp.files && inp.files[0]) { progImportFile(inp.files[0]); inp.value = ''; }
+  });
 })();
 
 // ---- Formatting helpers --------------------------------------------------------
@@ -383,6 +545,7 @@ function pkgCard(p, phaseIdx, pkgIdx) {
     + '<div class="pkg-title">' + escHtml(p.Action) + '</div>'
     + amount
     + '<div class="pkg-chips">' + chips + '</div>'
+    + pkgProgressHtml(p, false)
     + '</div>';
 }
 
@@ -419,6 +582,7 @@ function renderPhases() {
         + '<div class="pkg-title">' + escHtml(p.Action) + '</div>'
         + '<div class="pkg-amount">' + fmtEur(p.ComplianceCostEUR) + ' &#8364;/yr</div>'
         + '<div class="pkg-chips"><span class="chip chip-users">' + Number(p.UserCount || 0) + ' user(s)</span>' + riskChip(p.RiskClass) + '</div>'
+        + pkgProgressHtml(p, true)
         + '</div>';
     });
   }
@@ -502,20 +666,30 @@ function renderPackageModal(p, isCompliance) {
   var users = asArray(p.Users).slice().sort(function(a, b) {
     return (Number(b.SavingsEUR) || 0) - (Number(a.SavingsEUR) || 0);
   });
-  _modalUsers = isPool ? [] : users;  // pool rows are SKUs -- no per-user detail view
+  // Every affected row is checkable (auto-saved). Pool rows are SKUs -- still
+  // checkable ("trued this SKU down") but no per-user detail drill-down.
+  _modalUsers = users;
+  // chkCell: index-only data- attributes (no user data in the DOM -- XSS posture).
+  function chkCell(u, ui) {
+    var done = progIsDone(rowKey(p, isCompliance, u));
+    return { done: done, td: '<td class="chk-cell"><span class="row-chk' + (done ? ' done' : '') + '" data-chk="1" data-u="' + ui + '" role="checkbox" aria-checked="' + (done ? 'true' : 'false') + '" title="Mark addressed"></span></td>' };
+  }
   if (users.length > 0) {
-    h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isPool ? '' : ' -- click a row for detail') + '</div>';
+    h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isPool ? ' -- tick when trued down' : ' -- click a row for detail, tick the box when addressed') + '</div>';
+    h += '<div id="modal-progress" class="pkg-progress"></div>';
     // Pool keeps Seats + per-SKU savings (meaningful, no drill-down); the user table
     // shows Name + UPN only (per-user savings live in the row's detail view).
     if (isPool) {
-      h += '<table class="modal-table"><thead><tr><th>Name</th><th>Part number</th><th>Seats</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
-      users.forEach(function(u) {
-        h += '<tr><td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
+      h += '<table class="modal-table"><thead><tr><th class="chk-cell"></th><th>Name</th><th>Part number</th><th>Seats</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
+      users.forEach(function(u, ui) {
+        var c = chkCell(u, ui);
+        h += '<tr' + (c.done ? ' class="done"' : '') + '>' + c.td + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
       });
     } else {
-      h += '<table class="modal-table"><thead><tr><th>Name</th><th>UPN</th></tr></thead><tbody>';
+      h += '<table class="modal-table"><thead><tr><th class="chk-cell"></th><th>Name</th><th>UPN</th></tr></thead><tbody>';
       users.forEach(function(u, ui) {
-        h += '<tr class="u-row" data-u="' + ui + '"><td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td></tr>';
+        var c = chkCell(u, ui);
+        h += '<tr class="u-row' + (c.done ? ' done' : '') + '" data-u="' + ui + '">' + c.td + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td></tr>';
       });
     }
     h += '</tbody></table></div>';
@@ -523,6 +697,7 @@ function renderPackageModal(p, isCompliance) {
 
   document.getElementById('modal-content').innerHTML = h;
   document.getElementById('modal-root').classList.add('open');
+  updateModalProgress();
 }
 
 // ---- Heatmap assessment renderer (formatRec pipeline) ---------------------------
@@ -531,9 +706,8 @@ function renderPackageModal(p, isCompliance) {
 // modal renders assessments identically (tag bubbles, amount badges, NOTE/
 // SECURITY/CAUTION/IMPORTANT callouts). TAG_DISPLAY_LABELS and TAG_LABEL_STYLE_MAP
 // are injected as consts above (from modules/TagDisplay.psm1).
-// ONE INTENTIONAL DIVERGENCE: formatRec here uses formatRecBody() to stack a
-// multi-sentence segment body onto separate lines (the heatmap renders it as a
-// single run). This is a remediation-modal readability improvement only.
+// formatRecBody() (multi-sentence bodies -> bulleted list, NOTE/CAUTION callouts)
+// is now byte-identical to the heatmap's copy -- KEEP IN SYNC.
 function cleanBody(s) {
   // Replace em-dashes and double hyphens with commas
   s = s.replace(/\s*\u2014\s*/g, ', ');
@@ -692,6 +866,24 @@ function showUserModal(ui) { renderUserModal(_modalUsers[ui]); }
 // Delegated clicks INSIDE the modal: user-row drill-down + back navigation.
 // Indices only in data- attributes (heatmap XSS posture).
 document.getElementById('modal-content').addEventListener('click', function(e) {
+  // Row checkmark toggle -- runs before the row drill-down so ticking the box
+  // never opens the detail view. Auto-saves and refreshes card/modal/toolbar counts.
+  var chk = e.target.closest('[data-chk]');
+  if (chk) {
+    var cu = _modalUsers[parseInt(chk.getAttribute('data-u'), 10)];
+    if (cu && _modalPkg) {
+      var k = rowKey(_modalPkg, _modalIsComp, cu);
+      progToggle(k);
+      var done = progIsDone(k);
+      chk.classList.toggle('done', done);
+      chk.setAttribute('aria-checked', done ? 'true' : 'false');
+      var tr = chk.closest('tr'); if (tr) tr.classList.toggle('done', done);
+      updateModalProgress();
+      renderPhases();
+      renderProgressToolbar();
+    }
+    return;
+  }
   var back = e.target.closest('[data-back]');
   if (back) { e.preventDefault(); if (_modalPkg) renderPackageModal(_modalPkg, _modalIsComp); return; }
   var row = e.target.closest('tr.u-row');
@@ -755,16 +947,21 @@ function DEMO_Anonymize() {
   }
   asArray(REMPLAN.Phases).forEach(function(ph) { asArray(ph.Packages).forEach(anonPackageUsers); });
   asArray(REMPLAN.ComplianceLane).forEach(anonPackageUsers);
+  // Demo is throwaway: never show or persist real progress under fake names.
+  PROGRESS = {};
   // Re-render after anonymization
   document.getElementById('modal-root').classList.remove('open');
   renderKpis();
   renderPhases();
   renderUnplanned();
+  renderProgressToolbar();
 }
 
+progLoad();
 renderKpis();
 renderPhases();
 renderUnplanned();
+renderProgressToolbar();
 
 // Demo trigger: ?demo=1 URL param (works on file:// -- append it to the file URL).
 try {
