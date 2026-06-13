@@ -1569,6 +1569,36 @@ function styleNotes(html) {
 function getTagLabelStyle(tag) {
   return TAG_LABEL_STYLE_MAP[tag] || { border:'#48349a', bg:'rgba(72,52,154,.15)', text:'#9898b8' };
 }
+// Render a segment body for readability. Single-sentence bodies render inline
+// (verbatim). Multi-sentence bodies become a bulleted list -- each sentence is a
+// <li>, except NOTE:/SECURITY:/CAUTION:/IMPORTANT: sentences which break out as
+// their own styleNotes() callout block (order preserved). A sentinel avoids JS
+// regex lookbehind for older-browser safety.
+// KEEP-IN-SYNC with M365-RemediationPlan.ps1 formatRecBody().
+function formatRecBody(body) {
+  var src = String(body || '');
+  var SEP = String.fromCharCode(1);  // sentinel -- never appears in assessment text
+  var marked = src.replace(/([.!?])\s+(?=[A-Z0-9])/g, '$1' + SEP);
+  var sentences = marked.split(SEP).map(function(s){ return s.trim(); }).filter(function(s){ return s; });
+  if (sentences.length <= 1) return styleNotes(escHtml(src));
+  var out = '', bullets = [];
+  var flush = function(){
+    if (bullets.length) {
+      out += '<ul style="margin:4px 0;padding-left:18px;list-style:disc">' + bullets.join('') + '</ul>';
+      bullets = [];
+    }
+  };
+  sentences.forEach(function(s){
+    if (/\b(NOTE|SECURITY|CAUTION|IMPORTANT):/i.test(s)) {
+      flush();
+      out += styleNotes(escHtml(s));
+    } else {
+      bullets.push('<li style="margin-bottom:4px;line-height:1.5">' + escHtml(s) + '</li>');
+    }
+  });
+  flush();
+  return out;
+}
 function formatRec(raw, tags) {
   if (!raw) return '<span style="color:#6a6a8e">No assessment text available.</span>';
   const parts = raw.split(' | ').filter(p => p.trim());
@@ -1581,7 +1611,7 @@ function formatRec(raw, tags) {
 
     const cleaned = cleanBody(p.trim());
     const { body, amount } = extractAmount(cleaned);
-    const bodyHtml = styleNotes(escHtml(body));
+    const bodyHtml = formatRecBody(body);
     const amountHtml = amount
       ? '<div style="margin-top:5px;display:inline-block;background:rgba(255,159,128,.15);color:#ff9f80;font-size:11px;font-weight:600;padding:2px 8px;border-radius:3px">' + escHtml(amount) + '</div>'
       : '';

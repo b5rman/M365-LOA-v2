@@ -578,20 +578,35 @@ function styleNotes(html) {
 function getTagLabelStyle(tag) {
   return TAG_LABEL_STYLE_MAP[tag] || { border:'#48349a', bg:'rgba(72,52,154,.15)', text:'#9898b8' };
 }
-// Stack a segment body's sentences onto separate lines for readability. Split
-// after a '.'/'!'/'?' followed by whitespace and a capital/digit (a sentinel
-// avoids JS regex lookbehind for older-browser safety). styleNotes() runs per
-// sentence so a 'Note:'/'Caution:' sentence still becomes its own callout.
-// Single-sentence bodies render unchanged (verbatim heatmap behaviour).
+// Render a segment body for readability. Single-sentence bodies render inline
+// (verbatim). Multi-sentence bodies become a bulleted list -- each sentence is a
+// <li>, except NOTE:/SECURITY:/CAUTION:/IMPORTANT: sentences which break out as
+// their own styleNotes() callout block (order preserved). A sentinel avoids JS
+// regex lookbehind for older-browser safety.
+// KEEP-IN-SYNC with M365-Heatmap.ps1 formatRecBody().
 function formatRecBody(body) {
   var src = String(body || '');
   var SEP = String.fromCharCode(1);  // sentinel -- never appears in assessment text
   var marked = src.replace(/([.!?])\s+(?=[A-Z0-9])/g, '$1' + SEP);
   var sentences = marked.split(SEP).map(function(s){ return s.trim(); }).filter(function(s){ return s; });
   if (sentences.length <= 1) return styleNotes(escHtml(src));
-  return sentences.map(function(s){
-    return '<div style="margin-bottom:5px">' + styleNotes(escHtml(s)) + '</div>';
-  }).join('');
+  var out = '', bullets = [];
+  var flush = function(){
+    if (bullets.length) {
+      out += '<ul style="margin:4px 0;padding-left:18px;list-style:disc">' + bullets.join('') + '</ul>';
+      bullets = [];
+    }
+  };
+  sentences.forEach(function(s){
+    if (/\b(NOTE|SECURITY|CAUTION|IMPORTANT):/i.test(s)) {
+      flush();
+      out += styleNotes(escHtml(s));
+    } else {
+      bullets.push('<li style="margin-bottom:4px;line-height:1.5">' + escHtml(s) + '</li>');
+    }
+  });
+  flush();
+  return out;
 }
 
 // onlyTags (optional): when provided, render only segments whose tag is in the
