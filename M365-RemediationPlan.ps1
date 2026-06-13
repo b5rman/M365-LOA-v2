@@ -481,6 +481,14 @@ function renderPackageModal(p, isCompliance) {
   if (p.DeadlineDate) h += '<span class="chip chip-deadline">true-down before ' + escHtml(p.DeadlineDate) + '</span>';
   h += '</div>';
 
+  // Prerequisites -- bullet list (same .lic-list style as Steps/licenses); shown above Steps
+  var prereqs = asArray(p.Prerequisites).map(function(q){ return String(q).trim(); }).filter(function(q){ return q; });
+  if (prereqs.length > 0) {
+    h += '<div class="modal-section"><div class="m-label">Prerequisites</div><ul class="lic-list">'
+       + prereqs.map(function(q){ return '<li>' + escHtml(q) + '</li>'; }).join('')
+       + '</ul></div>';
+  }
+
   // Steps -- semicolon-joined; render as a bullet list (same style as licenses)
   if (p.Steps) {
     var stepList = String(p.Steps).split(';').map(function(s){ return s.trim(); }).filter(function(s){ return s; });
@@ -488,14 +496,6 @@ function renderPackageModal(p, isCompliance) {
       ? '<ul class="lic-list">' + stepList.map(function(s){ return '<li>' + escHtml(s) + '</li>'; }).join('') + '</ul>'
       : '<p>' + escHtml(p.Steps) + '</p>';
     h += '<div class="modal-section"><div class="m-label">Steps</div>' + stepsHtml + '</div>';
-  }
-
-  // Prerequisites
-  var prereqs = asArray(p.Prerequisites);
-  if (prereqs.length > 0) {
-    h += '<div class="modal-section"><div class="m-label">Prerequisites</div><ul>';
-    prereqs.forEach(function(q) { h += '<li>' + escHtml(q) + '</li>'; });
-    h += '</ul></div>';
   }
 
   // Verification question (only when the action is verification-gated)
