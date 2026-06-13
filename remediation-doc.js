@@ -147,9 +147,9 @@ const unplanned = asArray(plan.Unplanned);
 
 // Dashboard's exact phase titles -- KEEP IN SYNC with M365-RemediationPlan.ps1
 const PHASE_TITLES = {
-  1: 'Phase 1 -- Quick wins (no user interaction)',
-  2: 'Phase 2 -- Verification-gated',
-  3: 'Phase 3 -- Structural projects'
+  1: 'Phase 1',
+  2: 'Phase 2',
+  3: 'Phase 3'
 };
 
 // ── Build Document Sections ─────────────────────────────────────────────────
@@ -218,7 +218,7 @@ const summaryRuns = [
   txt(fmtEur(totSavings) + '/yr', { bold: true, color: PURPLE, size: 22 }),
   txt(' in recoverable license spend across ', { color: DARK, size: 22 }),
   txt(String(totUsers) + ' users', { bold: true, color: DARK, size: 22 }),
-  txt('. The work is grouped into phased packages below, sequenced from zero-risk quick wins to verification-gated right-sizing and structural projects.', { color: DARK, size: 22 })
+  txt('. The work is grouped into the phased packages below, sequenced from no-interaction reclaims through per-user verified right-sizing to structural changes.', { color: DARK, size: 22 })
 ];
 
 children.push(para(summaryRuns, { after: 200 }));
@@ -227,7 +227,7 @@ if (totComp > 0) {
   children.push(para([
     txt('Separately, an estimated ', { color: GREY, size: 20 }),
     txt(fmtEur(totComp) + '/yr', { bold: true, color: 'D94070', size: 20 }),
-    txt(' in compliance investment may be required to close identified licensing gaps -- this is a cost to de-risk, not a saving, and is kept out of the recoverable-spend figures above.', { color: GREY, size: 20 })
+    txt(' in compliance cost may be required to close identified licensing gaps -- this is a cost to de-risk, not a saving, and is kept out of the recoverable-spend figures above.', { color: GREY, size: 20 })
   ], { after: 200 }));
 }
 
@@ -245,7 +245,7 @@ children.push(dataTable(
 
 children.push(emptyPara());
 children.push(para([
-  txt('All actions in this proposal are advisory: each work package presents options based on observed usage, and the appropriate decision for each user remains with your organization. Phase 2 packages are verification-gated -- no change is executed before per-user confirmation.', { color: GREY, size: 18, italics: true })
+  txt('All actions in this proposal are advisory: each work package presents options based on observed usage, and the appropriate decision for each user remains with your organization. Phase 2 packages require per-user verification -- no change is executed before confirmation.', { color: GREY, size: 18, italics: true })
 ]));
 
 // ── PHASE SECTIONS ──────────────────────────────────────────────────────────
@@ -311,14 +311,14 @@ for (const ph of phases) {
   children.push(...packageDetails(pkgs));
 }
 
-// ── COMPLIANCE INVESTMENT (conditional) ─────────────────────────────────────
+// ── COMPLIANCE (conditional) ────────────────────────────────────────────────
 if (complianceLane.length > 0) {
   children.push(new Paragraph({ children: [new PageBreak()] }));
-  children.push(heading('Compliance investment -- de-risk, not savings'));
-  children.push(para('The packages below address licensing compliance gaps identified in the assessment. They carry an estimated annual investment rather than a saving -- alternatively, affected users or mailboxes can be excluded from the relevant policies to avoid this cost. These amounts are never mixed into the recoverable-spend totals.', { color: GREY, size: 18 }));
+  children.push(heading('Compliance'));
+  children.push(para('The packages below address licensing compliance gaps identified in the assessment. They carry an estimated annual cost rather than a saving -- de-risk, not savings; alternatively, affected users or mailboxes can be excluded from the relevant policies to avoid this cost. These amounts are never mixed into the recoverable-spend totals.', { color: GREY, size: 18 }));
 
   children.push(dataTable(
-    ['Action', 'Users', 'Investment EUR/yr'],
+    ['Action', 'Users', 'Compliance EUR/yr'],
     complianceLane.map(p => [
       p.Action,
       num(p.UserCount),
@@ -384,7 +384,7 @@ children.push(heading('Standing assumptions', HeadingLevel.HEADING_2));
 const assumptions = [
   'Savings figures are taken from audit run ' + capText(d.runStamp || '') + ' and reflect usage at that point in time.',
   'All amounts are based on public list prices (EUR) unless stated otherwise; actual costs may differ under EA, CSP, or volume pricing agreements.',
-  'Verification-gated actions (Phase 2) require per-user confirmation before any change is executed.'
+  'Phase 2 actions require per-user confirmation before any change is executed.'
 ];
 for (const a of assumptions) {
   children.push(para([
@@ -407,7 +407,7 @@ children.push(para([
   txt('[Account manager: adapt this section to the customer]', { bold: true, color: 'D94070', size: 20, italics: true })
 ], { after: 200 }));
 children.push(para([
-  txt('We propose a phased remediation engagement, starting with the Phase 1 quick wins -- these require no end-user interaction. Phase 2 follows once the verification round with the affected users has been completed, and Phase 3 structural projects can be planned alongside your broader roadmap.', { color: DARK, size: 22 })
+  txt('We propose a phased remediation engagement, starting with the Phase 1 actions -- these require no end-user interaction. Phase 2 follows once the verification round with the affected users has been completed, and the Phase 3 changes can be planned alongside your broader roadmap.', { color: DARK, size: 22 })
 ], { after: 200 }));
 children.push(para([
   txt('EASI will provide a fixed-price quotation for the selected phases, scoped and discussed with you separately. The final commercial proposal will reflect the agreed scope and your contractual pricing.', { color: DARK, size: 22 })
