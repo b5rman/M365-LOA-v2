@@ -208,6 +208,10 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
 .modal-section p{font-size:13px;color:var(--text-primary)}
 .modal-section ul{margin-left:18px;font-size:13px}
 .modal-section ul li{margin-bottom:3px}
+.lic-list{list-style:none;margin:0;padding:0}
+.lic-list li{font-size:13px;color:var(--text-primary);padding:3px 0 3px 14px;position:relative;border-bottom:1px solid rgba(255,255,255,.05)}
+.lic-list li:last-child{border-bottom:none}
+.lic-list li::before{content:'';position:absolute;left:0;top:10px;width:5px;height:5px;border-radius:50%;background:var(--p-teal)}
 .verify-box{background:var(--teal-dim);border:1px solid var(--teal-glow);border-left:4px solid var(--p-teal);border-radius:8px;padding:10px 14px;font-size:13px;margin-bottom:14px}
 .modal-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px}
 .modal-table th{text-align:left;font-size:10px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px;padding:6px 8px;border-bottom:1px solid var(--navy-border)}
@@ -606,8 +610,12 @@ function renderUserModal(u) {
   if (!u) return;
   var h = '<h3>' + escHtml(u.Name) + '</h3>';
   h += '<div class="modal-meta"><span>' + escHtml(u.UPN) + '</span></div>';
-  h += '<div class="modal-section"><div class="m-label">Assigned licenses</div><p>' +
-       (u.Licenses ? escHtml(u.Licenses) : '<span class="text-muted">not recorded in this export</span>') + '</p></div>';
+  // Licenses stacked one per line (split the semicolon-joined string) for readability.
+  var licList = String(u.Licenses || '').split(';').map(function(s){ return s.trim(); }).filter(function(s){ return s; });
+  var licHtml = licList.length
+    ? '<ul class="lic-list">' + licList.map(function(s){ return '<li>' + escHtml(s) + '</li>'; }).join('') + '</ul>'
+    : '<p><span class="text-muted">not recorded in this export</span></p>';
+  h += '<div class="modal-section"><div class="m-label">Assigned licenses</div>' + licHtml + '</div>';
   h += '<div class="modal-section"><div class="m-label">Annual license cost</div><p>' + fmtEur(u.AnnualCostEUR) + ' &#8364;/yr</p></div>';
   if (Number(u.SavingsEUR) > 0) {
     h += '<div class="modal-section"><div class="m-label">Savings attributed to this package</div><p>' + fmtEur(u.SavingsEUR) + ' &#8364;/yr</p></div>';
