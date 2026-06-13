@@ -291,10 +291,12 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .row-chk:hover{border-color:var(--p-teal)}
 .row-chk.done{background:var(--p-teal);border-color:var(--p-teal)}
 .row-chk.done::after{content:'';position:absolute;left:4.5px;top:1px;width:4px;height:8px;border:solid var(--p-dark-navy);border-width:0 2px 2px 0;transform:rotate(45deg)}
-.modal-table tr.done td{opacity:.55}
-.modal-table tr.done td:not(.chk-cell){text-decoration:line-through}
-.xt-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-left:9px;background:var(--text-dim);vertical-align:middle;cursor:help;box-shadow:0 0 0 2px rgba(255,255,255,.04)}
-.xt-dot.done{background:#5fdc8a}
+.modal-table tr.done td:not(.xt-cell){opacity:.55}
+.modal-table tr.done td:not(.chk-cell):not(.xt-cell){text-decoration:line-through}
+.modal-table th.xt-cell,.modal-table td.xt-cell{text-align:center;width:92px;white-space:nowrap}
+.xt-bub{display:inline-block;padding:2px 9px;border-radius:20px;font-size:10px;font-weight:600;font-family:'Sora',sans-serif;letter-spacing:.2px;cursor:help}
+.xt-bub.done{background:rgba(95,220,138,.16);color:#5fdc8a}
+.xt-bub.open{background:rgba(255,255,255,.06);color:var(--text-dim)}
 </style>
 </head>
 <body>
@@ -422,10 +424,11 @@ function crossTileHint(u, currentKey) {
     if (occ[i].key === currentKey) continue;   // skip the row we are rendering
     var done = !!PROGRESS[occ[i].key];
     var lane = occ[i].isComp ? 'Compliance' : 'Savings';
-    // Colour-only indicator (green = done, grey = not yet). The meaning lives in
-    // the hover tooltip + aria-label so the dot stays accessible without on-row text.
+    // Colour-coded bubble (green = done, grey = open) in the 'Other track' column.
+    // The word gives the status at a glance; the tooltip + aria-label name the
+    // track and the exact action for detail / accessibility.
     var tip = 'Also in ' + lane + ' — ' + (done ? 'done' : 'not yet done') + ': ' + occ[i].label;
-    out += '<span class="xt-dot' + (done ? ' done' : '') + '" title="' + escHtml(tip) + '" role="img" aria-label="' + escHtml(tip) + '"></span>';
+    out += '<span class="xt-bub ' + (done ? 'done' : 'open') + '" title="' + escHtml(tip) + '" aria-label="' + escHtml(tip) + '">' + (done ? 'done' : 'open') + '</span>';
   }
   return out;
 }
@@ -721,10 +724,10 @@ function renderPackageModal(p, isCompliance) {
         h += '<tr' + (done ? ' class="done"' : '') + '>' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
       });
     } else {
-      h += '<table class="modal-table"><thead><tr><th class="chk-cell"></th><th>Name</th><th>UPN</th></tr></thead><tbody>';
+      h += '<table class="modal-table"><thead><tr><th class="chk-cell"></th><th>Name</th><th>UPN</th><th class="xt-cell">Other track</th></tr></thead><tbody>';
       users.forEach(function(u, ui) {
         var rk = rowKey(p, isCompliance, u), done = progIsDone(rk);
-        h += '<tr class="u-row' + (done ? ' done' : '') + '" data-u="' + ui + '">' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + crossTileHint(u, rk) + '</td></tr>';
+        h += '<tr class="u-row' + (done ? ' done' : '') + '" data-u="' + ui + '">' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td class="xt-cell">' + crossTileHint(u, rk) + '</td></tr>';
       });
     }
     h += '</tbody></table></div>';

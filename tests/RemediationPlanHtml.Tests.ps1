@@ -203,13 +203,14 @@ Describe 'M365-RemediationPlan.ps1 -- progress tracking' {
         $script:html5 | Should -BeLike '*demo: not saved*'
         $script:html5 | Should -BeLike '*if (DEMO_applied) return;*'
     }
-    It 'Ships the cross-tile indicator (colour-only dot, meaning in the tooltip)' {
+    It 'Ships the cross-tile indicator (worded bubble in its own "Other track" column)' {
         # Fixture user b@contoso.com carries DORMANT (savings) + CA_COMPLIANCE
         # (compliance) -- the multi-tile case the indicator is built for.
         $script:html5 | Should -BeLike '*function crossTileHint*'
         $script:html5 | Should -BeLike '*USER_OCCUR*'
-        $script:html5 | Should -BeLike '*xt-dot*'
-        # colour-only on the row; meaning carried by tooltip + aria-label
+        $script:html5 | Should -BeLike '*xt-bub*'
+        $script:html5 | Should -BeLike '*Other track*'
+        # colour-coded word; full meaning carried by tooltip + aria-label
         $script:html5 | Should -BeLike '*Also in *'
         $script:html5 | Should -BeLike '*aria-label=*'
     }
