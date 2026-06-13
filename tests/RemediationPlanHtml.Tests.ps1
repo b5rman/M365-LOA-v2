@@ -95,15 +95,21 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*Phase 2*Verification*'
         $script:html | Should -BeLike '*Phase 3*Structural*'
     }
-    It 'Renders a package card renderer with payback band labels and no euro effort figures' {
-        $script:html | Should -BeLike '*payback*'
-        # option C: the internal rate must never appear anywhere in the page
+    It 'Renders package cards without any effort hours or payback figures (fixed-price model)' {
+        # Real package cards still render -- assert via the pkg-card markup and amount/risk
+        $script:html | Should -BeLike '*pkg-card*'
+        $script:html | Should -BeLike '*chip-risk*'
+        # No rendered time estimates: assert absence of the RENDERED artifacts (the
+        # band-badge CSS class, the payback label literal, and the two removed KPI
+        # labels). Source-level function-name greps would false-match the explanatory
+        # comments that document the removal, so target rendered output instead.
+        $script:html | Should -Not -BeLike '*band-badge*'
+        $script:html | Should -Not -BeLike '*payback &lt;*'
+        $script:html | Should -Not -BeLike '*payback &gt;*'
+        $script:html | Should -Not -BeLike '*Estimated effort*'
+        $script:html | Should -Not -BeLike '*Combined payback*'
+        # The internal rate must still never appear anywhere in the page
         $script:html | Should -Not -BeLike '*HourlyRate*'
-        $script:html | Should -Not -BeLike '*125*EUR/h*'
-        # band-badge CSS class must be present (a real package card, not just the KPI label)
-        $script:html | Should -BeLike '*band-badge*'
-        # bandBadge function source must contain the green-band label literal (< is &lt; in JS string literals)
-        $script:html | Should -BeLike '*payback &lt; 1 month*'
     }
     It 'Has a compliance lane section labeled as investment (not savings)' {
         $script:html | Should -BeLike '*Compliance investment*'

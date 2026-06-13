@@ -3,8 +3,11 @@
 // from the M365-RemediationDoc.ps1 JSON payload (RemediationEngine plan).
 // Usage: node remediation-doc.js <payload.json> <output.docx> [--cover <cover.jpg>]
 //
-// Option C wording throughout: effort is rendered as HOURS and payback BANDS only --
-// never an hourly rate, effort euro figure, or engagement price.
+// This document presents findings, savings, risk, prerequisites, verification
+// questions and renewal deadlines only. It intentionally carries NO effort hours,
+// payback bands, hourly rate, or engagement price -- the effort/pricing/timeline
+// conversation is handled separately as a fixed-price quotation. The engine still
+// computes effort/payback (they ride in the payload) but they are never rendered.
 
 const fs = require('fs');
 const path = require('path');
@@ -128,20 +131,11 @@ function num(v) {
 }
 
 const fmtEur   = v => '€' + Math.round(num(v)).toLocaleString('de-DE');
-const fmtHours = v => num(v).toLocaleString('de-DE') + ' h';
-
-// Payback band label (option C): band words only, never the underlying euro math.
-// '> 1 year' applies when there ARE savings but payback exceeds a year;
-// zero-savings packages show '--'.
-function bandLabel(band, savingsEUR) {
-  if (num(savingsEUR) <= 0) return '--';
-  switch (String(band || '').toLowerCase()) {
-    case 'green': return '< 1 month';
-    case 'gold':  return '< 1 quarter';
-    case 'grey':  return '< 1 year';
-    default:      return '> 1 year';
-  }
-}
+// NOTE: effort hours and payback bands are intentionally NOT rendered. The engine
+// still computes EffortHours/Band (carried in the payload, reversible), but the
+// proposal presents only findings, savings, risk, prerequisites and renewal
+// deadlines -- the effort/pricing/timeline conversation is handled separately as
+// a fixed-price quotation. Do not reintroduce hour or payback figures here.
 
 // ── Parse payload ───────────────────────────────────────────────────────────
 const d = data;
@@ -215,7 +209,6 @@ children.push(new Paragraph({ children: [new PageBreak()] }));
 children.push(heading('Executive Summary'));
 
 const totSavings = num(totals.SavingsEUR);
-const totEffort  = num(totals.EffortHours);
 const totUsers   = num(totals.UserCount);
 const totComp    = num(totals.ComplianceCostEUR);
 
@@ -225,21 +218,8 @@ const summaryRuns = [
   txt(fmtEur(totSavings) + '/yr', { bold: true, color: PURPLE, size: 22 }),
   txt(' in recoverable license spend across ', { color: DARK, size: 22 }),
   txt(String(totUsers) + ' users', { bold: true, color: DARK, size: 22 }),
-  txt(', with a total estimated remediation effort of ', { color: DARK, size: 22 }),
-  txt(fmtHours(totEffort), { bold: true, color: DARK, size: 22 }),
-  txt('.', { color: DARK, size: 22 })
+  txt('. The work is grouped into phased packages below, sequenced from zero-risk quick wins to verification-gated right-sizing and structural projects.', { color: DARK, size: 22 })
 ];
-
-// Option-C payback story keyed off the overall band -- band words only, never a rate.
-const totBand = String(totals.Band || '').toLowerCase();
-const paybackWindow =
-  totBand === 'green' ? 'within the first month after execution' :
-  totBand === 'gold'  ? 'within the first quarter after execution' :
-  totBand === 'grey'  ? 'within the first year after execution' : null;
-if (paybackWindow && totSavings > 0) {
-  summaryRuns.push(txt(' Based on these figures, the recovered annual spend exceeds the remediation effort cost ' +
-    paybackWindow + '.', { color: DARK, size: 22 }));
-}
 
 children.push(para(summaryRuns, { after: 200 }));
 
@@ -253,15 +233,14 @@ if (totComp > 0) {
 
 // Per-phase summary table
 children.push(dataTable(
-  ['Phase', 'Packages', 'Users', 'Recoverable EUR/yr', 'Effort'],
+  ['Phase', 'Packages', 'Users', 'Recoverable EUR/yr'],
   phases.map(ph => {
     const pkgs = asArray(ph.Packages);
     const phSav = pkgs.reduce((a, p) => a + num(p.SavingsEUR), 0);
-    const phEff = pkgs.reduce((a, p) => a + num(p.EffortHours), 0);
     const phUsr = pkgs.reduce((a, p) => a + num(p.UserCount), 0);
-    return [PHASE_TITLES[num(ph.Number)] || ('Phase ' + ph.Number), pkgs.length, phUsr, fmtEur(phSav), fmtHours(phEff)];
+    return [PHASE_TITLES[num(ph.Number)] || ('Phase ' + ph.Number), pkgs.length, phUsr, fmtEur(phSav)];
   }),
-  [3700, 1100, 1000, 2100, 1460]
+  [4400, 1200, 1100, 2660]
 ));
 
 children.push(emptyPara());
@@ -310,25 +289,22 @@ for (const ph of phases) {
   }
 
   const phSav = pkgs.reduce((a, p) => a + num(p.SavingsEUR), 0);
-  const phEff = pkgs.reduce((a, p) => a + num(p.EffortHours), 0);
   const phUsr = pkgs.reduce((a, p) => a + num(p.UserCount), 0);
   children.push(para([
     txt('Phase subtotal: ', { bold: true, size: 20 }),
     txt(fmtEur(phSav) + '/yr recoverable', { bold: true, color: PURPLE, size: 20 }),
-    txt(' -- ' + fmtHours(phEff) + ' estimated effort -- ' + phUsr + ' user(s) in scope', { color: GREY, size: 20 })
+    txt(' -- ' + phUsr + ' user(s) in scope', { color: GREY, size: 20 })
   ], { after: 200 }));
 
   children.push(dataTable(
-    ['Action', 'Users', 'Recoverable EUR/yr', 'Effort', 'Payback', 'Deadline'],
+    ['Action', 'Users', 'Recoverable EUR/yr', 'Deadline'],
     pkgs.map(p => [
       p.Action,
       num(p.UserCount),
       fmtEur(p.SavingsEUR),
-      fmtHours(p.EffortHours),
-      bandLabel(p.Band, p.SavingsEUR),
       p.DeadlineDate ? String(p.DeadlineDate) : '--'
     ]),
-    [3100, 800, 1800, 1000, 1400, 1260]
+    [4200, 900, 2400, 1860]
   ));
 
   children.push(emptyPara());
@@ -342,14 +318,13 @@ if (complianceLane.length > 0) {
   children.push(para('The packages below address licensing compliance gaps identified in the assessment. They carry an estimated annual investment rather than a saving -- alternatively, affected users or mailboxes can be excluded from the relevant policies to avoid this cost. These amounts are never mixed into the recoverable-spend totals.', { color: GREY, size: 18 }));
 
   children.push(dataTable(
-    ['Action', 'Users', 'Investment EUR/yr', 'Effort'],
+    ['Action', 'Users', 'Investment EUR/yr'],
     complianceLane.map(p => [
       p.Action,
       num(p.UserCount),
-      fmtEur(p.ComplianceCostEUR),
-      fmtHours(p.EffortHours)
+      fmtEur(p.ComplianceCostEUR)
     ]),
-    [4600, 1000, 2000, 1760]
+    [5600, 1200, 2560]
   ));
 
   children.push(emptyPara());
@@ -422,7 +397,7 @@ for (const a of assumptions) {
 children.push(emptyPara());
 children.push(heading('Methodology note', HeadingLevel.HEADING_2));
 children.push(para([
-  txt('Effort estimates in this proposal are scoping-grade planning figures, not fixed quotes. They are derived from the number of affected users per work package and standard handling times, and are intended to support phasing and prioritization decisions. The underlying data reflects the audit point in time; usage patterns may have changed since.', { color: GREY, size: 18, italics: true })
+  txt('Recoverable-spend and compliance figures in this proposal derive from the License Optimization Assessment at the audit point in time; usage patterns may have changed since. Every work package is presented for review and prioritization -- the appropriate decision for each user remains with your organization. Remediation effort and pricing are scoped separately as a fixed-price engagement quotation.', { color: GREY, size: 18, italics: true })
 ]));
 
 // ── PROPOSED NEXT STEP (closing page) ───────────────────────────────────────
@@ -432,10 +407,10 @@ children.push(para([
   txt('[Account manager: adapt this section to the customer]', { bold: true, color: 'D94070', size: 20, italics: true })
 ], { after: 200 }));
 children.push(para([
-  txt('We propose a phased remediation engagement, starting with the Phase 1 quick wins -- these require no end-user interaction and recover spend fastest. Phase 2 follows once the verification round with the affected users has been completed, and Phase 3 structural projects can be planned alongside your broader roadmap.', { color: DARK, size: 22 })
+  txt('We propose a phased remediation engagement, starting with the Phase 1 quick wins -- these require no end-user interaction. Phase 2 follows once the verification round with the affected users has been completed, and Phase 3 structural projects can be planned alongside your broader roadmap.', { color: DARK, size: 22 })
 ], { after: 200 }));
 children.push(para([
-  txt('EASI will provide a formal quotation for the selected phases. The effort figures in this document support that scoping conversation; the final commercial proposal will reflect the agreed scope and your contractual pricing.', { color: DARK, size: 22 })
+  txt('EASI will provide a fixed-price quotation for the selected phases, scoped and discussed with you separately. The final commercial proposal will reflect the agreed scope and your contractual pricing.', { color: DARK, size: 22 })
 ], { after: 200 }));
 children.push(para([
   txt('We recommend reviewing this proposal alongside the interactive remediation dashboard, which provides per-user drill-down for every work package.', { color: GREY, size: 20, italics: true })

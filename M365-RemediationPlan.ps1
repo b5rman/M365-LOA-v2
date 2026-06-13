@@ -251,11 +251,6 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .chip-risk-medium{background:var(--steel-dim);color:var(--p-steel)}
 .chip-risk-high{background:var(--peach-dim);color:var(--p-peach)}
 .chip-deadline{background:var(--peach-dim);color:var(--p-peach)}
-.band-badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:10px;font-weight:600;letter-spacing:.3px;font-family:'Sora',sans-serif}
-.band-green{background:var(--teal-dim);color:var(--p-teal)}
-.band-gold{background:var(--steel-dim);color:var(--p-steel)}
-.band-grey{background:rgba(106,106,142,.18);color:var(--text-dim)}
-.band-none{background:rgba(106,106,142,.18);color:var(--text-dim)}
 .pkg-empty{background:var(--navy-card);border:1px dashed var(--navy-border);border-radius:10px;padding:18px;font-size:12px;color:var(--text-dim);text-align:center}
 /* Compliance lane */
 .comp-section{background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:14px;padding:18px;margin-bottom:28px}
@@ -292,9 +287,9 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
   <div id="compliance"></div>
   $unplannedMarker
   <div id="unplanned"></div>
-  <p class="methodology">Methodology -- effort figures are scoping-grade estimates intended to frame a proposal
-  conversation; they are not fixed quotes. Savings and compliance figures derive from the License Optimization
-  Assessment run of $safeReportDate (run $safeRunStamp) and reflect that point in time. Every item is presented for
+  <p class="methodology">Methodology -- savings and compliance figures derive from the License Optimization
+  Assessment run of $safeReportDate (run $safeRunStamp) and reflect that point in time. Remediation effort and
+  pricing are scoped separately as a fixed-price engagement quotation. Every item is presented for
   review and discussion -- consider whether each action fits your environment before acting on it.</p>
 </main>
 "@
@@ -333,8 +328,12 @@ function escHtml(s) {
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && overlay) overlay.classList.remove('open'); });
 })();
 
-// ---- Formatting helpers (option C: hours + payback bands only, never a rate
-// ---- or euro effort figure -- the engagement economics stay internal) -------
+// ---- Formatting helpers --------------------------------------------------------
+// This dashboard intentionally renders NO effort hours or payback bands. The engine
+// still computes EffortHours/Band (they ride in REMPLAN, reversible) but the
+// proposal presents findings, savings, risk, prerequisites and renewal deadlines
+// only -- effort/pricing/timeline is a separate fixed-price quotation. Do not
+// reintroduce hour or payback figures here.
 function asArray(x) { return x == null ? [] : (Array.isArray(x) ? x : [x]); }
 
 function fmtEur(n) {
@@ -342,21 +341,6 @@ function fmtEur(n) {
   // parseFloat + isNaN guard: a malformed field must render 0,00 -- not the string 'NaN'.
   var v = parseFloat(n);
   return (isNaN(v) ? 0 : v).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-function fmtHours(n) {
-  var v = Number(n || 0);
-  return (v % 1 === 0 ? String(v) : v.toLocaleString('de-DE', { maximumFractionDigits: 1 })) + 'h';
-}
-
-// Payback badge -- band labels only; 'none' with savings means payback beyond a
-// year, 'none' with zero savings means no badge at all (compliance/informational).
-function bandBadge(band, savings) {
-  if (band === 'green') return '<span class="band-badge band-green">payback &lt; 1 month</span>';
-  if (band === 'gold')  return '<span class="band-badge band-gold">payback &lt; 1 quarter</span>';
-  if (band === 'grey')  return '<span class="band-badge band-grey">payback &lt; 1 year</span>';
-  if (Number(savings) > 0) return '<span class="band-badge band-none">payback &gt; 1 year</span>';
-  return '';
 }
 
 function riskChip(risk) {
@@ -368,11 +352,13 @@ function riskChip(risk) {
 // ---- Header KPIs ------------------------------------------------------------
 function renderKpis() {
   var t = REMPLAN.Totals || {};
-  var badge = bandBadge(t.Band, t.SavingsEUR);
+  var pkgCount = 0;
+  asArray(REMPLAN.Phases).forEach(function(ph) { pkgCount += asArray(ph.Packages).length; });
+  var comp = Number(t.ComplianceCostEUR) || 0;
   var h = '';
   h += '<div class="kpi good"><div class="label">Recoverable</div><div class="value">' + fmtEur(t.SavingsEUR) + ' &#8364;</div><div class="sub">per year, audit-derived</div></div>';
-  h += '<div class="kpi"><div class="label">Estimated effort</div><div class="value">' + fmtHours(t.EffortHours) + '</div><div class="sub">scoping-grade estimate</div></div>';
-  h += '<div class="kpi"><div class="label">Combined payback</div><div class="value">' + (badge || '<span class="text-muted" style="font-size:14px">n/a</span>') + '</div><div class="sub">effort vs annual savings</div></div>';
+  h += '<div class="kpi"><div class="label">Remediation actions</div><div class="value">' + pkgCount + '</div><div class="sub">work packages across phases</div></div>';
+  h += '<div class="kpi"><div class="label">Compliance investment</div><div class="value">' + fmtEur(comp) + ' &#8364;</div><div class="sub">per year, de-risk -- not savings</div></div>';
   h += '<div class="kpi"><div class="label">Users in scope</div><div class="value">' + Number(t.UserCount || 0) + '</div><div class="sub">across all phases</div></div>';
   document.getElementById('kpis').innerHTML = h;
 }
@@ -396,7 +382,6 @@ function pkgCard(p, phaseIdx, pkgIdx) {
   return '<div class="pkg-card" data-phase="' + phaseIdx + '" data-pkg="' + pkgIdx + '">'
     + '<div class="pkg-title">' + escHtml(p.Action) + '</div>'
     + amount
-    + '<div class="pkg-meta">~' + fmtHours(p.EffortHours) + ' ' + bandBadge(p.Band, save) + '</div>'
     + '<div class="pkg-chips">' + chips + '</div>'
     + '</div>';
 }
@@ -406,10 +391,10 @@ function renderPhases() {
   var h = '<div class="phase-grid">';
   phases.forEach(function(ph, pi) {
     var pkgs = asArray(ph.Packages);
-    var sav = 0, hrs = 0, usr = 0;
-    pkgs.forEach(function(p) { sav += Number(p.SavingsEUR) || 0; hrs += Number(p.EffortHours) || 0; usr += Number(p.UserCount) || 0; });
+    var sav = 0, usr = 0;
+    pkgs.forEach(function(p) { sav += Number(p.SavingsEUR) || 0; usr += Number(p.UserCount) || 0; });
     h += '<div class="phase-col"><h2>' + escHtml(PHASE_TITLES[pi] || ('Phase ' + (pi + 1))) + '</h2>';
-    h += '<div class="phase-sub">' + fmtEur(sav) + ' &#8364;/yr &middot; ' + fmtHours(hrs) + ' &middot; ' + usr + ' user(s)</div>';
+    h += '<div class="phase-sub">' + fmtEur(sav) + ' &#8364;/yr &middot; ' + usr + ' user(s)</div>';
     if (pkgs.length === 0) {
       h += '<div class="pkg-empty">Nothing found -- this area is already optimized.</div>';
     } else {
@@ -435,7 +420,6 @@ function renderCompliance() {
       h += '<div class="comp-card" data-comp="' + ci + '">'
         + '<div class="pkg-title">' + escHtml(p.Action) + '</div>'
         + '<div class="pkg-amount">investment ' + fmtEur(p.ComplianceCostEUR) + ' &#8364;/yr</div>'
-        + '<div class="pkg-meta">~' + fmtHours(p.EffortHours) + '</div>'
         + '<div class="pkg-chips"><span class="chip chip-users">' + Number(p.UserCount || 0) + ' user(s)</span>' + riskChip(p.RiskClass) + '</div>'
         + '</div>';
     });
@@ -480,7 +464,7 @@ function renderPackageModal(p, isCompliance) {
   var isPool = asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0;
   var h = '<h3>' + escHtml(p.Action) + '</h3>';
 
-  // Meta row -- savings/investment, effort, payback band, risk
+  // Meta row -- savings/investment, risk (no effort/payback: scoped separately)
   h += '<div class="modal-meta">';
   if (isCompliance) {
     h += '<span class="m-invest">investment ' + fmtEur(p.ComplianceCostEUR) + ' &#8364;/yr</span>';
@@ -489,8 +473,6 @@ function renderPackageModal(p, isCompliance) {
   } else {
     h += '<span class="text-muted">no direct savings</span>';
   }
-  h += '<span>~' + fmtHours(p.EffortHours) + '</span>';
-  h += bandBadge(p.Band, save);
   h += riskChip(p.RiskClass);
   if (p.DeadlineDate) h += '<span class="chip chip-deadline">true-down before ' + escHtml(p.DeadlineDate) + '</span>';
   h += '</div>';
