@@ -203,6 +203,12 @@ Describe 'M365-RemediationPlan.ps1 -- progress tracking' {
         $script:html5 | Should -BeLike '*demo: not saved*'
         $script:html5 | Should -BeLike '*if (DEMO_applied) return;*'
     }
+    It 'Reset/Import only refresh the modal when it is open (no phantom re-open)' {
+        $script:html5 | Should -BeLike '*function isModalOpen*'
+        # the unguarded refresh (which re-opened a closed modal on Reset) must be gone
+        $script:html5 | Should -Not -BeLike '*if (_modalPkg) renderPackageModal*'
+        $script:html5 | Should -BeLike '*if (_modalPkg && isModalOpen()) renderPackageModal*'
+    }
     It 'Ships the cross-tile indicator (worded bubble, column named after the other track)' {
         # Fixture user b@contoso.com carries DORMANT (savings) + CA_COMPLIANCE
         # (compliance) -- the multi-tile case the indicator is built for.

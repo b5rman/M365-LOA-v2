@@ -364,6 +364,12 @@ function escHtml(s) {
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && overlay) overlay.classList.remove('open'); });
 })();
 
+// True only while the detail modal is actually on screen. renderPackageModal()
+// unconditionally opens the modal and _modalPkg is NOT cleared on close, so any
+// post-action "refresh the open modal" call must gate on this -- otherwise Reset
+// or Import would re-open a modal the user had already closed.
+function isModalOpen() { var m = document.getElementById('modal-root'); return !!(m && m.classList.contains('open')); }
+
 // ---- Progress tracking ---------------------------------------------------------
 // The client works the dashboard like a checklist. Every tick auto-saves to
 // localStorage immediately (no Save button) under PROGRESS_KEY (tenant+run stamp,
@@ -489,7 +495,7 @@ function progImportFile(file) {
       Object.keys(done).forEach(function(k) { if (done[k]) PROGRESS[k] = true; });
       progSave();
       renderPhases(); renderProgressToolbar();
-      if (_modalPkg) renderPackageModal(_modalPkg, _modalIsComp);
+      if (_modalPkg && isModalOpen()) renderPackageModal(_modalPkg, _modalIsComp);
     } catch (e) { window.alert('That file is not a valid progress export.'); }
   };
   reader.readAsText(file);
@@ -498,7 +504,7 @@ function progReset() {
   if (!window.confirm('Clear all "addressed" marks for this report? This cannot be undone.')) return;
   PROGRESS = {}; progSave();
   renderPhases(); renderProgressToolbar();
-  if (_modalPkg) renderPackageModal(_modalPkg, _modalIsComp);
+  if (_modalPkg && isModalOpen()) renderPackageModal(_modalPkg, _modalIsComp);
 }
 function updateModalProgress() {
   var el = document.getElementById('modal-progress');
@@ -927,7 +933,7 @@ document.getElementById('modal-content').addEventListener('click', function(e) {
     return;
   }
   var back = e.target.closest('[data-back]');
-  if (back) { e.preventDefault(); if (_modalPkg) renderPackageModal(_modalPkg, _modalIsComp); return; }
+  if (back) { e.preventDefault(); if (_modalPkg && isModalOpen()) renderPackageModal(_modalPkg, _modalIsComp); return; }
   var row = e.target.closest('tr.u-row');
   if (row) { showUserModal(parseInt(row.getAttribute('data-u'), 10)); }
 });
