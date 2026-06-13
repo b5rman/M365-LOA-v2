@@ -168,6 +168,17 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $script:actionData.Actions.ContainsKey('INTUNE_DEVICE_STALE') | Should -BeTrue
         $script:actionData.Actions.ContainsKey('INTUNE_DEVICE_NEVER_SYNCED') | Should -BeTrue
     }
+    It 'Routes DORMANT_ADMIN and BIZ_PREMIUM_WASTE savings to their own tiles (not Unplanned)' {
+        $rows = @(
+            (New-Row 'a@c.com' 'DORMANT_ADMIN' '900'),
+            (New-Row 'b@c.com' 'BIZ_PREMIUM_WASTE' '120')
+        )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $pkgs = ($plan.Phases | ForEach-Object { $_.Packages })
+        ($pkgs | Where-Object { $_.Action -eq 'Reclaim dormant admin licenses' }).SavingsEUR | Should -Be 900
+        ($pkgs | Where-Object { $_.Action -eq 'Downgrade Business Premium to Standard' }).SavingsEUR | Should -Be 120
+        $plan.Unplanned.Count | Should -Be 0
+    }
     It 'A Hygiene tag does not claim a paying user when a real savings tag co-fires' {
         # DEVICE_ACCOUNT (Hygiene, rescope, savings=0) sorts first, but INTUNE_DEVICE_STALE
         # earns the money -- it must land on the Intune tile, not the rescope tile.
@@ -429,6 +440,7 @@ Describe 'RemediationActions coverage lockstep' {
             'TEAMS_UNBUNDLING','CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE',
             'COPILOT_RECLAIM','COPILOT_WATCHLIST','NEVER_ACTIVATED','STALE_ACTIVATION',
             'LEGACY_SERVICE','FORWARDING_MAILBOX','NON_HUMAN_PREMIUM','EXO_SHELFWARE',
+            'DORMANT_ADMIN','BIZ_PREMIUM_WASTE','INTUNE_DEVICE_STALE','INTUNE_DEVICE_NEVER_SYNCED',
             'INACTIVE_HOLD','SHARED_MBX_CANDIDATE','SUITE_INVERSION','BUNDLE','BUNDLE_OPPORTUNITY',
             'FRANKENSTEIN','FRANKENSTEIN_FRONTLINE','FRANKENSTEIN_BUNDLE','DEVICE_ACCOUNT',
             'COMPLIANCE_GAP','PIM_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED',
