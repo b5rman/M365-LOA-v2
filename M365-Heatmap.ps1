@@ -632,7 +632,14 @@ $kpiCompUsers = @($userData | Where-Object { $_.CompCost -gt 0 }).Count
 
 # ── JSON helpers ──────────────────────────────────────────────────────────────
 function To-JsonString([object]$obj) {
-    return (ConvertTo-Json -InputObject $obj -Depth 5 -Compress)
+    $json = ConvertTo-Json -InputObject $obj -Depth 5 -Compress
+    # HTML-harden the serialized JSON: a literal '</script>' inside a string value
+    # (e.g. a tenant display name or SKU friendly name) would otherwise terminate the
+    # inline <script> block before escHtml() ever runs. \uXXXX escapes are valid JSON,
+    # round-trip losslessly through JS object-literal parsing, and are inert in markup.
+    # KEEP IN SYNC with To-JsonString in M365-RemediationPlan.ps1 (which uses -Depth 12).
+    $bs = [string][char]92   # backslash from its char code so no tooling collapses the escape
+    return $json.Replace('&', $bs + 'u0026').Replace('<', $bs + 'u003c').Replace('>', $bs + 'u003e')
 }
 
 # ── Prepare JS data ───────────────────────────────────────────────────────────
