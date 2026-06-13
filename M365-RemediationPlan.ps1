@@ -481,9 +481,13 @@ function renderPackageModal(p, isCompliance) {
   if (p.DeadlineDate) h += '<span class="chip chip-deadline">true-down before ' + escHtml(p.DeadlineDate) + '</span>';
   h += '</div>';
 
-  // Steps
+  // Steps -- semicolon-joined; render as a bullet list (same style as licenses)
   if (p.Steps) {
-    h += '<div class="modal-section"><div class="m-label">Steps</div><p>' + escHtml(p.Steps) + '</p></div>';
+    var stepList = String(p.Steps).split(';').map(function(s){ return s.trim(); }).filter(function(s){ return s; });
+    var stepsHtml = stepList.length > 1
+      ? '<ul class="lic-list">' + stepList.map(function(s){ return '<li>' + escHtml(s) + '</li>'; }).join('') + '</ul>'
+      : '<p>' + escHtml(p.Steps) + '</p>';
+    h += '<div class="modal-section"><div class="m-label">Steps</div>' + stepsHtml + '</div>';
   }
 
   // Prerequisites
