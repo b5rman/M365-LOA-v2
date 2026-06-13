@@ -115,6 +115,12 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*comp-col*'
         $script:html | Should -BeLike '*de-risk -- not savings*'
     }
+    It 'Ships a "How it works" guide button + orientation modal' {
+        $script:html | Should -BeLike '*id="howitworks-btn"*'
+        $script:html | Should -BeLike '*function showHowItWorks*'
+        $script:html | Should -BeLike '*How this remediation plan works*'
+        $script:html | Should -BeLike '*The three phases*'
+    }
     It 'Renders the unplanned appendix section markup' {
         $script:html | Should -BeLike '*unplanned*'
     }
