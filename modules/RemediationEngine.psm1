@@ -158,7 +158,12 @@ function Build-RemediationPlan {
             SavingsEUR = $savings
             # Detail-view enrichment (renderer's per-user modal). Property-guarded:
             # synthetic test rows and trimmed CSVs may omit these columns.
-            Licenses      = if ($row.PSObject.Properties['Assigned Licenses']) { "$($row.'Assigned Licenses')" } else { '' }
+            # Prefer the friendly-name column ('License Friendly Names') over the raw
+            # SKU part numbers ('Assigned Licenses'); fall back to the raw column when
+            # the friendly column is absent/empty (older or trimmed exports).
+            Licenses      = if ($row.PSObject.Properties['License Friendly Names'] -and "$($row.'License Friendly Names')".Trim()) { "$($row.'License Friendly Names')" }
+                            elseif ($row.PSObject.Properties['Assigned Licenses']) { "$($row.'Assigned Licenses')" }
+                            else { '' }
             AnnualCostEUR = if ($row.PSObject.Properties['Annual License Cost (EUR)']) { ConvertTo-RemDecimal $row.'Annual License Cost (EUR)' } else { [decimal]0 }
             Rec           = if ($row.PSObject.Properties['Recommendation']) { "$($row.'Recommendation')" } else { '' }
             # Raw semicolon-joined tags, 1:1 with the ' | ' segments of Rec --

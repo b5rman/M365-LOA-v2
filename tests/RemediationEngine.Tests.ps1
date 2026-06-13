@@ -245,6 +245,38 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $u.AllTags | Should -Be 'DISABLED_ACCOUNT'
     }
 
+    It 'Prefers License Friendly Names over the raw Assigned Licenses SKU column' {
+        $row = [PSCustomObject]@{
+            'User Principal Name' = 'a@c.com'; 'Display Name' = 'A'; 'Department' = 'IT'
+            'All Tags' = 'DISABLED_ACCOUNT'
+            'Estimated Annual Savings (EUR)' = '500'
+            'Estimated Compliance Cost (EUR)' = '0'
+            'Assigned Licenses' = 'SPE_E3; VISIOCLIENT'
+            'License Friendly Names' = 'Microsoft 365 E3; Visio Plan 2'
+            'Annual License Cost (EUR)' = '500'
+            'Recommendation' = 'x'
+        }
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
+        $u.Licenses | Should -Be 'Microsoft 365 E3; Visio Plan 2'
+    }
+
+    It 'Falls back to Assigned Licenses when the friendly-name column is empty' {
+        $row = [PSCustomObject]@{
+            'User Principal Name' = 'a@c.com'; 'Display Name' = 'A'; 'Department' = 'IT'
+            'All Tags' = 'DISABLED_ACCOUNT'
+            'Estimated Annual Savings (EUR)' = '500'
+            'Estimated Compliance Cost (EUR)' = '0'
+            'Assigned Licenses' = 'SPE_E3'
+            'License Friendly Names' = ''
+            'Annual License Cost (EUR)' = '500'
+            'Recommendation' = 'x'
+        }
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
+        $u.Licenses | Should -Be 'SPE_E3'
+    }
+
     It 'Defaults enrichment fields when the columns are absent (minimal fixture rows)' {
         $rows = @( (New-Row 'a@c.com' 'DISABLED_ACCOUNT' '500') )
         $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg

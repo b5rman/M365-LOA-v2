@@ -605,9 +605,7 @@ function formatRec(raw, tags) {
 function renderUserModal(u) {
   if (!u) return;
   var h = '<h3>' + escHtml(u.Name) + '</h3>';
-  h += '<div class="modal-meta"><span>' + escHtml(u.UPN) + '</span>';
-  if (u.Dept) h += '<span>' + escHtml(u.Dept) + '</span>';
-  h += '</div>';
+  h += '<div class="modal-meta"><span>' + escHtml(u.UPN) + '</span></div>';
   h += '<div class="modal-section"><div class="m-label">Assigned licenses</div><p>' +
        (u.Licenses ? escHtml(u.Licenses) : '<span class="text-muted">not recorded in this export</span>') + '</p></div>';
   h += '<div class="modal-section"><div class="m-label">Annual license cost</div><p>' + fmtEur(u.AnnualCostEUR) + ' &#8364;/yr</p></div>';
