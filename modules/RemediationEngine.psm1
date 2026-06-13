@@ -136,13 +136,19 @@ function Build-RemediationPlan {
     $unplanned = @{} # tag -> @{ Users; SavingsEUR; ComplianceCostEUR }
 
     # Precompute lane membership once -- avoids per-row reflection lookups over $actions.
+    # $hygieneActions = savings-lane actions whose scenario ALWAYS yields Savings=0
+    # (review/cleanup actions flagged "Hygiene": true in the JSON, e.g. DEVICE_ACCOUNT
+    # rescope, STALE_SIGNIN review). They must not CLAIM a user who has real savings --
+    # otherwise that money is mis-attributed to a tile whose own action earns nothing.
     $savActions  = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $compActions = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $hygieneActions = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($k in $actions.Keys) {
         if ($actions[$k].PSObject.Properties['Lane'] -and $actions[$k].Lane -eq 'Compliance') {
             [void]$compActions.Add($k)
         } else {
             [void]$savActions.Add($k)
+            if ($actions[$k].PSObject.Properties['Hygiene'] -and $actions[$k].Hygiene) { [void]$hygieneActions.Add($k) }
         }
     }
 
@@ -171,7 +177,21 @@ function Build-RemediationPlan {
             AllTags       = "$($row.'All Tags')"
         }
 
-        $savTag  = $tags | Where-Object { $savActions.Contains($_)  } | Select-Object -First 1
+        # Single-claimant savings tag. A user who actually has savings must NOT be
+        # claimed by a Hygiene (zero-savings review) action just because it sorts
+        # first in priority order -- the money belongs to the action that earns it,
+        # not to a "Rescope CA/MDO" or "Review stale sign-in" tile. So when savings>0
+        # we prefer the first NON-hygiene mapped tag, falling back to the first mapped
+        # tag (even hygiene) only when there is no non-hygiene one -- so a paying user
+        # is never diverted to Unplanned and reconciliation stays exact. Zero-savings
+        # users keep grouping under their first mapped tag (hygiene grouping is fine).
+        $savMapped = @($tags | Where-Object { $savActions.Contains($_) })
+        if ($savings -gt 0) {
+            $savTag = $savMapped | Where-Object { -not $hygieneActions.Contains($_) } | Select-Object -First 1
+            if (-not $savTag) { $savTag = $savMapped | Select-Object -First 1 }
+        } else {
+            $savTag = $savMapped | Select-Object -First 1
+        }
         $compTag = $tags | Where-Object { $compActions.Contains($_) } | Select-Object -First 1
 
         if ($savTag) {
