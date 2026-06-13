@@ -120,9 +120,11 @@ $config      = Get-EngagementConfig -ScriptRoot $PSScriptRoot
 $plan        = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config
 
 # ── Format report date from run timestamp ───────────────────────────────────────
+# 'dd MMM yyyy' to match the assessment heatmap header subtitle (default culture,
+# same as M365-Heatmap.ps1's $reportDate).
 $reportDate = $runStamp
-if ($runStamp -match '^(\d{4})(\d{2})(\d{2})_') {
-    $reportDate = "$($Matches[3])/$($Matches[2])/$($Matches[1])"
+if ($runStamp -match '^(\d{8})_') {
+    try { $reportDate = [datetime]::ParseExact($Matches[1], 'yyyyMMdd', $null).ToString('dd MMM yyyy') } catch { }
 }
 
 # ── Output path ─────────────────────────────────────────────────────────────────
@@ -147,7 +149,6 @@ if (@($plan.Unplanned).Count -eq 0) { $unplannedMarker = '<!-- unplanned: none -
 # ── Escaped values for PS interpolation into HTML ────────────────────────────────
 $safeTenantName = ConvertTo-HtmlSafe $TenantName
 $safeReportDate = ConvertTo-HtmlSafe $reportDate
-$safeRunStamp   = ConvertTo-HtmlSafe $runStamp
 
 # ── Build HTML ───────────────────────────────────────────────────────────────────
 # Structure: interpolated @"..."@ carries head + static HTML up to (but NOT including)
@@ -282,7 +283,7 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 
 <header>
   <h1><span style="background:linear-gradient(135deg,#3ddad7,#8b7ed8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">M365 Remediation Plan</span></h1>
-  <p>$safeTenantName &mdash; Remediation plan -- proposal companion to the License Optimization Assessment of $safeReportDate</p>
+  <p>$safeTenantName &mdash; $safeReportDate</p>
   <div class="kpis" id="kpis"></div>
 </header>
 
