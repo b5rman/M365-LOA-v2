@@ -519,10 +519,13 @@ function renderPackageModal(p, isCompliance) {
 
 // ---- Heatmap assessment renderer (formatRec pipeline) ---------------------------
 // KEEP IN SYNC with M365-Heatmap.ps1: cleanBody, extractAmount, styleNotes,
-// getTagLabelStyle and formatRec are copied VERBATIM from the heatmap so the
-// remediation user modal renders assessments identically (tag bubbles, amount
-// badges, NOTE/SECURITY/CAUTION/IMPORTANT callouts). TAG_DISPLAY_LABELS and
-// TAG_LABEL_STYLE_MAP are injected as consts above (from modules/TagDisplay.psm1).
+// getTagLabelStyle are copied VERBATIM from the heatmap so the remediation user
+// modal renders assessments identically (tag bubbles, amount badges, NOTE/
+// SECURITY/CAUTION/IMPORTANT callouts). TAG_DISPLAY_LABELS and TAG_LABEL_STYLE_MAP
+// are injected as consts above (from modules/TagDisplay.psm1).
+// ONE INTENTIONAL DIVERGENCE: formatRec here uses formatRecBody() to stack a
+// multi-sentence segment body onto separate lines (the heatmap renders it as a
+// single run). This is a remediation-modal readability improvement only.
 function cleanBody(s) {
   // Replace em-dashes and double hyphens with commas
   s = s.replace(/\s*\u2014\s*/g, ', ');
@@ -567,6 +570,22 @@ function styleNotes(html) {
 function getTagLabelStyle(tag) {
   return TAG_LABEL_STYLE_MAP[tag] || { border:'#48349a', bg:'rgba(72,52,154,.15)', text:'#9898b8' };
 }
+// Stack a segment body's sentences onto separate lines for readability. Split
+// after a '.'/'!'/'?' followed by whitespace and a capital/digit (a sentinel
+// avoids JS regex lookbehind for older-browser safety). styleNotes() runs per
+// sentence so a 'Note:'/'Caution:' sentence still becomes its own callout.
+// Single-sentence bodies render unchanged (verbatim heatmap behaviour).
+function formatRecBody(body) {
+  var src = String(body || '');
+  var SEP = String.fromCharCode(1);  // sentinel -- never appears in assessment text
+  var marked = src.replace(/([.!?])\s+(?=[A-Z0-9])/g, '$1' + SEP);
+  var sentences = marked.split(SEP).map(function(s){ return s.trim(); }).filter(function(s){ return s; });
+  if (sentences.length <= 1) return styleNotes(escHtml(src));
+  return sentences.map(function(s){
+    return '<div style="margin-bottom:5px">' + styleNotes(escHtml(s)) + '</div>';
+  }).join('');
+}
+
 function formatRec(raw, tags) {
   if (!raw) return '<span style="color:#6a6a8e">No assessment text available.</span>';
   const parts = raw.split(' | ').filter(p => p.trim());
@@ -579,7 +598,7 @@ function formatRec(raw, tags) {
 
     const cleaned = cleanBody(p.trim());
     const { body, amount } = extractAmount(cleaned);
-    const bodyHtml = styleNotes(escHtml(body));
+    const bodyHtml = formatRecBody(body);
     const amountHtml = amount
       ? '<div style="margin-top:5px;display:inline-block;background:rgba(255,159,128,.15);color:#ff9f80;font-size:11px;font-weight:600;padding:2px 8px;border-radius:3px">' + escHtml(amount) + '</div>'
       : '';
