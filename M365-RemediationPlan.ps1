@@ -293,6 +293,8 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .row-chk.done::after{content:'';position:absolute;left:4.5px;top:1px;width:4px;height:8px;border:solid var(--p-dark-navy);border-width:0 2px 2px 0;transform:rotate(45deg)}
 .modal-table tr.done td{opacity:.55}
 .modal-table tr.done td:not(.chk-cell){text-decoration:line-through}
+.xt-hint{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:20px;font-size:9.5px;font-weight:600;background:var(--steel-dim);color:var(--p-steel);font-family:'Sora',sans-serif;vertical-align:middle;white-space:nowrap}
+.xt-hint.done{background:rgba(95,220,138,.14);color:#5fdc8a}
 </style>
 </head>
 <body>
@@ -393,6 +395,37 @@ function pkgKeys(p, isComp) { return asArray(p.Users).map(function(u){ return ro
 function progCount(keys) { var d = 0; for (var i = 0; i < keys.length; i++) { if (PROGRESS[keys[i]]) d++; } return d; }
 function progIsDone(k) { return !!PROGRESS[k]; }
 function progToggle(k) { if (PROGRESS[k]) { delete PROGRESS[k]; } else { PROGRESS[k] = true; } progSave(); }
+// Cross-tile awareness: a user can sit in one savings tile AND one compliance tile
+// (the engine adds to both lanes independently). Progress is tracked per tile (per
+// task), but we surface a hint so the consultant knows the same person still has an
+// open item elsewhere. USER_OCCUR maps UPN -> every tile it appears in; lazily built
+// and invalidated (set null) when the data changes (demo rewrites UPNs).
+var USER_OCCUR = null;
+function buildUserOccur() {
+  USER_OCCUR = {};
+  function add(p, isComp) {
+    if (asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0) return;  // pool rows are SKUs, not users
+    asArray(p.Users).forEach(function(u) {
+      var id = userKeyOf(u);
+      if (!id) return;
+      (USER_OCCUR[id] = USER_OCCUR[id] || []).push({ key: rowKey(p, isComp, u), label: String(p.Action || ''), isComp: !!isComp });
+    });
+  }
+  asArray(REMPLAN.Phases).forEach(function(ph) { asArray(ph.Packages).forEach(function(p) { add(p, false); }); });
+  asArray(REMPLAN.ComplianceLane).forEach(function(p) { add(p, true); });
+}
+function crossTileHint(u, currentKey) {
+  if (!USER_OCCUR) buildUserOccur();
+  var occ = USER_OCCUR[userKeyOf(u)] || [];
+  var out = '';
+  for (var i = 0; i < occ.length; i++) {
+    if (occ[i].key === currentKey) continue;   // skip the row we are rendering
+    var done = !!PROGRESS[occ[i].key];
+    var lane = occ[i].isComp ? 'Compliance' : 'Savings';
+    out += '<span class="xt-hint' + (done ? ' done' : '') + '" title="' + escHtml(occ[i].label) + '">also: ' + lane + ' &middot; ' + (done ? 'done' : 'open') + '</span>';
+  }
+  return out;
+}
 function pkgProgressHtml(p, isComp) {
   var total = asArray(p.Users).length;
   if (total === 0) return '';
@@ -669,27 +702,26 @@ function renderPackageModal(p, isCompliance) {
   // Every affected row is checkable (auto-saved). Pool rows are SKUs -- still
   // checkable ("trued this SKU down") but no per-user detail drill-down.
   _modalUsers = users;
-  // chkCell: index-only data- attributes (no user data in the DOM -- XSS posture).
-  function chkCell(u, ui) {
-    var done = progIsDone(rowKey(p, isCompliance, u));
-    return { done: done, td: '<td class="chk-cell"><span class="row-chk' + (done ? ' done' : '') + '" data-chk="1" data-u="' + ui + '" role="checkbox" aria-checked="' + (done ? 'true' : 'false') + '" title="Mark addressed"></span></td>' };
+  // chkTd: index-only data- attributes (no user data in the DOM -- XSS posture).
+  function chkTd(ui, done) {
+    return '<td class="chk-cell"><span class="row-chk' + (done ? ' done' : '') + '" data-chk="1" data-u="' + ui + '" role="checkbox" aria-checked="' + (done ? 'true' : 'false') + '" title="Mark addressed"></span></td>';
   }
   if (users.length > 0) {
     h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isPool ? ' -- tick when trued down' : ' -- click a row for detail, tick the box when addressed') + '</div>';
     h += '<div id="modal-progress" class="pkg-progress"></div>';
     // Pool keeps Seats + per-SKU savings (meaningful, no drill-down); the user table
-    // shows Name + UPN only (per-user savings live in the row's detail view).
+    // shows Name + UPN, plus a cross-tile hint when the user also appears elsewhere.
     if (isPool) {
       h += '<table class="modal-table"><thead><tr><th class="chk-cell"></th><th>Name</th><th>Part number</th><th>Seats</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
       users.forEach(function(u, ui) {
-        var c = chkCell(u, ui);
-        h += '<tr' + (c.done ? ' class="done"' : '') + '>' + c.td + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
+        var rk = rowKey(p, isCompliance, u), done = progIsDone(rk);
+        h += '<tr' + (done ? ' class="done"' : '') + '>' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
       });
     } else {
       h += '<table class="modal-table"><thead><tr><th class="chk-cell"></th><th>Name</th><th>UPN</th></tr></thead><tbody>';
       users.forEach(function(u, ui) {
-        var c = chkCell(u, ui);
-        h += '<tr class="u-row' + (c.done ? ' done' : '') + '" data-u="' + ui + '">' + c.td + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td></tr>';
+        var rk = rowKey(p, isCompliance, u), done = progIsDone(rk);
+        h += '<tr class="u-row' + (done ? ' done' : '') + '" data-u="' + ui + '">' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + crossTileHint(u, rk) + '</td></tr>';
       });
     }
     h += '</tbody></table></div>';
@@ -949,6 +981,7 @@ function DEMO_Anonymize() {
   asArray(REMPLAN.ComplianceLane).forEach(anonPackageUsers);
   // Demo is throwaway: never show or persist real progress under fake names.
   PROGRESS = {};
+  USER_OCCUR = null;   // UPNs were rewritten -- rebuild the cross-tile index on next render
   // Re-render after anonymization
   document.getElementById('modal-root').classList.remove('open');
   renderKpis();
