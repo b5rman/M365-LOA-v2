@@ -565,12 +565,16 @@ function riskChip(risk) {
 // ---- Header KPIs ------------------------------------------------------------
 function renderKpis() {
   var t = REMPLAN.Totals || {};
+  // Count every work package the dashboard presents -- savings-lane (incl. the
+  // zero-savings review/hygiene actions, which are still real work) AND the
+  // compliance lane. The KPI is a worklist count, so it covers all tracks.
   var pkgCount = 0;
   asArray(REMPLAN.Phases).forEach(function(ph) { pkgCount += asArray(ph.Packages).length; });
+  pkgCount += asArray(REMPLAN.ComplianceLane).length;
   var comp = Number(t.ComplianceCostEUR) || 0;
   var h = '';
   h += '<div class="kpi good"><div class="label">Recoverable</div><div class="value">' + fmtEur(t.SavingsEUR) + ' &#8364;</div><div class="sub">per year, audit-derived</div></div>';
-  h += '<div class="kpi"><div class="label">Remediation actions</div><div class="value">' + pkgCount + '</div><div class="sub">work packages across phases</div></div>';
+  h += '<div class="kpi"><div class="label">Remediation actions</div><div class="value">' + pkgCount + '</div><div class="sub">work packages, savings + compliance</div></div>';
   h += '<div class="kpi"><div class="label">Compliance</div><div class="value">' + fmtEur(comp) + ' &#8364;</div><div class="sub">per year, de-risk -- not savings</div></div>';
   h += '<div class="kpi"><div class="label">Users in scope</div><div class="value">' + Number(t.UserCount || 0) + '</div><div class="sub">across all phases</div></div>';
   document.getElementById('kpis').innerHTML = h;
