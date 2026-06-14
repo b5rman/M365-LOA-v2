@@ -235,6 +235,7 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .kpi .value{font-family:'JetBrains Mono',monospace;font-size:26px;font-weight:700;margin-top:4px}
 .kpi .sub{font-size:11px;color:var(--text-dim);margin-top:2px}
 .kpi.good .value{color:var(--p-teal)}
+.kpi.comp .value{color:var(--p-peach)}
 /* Phase columns */
 .phase-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;align-items:start;margin-bottom:28px}
 @media(max-width:1500px){.phase-grid{grid-template-columns:repeat(2,1fr)}}
@@ -575,7 +576,7 @@ function renderKpis() {
   var h = '';
   h += '<div class="kpi good"><div class="label">Recoverable</div><div class="value">' + fmtEur(t.SavingsEUR) + ' &#8364;</div><div class="sub">per year, audit-derived</div></div>';
   h += '<div class="kpi"><div class="label">Remediation actions</div><div class="value">' + pkgCount + '</div><div class="sub">work packages, savings + compliance</div></div>';
-  h += '<div class="kpi"><div class="label">Compliance</div><div class="value">' + fmtEur(comp) + ' &#8364;</div><div class="sub">per year, de-risk -- not savings</div></div>';
+  h += '<div class="kpi comp"><div class="label">Compliance</div><div class="value">' + fmtEur(comp) + ' &#8364;</div><div class="sub">per year, de-risk -- not savings</div></div>';
   h += '<div class="kpi"><div class="label">Users in scope</div><div class="value">' + Number(t.UserCount || 0) + '</div><div class="sub">across all phases</div></div>';
   document.getElementById('kpis').innerHTML = h;
 }
