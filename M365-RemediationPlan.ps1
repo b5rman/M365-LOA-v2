@@ -557,6 +557,13 @@ function fmtEur(n) {
   return (isNaN(v) ? 0 : v).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+// Rounded whole-euro variant for the headline KPI tiles (e.g. 49.280,84 -> 49.281).
+// de-DE grouping kept for consistency; cards/modals/tables still use fmtEur (cents).
+function fmtEur0(n) {
+  var v = parseFloat(n);
+  return (isNaN(v) ? 0 : Math.round(v)).toLocaleString('de-DE', { maximumFractionDigits: 0 });
+}
+
 function riskChip(risk) {
   var r = String(risk || 'Low');
   var cls = r.toLowerCase() === 'high' ? 'chip-risk-high' : (r.toLowerCase() === 'medium' ? 'chip-risk-medium' : 'chip-risk-low');
@@ -574,9 +581,9 @@ function renderKpis() {
   pkgCount += asArray(REMPLAN.ComplianceLane).length;
   var comp = Number(t.ComplianceCostEUR) || 0;
   var h = '';
-  h += '<div class="kpi good"><div class="label">Recoverable</div><div class="value">' + fmtEur(t.SavingsEUR) + ' &#8364;</div><div class="sub">per year, audit-derived</div></div>';
+  h += '<div class="kpi good"><div class="label">Recoverable</div><div class="value">' + fmtEur0(t.SavingsEUR) + ' &#8364;</div><div class="sub">per year, audit-derived</div></div>';
   h += '<div class="kpi"><div class="label">Remediation actions</div><div class="value">' + pkgCount + '</div><div class="sub">work packages, savings + compliance</div></div>';
-  h += '<div class="kpi comp"><div class="label">Compliance</div><div class="value">' + fmtEur(comp) + ' &#8364;</div><div class="sub">per year, de-risk -- not savings</div></div>';
+  h += '<div class="kpi comp"><div class="label">Compliance</div><div class="value">' + fmtEur0(comp) + ' &#8364;</div><div class="sub">per year, de-risk -- not savings</div></div>';
   h += '<div class="kpi"><div class="label">Users in scope</div><div class="value">' + Number(t.UserCount || 0) + '</div><div class="sub">across all phases</div></div>';
   document.getElementById('kpis').innerHTML = h;
 }
