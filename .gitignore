@@ -2,6 +2,7 @@ backup/
 *.tmp
 *.log
 docs/
+ARCHITECTURE.md
 _validate.ps1
 UPDATES.md
 node_modules/
