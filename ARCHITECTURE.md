@@ -1,5 +1,13 @@
 # M365-LOA v0.8 Architecture Plan
 
+> **Status: historical — migration complete.** This is the original planning document for the
+> v0.7.1 monolith → v0.8 modular migration, kept for provenance. It records intent at the time,
+> so some names here differ from what shipped (e.g. the planned `CategoryEngine.psm1` shipped as
+> `SummaryEngine.psm1`; the suite has since grown to 61 scenario files plus
+> `ComplianceCollection`, `RemediationEngine`, `TagDisplay`, and the v0.9 remediation
+> deliverables). For the **current** architecture, module contracts, and pipeline order, see
+> `CLAUDE.md`; for the feature/version history, see the changelog in `README.md`.
+
 ## Current Script Structure (v0.7.1 baseline)
 
 Total: ~8721 lines in `M365-LOA.ps1`

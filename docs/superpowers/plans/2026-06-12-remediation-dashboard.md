@@ -1,5 +1,7 @@
 # Remediation Dashboard Implementation Plan (Plan 2 of 3)
 
+> **Status: ✅ Completed and shipped in v0.9.0** (substantially refined in v0.9.1 — client progress tracking, cross-tile bubbles, "How it works" guide, KPI rounding, fixed-price labels; see README changelog). Historical implementation record — the dashboard lives at `M365-RemediationPlan.ps1`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build `M365-RemediationPlan.ps1` — a standalone post-processor that renders the RemediationEngine plan object as `M365_RemediationPlan_<ts>.html` (a separate deliverable from the assessment heatmap) — plus orchestrator Stage 6 wiring and Pester smoke tests.

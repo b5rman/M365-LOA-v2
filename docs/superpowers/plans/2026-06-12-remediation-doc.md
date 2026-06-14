@@ -1,5 +1,7 @@
 # Remediation Proposal Document Implementation Plan (Plan 3 of 3)
 
+> **Status: ✅ Completed and shipped in v0.9.0** (refined in v0.9.1 — effort/payback stripped for the fixed-price model, labels aligned with the dashboard; see README changelog). Historical implementation record — the generator pair lives at `M365-RemediationDoc.ps1` + `remediation-doc.js`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build `M365-RemediationDoc.ps1` + `remediation-doc.js` — the post-processor pair that renders the RemediationEngine plan as `M365_RemediationProposal_<ts>.docx`, the printable proto-statement-of-work (spec "Deliverable 2"). Plus orchestrator Stage 6 wiring.

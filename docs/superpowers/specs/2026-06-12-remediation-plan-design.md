@@ -1,7 +1,7 @@
 # Remediation Plan Deliverables — Design Spec
 
 **Date:** 2026-06-12
-**Status:** Approved by Bruno (brainstorming session 2026-06-12)
+**Status:** ✅ Shipped in v0.9.0; refined in v0.9.1 (effort/payback removed for a fixed-price model — see README changelog). Historical design record.
 **Target:** M365-LOA v0.9 feature sprint
 
 ## Problem

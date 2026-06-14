@@ -497,7 +497,56 @@ App registration\
 
 ## Version
 
-Current: **v0.9.0**
+Current: **v0.9.1**
+
+### v0.9.1 — Remediation deliverables: fixed-price model, savings-attribution correctness, client workflow
+
+A refinement pass over the v0.9.0 remediation deliverables — sharper money, a workflow the
+customer can actually drive day-to-day, and tighter copy throughout.
+
+- **Fixed-price engagement model** — all effort-hours and payback bands removed from both the
+  dashboard and the proposal docx. Pricing/effort is scoped in a separate fixed-price
+  quotation, so the deliverables now report *recoverable spend and affected users only*. (The
+  engine still computes effort internally; re-enabling is a render-layer change only.) Renewal
+  true-down deadlines stay — those are hard dates, not estimates.
+- **Savings now reconcile to the right package** — three attribution bugs fixed so every euro
+  lands where the work actually happens:
+  - `DORMANT_ADMIN` and `BIZ_PREMIUM_WASTE` were unmapped and their savings vanished into the
+    "unplanned findings" appendix — now mapped to real packages (plus
+    `INTUNE_DEVICE_STALE` / `INTUNE_DEVICE_NEVER_SYNCED`).
+  - **Hygiene-action guard**: always-€0 review actions (e.g. Device Account, Stale Sign-in)
+    no longer absorb a paying user's savings via the single-claimant rule. A user with a real
+    savings tag is attributed there first; €0-only users still anchor to their first mapped
+    tag, so the plan total continues to reconcile exactly with the assessment report.
+  - `SHELFWARE` → `INACTIVE_ADDON` tag unified across the engine, summary, and tag-display
+    maps — shelfware reclaim was routing to "unplanned" instead of its own tile.
+- **License-removal-aware disabled-account guard** — the right-sizing scenarios that defer to
+  a disabled account now use `Test-DisabledForRemoval` (DISABLED_ACCOUNT / _REVIEW /
+  DISABLED_SHARED_MAILBOX / INACTIVE_HOLD) instead of a blanket "account disabled" check. A
+  disabled **shared mailbox kept licensed for a Litigation Hold** still gets its add-on
+  reclaims surfaced — the base license stays, so the downgrade is legitimate.
+- **Client progress tracking in the dashboard** — per-user done/open checkmarks with automatic
+  localStorage save (namespaced per report), an Export / Import / Reset toolbar for moving
+  progress between machines, and per-package progress counts. A user appearing in more than one
+  tile gets a **cross-tile bubble** in a lane-named column (Compliance / Savings) showing their
+  status elsewhere, so addressing them in one place is visible in the other. Affected-user
+  lists are alphabetized.
+- **"How it works" orientation guide** — a first-visit walkthrough modal (matching the
+  heatmap's guide), re-openable from the toolbar, explaining phases, the compliance lane,
+  deadlines, and the progress workflow.
+- **Readability** — multi-sentence assessments render as bullet points in *both* the heatmap
+  and the remediation dashboard; user-modal licenses, steps, and prerequisites stack one per
+  line; license friendly names replace raw SKU part numbers.
+- **Cleaner copy** — phase headers simplified to "Phase 1/2/3"; compliance lane labelled
+  "Compliance" throughout; savings tile titles tightened to concise verb-led phrasing;
+  compliance package titles state the gap and the required license; dashboard and docx labels
+  kept in lockstep.
+- **KPI polish** — the "Remediation actions" tile counts all work packages (savings +
+  compliance); the Compliance KPI number carries the peach compliance colour; headline euro
+  tiles round to whole euros (matching the heatmap).
+- **Security** — heatmap `To-JsonString` hardened against inline-`</script>` breakout
+  (`<`/`>`/`&` escaped in serialized JSON), matching the dashboard's existing hardening.
+- **Test coverage**: 505 → 527 Pester tests.
 
 ### v0.9.0 — Remediation deliverables: phased work plan, dashboard, and proposal document
 

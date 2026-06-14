@@ -1,5 +1,7 @@
 # Remediation Engine Implementation Plan (Plan 1 of 3)
 
+> **Status: ✅ Completed and shipped in v0.9.0** (refined in v0.9.1). Historical implementation record — the engine lives at `modules/RemediationEngine.psm1` + `remediation/RemediationActions.json`. Note: per v0.9.1 the deliverables no longer render effort hours / payback bands (fixed-price model); the engine still computes them internally.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build `modules/RemediationEngine.psm1` + `remediation/RemediationActions.json` — the pure transform that turns an audit's per-user CSV rows into a phased remediation plan object (work packages, effort hours, payback bands), fully Pester-tested.
