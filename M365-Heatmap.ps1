@@ -229,7 +229,10 @@ $userData = foreach ($r in $rows) {
     $cat  = $r.'Recommendation Category'
     $cost = Parse-Decimal $r.'Annual License Cost (EUR)'
     $rec  = $r.'Recommendation'
-    if ($cat -eq 'No Findings' -or $cat -eq '' -or $cat -eq 'Unlicensed' -or $cat -eq 'Copilot Active') { continue }
+    # 'Copilot Active' is no longer skipped here: such a row can carry a secondary saving /
+    # Tier-3 compliance cost that the headline KPI now counts (audit #4/gap6), so it must also
+    # appear in $userData and the tiles -- otherwise the KPI shows euros untraceable in the UI.
+    if ($cat -eq 'No Findings' -or $cat -eq '' -or $cat -eq 'Unlicensed') { continue }
     $savings  = if ($r.'Estimated Annual Savings (EUR)') { Parse-Decimal $r.'Estimated Annual Savings (EUR)' } else { [decimal]0 }
     $compCost = if ($r.'Estimated Compliance Cost (EUR)') { Parse-Decimal $r.'Estimated Compliance Cost (EUR)' } else { [decimal]0 }
 
@@ -375,7 +378,10 @@ $tileDefs = @(
 
 # ── Dynamic tile generation: catch any category not covered by a well-known tile ─
 $_skipCats = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-@('No Findings','','Unlicensed','Copilot Active') | ForEach-Object { [void]$_skipCats.Add($_) }
+# 'Copilot Active' deliberately NOT skipped (audit #4/gap6): a Copilot-active user can hold a
+# secondary right-sizing saving / Tier-3 compliance cost that the headline KPI counts, so the
+# 'Copilot Active' tile + per-user grid must surface it (else the KPI euros are untraceable).
+@('No Findings','','Unlicensed') | ForEach-Object { [void]$_skipCats.Add($_) }
 
 # Meaningful subtitles for categories that don't have a predefined tile
 $_autoTileDesc = @{
@@ -453,6 +459,7 @@ $_autoTileDesc = @{
     'Business Premium Review'          = 'Business Premium, security features unused'
     'Cloud Licensing Health'           = 'Trial license still assigned'
     'Copilot Adoption'                 = 'Copilot license holder'
+    'Copilot Active'                   = 'Active Copilot user (any secondary savings shown)'
     'Copilot At Risk'                  = 'Zero Copilot usage, active in M365'
     'Defender Overlap'                 = 'Defender add-on covered by E5 suite'
     'E3 to E1 Review'                  = 'E3, web-only with small mailbox'

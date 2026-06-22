@@ -79,6 +79,22 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'kpi-comp')
         $html | Should -BeLike '*&euro;88/yr*'
     }
+
+    It 'A Copilot-Active row''s secondary savings are traceable in a tile (not just the KPI)' {
+        # audit #4/gap6 completion: the KPI counts the 234, so a tile must account for it too --
+        # otherwise the headline shows euros that no tile/drill-down can explain.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE;DEFENDER_OVERLAP' -Savings '234' -Tier '2' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'kpi-trace')
+        $m = [regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);')
+        $m.Success | Should -BeTrue
+        $tiles = $m.Groups[1].Value | ConvertFrom-Json
+        $cpTile = $tiles | Where-Object { $_.label -eq 'Copilot Active' } | Select-Object -First 1
+        $cpTile | Should -Not -BeNullOrEmpty -Because 'Copilot-Active rows must surface as a tile'
+        [decimal]$cpTile.savings | Should -Be 234 -Because 'the secondary savings must be traceable in the tile'
+    }
 }
 
 Describe 'M365-Heatmap.ps1 -- Parse-Decimal negative-European handling (audit #10)' {

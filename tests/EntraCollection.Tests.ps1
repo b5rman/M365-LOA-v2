@@ -21,7 +21,15 @@ Describe 'ConvertTo-UtcDate (audit #11)' {
         $past = [datetime]::UtcNow.AddDays(-90).ToString('o')   # round-trip 'o' format ends with Z/offset
         $parsed = ConvertTo-UtcDate $past
         $days = ([datetime]::UtcNow - $parsed).TotalDays
-        [math]::Round($days, 0) | Should -Be 90
+        # Tight tolerance (sub-second construction gap): a Kind=Local skew of one host-offset
+        # hour (~0.0417 days) would fail this, so it genuinely discriminates the fix.
+        [math]::Abs($days - 90) | Should -BeLessThan 0.001
+    }
+
+    It 'Normalizes a bare (no-offset) ISO timestamp to Kind=Utc (Graph times are UTC)' {
+        $dt = ConvertTo-UtcDate '2024-06-01T12:00:00'
+        $dt.Kind | Should -Be ([System.DateTimeKind]::Utc)
+        $dt.Hour | Should -Be 12
     }
 
     It 'Returns $null for an unparseable value' {

@@ -93,6 +93,20 @@ function Build-ExecutiveSummary {
         }
         $set.Count
     }
+    # Tag-based savings sum (parallel to $tagCount): sums each distinct user's row savings
+    # ONCE across the given tags. Needed where one Category covers several distinct savings
+    # tags (e.g. 'License Arbitrage' = E1_TO_BASIC + E3_TO_E1 + E3_TO_BP + APPS_ARBITRAGE) so
+    # a per-tag display row shows ITS OWN savings, not the whole category's (audit #9).
+    $tagSavings = {
+        param([string[]]$tags)
+        $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($t in $tags) {
+            if ($tagUsers.ContainsKey($t)) { foreach ($x in $tagUsers[$t]) { [void]$set.Add($x) } }
+        }
+        if ($set.Count -eq 0) { return 0 }
+        [math]::Round((($UserRows | Where-Object { $set.Contains("$($_.'User Principal Name')") } |
+            Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0), 2)
+    }
 
     # -- Unassigned license pool --
     $unassignedPool = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -176,13 +190,13 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "Exchange Plan 2 to Plan 1 (mailbox under 50 GB)" (& $catCount "EXO Right-Sizing") (& $catSavings "EXO Right-Sizing") ""
     & $addRow "Tier 2" "E3 + Add-Ons to E5 Upgrade (cheaper as E5)" (& $catCount "Suite Inversion") (& $catSavings "Suite Inversion") ""
     & $addRow "Tier 2" "O365+EMS+Windows to M365 Bundle (cheaper combined)" (& $catCount "Bundle Consolidation") (& $catSavings "Bundle Consolidation") ""
-    & $addRow "Tier 2" "O365 E1 to Business Basic (same features, lower cost)" (& $tagCount @('E1_TO_BASIC')) (& $catSavings "License Arbitrage") ""
+    & $addRow "Tier 2" "O365 E1 to Business Basic (same features, lower cost)" (& $tagCount @('E1_TO_BASIC')) (& $tagSavings @('E1_TO_BASIC')) ""
     & $addRow "Tier 2" "Inactive Audio Conferencing (0 calls/meetings)" (& $catCount "Inactive Audio Conferencing") (& $catSavings "Inactive Audio Conferencing") ""
     & $addRow "Tier 2" "Web-Only Mailbox (EXO Plan 1, <2 GB)" (& $tagCount @('EXO_KIOSK')) (& $catSavings "Exchange Kiosk Candidate") ""
-    & $addRow "Tier 2" "E3 to E1 (web/mobile only, mailbox <50 GB)" (& $catCount "E3 to E1 Review") (& $catSavings "E3 to E1 Review") ""
+    & $addRow "Tier 2" "E3 to E1 (web/mobile only, mailbox <50 GB)" (& $tagCount @('E3_TO_E1')) (& $tagSavings @('E3_TO_E1')) ""
     & $addRow "Tier 2" "F3 to F1 (empty mailbox & OneDrive)" (& $catCount "F3 to F1 Review") (& $catSavings "F3 to F1 Review") ""
     & $addRow "Tier 2" "Never Activated (license assigned, zero activations)" (& $tagCount @('NEVER_ACTIVATED')) (& $catSavings "Never Activated") ""
-    & $addRow "Tier 2" "Apps Enterprise to Apps Business (under 300-seat cap)" (& $tagCount @('APPS_ARBITRAGE')) 0 ""
+    & $addRow "Tier 2" "Apps Enterprise to Apps Business (under 300-seat cap)" (& $tagCount @('APPS_ARBITRAGE')) (& $tagSavings @('APPS_ARBITRAGE')) ""
     & $addRow "Tier 2" "Standalone Desktop Apps (web/mobile only)" (& $tagCount @('STANDALONE_APPS')) "" ""
     & $addRow "Tier 2" "Bundle Consolidation (a la carte -> suite)" (& $catCount "Bundle Opportunity") (& $catSavings "Bundle Opportunity") ""
     & $addRow "Tier 2" "Business Premium Inversion (Standard + add-ons)" (& $catCount "Frankenstein Suite") (& $catSavings "Frankenstein Suite") ""

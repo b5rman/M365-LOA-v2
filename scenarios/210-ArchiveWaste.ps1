@@ -10,9 +10,18 @@
         # SHARED_MAILBOX_HOLD: a hold-bound shared mailbox keeps Plan 2, so a redundant EOA
         # archive add-on is still reclaimable (this scenario's shared-mailbox path below).
         if (Test-DisabledForRemoval $priorResults) { return $null }
-        # Defer to 050-NoActivity (Priority 50): a user already flagged for FULL license
-        # removal (zero workload activity) must not also get a partial archive-removal rec.
-        if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
+        # Defer to 050-NoActivity ONLY when it recommends FULL license removal. An
+        # over-licensed / unprovisioned archive add-on is independent of a base-suite
+        # right-size (e.g. E5->E3) and stays reclaimable after it, so a RIGHT-SIZE
+        # NO_ACTIVITY (which carries Metadata['NoActRightsizeSave']) must NOT suppress this.
+        # BACKGROUND_SYNC is always a full-removal signal. (adversarial-review B1)
+        $noActFullRemoval = $false
+        if ($priorResults.ContainsKey('NO_ACTIVITY')) {
+            foreach ($r in $priorResults['NO_ACTIVITY']) {
+                if (-not ($r.Metadata -and $r.Metadata.ContainsKey('NoActRightsizeSave'))) { $noActFullRemoval = $true }
+            }
+        }
+        if ($noActFullRemoval -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $hasEoaStandalone = @($ctx.SkuList | Where-Object { $_ -eq "EXCHANGE_ARCHIVE" }).Count -gt 0

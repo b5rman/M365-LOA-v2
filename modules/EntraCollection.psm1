@@ -404,6 +404,13 @@ function ConvertTo-UtcDate {
     $dt = [datetime]::MinValue
     if ([datetime]::TryParse([string]$Raw, [System.Globalization.CultureInfo]::InvariantCulture,
         [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$dt)) {
+        # Normalize to Kind=Utc regardless of the input's offset indicator:
+        #  - 'Z' suffix -> already Utc;
+        #  - no offset (bare ISO, Kind=Unspecified) -> Graph times are UTC, so label it Utc;
+        #  - explicit non-Z offset (Kind=Local) -> convert to the equivalent UTC instant.
+        # Without this, an offset-less Graph timestamp would subtract from UtcNow as local time.
+        if ($dt.Kind -eq [System.DateTimeKind]::Unspecified) { $dt = [datetime]::SpecifyKind($dt, [System.DateTimeKind]::Utc) }
+        elseif ($dt.Kind -eq [System.DateTimeKind]::Local) { $dt = $dt.ToUniversalTime() }
         return $dt
     }
     return $null

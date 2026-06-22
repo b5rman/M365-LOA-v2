@@ -161,6 +161,9 @@ Describe 'Build-ExecutiveSummary' {
         $appsRow = $result | Where-Object { $_.Category -match 'Apps Enterprise to Apps Business' }
         $e1Row.Users   | Should -Be 1 -Because 'only the E1_TO_BASIC user belongs on this row'
         $appsRow.Users | Should -Be 1 -Because 'only the APPS_ARBITRAGE user belongs on this row'
+        # Savings must also isolate per tag (not sum the whole 'License Arbitrage' category).
+        $e1Row.'Annual Amount (EUR)'   | Should -Be 50 -Because 'only E1_TO_BASIC savings belong here, not APPS_ARBITRAGE'
+        $appsRow.'Annual Amount (EUR)' | Should -Be 40 -Because 'only APPS_ARBITRAGE savings belong here'
     }
 
     It 'Handles empty UserRows gracefully' {

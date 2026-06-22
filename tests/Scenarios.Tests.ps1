@@ -3457,10 +3457,14 @@ Describe 'Batch B -- contradictory-recommendation suppression' {
         # for the scenario under test (mirrors the real run order: lower-priority
         # scenarios fire first and populate priorResults).
         function script:New-StubScenario {
-            param([string]$Tag, [int]$Priority = 1)
+            param([string]$Tag, [int]$Priority = 1, [switch]$RightSize)
+            $rs = [bool]$RightSize
             $sb = {
                 param($ctx, $pr, $tenant)
                 $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Savings = 100; $r.Tier = 1; $r.Confidence = 'High'
+                # -RightSize marks a 050 right-size NO_ACTIVITY (carries the rightsize-savings
+                # metadata) vs a full-removal one -- lets tests exercise the 210 B1 distinction.
+                if ($rs) { $r.Metadata['NoActRightsizeSave'] = [decimal]50 }
                 return $r
             }.GetNewClosure()
             return @{ Tag = $Tag; Category = "Stub $Tag"; Tier = 1; Confidence = 'High'; Priority = $Priority; DependsOn = @(); Evaluate = $sb }
@@ -3607,15 +3611,22 @@ Describe 'Batch B -- contradictory-recommendation suppression' {
                     Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty -Because "230 must defer to $t"
             }
         }
-        It '210-ArchiveWaste defers to NO_ACTIVITY' {
+        It '210-ArchiveWaste defers to a FULL-removal NO_ACTIVITY but not a right-size one (B1)' {
             $s210 = Get-ScenarioByTag 'ARCHIVE_WASTE'
-            $ctx = New-BaseUserContext
-            $ctx.SkuList = @('SPE_E3', 'EXCHANGE_ARCHIVE'); $ctx.HasExchangeEntitlement = $true
-            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
-            (Invoke-Scenarios -Scenarios @($s210) -Context $ctx -TenantContext $script:bTenant |
+            $mkCtx = {
+                $c = New-BaseUserContext
+                $c.SkuList = @('SPE_E3', 'EXCHANGE_ARCHIVE'); $c.HasExchangeEntitlement = $true
+                $c.MailboxSizeMB = 500; $c.MailboxHasArchive = 'False'; $c
+            }
+            # fires on its own
+            (Invoke-Scenarios -Scenarios @($s210) -Context (& $mkCtx) -TenantContext $script:bTenant |
                 Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -Not -BeNullOrEmpty
-            (Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $s210) -Context $ctx -TenantContext $script:bTenant |
+            # suppressed by a FULL-removal NO_ACTIVITY (no rightsize metadata)
+            (Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $s210) -Context (& $mkCtx) -TenantContext $script:bTenant |
                 Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
+            # NOT suppressed by a RIGHT-SIZE NO_ACTIVITY -- the archive add-on is independent
+            (Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY' -RightSize), $s210) -Context (& $mkCtx) -TenantContext $script:bTenant |
+                Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -Not -BeNullOrEmpty -Because 'an over-licensed archive is reclaimable after a base-suite right-size'
         }
         It '232-EntraSuiteOverlap defers to NO_ACTIVITY' {
             $s232 = Get-ScenarioByTag 'ENTRA_SUITE_OVERLAP'
@@ -3691,6 +3702,23 @@ Describe 'Batch C -- missing-data guards' {
             $r | Should -Not -BeNullOrEmpty
             $r.Savings | Should -Be 0
             $r.Confidence | Should -Be 'Review'
+        }
+        It 'The Teams Premium branch STILL books full savings when ActivationsData is unavailable (partial demotion)' {
+            # The demotion is scoped to the Visio/Project branch; Teams Premium reads
+            # TeamsMeetingsOrganized (not activations) and must be unaffected.
+            $tNoAct = @{
+                SkuData = $script:minimalSkuData
+                AvailableData = @('SignInData', 'ActivityData')   # NO ActivationsData
+                ReportPeriod = 'D90'
+                Lookups = @{ Activations = @{} }
+            }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'Microsoft_Teams_Premium'); $ctx.TeamsMeetingsOrganized = 0
+            $r = Invoke-Scenarios -Scenarios @($script:s095) -Context $ctx -TenantContext $tNoAct |
+                Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Savings | Should -BeGreaterThan 0
+            $r.Confidence | Should -Be 'High'
         }
     }
 

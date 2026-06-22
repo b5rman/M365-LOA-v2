@@ -447,6 +447,9 @@ Describe 'RemediationActions coverage lockstep' {
             # previously stranded recoverable euros in the Unplanned appendix.
             'E1_TO_BASIC','E3_TO_BP','APPS_ARBITRAGE','TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE',
             'AI_ADDON_OVERLAP','BIZ_PREMIUM_INVERSION','BIZ_PURVIEW_WASTE','DEFENDER_REVIEW',
+            # Adversarial-review follow-up: two more savings-bearing tags the #1 sweep missed --
+            # ROOM_EQUIPMENT (160, mixed room+non-room SKU) and BACKGROUND_SYNC (050, abandoned device).
+            'ROOM_EQUIPMENT','BACKGROUND_SYNC',
             'COMPLIANCE_GAP','PIM_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED',
             'RISK_CA_COMPLIANCE','INTUNE_ENROLLMENT_GAP','FRONTLINE_COMPLIANCE'
         )
@@ -475,7 +478,8 @@ Describe 'Savings-bearing tags route to phased packages (audit #1)' {
         $script:finTags = @(
             'E1_TO_BASIC','E3_TO_BP','APPS_ARBITRAGE',
             'TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE',
-            'AI_ADDON_OVERLAP','BIZ_PREMIUM_INVERSION','BIZ_PURVIEW_WASTE','DEFENDER_REVIEW'
+            'AI_ADDON_OVERLAP','BIZ_PREMIUM_INVERSION','BIZ_PURVIEW_WASTE','DEFENDER_REVIEW',
+            'ROOM_EQUIPMENT','BACKGROUND_SYNC'
         )
     }
 
@@ -493,6 +497,16 @@ Describe 'Savings-bearing tags route to phased packages (audit #1)' {
             $pkgs = @($plan.Phases | ForEach-Object { $_.Packages })
             ($pkgs | Where-Object { $_.Tags -contains $t }).SavingsEUR | Should -Be 250 -Because "$t must carry its savings into the package"
         }
+    }
+
+    It 'Routes AI_ADDON_OVERLAP savings correctly when COPILOT_ACTIVE precedes it (real emission order)' {
+        # 100-CopilotAdoption emits COPILOT_ACTIVE (unmapped, savings=0) before AI_ADDON_OVERLAP.
+        # The savings must claim AI_ADDON_OVERLAP, not strand under the leading COPILOT_ACTIVE.
+        $rows = @( (New-FinRow 'u@c.com' 'COPILOT_ACTIVE;AI_ADDON_OVERLAP' '350') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionDataFin -Config $script:cfgFin
+        $plan.Unplanned.Count | Should -Be 0
+        $pkgs = @($plan.Phases | ForEach-Object { $_.Packages })
+        ($pkgs | Where-Object { $_.Tags -contains 'AI_ADDON_OVERLAP' }).SavingsEUR | Should -Be 350
     }
 }
 
@@ -523,10 +537,60 @@ Describe 'Build-RemediationPlan -- Unplanned keying (audit crit gap 5)' {
     }
 
     It 'Falls back to the first tag when every tag is compliance-lane' {
+        # NOTE: this sub-test documents the all-compliance fallback contract; it is NOT a
+        # witness for the fix (it yields 'CA_COMPLIANCE' both before and after). The
+        # discriminating case is the first sub-test (mixed compliance + savings tag).
         $rows = @( (New-Row5 'u@c.com' 'CA_COMPLIANCE' '400' '0') )
         $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData5 -Config $script:cfg5
         $plan.Unplanned.Count | Should -Be 1
         $plan.Unplanned[0].Tag | Should -Be 'CA_COMPLIANCE'
         $plan.Unplanned[0].SavingsEUR | Should -Be 400
+    }
+}
+
+Describe 'RemediationActions coverage lockstep -- derived from live scenario emissions (drift guard)' {
+    It 'Every scenario tag emitted with non-zero Savings has a RemediationActions.json key' {
+        # Root fix for the audit #1 class: instead of trusting a hardcoded $required array,
+        # derive the required set from the live scenarios. A rec-boundary walk attributes each
+        # non-zero Savings to its effective tag (rec-level .Tag, or the scenario-level Tag when
+        # the rec leaves .Tag unset). Any such tag missing from the JSON would strand its euros
+        # in the Unplanned appendix (the exact failure mode behind #1, ROOM_EQUIPMENT, BACKGROUND_SYNC).
+        $data = Import-RemediationActions -Path $script:actionsPath
+        $scenDir = "$PSScriptRoot\..\scenarios"
+        $strand = [System.Collections.Generic.List[string]]::new()
+        foreach ($file in (Get-ChildItem $scenDir -Filter '*.ps1')) {
+            $lines = Get-Content $file.FullName
+            $scenTag = $null
+            foreach ($l in $lines) {
+                $m = [regex]::Match($l, "^\s*Tag\s*=\s*'([A-Z0-9_]+)'")
+                if ($m.Success) { $scenTag = $m.Groups[1].Value; break }
+            }
+            # Per-rec candidate-tag sets: a rec is bounded by [Recommendation]::new(). When a
+            # rec carries a non-zero Savings, its candidate tags are every .Tag literal inside
+            # it (branched if/else recs set several), or the scenario-level Tag when none.
+            # Flag only when NONE of the candidates is mapped -- this tolerates the common
+            # "branch A sets a mapped savings tag, branch B sets a savings=0 tag" shape (085
+            # SUITE_INVERSION/E5_CONSOLIDATION, 100 AI_ADDON_OVERLAP/AI_OVERLAP_REVIEW) and the
+            # Savings-before-Tag ordering (150), while still catching a genuinely-unmapped tag.
+            $recTags = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            $recSav = $false
+            $closeRec = {
+                if ($recSav) {
+                    $cands = if ($recTags.Count -gt 0) { @($recTags) } elseif ($scenTag) { @($scenTag) } else { @() }
+                    if ($cands.Count -gt 0 -and -not ($cands | Where-Object { $data.Actions.ContainsKey($_) })) {
+                        $strand.Add("$($file.Name) -> $($cands -join '/')")
+                    }
+                }
+            }
+            foreach ($l in $lines) {
+                if ($l -match '\[Recommendation\]::new\(\)') { & $closeRec; $recTags.Clear(); $recSav = $false }
+                $tm = [regex]::Match($l, "\.Tag\s*=\s*'([A-Z0-9_]+)'")
+                if ($tm.Success) { [void]$recTags.Add($tm.Groups[1].Value) }
+                $sm = [regex]::Match($l, '\.Savings\s*=\s*(.+?)\s*(;|$)')
+                if ($sm.Success -and $sm.Groups[1].Value.Trim() -ne '0') { $recSav = $true }
+            }
+            & $closeRec
+        }
+        $strand | Should -BeNullOrEmpty -Because "savings-bearing tags missing from RemediationActions.json strand euros in Unplanned: $($strand -join '; ')"
     }
 }
