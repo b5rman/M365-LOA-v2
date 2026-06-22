@@ -23,6 +23,13 @@
         $expensiveStandalone = $tenant.SkuData.ExpensiveStandalone
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
+        # The Visio/Project branch decides shelfware purely from the activations lookup. When
+        # the activations report failed to download (ActivationsData token withheld), that
+        # lookup is empty -- indistinguishable from "no activation" -- so booking full
+        # savings would flag EVERY Visio/Project holder. Demote that branch to Review/0 when
+        # activations are unverifiable. NOT a whole-scenario DependsOn: the Teams Premium and
+        # generic-activity branches do not read activations and must keep firing. (audit #3)
+        $activationsVerifiable = ($tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
 
         # Activity context: show what the user IS doing to contextualize the shelfware finding
         $swActParts = [System.Collections.Generic.List[string]]::new()
@@ -66,8 +73,14 @@
                     $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
                     if ($shelfCost -le 0) { continue }
                     $rec = [Recommendation]::new()
-                    $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "Add-on license assigned but no $targetProduct activation detected.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
-                    $rec.Savings = $shelfCost; $rec.Confidence = 'High'; $rec.Tier = 2
+                    $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
+                    if ($activationsVerifiable) {
+                        $rec.Text = "Add-on license assigned but no $targetProduct activation detected.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                        $rec.Savings = $shelfCost; $rec.Confidence = 'High'
+                    } else {
+                        $rec.Text = "Add-on license assigned; the activations report was unavailable for this run, so $targetProduct shelfware cannot be confirmed -- verify activation manually before reclaiming.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                        $rec.Savings = 0; $rec.Confidence = 'Review'
+                    }
                     $results.Add($rec)
                 }
                 continue

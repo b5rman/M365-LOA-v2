@@ -640,6 +640,11 @@ Describe 'Get-AvailableDataTokens (AvailableData scenario gating)' {
         $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false
         $tokens | Should -Contain 'ActivationsData'
     }
+    It 'Legacy fallback advertises CopilotData when the CopilotUsage lookup has rows (audit #8)' {
+        $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{}; CopilotUsage = @{ a = 1 } }
+        $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false
+        $tokens | Should -Contain 'CopilotData'
+    }
 }
 
 Describe 'Get-AvailableDataTokens with ReportLoadStatus (T1 partial-report gate)' {
@@ -691,6 +696,21 @@ Describe 'Get-AvailableDataTokens with ReportLoadStatus (T1 partial-report gate)
         $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status
         $tokens | Should -Contain 'ActivityData'
         $tokens | Should -Not -Contain 'ActivationsData'
+    }
+
+    It 'Advertises CopilotData when the Copilot usage report downloaded (audit #8)' {
+        $status = $script:allLoaded.Clone(); $status['copilotUsage'] = $true
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status
+        $tokens | Should -Contain 'CopilotData'
+    }
+
+    It 'Withholds CopilotData when the Copilot usage report failed/absent (audit #8)' {
+        $status = $script:allLoaded.Clone(); $status['copilotUsage'] = $false
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status
+        $tokens | Should -Not -Contain 'CopilotData'
+        # absent key is also treated as not-downloaded (allLoaded has no copilotUsage key)
+        (Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $script:allLoaded) |
+            Should -Not -Contain 'CopilotData'
     }
 
     It 'Treats a missing status key as a failed download (conservative)' {

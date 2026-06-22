@@ -803,6 +803,15 @@ function Get-AvailableDataTokens {
         } else {
             Write-Log "Activations report download failed -- ActivationsData withheld from scenario gating (activation-dependent scenarios will be skipped)" -Level WARN
         }
+        # CopilotData is NOT a DependsOn gate (the beta Copilot report is volatile -- gating
+        # would silently drop ALL Copilot scenarios on a failed download). It only tells
+        # 100-CopilotAdoption whether Copilot usage was actually measured, so COPILOT_RECLAIM
+        # demotes to Review/savings=0 instead of asserting confirmed-zero usage. (audit #8)
+        if ($ReportLoadStatus['copilotUsage'] -eq $true) {
+            [void]$tokens.Add('CopilotData')
+        } else {
+            Write-Log "Copilot usage report unavailable -- CopilotData withheld (100-CopilotAdoption RECLAIM will demote to Review/savings=0 rather than assert unmeasured zero-usage)" -Level WARN
+        }
     } else {
         # Legacy fallback: no download status supplied, infer from lookup row counts
         $activityRows = 0
@@ -818,6 +827,12 @@ function Get-AvailableDataTokens {
             [void]$tokens.Add('ActivationsData')
         } else {
             Write-Log "Activations lookup is empty -- ActivationsData withheld from scenario gating (activation-dependent scenarios will be skipped)" -Level WARN
+        }
+        # Legacy best-effort: no per-report status, so infer Copilot measurement from the
+        # lookup row count (mirrors ActivationsData above). Only consumed by 100's RECLAIM
+        # demotion -- never a DependsOn gate. (audit #8)
+        if ($Lookups -and $Lookups['CopilotUsage'] -and $Lookups['CopilotUsage'].Count -gt 0) {
+            [void]$tokens.Add('CopilotData')
         }
     }
 

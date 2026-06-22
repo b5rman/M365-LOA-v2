@@ -77,6 +77,13 @@
                 # Workload readiness: is this user actively using M365 base apps?
                 $workloadReady = $ctx.HasAnyActivity
 
+                # Was Copilot usage actually measured this run? The beta Copilot report can
+                # fail to download (CopilotData token withheld by Get-AvailableDataTokens); when
+                # it does, $copilotRow is null and $copilotActive stays false -- indistinguishable
+                # from genuine non-use. The RECLAIM branch must not assert confirmed-zero usage
+                # and book full savings on unmeasured data. (audit #8)
+                $copilotMeasured = ($tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'CopilotData')
+
                 if ($copilotActive) {
                     # ACTIVE - informational trail
                     $ctx.CopilotActiveApps = ($copilotActiveApps | Sort-Object) -join ", "
@@ -89,8 +96,13 @@
                     # RECLAIM - zero Copilot AND zero workload activity
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_RECLAIM'; $rec.Category = 'Copilot Reclaim'
-                    $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Reallocating to a more active user may be worth considering. Savings: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
-                    $rec.Savings = $copilotAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                    if ($copilotMeasured) {
+                        $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Reallocating to a more active user may be worth considering. Savings: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
+                        $rec.Savings = $copilotAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                    } else {
+                        $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned and zero M365 workload activity, but the Copilot usage report was unavailable this run -- Copilot activity could not be measured. Verify Copilot usage before reclaiming. Annual cost: $([char]0x20AC)$($copilotAnnual.ToString('N2'))"
+                        $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    }
                     $results.Add($rec)
                 } else {
                     # WATCHLIST - zero Copilot but active workloads (training candidate)

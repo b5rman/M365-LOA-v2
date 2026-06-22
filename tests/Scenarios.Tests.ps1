@@ -13,7 +13,7 @@ BeforeAll {
     function script:New-TestTenantContext {
         return @{
             SkuData              = $script:minimalSkuData
-            AvailableData        = @('SignInData', 'ActivityData', 'ActivationsData')
+            AvailableData        = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData')
             ReportPeriod         = 'D90'
             InactiveSignInDays   = 30
             MdoCoverageChecked   = $true
@@ -3632,6 +3632,96 @@ Describe 'Batch B -- contradictory-recommendation suppression' {
                 Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }) | Should -Not -BeNullOrEmpty
             (Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $s240) -Context $ctx -TenantContext $script:bTenant |
                 Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }) | Should -BeNullOrEmpty
+        }
+    }
+}
+
+# ============================================================
+# Batch C -- false positives/negatives on missing data (audit-logic remediation)
+# ============================================================
+Describe 'Batch C -- missing-data guards' {
+    BeforeAll {
+        $script:cTenant = New-TestTenantContext
+    }
+
+    Context '#5 -- 270/271 recognize the modern M365_BUSINESS_STANDARD partnumber' {
+        It '270-StaleActivation flags a M365_BUSINESS_STANDARD user with stale activations' {
+            $s270 = $script:allScenarios | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('M365_BUSINESS_STANDARD'); $ctx.ActivatedPlatforms = 'Windows'
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $results = Invoke-Scenarios -Scenarios @($s270) -Context $ctx -TenantContext $script:cTenant
+            ($results | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }) | Should -Not -BeNullOrEmpty
+        }
+        It '271-NeverActivated flags a M365_BUSINESS_STANDARD user with zero activations' {
+            $s271 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('M365_BUSINESS_STANDARD'); $ctx.ActivatedPlatforms = ''
+            $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-01'
+            $results = Invoke-Scenarios -Scenarios @($s271) -Context $ctx -TenantContext $script:cTenant
+            ($results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }) | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    Context '#3 -- 095-Shelfware does not assert Visio/Project shelfware on missing activation data' {
+        BeforeAll {
+            $script:s095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+            function script:New-VisioCtx {
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT')
+                return $ctx
+            }
+        }
+        It 'Books full savings when ActivationsData IS available and no Visio activation seen' {
+            $results = Invoke-Scenarios -Scenarios @($script:s095) -Context (New-VisioCtx) -TenantContext $script:cTenant
+            $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Savings | Should -BeGreaterThan 0
+            $r.Confidence | Should -Be 'High'
+        }
+        It 'Demotes to Review / savings=0 when ActivationsData is unavailable (failed report)' {
+            $tNoAct = @{
+                SkuData = $script:minimalSkuData
+                AvailableData = @('SignInData', 'ActivityData')   # NO ActivationsData
+                ReportPeriod = 'D90'
+                Lookups = @{ Activations = @{} }
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:s095) -Context (New-VisioCtx) -TenantContext $tNoAct
+            $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Savings | Should -Be 0
+            $r.Confidence | Should -Be 'Review'
+        }
+    }
+
+    Context '#8 -- 100-CopilotAdoption does not book reclaim savings on an unmeasured Copilot report' {
+        BeforeAll {
+            $script:s100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+            function script:New-CopilotReclaimCtx {
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+                $ctx.HasAnyActivity = $false; $ctx.CopilotUsage = $null
+                return $ctx
+            }
+        }
+        It 'Books full reclaim savings when the Copilot report WAS measured (CopilotData present)' {
+            $results = Invoke-Scenarios -Scenarios @($script:s100) -Context (New-CopilotReclaimCtx) -TenantContext $script:cTenant
+            $r = $results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Savings | Should -BeGreaterThan 0
+        }
+        It 'Demotes reclaim to Review / savings=0 when the Copilot report failed (no CopilotData)' {
+            $tNoCopilot = @{
+                SkuData = $script:minimalSkuData
+                AvailableData = @('SignInData', 'ActivityData', 'ActivationsData')   # NO CopilotData
+                ReportPeriod = 'D90'
+                Lookups = @{ Activations = @{} }
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:s100) -Context (New-CopilotReclaimCtx) -TenantContext $tNoCopilot
+            $r = $results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Savings | Should -Be 0
+            $r.Confidence | Should -Be 'Review'
         }
     }
 }
