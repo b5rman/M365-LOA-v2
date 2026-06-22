@@ -443,11 +443,90 @@ Describe 'RemediationActions coverage lockstep' {
             'DORMANT_ADMIN','BIZ_PREMIUM_WASTE','INTUNE_DEVICE_STALE','INTUNE_DEVICE_NEVER_SYNCED',
             'INACTIVE_HOLD','SHARED_MBX_CANDIDATE','SUITE_INVERSION','BUNDLE','BUNDLE_OPPORTUNITY',
             'FRANKENSTEIN','FRANKENSTEIN_FRONTLINE','FRANKENSTEIN_BUNDLE','DEVICE_ACCOUNT',
+            # Audit #1: nine savings-bearing scenario tags (190/105/195/100/260/140) that
+            # previously stranded recoverable euros in the Unplanned appendix.
+            'E1_TO_BASIC','E3_TO_BP','APPS_ARBITRAGE','TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE',
+            'AI_ADDON_OVERLAP','BIZ_PREMIUM_INVERSION','BIZ_PURVIEW_WASTE','DEFENDER_REVIEW',
             'COMPLIANCE_GAP','PIM_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED',
             'RISK_CA_COMPLIANCE','INTUNE_ENROLLMENT_GAP','FRONTLINE_COMPLIANCE'
         )
         foreach ($t in $required) {
             $data.Actions.ContainsKey($t) | Should -BeTrue -Because "spec phase rules list $t"
         }
+    }
+}
+
+Describe 'Savings-bearing tags route to phased packages (audit #1)' {
+    BeforeAll {
+        $script:actionDataFin = Import-RemediationActions -Path $script:actionsPath
+        $script:cfgFin = @{ HourlyRateEUR = [decimal]125 }
+        function script:New-FinRow {
+            param($UPN, $Tags, $Savings = '0')
+            [PSCustomObject]@{
+                'User Principal Name' = $UPN; 'Display Name' = $UPN.Split('@')[0]; 'Department' = 'IT'
+                'All Tags' = $Tags
+                'Estimated Annual Savings (EUR)' = $Savings
+                'Estimated Compliance Cost (EUR)' = '0'
+            }
+        }
+        # The nine savings-bearing tags emitted by scenarios 190/105/195/100/260/140.
+        # Before the fix each routed a sole-savings user to the loud Unplanned appendix
+        # because no RemediationActions.json key existed, so phase totals < exec total.
+        $script:finTags = @(
+            'E1_TO_BASIC','E3_TO_BP','APPS_ARBITRAGE',
+            'TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE',
+            'AI_ADDON_OVERLAP','BIZ_PREMIUM_INVERSION','BIZ_PURVIEW_WASTE','DEFENDER_REVIEW'
+        )
+    }
+
+    It 'Maps every previously-stranded savings tag to a RemediationActions.json entry' {
+        foreach ($t in $script:finTags) {
+            $script:actionDataFin.Actions.ContainsKey($t) | Should -BeTrue -Because "audit #1: $t must be a savings package, not Unplanned residue"
+        }
+    }
+
+    It 'A sole-savings user on each tag lands in a phase package, never the Unplanned appendix' {
+        foreach ($t in $script:finTags) {
+            $rows = @( (New-FinRow 'u@c.com' $t '250') )
+            $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionDataFin -Config $script:cfgFin
+            $plan.Unplanned.Count | Should -Be 0 -Because "$t is now a mapped savings package"
+            $pkgs = @($plan.Phases | ForEach-Object { $_.Packages })
+            ($pkgs | Where-Object { $_.Tags -contains $t }).SavingsEUR | Should -Be 250 -Because "$t must carry its savings into the package"
+        }
+    }
+}
+
+Describe 'Build-RemediationPlan -- Unplanned keying (audit crit gap 5)' {
+    BeforeAll {
+        $script:actionData5 = Import-RemediationActions -Path $script:actionsPath
+        $script:cfg5 = @{ HourlyRateEUR = [decimal]125 }
+        function script:New-Row5 {
+            param($UPN, $Tags, $Savings = '0', $Comp = '0')
+            [PSCustomObject]@{
+                'User Principal Name' = $UPN; 'Display Name' = $UPN.Split('@')[0]; 'Department' = 'IT'
+                'All Tags' = $Tags
+                'Estimated Annual Savings (EUR)' = $Savings
+                'Estimated Compliance Cost (EUR)' = $Comp
+            }
+        }
+    }
+
+    It 'Keys stranded savings under the savings tag, not a leading compliance tag' {
+        # A compliance-lane tag sorts first (lower priority number) but never earns the
+        # euros. The Unplanned appendix must label the stranded money under the
+        # non-compliance tag that produced it, not the compliance gap.
+        $rows = @( (New-Row5 'u@c.com' 'CA_COMPLIANCE;FUTURE_UNMAPPED_SAVINGS' '400' '0') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData5 -Config $script:cfg5
+        $plan.Unplanned.Count | Should -Be 1
+        $plan.Unplanned[0].Tag | Should -Be 'FUTURE_UNMAPPED_SAVINGS'
+        $plan.Unplanned[0].SavingsEUR | Should -Be 400
+    }
+
+    It 'Falls back to the first tag when every tag is compliance-lane' {
+        $rows = @( (New-Row5 'u@c.com' 'CA_COMPLIANCE' '400' '0') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData5 -Config $script:cfg5
+        $plan.Unplanned.Count | Should -Be 1
+        $plan.Unplanned[0].Tag | Should -Be 'CA_COMPLIANCE'
+        $plan.Unplanned[0].SavingsEUR | Should -Be 400
     }
 }

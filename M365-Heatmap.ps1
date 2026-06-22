@@ -604,7 +604,17 @@ $capUsers = @($userData | Sort-Object Savings -Descending | ForEach-Object {
 $kpiTotalSpend  = [decimal]0
 $kpiSavingsPot  = [decimal]0
 $kpiTotalUsers  = $rows.Count
-$kpiWithRec     = @($rows | Where-Object { $_.'Recommendation Category' -ne 'No Findings' -and $_.'Recommendation Category' -ne '' -and $_.'Recommendation Category' -ne 'Unlicensed' -and $_.'Recommendation Category' -ne 'Copilot Active' }).Count
+# A 'Copilot Active' row is informational (its own savings=0) UNLESS it also carries a
+# secondary saving / compliance cost -- then it is an actionable finding and must count,
+# consistent with that money now landing in the savings/compliance KPIs (audit #4 / gap 6).
+$kpiWithRec     = @($rows | Where-Object {
+    $c = $_.'Recommendation Category'
+    if ($c -eq 'No Findings' -or $c -eq '' -or $c -eq 'Unlicensed') { return $false }
+    if ($c -eq 'Copilot Active') {
+        return ((Parse-Decimal $_.'Estimated Annual Savings (EUR)') -gt 0 -or (Parse-Decimal $_.'Estimated Compliance Cost (EUR)') -gt 0)
+    }
+    return $true
+}).Count
 
 if ($summaryRows) {
     $ovTotalSpend = $summaryRows | Where-Object { $_.'Category' -match 'Total Annual M365 Spend' }
@@ -620,15 +630,19 @@ if ($kpiTotalSpend -eq 0) {
     $kpiTotalSpend = ($rows | ForEach-Object { Parse-Decimal $_.'Annual License Cost (EUR)' } | Measure-Object -Sum).Sum
 }
 # Headline savings = per-user savings (each user counted once) + unassigned pool waste.
-# Do NOT sum $tileData savings here -- tiles can overlap (a user with two findings
-# appears in two tiles), inflating the figure. The exec summary, .txt summary, and
-# Word doc all use the per-user-once basis -- the heatmap KPI must match.
-$kpiSavingsPot = [decimal]($userData | Measure-Object -Property Savings -Sum).Sum + $unassignedWaste
+# Sum the UNFILTERED $rows (one row per user), NOT $userData: $userData drops rows whose
+# primary category is skipped (e.g. 'Copilot Active'), but such a row can still carry a
+# secondary right-sizing saving / Tier-3 compliance cost. The exec summary (SummaryEngine)
+# and the remediation plan both count those unfiltered, so the heatmap KPI MUST too,
+# otherwise the three deliverables disagree on the headline figure (audit #4 / crit gap 6).
+# Do NOT sum $tileData savings here -- tiles can overlap (a user with two findings appears
+# in two tiles), inflating the figure.
+$kpiSavingsPot = [decimal](($rows | ForEach-Object { Parse-Decimal $_.'Estimated Annual Savings (EUR)' } | Measure-Object -Sum).Sum) + $unassignedWaste
 # Exec summary Total Annual M365 Spend already includes unassigned pool waste - use as-is
 $kpiTotalSpendWithPool = $kpiTotalSpend
 $kpiSavingsPct = if ($kpiTotalSpendWithPool -gt 0) { [math]::Round($kpiSavingsPot / $kpiTotalSpendWithPool * 100, 1) } else { 0 }
-$kpiCompCost  = [decimal]($userData | Measure-Object -Property CompCost -Sum).Sum
-$kpiCompUsers = @($userData | Where-Object { $_.CompCost -gt 0 }).Count
+$kpiCompCost  = [decimal](($rows | ForEach-Object { Parse-Decimal $_.'Estimated Compliance Cost (EUR)' } | Measure-Object -Sum).Sum)
+$kpiCompUsers = @($rows | Where-Object { (Parse-Decimal $_.'Estimated Compliance Cost (EUR)') -gt 0 }).Count
 
 # ── JSON helpers ──────────────────────────────────────────────────────────────
 function To-JsonString([object]$obj) {

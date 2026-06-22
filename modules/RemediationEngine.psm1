@@ -209,7 +209,14 @@ function Build-RemediationPlan {
             $pkgAcc[$key].Users.Add($userObj)
             $pkgAcc[$key].SavingsEUR += $savings
         } elseif ($savings -gt 0) {
-            $t = $tags[0]
+            # No mapped savings action -- strand in the loud Unplanned appendix, but label
+            # it under a meaningful tag. Skip compliance-lane tags (they never earn savings
+            # and route to their own lane) so the euros surface under the action that
+            # produced them, not under an unrelated leading compliance tag (crit gap 5).
+            # Fully-unmapped tags carry no per-tag savings signal, so first-non-compliance
+            # is the best available heuristic; fall back to $tags[0] if all are compliance.
+            $t = @($tags | Where-Object { -not $compActions.Contains($_) }) | Select-Object -First 1
+            if (-not $t) { $t = $tags[0] }
             if (-not $unplanned.ContainsKey($t)) { $unplanned[$t] = @{ Tag = $t; Users = 0; SavingsEUR = [decimal]0; ComplianceCostEUR = [decimal]0 } }
             $unplanned[$t].Users++; $unplanned[$t].SavingsEUR += $savings
         }
