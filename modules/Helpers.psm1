@@ -54,7 +54,12 @@ function ConvertTo-CsvLine {
         if ($null -eq $val) {
             $parts[$i] = '""'
         } else {
-            [string]$s = ConvertTo-CsvSafeValue ($val.ToString())
+            # Pin numeric/date cells to InvariantCulture so the CSV decimal separator is a
+            # period regardless of host locale -- otherwise [decimal] cost columns render as
+            # '1234,56' under nl-NL and the heatmap/remediation readers must culture-guess
+            # (audit crit gap 3). Strings/other types are not IFormattable -> plain ToString().
+            [string]$raw = if ($val -is [System.IFormattable]) { $val.ToString($null, [System.Globalization.CultureInfo]::InvariantCulture) } else { $val.ToString() }
+            [string]$s = ConvertTo-CsvSafeValue $raw
             if ($s -match '[",\r\n]') {
                 $parts[$i] = '"' + ($s -replace '"', '""') + '"'
             } else {

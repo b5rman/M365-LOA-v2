@@ -57,8 +57,9 @@
             } else {
                 $deviceWord = if ($ctx.ManagedDeviceCount -eq 1) { 'device' } else { 'devices' }
                 if ($ctx.ManagedDeviceOldestSync) {
-                    $daysSince = [math]::Round(([datetime]::UtcNow - [datetime]$ctx.ManagedDeviceOldestSync).TotalDays, 0)
-                    $syncDate  = ([datetime]$ctx.ManagedDeviceOldestSync).ToString('yyyy-MM-dd')
+                    # OldestSync is already a Kind=Utc [datetime] from EntraCollection (audit #11) -- no re-cast.
+                    $daysSince = [math]::Round(([datetime]::UtcNow - $ctx.ManagedDeviceOldestSync).TotalDays, 0)
+                    $syncDate  = $ctx.ManagedDeviceOldestSync.ToString('yyyy-MM-dd')
                     $deviceFragment = " -- $($ctx.ManagedDeviceCount) $deviceWord, last sync $syncDate (${daysSince}d ago)"
                 } else {
                     $deviceFragment = " -- $($ctx.ManagedDeviceCount) $deviceWord, sync date unknown"

@@ -17,7 +17,7 @@ function Build-UserRow {
     .PARAMETER SkuInventoryData
         Hashtable from Get-TenantSkuInventory (for Cloud PC lookups, trial flags, etc.).
     .OUTPUTS
-        PSCustomObject with all 95 CSV columns (column 95 is 'All Tags').
+        PSCustomObject with all 96 CSV columns (column 95 is 'All Tags', column 96 is 'Recommendation Tier').
     #>
     [CmdletBinding()]
     param(
@@ -36,6 +36,14 @@ function Build-UserRow {
     } else {
         "No Findings - active user with matching license profile."
     }
+
+    # -- Primary recommendation Tier (winner = lowest Priority, same rule as Get-PrimaryCategory) --
+    # Carried in the CSV so post-processors (heatmap auto-tile) render a category under its
+    # actual Tier instead of a hardcoded default -- eliminates the auto-tile drift class
+    # where Tier-1/Tier-3 categories without a predefined tile rendered as Tier 2 (crit gap 2).
+    $primaryTier = if ($Recommendations -and $Recommendations.Count -gt 0) {
+        ($Recommendations | Sort-Object Priority | Select-Object -First 1).Tier
+    } else { '' }
 
     # -- Estimated savings (Tier 1 full-cost override, or sum of Tier 2 partials) --
     $userEstimatedSavings = [decimal]0
@@ -250,6 +258,7 @@ function Build-UserRow {
         'Recommendation Category'          = if ($PrimaryCategory) { $PrimaryCategory } else { if ($ctx.IsLicensed) { "No Findings" } else { "Unlicensed" } }
         'Recommendation Confidence'        = $recConfidence
         'All Tags'                         = $allRecTags
+        'Recommendation Tier'              = $primaryTier
     }
 }
 

@@ -317,12 +317,14 @@ function Get-EntraData {
                     $lastSync      = $null
                     $enrolledDate  = $null
                     if ($lastSyncRaw) {
-                        try { $lastSync = [datetime]$lastSyncRaw }
-                        catch { Write-Log "Unparseable lastSyncDateTime for user ${devKey} -- treating as never-synced: $lastSyncRaw" -Level DEBUG }
+                        # Kind=Utc parse (audit #11): a bare [datetime] cast yielded Kind=Local,
+                        # skewing the $now-$lastSync day count at line ~358 by the host UTC offset.
+                        $lastSync = ConvertTo-UtcDate $lastSyncRaw
+                        if (-not $lastSync) { Write-Log "Unparseable lastSyncDateTime for user ${devKey} -- treating as never-synced: $lastSyncRaw" -Level DEBUG }
                     }
                     if ($enrolledRaw) {
-                        try { $enrolledDate = [datetime]$enrolledRaw }
-                        catch { Write-Log "Unparseable enrolledDateTime for user ${devKey}: $enrolledRaw" -Level DEBUG }
+                        $enrolledDate = ConvertTo-UtcDate $enrolledRaw
+                        if (-not $enrolledDate) { Write-Log "Unparseable enrolledDateTime for user ${devKey}: $enrolledRaw" -Level DEBUG }
                     }
 
                     if (-not $lkpManagedDevices.ContainsKey($devKey)) {
@@ -386,4 +388,25 @@ function Get-EntraData {
     }
 }
 
-Export-ModuleMember -Function Get-EntraData
+function ConvertTo-UtcDate {
+    <#
+    .SYNOPSIS
+        Parse a Graph ISO-8601 timestamp (usually 'Z'-suffixed) to a Kind=Utc [datetime],
+        or $null when the value is empty/unparseable.
+    .DESCRIPTION
+        Uses InvariantCulture + RoundtripKind -- the project-standard date-parse idiom
+        (SkuInventory.psm1, UserContext.psm1). A bare [datetime] cast yields Kind=Local,
+        so subtracting it from [datetime]::UtcNow skews the day count by the host UTC
+        offset; preserving Kind=Utc keeps that arithmetic offset-correct. (audit #11)
+    #>
+    param([Parameter()]$Raw)
+    if ($null -eq $Raw -or "$Raw" -eq '') { return $null }
+    $dt = [datetime]::MinValue
+    if ([datetime]::TryParse([string]$Raw, [System.Globalization.CultureInfo]::InvariantCulture,
+        [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$dt)) {
+        return $dt
+    }
+    return $null
+}
+
+Export-ModuleMember -Function Get-EntraData, ConvertTo-UtcDate

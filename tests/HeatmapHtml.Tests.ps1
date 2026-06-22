@@ -13,7 +13,8 @@ BeforeAll {
             [string]$Upn, [string]$Name, [string]$Category, [string]$AllTags,
             [string]$Savings = '0', [string]$CompCost = '0', [string]$Cost = '0',
             [string]$Recommendation = 'Review whether the license is still needed.',
-            [string]$Licenses = 'Microsoft 365 E3'
+            [string]$Licenses = 'Microsoft 365 E3',
+            [string]$Tier = ''
         )
         [PSCustomObject][ordered]@{
             'User Principal Name'              = $Upn
@@ -21,6 +22,7 @@ BeforeAll {
             'Department'                       = 'IT'
             'Recommendation Category'          = $Category
             'Recommendation'                   = $Recommendation
+            'Recommendation Tier'              = $Tier
             'All Tags'                         = $AllTags
             'Annual License Cost (EUR)'        = $Cost
             'Estimated Annual Savings (EUR)'   = $Savings
@@ -76,5 +78,44 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
         )
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'kpi-comp')
         $html | Should -BeLike '*&euro;88/yr*'
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- Parse-Decimal negative-European handling (audit #10)' {
+    It 'Parses a negative European amount correctly (no 100x error) in the headline KPI' {
+        # -114,96 must parse as -114.96, not -11496. With a +500 row the headline nets to 385.
+        # Latent today (savings floor at 0) but locks the KEEP-IN-SYNC contract with ConvertTo-RemDecimal.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'EXO Right-Sizing' -AllTags 'EXO_RIGHTSIZE' -Savings '-114,96')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'neg-eur')
+        $html | Should -BeLike '*&euro;385/yr*'
+        $html | Should -Not -BeLike '*-10,996*'   # the 100x-error total (500 - 11496)
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- auto-tile Tier derivation (audit crit gap 2)' {
+    function script:Get-TileTier {
+        param([string]$Html, [string]$Label)
+        $m = [regex]::Match($Html, 'const TILES\s*=\s*(\[.*?\]);')
+        if (-not $m.Success) { throw 'TILES const not found' }
+        $tiles = $m.Groups[1].Value | ConvertFrom-Json
+        ($tiles | Where-Object { $_.label -eq $Label } | Select-Object -First 1).tier
+    }
+    It 'Renders an uncovered Tier-3 category (External Sharing Review) at tier 3, not the hardcoded 2' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'External Sharing Review' -AllTags 'EXTERNAL_SHARING' -Savings '0' -CompCost '0' -Tier '3')
+            (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'External Sharing Review' -AllTags 'EXTERNAL_SHARING' -Savings '0' -CompCost '0' -Tier '3')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'auto-t3')
+        (Get-TileTier -Html $html -Label 'External Sharing Review') | Should -Be 3
+    }
+    It 'Renders an uncovered Tier-1 category (Exchange Shelfware) at tier 1' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'c@c.com' -Name 'Carol' -Category 'Exchange Shelfware' -AllTags 'EXO_SHELFWARE' -Savings '120' -Tier '1')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'auto-t1')
+        (Get-TileTier -Html $html -Label 'Exchange Shelfware') | Should -Be 1
     }
 }

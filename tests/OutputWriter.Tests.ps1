@@ -70,11 +70,11 @@ BeforeAll {
 
 Describe 'Build-UserRow' {
     Context 'Column contract' {
-        It 'Returns PSCustomObject with 94 properties' {
+        It 'Returns PSCustomObject with 96 properties' {
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $propCount = ($row.PSObject.Properties | Measure-Object).Count
-            $propCount | Should -Be 95
+            $propCount | Should -Be 96
         }
 
         It 'Archive Status and Auto-Expanding Archive appear after Compliance Coverage' {
@@ -266,13 +266,13 @@ Describe 'Export-LicenseOptimizationCsv' {
         $hasBom | Should -BeFalse
     }
 
-    It 'Header row has 94 columns' {
+    It 'Header row has 96 columns' {
         $outFolder = Join-Path $TestDrive 'header-test'
         $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120002'
         $firstLine = [System.IO.File]::ReadAllLines($path)[0]
         # Count quoted column headers
         $columnCount = ($firstLine -split '","').Count
-        $columnCount | Should -Be 95
+        $columnCount | Should -Be 96
     }
 
     It 'Returns null for empty rows' {

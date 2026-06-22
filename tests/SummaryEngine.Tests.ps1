@@ -148,6 +148,21 @@ Describe 'Build-ExecutiveSummary' {
         $optRow.'Annual Amount (EUR)' | Should -Be $expectedTotal
     }
 
+    It 'Arbitrage rows count distinct tags, not the shared License Arbitrage category (audit #9)' {
+        # 190-Arbitrage emits E1_TO_BASIC / E3_TO_E1 / APPS_ARBITRAGE but all inherit
+        # Category='License Arbitrage'. The E1->Basic and Apps->Business rows must count
+        # their OWN tag, not the whole category (which showed the same number on both rows).
+        $rows = @(
+            (New-MockUserRow -UPN 'e1@c.com'   -AnnualCost 300 -Savings 50 -Category 'License Arbitrage' -Tags 'E1_TO_BASIC')
+            (New-MockUserRow -UPN 'apps@c.com' -AnnualCost 200 -Savings 40 -Category 'License Arbitrage' -Tags 'APPS_ARBITRAGE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $e1Row   = $result | Where-Object { $_.Category -match 'O365 E1 to Business Basic' }
+        $appsRow = $result | Where-Object { $_.Category -match 'Apps Enterprise to Apps Business' }
+        $e1Row.Users   | Should -Be 1 -Because 'only the E1_TO_BASIC user belongs on this row'
+        $appsRow.Users | Should -Be 1 -Because 'only the APPS_ARBITRAGE user belongs on this row'
+    }
+
     It 'Handles empty UserRows gracefully' {
         $rows = @(
             (New-MockUserRow -UPN 'only@c.com' -AnnualCost 0 -Category 'No Findings' -Licenses '[UNLICENSED]')

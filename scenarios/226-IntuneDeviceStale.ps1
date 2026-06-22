@@ -67,7 +67,9 @@
         if ($allNeverSynced) {
             $daysSinceEnroll = $null
             $enrollNote = if ($ctx.ManagedDeviceOldestSync) {
-                $daysSinceEnroll = [math]::Round(([datetime]::UtcNow - [datetime]$ctx.ManagedDeviceOldestSync).TotalDays, 0)
+                # OldestSync is already a Kind=Utc [datetime] from EntraCollection (audit #11);
+                # no re-cast needed -- a bare [datetime] cast would re-introduce Kind=Local skew.
+                $daysSinceEnroll = [math]::Round(([datetime]::UtcNow - $ctx.ManagedDeviceOldestSync).TotalDays, 0)
                 " enrolled ${daysSinceEnroll}d ago, never connected"
             } else { ' no sync record' }
             $rec = [Recommendation]::new()
@@ -89,8 +91,8 @@
             $rec.Category   = 'Intune Shelfware'
             $daysSince = $null
             $syncNote = if ($ctx.ManagedDeviceOldestSync) {
-                $daysSince = [math]::Round(([datetime]::UtcNow - [datetime]$ctx.ManagedDeviceOldestSync).TotalDays, 0)
-                $oldestStr = ([datetime]$ctx.ManagedDeviceOldestSync).ToString('yyyy-MM-dd')
+                $daysSince = [math]::Round(([datetime]::UtcNow - $ctx.ManagedDeviceOldestSync).TotalDays, 0)
+                $oldestStr = $ctx.ManagedDeviceOldestSync.ToString('yyyy-MM-dd')
                 " last sync $oldestStr (${daysSince}d ago, threshold 90d)"
             } else { ' no sync record (threshold 90d)' }
             $rec.Text       = "Stale device -- $($ctx.ManagedDeviceCount) enrolled Intune $deviceWord,$syncNote. Consider reclaiming the per-device Intune license or investigating the $deviceWord."

@@ -133,8 +133,11 @@ function Parse-Decimal([string]$s) {
     $s = ($s -replace '[\u20AC ]','').Trim()
     if (-not $s) { return [decimal]0 }
     $v = [decimal]0
-    # European format: ends with comma + 1-3 digits (e.g. "16560,0" or "1.234,56")
-    if ($s -match '^[\d.]+,\d{1,2}$') {
+    # European format: ends with comma + 1-2 digits (e.g. "16560,0" or "1.234,56"),
+    # optional leading minus -- KEEP IN SYNC with ConvertTo-RemDecimal (RemediationEngine.psm1),
+    # which is negative-aware; without -? a value like "-114,96" fell through and lost its
+    # decimal comma (parsed as -11496, a 100x error). (audit #10)
+    if ($s -match '^-?[\d.]+,\d{1,2}$') {
         $s2 = $s -replace '\.','' -replace ',','.'
         if ([decimal]::TryParse($s2,[System.Globalization.NumberStyles]::Any,
             [System.Globalization.CultureInfo]::InvariantCulture,[ref]$v)) { return $v }
@@ -472,21 +475,37 @@ $_autoTileDesc = @{
 $liveCategories = @($rows | ForEach-Object { $_.'Recommendation Category' } |
     Where-Object { $_ -and -not $_skipCats.Contains($_) } | Sort-Object -Unique)
 
+# Auto-tile Tier was previously hardcoded to 2, mis-rendering Tier-1/Tier-3 categories
+# without a predefined tile (e.g. 'External Sharing Review' is Tier 3) under the wrong tier
+# column. Derive each auto-tile's Tier from the per-row 'Recommendation Tier' column the
+# CSV now carries (crit gap 2); fall back to 2 for older CSVs that lack the column.
+$hasTierCol = ($rows.Count -gt 0 -and $null -ne $rows[0].PSObject.Properties['Recommendation Tier'])
+$_tierColor = @{ 1 = '#3ddad7'; 2 = '#ffd166'; 3 = '#ff9f80' }
+
 foreach ($cat in $liveCategories) {
     $covered = $false
     foreach ($def in $tileDefs) {
         if ($def.CatKey -and $cat -match $def.CatKey) { $covered = $true; break }
     }
     if (-not $covered) {
+        $autoTier = 2
+        if ($hasTierCol) {
+            $tierRaw = @($rows | Where-Object { $_.'Recommendation Category' -eq $cat } |
+                ForEach-Object { $_.'Recommendation Tier' } | Where-Object { $_ } | Select-Object -First 1)
+            $tmpTier = 0
+            if ($tierRaw -and [int]::TryParse([string]$tierRaw, [ref]$tmpTier) -and $tmpTier -ge 1 -and $tmpTier -le 3) {
+                $autoTier = $tmpTier
+            }
+        }
         $tileDefs += [PSCustomObject]@{
             Label  = $cat
             Desc   = if ($_autoTileDesc.ContainsKey($cat)) { $_autoTileDesc[$cat] } else { 'Auto-detected category' }
             CatKey = '^' + [regex]::Escape($cat) + '$'
             RecKey = ''
-            Color  = '#ffd166'
-            Tier   = 2
+            Color  = $_tierColor[$autoTier]
+            Tier   = $autoTier
         }
-        Write-Host "    + Auto-tile: $cat" -ForegroundColor DarkGray
+        Write-Host "    + Auto-tile: $cat (Tier $autoTier)" -ForegroundColor DarkGray
     }
 }
 

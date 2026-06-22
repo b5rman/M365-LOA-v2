@@ -3,6 +3,25 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
 }
 
+Describe 'ConvertTo-CsvLine culture-invariant decimals (audit crit gap 3)' {
+    It 'Renders typed [decimal] cells with a period separator regardless of host culture' {
+        $orig = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new('nl-NL')
+            $row = [PSCustomObject]@{ Cost = [decimal]1234.56; Name = 'Test,User' }
+            $line = ConvertTo-CsvLine -Row $row -Columns @('Cost', 'Name')
+            $line | Should -BeLike '1234.56*'      # InvariantCulture period, NOT '1234,56'
+            $line | Should -Not -BeLike '*1234,56*'
+        } finally {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = $orig
+        }
+    }
+    It 'Leaves string cells untouched (no IFormattable coercion)' {
+        $row = [PSCustomObject]@{ Name = 'Alice' }
+        ConvertTo-CsvLine -Row $row -Columns @('Name') | Should -Be 'Alice'
+    }
+}
+
 Describe 'ConvertTo-NumericField' {
     It 'Parses clean integer' {
         ConvertTo-NumericField '42' | Should -Be 42
