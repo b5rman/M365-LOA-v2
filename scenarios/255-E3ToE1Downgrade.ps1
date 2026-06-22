@@ -31,11 +31,15 @@
         # (BP from 190 AND E1 from here). DORMANT_ADMIN/AUTOMATION_ACCOUNT: 040 emits these
         # sub-tags INSTEAD of DORMANT, so checking DORMANT alone misses them (265 already
         # lists both).
+        # SUITE_INVERSION / E5_CONSOLIDATION (085, Priority 85, runs first): that scenario
+        # recommends UPGRADING this E3 + paid add-ons to E5 -- a downgrade-to-E1 rec on the
+        # same user is the opposite advice. Defer to the authoritative E5 path.
         if ($priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
             $priorResults.ContainsKey('FRONTLINE_BLOCKED') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION') -or
             $priorResults.ContainsKey('E3_TO_BP') -or
             $priorResults.ContainsKey('E3_TO_E1')) { return $null }
 

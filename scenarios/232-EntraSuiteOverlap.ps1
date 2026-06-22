@@ -10,6 +10,9 @@
         if (-not $ctx.IsLicensed) { return $null }
         # Defer to 010 when it claimed this account for license removal (not SHARED_MAILBOX_HOLD).
         if (Test-DisabledForRemoval $priorResults) { return $null }
+        # Defer to 050-NoActivity (Priority 50): a user already flagged for FULL license
+        # removal (zero workload activity) must not also get a partial overlap-removal rec.
+        if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 

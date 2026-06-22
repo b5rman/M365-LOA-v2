@@ -11,6 +11,11 @@
         if ($ctx.ForwardingTarget -eq "") { return $null }
         if ($ctx.AnnualCost -le 0) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+        # Defer when 010 has claimed this account for license REMOVAL (DISABLED_ACCOUNT /
+        # DISABLED_ACCOUNT_REVIEW / DISABLED_SHARED_MAILBOX / INACTIVE_HOLD) -- a
+        # "convert to Mail Contact" rec on top would be redundant/contradictory. The
+        # SHARED_MAILBOX_HOLD carve-out is moot here (shared mailboxes already returned above).
+        if (Test-DisabledForRemoval $priorResults) { return $null }
 
         # When ForwardingTarget is a raw recipient GUID (the directory lookup
         # didn't resolve to a name/SMTP), substitute a human-readable phrase

@@ -9,8 +9,11 @@
         # Suppress when contradictory scenarios already fired
         if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
         if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) { return $null }
-        # Suppress when frontline downgrade already recommended (target license has no audio conf)
-        if ($priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE')) { return $null }
+        # Suppress when frontline downgrade already recommended (target license has no audio conf).
+        # Includes FRONTLINE_BLOCKED to match the rest of the frontline-consumer family (245/
+        # 250/255/270/271) -- 180 was the last instance still omitting it.
+        if ($priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
+            $priorResults.ContainsKey('FRONTLINE_BLOCKED')) { return $null }
         # Suppress when Tier-1 removal already recommended (voice shelfware is inherent)
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or

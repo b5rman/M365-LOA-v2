@@ -3446,3 +3446,192 @@ Describe 'Sprint 4 T4 -- M9 advisory-tone prefixes removed' {
         $results[0].Savings | Should -BeGreaterThan 0
     }
 }
+
+# ============================================================
+# Batch B -- contradictory-recommendation suppression (audit-logic remediation)
+# ============================================================
+Describe 'Batch B -- contradictory-recommendation suppression' {
+    BeforeAll {
+        $script:bTenant = New-TestTenantContext
+        # A throwaway scenario that always emits a given tag, used to seed priorResults
+        # for the scenario under test (mirrors the real run order: lower-priority
+        # scenarios fire first and populate priorResults).
+        function script:New-StubScenario {
+            param([string]$Tag, [int]$Priority = 1)
+            $sb = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Savings = 100; $r.Tier = 1; $r.Confidence = 'High'
+                return $r
+            }.GetNewClosure()
+            return @{ Tag = $Tag; Category = "Stub $Tag"; Tier = 1; Confidence = 'High'; Priority = $Priority; DependsOn = @(); Evaluate = $sb }
+        }
+        function script:Get-ScenarioByTag { param([string]$Tag) $script:allScenarios | Where-Object { $_.Tag -eq $Tag } }
+    }
+
+    Context '#2 -- 255-E3ToE1 defers to 085 SUITE_INVERSION / E5_CONSOLIDATION' {
+        BeforeAll {
+            $script:s255 = Get-ScenarioByTag 'E3_TO_E1'
+            function script:New-E3E1Ctx {
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('SPE_E3'); $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true
+                $ctx.MailboxSizeMB = 500; $ctx.ArchiveStatus = 'None'; $ctx.IsAdmin = $false
+                return $ctx
+            }
+        }
+        It 'Fires E3_TO_E1 with no prior suite-inversion' {
+            $results = Invoke-Scenarios -Scenarios @($script:s255) -Context (New-E3E1Ctx) -TenantContext $script:bTenant
+            ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -Not -BeNullOrEmpty
+        }
+        It 'Suppresses E3_TO_E1 when SUITE_INVERSION already fired' {
+            $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'SUITE_INVERSION'), $script:s255) -Context (New-E3E1Ctx) -TenantContext $script:bTenant
+            ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -BeNullOrEmpty
+        }
+        It 'Suppresses E3_TO_E1 when E5_CONSOLIDATION already fired' {
+            $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'E5_CONSOLIDATION'), $script:s255) -Context (New-E3E1Ctx) -TenantContext $script:bTenant
+            ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '#2 -- 200-EntraP2Downgrade defers to 085 SUITE_INVERSION / E5_CONSOLIDATION' {
+        BeforeAll {
+            $script:s200 = Get-ScenarioByTag 'ENTRA_P2_DOWNGRADE'
+            function script:New-P2Ctx {
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('AAD_PREMIUM_P2'); $ctx.IsAdmin = $false
+                $ctx.PimEligibleRoles = ''; $ctx.PimActiveRoles = ''; $ctx.RiskPolicies = ''
+                return $ctx
+            }
+        }
+        It 'Fires ENTRA_P2_DOWNGRADE with no prior suite-inversion' {
+            $results = Invoke-Scenarios -Scenarios @($script:s200) -Context (New-P2Ctx) -TenantContext $script:bTenant
+            ($results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }) | Should -Not -BeNullOrEmpty
+        }
+        It 'Suppresses ENTRA_P2_DOWNGRADE when SUITE_INVERSION already fired' {
+            $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'SUITE_INVERSION'), $script:s200) -Context (New-P2Ctx) -TenantContext $script:bTenant
+            ($results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }) | Should -BeNullOrEmpty
+        }
+        It 'Suppresses ENTRA_P2_DOWNGRADE when E5_CONSOLIDATION already fired' {
+            $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'E5_CONSOLIDATION'), $script:s200) -Context (New-P2Ctx) -TenantContext $script:bTenant
+            ($results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '#12 -- 180-E5VoiceShelfware completes the FRONTLINE suppression set' {
+        BeforeAll {
+            $script:s180 = Get-ScenarioByTag 'E5_VOICE'
+            function script:New-E5VoiceCtx {
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0
+                return $ctx
+            }
+        }
+        It 'Fires E5_VOICE with no prior frontline finding' {
+            $results = Invoke-Scenarios -Scenarios @($script:s180) -Context (New-E5VoiceCtx) -TenantContext $script:bTenant
+            ($results | Where-Object { $_.Tag -eq 'E5_VOICE' }) | Should -Not -BeNullOrEmpty
+        }
+        It 'Suppresses E5_VOICE when FRONTLINE_BLOCKED already fired (was the last gap)' {
+            $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'FRONTLINE_BLOCKED'), $script:s180) -Context (New-E5VoiceCtx) -TenantContext $script:bTenant
+            ($results | Where-Object { $_.Tag -eq 'E5_VOICE' }) | Should -BeNullOrEmpty
+        }
+        It 'Still suppresses E5_VOICE when FRONTLINE / FRONTLINE_RESCUE already fired' {
+            foreach ($t in @('FRONTLINE', 'FRONTLINE_RESCUE')) {
+                $results = Invoke-Scenarios -Scenarios @((New-StubScenario $t), $script:s180) -Context (New-E5VoiceCtx) -TenantContext $script:bTenant
+                ($results | Where-Object { $_.Tag -eq 'E5_VOICE' }) | Should -BeNullOrEmpty -Because "180 must defer to $t"
+            }
+        }
+    }
+
+    Context '#6 -- disabled-account guards on 135 and 150' {
+        It '135-ForwardingMailbox defers when 010 claimed the account for removal' {
+            $s135 = Get-ScenarioByTag 'FORWARDING_MAILBOX'
+            $ctx = New-BaseUserContext
+            $ctx.ForwardingTarget = 'dest@contoso.com'; $ctx.AnnualCost = 300
+            $ctx.EmailIntensity = 'Low'; $ctx.DeliverAndForward = $false
+            # fires without a prior removal claim
+            $fires = Invoke-Scenarios -Scenarios @($s135) -Context $ctx -TenantContext $script:bTenant
+            ($fires | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }) | Should -Not -BeNullOrEmpty
+            # suppressed when DISABLED_ACCOUNT already claimed it
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DISABLED_ACCOUNT'), $s135) -Context $ctx -TenantContext $script:bTenant
+            ($supp | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }) | Should -BeNullOrEmpty
+        }
+        It '150-CloudPcUtilization defers when 010 claimed the account for removal' {
+            $s150 = Get-ScenarioByTag 'CLOUD_PC'
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('CPC_B_2C_4GB_128GB'); $ctx.DaysSinceSignIn = 100; $ctx.LastSignIn = '2025-01-01'
+            # fires (DATA_GAP) without a prior removal claim
+            $fires = Invoke-Scenarios -Scenarios @($s150) -Context $ctx -TenantContext $script:bTenant
+            $fires.Count | Should -BeGreaterThan 0
+            # entire scenario suppressed when DISABLED_ACCOUNT already claimed it
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DISABLED_ACCOUNT'), $s150) -Context $ctx -TenantContext $script:bTenant
+            ($supp | Where-Object { $_.Tag -ne 'DISABLED_ACCOUNT' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '#7 -- 010-DisabledAccount defers disabled rooms to 160-RoomEquipment' {
+        BeforeAll {
+            $script:s010 = Get-ScenarioByTag 'DISABLED_ACCOUNT'
+            $script:s160 = Get-ScenarioByTag 'ROOM_EQUIPMENT'
+            function script:New-DisabledRoomCtx {
+                $ctx = New-BaseUserContext
+                $ctx.IsAccountEnabled = $false; $ctx.IsRoomOrEquipment = $true
+                $ctx.MailboxType = 'Room'; $ctx.SkuList = @('SPE_E3'); $ctx.AnnualCost = 400
+                return $ctx
+            }
+        }
+        It '010 does not emit DISABLED_ACCOUNT for a disabled licensed room' {
+            $results = Invoke-Scenarios -Scenarios @($script:s010) -Context (New-DisabledRoomCtx) -TenantContext $script:bTenant
+            ($results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }) | Should -BeNullOrEmpty
+        }
+        It '160 still handles the disabled room (not broken by an IsAccountEnabled guard)' {
+            $results = Invoke-Scenarios -Scenarios @($script:s160) -Context (New-DisabledRoomCtx) -TenantContext $script:bTenant
+            ($results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }) | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    Context 'Crit gap 1 -- SKU-overlap right-sizers defer to 050 NO_ACTIVITY / BACKGROUND_SYNC' {
+        It '070-DuplicateDetection defers to NO_ACTIVITY' {
+            $s070 = Get-ScenarioByTag 'DUPLICATE'
+            $ctx = New-BaseUserContext; $ctx.SkuList = @('SPE_E3', 'EXCHANGEENTERPRISE')
+            (Invoke-Scenarios -Scenarios @($s070) -Context $ctx -TenantContext $script:bTenant |
+                Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }) | Should -Not -BeNullOrEmpty
+            (Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $s070) -Context $ctx -TenantContext $script:bTenant |
+                Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }) | Should -BeNullOrEmpty
+        }
+        It '230-DefenderOverlap defers to NO_ACTIVITY and BACKGROUND_SYNC' {
+            $s230 = Get-ScenarioByTag 'DEFENDER_OVERLAP'
+            $ctx = New-BaseUserContext; $ctx.SkuList = @('SPE_E5', 'ATP_ENTERPRISE')
+            (Invoke-Scenarios -Scenarios @($s230) -Context $ctx -TenantContext $script:bTenant |
+                Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -Not -BeNullOrEmpty
+            foreach ($t in @('NO_ACTIVITY', 'BACKGROUND_SYNC')) {
+                (Invoke-Scenarios -Scenarios @((New-StubScenario $t), $s230) -Context $ctx -TenantContext $script:bTenant |
+                    Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty -Because "230 must defer to $t"
+            }
+        }
+        It '210-ArchiveWaste defers to NO_ACTIVITY' {
+            $s210 = Get-ScenarioByTag 'ARCHIVE_WASTE'
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'EXCHANGE_ARCHIVE'); $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            (Invoke-Scenarios -Scenarios @($s210) -Context $ctx -TenantContext $script:bTenant |
+                Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -Not -BeNullOrEmpty
+            (Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $s210) -Context $ctx -TenantContext $script:bTenant |
+                Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
+        }
+        It '232-EntraSuiteOverlap defers to NO_ACTIVITY' {
+            $s232 = Get-ScenarioByTag 'ENTRA_SUITE_OVERLAP'
+            $ctx = New-BaseUserContext; $ctx.SkuList = @('ENTRA_SUITE', 'ENTRA_ID_GOVERNANCE')
+            (Invoke-Scenarios -Scenarios @($s232) -Context $ctx -TenantContext $script:bTenant |
+                Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }) | Should -Not -BeNullOrEmpty
+            (Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $s232) -Context $ctx -TenantContext $script:bTenant |
+                Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }) | Should -BeNullOrEmpty
+        }
+        It '240-PowerBIProWaste defers to NO_ACTIVITY' {
+            $s240 = Get-ScenarioByTag 'PBI_PRO_WASTE'
+            $ctx = New-BaseUserContext; $ctx.SkuList = @('SPE_E5', 'POWER_BI_PRO')
+            (Invoke-Scenarios -Scenarios @($s240) -Context $ctx -TenantContext $script:bTenant |
+                Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }) | Should -Not -BeNullOrEmpty
+            (Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $s240) -Context $ctx -TenantContext $script:bTenant |
+                Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }) | Should -BeNullOrEmpty
+        }
+    }
+}

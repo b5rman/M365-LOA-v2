@@ -15,6 +15,10 @@
 
         if ($ctx.IsAccountEnabled) { return $null }
         if (-not $ctx.IsLicensed) { return $null }
+        # Room/Equipment mailboxes are sign-in-disabled BY DESIGN and legitimately hold
+        # Teams Rooms licensing -- they are not removable dead-user spend. Defer to the
+        # resource-account owner (160-RoomEquipment), mirroring the 040/050/110/155 pattern.
+        if ($ctx.IsRoomOrEquipment) { return $null }
 
         # License friendly names are shown in the user's License column on every
         # customer-facing surface (modal, XLSX, CSV) -- don't repeat them in rec text.

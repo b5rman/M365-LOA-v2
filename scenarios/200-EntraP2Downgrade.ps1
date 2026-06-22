@@ -23,10 +23,14 @@
         # Suppress when a Tier-1 removal/dormancy rec already covers this user -- a P2->P1
         # downgrade on a license being recommended for removal is contradictory noise.
         # Matches the standard suppression set used by peer right-sizers.
+        # SUITE_INVERSION / E5_CONSOLIDATION (085, Priority 85): that scenario counts this
+        # standalone P2 as an E5-add-on and recommends consolidating UP to E5 -- a P2->P1
+        # downgrade contradicts it. Defer to the authoritative E5 path.
         if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION')) { return $null }
 
         $p2Price = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
         $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"

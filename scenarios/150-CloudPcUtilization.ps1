@@ -8,6 +8,11 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # Defer when 010 has claimed this account for license REMOVAL (DISABLED_ACCOUNT /
+        # DISABLED_ACCOUNT_REVIEW / DISABLED_SHARED_MAILBOX / INACTIVE_HOLD) -- a Cloud PC
+        # reclaim/prerequisite rec on a license already slated for removal is contradictory
+        # noise. SHARED_MAILBOX_HOLD is not suppressed (the base license is retained).
+        if (Test-DisabledForRemoval $priorResults) { return $null }
 
         # Detect ALL Cloud PC SKUs (not just Enterprise)
         $userCpcSkus = @($ctx.SkuList | ForEach-Object { $_ -replace '[\u200B\uFEFF]', '' } | Where-Object { $_ -match '^(CPC_|Windows_365_)' })
