@@ -192,7 +192,7 @@ $html = @"
 body{font-family:'Sora',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--p-dark-navy);color:var(--text-primary);font-size:14px;line-height:1.6}
 header{position:relative;background:var(--navy-surface);color:#fff;padding:32px 32px 24px;overflow:hidden}
 header::before{content:'';position:absolute;inset:0;background:radial-gradient(ellipse 700px 500px at 25% 20%,var(--purple-glow) 0%,transparent 70%),radial-gradient(ellipse 500px 400px at 75% 70%,rgba(61,218,215,.08) 0%,transparent 70%);pointer-events:none}
-header h1{font-family:'Sora',sans-serif;font-size:22px;font-weight:700;letter-spacing:.3px;position:relative}
+header h1{font-family:'Sora',sans-serif;font-size:24px;font-weight:700;letter-spacing:.3px;position:relative}
 header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:relative}
 .card{background:var(--navy-card);border:1px solid var(--navy-border);border-radius:12px;padding:20px;margin-bottom:20px;box-shadow:0 4px 20px rgba(0,0,0,.2)}
 .modal-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:1000;align-items:center;justify-content:center}
@@ -214,8 +214,8 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
 .lic-list li:last-child{border-bottom:none}
 .lic-list li::before{content:'';position:absolute;left:0;top:10px;width:5px;height:5px;border-radius:50%;background:var(--p-teal)}
 .verify-box{background:var(--teal-dim);border:1px solid var(--teal-glow);border-left:4px solid var(--p-teal);border-radius:8px;padding:10px 14px;font-size:13px;margin-bottom:14px}
-.modal-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px}
-.modal-table th{text-align:left;font-size:10px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px;padding:6px 8px;border-bottom:1px solid var(--navy-border)}
+.modal-table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+.modal-table th{text-align:left;font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px;padding:6px 8px;border-bottom:1px solid var(--navy-border)}
 .modal-table td{padding:5px 8px;border-bottom:1px solid rgba(255,255,255,.05)}
 .modal-table td.num{font-family:'JetBrains Mono',monospace;text-align:right;white-space:nowrap}
 .modal-table th.num{text-align:right}
