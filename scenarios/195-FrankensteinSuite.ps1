@@ -61,6 +61,12 @@
                 $e3Components  = if ($suiteIncludes -and $suiteIncludes.ContainsKey('SPE_E3')) { $suiteIncludes['SPE_E3'] } else { @() }
                 $spbComponents = if ($suiteIncludes -and $suiteIncludes.ContainsKey('SPB')) { $suiteIncludes['SPB'] } else { @() }
 
+                # Tracks whether the E3 branch actually produced a recommendation (not
+                # just whether the raw-cost gate was entered) -- gates the Business
+                # Premium fallback below so a user whose consolidatable cost falls
+                # short of E3 still gets evaluated for BP instead of falling through
+                # with no recommendation at all.
+                $e3RecAdded = $false
                 if ($ctx.MonthlyCost -ge $e3Price -and $e3Price -gt 0) {
                     # Cost meets or exceeds E3 - only worth recommending E3 if the add-ons
                     # driving that cost are actually consolidatable into E3.
@@ -85,8 +91,10 @@
                         }
                         $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
                         $results.Add($rec)
+                        $e3RecAdded = $true
                     }
-                } elseif ($bizPremPrice -gt 0 -and $ctx.MonthlyCost -gt $bizPremPrice -and $tenantFamily -ne 'Enterprise') {
+                }
+                if (-not $e3RecAdded -and $bizPremPrice -gt 0 -and $ctx.MonthlyCost -gt $bizPremPrice -and $tenantFamily -ne 'Enterprise') {
                     # Exceeds Business Premium - recommend BP (non-Enterprise tenants only),
                     # same add-on-coverage guard against SPB's SuiteIncludes.
                     $uncoveredAddOns = @($userAddOnSkus | Where-Object {

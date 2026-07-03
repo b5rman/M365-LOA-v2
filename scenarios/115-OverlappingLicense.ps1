@@ -32,7 +32,7 @@
             } elseif ($ctx.LicenseErrors -match 'CountViolation') {
                 'purchase additional licenses or reassign from an unused seat'
             } elseif ($ctx.LicenseErrors -match 'MutuallyExclusiveViolation|DependencyViolation') {
-                'review group-based licensing in Entra ID'
+                'review conflicting or dependent service plans in the group-based licensing configuration'
             } else {
                 'review group-based licensing in Entra ID'
             }

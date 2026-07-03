@@ -50,27 +50,30 @@
         # C2: Risk-based CA without P2/Suite (Identity Protection requires P2 or Suite -- NOT Governance)
         # Only fire for scoped risk policies (not tenant-wide) to avoid noise
         if ($ctx.MatchedScopedRiskPolicy -and $ctx.RiskPolicies -and -not $hasIdProtection) {
-            # Skip if PIM already recommends P2/Governance/Suite (would be redundant)
-            $pimAlreadyNeedsP2 = (($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) -and -not $hasPimEntitlement)
-            if (-not $pimAlreadyNeedsP2) {
-                $p2Cost = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
-                $p2Annual = [math]::Round($p2Cost * 12, 2)
-                $rec = [Recommendation]::new()
-                $rec.Tag = 'RISK_CA_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
-                $rec.Text = "User is targeted by a risk-based Conditional Access policy ($($ctx.RiskPolicies)) but has no Entra ID P2 entitlement. Identity Protection features require Entra ID P2 (standalone: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5) -- Entra ID Governance alone does not include Identity Protection. Review whether assigning Entra ID P2 or excluding this user from the risk-based CA policy is the appropriate action."
-                $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
-                $results.Add($rec)
-            }
+            # NOTE: do NOT suppress this on "PIM already recommends P2" -- PIM_COMPLIANCE's
+            # own remediation text offers Entra ID Governance as an equally valid alternative
+            # to P2, and Governance does not cover Identity Protection. Suppressing here would
+            # silently drop the CA/Identity-Protection gap for a customer who follows the PIM
+            # rec down the Governance-only path.
+            $p2Cost = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
+            $p2Annual = [math]::Round($p2Cost * 12, 2)
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'RISK_CA_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
+            $rec.Text = "User is targeted by a risk-based Conditional Access policy ($($ctx.RiskPolicies)) but has no Entra ID P2 entitlement. Identity Protection features require Entra ID P2 (standalone: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5) -- Entra ID Governance alone does not include Identity Protection. Review whether assigning Entra ID P2 or excluding this user from the risk-based CA policy is the appropriate action."
+            $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
+            $results.Add($rec)
         }
 
         # CA gap (P1) + MDO gap
         $b2bGuestsCovered = if ($tenant -and $tenant.ContainsKey('B2bGuestsCovered')) { $tenant.B2bGuestsCovered } else { $false }
         $guestCoveredByRatio = ($ctx.IsGuest -and $b2bGuestsCovered)
-        $pimAlreadyNeedsP2 = (($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) -and -not $hasPimEntitlement)
+        # NOTE: PIM needing P2 is NOT used to suppress the CA gap here -- see the C2 comment
+        # above. PIM_COMPLIANCE's remediation may resolve via Governance alone, which does not
+        # cover Conditional Access, so a PIM gap can't be assumed to bring CA coverage with it.
         # P2 is a superset of P1 -- if RISK_CA_COMPLIANCE recommends P2, the customer
         # gets CA coverage for free. Charging P1 again on top is double-counting.
-        $riskCaAlreadyNeedsP2 = ($ctx.MatchedScopedRiskPolicy -and $ctx.RiskPolicies -and -not $hasIdProtection -and -not $pimAlreadyNeedsP2)
-        $_hasCaGap = ($ctx.CaPolicies -and -not $hasEntraP1 -and -not $guestCoveredByRatio -and -not $pimAlreadyNeedsP2 -and -not $riskCaAlreadyNeedsP2)
+        $riskCaAlreadyNeedsP2 = ($ctx.MatchedScopedRiskPolicy -and $ctx.RiskPolicies -and -not $hasIdProtection)
+        $_hasCaGap = ($ctx.CaPolicies -and -not $hasEntraP1 -and -not $guestCoveredByRatio -and -not $riskCaAlreadyNeedsP2)
 
         # C3: Suppress MDO gap when shared mailbox scenarios (010/020) already handled MDO guidance
         $sharedMbxMdoHandled = ($ctx.IsSharedMailbox -and (

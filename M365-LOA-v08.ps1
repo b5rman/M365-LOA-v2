@@ -187,6 +187,13 @@ if ($Lookups.M365App) { foreach ($entry in $Lookups.M365App.GetEnumerator()) { [
 # otherwise proceed to write empty CSV/XLSX/heatmap deliverables with a green "Complete"
 # banner and no non-zero exit signal for automation/CI to catch. Abort loudly instead.
 if ($allUPNs.Count -eq 0) {
+    # Restore privacy before aborting -- Connect-LOA may have already lowered
+    # displayConcealedNames for this run (Stage 2, well before this guard), and the
+    # normal restore point (COMPLETION, below) never runs once this throw unwinds
+    # the script. GDPR: the unhidden state must not outlive the run even on abort.
+    if ($ConnectionState.PrivacyChanged) {
+        Restore-LOAPrivacySetting | Out-Null
+    }
     throw "ABORT: no users found in tenant inventory -- aborting. This likely indicates a Graph permission gap, wrong tenant connection, or an upstream data-collection failure."
 }
 

@@ -28,12 +28,18 @@
             @($ctx.SkuList | Where-Object { $_ -in @('ENTRA_SUITE', 'Microsoft_Entra_Suite') }).Count -gt 0
         $hasEntraGov = ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ENTRA_ID_GOVERNANCE')) -or
             @($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance') }).Count -gt 0
+        # Standalone-only variant for Check 1: EffectiveSkuSet already contains ENTRA_ID_GOVERNANCE
+        # for Suite holders via suiteIncludes expansion (Suite -> AAD_PREMIUM, AAD_PREMIUM_P2,
+        # ENTRA_ID_GOVERNANCE, ENTRA_ID_GOVERNANCE_P2 -- see M365SkuData.json), so $hasEntraGov
+        # above is true for a user who only ever bought Suite. Check 1 flags a redundant DUAL
+        # purchase, so it must look only at the raw SkuList, not the suite-expanded set.
+        $hasStandaloneEntraGov = @($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance') }).Count -gt 0
         $hasEntraP2 = @($ctx.SkuList | Where-Object { $_ -eq 'AAD_PREMIUM_P2' }).Count -gt 0
         $hasIntuneSuite = ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('INTUNE_SUITE')) -or
             @($ctx.SkuList | Where-Object { $_ -in @('INTUNE_SUITE', 'Microsoft_Intune_Suite') -or $_ -match '^INTUNE_SUITE' }).Count -gt 0
 
         # Check 1: Entra Governance + Entra Suite = redundant (Suite includes Governance)
-        if ($hasEntraSuite -and $hasEntraGov) {
+        if ($hasEntraSuite -and $hasStandaloneEntraGov) {
             $govPrice = [math]::Round((Get-SkuMonthlyPrice "ENTRA_ID_GOVERNANCE") * 12, 2)
             # Price guard scoped to this check only -- checks 2 and 3 below must still run
             if ($govPrice -gt 0) {

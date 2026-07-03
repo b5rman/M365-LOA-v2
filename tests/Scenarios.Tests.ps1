@@ -1362,9 +1362,25 @@ Describe 'Scenario evaluation -- 115-OverlappingLicense' {
             $rec.Text | Should -Match "set the user's usage location"
         }
 
-        It 'MutuallyExclusiveViolation -> review group-based licensing in Entra ID' {
+        It 'MutuallyExclusiveViolation -> review conflicting or dependent service plans (distinct from the generic fallback)' {
             $ctx = New-BaseUserContext
             $ctx.LicenseErrors = 'MutuallyExclusiveViolation'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario115) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'LICENSE_ERROR' }
+            $rec.Text | Should -Match 'review conflicting or dependent service plans in the group-based licensing configuration'
+        }
+
+        It 'DependencyViolation -> same differentiated guidance as MutuallyExclusiveViolation' {
+            $ctx = New-BaseUserContext
+            $ctx.LicenseErrors = 'DependencyViolation'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario115) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'LICENSE_ERROR' }
+            $rec.Text | Should -Match 'review conflicting or dependent service plans in the group-based licensing configuration'
+        }
+
+        It 'Truly unknown error code -> falls back to the generic group-based-licensing guidance' {
+            $ctx = New-BaseUserContext
+            $ctx.LicenseErrors = 'SomeUnrecognizedErrorCode'
             $results = Invoke-Scenarios -Scenarios @($script:scenario115) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'LICENSE_ERROR' }
             $rec.Text | Should -Match 'review group-based licensing in Entra ID'
