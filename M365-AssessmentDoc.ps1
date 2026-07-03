@@ -500,6 +500,7 @@ if ($heatmapHtml) {
             $result.copilot.activeCount = [int]$cpRoi.active
             $result.copilot.watchlistCount = [int]$cpRoi.watchlist
             $result.copilot.reclaimCount = [int]$cpRoi.reclaim
+            if ($null -ne $cpRoi.annualInvestment) { $result.copilot.annualInvestment = [decimal]$cpRoi.annualInvestment }
             Write-Host "  Copilot ROI: $($cpRoi.total) holders, $($cpRoi.active) active" -ForegroundColor DarkGray
         }
 

@@ -408,7 +408,10 @@ if (d.copilot && d.copilot.totalHolders > 0) {
   const cpWatchlist = d.copilot.watchlistCount || 0;
   const cpReclaim = d.copilot.reclaimCount || 0;
   const adoptionPct = cpTotal > 0 ? Math.round(cpActive / cpTotal * 100) : 0;
-  const annualInvest = d.copilot.annualInvestment || (cpTotal * 312); // prefer data-driven, fallback €26/mo
+  // typeof-check (not ||) so a genuine €0 (e.g. every holder on an unpriced Copilot
+  // SKU) renders as €0 instead of falling back -- only an absent field (older
+  // payload pre-dating the real per-holder computation) falls back to €26/mo.
+  const annualInvest = (typeof d.copilot.annualInvestment === 'number') ? d.copilot.annualInvestment : (cpTotal * 312);
   const costPerActive = cpActive > 0 ? Math.round(annualInvest / cpActive) : 0;
 
   coverChildren.push(new Table({

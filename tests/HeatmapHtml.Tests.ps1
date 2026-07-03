@@ -97,6 +97,74 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
     }
 }
 
+Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardcoded per-seat guess)' {
+    It 'Computes annualInvestment from actual M365SkuPricing.csv price, not a placeholder' {
+        # 'Assigned Licenses' carries raw skuPartNumbers ("; "-joined), matching real
+        # production data (UserContext.psm1's AssignedSkus / SkuInventory.psm1's
+        # userLicenseMap), not the space-separated friendly-name format.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'SPE_E5; Microsoft_365_Copilot')
+            (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'SPE_E5; Microsoft_365_Copilot')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'copilot-invest')
+        $m = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
+        $m.Success | Should -BeTrue
+        $roi = $m.Groups[1].Value | ConvertFrom-Json
+        $roi.total | Should -Be 2
+        $priceRow = Import-Csv "$PSScriptRoot\..\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq 'Microsoft_365_Copilot' }
+        [decimal]$priceRow.MonthlyPriceEUR | Should -BeGreaterThan 0 -Because 'this test is meaningless if the reference SKU has no price'
+        $expected = ([math]::Round([decimal]$priceRow.MonthlyPriceEUR * 12, 2)) * 2
+        [decimal]$roi.annualInvestment | Should -Be $expected -Because 'must equal real per-seat price x 12 x holder count, computed from the CSV, not hardcoded'
+    }
+
+    It 'Prices a Copilot Business holder as Business tier, not double-counted via the Enterprise-tier substring' {
+        # "Microsoft_365_Copilot" is a literal prefix of "Microsoft_365_Copilot_Business" --
+        # a substring/-match lookup would misattribute this holder to the wrong SKU's price.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'O365_BUSINESS_PREMIUM; Microsoft_365_Copilot_Business')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'copilot-nodup')
+        $m = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
+        $roi = $m.Groups[1].Value | ConvertFrom-Json
+        $bizPriceRow = Import-Csv "$PSScriptRoot\..\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq 'Microsoft_365_Copilot_Business' }
+        $expected = [math]::Round([decimal]$bizPriceRow.MonthlyPriceEUR * 12, 2)
+        [decimal]$roi.annualInvestment | Should -Be $expected -Because 'one holder, one Copilot SKU price -- not summed across both the Business SKU and its Enterprise-tier substring'
+    }
+
+    It 'Does not price a non-canonical SKU token that merely contains "Microsoft_365_Copilot" as a substring' {
+        # Microsoft_365_Copilot and Microsoft_365_Copilot_Business are both EUR26.00/mo in the
+        # current CSV, so a fixture built from real SKU tokens can't actually distinguish
+        # "correctly matched as Business" from "misattributed to Enterprise but coincidentally
+        # the same price" -- the test above passes either way regardless of match logic.
+        # This fixture uses a SYNTHETIC token that is not a real Graph partnumber and not in
+        # the canonical Copilot SKU list, but DOES contain "Microsoft_365_Copilot" as a literal
+        # prefix. The pre-existing holder filter's loose -match still counts it toward `total`
+        # (it contains "Copilot"). Under correct exact-token matching (-in against the
+        # "; "-split list) it must price at EUR0 -- a reintroduced substring/-match price lookup
+        # would incorrectly find "Microsoft_365_Copilot" inside this junk token and price it at
+        # EUR26/mo, which this assertion would catch regardless of current CSV pricing.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft_365_Copilot_Business_Preview_NotARealSku')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'copilot-junk-token')
+        $m = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
+        $roi = $m.Groups[1].Value | ConvertFrom-Json
+        $roi.total | Should -Be 1 -Because 'the loose holder filter still counts it (contains "Copilot")'
+        [decimal]$roi.annualInvestment | Should -Be 0 -Because 'the junk token is not an exact match for any canonical Copilot SKU'
+    }
+
+    It 'Skips a Copilot SKU with no CSV price row instead of treating $0 as a real price' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'MICROSOFT_COPILOT')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'copilot-unpriced')
+        $m = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
+        $roi = $m.Groups[1].Value | ConvertFrom-Json
+        $roi.total | Should -Be 1 -Because 'the holder still counts even though the SKU is unpriced'
+        [decimal]$roi.annualInvestment | Should -Be 0
+    }
+}
+
 Describe 'M365-Heatmap.ps1 -- Parse-Decimal negative-European handling (audit #10)' {
     It 'Parses a negative European amount correctly (no 100x error) in the headline KPI' {
         # -114,96 must parse as -114.96, not -11496. With a +500 row the headline nets to 385.
