@@ -175,6 +175,12 @@
             $results.Add($rec)
         } else {
             # No recent sign-in, no Cloud PC - flat removal recommendation
+            # Hold branch keeps Savings=full/Confidence=Review rather than 010/020's Savings=0 --
+            # deliberate, not inconsistent: this account is ENABLED, with no reclaim mechanism as
+            # concrete as 010's INACTIVE_HOLD path (delete a disabled account -> Inactive Mailbox
+            # conversion), only once the hold lifts or the account later becomes a genuine
+            # offboarding candidate. See the DESIGN NOTE in 010-DisabledAccount.ps1's
+            # litigation-hold block for the full rationale.
             $holdWarning = ""
             if ($ctx.IsLitigationHold) {
                 $holdWarning = " Note: this mailbox is on litigation hold -- removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted, and the account remains enabled so it does not qualify for Inactive Mailbox conversion. Review hold requirements and obtain legal/records-owner approval before proceeding."

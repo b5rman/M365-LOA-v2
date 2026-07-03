@@ -102,6 +102,14 @@
             # The base DORMANT branch below is the one path in this scenario that was missing
             # the check, so a dormant, enabled, hold-bound user got unqualified "candidate for
             # removal" advice at full-confidence/full-savings with no hold warning at all.
+            #
+            # This branch keeps Savings at full annual cost (not 0, unlike 010/020's
+            # no-reclaim-path branches) with Confidence demoted to 'Review': this is an ENABLED
+            # account, so unlike 010's INACTIVE_HOLD path (delete a disabled account -> Inactive
+            # Mailbox conversion, a concrete mechanism available today), there's no clean reclaim
+            # mechanism until the hold lifts or the account later becomes a genuine offboarding
+            # candidate -- see the DESIGN NOTE in 010-DisabledAccount.ps1's litigation-hold block
+            # for the full rationale across all five hold-handling scenarios.
             $removalNote = if ($ctx.IsLitigationHold) {
                 " This mailbox is on litigation hold -- removing the license before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which content is permanently deleted. Review the hold before any license change; the license may need to remain in place until it is."
             } else {

@@ -48,6 +48,10 @@
         # 30-day grace period, after which mailbox content is permanently deleted. Keep the
         # advisory (both options stay visible) but flag the risk and demote Confidence to
         # 'Review' so it isn't mistaken for a confirmed, no-caveat removal path.
+        # Savings stays at full annual cost (not 0, unlike 010/020's no-reclaim-path branches):
+        # this is an ENABLED account, so there's no reclaim mechanism as concrete as 010's
+        # INACTIVE_HOLD path today -- see the DESIGN NOTE in 010-DisabledAccount.ps1's
+        # litigation-hold block for the full rationale across all five hold-handling scenarios.
         $holdWarning = if ($ctx.IsLitigationHold) {
             " Note: this mailbox is on litigation hold -- converting to a Mail Contact removes the mailbox/license entirely; doing so before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which mailbox content is permanently deleted. Review the hold before proceeding."
         } else { "" }

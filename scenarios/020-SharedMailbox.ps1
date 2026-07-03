@@ -32,6 +32,10 @@
 
         # Litigation hold on shared mailbox - license MUST be retained
         # Shared mailboxes on hold REQUIRE a license (cannot be unlicensed or deleted)
+        # Savings=0 is deliberate, not inconsistent with 040/050/135 keeping full savings on
+        # their own hold branches -- see the DESIGN NOTE in 010-DisabledAccount.ps1's
+        # litigation-hold block for the full rationale (no reclaim path exists at all here,
+        # vs. a path that exists today or once the hold lifts elsewhere).
         if ($ctx.IsLitigationHold) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX_HOLD'

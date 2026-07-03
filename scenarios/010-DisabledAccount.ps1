@@ -27,6 +27,27 @@
         $userMonthlyCost    = $ctx.MonthlyCost
 
         # Litigation hold scenarios
+        #
+        # DESIGN NOTE (deliberate, not an inconsistency -- canonical explanation; 020/040/050/135
+        # reference this comment rather than repeating it): whether a hold branch shows Savings=0
+        # or the full annual cost depends on whether a reclaim path exists at all, not on whether
+        # the account happens to be disabled or enabled.
+        #   - No reclaim path, ever, while the resource persists on hold (shared mailboxes: this
+        #     file's SHARED_MAILBOX_HOLD branch below, and all of 020-SharedMailbox.ps1) -- the
+        #     mailbox must keep its license for as long as both the mailbox and the hold exist, and
+        #     no user/account action changes that. Savings=0: no forward-looking number is even
+        #     meaningful here.
+        #   - A concrete reclaim path exists TODAY (this file's INACTIVE_HOLD branch below: delete
+        #     the disabled account, Microsoft converts the mailbox to a no-license Inactive
+        #     Mailbox) -- Savings=full annual cost, Confidence=High. This is the most confident of
+        #     the three treatments, since the mechanism is documented and immediate.
+        #   - No clean reclaim mechanism exists today, only once the hold lifts or the account
+        #     later becomes a genuine offboarding candidate (active/enabled accounts that are
+        #     merely dormant/no-activity/forwarding-only and also happen to be on hold: see
+        #     040-Dormant.ps1, 050-NoActivity.ps1, 135-ForwardingMailbox.ps1) -- Savings=full
+        #     annual cost (informative, forward-looking), Confidence=Review (demoted: genuinely
+        #     less certain/actionable right now than the INACTIVE_HOLD case above, since deleting
+        #     an active account is not on the table the way it is for a disabled one).
         if ($ctx.IsLitigationHold) {
             if ($ctx.IsSharedMailbox) {
                 # Shared mailboxes on hold REQUIRE a license (cannot be unlicensed or deleted)
