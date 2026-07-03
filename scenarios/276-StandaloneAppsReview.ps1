@@ -14,6 +14,18 @@
         $appSku = $ctx.SkuList | Where-Object { $_ -in $standaloneAppSkus } | Select-Object -First 1
         if (-not $appSku) { return $null }
 
+        # Single-claimant rule: defer when 070 already flagged this standalone Apps SKU as
+        # duplicate-of-suite (FlaggedSkus metadata) -- e.g. a full suite (which already covers
+        # the app) plus a standalone Apps SKU would otherwise get 070's "drop the redundant
+        # standalone SKU" advice AND this scenario's "downgrade to F3/E1" advice at once.
+        foreach ($dupTag in @('DUPLICATE', 'DUPLICATE_REVIEW')) {
+            if (-not $priorResults.ContainsKey($dupTag)) { continue }
+            foreach ($dupRec in $priorResults[$dupTag]) {
+                if ($dupRec.Metadata -and $dupRec.Metadata.ContainsKey('FlaggedSkus') -and
+                    ([string[]]$dupRec.Metadata['FlaggedSkus']) -contains $appSku) { return $null }
+            }
+        }
+
         # Must have web/mobile activity but NO desktop
         if ($ctx.UsesDesktop) { return $null }
         if (-not $ctx.UsesWeb -and -not $ctx.UsesMobile) { return $null }

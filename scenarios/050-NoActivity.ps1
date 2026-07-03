@@ -175,11 +175,15 @@
             $results.Add($rec)
         } else {
             # No recent sign-in, no Cloud PC - flat removal recommendation
+            $holdWarning = ""
+            if ($ctx.IsLitigationHold) {
+                $holdWarning = " Note: this mailbox is on litigation hold -- removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted, and the account remains enabled so it does not qualify for Inactive Mailbox conversion. Review hold requirements and obtain legal/records-owner approval before proceeding."
+            }
             $rec = [Recommendation]::new()
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
-            $rec.Text = "No M365 workload activity detected in report period. The license may be a candidate for removal or reassignment.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Text = "No M365 workload activity detected in report period. The license may be a candidate for removal or reassignment.$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Savings = $ctx.AnnualCost
-            $rec.Confidence = if ($powerPlatNote -or $copilotNote) { 'Review' } else { 'High' }
+            $rec.Confidence = if ($ctx.IsLitigationHold) { 'Review' } elseif ($powerPlatNote -or $copilotNote) { 'Review' } else { 'High' }
             $rec.Tier = 1
             $results.Add($rec)
         }

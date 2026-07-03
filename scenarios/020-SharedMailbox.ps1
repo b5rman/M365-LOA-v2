@@ -67,9 +67,14 @@
         }
 
         # MDO coverage - needs license for protection
+        # Guard: must be checked BEFORE the active-archive branch would be skipped by returning
+        # here. A mailbox with an active in-place archive also needs the archive-preserving
+        # license (Plan 2, or Plan 1 + Archive add-on) -- that requirement supersedes the
+        # cheaper "swap to standalone MDO P1" math, which would silently drop archive access.
+        # Defer to the active-archive branch below when both conditions are true.
         $hasDefenderForO365 = ($ctx.EffectiveSkuSet.Contains("ATP_ENTERPRISE") -or $ctx.EffectiveSkuSet.Contains("THREAT_INTELLIGENCE") -or
                                $ctx.EffectiveSkuSet.Contains("MDO_P1_FLW") -or $ctx.EffectiveSkuSet.Contains("MDO_P2_FLW"))
-        if ($ctx.MdoCoverageNonBuiltIn -and -not $hasDefenderForO365 -and $ctx.MdoSharedDomainOk) {
+        if ($ctx.MdoCoverageNonBuiltIn -and -not $hasDefenderForO365 -and $ctx.MdoSharedDomainOk -and $ctx.ArchiveStatus -ne 'Active') {
             $mdoP1Cost = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
             $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
             $rec = [Recommendation]::new()

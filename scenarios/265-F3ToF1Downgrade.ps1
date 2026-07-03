@@ -26,6 +26,13 @@
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
 
+        # Defer to 235-OneDriveKioskWaste (Priority 235, runs before this scenario at
+        # Priority 265) -- OD_KIOSK_WASTE means OneDrive storage is >=1.5 GB of the 2 GB
+        # Kiosk ceiling (abandoned synced files, not active growth). Recommending F1 here
+        # (grow away from OneDrive) directly contradicts 235's "upgrade for more OneDrive
+        # storage" framing on the same account.
+        if ($priorResults.ContainsKey('OD_KIOSK_WASTE')) { return $null }
+
         $f3Price = Get-SkuMonthlyPrice $userF3
         $f1Price = Get-SkuMonthlyPrice 'M365_F1'
         $delta = $f3Price - $f1Price

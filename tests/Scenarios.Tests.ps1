@@ -2951,6 +2951,35 @@ Describe 'Scenario evaluation -- 265-F3ToF1Downgrade' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario265) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
+
+    It 'Fires for a qualifying F3 user with zero email/OneDrive activity and no prior-result suppression' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK')
+        $ctx.EmailTotal = 0
+        $ctx.ODTotal = 0
+        $results = Invoke-Scenarios -Scenarios @($script:scenario265) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'F3_TO_F1'
+    }
+
+    It 'Defers to 235-OneDriveKioskWaste (OD_KIOSK_WASTE) -- contradictory storage-grow-vs-license-shrink guard' {
+        # 235 runs at Priority 235 (before this scenario's Priority 265), so only 265 can
+        # observe 235's result in priorResults -- the deference must be implemented here,
+        # not in 235, since 235 evaluates before F3_TO_F1 exists. Chain both scenarios in
+        # one Invoke-Scenarios call so priorResults is populated naturally by the engine
+        # (Invoke-Scenarios has no -PriorResults parameter -- it builds priorResults
+        # internally as each scenario in the array evaluates in order).
+        $scenario235 = $script:allScenarios | Where-Object { $_.Tag -eq 'OD_KIOSK_WASTE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK')
+        [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTDESKLESS')
+        $ctx.ODStorageMB = 1800  # >= 1.5 GB -- fires 235's OD_KIOSK_WASTE
+        $ctx.EmailTotal = 0
+        $ctx.ODTotal = 0        # zero OD *activity* (distinct from ODStorageMB) -- would satisfy 265's own gates
+        $results = Invoke-Scenarios -Scenarios @($scenario235, $script:scenario265) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'OD_KIOSK_WASTE' }).Count | Should -Be 1 -Because '235 must still fire on its own'
+        ($results | Where-Object { $_.Tag -eq 'F3_TO_F1' }).Count | Should -Be 0 -Because '265 must defer once OD_KIOSK_WASTE has fired'
+    }
 }
 
 # ============================================================
@@ -5437,5 +5466,661 @@ Describe 'Batch 2 -- 070-DuplicateDetection EXCHANGEARCHIVE_ADDON alias' {
         $results = Invoke-Scenarios -Scenarios @($script:b2s070) -Context $ctx -TenantContext $script:b2Tenant
         $rec = $results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
         if ($rec) { $rec.Metadata.FlaggedSkus | Should -Not -Contain 'EXCHANGEARCHIVE' }
+    }
+}
+
+# ============================================================
+# Batch 4a -- contradiction/guard fixes across 12 scenario files
+# ============================================================
+Describe 'Batch 4a -- 145-BusinessDowngrade disabled-account + shared-mailbox guards' {
+    BeforeAll {
+        $script:b4s145 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $script:b4s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:b4Tenant = New-TestTenantContext
+    }
+
+    It 'Source uses Test-DisabledForRemoval (not a narrow literal DISABLED_ACCOUNT check)' {
+        $src = Get-Content "$script:scenarioDir\145-BusinessDowngrade.ps1" -Raw
+        $src | Should -Match 'Test-DisabledForRemoval \$priorResults'
+    }
+
+    It 'Defers BIZ_BASIC_REVIEW when 010 claims a disabled account via DISABLED_ACCOUNT_REVIEW' {
+        # EXO not connected -> 010 emits DISABLED_ACCOUNT_REVIEW (a Test-DisabledForRemoval tag).
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $bizStdSkus = $script:minimalSkuData.BusinessStandardSkus
+        $stdSku = if ($bizStdSkus.Count -gt 0) { $bizStdSkus[0] } else { 'O365_BUSINESS_PREMIUM' }
+        $ctx.SkuList = @($stdSku)
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $noExoTenant = @{} + $script:b4Tenant
+        $noExoTenant['ExoConnected'] = $false
+        $results = Invoke-Scenarios -Scenarios @($script:b4s010, $script:b4s145) -Context $ctx -TenantContext $noExoTenant
+        @($results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT_REVIEW' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' }).Count | Should -Be 0
+        @($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }).Count | Should -Be 0
+    }
+
+    It 'Does NOT fire BIZ_BASIC_REVIEW for a shared-mailbox identity holding Business Standard' {
+        $ctx = New-BaseUserContext
+        $bizStdSkus = $script:minimalSkuData.BusinessStandardSkus
+        $stdSku = if ($bizStdSkus.Count -gt 0) { $bizStdSkus[0] } else { 'O365_BUSINESS_PREMIUM' }
+        $ctx.SkuList = @($stdSku)
+        $ctx.IsSharedMailbox = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b4s145) -Context $ctx -TenantContext $script:b4Tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'STILL fires BIZ_DOWNGRADE for a normal enabled, non-shared Business Standard web-only user (regression guard)' {
+        $ctx = New-BaseUserContext
+        $bizStdSkus = $script:minimalSkuData.BusinessStandardSkus
+        $stdSku = if ($bizStdSkus.Count -gt 0) { $bizStdSkus[0] } else { 'O365_BUSINESS_PREMIUM' }
+        $ctx.SkuList = @($stdSku)
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b4s145) -Context $ctx -TenantContext $script:b4Tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'BIZ_DOWNGRADE'
+        $results[0].Savings | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Batch 4a -- 180-E5VoiceShelfware Test-DisabledForRemoval guard' {
+    BeforeAll {
+        $script:b4s180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+        $script:b4Tenant = New-TestTenantContext
+    }
+
+    It 'Source uses Test-DisabledForRemoval $priorResults' {
+        $src = Get-Content "$script:scenarioDir\180-E5VoiceShelfware.ps1" -Raw
+        $src | Should -Match 'Test-DisabledForRemoval \$priorResults'
+    }
+
+    It 'Suppresses E5_VOICE when priorResults carries DISABLED_ACCOUNT_REVIEW' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $stubPrior = @{ 'DISABLED_ACCOUNT_REVIEW' = @() }
+        $result = & $script:b4s180.Evaluate $ctx $stubPrior $script:b4Tenant
+        @($result | Where-Object { $_.Tag -eq 'E5_VOICE' }).Count | Should -Be 0
+    }
+
+    It 'Suppresses E5_VOICE when priorResults carries DISABLED_SHARED_MAILBOX' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $stubPrior = @{ 'DISABLED_SHARED_MAILBOX' = @() }
+        $result = & $script:b4s180.Evaluate $ctx $stubPrior $script:b4Tenant
+        @($result | Where-Object { $_.Tag -eq 'E5_VOICE' }).Count | Should -Be 0
+    }
+
+    It 'Suppresses E5_VOICE when priorResults carries INACTIVE_HOLD' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $stubPrior = @{ 'INACTIVE_HOLD' = @() }
+        $result = & $script:b4s180.Evaluate $ctx $stubPrior $script:b4Tenant
+        @($result | Where-Object { $_.Tag -eq 'E5_VOICE' }).Count | Should -Be 0
+    }
+
+    It 'Does NOT suppress E5_VOICE for SHARED_MAILBOX_HOLD (base license stays licensed, reclaim still real)' {
+        # NOTE: Evaluate is invoked directly here (not via Invoke-Scenarios), so the
+        # scenario-level Tag backfill that ScenarioEngine normally applies doesn't run --
+        # 180 never sets rec.Tag explicitly. Assert on the rec being non-null with the
+        # expected No-PSTN savings text instead of on .Tag.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $stubPrior = @{ 'SHARED_MAILBOX_HOLD' = @() }
+        $result = & $script:b4s180.Evaluate $ctx $stubPrior $script:b4Tenant
+        $result | Should -Not -BeNullOrEmpty
+        $result.Text | Should -Match 'No-PSTN variant'
+        $result.Savings | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Batch 4a -- 040-Dormant litigation-hold guard on base DORMANT branch' {
+    BeforeAll {
+        $script:b4s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:b4Tenant = New-TestTenantContext
+    }
+
+    function script:New-B4BaseDormantContext {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsLicensed = $true
+        $ctx.IsRoomOrEquipment = $false
+        $ctx.IsSharedMailbox = $false
+        $ctx.DaysSinceSignIn = 400
+        $ctx.AnnualCost = 100.00
+        $ctx.EmailSend = 0; $ctx.EmailReceive = 20   # <=100, avoids SHARED_MBX_CANDIDATE shape
+        $ctx.MailboxSizeMB = 50                       # <=100, avoids SHARED_MBX_CANDIDATE shape
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+        $ctx.HasAnyActivity = $false
+        $ctx.HasRecentNonInteractive = $false
+        $ctx.IsAdmin = $false
+        return $ctx
+    }
+
+    It 'Base DORMANT rec is demoted to Review confidence + hold-warning text when on litigation hold' {
+        $ctx = New-B4BaseDormantContext
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b4s040) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+        $rec.Text | Should -Match 'litigation hold'
+        $rec.Text | Should -Match '30-day grace period'
+        $rec.Text | Should -Not -Match 'The license may be a candidate for removal or reassignment\.'
+    }
+
+    It 'Base DORMANT rec stays High confidence with original removal wording when NOT on litigation hold' {
+        $ctx = New-B4BaseDormantContext
+        $ctx.IsLitigationHold = $false
+        $results = Invoke-Scenarios -Scenarios @($script:b4s040) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match 'The license may be a candidate for removal or reassignment\.'
+        $rec.Text | Should -Not -Match 'litigation hold'
+    }
+}
+
+Describe 'Batch 4a -- 050-NoActivity litigation-hold guard on flat-removal branch' {
+    BeforeAll {
+        $script:b4s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:b4Tenant = New-TestTenantContext
+    }
+
+    function script:New-B4FlatRemovalContext {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $true
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsRoomOrEquipment = $false
+        $ctx.IsDormant = $false
+        $ctx.HasAnyActivity = $false
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.AnnualCost = 400
+        $ctx.DaysSinceSignIn = 45   # >=30, avoids the recent-sign-in right-size branch
+        $ctx.HasCpcEnterprise = $false
+        $ctx.CpcStatus = ''
+        return $ctx
+    }
+
+    It 'Demotes Confidence to Review and appends hold warning when on litigation hold' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b4s050) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'litigation hold.*30-day grace period'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+    }
+
+    It 'Stays High confidence with no hold warning when NOT on litigation hold' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.IsLitigationHold = $false
+        $results = Invoke-Scenarios -Scenarios @($script:b4s050) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -Match 'litigation hold'
+    }
+}
+
+Describe 'Batch 4a -- 135-ForwardingMailbox litigation-hold guard (both branches)' {
+    BeforeAll {
+        $script:b4s135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $script:b4Tenant = New-TestTenantContext
+    }
+
+    It 'Dormant/no-sign-in branch: demotes Confidence to Review + hold warning when on hold' {
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'external@othertenant.com'
+        $ctx.AnnualCost = 100
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b4s135) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'litigation hold'
+        $rec.Text | Should -Match '30-day grace period'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+    }
+
+    It 'Dormant/no-sign-in branch: stays Medium confidence with no hold warning when NOT on hold' {
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'external@othertenant.com'
+        $ctx.AnnualCost = 100
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $ctx.IsLitigationHold = $false
+        $results = Invoke-Scenarios -Scenarios @($script:b4s135) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Not -Match 'litigation hold'
+    }
+
+    It 'Low-activity branch: demotes Confidence to Review + hold warning when on hold' {
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'external@othertenant.com'
+        $ctx.AnnualCost = 100
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.IsDormant = $false
+        $ctx.EmailIntensity = 'Low'
+        $ctx.DeliverAndForward = $false
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b4s135) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'litigation hold'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+    }
+
+    It 'Low-activity branch: stays Medium confidence with no hold warning when NOT on hold' {
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'external@othertenant.com'
+        $ctx.AnnualCost = 100
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.IsDormant = $false
+        $ctx.EmailIntensity = 'Low'
+        $ctx.DeliverAndForward = $false
+        $ctx.IsLitigationHold = $false
+        $results = Invoke-Scenarios -Scenarios @($script:b4s135) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Not -Match 'litigation hold'
+    }
+}
+
+Describe 'Batch 4a -- 010-DisabledAccount SPB hold caveat + shared-mailbox size/archive guards' {
+    BeforeAll {
+        $script:b4s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:b4Tenant = New-TestTenantContext
+    }
+
+    It 'FIX1: SPB-only litigation-hold account routes to the caveated (non-Enterprise) INACTIVE_HOLD text' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsLicensed = $true
+        $ctx.IsLitigationHold = $true
+        $ctx.IsSharedMailbox = $false
+        $ctx.SkuList = @('SPB')
+        $results = Invoke-Scenarios -Scenarios @($script:b4s010) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Microsoft documentation is inconsistent on Business Premium support'
+        $rec.Text | Should -Not -Match 'qualifying Enterprise / Education / Government subscription'
+    }
+
+    It 'FIX1 regression guard: a true Enterprise SKU (SPE_E3) still routes to the confident branch' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsLicensed = $true
+        $ctx.IsLitigationHold = $true
+        $ctx.IsSharedMailbox = $false
+        $ctx.SkuList = @('SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:b4s010) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'qualifying Enterprise / Education / Government subscription'
+        $rec.Text | Should -Not -Match 'Microsoft documentation is inconsistent on Business Premium support'
+    }
+
+    It 'FIX2a: disabled shared mailbox over 50 GB gets Savings=0 Tier=2 over-50GB text, not full-savings removal' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsLicensed = $true
+        $ctx.IsLitigationHold = $false
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 60000
+        $ctx.ArchiveStatus = 'None'
+        $results = Invoke-Scenarios -Scenarios @($script:b4s010) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+        $rec.Text | Should -Match 'over 50 GB'
+        $rec.Text | Should -Match 'Plan 2'
+        $rec.Savings | Should -Not -Be $ctx.AnnualCost
+    }
+
+    It 'FIX2b: disabled shared mailbox with active archive (under 50 GB) gets Savings=0 Tier=2 archive text' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsLicensed = $true
+        $ctx.IsLitigationHold = $false
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 10000
+        $ctx.ArchiveStatus = 'Active'
+        $results = Invoke-Scenarios -Scenarios @($script:b4s010) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+        $rec.Text | Should -Match 'active in-place archive'
+        $rec.Text | Should -Match 'Removing the license will disable the archive'
+        $rec.Savings | Should -Not -Be $ctx.AnnualCost
+    }
+
+    It 'FIX2 regression guard: disabled shared mailbox under 50 GB with no active archive still falls through to pre-existing branches' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsLicensed = $true
+        $ctx.IsLitigationHold = $false
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 10000
+        $ctx.ArchiveStatus = 'None'
+        $ctx.AnnualCost = 100
+        $results = Invoke-Scenarios -Scenarios @($script:b4s010) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        # Falls through to the "without MDO concern" branch -- full savings, not the new guards
+        $rec.Savings | Should -Be $ctx.AnnualCost
+        $rec.Text | Should -Not -Match 'over 50 GB'
+        $rec.Text | Should -Not -Match 'active in-place archive'
+    }
+}
+
+Describe 'Batch 4a -- 020-SharedMailbox active-archive precedence over MDO-swap' {
+    BeforeAll {
+        $script:b4s020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $script:b4Tenant = New-TestTenantContext
+    }
+
+    function script:New-B4SharedMbxContext {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'shared@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsLicensed = $true
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.MailboxSizeMB = 10000   # under 50 GB
+        $ctx.IsLitigationHold = $false
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $ctx.MdoPolicyCoverage = 'SafeLinks:Default'
+        $ctx.AnnualCost = 100
+        return $ctx
+    }
+
+    It 'Active archive takes precedence: returns the archive-preserving rec (Savings=0), not the MDO-swap rec' {
+        $ctx = New-B4SharedMbxContext
+        $ctx.ArchiveStatus = 'Active'
+        $results = Invoke-Scenarios -Scenarios @($script:b4s020) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Exchange Online Plan 2'
+        $rec.Text | Should -Not -Match 'Defender for Office 365 P1 add-on'
+        $rec.Savings | Should -Be 0
+    }
+
+    It 'Regression guard: without an active archive, the same MDO-covered mailbox still gets the MDO-swap rec' {
+        $ctx = New-B4SharedMbxContext
+        $ctx.ArchiveStatus = 'None'
+        $results = Invoke-Scenarios -Scenarios @($script:b4s020) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Defender for Office 365 P1 add-on'
+        $mdoP1Annual = [math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2)
+        $rec.Savings | Should -Be ([math]::Max(0, $ctx.AnnualCost - $mdoP1Annual))
+    }
+}
+
+Describe 'Batch 4a -- 105-TeamsPhone CALLING_PLAN_SHELFWARE dormancy suppression + wording fixes' {
+    BeforeAll {
+        $script:b4s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $script:b4Tenant = New-TestTenantContext
+        $script:b4Tenant.SkuData = $script:minimalSkuData
+    }
+
+    function script:New-B4CallingPlanContext {
+        $ctx = New-BaseUserContext
+        $callingPlanSkus = @($script:minimalSkuData.CallingPlanSkus)
+        $cpSku = ($callingPlanSkus | Where-Object { $_ -ne 'MCOPSTNC' } | Select-Object -First 1)
+        if (-not $cpSku) { $cpSku = 'MCOPSTN1' }
+        $ctx.SkuList = @($cpSku)
+        $ctx.Teams = $true
+        $ctx.TeamsCalls = 0
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        return $ctx
+    }
+
+    It 'Fires CALLING_PLAN_SHELFWARE when priorResults is empty' {
+        $ctx = New-B4CallingPlanContext
+        $results = Invoke-Scenarios -Scenarios @($script:b4s105) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Suppresses CALLING_PLAN_SHELFWARE when DORMANT already fired' {
+        $ctx = New-B4CallingPlanContext
+        $stubPrior = @{ 'DORMANT' = @() }
+        $result = & $script:b4s105.Evaluate $ctx $stubPrior $script:b4Tenant
+        @($result | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'Suppresses CALLING_PLAN_SHELFWARE when DORMANT_ADMIN already fired' {
+        $ctx = New-B4CallingPlanContext
+        $stubPrior = @{ 'DORMANT_ADMIN' = @() }
+        $result = & $script:b4s105.Evaluate $ctx $stubPrior $script:b4Tenant
+        @($result | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'Suppresses CALLING_PLAN_SHELFWARE when AUTOMATION_ACCOUNT already fired' {
+        $ctx = New-B4CallingPlanContext
+        $stubPrior = @{ 'AUTOMATION_ACCOUNT' = @() }
+        $result = & $script:b4s105.Evaluate $ctx $stubPrior $script:b4Tenant
+        @($result | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'Suppresses CALLING_PLAN_SHELFWARE when NO_ACTIVITY already fired' {
+        $ctx = New-B4CallingPlanContext
+        $stubPrior = @{ 'NO_ACTIVITY' = @() }
+        $result = & $script:b4s105.Evaluate $ctx $stubPrior $script:b4Tenant
+        @($result | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'Suppresses CALLING_PLAN_SHELFWARE when BACKGROUND_SYNC already fired' {
+        $ctx = New-B4CallingPlanContext
+        $stubPrior = @{ 'BACKGROUND_SYNC' = @() }
+        $result = & $script:b4s105.Evaluate $ctx $stubPrior $script:b4Tenant
+        @($result | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'Suppresses CALLING_PLAN_SHELFWARE when NEVER_SIGNED_IN already fired' {
+        $ctx = New-B4CallingPlanContext
+        $stubPrior = @{ 'NEVER_SIGNED_IN' = @() }
+        $result = & $script:b4s105.Evaluate $ctx $stubPrior $script:b4Tenant
+        @($result | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'The "Teams Phone without calling plan" branch is unaffected by the dormancy guard (still fires with DORMANT present)' {
+        $ctx = New-BaseUserContext
+        $teamsPhoneSkus = @($script:minimalSkuData.TeamsPhoneSkus)
+        $tpSku = if ($teamsPhoneSkus.Count -gt 0) { $teamsPhoneSkus[0] } else { 'MCOEV' }
+        $ctx.SkuList = @($tpSku)
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $stubPrior = @{ 'DORMANT' = @() }
+        $result = & $script:b4s105.Evaluate $ctx $stubPrior $script:b4Tenant
+        $rec = $result | Where-Object { $_.Text -match 'no Microsoft Calling Plan detected' }
+        $rec | Should -Not -BeNullOrEmpty
+    }
+
+    It 'FIX2: "Teams Phone without calling plan" text includes Teams Phone Mobile alongside Direct Routing / Operator Connect' {
+        $ctx = New-BaseUserContext
+        $teamsPhoneSkus = @($script:minimalSkuData.TeamsPhoneSkus)
+        $tpSku = if ($teamsPhoneSkus.Count -gt 0) { $teamsPhoneSkus[0] } else { 'MCOEV' }
+        $ctx.SkuList = @($tpSku)
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $results = Invoke-Scenarios -Scenarios @($script:b4s105) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Text -match 'no Microsoft Calling Plan detected' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Direct Routing'
+        $rec.Text | Should -Match 'Operator Connect'
+        $rec.Text | Should -Match 'Teams Phone Mobile'
+    }
+
+    It 'FIX2: non-human TEAMS_PHONE_RIGHTSIZE text uses "Teams Shared Space" (not the old "Teams Shared Devices")' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxType = 'SharedMailbox'
+        $results = Invoke-Scenarios -Scenarios @($script:b4s105) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Teams Shared Space'
+        $rec.Text | Should -Not -Match 'Teams Shared Devices'
+    }
+}
+
+Describe 'Batch 4a -- 276-StandaloneAppsReview single-claimant deference to 070' {
+    BeforeAll {
+        $script:b4s276 = $script:allScenarios | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }
+        $script:b4s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:b4Tenant = New-TestTenantContext
+    }
+
+    function script:New-B4StandaloneAppsContext {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        return $ctx
+    }
+
+    It 'Defers (returns null) when 070 already flagged OFFICESUBSCRIPTION as duplicate-of-suite' {
+        $ctx = New-B4StandaloneAppsContext
+        $results070 = Invoke-Scenarios -Scenarios @($script:b4s070) -Context $ctx -TenantContext $script:b4Tenant
+        $dup070 = $results070 | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
+        $dup070 | Should -Not -BeNullOrEmpty
+        $dup070.Metadata.FlaggedSkus | Should -Contain 'OFFICESUBSCRIPTION'
+
+        $tagKey = $dup070.Tag
+        $stubPrior = @{ $tagKey = @($dup070) }
+        $result276 = & $script:b4s276.Evaluate $ctx $stubPrior $script:b4Tenant
+        @($result276 | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }).Count | Should -Be 0
+    }
+
+    It 'STILL fires when priorResults has no DUPLICATE/DUPLICATE_REVIEW entry (regression guard)' {
+        $ctx = New-B4StandaloneAppsContext
+        $results = Invoke-Scenarios -Scenarios @($script:b4s276) -Context $ctx -TenantContext $script:b4Tenant
+        @($results | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }).Count | Should -Be 1
+    }
+
+    It 'STILL fires when FlaggedSkus exists but does not contain this appSku (scoped deference, not blanket)' {
+        # NOTE: Evaluate is invoked directly here, bypassing ScenarioEngine's Tag backfill --
+        # 276 never sets rec.Tag explicitly. Assert on non-null result + text instead of .Tag.
+        $ctx = New-B4StandaloneAppsContext
+        $otherRec = [Recommendation]::new()
+        $otherRec.Tag = 'DUPLICATE'
+        $otherRec.Metadata = @{ FlaggedSkus = [string[]]@('VISIOCLIENT') }
+        $stubPrior = @{ 'DUPLICATE' = @($otherRec) }
+        $result = & $script:b4s276.Evaluate $ctx $stubPrior $script:b4Tenant
+        $result | Should -Not -BeNullOrEmpty
+        $result.Text | Should -Match 'web/mobile'
+    }
+}
+
+Describe 'Batch 4a -- 225-IntuneShelfware unutilized branch requires confirmed nonzero device count' {
+    BeforeAll {
+        $script:b4s225 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' }
+        $script:b4Tenant = New-TestTenantContext
+    }
+
+    function script:New-B4IntuneWebOnlyContext {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('INTUNE_A')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('INTUNE_A') | Out-Null
+        $ctx.UsesDesktop = $false; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesMobile = $false
+        $ctx.UsesWeb = $true
+        return $ctx
+    }
+
+    It 'Does NOT fire the "unutilized" rec when the user has nonzero enrolled devices but ManagedDevicesLoaded=false (unverifiable)' {
+        $ctx = New-B4IntuneWebOnlyContext
+        $ctx.ManagedDeviceCount = 3
+        $tenant = @{} + $script:b4Tenant
+        $tenant['ManagedDevicesLoaded'] = $false
+        $results = Invoke-Scenarios -Scenarios @($script:b4s225) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Text -match 'unutilized' }
+        $rec | Should -BeNullOrEmpty
+    }
+
+    It 'Does NOT fire the "unutilized" rec when ManagedDeviceCount=0 (handled by the sibling zero-device branch instead)' {
+        $ctx = New-B4IntuneWebOnlyContext
+        $ctx.ManagedDeviceCount = 0
+        $tenant = @{} + $script:b4Tenant
+        $tenant['ManagedDevicesLoaded'] = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b4s225) -Context $ctx -TenantContext $tenant
+        $unutilized = $results | Where-Object { $_.Text -match 'unutilized' }
+        $unutilized | Should -BeNullOrEmpty
+        $zeroDevice = $results | Where-Object { $_.Text -match '0 enrolled devices' }
+        $zeroDevice | Should -Not -BeNullOrEmpty
+        $zeroDevice.Tier | Should -Be 2
+    }
+
+    It 'Fires the "unutilized" rec when ManagedDevicesLoaded=true AND ManagedDeviceCount>0 (true positive)' {
+        $ctx = New-B4IntuneWebOnlyContext
+        $ctx.ManagedDeviceCount = 1
+        $tenant = @{} + $script:b4Tenant
+        $tenant['ManagedDevicesLoaded'] = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b4s225) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Text -match 'unutilized' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 2
+    }
+}
+
+Describe 'Batch 4a -- 227-IntuneEnrollmentGap DEVICE_ACCOUNT deference' {
+    BeforeAll {
+        $script:b4s227 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }
+        $script:b4Tenant = New-TestTenantContext
+        $script:b4Tenant.ManagedDevicesLoaded = $true
+    }
+
+    function script:New-B4EnrollmentGapContext {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsRoomOrEquipment = $false
+        $ctx.IsPhoneResource = $false
+        $ctx.ManagedDeviceCount = 1
+        $ctx.SkuList = @('SPE_E1')   # no Intune entitlement
+        $ctx.Capabilities = @{}
+        return $ctx
+    }
+
+    It 'Does NOT fire when priorResults already carries DEVICE_ACCOUNT' {
+        $ctx = New-B4EnrollmentGapContext
+        $stubPrior = @{ 'DEVICE_ACCOUNT' = @() }
+        $result = & $script:b4s227.Evaluate $ctx $stubPrior $script:b4Tenant
+        @($result | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }).Count | Should -Be 0
+    }
+
+    It 'STILL fires when priorResults has no DEVICE_ACCOUNT key (regression guard)' {
+        $ctx = New-B4EnrollmentGapContext
+        $results = Invoke-Scenarios -Scenarios @($script:b4s227) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match "tenant's license pool"
     }
 }

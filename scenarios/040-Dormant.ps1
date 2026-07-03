@@ -94,10 +94,23 @@
             $retentionNote = if ([int]$daysSinceSignIn -gt 365) {
                 ' Note: the last-sign-in date comes from the Entra signInActivity property, which is retained for the life of the account -- dates older than a year remain reliable, though the property only reflects sign-in attempts recorded since April 2020.'
             } else { '' }
+            # Litigation-hold guard: removing a license from a mailbox under litigation hold
+            # triggers Microsoft's 30-day grace period, after which content is permanently
+            # deleted -- the account remaining enabled does not change this. 010 and 020
+            # enforce the same guard for their own populations (disabled accounts and shared
+            # mailboxes); the SHARED_MBX_CANDIDATE sub-tag above enforces it within this file.
+            # The base DORMANT branch below is the one path in this scenario that was missing
+            # the check, so a dormant, enabled, hold-bound user got unqualified "candidate for
+            # removal" advice at full-confidence/full-savings with no hold warning at all.
+            $removalNote = if ($ctx.IsLitigationHold) {
+                " This mailbox is on litigation hold -- removing the license before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which content is permanently deleted. Review the hold before any license change; the license may need to remain in place until it is."
+            } else {
+                " The license may be a candidate for removal or reassignment."
+            }
             $baseRec = [Recommendation]::new()
-            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote The license may be a candidate for removal or reassignment.$policyWarning$costSuffix$retentionNote"
+            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$costSuffix$retentionNote"
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
-            $baseRec.Confidence = 'High'
+            $baseRec.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'High' }
             $baseRec.Tier       = 1
         }
 
