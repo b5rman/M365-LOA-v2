@@ -10,17 +10,42 @@
 
         if (-not $ctx.IsLicensed) {
             $rec = [Recommendation]::new()
-            $rec.Text = "$($ctx.MailboxType) - no user license assigned. Room/Equipment mailboxes typically require only a Teams Rooms license for booking or calling features."
+            $rec.Text = "$($ctx.MailboxType) - no user license assigned. Booking-only resource mailboxes require no license; a Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in with this account."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             return $rec
         }
 
         # Check for mixed room + non-room SKUs
         $roomSkuPatterns = @("MEETING_ROOM","MTR_PREM","MCOCAP","Microsoft_Teams_Rooms")
-        $userRoomSkus    = @($ctx.SkuList | Where-Object { $rn = $_; @($roomSkuPatterns | Where-Object { $rn -match $_ }).Count -gt 0 })
+        # Calling-plan / Teams Phone add-ons are explicitly permitted alongside Teams Rooms
+        # Basic/Pro for PSTN calling (learn.microsoft.com/microsoftteams/rooms/rooms-licensing)
+        # -- treat them as room-permitted, not as a removable non-room SKU.
+        $callingPlanSkus = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.CallingPlanSkus) { $tenant.SkuData.CallingPlanSkus } else { $null }
+        $teamsPhoneSkus  = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.TeamsPhoneSkus)  { $tenant.SkuData.TeamsPhoneSkus }  else { $null }
+        $isRoomPermittedSku = {
+            param($sku)
+            if (@($roomSkuPatterns | Where-Object { $sku -match $_ }).Count -gt 0) { return $true }
+            if ($callingPlanSkus -and $callingPlanSkus.Contains($sku)) { return $true }
+            if ($teamsPhoneSkus -and $teamsPhoneSkus.Contains($sku)) { return $true }
+            return $false
+        }
+        $userRoomSkus    = @($ctx.SkuList | Where-Object { & $isRoomPermittedSku $_ })
         # No price filter on detection: a non-room SKU missing from the pricing CSV is still
         # a licensing concern on a resource account. Price only gates the savings figure.
-        $userNonRoomSkus = @($ctx.SkuList | Where-Object { $rn = $_; @($roomSkuPatterns | Where-Object { $rn -match $_ }).Count -eq 0 })
+        # Exchange Online Plan 2 is legitimately required once the mailbox exceeds the 50 GB
+        # Plan 1 ceiling (learn.microsoft.com Exchange Online limits, resource-mailbox footnote)
+        # -- unknown size is treated the same as over-limit (mirrors 020-SharedMailbox.ps1's
+        # unknown-size branch) so a missing usage row never causes a false "remove Plan 2" rec.
+        $exoPlan2Skus  = @("EXCHANGEENTERPRISE","EXCHANGE_S_ENTERPRISE")
+        $mbSizeMB      = $ctx.MailboxSizeMB
+        $mailboxOver50GbOrUnknown = ($null -eq $mbSizeMB) -or ($mbSizeMB -ge 51200)
+        $isRoomOrSizeJustifiedSku = {
+            param($sku)
+            if (& $isRoomPermittedSku $sku) { return $true }
+            if ($mailboxOver50GbOrUnknown -and $exoPlan2Skus -contains $sku) { return $true }
+            return $false
+        }
+        $userNonRoomSkus = @($ctx.SkuList | Where-Object { -not (& $isRoomOrSizeJustifiedSku $_) })
 
         if ($userNonRoomSkus.Count -gt 0 -and $userRoomSkus.Count -gt 0) {
             $nonRoomFriendly = ($userNonRoomSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "

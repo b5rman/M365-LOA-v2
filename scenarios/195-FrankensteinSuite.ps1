@@ -41,20 +41,76 @@
                 $bizPremPrice = Get-SkuMonthlyPrice "SPB"
                 $e3Price = Get-SkuMonthlyPrice "SPE_E3"
                 $fBaseName = Resolve-SkuFriendlyName $userFSku
+
+                # Not every add-on the user carries is actually included in a target suite
+                # (e.g. Copilot, Teams Premium, Visio, Project are NOT part of E3 or Business
+                # Premium). Only the add-ons genuinely covered by the target suite justify a
+                # "consolidate into 1 SKU" claim -- the rest would keep billing separately on
+                # top of the suite. Split the user's non-F-series SKUs into covered/uncovered
+                # sets per target suite (data-driven via SuiteIncludes/SkuCoverageAliases,
+                # the pattern used by 070-DuplicateDetection) so the comparison and rec text
+                # reflect what actually consolidates.
+                $suiteIncludes      = if ($tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { @{} }
+                $skuCoverageAliases = if ($tenant.SkuData) { $tenant.SkuData.SkuCoverageAliases } else { @{} }
+                $userAddOnSkus      = @($ctx.SkuList | Where-Object { $_ -ne $userFSku })
+
+                # Components genuinely included in each candidate target suite (data-driven
+                # via SuiteIncludes/SkuCoverageAliases, the pattern used by
+                # 070-DuplicateDetection) -- resolves aliased standalone SKU part numbers to
+                # their canonical form before checking suite membership.
+                $e3Components  = if ($suiteIncludes -and $suiteIncludes.ContainsKey('SPE_E3')) { $suiteIncludes['SPE_E3'] } else { @() }
+                $spbComponents = if ($suiteIncludes -and $suiteIncludes.ContainsKey('SPB')) { $suiteIncludes['SPB'] } else { @() }
+
                 if ($ctx.MonthlyCost -ge $e3Price -and $e3Price -gt 0) {
-                    # Cost meets or exceeds E3 - always recommend E3
-                    $rec = [Recommendation]::new()
-                    $rec.Tag = 'FRANKENSTEIN_FRONTLINE'
-                    $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate into 1 SKU with full desktop apps and 1 TB OneDrive is an option."
-                    $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
-                    $results.Add($rec)
+                    # Cost meets or exceeds E3 - only worth recommending E3 if the add-ons
+                    # driving that cost are actually consolidatable into E3.
+                    $uncoveredAddOns = @($userAddOnSkus | Where-Object {
+                        $sku = $_
+                        $canonical = if ($skuCoverageAliases -and $skuCoverageAliases.ContainsKey($sku)) { $skuCoverageAliases[$sku] } else { $null }
+                        -not ($e3Components -contains $sku) -and -not ($canonical -and $e3Components -contains $canonical)
+                    })
+                    [decimal]$uncoveredAddOnCost = 0
+                    foreach ($sku in $uncoveredAddOns) { $uncoveredAddOnCost += Get-SkuMonthlyPrice $sku }
+                    $uncoveredAddOnCost = [math]::Round($uncoveredAddOnCost, 2)
+                    $consolidatableCost = [math]::Round($ctx.MonthlyCost - $uncoveredAddOnCost, 2)
+
+                    if ($consolidatableCost -ge $e3Price) {
+                        $rec = [Recommendation]::new()
+                        $rec.Tag = 'FRANKENSTEIN_FRONTLINE'
+                        if ($uncoveredAddOns.Count -gt 0) {
+                            $uncoveredNames = ($uncoveredAddOns | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
+                            $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo. Excluding $uncoveredNames ($([char]0x20AC)$($uncoveredAddOnCost.ToString('N2'))/mo, not included in E3), the remaining $([char]0x20AC)$($consolidatableCost.ToString('N2'))/mo still meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate the E3-covered add-ons into 1 SKU with full desktop apps and 1 TB OneDrive is an option -- $uncoveredNames would remain as separate add-on cost on top of E3."
+                        } else {
+                            $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate into 1 SKU with full desktop apps and 1 TB OneDrive is an option."
+                        }
+                        $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                        $results.Add($rec)
+                    }
                 } elseif ($bizPremPrice -gt 0 -and $ctx.MonthlyCost -gt $bizPremPrice -and $tenantFamily -ne 'Enterprise') {
-                    # Exceeds Business Premium - recommend BP (non-Enterprise tenants only)
-                    $rec = [Recommendation]::new()
-                    $rec.Tag = 'FRANKENSTEIN_FRONTLINE'
-                    $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which exceeds Business Premium ($([char]0x20AC)$($bizPremPrice.ToString('N2'))/mo). Upgrading to Business Premium to unlock full desktop apps and 1 TB storage may be worth considering. Note: Business SKUs are limited to 300-seat tenants. $crossFamilyNote"
-                    $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
-                    $results.Add($rec)
+                    # Exceeds Business Premium - recommend BP (non-Enterprise tenants only),
+                    # same add-on-coverage guard against SPB's SuiteIncludes.
+                    $uncoveredAddOns = @($userAddOnSkus | Where-Object {
+                        $sku = $_
+                        $canonical = if ($skuCoverageAliases -and $skuCoverageAliases.ContainsKey($sku)) { $skuCoverageAliases[$sku] } else { $null }
+                        -not ($spbComponents -contains $sku) -and -not ($canonical -and $spbComponents -contains $canonical)
+                    })
+                    [decimal]$uncoveredAddOnCost = 0
+                    foreach ($sku in $uncoveredAddOns) { $uncoveredAddOnCost += Get-SkuMonthlyPrice $sku }
+                    $uncoveredAddOnCost = [math]::Round($uncoveredAddOnCost, 2)
+                    $consolidatableCost = [math]::Round($ctx.MonthlyCost - $uncoveredAddOnCost, 2)
+
+                    if ($consolidatableCost -gt $bizPremPrice) {
+                        $rec = [Recommendation]::new()
+                        $rec.Tag = 'FRANKENSTEIN_FRONTLINE'
+                        if ($uncoveredAddOns.Count -gt 0) {
+                            $uncoveredNames = ($uncoveredAddOns | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
+                            $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo. Excluding $uncoveredNames ($([char]0x20AC)$($uncoveredAddOnCost.ToString('N2'))/mo, not included in Business Premium), the remaining $([char]0x20AC)$($consolidatableCost.ToString('N2'))/mo still exceeds Business Premium ($([char]0x20AC)$($bizPremPrice.ToString('N2'))/mo). Upgrading to Business Premium to unlock full desktop apps and 1 TB storage may be worth considering -- $uncoveredNames would remain as separate add-on cost on top of Business Premium. Note: Business SKUs are limited to 300-seat tenants. $crossFamilyNote"
+                        } else {
+                            $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which exceeds Business Premium ($([char]0x20AC)$($bizPremPrice.ToString('N2'))/mo). Upgrading to Business Premium to unlock full desktop apps and 1 TB storage may be worth considering. Note: Business SKUs are limited to 300-seat tenants. $crossFamilyNote"
+                        }
+                        $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                        $results.Add($rec)
+                    }
                 }
             }
         }
@@ -76,7 +132,7 @@
                 foreach ($addon in $userBizAddons) { $addonTotal += Get-SkuMonthlyPrice $addon }
                 $totalAlaCartePrice = $stdPrice + $addonTotal
                 $bpInvPrice = Get-SkuMonthlyPrice "SPB"
-                if ($totalAlaCartePrice -ge $bpInvPrice -and $bpInvPrice -gt 0) {
+                if ($totalAlaCartePrice -gt $bpInvPrice -and $bpInvPrice -gt 0) {
                     $bpInvSavings = [math]::Round(($totalAlaCartePrice - $bpInvPrice) * 12, 2)
                     $addonNames = ($userBizAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
                     $rec = [Recommendation]::new()

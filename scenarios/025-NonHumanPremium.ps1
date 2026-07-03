@@ -34,17 +34,27 @@
             ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
         $nhType = if ($ctx.IsSharedMailbox) { "Shared Mailbox" } else { $ctx.MailboxType }
         $exo2Price = Get-SkuMonthlyPrice "EXCHANGEENTERPRISE"
-        $nhSavingsAnnual = [math]::Round(($ctx.MonthlyCost - $exo2Price) * 12, 2)
 
         $rec = [Recommendation]::new()
-        if ($nhSavingsAnnual -gt 0) {
-            $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2'))/yr"
-            $rec.Savings = $nhSavingsAnnual
-        } else {
-            $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+        if ($exo2Price -le 0) {
+            # Get-SkuMonthlyPrice returns 0.00 for a SKU missing from M365SkuPricing.csv --
+            # without this guard, the savings calc below would treat the target as free and
+            # inflate savings to the full annual cost (matches 160-RoomEquipment's pattern).
+            $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 instead (no pricing data available for EXCHANGEENTERPRISE -- verify cost before acting). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
             $rec.Savings = 0
+            $rec.Confidence = 'Review'
+        } else {
+            $nhSavingsAnnual = [math]::Round(($ctx.MonthlyCost - $exo2Price) * 12, 2)
+            if ($nhSavingsAnnual -gt 0) {
+                $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2'))/yr"
+                $rec.Savings = $nhSavingsAnnual
+            } else {
+                $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                $rec.Savings = 0
+            }
+            $rec.Confidence = 'High'
         }
-        $rec.Confidence = 'High'; $rec.Tier = 2
+        $rec.Tier = 2
         return $rec
     }
 }

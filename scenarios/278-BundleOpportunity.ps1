@@ -44,7 +44,10 @@
             $kioskPrice = Get-SkuMonthlyPrice "EXCHANGEDESKLESS"
             $appCost = Get-SkuMonthlyPrice $appSku
             $combinedCost = $kioskPrice + $appCost
+            # M365_BUSINESS_STANDARD is the current Business Standard partnumber;
+            # O365_BUSINESS_PREMIUM is the prepaid-legacy alias kept as fallback.
             $bizStdPrice = Get-SkuMonthlyPrice "M365_BUSINESS_STANDARD"
+            if ($bizStdPrice -le 0) { $bizStdPrice = Get-SkuMonthlyPrice "O365_BUSINESS_PREMIUM" }
             if ($combinedCost -gt $bizStdPrice -and $bizStdPrice -gt 0) {
                 $savings = [math]::Round($combinedCost - $bizStdPrice, 2)
                 $annualSavings = [math]::Round($savings * 12, 2)
@@ -63,7 +66,10 @@
             $exoP1Price = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
             $appCost = Get-SkuMonthlyPrice $appSku
             $combined = $exoP1Price + $appCost
+            # M365_BUSINESS_STANDARD is the current Business Standard partnumber;
+            # O365_BUSINESS_PREMIUM is the prepaid-legacy alias kept as fallback.
             $bizStdPrice = Get-SkuMonthlyPrice "M365_BUSINESS_STANDARD"
+            if ($bizStdPrice -le 0) { $bizStdPrice = Get-SkuMonthlyPrice "O365_BUSINESS_PREMIUM" }
             if ($combined -gt $bizStdPrice -and $bizStdPrice -gt 0) {
                 $savings = [math]::Round($combined - $bizStdPrice, 2)
                 $annSavings = [math]::Round($savings * 12, 2)

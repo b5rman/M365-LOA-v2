@@ -79,7 +79,7 @@
             if ($caCount  -gt 0) { $parts += "$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
             if ($mdoCount -gt 0) { $parts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
             $scopeFragment = " -- in scope of $($parts -join ' + ')"
-            $pathFragment  = ' Typical path: scope-exclude (CA can''t enforce on non-interactive accounts); alternative: license up with Entra ID P1 + MDO P1.'
+            $pathFragment  = ' Typical path: exclude the account from CA/MDO policy scope (device-managed accounts don''t need full CA/MDO coverage); alternative: license up with Entra ID P1 + MDO P1 if scope exclusion isn''t feasible.'
         }
 
         # 3. Action conditional on device state

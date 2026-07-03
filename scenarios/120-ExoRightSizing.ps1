@@ -1,6 +1,7 @@
 # 120-ExoRightSizing.ps1 - Exchange Online Plan 2 -> Plan 1 downgrade
 # Source: M365-LOA.ps1 lines 5144-5160
-# Guards: no suite with EXO, mailbox < 50 GB, not high intensity, not litigation hold
+# Guards: no suite with EXO, mailbox < 45 GB (matches 170's Plan 1 warning threshold),
+#         not high intensity, not litigation hold, not in Exchange-workload DLP scope (Review)
 # Data-absent fallback: EXO PLAN 2 REVIEW when mailbox/email data missing
 @{
     Tag = 'EXO_RIGHTSIZE'; Category = 'EXO Right-Sizing'; Tier = 2; Confidence = 'Medium'; Priority = 120
@@ -46,7 +47,13 @@
             # For non-auto-expanding archives we don't have the actual size (would require a
             # per-mailbox EXO call), so we drop confidence to Review and warn the consultant
             # about the 50 GB ceiling. Verifying size manually is the consultant's call.
-            if ($null -ne $mbSizeMB -and $mbSizeMB -lt 51200 -and $ctx.EmailIntensity -ne "High" -and -not $ctx.IsLitigationHold -and -not $ctx.AutoExpandingArchive) {
+            #
+            # Size gate: 46080 MB (45 GB) -- matches 170-StorageWarnings.ps1's own Plan 1
+            # "approaching ceiling" threshold EXACTLY (>=46080 triggers MAILBOX_STORAGE there).
+            # Recommending a downgrade into Plan 1 at, say, 47 GB would land the user directly
+            # inside 170's warning band on the very next audit run -- the two scenarios must
+            # agree on where "fits Plan 1 comfortably" ends.
+            if ($null -ne $mbSizeMB -and $mbSizeMB -lt 46080 -and $ctx.EmailIntensity -ne "High" -and -not $ctx.IsLitigationHold -and -not $ctx.AutoExpandingArchive) {
                 $exo2Price = Get-SkuMonthlyPrice "EXCHANGEENTERPRISE"
                 $exo1Price = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
                 $exoSavings = [math]::Round($exo2Price - $exo1Price, 2)
@@ -62,8 +69,29 @@
                     $archiveNote = ", no archive mailbox"
                     $exoConfidence = 'Medium'
                 }
+
+                # Guard: Exchange Online Plan 1 does NOT include Microsoft Purview DLP (Plan 2
+                # does). A user directly in scope of an Exchange-workload DLP policy would
+                # silently lose that coverage on downgrade -- a compliance regression, not a
+                # clean savings win. ComplianceData/DlpUserScope is built by
+                # ComplianceCollection.psm1 (see 285-PurviewUnderutilized.ps1 for the identical
+                # lookup pattern); hashtable keys are case-insensitive so $ctx.UPN matches
+                # directly against the lowercase-email keys populated there.
+                $dlpNote = ""
+                if ($tenant -and $tenant.ContainsKey('ComplianceData') -and $tenant.ComplianceData.Loaded) {
+                    $dlpUserScope = if ($tenant.ComplianceData.ContainsKey('DlpUserScope')) { $tenant.ComplianceData.DlpUserScope } else { @{} }
+                    if ($dlpUserScope.ContainsKey($ctx.UPN)) {
+                        $userDlpInfo = $dlpUserScope[$ctx.UPN]
+                        if ($userDlpInfo.Workloads.Contains('Exchange')) {
+                            $exoConfidence = 'Review'
+                            $userPolicies = $userDlpInfo.Policies -join ', '
+                            $dlpNote = " NOTE: user is in scope of an Exchange-workload DLP policy ($userPolicies) -- Exchange Online Plan 1 does not include Microsoft Purview DLP (Plan 2 does); verify this coverage is not still required before downgrading."
+                        }
+                    }
+                }
+
                 $rec = [Recommendation]::new()
-                $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned but mailbox is $mbDisplay (under 50 GB), $emailNote$archiveNote. Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr)."
+                $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned but mailbox is $mbDisplay (under 50 GB), $emailNote$archiveNote. Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote"
                 $rec.Savings = $exoAnnualSavings; $rec.Confidence = $exoConfidence; $rec.Tier = 2
                 return $rec
             }

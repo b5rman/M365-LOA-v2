@@ -55,7 +55,7 @@
         if ($onBusiness) {
             $rec.Text = "User has Defender protection but no advanced compliance capabilities (DLP, Information Protection, eDiscovery Premium, Insider Risk). Consider Microsoft Purview add-ons if data protection requirements apply to this user."
         } else {
-            $rec.Text = "User has E3-level Defender coverage but no advanced Purview compliance (DLP, eDiscovery Premium, Insider Risk, Advanced Audit). An E5 upgrade may be justified if compliance requirements are significant, or add targeted Purview add-ons."
+            $rec.Text = "User has E3-level Defender coverage but no advanced Purview compliance (Teams Chat DLP, Endpoint DLP, auto-labeling, Insider Risk Management, eDiscovery Premium, Advanced Audit). E3 already includes DLP for Exchange, SharePoint, and OneDrive -- an E5 upgrade may be justified if these E5-exclusive workloads are a requirement for this user, or add targeted Purview add-ons."
         }
         $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
         return $rec

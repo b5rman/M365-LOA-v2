@@ -51,6 +51,35 @@
 
         if ($annualSave -le 0) { return $null }
 
+        # Compliance/management add-on netting: SPE_E3/MICROSOFT365_E3 bundles Entra ID P1,
+        # Intune, MDO P1 (Defender for Office 365), and AIP P1 (RIGHTSMANAGEMENT) -- none of
+        # which are included in STANDARDPACK (plain Office 365 E1). The plain ENTERPRISEPACK
+        # (legacy Office 365 E3) does NOT bundle these, so it is excluded from this netting.
+        # Mirrors 080-FrontlinePipeline.ps1's FRONTLINE_RESCUE $compAddon pattern -- note
+        # ctx.MdoCoverageNonBuiltIn tracks Defender for OFFICE 365 (Safe Links/Attachments/
+        # Anti-Phish) scope, priced as ATP_ENTERPRISE (MDO P1), not Defender for Endpoint
+        # (MDE_LITE) -- 080/110/130/205/271/030/040/050/125/135/275/285 all price it the
+        # same way; this file previously priced the wrong product.
+        [decimal]$compAddon = 0; $complianceNote = ""
+        if ($userE3 -in @('SPE_E3', 'MICROSOFT365_E3')) {
+            $depParts = [System.Collections.Generic.List[string]]::new()
+            if ($ctx.CaPolicies -and $ctx.CaPolicies -ne '') {
+                $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"; $compAddon += $p1Price
+                [void]$depParts.Add("Conditional Access (Entra ID P1)")
+            }
+            if ($ctx.MdoCoverageNonBuiltIn) {
+                $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"; $compAddon += $mdoPrice
+                [void]$depParts.Add("Defender for Office 365 coverage (MDO P1)")
+            }
+            if ($compAddon -gt 0) {
+                $complianceNote = " Note: $e3Name also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below. Verify no other Intune/AIP dependency exists before downgrading."
+            } else {
+                $complianceNote = " Note: $e3Name also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. Verify no Conditional Access, Intune, MDO, or AIP dependency exists before downgrading."
+            }
+        }
+
+        $netAnnualSave = [math]::Max(0, [math]::Round(($delta - $compAddon) * 12, 2))
+
         $mbxNote = if ($null -ne $ctx.MailboxSizeMB) {
             $mbD = if ($ctx.MailboxSizeMB -ge 1024) { "$([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([math]::Round($ctx.MailboxSizeMB, 0)) MB" }
             ", mailbox is $mbD (under 50 GB E1 limit)"
@@ -64,8 +93,10 @@
         $e1ActNote = if ($e1ActParts.Count -gt 0) { " Activity: $($e1ActParts -join ', ')." } else { "" }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use.$e1ActNote Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
-        $rec.Savings = $annualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use.$e1ActNote Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+        $rec.Savings = $netAnnualSave
+        $rec.Confidence = if ($compAddon -gt 0) { 'Review' } else { 'Medium' }
+        $rec.Tier = 2
         return $rec
     }
 }

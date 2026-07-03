@@ -50,7 +50,14 @@
             $results.Add($rec)
         }
 
-        # OneDrive 1 TB ceiling
+        # OneDrive storage ceiling -- default tenant quota is 1 TB, but Microsoft allows
+        # tenants with >=5 licensed E3/E5-tier users to raise the default up to 5 TB per
+        # user (an admin-configured setting, not exposed per-user by the usage report we
+        # read here). We cannot know the tenant's actual configured ceiling from
+        # ctx.ODStorageMB alone (that field is Storage Used, not Storage Allocated -- the
+        # Graph usage report does carry an allocated/quota column but UserContext.psm1
+        # does not currently capture it; wiring that through is a collection-layer change,
+        # out of scope here), so the warning text is worded to avoid asserting 1 TB as fact.
         $odStorageMB = $ctx.ODStorageMB
         if ($null -ne $odStorageMB -and $odStorageMB -ge 972800) {
             $odGB = [math]::Round($odStorageMB / 1024, 1)
@@ -59,9 +66,23 @@
             if ($ctx.ODFileCount -gt 0) { [void]$odCtxParts.Add("$($ctx.ODFileCount) files stored") }
             if ($ctx.ODTotal -gt 0) { [void]$odCtxParts.Add("$($ctx.ODTotal) OneDrive actions in the report period") }
             $odCtx = if ($odCtxParts.Count -gt 0) { ", $($odCtxParts -join ', ')" } else { "" }
+
+            # Standalone SPO/OneDrive for Business Plan 1/2 are retired products (end of
+            # sale 31 May 2026, end of life Jan 2027) -- do not recommend purchasing them.
+            # A user already on an E3/E5 suite already has the storage-eligible SKU tier;
+            # the real remedy is the tenant admin raising the OneDrive storage limit, not
+            # a new license. Users below E3/E5 keep a suite-upgrade recommendation instead
+            # of the now-unpurchasable standalone OneDrive Plan 2 SKU.
+            $hasE3orE5Suite = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E[35]|MICROSOFT365_E[35]|ENTERPRISEPACK|ENTERPRISEPREMIUM|Microsoft_365_E[35])' }).Count -gt 0
+            $odRemedy = if ($hasE3orE5Suite) {
+                "the tenant's OneDrive storage limit (an admin setting, up to 5 TB per user for qualifying tenants) may need to be raised"
+            } else {
+                "an E3/E5 suite upgrade may be worth considering (the tenant's OneDrive storage limit can then be raised up to 5 TB per user for qualifying tenants)"
+            }
+
             $rec = [Recommendation]::new()
             $rec.Tag = 'ONEDRIVE_STORAGE'; $rec.Category = 'OneDrive Storage Warning'
-            $rec.Text = "OneDrive is ${odGB} GB (${pctUsed}% of 1 TB limit)$odCtx. Sync will stop at capacity. OneDrive Plan 2 or an E3/E5 suite upgrade may be worth considering."
+            $rec.Text = "OneDrive is ${odGB} GB (${pctUsed}% of the tenant's configured OneDrive limit, default 1 TB, may be raised up to 5 TB for qualifying tenants)$odCtx. Sync will stop at capacity. If the tenant's actual configured limit is at or near this default, $odRemedy."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }

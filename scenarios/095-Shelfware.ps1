@@ -45,21 +45,41 @@
         foreach ($sku in $ctx.SkuList) {
             if (-not $expensiveStandalone.ContainsKey($sku)) { continue }
 
-            # Teams Premium: organizer-driven
+            # Teams Premium: organizer-driven. TP also carries genuine attendee-level
+            # features (AI-generated chapters, personalized timeline markers, live-
+            # translated captions, custom backgrounds -- learn.microsoft.com/microsoftteams/
+            # teams-add-on-licensing/licensing-enhance-teams) that a non-organizing but
+            # actively-attending user could still be using. Demote to Review (keep savings
+            # visible) when the user shows meaningful chat/meeting attendance rather than
+            # asserting High confidence on organizer-count alone.
             if ($sku -eq "Microsoft_Teams_Premium") {
                 if ($ctx.TeamsMeetingsOrganized -lt 3) {
                     $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
                     if ($shelfCost -le 0) { continue }
                     $mtgNote = if ($ctx.TeamsMeetingsOrganized -eq 0) { "organized 0 meetings" } else { "organized only $($ctx.TeamsMeetingsOrganized) meeting(s)" }
+                    $hasAttendeeActivity = ($ctx.TeamsTotal -gt 0)
                     $rec = [Recommendation]::new()
-                    $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "Add-on license assigned but $mtgNote in $reportPeriod. Premium features are organizer-driven.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
-                    $rec.Savings = $shelfCost; $rec.Confidence = 'High'; $rec.Tier = 2
+                    $rec.Tier = 2
+                    if ($hasAttendeeActivity) {
+                        $rec.Text = "Add-on license assigned but $mtgNote in $reportPeriod. Premium features are largely organizer-driven, though some (live-translated captions, personalized timeline markers) are available to attendees.$swActNote Attendee-level usage cannot be confirmed with the reports this tool collects -- verify before removing. Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                        $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
+                    } else {
+                        $rec.Text = "Add-on license assigned but $mtgNote in $reportPeriod. Premium features are organizer-driven.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                        $rec.Savings = $shelfCost; $rec.Confidence = 'High'
+                    }
+                    $rec.Tag = 'INACTIVE_ADDON'
                     $results.Add($rec)
                 }
                 continue
             }
 
-            # Visio/Project: check activations
+            # Visio/Project: check activations. Visio Plan 2 (VISIOCLIENT) and Project
+            # Plan 3/5 (PROJECTPROFESSIONAL/PROJECTPREMIUM) also include full-featured WEB
+            # apps -- per Microsoft's service description, web editing is a supported,
+            # licensed usage mode -- but this codebase does not collect a dedicated Visio/
+            # Project activity report that would surface web-only usage. A zero desktop
+            # activation is therefore not independently corroborated by any other zero-usage
+            # signal, so demote to Review (savings still shown) rather than asserting High.
             if ($shelfwareProductMap.ContainsKey($sku)) {
                 $targetProduct = $shelfwareProductMap[$sku]
                 $hasProductActivation = $false
@@ -75,8 +95,8 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
                     if ($activationsVerifiable) {
-                        $rec.Text = "Add-on license assigned but no $targetProduct activation detected.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
-                        $rec.Savings = $shelfCost; $rec.Confidence = 'High'
+                        $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Web-app usage cannot be independently verified with the reports this tool collects -- confirm before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                        $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
                     } else {
                         $rec.Text = "Add-on license assigned; the activations report was unavailable for this run, so $targetProduct shelfware cannot be confirmed -- verify activation manually before reclaiming.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                         $rec.Savings = 0; $rec.Confidence = 'Review'
@@ -86,14 +106,24 @@
                 continue
             }
 
-            # Other expensive SKUs: generic activity check
+            # Other expensive SKUs (Power BI Pro / Premium Per User, Project Online
+            # Essentials): generic Office desktop/web/mobile + SharePoint activity check.
+            # This tool collects NO Power BI usage report, so a heavy Power BI Service user
+            # with zero Office-app footprint is indistinguishable from genuine shelfware --
+            # demote those SKUs specifically to Review rather than High.
             $hasAnyAppActivity = $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or ($ctx.SPTotal -gt 0)
             if (-not $hasAnyAppActivity) {
                 $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
                 if ($shelfCost -le 0) { continue }
                 $rec = [Recommendation]::new()
-                $rec.Tag = 'INACTIVE_ADDON'; $rec.Text = "Add-on license assigned but no app/SharePoint activity detected.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
-                $rec.Savings = $shelfCost; $rec.Confidence = 'High'; $rec.Tier = 2
+                $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
+                if ($sku -eq 'POWER_BI_PRO' -or $sku -eq 'POWER_BI_PREMIUM_P') {
+                    $rec.Text = "Add-on license assigned but no app/SharePoint activity detected. Power BI Service usage is not captured by the reports this tool collects -- verify in the Power BI admin usage metrics before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
+                } else {
+                    $rec.Text = "Add-on license assigned but no app/SharePoint activity detected.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Savings = $shelfCost; $rec.Confidence = 'High'
+                }
                 $results.Add($rec)
             }
         }
