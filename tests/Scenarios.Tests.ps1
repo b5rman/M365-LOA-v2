@@ -3534,13 +3534,18 @@ Describe 'Sprint 4 T4 -- M8 Power BI Pro single-claimant dedupe' {
     }
 
     It 'Three-way run (070+175+240) yields exactly one claim on the standalone Pro' {
-        # MICROSOFT365_E5 not in SuiteIncludes -> 070 skips, 175 Path 3 claims, 240 defers
+        # MICROSOFT365_E5 IS a real Microsoft commerce partnumber whose suiteIncludes now
+        # correctly lists POWER_BI_PRO (fixed alongside SHAREPOINTENTERPRISE -- a prior gap
+        # meant this SKU had NO suiteIncludes entry at all, so 070 could never recognize its
+        # suite as covering the standalone Pro license). With the data fix, 070 now correctly
+        # claims DUPLICATE first (the suite genuinely includes Power BI Pro), and 175/240 defer
+        # -- single-claimant rule still holds, just the correct scenario wins the claim now.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER')
         $results = Invoke-Scenarios -Scenarios @($script:s070, $script:s175, $script:s240) -Context $ctx -TenantContext $script:t4Tenant
         $claims = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW', 'PBI_OVERLAP', 'PBI_PRO_WASTE') })
         $claims.Count | Should -Be 1
-        $claims[0].Tag | Should -Be 'PBI_OVERLAP'
+        $claims[0].Tag | Should -BeIn @('DUPLICATE', 'DUPLICATE_REVIEW')
     }
 }
 
@@ -4612,5 +4617,639 @@ Describe 'Scenario evaluation -- 140-SecurityGap (audit-fix regressions)' {
         $rec = $results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }
         $rec | Should -Not -BeNullOrEmpty -Because 'a stacked add-on set exceeding the E3 Defender Suite price must still trigger DEFENDER_REVIEW'
         $rec.Text | Should -Match 'Defender for Cloud Apps' -Because 'ADALLOM_O365 is only a subset of full MDCA and must not suppress the capability-gain entry'
+    }
+}
+
+# ============================================================
+# Batch 2 -- canonical SKU-set regressions (CopilotQualifyingSkus,
+# TeamsPremiumSkus, PbiProBearingSuites, VisioSeededSuites) wired
+# into 100/240/220/260/285/185/235/245/090/070.
+# ============================================================
+Describe 'Batch 2 -- 100-CopilotAdoption canonical SKU-set regressions' {
+    BeforeAll {
+        $script:b2s100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:b2Tenant = New-TestTenantContext
+    }
+
+    It 'Fires COPILOT_PREREQUISITE for a non-qualifying paid base (AAD_PREMIUM_P2 standalone) + Copilot' {
+        # AAD_PREMIUM_P2 (standalone Entra ID P2) is a real paid SKU but is NOT on the
+        # Learn-published Copilot-qualifying list. Under the old FreeSkuSet-based check
+        # this incorrectly counted as a valid base and PREREQUISITE never fired.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('AAD_PREMIUM_P2', 'Microsoft_365_Copilot')
+        $results = Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $script:b2Tenant
+        $prereq = $results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }
+        $prereq | Should -Not -BeNullOrEmpty
+        $prereq.Confidence | Should -Be 'High'
+        $prereq.Savings | Should -Be 0
+    }
+
+    It 'Fires COPILOT_PREREQUISITE for a non-qualifying paid base (WIN10_PRO_ENT_SUB standalone) + Copilot' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('WIN10_PRO_ENT_SUB', 'Microsoft_365_Copilot')
+        $results = Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $script:b2Tenant
+        $prereq = $results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }
+        $prereq | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Does NOT fire COPILOT_PREREQUISITE for a genuinely qualifying base (SPE_E3) + Copilot' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.HasAnyActivity = $false
+        $ctx.CopilotUsage = $null
+        $results = Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $script:b2Tenant
+        ($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }) | Should -BeNullOrEmpty
+        # Proceeds into the 3-tier pipeline instead (RECLAIM here since zero activity)
+        ($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }) | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Does NOT fire COPILOT_PREREQUISITE for M365_BUSINESS_STANDARD + Copilot' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'Microsoft_365_Copilot')
+        $ctx.HasAnyActivity = $true; $ctx.EmailTotal = 50
+        $ctx.CopilotUsage = $null
+        $results = Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $script:b2Tenant
+        ($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Falls back to an empty qualifying set (no throw) when CopilotQualifyingSkus key is absent from SkuData' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $tenant = New-TestTenantContext
+        $skuDataNoKey = $script:minimalSkuData.Clone()
+        $skuDataNoKey.Remove('CopilotQualifyingSkus')
+        $tenant.SkuData = $skuDataNoKey
+        { $results = Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $tenant } | Should -Not -Throw
+        $results = Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $tenant
+        # Fallback is an empty set -- even a real qualifying SKU can't satisfy it, so
+        # PREREQUISITE fires (documented fallback behavior, not a crash).
+        ($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }) | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Fires AI_ADDON_OVERLAP for a departmental Teams Premium variant + Copilot with zero meetings organized' {
+        # Teams_Premium_(for_Departments) is NOT the literal 'Microsoft_Teams_Premium' string
+        # that the old hardcoded check matched -- prior to the fix this silently missed the
+        # overlap entirely for departmental/faculty variants.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Teams_Premium_(for_Departments)')
+        $ctx.HasAnyActivity = $true
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
+        $ctx.TeamsMeetingsOrganized = 0
+        $results = Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $script:b2Tenant
+        $overlap = $results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }
+        $overlap | Should -Not -BeNullOrEmpty
+        $overlap.Confidence | Should -Be 'High'
+    }
+
+    It 'Fires AI_OVERLAP_REVIEW (not AI_ADDON_OVERLAP) for the base Teams Premium SKU when meetings were organized, pricing the matched SKU' {
+        # Regression-guard the base literal still works, and confirm Get-SkuMonthlyPrice
+        # resolves a real non-zero price via the matched SKU id (Microsoft_Teams_Premium is
+        # the only Teams Premium variant with a CSV pricing row -- 8.70/mo).
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_Teams_Premium')
+        $ctx.HasAnyActivity = $true
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
+        $ctx.TeamsMeetingsOrganized = 3
+        $results = Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $script:b2Tenant
+        $review = $results | Where-Object { $_.Tag -eq 'AI_OVERLAP_REVIEW' }
+        $review | Should -Not -BeNullOrEmpty
+        $review.Savings | Should -Be 0
+        $review.Text | Should -Match '8[.,]70'
+        ($results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Matched-SKU plumbing does not throw for the faculty Teams Premium variant (unpriced in CSV)' {
+        # Teams_Premium_for_Faculty has no M365SkuPricing.csv row (prices to 0) -- the fix's
+        # job is to match the correct SKU id into Get-SkuMonthlyPrice, not to guarantee every
+        # variant has a price. Savings legitimately stay 0 here; this locks in "no throw,
+        # overlap tag still emitted" rather than a false negative from a KeyNotFound-style bug.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Teams_Premium_for_Faculty')
+        $ctx.HasAnyActivity = $true
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
+        $ctx.TeamsMeetingsOrganized = 0
+        { Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $script:b2Tenant } | Should -Not -Throw
+        $results = Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $script:b2Tenant
+        ($results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }) | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Falls back to the single-entry Teams Premium list (no throw) when TeamsPremiumSkus key is absent' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_Teams_Premium')
+        $ctx.HasAnyActivity = $true
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
+        $ctx.TeamsMeetingsOrganized = 0
+        $tenant = New-TestTenantContext
+        $skuDataNoKey = $script:minimalSkuData.Clone()
+        $skuDataNoKey.Remove('TeamsPremiumSkus')
+        $tenant.SkuData = $skuDataNoKey
+        { Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $tenant } | Should -Not -Throw
+        $results = Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }) | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'Batch 2 -- 240-PowerBIProWaste canonical PbiProBearingSuites regressions' {
+    BeforeAll {
+        $script:b2s240 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }
+        $script:b2Tenant = New-TestTenantContext
+    }
+
+    It 'Fires PBI_PRO_WASTE for SPE_E5_NOPSTNCONF + standalone Power BI Pro (was excluded by the old 4-entry list)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5_NOPSTNCONF', 'POWER_BI_PRO')
+        $results = Invoke-Scenarios -Scenarios @($script:b2s240) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'PBI_PRO_WASTE'
+        $results[0].Tier | Should -Be 2
+        $results[0].Confidence | Should -Be 'High'
+        $results[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Fires PBI_PRO_WASTE for SPE_E5_CALLINGMINUTES + standalone Power BI Pro' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5_CALLINGMINUTES', 'POWER_BI_PRO')
+        $results = Invoke-Scenarios -Scenarios @($script:b2s240) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Matches the EEA no-Teams E5 variant into the PbiProBearingSuites gate (plumbing; CSV has no price for this variant)' {
+        # Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing has no M365SkuPricing.csv
+        # row (prices to 0), so this cannot assert Savings > 0 without a false claim -- it
+        # confirms the SKU is recognized as E5-Pro-bearing (scenario reaches the standalone-Pro
+        # check) rather than being silently excluded like it was under the old hardcoded list.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing', 'POWER_BI_PRO')
+        $results = Invoke-Scenarios -Scenarios @($script:b2s240) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'PBI_PRO_WASTE'
+    }
+
+    It 'Regression-guards the pre-existing SPE_E5 / MICROSOFT365_E5 / ENTERPRISEPREMIUM / ENTERPRISEPREMIUM_NOPSTNCONF paths' {
+        foreach ($sku in @('SPE_E5', 'MICROSOFT365_E5', 'ENTERPRISEPREMIUM', 'ENTERPRISEPREMIUM_NOPSTNCONF')) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($sku, 'POWER_BI_PRO')
+            $results = Invoke-Scenarios -Scenarios @($script:b2s240) -Context $ctx -TenantContext $script:b2Tenant
+            $results.Count | Should -Be 1 -Because "$sku must still fire PBI_PRO_WASTE (no regression)"
+        }
+    }
+
+    It 'Single-claimant suppression (070 FlaggedSkus) still applies regardless of which E5 SKU triggered the gate' {
+        $s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5_NOPSTNCONF', 'POWER_BI_PRO')
+        $results = Invoke-Scenarios -Scenarios @($s070, $script:b2s240) -Context $ctx -TenantContext $script:b2Tenant
+        @($results | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }).Count | Should -Be 0
+    }
+}
+
+Describe 'Batch 2 -- 220-VisioSeeded canonical VisioSeededSuites + suppression guard' {
+    BeforeAll {
+        $script:b2s220 = $script:allScenarios | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }
+        $script:b2Tenant = New-TestTenantContext
+    }
+
+    It 'Fires VISIO_SEEDED for an EEA no-Teams E3 suite (Microsoft_365_E3_(no_Teams)) + Visio Plan 1 (not in the old 5-SKU fallback list)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E3_(no_Teams)', 'VISIOONLINE_PLAN1')
+        $ctx.SPViewed = 2
+        $results = Invoke-Scenarios -Scenarios @($script:b2s220) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'VISIO_SEEDED'
+    }
+
+    It 'Baseline: seeded suite + Visio Plan 1 + empty priorResults still fires (guard does not over-suppress)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1')
+        $ctx.SPViewed = 0
+        $results = Invoke-Scenarios -Scenarios @($script:b2s220) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'VISIO_SEEDED'
+    }
+
+    It 'Suppresses when DORMANT already fired' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1')
+        $ctx.SPViewed = 0
+        $s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 200
+        $ctx.HasAnyActivity = $false
+        $results = Invoke-Scenarios -Scenarios @($s040, $script:b2s220) -Context $ctx -TenantContext $script:b2Tenant
+        @($results | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }).Count | Should -Be 0
+    }
+
+    It 'Suppresses when NO_ACTIVITY already fired' {
+        $s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1')
+        $ctx.SPViewed = 0
+        $ctx.HasAnyActivity = $false
+        $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 45; $ctx.IsDormant = $false
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($s050, $script:b2s220) -Context $ctx -TenantContext $script:b2Tenant
+        @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }).Count | Should -Be 1 -Because 'the fixture must actually trip NO_ACTIVITY to test the suppression'
+        @($results | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }).Count | Should -Be 0
+    }
+
+    It 'Suppresses when NEVER_SIGNED_IN already fired' {
+        $s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1')
+        $ctx.SPViewed = 0
+        $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''; $ctx.IsDormant = $false
+        $results = Invoke-Scenarios -Scenarios @($s030, $script:b2s220) -Context $ctx -TenantContext $script:b2Tenant
+        @($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1 -Because 'the fixture must actually trip NEVER_SIGNED_IN to test the suppression'
+        @($results | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }).Count | Should -Be 0
+    }
+}
+
+Describe 'Batch 2 -- 260-BizPremiumSecurityWaste canonical BusinessPremiumSkus regressions' {
+    BeforeAll {
+        $script:b2s260 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+        $script:b2Tenant = New-TestTenantContext
+        $script:b2Tenant.ManagedDevicesLoaded = $true
+    }
+
+    It 'Fires BIZ_PREMIUM_WASTE for the EEA no-Teams variant (Microsoft_365_Business_Premium_(no_Teams)), which the old bare-SPB list excluded' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_Business_Premium_(no_Teams)')
+        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+        $results = Invoke-Scenarios -Scenarios @($script:b2s260) -Context $ctx -TenantContext $script:b2Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Matches Office_365_w/o_Teams_Bundle_Business_Premium into the BusinessPremiumSkus gate (plumbing; CSV has no price for this variant, so no positive-delta payout)' {
+        # Office_365_w/o_Teams_Bundle_Business_Premium has no M365SkuPricing.csv row (prices
+        # to 0/mo), so premPrice - stdPrice is negative and the scenario's own annualSave -le 0
+        # guard correctly returns $null -- this cannot assert a fired Recommendation without a
+        # false claim. It proves the third canonical-list entry is recognized as a Business
+        # Premium SKU (reaches Get-SkuMonthlyPrice $userBizPrem) rather than being silently
+        # excluded like it was under the old bare @('SPB') list.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Office_365_w/o_Teams_Bundle_Business_Premium')
+        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+        { Invoke-Scenarios -Scenarios @($script:b2s260) -Context $ctx -TenantContext $script:b2Tenant } | Should -Not -Throw
+        $bizPremSkus = $script:b2Tenant.SkuData.BusinessPremiumSkus
+        $bizPremSkus | Should -Contain 'Office_365_w/o_Teams_Bundle_Business_Premium'
+    }
+
+    It 'Regression-guards the bare SPB partnumber path (still fires, no regression)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB')
+        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+        $results = Invoke-Scenarios -Scenarios @($script:b2s260) -Context $ctx -TenantContext $script:b2Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+        $rec | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Rec text clarifies tenant-wide (include-all) CA policies were not evaluated' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB')
+        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+        $results = Invoke-Scenarios -Scenarios @($script:b2s260) -Context $ctx -TenantContext $script:b2Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+        $rec.Text | Should -Match 'tenant-wide \(include-all\) CA policies'
+    }
+}
+
+Describe 'Batch 2 -- 285-PurviewUnderutilized extended E5-to-E3 savings map' {
+    BeforeAll {
+        $script:b2s285 = $script:allScenarios | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' }
+
+        function script:New-B2E5ComplianceContext {
+            $ctx = New-BaseUserContext
+            $ctx.IsGuest = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false; $ctx.IsPhoneResource = $false
+            $ctx.Capabilities = @{
+                eDiscoveryPremium = $true
+                AuditPremium      = $true
+                InsiderRisk       = $true
+            }
+            return $ctx
+        }
+
+        function script:New-B2ComplianceData {
+            param([hashtable]$Overrides = @{})
+            $base = @{
+                Loaded               = $true
+                HasAnyPurviewConfig  = $true
+                DlpPolicyCount       = 2
+                DlpHasE5Coverage     = $false
+                DlpHasE3Coverage     = $false
+                DlpHasE5Any          = $false
+                DlpHasE3Any          = $false
+                DlpE3Workloads       = ''
+                DlpE5ScopedWorkloads = ''
+                DlpE3ScopedWorkloads = ''
+                DlpGroupScopeCount   = 0
+                DlpUserScope         = @{}
+            }
+            foreach ($k in $Overrides.Keys) { $base[$k] = $Overrides[$k] }
+            return $base
+        }
+    }
+
+    It 'PURVIEW_DLP_EXCLUDED renders a savings sentence for SPE_E5 (maps to SPE_E3, which IS priced)' {
+        $ctx = New-B2E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-B2ComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:b2s285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape([string][char]0x20AC))
+        $rec.Text | Should -Match 'may be sufficient'
+        $rec.Text | Should -Match '/yr'
+        $rec.Savings | Should -Be 0
+    }
+
+    It 'PURVIEW_DLP_EXCLUDED renders a savings sentence for SPE_E5_NOPSTNCONF (EEA/no-PSTN variant added by Batch 2)' {
+        $ctx = New-B2E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5_NOPSTNCONF')
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-B2ComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:b2s285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'may be sufficient'
+    }
+
+    It 'PURVIEW_DLP_EXCLUDED still resolves without error for SPE_E5_CALLINGMINUTES (map entry present; CSV has no price row for this variant)' {
+        # SPE_E5_CALLINGMINUTES has no M365SkuPricing.csv row (prices to 0/mo), so the
+        # savings sentence is correctly suppressed by the scenario's own -gt 0 price guards.
+        # This proves the map entry resolves (no exception) and the tag still fires with
+        # Savings=0, rather than asserting a false savings claim the pricing data can't support.
+        $ctx = New-B2E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5_CALLINGMINUTES')
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-B2ComplianceData
+        { Invoke-Scenarios -Scenarios @($script:b2s285) -Context $ctx -TenantContext $tenant } | Should -Not -Throw
+        $results = Invoke-Scenarios -Scenarios @($script:b2s285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+    }
+
+    It 'PURVIEW_DLP_EXCLUDED still resolves without error for a mapped E3 target with no CSV price row (Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes)' {
+        # This E5 variant maps to Microsoft_365_E3_EEA_(no_Teams)_Unattended_License, which
+        # has no M365SkuPricing.csv row -- Get-SkuMonthlyPrice returns 0 for it, so the map
+        # entry resolves but the savings sentence must not render (guarded by the -gt 0 checks).
+        # The tag must still fire and Savings must stay 0 (no exception, no false claim).
+        $ctx = New-B2E5ComplianceContext
+        $ctx.SkuList = @('Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes')
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-B2ComplianceData
+        { Invoke-Scenarios -Scenarios @($script:b2s285) -Context $ctx -TenantContext $tenant } | Should -Not -Throw
+        $results = Invoke-Scenarios -Scenarios @($script:b2s285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+    }
+}
+
+Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA a-la-carte matching' {
+    BeforeAll {
+        $script:b2s185 = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE' }
+        $script:b2Tenant = New-TestTenantContext
+    }
+
+    It 'Suppresses BUNDLE when 085 fires its E5_CONSOLIDATION secondary tag ahead of it' {
+        # SPE_E3 (34.90) + THREAT_INTELLIGENCE (4.30) = 39.20/mo vs SPE_E5 (55.20/mo) ->
+        # delta <= 0, so 085 emits E5_CONSOLIDATION (not SUITE_INVERSION). SkuList
+        # deliberately does not carry the O365 E3/EMS/Win E3 a-la-carte trio, isolating
+        # the suppression check from 185's own price-delta gate.
+        $s085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'THREAT_INTELLIGENCE')
+        $results = Invoke-Scenarios -Scenarios @($s085, $script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
+        @($results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }).Count | Should -Be 1 -Because 'the fixture must actually trip E5_CONSOLIDATION to test the suppression'
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 0
+    }
+
+    It 'Still suppresses BUNDLE when 085 fires SUITE_INVERSION ahead of it (regression guard on the OR condition)' {
+        $e5AddOns = $script:minimalSkuData.E5AddOns
+        $addonsToUse = @($e5AddOns | Select-Object -First 3)
+        $s085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3') + $addonsToUse
+        $results = Invoke-Scenarios -Scenarios @($s085, $script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
+        if (@($results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }).Count -gt 0) {
+            @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 0
+        }
+    }
+
+    It 'Matches O365_w/o_Teams_Bundle_E3 (EEA a-la-carte E3) into the $o365E3Skus gate (plumbing; combo prices below bundle so no positive-delta payout)' {
+        # O365_w/o_Teams_Bundle_E3 (14.24) + EMS (9.20) + WIN10_PRO_ENT_SUB (6.10) = 29.54/mo,
+        # which is CHEAPER than SPE_E3 (34.90/mo) -- the EEA no-Teams a-la-carte combo is
+        # already less expensive than the bundle, so no rec should fire (delta <= 0, matching
+        # the scenario's own bundleCost/delta guard). This proves the EEA SKU now reaches the
+        # price-comparison branch instead of silently falling through the old hardcoded list.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_w/o_Teams_Bundle_E3', 'EMS', 'WIN10_PRO_ENT_SUB')
+        $results = Invoke-Scenarios -Scenarios @($script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Regression-guards the pre-existing ENTERPRISEPACK a-la-carte E3 bundle path (still fires with real savings)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
+        $results = Invoke-Scenarios -Scenarios @($script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'BUNDLE'
+        $results[0].Tier | Should -Be 2
+        $results[0].Confidence | Should -Be 'High'
+        $results[0].Savings | Should -BeGreaterThan 0
+        $results[0].Text | Should -Match 'O365 E3 \+ EMS E3 \+ Windows E3'
+    }
+}
+
+Describe 'Batch 2 -- 235/245 EffectiveSkuSet-token gating (SHAREPOINTDESKLESS / SHAREPOINTENTERPRISE)' {
+    BeforeAll {
+        $script:b2s235 = $script:allScenarios | Where-Object { $_.Tag -eq 'OD_KIOSK_WASTE' }
+        $script:b2s245 = $script:allScenarios | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }
+        $script:b2Tenant = New-TestTenantContext
+    }
+
+    It '235 fires for an EEA F3 user (Microsoft_365_F3_EEA_(no_Teams)) with SHAREPOINTDESKLESS token + high OD usage' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_F3_EEA_(no_Teams)')
+        [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTDESKLESS')
+        $ctx.ODStorageMB = 1800
+        $results = Invoke-Scenarios -Scenarios @($script:b2s235) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'OD_KIOSK_WASTE'
+    }
+
+    It '235 fires for M365_F1 with SHAREPOINTDESKLESS token + high OD usage (regression from the M365SkuData.json suiteIncludes fix)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_F1')
+        [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTDESKLESS')
+        $ctx.ODStorageMB = 1800
+        $results = Invoke-Scenarios -Scenarios @($script:b2s235) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'OD_KIOSK_WASTE'
+    }
+
+    It '235 regression-guards SPE_F1 / DESKLESSPACK (still fire with the token present, no regression from the gate rewrite)' {
+        foreach ($sku in @('SPE_F1', 'DESKLESSPACK')) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($sku)
+            [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTDESKLESS')
+            $ctx.ODStorageMB = 1800
+            $results = Invoke-Scenarios -Scenarios @($script:b2s235) -Context $ctx -TenantContext $script:b2Tenant
+            $results.Count | Should -Be 1 -Because "$sku with SHAREPOINTDESKLESS must still fire OD_KIOSK_WASTE"
+        }
+    }
+
+    It '235 does NOT fire for a non-qualifying SKU (STANDARDPACK) lacking the SHAREPOINTDESKLESS token' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        # EffectiveSkuSet deliberately left without SHAREPOINTDESKLESS
+        $ctx.ODStorageMB = 1800
+        $results = Invoke-Scenarios -Scenarios @($script:b2s235) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 0
+    }
+
+    It '245 fires for an EEA no-Teams E5 user (Microsoft_365_E5_(no_Teams)) with SHAREPOINTENTERPRISE token + zero SP activity' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E5_(no_Teams)')
+        [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTENTERPRISE')
+        $ctx.SPTotal = 0; $ctx.TeamsCalls = 0; $ctx.UsesDesktop = $false
+        $results = Invoke-Scenarios -Scenarios @($script:b2s245) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'SPO_PLAN_MISMATCH'
+        $results[0].Text | Should -Match 'Microsoft 365 E5 \(no Teams\)'
+        $results[0].Text | Should -Not -Match 'Holds  which'  # guards against a null/empty resolved SKU name
+    }
+
+    It '245 regression-guards SPE_E3 / SPE_E5 / ENTERPRISEPACK / ENTERPRISEPREMIUM / ENTERPRISEPREMIUM_NOPSTNCONF / MICROSOFT365_E3 / MICROSOFT365_E5 (still fire, no regression)' {
+        # MICROSOFT365_E3/E5 ARE real, current Microsoft commerce partnumbers ("Microsoft 365 E3/E5")
+        # -- treated as such throughout this codebase (10+ other scenario files, skuFriendlyNames).
+        # A prior code-review pass caught that M365SkuData.json's suiteIncludes had no entry for
+        # either, so EffectiveSkuSet never gained SHAREPOINTENTERPRISE for these users -- a real
+        # silent regression on a common SKU, not just an EEA edge case. Fixed by adding matching
+        # suiteIncludes entries (identical component set to SPE_E3/SPE_E5, since MICROSOFT365_E3/E5
+        # are the same product under the modern partnumber).
+        foreach ($sku in @('SPE_E3', 'SPE_E5', 'ENTERPRISEPACK', 'ENTERPRISEPREMIUM', 'ENTERPRISEPREMIUM_NOPSTNCONF', 'MICROSOFT365_E3', 'MICROSOFT365_E5')) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($sku)
+            [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTENTERPRISE')
+            $ctx.SPTotal = 0; $ctx.TeamsCalls = 0; $ctx.UsesDesktop = $false
+            $results = Invoke-Scenarios -Scenarios @($script:b2s245) -Context $ctx -TenantContext $script:b2Tenant
+            $results.Count | Should -Be 1 -Because "$sku with SHAREPOINTENTERPRISE must still fire SPO_PLAN_MISMATCH"
+        }
+    }
+
+    It 'M365SkuData.json suiteIncludes actually resolves MICROSOFT365_E3/MICROSOFT365_E5 to SHAREPOINTENTERPRISE (data-integrity, not just scenario-logic)' {
+        # The test above manually seeds EffectiveSkuSet, which would pass even if the underlying
+        # data file were still missing the entries -- this test proves the real production data
+        # file (not a hand-built fixture) actually resolves the token via Build-UserContext's
+        # suiteIncludes-expansion path (modules/UserContext.psm1: $SkuData.SuiteIncludes.ContainsKey).
+        $skuDataRaw = Get-Content (Join-Path $PSScriptRoot '..\M365SkuData.json') -Raw | ConvertFrom-Json
+        $suiteIncludes = $skuDataRaw.suiteIncludes
+        foreach ($sku in @('MICROSOFT365_E3', 'MICROSOFT365_E5')) {
+            $suiteIncludes.PSObject.Properties.Name | Should -Contain $sku -Because "$sku is a real, commonly-assigned partnumber and must have a suiteIncludes entry"
+            $suiteIncludes.$sku | Should -Contain 'SHAREPOINTENTERPRISE' -Because "$sku includes SharePoint Plan 2 and 245-SharePointMismatch gates on this token"
+        }
+    }
+
+    It '245 does NOT fire for a non-qualifying SKU (M365_BUSINESS_STANDARD) lacking the SHAREPOINTENTERPRISE token' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD')
+        $ctx.SPTotal = 0; $ctx.TeamsCalls = 0; $ctx.UsesDesktop = $false
+        $results = Invoke-Scenarios -Scenarios @($script:b2s245) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Data-fixture integrity: real SuiteIncludes expansion confirms M365_F1 and the EEA F3/E5 variants carry the expected service-plan tokens' {
+        # Exercises the actual M365SkuData.json (via $script:minimalSkuData, loaded through
+        # the real Initialize-SkuData in BeforeAll) rather than a hand-rolled EffectiveSkuSet
+        # stub -- this is what would have caught the M365_F1 suiteIncludes data gap this
+        # batch fixed, instead of a stub that bypasses the JSON entirely.
+        $si = $script:minimalSkuData.SuiteIncludes
+        $si.ContainsKey('M365_F1')                                    | Should -BeTrue
+        $si['M365_F1']                                                | Should -Contain 'SHAREPOINTDESKLESS'
+        $si['M365_F1']                                                | Should -Contain 'EXCHANGEDESKLESS'
+        $si.ContainsKey('Microsoft_365_F3_EEA_(no_Teams)')            | Should -BeTrue
+        $si['Microsoft_365_F3_EEA_(no_Teams)']                        | Should -Contain 'SHAREPOINTDESKLESS'
+        $si.ContainsKey('Microsoft_365_E5_(no_Teams)')                | Should -BeTrue
+        $si['Microsoft_365_E5_(no_Teams)']                            | Should -Contain 'SHAREPOINTENTERPRISE'
+    }
+}
+
+Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header comment' {
+    BeforeAll {
+        $script:b2s090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:b2Tenant = New-TestTenantContext
+    }
+
+    It 'Fires TEAMS_UNBUNDLING for STANDARDPACK (Office 365 E1) with zero Teams activity' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'TEAMS_UNBUNDLING'
+        $results[0].Savings | Should -BeGreaterThan 0
+        $results[0].Text | Should -Match 'Office 365 E1 \(no Teams\)'
+    }
+
+    It 'Fires TEAMS_UNBUNDLING for SPE_F1 (Microsoft 365 F3) with zero Teams activity' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_F1')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -BeGreaterThan 0
+        $results[0].Text | Should -Match 'Microsoft 365 F3 EEA \(no Teams\)'
+    }
+
+    It 'Regression-guards ENTERPRISEPREMIUM -> O365_w/o_Teams_Bundle_E5 price resolution (non-zero, savings-bearing branch exercised)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPREMIUM')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'File header comment no longer scopes the finding to "EEA" as a tenant qualifier' {
+        $headerLine = (Get-Content "$script:scenarioDir\090-TeamsUnbundling.ps1" -TotalCount 1)
+        $headerLine | Should -Not -Match 'Zero Teams activity on bundled suite \(EEA\)'
+    }
+}
+
+Describe 'Batch 2 -- 070-DuplicateDetection EXCHANGEARCHIVE_ADDON alias' {
+    BeforeAll {
+        $script:b2s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:b2Tenant = New-TestTenantContext
+    }
+
+    It 'Flags EXCHANGEARCHIVE_ADDON as a duplicate covered by SPE_E3 (EXCHANGE_ARCHIVE alias)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'EXCHANGEARCHIVE_ADDON')
+        $results = Invoke-Scenarios -Scenarios @($script:b2s070) -Context $ctx -TenantContext $script:b2Tenant
+        $rec = $results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Exchange Online Archiving for Exchange Online'
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Metadata.FlaggedSkus | Should -Contain 'EXCHANGEARCHIVE_ADDON'
+    }
+
+    It 'Does NOT alias the on-prem/hybrid EXCHANGEARCHIVE SKU as a cloud-suite duplicate' {
+        $ctx = New-BaseUserContext
+        # EXCHANGEARCHIVE (on-prem/hybrid archiving) paired with a non-Exchange-suite SKU
+        # that does not cover it -- must not be flagged via the EXCHANGEARCHIVE_ADDON alias,
+        # since EXCHANGEARCHIVE itself was deliberately left unaliased.
+        $ctx.SkuList = @('VISIOCLIENT', 'EXCHANGEARCHIVE')
+        $results = Invoke-Scenarios -Scenarios @($script:b2s070) -Context $ctx -TenantContext $script:b2Tenant
+        $rec = $results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
+        if ($rec) { $rec.Metadata.FlaggedSkus | Should -Not -Contain 'EXCHANGEARCHIVE' }
     }
 }

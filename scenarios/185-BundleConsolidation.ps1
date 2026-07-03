@@ -21,17 +21,31 @@
         # Skip if already has unified M365 suite or suite inversion already fired
         $hasUnifiedM365 = @($ctx.SkuList | Where-Object { $_ -in @("SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features") }).Count -gt 0
         if ($hasUnifiedM365) { return $null }
-        if ($priorResults.ContainsKey('SUITE_INVERSION')) { return $null }
+        if ($priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION')) { return $null }
 
-        $hasO365E3 = @($ctx.SkuList | Where-Object { $_ -eq "ENTERPRISEPACK" }).Count -gt 0
+        # O365 E3/E5 EEA no-Teams variants (same partnumber strings used in 230-DefenderOverlap.ps1
+        # and 285-PurviewUnderutilized.ps1) -- without these, EEA tenants on the no-Teams SKUs never
+        # match the a-la-carte bundle check below (silent false negative on EEA tenants).
+        # KNOWN DATA GAP: M365SkuPricing.csv has no row for "Office_365_E3_(no_Teams)",
+        # "Office_365_w/o_Teams_Bundle_E5", or "Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing"
+        # (only "O365_w/o_Teams_Bundle_E3" is priced). Get-SkuMonthlyPrice returns 0 for these three,
+        # which understates $alaCarte below and pushes $delta negative -- the $delta -gt 0 guard
+        # then safely never fires a recommendation for users on exactly these SKUs (no wrong number
+        # ships, but the EEA coverage this list was meant to add stays partially inert until real
+        # prices are added to the CSV).
+        $o365E3Skus = @("ENTERPRISEPACK","O365_w/o_Teams_Bundle_E3","Office_365_E3_(no_Teams)")
+        $o365E5Skus = @("ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF","Office_365_w/o_Teams_Bundle_E5","Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing")
+
+        $hasO365E3 = @($ctx.SkuList | Where-Object { $_ -in $o365E3Skus }).Count -gt 0
         $hasEmsE3  = @($ctx.SkuList | Where-Object { $_ -eq "EMS" }).Count -gt 0
         $hasWinE3  = @($ctx.SkuList | Where-Object { $_ -eq "WIN10_PRO_ENT_SUB" }).Count -gt 0
-        $hasO365E5 = @($ctx.SkuList | Where-Object { $_ -in @("ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF") }).Count -gt 0
+        $hasO365E5 = @($ctx.SkuList | Where-Object { $_ -in $o365E5Skus }).Count -gt 0
         $hasEmsE5  = @($ctx.SkuList | Where-Object { $_ -eq "EMSPREMIUM" }).Count -gt 0
         $hasWinE5  = @($ctx.SkuList | Where-Object { $_ -eq "WIN10_VDA_E5" }).Count -gt 0
 
         if ($hasO365E3 -and $hasEmsE3 -and $hasWinE3) {
-            $alaCarte = (Get-SkuMonthlyPrice "ENTERPRISEPACK") + (Get-SkuMonthlyPrice "EMS") + (Get-SkuMonthlyPrice "WIN10_PRO_ENT_SUB")
+            $o365E3Sku = @($ctx.SkuList | Where-Object { $_ -in $o365E3Skus }) | Select-Object -First 1
+            $alaCarte = (Get-SkuMonthlyPrice $o365E3Sku) + (Get-SkuMonthlyPrice "EMS") + (Get-SkuMonthlyPrice "WIN10_PRO_ENT_SUB")
             $bundleCost = Get-SkuMonthlyPrice "SPE_E3"
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             # $bundleCost guard: a missing SPE_E3 price (returns 0) would make delta equal the
@@ -46,7 +60,7 @@
         }
 
         if ($hasO365E5 -and $hasEmsE5 -and $hasWinE5) {
-            $o365E5Sku = @($ctx.SkuList | Where-Object { $_ -in @("ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF") }) | Select-Object -First 1
+            $o365E5Sku = @($ctx.SkuList | Where-Object { $_ -in $o365E5Skus }) | Select-Object -First 1
             $alaCarte = (Get-SkuMonthlyPrice $o365E5Sku) + (Get-SkuMonthlyPrice "EMSPREMIUM") + (Get-SkuMonthlyPrice "WIN10_VDA_E5")
             $bundleCost = Get-SkuMonthlyPrice "SPE_E5"
             $delta = [math]::Round($alaCarte - $bundleCost, 2)

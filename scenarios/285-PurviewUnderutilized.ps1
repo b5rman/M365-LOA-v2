@@ -229,9 +229,20 @@
                 # (this is a Tier 3 advisory rec, not a right-sizing claim).
                 $_e5ToE3 = @{
                     'SPE_E5'                       = 'SPE_E3'
+                    'SPE_E5_NOPSTNCONF'             = 'SPE_E3'
+                    'SPE_E5_CALLINGMINUTES'         = 'SPE_E3'
                     'MICROSOFT365_E5'              = 'MICROSOFT365_E3'
+                    'Microsoft_365_E5_(no_Teams)'   = 'Microsoft_365_E3_(no_Teams)'
+                    'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes' = 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License'
+                    'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing' = 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License'
+                    'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB' = 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License'
+                    'Microsoft_365_E5_without_Audio_Conferencing' = 'MICROSOFT365_E3'
+                    'O365_w/o_Teams_Bundle_M5'      = 'O365_w/o_Teams_Bundle_E3'
+                    'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB' = 'O365_w/o_Teams_Bundle_E3'
                     'ENTERPRISEPREMIUM'            = 'ENTERPRISEPACK'
                     'ENTERPRISEPREMIUM_NOPSTNCONF' = 'ENTERPRISEPACK'
+                    'Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing' = 'Office_365_E3_(no_Teams)'
+                    'Office_365_w/o_Teams_Bundle_E5' = 'O365_w/o_Teams_Bundle_E3'
                 }
                 $_userE5Sku = @($ctx.SkuList | Where-Object { $_e5ToE3.ContainsKey($_) }) | Select-Object -First 1
                 $savingsNote = ''

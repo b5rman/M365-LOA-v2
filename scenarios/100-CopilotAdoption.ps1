@@ -32,10 +32,20 @@
         if ($hasCopilotProd -or $hasCopilotBusiness -or $hasCopilotAny) {
             $copilotVariant = if ($hasCopilotBusiness) { "M365 Copilot (Business)" } else { "M365 Copilot" }
 
-            # Prerequisite check: Copilot requires any paid non-Copilot license (data-driven via FreeSkuSet)
-            $freeSkuSet = if ($tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
-            $allCopilotSkus = @($copilotProductivitySkus) + @($copilotBusinessSkus) + @($copilotSecuritySkus) + @($copilotStudioSkus)
-            $hasValidBase = @($ctx.SkuList | Where-Object { -not $freeSkuSet.Contains($_) -and $_ -notin $allCopilotSkus }).Count -gt 0
+            # Prerequisite check: Copilot requires a SKU on Microsoft's documented qualifying-plan
+            # list (data-driven via CopilotQualifyingSkus) -- NOT merely "any paid non-Copilot SKU".
+            # Paid-but-non-qualifying SKUs (standalone EMS/Intune, standalone Entra P1/P2, Windows,
+            # Defender, Dynamics, standalone Power BI Pro, etc.) must still trip PREREQUISITE.
+            # NOTE: the HashSet fallback is built via New-Object rather than
+            # [Type]::new(...) -- under PowerShell 7.6.2, a generic-collection static
+            # constructor call used as the tail expression of an if/else assignment can
+            # silently resolve to $null (reproducible outside this file too), which then
+            # throws "cannot call a method on a null-valued expression" deep inside the
+            # Where-Object below and gets swallowed as a non-terminating error -- i.e. the
+            # documented "empty set -> PREREQUISITE fires" fallback silently produced zero
+            # results instead. New-Object does not trigger the same interpreter quirk.
+            $copilotQualifyingSkus = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('CopilotQualifyingSkus')) { $tenant.SkuData.CopilotQualifyingSkus } else { New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase) }
+            $hasValidBase = @($ctx.SkuList | Where-Object { $copilotQualifyingSkus.Contains($_) }).Count -gt 0
             if (-not $hasValidBase) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'COPILOT_PREREQUISITE'; $rec.Category = 'Copilot Adoption'
@@ -123,9 +133,11 @@
             }
 
             # -- Teams Premium + Copilot overlap --
-            $hasTeamsPremium = @($ctx.SkuList | Where-Object { $_ -eq "Microsoft_Teams_Premium" }).Count -gt 0
+            $teamsPremiumSkus = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('TeamsPremiumSkus')) { $tenant.SkuData.TeamsPremiumSkus } else { @('Microsoft_Teams_Premium') }
+            $matchedTeamsPremiumSku = $ctx.SkuList | Where-Object { $_ -in $teamsPremiumSkus } | Select-Object -First 1
+            $hasTeamsPremium = [bool]$matchedTeamsPremiumSku
             if ($hasTeamsPremium -and ($hasCopilotProd -or $hasCopilotBusiness)) {
-                $tpCost = Get-SkuMonthlyPrice "Microsoft_Teams_Premium"
+                $tpCost = Get-SkuMonthlyPrice $matchedTeamsPremiumSku
                 $tpAnnual = [math]::Round($tpCost * 12, 2)
                 $rec = [Recommendation]::new()
                 if ($ctx.TeamsMeetingsOrganized -eq 0) {
