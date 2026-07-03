@@ -23,7 +23,14 @@
             # Explicit Category: the engine default would fill 'Unlicensed Data Risk', leaving
             # the heatmap's 'Inactive Mailbox' tile permanently empty.
             $rec.Category = 'Inactive Mailbox'
-            $rec.Text = "Mailbox (${mbSizeMB} MB) is unlicensed and on Litigation Hold -- retained as an Inactive Mailbox for eDiscovery at no cost."
+            # NOTE: an unlicensed-but-still-existing user account with an active hold is NOT a
+            # true Inactive Mailbox -- Microsoft's Inactive Mailbox mechanism requires the user
+            # ACCOUNT itself to be deleted while the hold is active (the mailbox is retained only
+            # after deletion). A de-licensed account that still exists is a documented unsupported
+            # state, and once the license is removed the mailbox also stops being eDiscovery
+            # searchable. Do not present this as a resolved, cost-free, search-ready state.
+            $rec.Confidence = 'Review'
+            $rec.Text = "Mailbox (${mbSizeMB} MB) is unlicensed with an active Litigation Hold, but the user account still exists -- this is not a true Inactive Mailbox and Microsoft documents it as an unsupported state (the mailbox is also no longer eDiscovery-searchable once the license was removed). Consider either deleting the user account while the hold remains active, which converts the mailbox into a true Inactive Mailbox retained for eDiscovery at no license cost, or re-licensing the account to restore normal hold and search functionality."
             $rec.Savings = 0
             $results = [System.Collections.Generic.List[Recommendation]]::new()
             $results.Add($rec)

@@ -15,11 +15,27 @@
         $userFSku = $ctx.SkuList | Where-Object { $_ -in $fSeriesSkus } | Select-Object -First 1
         if (-not $userFSku) { return $null }
 
-        # Skip if user also has a desktop-entitling SKU (legitimate co-assignment)
-        $desktopEntitlingSkus = @("SPE_E3","SPE_E5","MICROSOFT365_E3","MICROSOFT365_E5",
-            "ENTERPRISEPACK","ENTERPRISEPREMIUM","SPB","O365_BUSINESS_PREMIUM",
-            "OFFICESUBSCRIPTION","O365_BUSINESS","SMB_BUSINESS",
-            "M365_BUSINESS_STANDARD","M365_BUSINESS_PREMIUM")
+        # Skip if user also has a desktop-entitling SKU (legitimate co-assignment).
+        # Reuse the canonical suite lists from Helpers.psm1 (single source of truth,
+        # already EEA/no-Teams-aware -- see 145-BusinessDowngrade.ps1 and
+        # 140-SecurityGap.ps1 for the same $tenant.SkuData.* pattern) instead of a
+        # second private hardcoded list that drifts out of sync with the real
+        # partnumber variants (Microsoft_365_Business_Standard_EEA_(no_Teams),
+        # Office_365_w/o_Teams_Bundle_Business_Standard/E3/M3, SMB_BUSINESS_PREMIUM,
+        # EDU A3/A5, ENTERPRISEPREMIUM_NOPSTNCONF, etc.) -- all of which carry
+        # OFFICESUBSCRIPTION/OFFICE_BUSINESS and therefore legitimately entitle
+        # desktop Office.
+        $desktopEntitlingSkus = @()
+        if ($tenant -and $tenant.SkuData) {
+            $desktopEntitlingSkus += $tenant.SkuData.E3Suites
+            $desktopEntitlingSkus += $tenant.SkuData.PremiumSuites
+            $desktopEntitlingSkus += $tenant.SkuData.BusinessStandardSkus
+            $desktopEntitlingSkus += $tenant.SkuData.BusinessPremiumSkus
+        }
+        # Standalone Apps/desktop SKUs -- no dedicated canonical list exists for
+        # these (they only appear as contained plans inside suites in Helpers.psm1),
+        # so they remain an explicit residual here.
+        $desktopEntitlingSkus += @("OFFICESUBSCRIPTION","O365_BUSINESS","SMB_BUSINESS")
         $hasDesktopEntitlement = @($ctx.SkuList | Where-Object { $_ -in $desktopEntitlingSkus }).Count -gt 0
         if ($hasDesktopEntitlement) { return $null }
 

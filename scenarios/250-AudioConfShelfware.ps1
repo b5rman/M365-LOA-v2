@@ -28,6 +28,13 @@
             if ($hasPstnUsage) { return $null }
         }
 
+        # Suppress when contradictory scenarios already fired (mirrors 180-E5VoiceShelfware --
+        # TEAMS_UNBUNDLING swaps to a Teams-less E5 variant, NON_HUMAN_PREMIUM targets a
+        # non-suite mailbox license; both are mutually exclusive SKU-swap targets for the
+        # same license as the Audio Conferencing no-PSTN swap below).
+        if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
+        if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) { return $null }
+
         # Suppress if already flagged for Tier 1 removal or E5 Voice already covers this
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or

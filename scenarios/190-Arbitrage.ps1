@@ -9,6 +9,11 @@
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
+        # Shared mailboxes and room/equipment mailboxes shouldn't carry user licenses
+        # at all -- the right finding is shared-mailbox/room cleanup (scenarios 020/160),
+        # not arbitrage right-sizing on an identity that should be unlicensed. Mirrors
+        # 195-FrankensteinSuite's guard.
+        if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         # Suppress if already flagged for removal by Tier 1
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
@@ -50,7 +55,18 @@
 
         # -- O365 E3 -> E1 (web/mobile only, mailbox < 50 GB) --
         $hasO365E3 = @($ctx.SkuList | Where-Object { $_ -eq "ENTERPRISEPACK" }).Count -gt 0
-        if ($hasO365E3 -and -not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile) -and $ctx.M365App -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
+        # Defer to 080-FrontlinePipeline (Priority 80, runs first): a web/mobile-only
+        # ENTERPRISEPACK user is also FRONTLINE/FRONTLINE_RESCUE/FRONTLINE_BLOCKED
+        # territory (ENTERPRISEPACK is in its PremiumSuites list) -- without this
+        # suppression the same user gets two contradictory downgrade targets
+        # (F3/F1 from 080 AND E1 from here) with double-claimed savings.
+        $frontlineClaimed = $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
+            $priorResults.ContainsKey('FRONTLINE_BLOCKED')
+        # No active archive (E1 has limited archive vs E3/E5 Plan 2's auto-expanding
+        # up to 1.5 TB) -- mirrors 255-E3ToE1Downgrade's guard. Priority 190 runs
+        # before 255, and 255 defers to an already-fired E3_TO_E1, so this scenario
+        # must enforce the same data-loss-risk guard itself.
+        if ($hasO365E3 -and -not $frontlineClaimed -and $ctx.ArchiveStatus -ne 'Active' -and -not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile) -and $ctx.M365App -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 45000) {
                 $o365E3Price = Get-SkuMonthlyPrice "ENTERPRISEPACK"
                 $o365E1Price = Get-SkuMonthlyPrice "STANDARDPACK"
@@ -85,15 +101,21 @@
         }
 
         # -- Apps Enterprise -> Apps Business --
+        # TenantFamily gate: the orchestrator's AppsEntToBizEligible flag (M365-LOA-v08.ps1)
+        # only encodes the 250-seat combined-arbitrage eligibility buffer -- it does NOT
+        # check TenantFamily, unlike the E1/E3 cross-family paths above which both test
+        # $tenantFamily -ne 'Enterprise' directly. Without this check a small Enterprise-
+        # committed tenant (few seats, but Enterprise-family SKUs) gets Business-family
+        # migration advice it has no Business-tier presence to receive.
         $hasAppsEnt = @($ctx.SkuList | Where-Object { $_ -eq "OFFICESUBSCRIPTION" }).Count -gt 0
-        if ($hasAppsEnt -and $appsEntToBizEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
+        if ($hasAppsEnt -and $appsEntToBizEligible -and $tenantFamily -ne 'Enterprise' -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
             $entAppPrice = Get-SkuMonthlyPrice "OFFICESUBSCRIPTION"
             $bizAppPrice = Get-SkuMonthlyPrice "O365_BUSINESS"
             $appArbSavings = [math]::Round(($entAppPrice - $bizAppPrice) * 12, 2)
             if ($appArbSavings -gt 0) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'APPS_ARBITRAGE'
-                $rec.Text = "Holds Apps for Enterprise ($([char]0x20AC)$($entAppPrice.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo). Apps for Business ($([char]0x20AC)$($bizAppPrice.ToString('N2'))/mo) provides identical desktop applications at a lower price. Potential savings: $([char]0x20AC)$(([math]::Round($entAppPrice - $bizAppPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($appArbSavings.ToString('N2'))/yr)."
+                $rec.Text = "Holds Apps for Enterprise ($([char]0x20AC)$($entAppPrice.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo). Apps for Business ($([char]0x20AC)$($bizAppPrice.ToString('N2'))/mo) includes the same core desktop applications at a lower price, though Apps for Business lacks Shared Computer Activation and a few advanced Excel/virtualization features -- verify no RDS/VDI/shared-computer deployment depends on this before downgrading. Potential savings: $([char]0x20AC)$(([math]::Round($entAppPrice - $bizAppPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($appArbSavings.ToString('N2'))/yr)."
                 $rec.Savings = $appArbSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 $results.Add($rec)
             }

@@ -403,6 +403,12 @@ function Initialize-SkuData {
             $_price = [decimal]0
             if ([decimal]::TryParse($row.MonthlyPriceEUR, [System.Globalization.NumberStyles]::Number,
                 [System.Globalization.CultureInfo]::InvariantCulture, [ref]$_price) -and $_price -ge 0) {
+                # Duplicate-key detection: two rows for the same partnumber with different prices
+                # is a silent money-integrity bug (last-wins CSV load order decides savings math).
+                # Keep loading (last-wins) but make a conflicting duplicate loud instead of silent.
+                if ($skuMonthlyPrices.ContainsKey($row.SkuPartNumber) -and $skuMonthlyPrices[$row.SkuPartNumber] -ne $_price) {
+                    Write-Log -Message "SKU pricing CSV: duplicate partnumber '$($row.SkuPartNumber)' with conflicting prices (EUR $($skuMonthlyPrices[$row.SkuPartNumber]) vs EUR $_price) - last-wins, using EUR $_price." -Level WARN
+                }
                 $skuMonthlyPrices[$row.SkuPartNumber] = $_price
             } else {
                 $_priceParseFails++

@@ -16,11 +16,21 @@
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
-        # Detect Entra-related SKUs
-        $hasEntraSuite = @($ctx.SkuList | Where-Object { $_ -eq 'ENTRA_SUITE' }).Count -gt 0
-        $hasEntraGov = @($ctx.SkuList | Where-Object { $_ -eq 'ENTRA_ID_GOVERNANCE' }).Count -gt 0
+        # Detect Entra-related SKUs. Real Graph skuPartNumbers are the long-form
+        # 'Microsoft_Entra_Suite' / 'Microsoft_Entra_ID_Governance' / 'Microsoft_Intune_Suite'
+        # (see M365SkuData.json friendlyNames + suiteIncludes); the short-form 'ENTRA_SUITE' /
+        # 'ENTRA_ID_GOVERNANCE' / 'INTUNE_SUITE' tokens are the internal keys those long-form
+        # SKUs expand into via suiteIncludes, surfaced on ctx.EffectiveSkuSet by UserContext.
+        # Check both EffectiveSkuSet (post-suite-expansion) and raw SkuList (covers either the
+        # short-form appearing directly, or EffectiveSkuSet not being populated) so this fires
+        # on live tenant data instead of only on invented literals.
+        $hasEntraSuite = ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ENTRA_SUITE')) -or
+            @($ctx.SkuList | Where-Object { $_ -in @('ENTRA_SUITE', 'Microsoft_Entra_Suite') }).Count -gt 0
+        $hasEntraGov = ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ENTRA_ID_GOVERNANCE')) -or
+            @($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance') }).Count -gt 0
         $hasEntraP2 = @($ctx.SkuList | Where-Object { $_ -eq 'AAD_PREMIUM_P2' }).Count -gt 0
-        $hasIntuneSuite = @($ctx.SkuList | Where-Object { $_ -match '^INTUNE_SUITE' }).Count -gt 0
+        $hasIntuneSuite = ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('INTUNE_SUITE')) -or
+            @($ctx.SkuList | Where-Object { $_ -in @('INTUNE_SUITE', 'Microsoft_Intune_Suite') -or $_ -match '^INTUNE_SUITE' }).Count -gt 0
 
         # Check 1: Entra Governance + Entra Suite = redundant (Suite includes Governance)
         if ($hasEntraSuite -and $hasEntraGov) {
@@ -35,19 +45,60 @@
             }
         }
 
-        # Check 2: Entra P2 + Governance without Suite -> consolidate into Suite
+        # Check 2: Entra P2 + Governance without Suite -> consolidate.
+        # Microsoft Entra Suite requires a Microsoft Entra ID P1 subscription as its base
+        # (docs: /office365/servicedescriptions/azure-active-directory#microsoft-entra-suite,
+        # /entra/fundamentals/licensing#microsoft-entra-licensing-options). Standalone
+        # AAD_PREMIUM_P2 already carries the P1 service plan (P2 is a superset of P1), so if
+        # the user's ONLY P1-or-higher source is that P2 SKU, swapping it for standalone
+        # Entra Suite would drop the tenant's required P1 base for this user. Guard: check
+        # whether any OTHER SkuList entry besides AAD_PREMIUM_P2 already provides Entra ID
+        # P1 or P2 (E3, Business Premium, EMS, etc.) before recommending the bare Suite swap.
         if ($hasEntraP2 -and $hasEntraGov -and -not $hasEntraSuite) {
+            $otherP1Skus = @($ctx.SkuList | Where-Object {
+                $_ -ne 'AAD_PREMIUM_P2' -and (Get-PlanCapabilities $_) -and
+                (Get-PlanCapabilities $_).EntraIdTier -in @('P1', 'P2')
+            })
+            $hasOtherP1Source = $otherP1Skus.Count -gt 0
+
             $p2Price = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
             $govPrice = Get-SkuMonthlyPrice "ENTRA_ID_GOVERNANCE"
-            $suitePrice = Get-SkuMonthlyPrice "ENTRA_SUITE"
             $combinedCost = $p2Price + $govPrice
-            if ($suitePrice -gt 0 -and $combinedCost -ge $suitePrice) {
-                $savings = [math]::Round(($combinedCost - $suitePrice) * 12, 2)
-                $rec = [Recommendation]::new()
-                $rec.Tag = 'ENTRA_BUNDLE'
-                $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2'))/mo) -- which includes both plus Entra Internet Access and Private Access -- is an option. Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr."
-                $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
-                $results.Add($rec)
+
+            if ($hasOtherP1Source) {
+                # P1 base is covered elsewhere -- the bare Suite consolidation is safe.
+                $suitePrice = Get-SkuMonthlyPrice "ENTRA_SUITE"
+                if ($suitePrice -gt 0 -and $combinedCost -gt $suitePrice) {
+                    $savings = [math]::Round(($combinedCost - $suitePrice) * 12, 2)
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'ENTRA_BUNDLE'
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2'))/mo) -- which includes both plus Entra Internet Access and Private Access -- is an option. Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr."
+                    $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
+                    $results.Add($rec)
+                }
+            } else {
+                # This standalone P2 is the user's only Entra ID P1 source. Entra Suite
+                # requires a P1 base, so the documented correct product path is the
+                # Suite Step-Up add-on for Entra ID P2 (keeps the underlying P2/P1 in
+                # place and layers Suite features on top) rather than the bare Suite SKU.
+                $stepUpPrice = Get-SkuMonthlyPrice "Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2"
+                if ($stepUpPrice -gt 0 -and $combinedCost -gt $stepUpPrice) {
+                    $savings = [math]::Round(($combinedCost - $stepUpPrice) * 12, 2)
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'ENTRA_BUNDLE'
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. This is the user's only Entra ID P1 source, and Microsoft Entra Suite requires a P1 base -- the Microsoft Entra Suite Step-Up add-on for Entra ID P2 ($([char]0x20AC)$($stepUpPrice.ToString('N2'))/mo) keeps the existing P2 in place and layers on Suite features (Internet Access, Private Access) without dropping the P1 prerequisite. Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr."
+                    $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
+                    $results.Add($rec)
+                } else {
+                    # Step-Up pricing unavailable or offers no savings over standalone
+                    # Governance -- surface the prerequisite as a Review note instead of
+                    # silently dropping the finding or recommending an unpriced swap.
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'ENTRA_BUNDLE'
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. This is the user's only Entra ID P1 source, so Microsoft Entra Suite (which requires a P1 base) is not a direct swap -- consolidating via the Microsoft Entra Suite Step-Up add-on for Entra ID P2 may be worth reviewing with current Step-Up pricing before acting."
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    $results.Add($rec)
+                }
             }
         }
 

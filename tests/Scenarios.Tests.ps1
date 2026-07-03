@@ -1667,6 +1667,50 @@ Describe 'Scenario evaluation -- 230-DefenderOverlap' {
         $rec.Text | Should -Match 'Microsoft Defender for Endpoint P2'
         $rec.Text | Should -Not -Match 'Plan 1'
     }
+
+    # -- Regression: per-suite coverage map replaces the flat E5-x-add-on pairing --
+    It 'Does NOT flag WIN_DEF_ATP as redundant on Office 365 E5 (O365 E5 does not cover MDE P2) -- CRITICAL' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPREMIUM', 'WIN_DEF_ATP')
+        $ctx.AnnualCost = 900
+        $results = Invoke-Scenarios -Scenarios @($script:scenario230) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0 -Because 'O365 E5 only covers MDO P1/P2, not MDE P2 -- flattening suite coverage previously told users their only endpoint protection was redundant'
+    }
+
+    It 'Fires DEFENDER_OVERLAP for SPE_E5 + standalone WIN_DEF_ATP (full-stack suite genuinely covers MDE P2)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'WIN_DEF_ATP')
+        $ctx.AnnualCost = 900
+        $results = Invoke-Scenarios -Scenarios @($script:scenario230) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'High'
+        $rec.Savings | Should -BeGreaterThan 0
+        # WIN_DEF_ATP's friendly name carries no explicit tier marker (unlike MDATP_XPLAT,
+        # which resolves to "...P2") -- see the existing MDATP_XPLAT test above for that case.
+        $rec.Text | Should -Match 'Microsoft Defender for Endpoint'
+        $rec.Text | Should -Match 'Microsoft 365 E5'
+    }
+
+    It 'Fires DEFENDER_OVERLAP for the EEA/no-Teams Microsoft 365 E5 variant + standalone ATP_ENTERPRISE' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing', 'ATP_ENTERPRISE')
+        $ctx.AnnualCost = 900
+        $results = Invoke-Scenarios -Scenarios @($script:scenario230) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'the EEA/no-Teams M365 E5 variant carries identical security entitlements to SPE_E5'
+    }
+
+    It 'Still fires DEFENDER_OVERLAP for O365 E5 + standalone ATP_ENTERPRISE (MDO P1 coverage genuinely applies)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPREMIUM', 'ATP_ENTERPRISE')
+        $ctx.AnnualCost = 900
+        $results = Invoke-Scenarios -Scenarios @($script:scenario230) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'O365 E5 genuinely covers MDO P1 -- this distinguishes "covers less" from "covers nothing"'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
 }
 
 # ============================================================
@@ -2378,6 +2422,87 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
+
+    # -- Regression: dead-code gate fix (fake 'EXCHANGE_ARCHIVE' token -> real Graph
+    # skuPartNumbers EXCHANGEARCHIVE_ADDON / EXCHANGEARCHIVE) --
+    It 'Proceeds past the top gate when SkuList carries the real EXCHANGEARCHIVE_ADDON partnumber' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+        $ctx.HasExchangeEntitlement = $true
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -BeGreaterThan 0 -Because 'the old fake EXCHANGE_ARCHIVE token made this gate dead code'
+        ($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }).Savings | Should -Be 31.20
+    }
+
+    It 'Proceeds past the top gate when SkuList carries the legacy EXCHANGEARCHIVE partnumber (-in match)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE')
+        $ctx.HasExchangeEntitlement = $true
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -BeGreaterThan 0
+        ($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }).Savings | Should -Be 31.20
+    }
+
+    It 'Get-SkuMonthlyPrice resolves EXCHANGEARCHIVE_ADDON to 2.60/mo (31.20/yr), not 0.00' {
+        (Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON') | Should -Be 2.60
+    }
+
+    It 'Fires REDUNDANT_ARCHIVE for a shared mailbox with Plan 2 + standalone archiving (existing behavior preserved)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('SPE_E3', 'EXCHANGEARCHIVE_ADDON')
+        [void]$ctx.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 31.20
+        $rec.Text | Should -Match 'Shared mailbox'
+    }
+
+    It 'Fires REDUNDANT_ARCHIVE for a NON-shared user mailbox with Plan 2 + standalone archiving (merged-branch fix)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $false
+        $ctx.SkuList = @('SPE_E3', 'EXCHANGEARCHIVE_ADDON')
+        [void]$ctx.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'before the fix, a non-shared Plan-2 user mailbox matched neither branch and silently produced no recommendation'
+        $rec.Text | Should -Match 'User mailbox'
+        $rec.Text | Should -Not -Match 'Shared mailbox'
+        $rec.Savings | Should -Be 31.20
+    }
+
+    It 'Still fires OVER_LICENSED_ARCHIVE unchanged (no Plan 2, small mailbox, no archive provisioned)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+        $ctx.HasExchangeEntitlement = $true
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 31.20
+    }
+
+    It 'Returns null when SkuList has no archive add-on partnumber (suite-bundled EXCHANGE_ARCHIVE service-plan token is not misread as the standalone add-on)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Produces exactly one recommendation for the merged non-shared Plan-2 case (mutual exclusivity with OVER_LICENSED_ARCHIVE)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $false
+        $ctx.SkuList = @('SPE_E3', 'EXCHANGEARCHIVE_ADDON')
+        [void]$ctx.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+        $ctx.HasExchangeEntitlement = $true
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'REDUNDANT_ARCHIVE'
+    }
 }
 
 # ============================================================
@@ -2993,6 +3118,11 @@ Describe 'Scenario evaluation -- 190-Arbitrage extended' {
         $ctx.IsAdmin = $false
         $tenant = New-TestTenantContext
         $tenant.AppsEntToBizEligible = $true
+        # TenantFamily must be non-Enterprise (audit-fix Bug 3: APPS_ARBITRAGE now requires
+        # $tenantFamily -ne 'Enterprise' explicitly, matching E1_TO_BASIC/E3_TO_BP's own gate --
+        # New-TestTenantContext does not set TenantFamily, which defaults to 'Enterprise' inside
+        # the scenario, so this fixture must set it or the new guard correctly suppresses the rec).
+        $tenant.TenantFamily = 'Business'
         $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' }
         $rec | Should -Not -BeNullOrEmpty
@@ -3204,7 +3334,7 @@ Describe 'Logic-audit regressions -- suppression and savings fixes' {
     It '210 fires REDUNDANT_ARCHIVE for an E3 shared mailbox with standalone EOA (EffectiveSkuSet path)' {
         $ctx = New-BaseUserContext
         $ctx.IsSharedMailbox = $true
-        $ctx.SkuList = @('SPE_E3', 'EXCHANGE_ARCHIVE')
+        $ctx.SkuList = @('SPE_E3', 'EXCHANGEARCHIVE_ADDON')
         [void]$ctx.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
         $results = Invoke-Scenarios -Scenarios @($script:la210) -Context $ctx -TenantContext $script:laTenant
         $redundant = $results | Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' }
@@ -3615,7 +3745,7 @@ Describe 'Batch B -- contradictory-recommendation suppression' {
             $s210 = Get-ScenarioByTag 'ARCHIVE_WASTE'
             $mkCtx = {
                 $c = New-BaseUserContext
-                $c.SkuList = @('SPE_E3', 'EXCHANGE_ARCHIVE'); $c.HasExchangeEntitlement = $true
+                $c.SkuList = @('SPE_E3', 'EXCHANGEARCHIVE_ADDON'); $c.HasExchangeEntitlement = $true
                 $c.MailboxSizeMB = 500; $c.MailboxHasArchive = 'False'; $c
             }
             # fires on its own
@@ -3751,5 +3881,736 @@ Describe 'Batch C -- missing-data guards' {
             $r.Savings | Should -Be 0
             $r.Confidence | Should -Be 'Review'
         }
+    }
+}
+
+# ============================================================
+# 2026-07-03 audit-fix regressions (14 fixes across 13 scenario files)
+# ============================================================
+
+# ------------------------------------------------------------
+# 232-EntraSuiteOverlap -- three-bug fix (dead-code literals,
+# P1-prerequisite guard, -ge/-gt equality boundary)
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 232-EntraSuiteOverlap (audit-fix regressions)' {
+    BeforeAll {
+        $script:s232fix = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }
+        $script:tenant232fix = New-TestTenantContext
+    }
+
+    It 'Check 1 fires on the REAL long-form partnumbers (dead-code regression)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_Entra_Suite', 'Microsoft_Entra_ID_Governance')
+        $results = Invoke-Scenarios -Scenarios @($script:s232fix) -Context $ctx -TenantContext $script:tenant232fix
+        $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'the short-form-only literals ENTRA_SUITE/ENTRA_ID_GOVERNANCE were dead code against live-tenant SkuList data'
+        $rec.Savings | Should -Be 73.20
+    }
+
+    It 'Check 2 (no other P1 source): demotes to Review/savings=0 when Step-Up pricing is unavailable' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+        $results = Invoke-Scenarios -Scenarios @($script:s232fix) -Context $ctx -TenantContext $script:tenant232fix
+        $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'Step-Up'
+        $rec.Text | Should -Match 'P1 base'
+        $rec.Text | Should -Not -Match 'Consolidating into Entra Suite'
+    }
+
+    It 'Check 2 (no other P1 source): fires High-confidence Step-Up savings when Step-Up pricing IS available' {
+        # Get-SkuMonthlyPrice (Helpers.psm1) reads the module-scoped $script:SkuData.MonthlyPrices
+        # hashtable, which is the SAME object reference returned as $script:minimalSkuData.MonthlyPrices
+        # by Initialize-SkuData (hashtables are reference types) -- mutating it here is visible to the
+        # scenario's Get-SkuMonthlyPrice calls without needing to mock a module-exported function.
+        $stepUpKey = 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2'
+        $originalStepUpPrice = $script:minimalSkuData.MonthlyPrices[$stepUpKey]
+        try {
+            $script:minimalSkuData.MonthlyPrices[$stepUpKey] = [decimal]9.00
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+            $results = Invoke-Scenarios -Scenarios @($script:s232fix) -Context $ctx -TenantContext $script:tenant232fix
+            $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'High'
+            $rec.Savings | Should -Be ([math]::Round((7.80 + 6.10 - 9.00) * 12, 2))
+            $rec.Text | Should -Match 'Step-Up'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices[$stepUpKey] = $originalStepUpPrice
+        }
+    }
+
+    It 'Check 2 (WITH another P1 source): fires the bare-Suite consolidation, not the Step-Up path' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE', 'SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:s232fix) -Context $ctx -TenantContext $script:tenant232fix
+        $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Savings | Should -Be 42.00
+        $rec.Text | Should -Match 'Consolidating into Entra Suite'
+    }
+
+    It 'Bug 3 boundary: does not emit a High-confidence rec when combinedCost exactly equals the Suite price (-gt not -ge)' {
+        (Get-Content "$PSScriptRoot\..\scenarios\232-EntraSuiteOverlap.ps1" -Raw) | Should -Not -Match '-ge\s+\$suitePrice'
+        (Get-Content "$PSScriptRoot\..\scenarios\232-EntraSuiteOverlap.ps1" -Raw) | Should -Not -Match '-ge\s+\$stepUpPrice'
+    }
+}
+
+# ------------------------------------------------------------
+# 110-ComplianceGaps -- three-bug fix (split hasEntraP2 into
+# hasPimEntitlement/hasIdProtection, scoped B1 text rewrite, E3 wording)
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 110-ComplianceGaps (audit-fix regressions)' {
+    BeforeAll {
+        $script:s110fix = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
+        $script:tenant110fix = New-TestTenantContext
+    }
+
+    It 'Governance-only user under a scoped risk CA policy now fires RISK_CA_COMPLIANCE (Bug 1 false-negative fix)' {
+        # The scenario's hasPimEntitlement/hasIdProtection checks read ctx.EffectiveSkuSet
+        # (post-suite-expansion capability tokens), not raw SkuList -- populate it directly,
+        # matching the established fixture convention (e.g. the 232-EntraSuiteOverlap /
+        # Batch-C tests that do [void]$ctx.EffectiveSkuSet.Add(...)).
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_Entra_ID_Governance')
+        [void]$ctx.EffectiveSkuSet.Add('ENTRA_ID_GOVERNANCE')
+        $ctx.MatchedScopedRiskPolicy = $true
+        $ctx.RiskPolicies = 'Sign-in risk policy'
+        $ctx.PimEligibleRoles = ''
+        $ctx.PimActiveRoles = ''
+        $results = Invoke-Scenarios -Scenarios @($script:s110fix) -Context $ctx -TenantContext $script:tenant110fix
+        ($results | Where-Object { $_.Tag -eq 'RISK_CA_COMPLIANCE' }) | Should -Not -BeNullOrEmpty -Because 'Governance alone previously satisfied the single hasEntraP2 flag and wrongly suppressed this'
+    }
+
+    It 'Governance-only user with a PIM-eligible role does NOT get PIM_COMPLIANCE (Governance IS sufficient for PIM)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_Entra_ID_Governance')
+        [void]$ctx.EffectiveSkuSet.Add('ENTRA_ID_GOVERNANCE')
+        $ctx.PimEligibleRoles = 'Global Administrator'
+        $results = Invoke-Scenarios -Scenarios @($script:s110fix) -Context $ctx -TenantContext $script:tenant110fix
+        $pim = $results | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }
+        $pim | Should -BeNullOrEmpty
+    }
+
+    It 'Unlicensed PIM-only user keeps readable PIM text (B2 scoped text-rewrite fix) and ComplianceCost=0' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.PimEligibleRoles = 'Global Administrator'
+        $ctx.PimActiveRoles = ''
+        $ctx.CaPolicies = ''
+        $ctx.MdoCoverageNonBuiltIn = $false
+        $ctx.MdoPolicyCoverage = ''
+        $results = Invoke-Scenarios -Scenarios @($script:s110fix) -Context $ctx -TenantContext $script:tenant110fix
+        $pim = $results | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }
+        $pim | Should -Not -BeNullOrEmpty
+        $pim.Text | Should -Match 'PIM role assignments detected'
+        $pim.Text | Should -Not -Match 'in scope of \.'
+        $pim.ComplianceCost | Should -Be 0
+    }
+
+    It 'MDO_COMPLIANCE rec text no longer contains the substring "E3" (Bug 3 wording fix)' {
+        $ctx = New-BaseUserContext
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoPolicyCoverage = 'DomainScope:contoso.com'
+        $ctx.MdoSharedDomainOk = $true
+        $ctx.CaPolicies = ''
+        $results = Invoke-Scenarios -Scenarios @($script:s110fix) -Context $ctx -TenantContext $script:tenant110fix
+        $mdo = $results | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' }
+        $mdo | Should -Not -BeNullOrEmpty
+        $mdo.Text | Should -Not -Match 'E3'
+        $mdo.Text | Should -Match 'M365 E5 and Business Premium already include MDO P1'
+    }
+
+    It 'A P2-only user still satisfies both PIM and RISK_CA checks (unchanged behavior)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('AAD_PREMIUM_P2')
+        [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM_P2')
+        $ctx.PimEligibleRoles = 'Global Administrator'
+        $ctx.MatchedScopedRiskPolicy = $true
+        $ctx.RiskPolicies = 'Sign-in risk policy'
+        $results = Invoke-Scenarios -Scenarios @($script:s110fix) -Context $ctx -TenantContext $script:tenant110fix
+        ($results | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }) | Should -BeNullOrEmpty -Because 'P2 alone already satisfies PIM entitlement'
+        ($results | Where-Object { $_.Tag -eq 'RISK_CA_COMPLIANCE' }) | Should -BeNullOrEmpty -Because 'P2 alone already satisfies Identity Protection entitlement'
+    }
+}
+
+# ------------------------------------------------------------
+# 190-Arbitrage -- five guards (archive-status, FRONTLINE deference,
+# TenantFamily gate on APPS_ARBITRAGE, softened rec text, shared-mailbox/room guard)
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 190-Arbitrage (audit-fix regressions)' {
+    BeforeAll {
+        $script:s190fix = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        $script:tenant190fix = New-TestTenantContext
+        $script:tenant190fix.TenantFamily = 'Business'
+        $script:tenant190fix.E1ToBasicEligible = $true
+        $script:tenant190fix.E3ToBpEligible = $true
+        $script:tenant190fix.AppsEntToBizEligible = $true
+        $script:tenant190fix.BusinessFamilySeatInfo = '10/300'
+    }
+
+    It 'E3_TO_E1: does not fire when ArchiveStatus is Active (data-loss-risk guard)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.M365App = $true
+        $ctx.MailboxSizeMB = 10000; $ctx.ArchiveStatus = 'Active'; $ctx.IsAdmin = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s190fix) -Context $ctx -TenantContext $script:tenant190fix
+        ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -BeNullOrEmpty
+    }
+
+    It 'E3_TO_E1: DOES fire when ArchiveStatus is Inactive under otherwise-identical conditions (differentiator check)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.M365App = $true
+        $ctx.MailboxSizeMB = 10000; $ctx.ArchiveStatus = 'Inactive'; $ctx.IsAdmin = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s190fix) -Context $ctx -TenantContext $script:tenant190fix
+        ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -Not -BeNullOrEmpty
+    }
+
+    It 'E3_TO_E1: defers when priorResults contains FRONTLINE/FRONTLINE_RESCUE/FRONTLINE_BLOCKED' {
+        function script:New-StubScenario190 {
+            param([string]$Tag, [int]$Priority = 80)
+            $sb = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Text = 'stub'; $r.Savings = 10; $r.Confidence = 'Medium'; $r.Tier = 2
+                return $r
+            }.GetNewClosure()
+            return @{ Tag = $Tag; Category = 'Frontline'; Tier = 2; Confidence = 'Medium'; Priority = $Priority; DependsOn = @(); Evaluate = $sb }
+        }
+        foreach ($frontKey in @('FRONTLINE', 'FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED')) {
+            $stubFrontline = New-StubScenario190 -Tag $frontKey
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.M365App = $true
+            $ctx.MailboxSizeMB = 10000; $ctx.ArchiveStatus = 'Inactive'; $ctx.IsAdmin = $false
+            $results = Invoke-Scenarios -Scenarios @($stubFrontline, $script:s190fix) -Context $ctx -TenantContext $script:tenant190fix
+            ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -BeNullOrEmpty -Because "190 must defer to $frontKey"
+        }
+    }
+
+    It 'APPS_ARBITRAGE: does not fire when TenantFamily is Enterprise even with AppsEntToBizEligible=true' {
+        $tenantEnt = New-TestTenantContext
+        $tenantEnt.TenantFamily = 'Enterprise'
+        $tenantEnt.AppsEntToBizEligible = $true
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('OFFICESUBSCRIPTION')
+        $ctx.IsAdmin = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s190fix) -Context $ctx -TenantContext $tenantEnt
+        ($results | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'APPS_ARBITRAGE: DOES fire when TenantFamily is Business with AppsEntToBizEligible=true (differentiator check)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('OFFICESUBSCRIPTION')
+        $ctx.IsAdmin = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s190fix) -Context $ctx -TenantContext $script:tenant190fix
+        ($results | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' }) | Should -Not -BeNullOrEmpty
+    }
+
+    It 'APPS_ARBITRAGE rec text drops the refuted "identical desktop applications" claim and mentions Shared Computer Activation' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('OFFICESUBSCRIPTION')
+        $ctx.IsAdmin = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s190fix) -Context $ctx -TenantContext $script:tenant190fix
+        $rec = $results | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'identical desktop applications'
+        $rec.Text | Should -Match 'Shared Computer Activation'
+    }
+
+    It 'Shared-mailbox/room identities never get ARBITRAGE tags (E1_TO_BASIC guard)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.IsAdmin = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s190fix) -Context $ctx -TenantContext $script:tenant190fix
+        ($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }) | Should -BeNullOrEmpty
+    }
+}
+
+# ------------------------------------------------------------
+# 082-FrontlineComplianceBreach -- data-driven desktop-entitling SKU list
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 082-FrontlineComplianceBreach (audit-fix regression)' {
+    BeforeAll {
+        $script:s082fix = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_COMPLIANCE' }
+        $script:tenant082fix = New-TestTenantContext
+    }
+
+    It 'Does NOT fire when the EEA/no-Teams M365 Business Standard variant is co-assigned (false-positive fix)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK', 'Microsoft_365_Business_Standard_EEA_(no_Teams)')
+        $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
+        $tenant = New-TestTenantContext
+        $tenant.Lookups = @{
+            Activations = @{
+                ($ctx.UPN) = @([PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps'; 'Windows' = 1; 'Mac' = 0 })
+            }
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:s082fix) -Context $ctx -TenantContext $tenant
+        $results | Should -BeNullOrEmpty -Because 'the EEA/no-Teams Business Standard variant is a real desktop-entitling co-assignment via tenant.SkuData.BusinessStandardSkus'
+    }
+
+    It 'STILL fires for SPE_F1 alone with desktop activations (no over-broadening regression guard)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_F1')
+        $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
+        $tenant = New-TestTenantContext
+        $tenant.Lookups = @{
+            Activations = @{
+                ($ctx.UPN) = @([PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps'; 'Windows' = 1; 'Mac' = 0 })
+            }
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:s082fix) -Context $ctx -TenantContext $tenant
+        $results | Should -Not -BeNullOrEmpty
+    }
+}
+
+# ------------------------------------------------------------
+# 205-ExchangeKiosk -- litigation-hold guard, IMAP4 guard, tightened
+# storage threshold (1843 MB), EWS wording removal
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 205-ExchangeKiosk (audit-fix regressions)' {
+    BeforeAll {
+        $script:s205fix = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        $script:tenant205fix = New-TestTenantContext
+        function script:New-Kiosk205Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.IsDormant = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.IsAdmin = $false
+            $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.IsLitigationHold = $false
+            $ctx.UsesOutlookDesktop = $false
+            $ctx.EmailClientsStr = 'OWA'
+            $ctx.MailboxSizeMB = 500
+            $ctx.EmailApp = $null
+            return $ctx
+        }
+    }
+
+    It 'Litigation-hold suppression: does not fire EXO_KIOSK when IsLitigationHold is true' {
+        $ctx = New-Kiosk205Ctx
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s205fix) -Context $ctx -TenantContext $script:tenant205fix
+        $results | Should -BeNullOrEmpty
+    }
+
+    It 'Control: fires EXO_KIOSK when IsLitigationHold is false (guard is the differentiator)' {
+        $ctx = New-Kiosk205Ctx
+        $results = Invoke-Scenarios -Scenarios @($script:s205fix) -Context $ctx -TenantContext $script:tenant205fix
+        $results | Should -Not -BeNullOrEmpty
+    }
+
+    It 'IMAP4 suppression: does not fire EXO_KIOSK when EmailApp.''IMAP4 App'' is truthy' {
+        $ctx = New-Kiosk205Ctx
+        $ctx.EmailApp = [PSCustomObject]@{ 'IMAP4 App' = $true }
+        $results = Invoke-Scenarios -Scenarios @($script:s205fix) -Context $ctx -TenantContext $script:tenant205fix
+        $results | Should -BeNullOrEmpty
+    }
+
+    It 'Control: fires EXO_KIOSK when EmailApp.''IMAP4 App'' is false' {
+        $ctx = New-Kiosk205Ctx
+        $ctx.EmailApp = [PSCustomObject]@{ 'IMAP4 App' = $false }
+        $results = Invoke-Scenarios -Scenarios @($script:s205fix) -Context $ctx -TenantContext $script:tenant205fix
+        $results | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Mailbox-size threshold: fires at 1842 MB (just under the 1843 MB cutoff)' {
+        $ctx = New-Kiosk205Ctx
+        $ctx.MailboxSizeMB = 1842
+        $results = Invoke-Scenarios -Scenarios @($script:s205fix) -Context $ctx -TenantContext $script:tenant205fix
+        ($results | Where-Object { $_.Tag -eq 'EXO_KIOSK' } ) | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Mailbox-size threshold: does not fire at exactly 1843 MB' {
+        $ctx = New-Kiosk205Ctx
+        $ctx.MailboxSizeMB = 1843
+        $results = Invoke-Scenarios -Scenarios @($script:s205fix) -Context $ctx -TenantContext $script:tenant205fix
+        $results | Should -BeNullOrEmpty
+    }
+
+    It 'Mailbox-size threshold: does not fire at 1900 MB (above cutoff)' {
+        $ctx = New-Kiosk205Ctx
+        $ctx.MailboxSizeMB = 1900
+        $results = Invoke-Scenarios -Scenarios @($script:s205fix) -Context $ctx -TenantContext $script:tenant205fix
+        $results | Should -BeNullOrEmpty
+    }
+
+    It 'Rec text drops the unverifiable EWS claim and states "no Outlook desktop client observed"' {
+        $ctx = New-Kiosk205Ctx
+        $results = Invoke-Scenarios -Scenarios @($script:s205fix) -Context $ctx -TenantContext $script:tenant205fix
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'EWS'
+        $rec.Text | Should -BeLike '*no Outlook desktop client observed*'
+    }
+}
+
+# ------------------------------------------------------------
+# 275-StandaloneExoShelfware -- data-driven suite detection + 070 deference
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 275-StandaloneExoShelfware (audit-fix regressions)' {
+    BeforeAll {
+        $script:s275fix = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $script:s070fix = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:tenant275fix = New-TestTenantContext
+    }
+
+    It 'STANDARDPACK (O365 E1) + standalone EXCHANGESTANDARD: 070 claims it via DUPLICATE, and 275 defers' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false; $ctx.IsLitigationHold = $false
+
+        # Run 070 first (standalone) to confirm it claims the SKU via DUPLICATE/DUPLICATE_REVIEW.
+        $dupResults = Invoke-Scenarios -Scenarios @($script:s070fix) -Context $ctx -TenantContext $script:tenant275fix
+        $dup = $dupResults | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
+        $dup | Should -Not -BeNullOrEmpty
+        $flagged = @($dup | Where-Object { $_.Metadata -and $_.Metadata.FlaggedSkus } | ForEach-Object { $_.Metadata.FlaggedSkus })
+        $flagged | Should -Contain 'EXCHANGESTANDARD'
+
+        # Chain 070 before 275 in the same Invoke-Scenarios call so priorResults is populated
+        # the way the real per-user loop does (070 Priority 70 < 275 Priority 275).
+        $chainedResults = Invoke-Scenarios -Scenarios @($script:s070fix, $script:s275fix) -Context $ctx -TenantContext $script:tenant275fix
+        ($chainedResults | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'ENTERPRISEPREMIUM_NOPSTNCONF + EXCHANGEENTERPRISE: new SuiteIncludes-driven detection catches the no-PSTN E5 variant' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPREMIUM_NOPSTNCONF', 'EXCHANGEENTERPRISE')
+        $ctx.EmailTotal = 0
+        $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false; $ctx.IsLitigationHold = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s275fix) -Context $ctx -TenantContext $script:tenant275fix
+        ($results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }) | Should -BeNullOrEmpty -Because 'the old hardcoded suite list missed the no-PSTN E5 variant'
+    }
+
+    It 'Standalone EXCHANGESTANDARD alone (no suite, no prior DUPLICATE) still fires EXO_SHELFWARE with the new phrasing' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false; $ctx.IsLitigationHold = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s275fix) -Context $ctx -TenantContext $script:tenant275fix
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'legitimate standalone shelfware must not be over-suppressed by the fix'
+        $rec.Text | Should -Match '30-day'
+        $rec.Text | Should -Match 'shared mailbox'
+    }
+}
+
+# ------------------------------------------------------------
+# 250-AudioConfShelfware -- NON_HUMAN_PREMIUM / TEAMS_UNBUNDLING suppression
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 250-AudioConfShelfware (audit-fix regressions)' {
+    BeforeAll {
+        $script:s250fix = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $script:tenant250fix = New-TestTenantContext
+        function script:New-AudioConf250Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
+            $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
+            return $ctx
+        }
+        function script:New-StubScenario250 {
+            param([string]$Tag, [int]$Priority = 25)
+            $sb = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Text = 'stub'; $r.Savings = 10; $r.Confidence = 'Medium'; $r.Tier = 2
+                return $r
+            }.GetNewClosure()
+            return @{ Tag = $Tag; Category = 'Stub'; Tier = 2; Confidence = 'Medium'; Priority = $Priority; DependsOn = @(); Evaluate = $sb }
+        }
+    }
+
+    It 'Does not fire when priorResults contains TEAMS_UNBUNDLING' {
+        $ctx = New-AudioConf250Ctx
+        $stub = New-StubScenario250 -Tag 'TEAMS_UNBUNDLING' -Priority 90
+        $results = Invoke-Scenarios -Scenarios @($stub, $script:s250fix) -Context $ctx -TenantContext $script:tenant250fix
+        ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Does not fire when priorResults contains NON_HUMAN_PREMIUM' {
+        $ctx = New-AudioConf250Ctx
+        $stub = New-StubScenario250 -Tag 'NON_HUMAN_PREMIUM' -Priority 25
+        $results = Invoke-Scenarios -Scenarios @($stub, $script:s250fix) -Context $ctx -TenantContext $script:tenant250fix
+        ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Still fires AUDIO_CONF_SHELFWARE normally with an empty priorResults (no over-suppression regression)' {
+        $ctx = New-AudioConf250Ctx
+        $results = Invoke-Scenarios -Scenarios @($script:s250fix) -Context $ctx -TenantContext $script:tenant250fix
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+}
+
+# ------------------------------------------------------------
+# 215-WindowsLicenseWaste -- allowlist expansion + Cloud PC/AVD dependency guard
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)' {
+    BeforeAll {
+        $script:s215fix = $script:allScenarios | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $script:tenant215fix = New-TestTenantContext
+        function script:New-Windows215Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.IsLicensed = $true
+            $ctx.SkuList = @('WIN10_VDA_E3')
+            return $ctx
+        }
+        function script:Set-MacOnlyActivations($ctx, $tenant) {
+            $tenant.Lookups = @{
+                Activations = @{
+                    ($ctx.UPN) = @([PSCustomObject]@{ 'Windows' = 0; 'Mac' = 1; 'iOS' = 0; 'Android' = 0 })
+                }
+            }
+        }
+    }
+
+    It 'Allowlist expansion: fires WINDOWS_WASTE for WIN10_VDA_E3 (previously unrecognized)' {
+        $ctx = New-Windows215Ctx
+        $tenant = New-TestTenantContext
+        Set-MacOnlyActivations $ctx $tenant
+        $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_VDA_E3') * 12, 2))
+    }
+
+    It 'Active Cloud PC guard: demotes to Review but preserves full savings (does not suppress)' {
+        $ctx = New-Windows215Ctx
+        $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
+        $ctx.CpcNeverSignedIn = $false
+        $ctx.CpcDaysSinceSignIn = 5
+        $ctx.CpcUsageHours = 0
+        $tenant = New-TestTenantContext
+        Set-MacOnlyActivations $ctx $tenant
+        $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_VDA_E3') * 12, 2))
+        $rec.Text | Should -Match 'Cloud PC or AVD deployment before removing it'
+    }
+
+    It 'Unverified-gap guard: demotes to Review when CPC SKU present but no usage data returned' {
+        $ctx = New-Windows215Ctx
+        $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
+        $ctx.CpcNeverSignedIn = $false
+        $ctx.CpcDaysSinceSignIn = $null
+        $ctx.CpcUsageHours = $null
+        $tenant = New-TestTenantContext
+        Set-MacOnlyActivations $ctx $tenant
+        $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'Cloud PC or AVD deployment before removing it'
+    }
+
+    It 'Dormant/never-signed-in Cloud PC does NOT trigger the guard (stays Medium) but verify text still appended' {
+        $ctx = New-Windows215Ctx
+        $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
+        $ctx.CpcNeverSignedIn = $true
+        $tenant = New-TestTenantContext
+        Set-MacOnlyActivations $ctx $tenant
+        $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Match 'Cloud PC or AVD deployment before removing it'
+    }
+
+    It 'No-CPC baseline: Confidence stays Medium and verify text is still unconditionally appended' {
+        $ctx = New-Windows215Ctx
+        $ctx.SkuList = @('WIN10_VDA_E5')
+        $tenant = New-TestTenantContext
+        Set-MacOnlyActivations $ctx $tenant
+        $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Match 'Cloud PC or AVD deployment before removing it'
+    }
+
+    It 'Zero-price guard: E3_VDA_only has no pricing data and must NOT emit a misleading EUR0.00 recommendation' {
+        (Get-SkuMonthlyPrice 'E3_VDA_only') | Should -Be 0 -Because 'this test documents the current pricing gap the guard protects against'
+        $ctx = New-Windows215Ctx
+        $ctx.SkuList = @('E3_VDA_only')
+        $tenant = New-TestTenantContext
+        Set-MacOnlyActivations $ctx $tenant
+        $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $rec | Should -BeNullOrEmpty -Because 'a zero-priced SKU must be suppressed, not shipped as a EUR0.00 client-facing finding'
+    }
+}
+
+# ------------------------------------------------------------
+# 155-UnlicensedData -- reworded INACTIVE_MAILBOX_FREE (dropped false
+# "retained ... at no cost" premise), Confidence demoted to Review
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 155-UnlicensedData (audit-fix regression)' {
+    BeforeAll {
+        $script:s155fix = $script:allScenarios | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' }
+        $script:tenant155fix = New-TestTenantContext
+    }
+
+    It 'INACTIVE_MAILBOX_FREE drops the false "safe and free" premise and offers delete/re-license remediation' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = 2048
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s155fix) -Context $ctx -TenantContext $script:tenant155fix
+        $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_MAILBOX_FREE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'retained as an Inactive Mailbox for eDiscovery at no cost'
+        $rec.Text | Should -Match 'no longer eDiscovery-searchable' -Because 'the mailbox must not be presented as currently search-ready'
+        $rec.Text | Should -Match 'delet' -Because 'must mention deleting the user account as the path to a true Inactive Mailbox'
+        $rec.Text | Should -Match 'account'
+        $rec.Text | Should -Match 're-licens'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0
+        $rec.Tag | Should -Be 'INACTIVE_MAILBOX_FREE'
+        $rec.Category | Should -Be 'Inactive Mailbox'
+    }
+}
+
+# ------------------------------------------------------------
+# 030-NeverSignedIn -- April 2020 signInActivity recording-start date
+# replaces the false 180-day-retention premise
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 030-NeverSignedIn (audit-fix regression)' {
+    BeforeAll {
+        $script:s030fix = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:tenant030fix = New-TestTenantContext
+        function script:New-NeverSignedIn030Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SignInDataLoaded = $true
+            $ctx.LastSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.IsLicensed = $true
+            $ctx.EmailSend = 0; $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.UPN = 'neversignedin@contoso.com'
+            $ctx.AnnualCost = 400
+            return $ctx
+        }
+    }
+
+    It 'Account created after April 2020 with blank sign-in gets definitive High-confidence text' {
+        $ctx = New-NeverSignedIn030Ctx
+        $ctx.AccountCreatedDate = '2023-01-15'
+        $ctx.DaysSinceAccountCreated = 900
+        $results = Invoke-Scenarios -Scenarios @($script:s030fix) -Context $ctx -TenantContext $script:tenant030fix
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match 'definitive signal'
+        $rec.Text | Should -Not -Match 'ambiguous'
+    }
+
+    It 'Account created before April 2020 gets hedged Review-confidence text mentioning April 2020' {
+        $ctx = New-NeverSignedIn030Ctx
+        $ctx.AccountCreatedDate = '2018-06-01'
+        $ctx.DaysSinceAccountCreated = 2900
+        $results = Invoke-Scenarios -Scenarios @($script:s030fix) -Context $ctx -TenantContext $script:tenant030fix
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'April 2020'
+        $rec.Text | Should -Match 'ambiguous'
+    }
+
+    It 'Account with unknown creation date keeps the conservative High-confidence fallback text' {
+        $ctx = New-NeverSignedIn030Ctx
+        $ctx.AccountCreatedDate = ''
+        $ctx.DaysSinceAccountCreated = ''
+        $results = Invoke-Scenarios -Scenarios @($script:s030fix) -Context $ctx -TenantContext $script:tenant030fix
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match 'cannot confirm'
+    }
+}
+
+# ------------------------------------------------------------
+# 140-SecurityGap -- three-bug fix (SECURITY_GAP/DEFENDER_REVIEW gate
+# split, EEA/no-Teams E3 recognition, ENTERPRISEPACK exclusion)
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 140-SecurityGap (audit-fix regressions)' {
+    BeforeAll {
+        $script:s140fix = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $script:tenant140fix = New-TestTenantContext
+    }
+
+    It 'Full-defender-stack user still gets DEFENDER_REVIEW arbitrage (Bug 1: gate was previously wrapping the whole block)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE')
+        $ctx.Capabilities = @{
+            MdoP1 = $true; MdoP2 = $true; MdeP1 = $true
+            MdeP2OrBusiness = $true; Mdi = $true; MdcApps = $true
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:s140fix) -Context $ctx -TenantContext $script:tenant140fix
+        $review = $results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }
+        $review | Should -Not -BeNullOrEmpty -Because 'before the fix, a full-stack user with 4 stacked add-ons was excluded from the biggest consolidation win in this scenario'
+        $review.Savings | Should -BeGreaterThan 0
+        $gap = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $gap | Should -BeNullOrEmpty -Because 'SECURITY_GAP correctly stays gated on full coverage'
+    }
+
+    It 'Recognizes the EEA/no-Teams Microsoft 365 E3 variant as a valid Defender Suite base' {
+        # Stack must exceed the IDENTITY_THREAT_PROTECTION suite price (124.80/yr) for positive
+        # arbitrage -- mirrors the 4-add-on stack (176.76/yr) used by the existing SPE_E3 test.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E3_(no_Teams)', 'ATP_ENTERPRISE', 'WIN_DEF_ATP', 'ATA', 'ADALLOM_STANDALONE')
+        $ctx.Capabilities = @{
+            MdoP1 = $true; MdoP2 = $false; MdeP1 = $false
+            MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:s140fix) -Context $ctx -TenantContext $script:tenant140fix
+        $rec = $results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Defender Suite \(E3 base\)'
+    }
+
+    It 'ENTERPRISEPACK (Office 365 E3) alone no longer qualifies for the Microsoft 365 E3 Defender Suite target' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'ATP_ENTERPRISE', 'WIN_DEF_ATP')
+        $ctx.Capabilities = @{
+            MdoP1 = $true; MdoP2 = $false; MdeP1 = $false
+            MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:s140fix) -Context $ctx -TenantContext $script:tenant140fix
+        ($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }) | Should -BeNullOrEmpty -Because 'Office 365 E3 (no Windows/EMS/Defender components) is not a valid Defender Suite base per Microsoft Learn'
+    }
+
+    It 'ADALLOM_O365 partial-coverage: stack cost counts it but Defender for Cloud Apps still appears as a capability gain' {
+        $ctx = New-BaseUserContext
+        # ADALLOM_O365 (3.10/mo) + AAD_PREMIUM_P2 (7.80/mo) + WIN_DEF_ATP (5.20/mo) = 16.10/mo
+        # (193.20/yr) vs IDENTITY_THREAT_PROTECTION at 10.40/mo (124.80/yr) -- genuine positive
+        # arbitrage (delta 68.40/yr), unlike the prior fixture (ADALLOM_O365+ATP_ENTERPRISE+ATA
+        # = 9.63/mo, below the 10.40/mo suite price) which never actually triggered DEFENDER_REVIEW,
+        # letting the old conditional assertion pass without ever exercising the capability-gain check.
+        $ctx.SkuList = @('SPE_E3', 'ADALLOM_O365', 'AAD_PREMIUM_P2', 'WIN_DEF_ATP')
+        $ctx.Capabilities = @{
+            MdoP1 = $true; MdoP2 = $false; MdeP1 = $false
+            MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:s140fix) -Context $ctx -TenantContext $script:tenant140fix
+        $rec = $results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'a stacked add-on set exceeding the E3 Defender Suite price must still trigger DEFENDER_REVIEW'
+        $rec.Text | Should -Match 'Defender for Cloud Apps' -Because 'ADALLOM_O365 is only a subset of full MDCA and must not suppress the capability-gain entry'
     }
 }
