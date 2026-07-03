@@ -68,6 +68,20 @@ Describe 'ConvertTo-DoubleField' {
     It 'Preserves a minus sign with currency prefix' {
         ConvertTo-DoubleField "-$([char]0x20AC)12.50" | Should -Be (-12.5)
     }
+    It 'Returns 0 (does not throw) for a malformed multi-group comma string with no dot' {
+        # Regression: "12,345,67" has no '.' and its last group is 2 digits, so the
+        # comma-vs-thousands heuristic reads it as European-decimal and blanket-replaces
+        # every comma with a dot, producing the unparseable "12.345.67". A bare [double]
+        # cast threw uncaught here; TryParse now returns the safe default 0.
+        { ConvertTo-DoubleField '12,345,67' } | Should -Not -Throw
+        ConvertTo-DoubleField '12,345,67' | Should -Be 0
+    }
+    It 'Still parses valid dot-decimal, comma-decimal, negative, and thousands-grouped values' {
+        ConvertTo-DoubleField '1234.56'   | Should -Be 1234.56
+        ConvertTo-DoubleField '1234,56'   | Should -Be 1234.56
+        ConvertTo-DoubleField '-1234,56'  | Should -Be (-1234.56)
+        ConvertTo-DoubleField '1,234,567' | Should -Be 1234567
+    }
 }
 
 Describe 'Get-Intensity' {
@@ -255,6 +269,37 @@ Describe 'Resolve-GroupMembersWithCache' {
         }
         $result = Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-000000000005'
         $result.Contains('user@contoso.com') | Should -BeTrue
+    }
+
+    It 'Falls back to [ALL_TENANT] sentinel (not an empty/partial set) when a cached-ALL_TENANT group''s NoCircuitBreaker re-expansion throws' {
+        # First call (no -NoCircuitBreaker) caches [ALL_TENANT] for the group.
+        Mock Invoke-MgGraphRequest -ModuleName Helpers { return 20000 }
+        $first = Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-000000000006'
+        $first.Contains('[ALL_TENANT]') | Should -BeTrue
+
+        # Second call with -NoCircuitBreaker bypasses the cache and attempts full
+        # expansion, which now throws partway through pagination (transient Graph blip).
+        Mock Invoke-GraphWithRetry -ModuleName Helpers { throw 'Simulated transient Graph failure' }
+        { Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-000000000006' -NoCircuitBreaker } | Should -Not -Throw
+        $second = Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-000000000006' -NoCircuitBreaker
+        $second.Contains('[ALL_TENANT]') | Should -BeTrue
+        $second.Count | Should -Be 1
+    }
+
+    It 'Leaves the shared cache holding [ALL_TENANT] (not corrupted) after a failed NoCircuitBreaker re-expansion' {
+        Mock Invoke-MgGraphRequest -ModuleName Helpers { return 20000 }
+        Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-000000000007' | Out-Null
+
+        Mock Invoke-GraphWithRetry -ModuleName Helpers { throw 'Simulated transient Graph failure' }
+        Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-000000000007' -NoCircuitBreaker | Out-Null
+
+        # A subsequent NORMAL (non -NoCircuitBreaker) call must still see [ALL_TENANT] in
+        # the cache -- proving the failed full-expansion attempt did not overwrite the
+        # cache with an empty/partial set (which would silently undercount future callers
+        # such as PIM role resolution).
+        Mock Invoke-MgGraphRequest -ModuleName Helpers { return 20000 }
+        $third = Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-000000000007'
+        $third.Contains('[ALL_TENANT]') | Should -BeTrue
     }
 }
 

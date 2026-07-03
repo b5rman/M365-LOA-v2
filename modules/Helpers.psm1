@@ -216,7 +216,18 @@ function ConvertTo-DoubleField {
         $cleaned = $Value -replace '[^\d.]',''
     }
     if ($cleaned) {
-        $result = [double]$cleaned
+        # TryParse (InvariantCulture, already dot-normalized above) instead of a bare [double]
+        # cast -- the comma-vs-thousands-separator heuristic above can misclassify an ambiguous
+        # multi-group string (e.g. "12,345,67" has no '.', and its last group is 2 digits, so it
+        # is read as European-decimal and every comma is replaced with a dot, producing the
+        # unparseable "12.345.67"). A bare [double] cast throws uncaught on that shape today,
+        # which propagates out of this exported/reusable function; TryParse instead returns a
+        # safe 0, matching this file's established safe-default style for malformed input (see
+        # Initialize-SkuData's [decimal]::TryParse handling above).
+        $result = 0.0
+        $parsed = [double]::TryParse($cleaned, [System.Globalization.NumberStyles]::Float,
+            [System.Globalization.CultureInfo]::InvariantCulture, [ref]$result)
+        if (-not $parsed) { return 0 }
         return $(if ($negative) { -$result } else { $result })
     }
     return 0
@@ -826,11 +837,13 @@ function Resolve-GroupMembersWithCache {
     # If cached and caller doesn't need full expansion, return cached result.
     # If cached result is [ALL_TENANT] but caller needs full expansion (-NoCircuitBreaker),
     # skip cache and do full resolution (then update cache for future callers).
+    $wasCachedAsAllTenant = $false
     if ($script:__groupMemberCache.ContainsKey($GroupId)) {
         $cached = $script:__groupMemberCache[$GroupId]
         if (-not ($NoCircuitBreaker -and $cached.Contains("[ALL_TENANT]"))) {
             return ,$cached
         }
+        $wasCachedAsAllTenant = $true
     }
 
     $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -868,6 +881,22 @@ function Resolve-GroupMembersWithCache {
     }
 
     if ($success) { $script:__groupMemberCache[$GroupId] = $set }
+    elseif ($wasCachedAsAllTenant) {
+        # The group was previously identified as massive (>10K members, [ALL_TENANT]
+        # sentinel) and this -NoCircuitBreaker full re-expansion just threw partway
+        # through pagination (transient Graph throttling/permission blip). $set here is
+        # empty or only partially filled -- returning it to the caller (e.g. PIM role
+        # resolution) would silently understate a known-large group's membership with no
+        # signal beyond a generic WARN. Callers already know how to interpret the
+        # [ALL_TENANT] sentinel (EntraCollection/ExoCollection treat it as "covers
+        # everyone"), so re-emit it here instead of the empty/partial local $set --
+        # the cache itself is left untouched (still holds the prior successful
+        # [ALL_TENANT] result for the next caller).
+        Write-Log "Group $GroupId full expansion failed but was previously known to be massive -- returning [ALL_TENANT] instead of an incomplete member set" -Level WARN
+        $fallback = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$fallback.Add("[ALL_TENANT]")
+        return ,$fallback
+    }
     return ,$set
 }
 

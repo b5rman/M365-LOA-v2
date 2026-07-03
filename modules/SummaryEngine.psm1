@@ -194,6 +194,7 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "Inactive Audio Conferencing (0 calls/meetings)" (& $catCount "Inactive Audio Conferencing") (& $catSavings "Inactive Audio Conferencing") ""
     & $addRow "Tier 2" "Web-Only Mailbox (EXO Plan 1, <2 GB)" (& $tagCount @('EXO_KIOSK')) (& $catSavings "Exchange Kiosk Candidate") ""
     & $addRow "Tier 2" "E3 to E1 (web/mobile only, mailbox <50 GB)" (& $tagCount @('E3_TO_E1')) (& $tagSavings @('E3_TO_E1')) ""
+    & $addRow "Tier 2" "M365 E3 to Business Premium (<300 seats, cheaper)" (& $tagCount @('E3_TO_BP')) (& $tagSavings @('E3_TO_BP')) ""
     & $addRow "Tier 2" "F3 to F1 (empty mailbox & OneDrive)" (& $catCount "F3 to F1 Review") (& $catSavings "F3 to F1 Review") ""
     & $addRow "Tier 2" "Never Activated (license assigned, zero activations)" (& $tagCount @('NEVER_ACTIVATED')) (& $catSavings "Never Activated") ""
     & $addRow "Tier 2" "Apps Enterprise to Apps Business (under 300-seat cap)" (& $tagCount @('APPS_ARBITRAGE')) (& $tagSavings @('APPS_ARBITRAGE')) ""
@@ -740,8 +741,17 @@ function Export-OptimizationSummaryText {
     }
 
     # ── Frontline cost (annual cost of affected users) ──
-    $frontlineCost = ($UserRows | Where-Object { $_.'Recommendation' -match '(^|\| )FRONTLINE CANDIDATE' } |
-        Measure-Object -Property 'Annual License Cost (EUR)' -Sum).Sum
+    # Was matching ALL-CAPS prose ('FRONTLINE CANDIDATE') that the advisory-tone rec text no
+    # longer contains -- always evaluated to 0/empty. Resolved against the structured
+    # 'All Tags' column via $tagUserSet (same union-index pattern as $tagCount/$tagSavings
+    # above), scoped to the FRONTLINE tag ONLY so the cost figure matches the exact same user
+    # set as $frontlineCandidate (the count printed alongside it on the same summary line).
+    $frontlineCostSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($tagUserSet.ContainsKey('FRONTLINE')) { foreach ($x in $tagUserSet['FRONTLINE']) { [void]$frontlineCostSet.Add($x) } }
+    $frontlineCost = if ($frontlineCostSet.Count -eq 0) { 0 } else {
+        ($UserRows | Where-Object { $frontlineCostSet.Contains($_.'User Principal Name') } |
+            Measure-Object -Property 'Annual License Cost (EUR)' -Sum).Sum
+    }
     if (-not $frontlineCost) { $frontlineCost = 0 }
 
     # ── Data collection warnings from SkuInventoryData ──
@@ -1257,6 +1267,28 @@ function Export-DeltaReport {
         [Parameter()][string]$Timestamp = (Get-Date -Format 'yyyyMMdd_HHmmss')
     )
 
+    # KEEP IN SYNC with ConvertTo-RemDecimal (modules/RemediationEngine.psm1) / Parse-Decimal
+    # (M365-Heatmap.ps1): locale-robust money-cell parser. A bare [decimal] cast on a prior-run
+    # CSV cell silently mis-parses under a European host culture -- [decimal]"1234,56" reads as
+    # 123456 (100x inflated), not 1234.56, with no exception thrown. Ported inline (not called
+    # cross-module) because SummaryEngine.Tests.ps1 imports this module in isolation from
+    # ExcelWriter.psm1/RemediationEngine.psm1.
+    $deltaParseDecimal = {
+        param([string]$s)
+        $s = ("$s" -replace "[$([char]0x20AC) ]", '').Trim()
+        if (-not $s) { return [decimal]0 }
+        $v = [decimal]0
+        if ($s -match '^-?[\d.]+,\d{1,2}$') {
+            $s2 = $s -replace '\.', '' -replace ',', '.'
+            if ([decimal]::TryParse($s2, [System.Globalization.NumberStyles]::Any,
+                [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { return $v }
+        }
+        $s = $s -replace ',', ''
+        if ([decimal]::TryParse($s, [System.Globalization.NumberStyles]::Any,
+            [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { return $v }
+        return [decimal]0
+    }
+
     if (-not (Test-Path $PriorReportPath)) {
         Write-Log "Prior report not found: $PriorReportPath" -Level WARN
         return $null
@@ -1308,8 +1340,8 @@ function Export-DeltaReport {
 
         $priorCostStr   = & $getSafe $prior   'Annual License Cost (EUR)'
         $currentCostStr = & $getSafe $current 'Annual License Cost (EUR)'
-        $priorCost   = if ($priorCostStr)   { try { [decimal]$priorCostStr }   catch { [decimal]0 } } else { [decimal]0 }
-        $currentCost = if ($currentCostStr) { try { [decimal]$currentCostStr } catch { [decimal]0 } } else { [decimal]0 }
+        $priorCost   = if ($priorCostStr)   { & $deltaParseDecimal $priorCostStr }   else { [decimal]0 }
+        $currentCost = if ($currentCostStr) { & $deltaParseDecimal $currentCostStr } else { [decimal]0 }
         $costDelta   = [math]::Round($currentCost - $priorCost, 2)
 
         $priorRecCat   = & $getSafe $prior   'Recommendation Category'

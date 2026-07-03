@@ -178,6 +178,18 @@ $allUPNs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::O
 foreach ($k in $SkuInventoryData.AllUPNs) { [void]$allUPNs.Add($k) }
 if ($Lookups.ActiveUser) { foreach ($entry in $Lookups.ActiveUser.GetEnumerator()) { [void]$allUPNs.Add($entry.Key) } }
 if ($Lookups.M365App) { foreach ($entry in $Lookups.M365App.GetEnumerator()) { [void]$allUPNs.Add($entry.Key) } }
+
+# Empty-tenant guard: distinct from the post-loop $userFailCount guard below, which only
+# catches the case where every user THREW during analysis. If $allUPNs itself is empty
+# (Graph permission gap, wrong-tenant connection, or a silently-swallowed upstream
+# throttling/collection failure that returned zero users), the per-user foreach never
+# executes at all -- $userFailCount stays 0, that guard never fires, and the run would
+# otherwise proceed to write empty CSV/XLSX/heatmap deliverables with a green "Complete"
+# banner and no non-zero exit signal for automation/CI to catch. Abort loudly instead.
+if ($allUPNs.Count -eq 0) {
+    throw "ABORT: no users found in tenant inventory -- aborting. This likely indicates a Graph permission gap, wrong tenant connection, or an upstream data-collection failure."
+}
+
 Write-Host "`n[9/12] Analyzing $($allUPNs.Count) users ..." -ForegroundColor Cyan
 Write-Log "[9/12] Per-user analysis: $($allUPNs.Count) users, $($LoadedScenarios.Count) scenarios"
 
@@ -446,7 +458,7 @@ foreach ($upn in $allUPNs) {
 
         # Build output row
         $row = Build-UserRow -Context $ctx -Recommendations $recommendations `
-            -PrimaryCategory $primaryCategory -SkuInventoryData $SkuInventoryData
+            -PrimaryCategory $primaryCategory -SkuInventoryData $SkuInventoryData -ReportPeriod $ReportPeriod
         $userRows.Add($row)
 
         if ($recommendations.Count -gt 0) { $recCount += $recommendations.Count }

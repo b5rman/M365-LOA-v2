@@ -1874,6 +1874,87 @@ Describe 'Scenario evaluation -- 285-PurviewUnderutilized' {
 }
 
 # ============================================================
+# 116-CloudLicensingHealth
+# ============================================================
+Describe 'Scenario evaluation -- 116-CloudLicensingHealth' {
+    BeforeAll {
+        $script:scenario116 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_LICENSING' }
+    }
+
+    It 'Resolves an ambiguous date string (day/month vs month/day) deterministically under InvariantCulture, not host culture' {
+        # "01/02/2026" is genuinely ambiguous (Jan 2 under en-US, Feb 1 under most EU
+        # cultures). The fix's exact TryParse call must resolve it to InvariantCulture
+        # semantics (Jan 2) regardless of the running host's current culture -- verified
+        # here without mutating [Threading.Thread]::CurrentThread.CurrentCulture by
+        # invoking the identical TryParse call the fix uses.
+        $_lcDate = [datetime]::MinValue
+        $ok = [datetime]::TryParse('01/02/2026', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_lcDate)
+        $ok | Should -BeTrue
+        $_lcDate.Month | Should -Be 1
+        $_lcDate.Day   | Should -Be 2
+        $_lcDate.Year  | Should -Be 2026
+    }
+
+    It 'Fires TRIAL_LICENSE with a real (non-999-sentinel) days-remaining count for a well-formed NextLifecycle date' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $tenant = New-TestTenantContext
+        $tenant.CloudLicensingLoaded = $true
+        $futureDate = [datetime]::UtcNow.AddDays(15).ToString('o')
+        $tenant.CloudLicensingData = @{ 'SPE_E3' = @{ IsTrial = $true; NextLifecycle = $futureDate } }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario116) -Context $ctx -TenantContext $tenant
+        $trial = $results | Where-Object { $_.Tag -eq 'TRIAL_LICENSE' }
+        $trial | Should -Not -BeNullOrEmpty
+        $trial.Text | Should -Match 'days remaining'
+        $trial.Text | Should -Not -Match '\(999 days remaining\)'
+    }
+
+    It 'Falls back to the 999-day sentinel (no exception) for a malformed NextLifecycle string' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $tenant = New-TestTenantContext
+        $tenant.CloudLicensingLoaded = $true
+        $tenant.CloudLicensingData = @{ 'SPE_E3' = @{ IsTrial = $true; NextLifecycle = 'not-a-date' } }
+        { Invoke-Scenarios -Scenarios @($script:scenario116) -Context $ctx -TenantContext $tenant } | Should -Not -Throw
+        $results = Invoke-Scenarios -Scenarios @($script:scenario116) -Context $ctx -TenantContext $tenant
+        $trial = $results | Where-Object { $_.Tag -eq 'TRIAL_LICENSE' }
+        $trial | Should -Not -BeNullOrEmpty
+        # 999 sentinel -> daysNote branch renders no day count at all (< 999 check fails)
+        $trial.Text | Should -Not -Match 'days remaining'
+        $trial.Text | Should -Not -Match 'expired'
+    }
+
+    It 'Computes days-remaining against UTC (not local time) -- exact day count for a fixed future UTC offset' {
+        # Reference computed the same way the fix does: (parsedDate - DateTime.UtcNow).Days,
+        # within a tight tolerance to absorb the (sub-second) real-time gap between this
+        # assertion and the scenario's own internal [datetime]::UtcNow call.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $tenant = New-TestTenantContext
+        $tenant.CloudLicensingLoaded = $true
+        $targetDate = [datetime]::UtcNow.AddDays(30)
+        $tenant.CloudLicensingData = @{ 'SPE_E3' = @{ IsTrial = $true; NextLifecycle = $targetDate.ToString('o') } }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario116) -Context $ctx -TenantContext $tenant
+        $trial = $results | Where-Object { $_.Tag -eq 'TRIAL_LICENSE' }
+        if ($trial.Text -match '\((\d+) days remaining\)') {
+            [int]$Matches[1] | Should -BeIn @(29, 30)  # tolerate the sub-second clock gap
+        } else {
+            throw "Expected a '(N days remaining)' pattern in: $($trial.Text)"
+        }
+    }
+
+    It 'Does not fire when CloudLicensingLoaded is false' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $tenant = New-TestTenantContext
+        $tenant.CloudLicensingLoaded = $false
+        $tenant.CloudLicensingData = @{ 'SPE_E3' = @{ IsTrial = $true; NextLifecycle = [datetime]::UtcNow.AddDays(15).ToString('o') } }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario116) -Context $ctx -TenantContext $tenant
+        $results | Should -BeNullOrEmpty
+    }
+}
+
+# ============================================================
 # 150-CloudPcUtilization
 # ============================================================
 Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
@@ -1971,6 +2052,111 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
         $low | Should -Not -BeNullOrEmpty
         $low.Text | Should -Match '6.5 connected hours'
+    }
+
+    # -- Batch 3 fix: ($ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq ''))
+    # A blank LastSignIn must only count as confirmed dormancy evidence when the sign-in
+    # report actually loaded -- otherwise a failed tenant-wide sign-in report would read as
+    # "definitely no sign-in ever" and wrongly fire the High-confidence dormant branch.
+    Context 'SignInDataLoaded gate on blank-LastSignIn dormancy inference (Batch 3 fix, both CPC branches)' {
+
+        It '[lkpCpcHours contains UPN, 0 hours] Does NOT fire CPC_DORMANT/CPC_NEVER_SIGNED_IN when LastSignIn is blank but SignInDataLoaded is false' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $false; $ctx.LastSignIn = ''; $ctx.SignInDataLoaded = $false; $ctx.DaysSinceSignIn = 30
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario150) -Context $ctx -TenantContext $tenant
+            ($results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN') }) | Should -BeNullOrEmpty
+            $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+            $low | Should -Not -BeNullOrEmpty
+            $low.Confidence | Should -Be 'Medium'
+        }
+
+        It '[lkpCpcHours contains UPN, 0 hours] STILL fires CPC_DORMANT when LastSignIn is genuinely blank AND SignInDataLoaded is true' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $false; $ctx.LastSignIn = ''; $ctx.SignInDataLoaded = $true; $ctx.DaysSinceSignIn = 30
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario150) -Context $ctx -TenantContext $tenant
+            $dormant = $results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN') }
+            $dormant | Should -Not -BeNullOrEmpty
+            $dormant.Confidence | Should -Be 'High'
+        }
+
+        It '[lkpCpcHours contains UPN, 0 hours] STILL fires CPC_DORMANT when ctx.IsDormant is true regardless of SignInDataLoaded (OR-branch untouched)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $true; $ctx.LastSignIn = ''; $ctx.SignInDataLoaded = $false; $ctx.DaysSinceSignIn = 60
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 60 }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario150) -Context $ctx -TenantContext $tenant
+            $dormant = $results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN') }
+            $dormant | Should -Not -BeNullOrEmpty
+            $dormant.Confidence | Should -Be 'High'
+        }
+
+        It '[lkpCpcHours does NOT contain UPN] Does NOT fire CPC_DORMANT when LastSignIn is blank but SignInDataLoaded is false' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $false; $ctx.LastSignIn = ''; $ctx.SignInDataLoaded = $false; $ctx.DaysSinceSignIn = 30
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{}   # UPN absent from usage lookup
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario150) -Context $ctx -TenantContext $tenant
+            ($results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN') }) | Should -BeNullOrEmpty
+            $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+            $low | Should -Not -BeNullOrEmpty
+            $low.Confidence | Should -Be 'Medium'
+        }
+
+        It '[lkpCpcHours does NOT contain UPN] STILL fires CPC_DORMANT when LastSignIn is genuinely blank AND SignInDataLoaded is true' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $false; $ctx.LastSignIn = ''; $ctx.SignInDataLoaded = $true; $ctx.DaysSinceSignIn = 30
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{}
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario150) -Context $ctx -TenantContext $tenant
+            $dormant = $results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN') }
+            $dormant | Should -Not -BeNullOrEmpty
+            $dormant.Confidence | Should -Be 'High'
+        }
+
+        It '[lkpCpcHours does NOT contain UPN] STILL fires CPC_DORMANT when ctx.IsDormant is true regardless of SignInDataLoaded (OR-branch untouched)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $true; $ctx.LastSignIn = ''; $ctx.SignInDataLoaded = $false; $ctx.DaysSinceSignIn = 60
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{}
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 60 }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario150) -Context $ctx -TenantContext $tenant
+            $dormant = $results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN') }
+            $dormant | Should -Not -BeNullOrEmpty
+            $dormant.Confidence | Should -Be 'High'
+        }
     }
 }
 

@@ -91,6 +91,7 @@ function Build-UserContext {
             $ctx.AccountCreatedDate = $createdDt.ToString('yyyy-MM-dd')
             $ctx.DaysSinceAccountCreated = [int]($Now - $createdDt).TotalDays
         } catch {
+            Write-Log "  [$upn] Failed to parse CreatedDateTime value '$createdRaw'" -Level WARN -ErrorRecord $_
             $ctx.AccountCreatedDate = ""
             $ctx.DaysSinceAccountCreated = ""
         }

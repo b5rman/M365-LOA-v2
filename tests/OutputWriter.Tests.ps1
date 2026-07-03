@@ -141,6 +141,67 @@ Describe 'Build-UserRow' {
             $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'No Activity' -SkuInventoryData (New-MinimalSkuInventoryData)
             $row.'Estimated Annual Savings (EUR)' | Should -Be 240.00
         }
+
+        It 'Caps savings at 0 (not the raw uncapped value) when AnnualCost is exactly 0 (Batch 3 FIX 1)' {
+            # Regression: the old `if ($ctx.AnnualCost -gt 0)` gate SKIPPED the cap entirely
+            # when AnnualCost was 0, letting an uncapped positive Savings value leak through
+            # for an otherwise-free/unlicensed-cost user.
+            $ctx = New-MinimalUserContext -AnnualCost 0 -MonthlyCost 0
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'DUPLICATE'
+            $rec.Text = 'DUPLICATE - test overlap'
+            $rec.Savings = 150.00
+            $rec.Tier = 2
+            $rec.Priority = 70
+            $rec.Confidence = 'High'
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Duplicate' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 0
+        }
+
+        It 'Still caps normally when AnnualCost is positive (regression guard for the unconditional cap)' {
+            $ctx = New-MinimalUserContext -AnnualCost 100.00
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'DUPLICATE'
+            $rec.Text = 'DUPLICATE - test overlap'
+            $rec.Savings = 300.00
+            $rec.Tier = 2
+            $rec.Priority = 70
+            $rec.Confidence = 'High'
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Duplicate' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 100.00
+        }
+    }
+
+    Context 'Cloud PC Total Hours column label (Batch 3 FIX 2: -ReportPeriod-driven)' {
+        It 'Uses the D30-derived "(30d)" label when -ReportPeriod D30 is passed' {
+            $ctx = New-MinimalUserContext
+            $ctx.CpcUsageHours = 12.3
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' `
+                -SkuInventoryData (New-MinimalSkuInventoryData) -ReportPeriod 'D30'
+            $names = $row.PSObject.Properties.Name
+            $names | Should -Contain 'Cloud PC Total Hours (30d)'
+            $names | Should -Not -Contain 'Cloud PC Total Hours (90d)'
+        }
+
+        It 'Uses the D7-derived "(7d)" label when -ReportPeriod D7 is passed' {
+            $ctx = New-MinimalUserContext
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' `
+                -SkuInventoryData (New-MinimalSkuInventoryData) -ReportPeriod 'D7'
+            $row.PSObject.Properties.Name | Should -Contain 'Cloud PC Total Hours (7d)'
+        }
+
+        It 'Defaults to "(90d)" when -ReportPeriod is not passed (backward compatibility)' {
+            $ctx = New-MinimalUserContext
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.PSObject.Properties.Name | Should -Contain 'Cloud PC Total Hours (90d)'
+        }
+
+        It 'Falls back to "(90d)" for a malformed/unrecognized -ReportPeriod value (no blank header)' {
+            $ctx = New-MinimalUserContext
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' `
+                -SkuInventoryData (New-MinimalSkuInventoryData) -ReportPeriod 'garbage'
+            $row.PSObject.Properties.Name | Should -Contain 'Cloud PC Total Hours (90d)'
+        }
     }
 
     Context 'Recommendation categories' {
