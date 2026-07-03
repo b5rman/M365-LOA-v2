@@ -2290,7 +2290,7 @@ function renderGroupTable() {
     +'<td>'+typeBadge(g.type)+'</td>'
     +'<td style="text-align:center;font-weight:600">'+(g.members < 0 ? '?' : g.members)+'</td>'
     +'<td style="text-align:center">'+(g.directOnly > 0 ? g.directOnly : g.directOnly === 0 ? '0' : '')+'</td>'
-    +'<td style="text-align:center;color:#9898b8">'+(g.skuSeats||'')+'</td>'
+    +'<td style="text-align:center;color:#9898b8">'+escHtml(g.skuSeats||'')+'</td>'
     +'<td style="text-align:left">'+skuBadges(g.skus)+'</td></tr>'
   ).join('');
 }

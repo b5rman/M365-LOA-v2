@@ -504,7 +504,12 @@ if ($heatmapHtml) {
         }
 
         # ── Rec distribution from USERS (primary category counts) ────────────
-        if ($htmlContent -match '(?s)const USERS\s*=\s*(\[.*?\]);\s*const SKUS') {
+        # Greedy capture (not .*?), no (?s): matches the same convention as
+        # TILES/POOL_SKUS/SUB_ALERTS/COPILOT_ROI above — immune to a literal '];'
+        # inside a JSON string value, and no longer depends on 'const SKUS'
+        # appearing immediately after (an inserted/renamed const would have
+        # silently broken the old anchored version).
+        if ($htmlContent -match 'const USERS\s*=\s*(\[.*\]);') {
             $users = $Matches[1] | ConvertFrom-Json
             $catCounts = @{}
             foreach ($u in $users) {

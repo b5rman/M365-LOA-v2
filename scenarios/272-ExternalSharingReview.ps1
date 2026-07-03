@@ -17,10 +17,16 @@
         if ($totalExtShared -le 25) { return $null }
 
         # Check if user has any Purview compliance capability
+        # (mirrors 142-ComplianceCoverageReview's "hasAnyPurview" check -- includes the
+        # merged DLP flag and AIPPlan1, not just DlpEmailFiles/AIPPlan2, so a user whose
+        # only Purview-adjacent SKU is standalone EMS (AIPPlan1=true, DlpEmailFiles=false)
+        # is correctly suppressed instead of told they "lack advanced compliance coverage")
         $hasAnyPurviewCap = $false
         if ($ctx.Capabilities) {
-            $hasAnyPurviewCap = ($ctx.Capabilities['DlpEmailFiles'] -eq $true -or
+            $hasAnyPurviewCap = ($ctx.Capabilities['DLP'] -eq $true -or
+                                 $ctx.Capabilities['DlpEmailFiles'] -eq $true -or
                                  $ctx.Capabilities['DlpTeams'] -eq $true -or
+                                 $ctx.Capabilities['AIPPlan1'] -eq $true -or
                                  $ctx.Capabilities['AIPPlan2'] -eq $true -or
                                  $ctx.Capabilities['eDiscoveryPremium'] -eq $true -or
                                  $ctx.Capabilities['InsiderRisk'] -eq $true)

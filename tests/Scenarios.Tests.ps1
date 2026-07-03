@@ -7089,3 +7089,230 @@ Describe 'Scenario evaluation -- 278-BundleOpportunity price fallback' {
         }
     }
 }
+
+# ============================================================
+# 272-ExternalSharingReview
+# ============================================================
+Describe 'Scenario evaluation -- 272-ExternalSharingReview' {
+    BeforeAll {
+        $script:scenario272 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }
+        $script:tenant272 = New-TestTenantContext
+
+        function script:New-ExternalSharingContext {
+            param(
+                [int]$OdShared = 0,
+                [int]$SpShared = 0
+            )
+            $ctx = New-BaseUserContext
+            $ctx.IsSharedMailbox = $false
+            $ctx.IsRoomOrEquipment = $false
+            $ctx.OneDrive = [PSCustomObject]@{ 'Shared Externally File Count' = $OdShared }
+            $ctx.SharePoint = [PSCustomObject]@{ 'Shared Externally File Count' = $SpShared }
+            return $ctx
+        }
+    }
+
+    Context 'Contract' {
+        It 'Declares the exact expected contract values' {
+            $script:scenario272.Tag        | Should -Be 'EXTERNAL_SHARING'
+            $script:scenario272.Category   | Should -Be 'External Sharing Review'
+            $script:scenario272.Tier       | Should -Be 3
+            $script:scenario272.Confidence | Should -Be 'Review'
+            $script:scenario272.Priority   | Should -Be 272
+            $script:scenario272.DependsOn  | Should -Contain 'ActivityData'
+        }
+    }
+
+    Context 'External-sharing-count threshold' {
+        It 'Does not fire at exactly 25 combined shared files (boundary: 25 is null)' {
+            $ctx = New-ExternalSharingContext -OdShared 15 -SpShared 10
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Fires at 26 combined shared files (boundary: 26 fires)' {
+            $ctx = New-ExternalSharingContext -OdShared 16 -SpShared 10
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            $rec = $results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }
+            $rec | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Sums OneDrive and SharePoint shared-externally counts (30 = 20 OD + 10 SP)' {
+            $ctx = New-ExternalSharingContext -OdShared 20 -SpShared 10
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            $rec = $results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match '30 files'
+        }
+
+        It 'Treats a missing OneDrive object as zero, not an error' {
+            $ctx = New-BaseUserContext
+            $ctx.IsSharedMailbox = $false
+            $ctx.IsRoomOrEquipment = $false
+            $ctx.OneDrive = $null
+            $ctx.SharePoint = [PSCustomObject]@{ 'Shared Externally File Count' = 30 }
+            { $script:__r272a = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272 } | Should -Not -Throw
+            $rec = $script:__r272a | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match '30 files'
+        }
+
+        It 'Treats a missing SharePoint object as zero, not an error' {
+            $ctx = New-BaseUserContext
+            $ctx.IsSharedMailbox = $false
+            $ctx.IsRoomOrEquipment = $false
+            $ctx.OneDrive = [PSCustomObject]@{ 'Shared Externally File Count' = 30 }
+            $ctx.SharePoint = $null
+            { $script:__r272b = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272 } | Should -Not -Throw
+            $rec = $script:__r272b | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match '30 files'
+        }
+    }
+
+    Context 'Gating' {
+        It 'Does not fire for an unlicensed user' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.IsLicensed = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Does not fire for a disabled account (disabled-account guard)' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.IsAccountEnabled = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Does not fire for a shared mailbox' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.IsSharedMailbox = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Does not fire for a room or equipment mailbox' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.IsRoomOrEquipment = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Purview-coverage suppression (bug fix: DLP + AIPPlan1 added to the OR-chain)' {
+        It 'Fires when Capabilities is entirely null (no throw, treated as no coverage)' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.Capabilities = $null
+            { $script:__r272c = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272 } | Should -Not -Throw
+            ($script:__r272c | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Fires when Capabilities has no relevant keys set to true' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.Capabilities = @{ DLP = $false; DlpEmailFiles = $false; DlpTeams = $false; AIPPlan1 = $false; AIPPlan2 = $false; eDiscoveryPremium = $false; InsiderRisk = $false }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Suppresses when DLP (merged flag) alone is true (regression guard for the fix)' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.Capabilities = @{ DLP = $true }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Suppresses when DlpEmailFiles alone is true (pre-existing behavior)' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.Capabilities = @{ DlpEmailFiles = $true }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Suppresses when DlpTeams alone is true (pre-existing behavior)' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.Capabilities = @{ DlpTeams = $true }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Suppresses when AIPPlan1 alone is true -- CORE BUG FIX: standalone EMS (AIPPlan1=true, all Purview flags false) no longer falsely flagged as lacking coverage' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.Capabilities = @{
+                DLP = $false; DlpEmailFiles = $false; DlpTeams = $false
+                AIPPlan1 = $true
+                AIPPlan2 = $false; eDiscoveryPremium = $false; InsiderRisk = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Suppresses when AIPPlan2 alone is true (pre-existing behavior)' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.Capabilities = @{ AIPPlan2 = $true }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Suppresses when eDiscoveryPremium alone is true (pre-existing behavior)' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.Capabilities = @{ eDiscoveryPremium = $true }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Suppresses when InsiderRisk alone is true (pre-existing behavior)' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.Capabilities = @{ InsiderRisk = $true }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Does NOT suppress on unrelated Defender capabilities alone (MdoP1) -- suppression is Purview-only' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.Capabilities = @{ MdoP1 = $true }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Does NOT suppress on unrelated Defender capabilities alone (MdeP1) -- suppression is Purview-only' {
+            $ctx = New-ExternalSharingContext -OdShared 30 -SpShared 0
+            $ctx.Capabilities = @{ MdeP1 = $true }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            ($results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }) | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    Context 'Firing recommendation shape' {
+        It 'Returns the exact contract values on the Recommendation object and text mentions the report period + lack of coverage phrase' {
+            $ctx = New-ExternalSharingContext -OdShared 20 -SpShared 10
+            $script:tenant272.ReportPeriod = 'D90'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $script:tenant272
+            $rec = $results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Tag        | Should -Be 'EXTERNAL_SHARING'
+            $rec.Tier       | Should -Be 3
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings    | Should -Be 0
+            $rec.Text       | Should -Match '30 files'
+            $rec.Text       | Should -Match 'D90'
+            $rec.Text       | Should -Match 'lacks advanced compliance coverage'
+        }
+
+        It 'Falls back to D90 when tenant.ReportPeriod is absent' {
+            $ctx = New-ExternalSharingContext -OdShared 20 -SpShared 10
+            $tenantNoReportPeriod = @{
+                SkuData              = $script:minimalSkuData
+                AvailableData        = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData')
+                InactiveSignInDays   = 30
+                MdoCoverageChecked   = $true
+                UserDisabledPlansMap = @{}
+                Lookups              = @{ Activations = @{} }
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $tenantNoReportPeriod
+            $rec = $results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'D90'
+        }
+    }
+}

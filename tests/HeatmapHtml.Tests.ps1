@@ -135,3 +135,19 @@ Describe 'M365-Heatmap.ps1 -- auto-tile Tier derivation (audit crit gap 2)' {
         (Get-TileTier -Html $html -Label 'Exchange Shelfware') | Should -Be 1
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- License Groups table skuSeats escHtml defense-in-depth' {
+    It 'Wraps g.skuSeats in escHtml() in the generated License Groups table renderer' {
+        # Batch 5 fix: skuSeats previously rendered as +(g.skuSeats||'')+'</td>' -- a bare,
+        # unescaped splice -- while its sibling fields (g.name, sku.trim()) already went
+        # through escHtml(). This asserts the generated page's JS source now escapes it too,
+        # closing the defense-in-depth gap even though skuSeats is PS-side built from two
+        # int-cast operands today and cannot currently carry HTML metacharacters.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'skuseats-esc')
+        $html | Should -BeLike '*escHtml(g.skuSeats*'
+        $html | Should -Not -BeLike "*+(g.skuSeats||'')+'</td>'*"
+    }
+}
