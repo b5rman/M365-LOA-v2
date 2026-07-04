@@ -37,7 +37,9 @@
             [string[]]@('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
                         'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5'),
             [StringComparer]::OrdinalIgnoreCase)
-        $freeSkuSet = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+        # HashSet fallback via New-Object, not [Type]::new() -- see 100-CopilotAdoption.ps1's
+        # CopilotQualifyingSkus fallback for the PowerShell 7.6.2 quirk this avoids.
+        $freeSkuSet = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase) }
         $paidNonIdentitySkus = @($ctx.SkuList | Where-Object { -not $identityOnlySkus.Contains($_) -and -not $freeSkuSet.Contains($_) })
         $isIdentityOnlyLicense = ($paidNonIdentitySkus.Count -eq 0 -and ($ctx.IsAdmin -or $ctx.PimEligibleRoles -or $ctx.PimActiveRoles))
         if ($isIdentityOnlyLicense) { return $null }
@@ -86,9 +88,15 @@
 
         # Copilot caveat
         $copilotNote = ""
+        # Leading comma forces the empty-array else-branch to stay a real array rather than
+        # collapse to $null -- the same PowerShell 7.6.2 if/else tail-expression quirk this
+        # file's New-Object HashSet fallback avoids above also affects a bare @() tail (see
+        # 100-CopilotAdoption.ps1). Currently harmless here since `-in $null` safely returns
+        # $false, but kept consistent so it doesn't silently break if this is ever consumed via
+        # .Contains()/.Count instead.
         $copilotSkuSets = if ($tenant -and $tenant.SkuData) {
             @($tenant.SkuData.CopilotProductivitySkus) + @($tenant.SkuData.CopilotBusinessSkus)
-        } else { @() }
+        } else { , @() }
         $hasCopilot = @($ctx.SkuList | Where-Object { $_ -in $copilotSkuSets }).Count -gt 0
         if ($hasCopilot) {
             $copilotNote = " Note: user holds a Copilot license -- web-based Copilot Chat activity is not captured in standard app usage reports. Verify via the Copilot usage dashboard before removing."
