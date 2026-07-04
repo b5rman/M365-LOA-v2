@@ -7657,4 +7657,23 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             $r[0].Savings | Should -Be 88.80
         }
     }
+
+    Context 'Task 9 -- final-review fixes: 095/240 Pro single-claimant' {
+        It '095 skips a Pro already claimed by 070 DUPLICATE (email-active, zero app activity)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'POWER_BI_PRO')
+            $ctx.EmailTotal = 50
+            $results = Invoke-Scenarios -Scenarios @($script:p070, $script:p095) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 0
+        }
+        It '240 defers when 095 already claimed the Pro as shelfware (MICROSOFT365_E5 base)' {
+            $s240 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO')
+            $results = Invoke-Scenarios -Scenarios @($script:p095, $s240) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }).Count | Should -Be 0
+        }
+    }
 }

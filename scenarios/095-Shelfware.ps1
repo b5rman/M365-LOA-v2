@@ -44,6 +44,11 @@
 
         foreach ($sku in $ctx.SkuList) {
             if (-not $expensiveStandalone.ContainsKey($sku)) { continue }
+            # Single-claimant: 070-DuplicateDetection (Priority 70) may already have
+            # claimed this SKU's full annual cost as DUPLICATE/DUPLICATE_REVIEW
+            # (FlaggedSkus names it, e.g. a suite that already includes Power BI Pro).
+            # Firing shelfware on top would double-claim the same euros.
+            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $sku) { continue }
 
             # Teams Premium: organizer-driven. TP also carries genuine attendee-level
             # features (AI-generated chapters, personalized timeline markers, live-

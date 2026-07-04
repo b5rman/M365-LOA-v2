@@ -25,11 +25,8 @@
         # annual cost as zero-activity INACTIVE_ADDON (FlaggedSkus names it). The PPU
         # right-size paths below would double-claim the same euros.
         $_ppuClaimedByShelfware = $false
-        if ($hasPbiPPU -and $priorResults.ContainsKey('INACTIVE_ADDON')) {
-            foreach ($iaRec in $priorResults['INACTIVE_ADDON']) {
-                if ($iaRec.Metadata -and $iaRec.Metadata.ContainsKey('FlaggedSkus') -and
-                    ([string[]]$iaRec.Metadata['FlaggedSkus']) -contains $matchedPpuSku) { $_ppuClaimedByShelfware = $true; break }
-            }
+        if ($hasPbiPPU) {
+            $_ppuClaimedByShelfware = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON') -Sku $matchedPpuSku
         }
 
         # Path 1: Pro + tenant has Premium Capacity - consumers can use Free
@@ -69,16 +66,13 @@
         # Path 3: PPU + Pro overlap - PPU is superset of Pro.
         # Single-claimant rule: skip when 070 already flagged the standalone Pro as
         # duplicate-of-suite (FlaggedSkus metadata) -- e.g. an E5 + PPU + Pro user
-        # would otherwise have the same Pro cost claimed twice.
-        $_proClaimedByDup = $false
-        foreach ($dupTag in @('DUPLICATE', 'DUPLICATE_REVIEW')) {
-            if (-not $priorResults.ContainsKey($dupTag)) { continue }
-            foreach ($dupRec in $priorResults[$dupTag]) {
-                if ($dupRec.Metadata -and $dupRec.Metadata.ContainsKey('FlaggedSkus') -and
-                    ([string[]]$dupRec.Metadata['FlaggedSkus']) -contains 'POWER_BI_PRO') { $_proClaimedByDup = $true; break }
-            }
-            if ($_proClaimedByDup) { break }
-        }
+        # would otherwise have the same Pro cost claimed twice. Also defer when 095
+        # already claimed the Pro as zero-activity shelfware -- belt-and-braces: today
+        # 095's generic branch and this Path 3 are keyed off the same INACTIVE_ADDON
+        # gate that covers the PPU ($_ppuClaimedByShelfware above), but the euros
+        # claimed here are the Pro's, not the PPU's, so guard the Pro SKU explicitly
+        # in case that data relationship ever drifts.
+        $_proClaimedByDup = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON') -Sku 'POWER_BI_PRO'
         if ($hasPbiPPU -and $hasPbiPro -and -not $_proClaimedByDup -and -not $_ppuClaimedByShelfware) {
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()

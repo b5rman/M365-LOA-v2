@@ -143,11 +143,8 @@
             # -- a Visio INACTIVE_ADDON must not suppress this branch. The savings=0
             # AI_OVERLAP_REVIEW variant stays: complementary Copilot context, no euros.
             $_tpClaimedByShelfware = $false
-            if ($hasTeamsPremium -and $priorResults.ContainsKey('INACTIVE_ADDON')) {
-                foreach ($iaRec in $priorResults['INACTIVE_ADDON']) {
-                    if ($iaRec.Metadata -and $iaRec.Metadata.ContainsKey('FlaggedSkus') -and
-                        ([string[]]$iaRec.Metadata['FlaggedSkus']) -contains $matchedTeamsPremiumSku) { $_tpClaimedByShelfware = $true; break }
-                }
+            if ($hasTeamsPremium) {
+                $_tpClaimedByShelfware = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON') -Sku $matchedTeamsPremiumSku
             }
             if ($hasTeamsPremium -and ($hasCopilotProd -or $hasCopilotBusiness)) {
                 $tpCost = Get-SkuMonthlyPrice $matchedTeamsPremiumSku
