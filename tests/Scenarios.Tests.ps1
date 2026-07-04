@@ -7516,4 +7516,31 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             $dr[0].Savings | Should -Be 22.80
         }
     }
+
+    Context 'Task 3 -- 095 FlaggedSkus emission' {
+        It 'Teams Premium branch flags the TP SKU' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'Microsoft_Teams_Premium')
+            $results = Invoke-Scenarios -Scenarios @($script:p095) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'Microsoft_Teams_Premium'
+        }
+        It 'Visio/Project branch flags the Visio SKU' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT')
+            $results = Invoke-Scenarios -Scenarios @($script:p095) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'VISIOCLIENT'
+        }
+        It 'Generic branch flags the Power BI Pro SKU' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO')
+            $results = Invoke-Scenarios -Scenarios @($script:p095) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+        }
+    }
 }

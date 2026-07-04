@@ -68,6 +68,10 @@
                         $rec.Savings = $shelfCost; $rec.Confidence = 'High'
                     }
                     $rec.Tag = 'INACTIVE_ADDON'
+                    # Single-claimant metadata: name the SKU this branch claimed so later
+                    # scenarios (100 TP-overlap, 175 PPU paths) can defer SKU-precisely
+                    # instead of over-suppressing on the shared INACTIVE_ADDON tag.
+                    $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku) }
                     $results.Add($rec)
                 }
                 continue
@@ -101,6 +105,10 @@
                         $rec.Text = "Add-on license assigned; the activations report was unavailable for this run, so $targetProduct shelfware cannot be confirmed -- verify activation manually before reclaiming.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                         $rec.Savings = 0; $rec.Confidence = 'Review'
                     }
+                    # Single-claimant metadata: name the SKU this branch claimed so later
+                    # scenarios (100 TP-overlap, 175 PPU paths) can defer SKU-precisely
+                    # instead of over-suppressing on the shared INACTIVE_ADDON tag.
+                    $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku) }
                     $results.Add($rec)
                 }
                 continue
@@ -124,6 +132,10 @@
                     $rec.Text = "Add-on license assigned but no app/SharePoint activity detected.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                     $rec.Savings = $shelfCost; $rec.Confidence = 'High'
                 }
+                # Single-claimant metadata: name the SKU this branch claimed so later
+                # scenarios (100 TP-overlap, 175 PPU paths) can defer SKU-precisely
+                # instead of over-suppressing on the shared INACTIVE_ADDON tag.
+                $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku) }
                 $results.Add($rec)
             }
         }
