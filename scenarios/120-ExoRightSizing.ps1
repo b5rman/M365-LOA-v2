@@ -30,7 +30,12 @@
         # this rec is trying to right-size -- excluding them from the "suite with EXO"
         # check is essential, otherwise standalone-Plan-2 users never get the rec.
         $suiteIncludes = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { @{} }
-        $addOnBundles = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('AddOnBundles')) { $tenant.SkuData.AddOnBundles } else { [System.Collections.Generic.HashSet[string]]::new() }
+        # HashSet fallback built via New-Object, not [Type]::new() -- under PowerShell
+        # 7.6.2 a generic-collection static ::new() as the else-branch's tail expression
+        # in this if/else assignment can silently resolve to $null instead of the
+        # constructed set (see 100-CopilotAdoption.ps1's CopilotQualifyingSkus fallback
+        # for the full repro/explanation). New-Object does not trigger it.
+        $addOnBundles = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('AddOnBundles')) { $tenant.SkuData.AddOnBundles } else { New-Object -TypeName 'System.Collections.Generic.HashSet[string]' }
         $noSuiteWithExo = @($ctx.SkuList | Where-Object { $_ -notin $exoPlan2Skus -and $suiteIncludes.ContainsKey($_) -and -not $addOnBundles.Contains($_) }).Count -eq 0
         if (-not $noSuiteWithExo) { return $null }
 

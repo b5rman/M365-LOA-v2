@@ -37,7 +37,12 @@
             [string[]]@('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
                         'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5'),
             [StringComparer]::OrdinalIgnoreCase)
-        $freeSkuSet = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+        # HashSet fallback built via New-Object, not [Type]::new(...) -- under PowerShell
+        # 7.6.2 a generic-collection static ::new() as the else-branch's tail expression
+        # in this if/else assignment can silently resolve to $null instead of the
+        # constructed set (see 100-CopilotAdoption.ps1's CopilotQualifyingSkus fallback
+        # for the full repro/explanation). New-Object does not trigger it.
+        $freeSkuSet = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase) }
         $paidNonIdentitySkus = @($ctx.SkuList | Where-Object { -not $identityOnlySkus.Contains($_) -and -not $freeSkuSet.Contains($_) })
         $isIdentityOnlyLicense = ($paidNonIdentitySkus.Count -eq 0 -and ($ctx.IsAdmin -or $ctx.PimEligibleRoles -or $ctx.PimActiveRoles))
         if ($isIdentityOnlyLicense) { return $null }

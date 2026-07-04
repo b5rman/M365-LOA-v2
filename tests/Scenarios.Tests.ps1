@@ -1902,6 +1902,27 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'last Entra sign-in 15 days ago'
     }
+
+    It 'Does not silently suppress NO_ACTIVITY via the FreeSkuSet fallback when tenant.SkuData is entirely absent (admin holding a real paid SKU)' {
+        # Regression for the PowerShell 7.6.2 generic-HashSet [Type]::new() quirk: an admin
+        # holding a real paid non-identity SKU (SPE_E5) must still get paidNonIdentitySkus.Count
+        # > 0 via the New-Object fallback -- if the fallback silently resolved to $null instead
+        # (the pre-fix behavior), every Where-Object iteration would throw and get dropped,
+        # forcing paidNonIdentitySkus.Count to 0 and wrongly tripping the admin identity-only
+        # suppression, so NO_ACTIVITY would never fire for this admin at all.
+        $ctx = New-BaseUserContext
+        $ctx.IsAdmin = $true
+        $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+        $ctx.DaysSinceSignIn = 15; $ctx.LastSignIn = '2025-03-16'
+        $ctx.SkuList = @('SPE_E5'); $ctx.AnnualCost = 700; $ctx.MonthlyCost = [math]::Round(700/12, 2)
+        $ctx.HasCpcEnterprise = $false
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $tenant.SkuData = $null
+        { $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant } | Should -Not -Throw
+        $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }) | Should -Not -BeNullOrEmpty
+    }
 }
 
 # ============================================================
@@ -2921,6 +2942,41 @@ Describe 'Scenario evaluation -- 120-ExoRightSizing' {
         $results.Count | Should -Be 0
     }
 
+    It 'Does not silently error out via the AddOnBundles fallback when the key is absent from SkuData (standalone EXO + suite that bundles it)' {
+        # Regression for the PowerShell 7.6.2 generic-HashSet [Type]::new() quirk. User holds
+        # both a standalone EXO Plan 2 SKU (EXCHANGEENTERPRISE, the rightsizing target) AND a
+        # suite (SPE_E3) that itself bundles Exchange -- the "no suite with EXO" guard must
+        # suppress this rec (070-DuplicateDetection owns this case instead). SPE_E3 passes the
+        # first two Where-Object conditions and reaches -not $addOnBundles.Contains($_).
+        #
+        # IMPORTANT: "cannot call a method on a null-valued expression" is a TERMINATING error
+        # in this context -- it propagates out of the whole scenario Evaluate scriptblock and is
+        # caught by ScenarioEngine.psm1's own try/catch (which increments $scenariosErrored and
+        # Write-Log's it at -Level ERROR), not silently dropped per-item by Where-Object as the
+        # phrasing might suggest. That means the PRE-FIX bug and the CORRECT suppression both
+        # produce Invoke-Scenarios results.Count -eq 0 for this exact fixture -- a bare Count
+        # assertion cannot tell "genuinely suppressed" from "silently crashed and produced
+        # nothing." Mocking Write-Log and asserting no ERROR-level call was made is the only way
+        # to actually distinguish the two (confirmed via mutation testing: reintroducing the
+        # [Type]::new() bug makes this assertion fail while a bare Count-eq-0 assertion does not).
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEENTERPRISE', 'SPE_E3')
+        $ctx.MailboxSizeMB = 5120
+        $ctx.Mailbox = $true; $ctx.Email = $true
+        $ctx.EmailIntensity = 'Low'
+        $ctx.HasArchiveMailbox = $false
+        $tenant = New-TestTenantContext
+        $skuDataNoKey = $script:minimalSkuData.Clone()
+        $skuDataNoKey.Remove('AddOnBundles')
+        $tenant.SkuData = $skuDataNoKey
+        $tenant.SkuData.SuiteIncludes['SPE_E3'] | Should -Contain 'EXCHANGEENTERPRISE' -Because 'this test is meaningless if SPE_E3 does not actually bundle Exchange in the real SKU data'
+        Mock Write-Log -ModuleName ScenarioEngine
+        $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 0 -Because 'a real suite bundling Exchange should suppress the rightsizing rec'
+        Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' } -Because 'the fallback must not silently error the whole scenario out'
+    }
+
     It 'Does not fire for disabled account' {
         $ctx = New-BaseUserContext
         $ctx.IsAccountEnabled = $false
@@ -3888,6 +3944,39 @@ Describe 'Scenario evaluation -- 275-StandaloneExoShelfware' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario275) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
+
+    It 'Does not silently error out via the AddOnBundles fallback when the key is absent from SkuData (standalone EXO + suite that bundles it)' {
+        # Regression for the PowerShell 7.6.2 generic-HashSet [Type]::new() quirk. User holds
+        # both the standalone EXO SKU (EXCHANGESTANDARD, the shelfware target -- needed so
+        # $userExo actually gets set, unlike the "Does not fire for user with suite" test above
+        # which has no standalone EXO SKU at all and never reaches the addOnBundles logic) AND
+        # a suite (STANDARDPACK / O365 E1) that itself bundles EXCHANGESTANDARD -- hasSuiteWithExo
+        # must correctly detect this and suppress. STANDARDPACK passes the first two Where-Object
+        # conditions and reaches -not $addOnBundles.Contains($_).
+        #
+        # IMPORTANT: "cannot call a method on a null-valued expression" is a TERMINATING error
+        # in this context -- it propagates out of the whole scenario Evaluate scriptblock and is
+        # caught by ScenarioEngine.psm1's own try/catch (which increments $scenariosErrored and
+        # Write-Log's it at -Level ERROR), not silently dropped per-item by Where-Object as the
+        # phrasing might suggest. That means the PRE-FIX bug and the CORRECT suppression both
+        # produce Invoke-Scenarios results.Count -eq 0 for this exact fixture -- a bare Count
+        # assertion cannot tell "genuinely suppressed" from "silently crashed and produced
+        # nothing." Mocking Write-Log and asserting no ERROR-level call was made is the only way
+        # to actually distinguish the two (confirmed via mutation testing: reintroducing the
+        # [Type]::new() bug makes this assertion fail while a bare Count-eq-0 assertion does not).
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD', 'STANDARDPACK')
+        $ctx.EmailTotal = 0
+        $tenant = New-TestTenantContext
+        $skuDataNoKey = $script:minimalSkuData.Clone()
+        $skuDataNoKey.Remove('AddOnBundles')
+        $tenant.SkuData = $skuDataNoKey
+        $tenant.SkuData.SuiteIncludes['STANDARDPACK'] | Should -Contain 'EXCHANGESTANDARD' -Because 'this test is meaningless if STANDARDPACK does not actually bundle Exchange in the real SKU data'
+        Mock Write-Log -ModuleName ScenarioEngine
+        $results = Invoke-Scenarios -Scenarios @($script:scenario275) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 0 -Because 'a real suite bundling Exchange should suppress the shelfware rec'
+        Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' } -Because 'the fallback must not silently error the whole scenario out'
+    }
 }
 
 # ============================================================
@@ -4264,6 +4353,37 @@ Describe 'Scenario evaluation -- 142 + 280 suppression on Tier-1 removal recs' {
         $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
         $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario142) -Context $ctx -TenantContext $script:tenantPileOn
         ($results | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' }).Count | Should -Be 0
+    }
+}
+
+# ============================================================
+# 280-UsageObservations -- FreeSkuSet fallback quirk regression
+# ============================================================
+Describe 'Scenario evaluation -- 280-UsageObservations FreeSkuSet fallback' {
+    BeforeAll {
+        $script:scenario280fallback = $script:allScenarios | Where-Object { $_.Priority -eq 280 }
+    }
+
+    It 'Does not silently suppress NO_APP_CLIENT via the FreeSkuSet fallback when tenant.SkuData is entirely absent (PIM-eligible, non-admin, paid non-identity SKU)' {
+        # Regression for the PowerShell 7.6.2 generic-HashSet [Type]::new() quirk. 280 excludes
+        # full admins outright (line 21), so IsAdmin can't exercise this path here -- use a
+        # PIM-eligible (non-admin) user instead, which the identity-only guard's OR-condition
+        # also covers. EXCHANGESTANDARD is a real paid non-identity SKU: with the FreeSkuSet
+        # fallback correctly resolving to a real (empty) HashSet instead of $null,
+        # paidNonIdentitySkus.Count > 0, so the identity-only suppression must not fire, and
+        # the no-app-client-activity observation proceeds normally.
+        $ctx = New-BaseUserContext
+        $ctx.IsAdmin = $false
+        $ctx.PimEligibleRoles = 'Global Reader'
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $tenant.SkuData = $null
+        { $results = Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant } | Should -Not -Throw
+        $results = Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'NO_APP_CLIENT' }) | Should -Not -BeNullOrEmpty
     }
 }
 
