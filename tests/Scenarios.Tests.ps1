@@ -1919,7 +1919,7 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $tenant = New-TestTenantContext
         $tenant.SkuData = $null
-        { $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant } | Should -Not -Throw
+        { Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant } | Should -Not -Throw
         $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }) | Should -Not -BeNullOrEmpty
     }
@@ -4381,7 +4381,7 @@ Describe 'Scenario evaluation -- 280-UsageObservations FreeSkuSet fallback' {
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $tenant = New-TestTenantContext
         $tenant.SkuData = $null
-        { $results = Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant } | Should -Not -Throw
+        { Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant } | Should -Not -Throw
         $results = Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Tag -eq 'NO_APP_CLIENT' }) | Should -Not -BeNullOrEmpty
     }

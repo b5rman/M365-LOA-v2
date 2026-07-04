@@ -58,8 +58,12 @@
                 # via SuiteIncludes/SkuCoverageAliases, the pattern used by
                 # 070-DuplicateDetection) -- resolves aliased standalone SKU part numbers to
                 # their canonical form before checking suite membership.
-                $e3Components  = if ($suiteIncludes -and $suiteIncludes.ContainsKey('SPE_E3')) { $suiteIncludes['SPE_E3'] } else { @() }
-                $spbComponents = if ($suiteIncludes -and $suiteIncludes.ContainsKey('SPB')) { $suiteIncludes['SPB'] } else { @() }
+                # Leading comma keeps the else-branch a real (empty) array rather than
+                # collapsing to $null under the PowerShell 7.6.2 if/else tail-expression quirk
+                # (see 100-CopilotAdoption.ps1). Currently harmless since `-contains` on a
+                # null left-hand collection safely returns $false, but kept consistent.
+                $e3Components  = if ($suiteIncludes -and $suiteIncludes.ContainsKey('SPE_E3')) { $suiteIncludes['SPE_E3'] } else { , @() }
+                $spbComponents = if ($suiteIncludes -and $suiteIncludes.ContainsKey('SPB')) { $suiteIncludes['SPB'] } else { , @() }
 
                 # Tracks whether the E3 branch actually produced a recommendation (not
                 # just whether the raw-cost gate was entered) -- gates the Business

@@ -23,11 +23,8 @@
         # E3/E5 bundle IDs, so an E1 + standalone EXO Plan 1 user fell through this guard and got
         # double-flagged by both 070 (DUPLICATE) and this scenario (EXO_SHELFWARE) for the same SKU.
         $suiteIncludes = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { @{} }
-        # HashSet fallback built via New-Object, not [Type]::new() -- under PowerShell
-        # 7.6.2 a generic-collection static ::new() as the else-branch's tail expression
-        # in this if/else assignment can silently resolve to $null instead of the
-        # constructed set (see 100-CopilotAdoption.ps1's CopilotQualifyingSkus fallback
-        # for the full repro/explanation). New-Object does not trigger it.
+        # HashSet fallback via New-Object, not [Type]::new() -- see 100-CopilotAdoption.ps1's
+        # CopilotQualifyingSkus fallback for the PowerShell 7.6.2 quirk this avoids.
         $addOnBundles  = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('AddOnBundles')) { $tenant.SkuData.AddOnBundles } else { New-Object -TypeName 'System.Collections.Generic.HashSet[string]' }
         $hasSuiteWithExo = @($ctx.SkuList | Where-Object {
             $_ -notin $exoStandalone -and $suiteIncludes.ContainsKey($_) -and -not $addOnBundles.Contains($_) -and
