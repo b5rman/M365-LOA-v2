@@ -125,7 +125,7 @@
                 if ($shelfCost -le 0) { continue }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
-                if ($sku -eq 'POWER_BI_PRO' -or $sku -eq 'POWER_BI_PREMIUM_P') {
+                if ($sku -in @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')) {
                     $rec.Text = "Add-on license assigned but no app/SharePoint activity detected. Power BI Service usage is not captured by the reports this tool collects -- verify in the Power BI admin usage metrics before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                     $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
                 } else {

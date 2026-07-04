@@ -1048,9 +1048,12 @@ Describe 'Scenario evaluation -- 095-Shelfware' {
             $r.Text | Should -Match 'Power BI admin usage metrics'
         }
 
-        It 'Demotes POWER_BI_PREMIUM_P to Review the same way' {
+        It 'Demotes PBI_PREMIUM_PER_USER to Review the same way' {
+            # Task 5 (2026-07-04): POWER_BI_PREMIUM_P was an undocumented literal
+            # mislabeled as PPU and has been retired from ExpensiveStandalone; the
+            # Microsoft-Learn-documented PPU String ID is PBI_PREMIUM_PER_USER.
             $ctx = New-BaseUserContext
-            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PREMIUM_P')
+            $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
             $results = Invoke-Scenarios -Scenarios @($script:scenario095) -Context $ctx -TenantContext $script:tenant
             $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
@@ -7566,6 +7569,38 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             $rev = @($results | Where-Object { $_.Tag -eq 'AI_OVERLAP_REVIEW' })
             $rev.Count | Should -Be 1
             $rev[0].Savings | Should -Be 0
+        }
+    }
+
+    Context 'Task 5 -- documented PPU literal PBI_PREMIUM_PER_USER' {
+        It '175 Path 3 fires on the Microsoft Learn PPU String ID' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:p175) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 145.20
+        }
+        It '095 generic branch treats a zero-activity PBI_PREMIUM_PER_USER holder as shelfware (Review)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:p095) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $r.Count | Should -Be 1
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Savings | Should -Be 249.60
+        }
+        It '175 PPU paths defer when 095 already claimed the PPU as shelfware' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'PBI_PREMIUM_PER_USER')
+            $ctx.EffectiveSkuSet.Add('POWER_BI_PRO') | Out-Null
+            $results = Invoke-Scenarios -Scenarios @($script:p095, $script:p175) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 0
+        }
+        It 'expensiveStandalone no longer carries the undocumented POWER_BI_PREMIUM_P literal' {
+            $script:minimalSkuData.ExpensiveStandalone.ContainsKey('POWER_BI_PREMIUM_P') | Should -BeFalse
+            $script:minimalSkuData.ExpensiveStandalone.ContainsKey('PBI_PREMIUM_PER_USER') | Should -BeTrue
         }
     }
 }

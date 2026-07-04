@@ -13,7 +13,21 @@
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $hasPbiPro = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PRO' }).Count -gt 0
-        $hasPbiPPU = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PREMIUM_PER_USER' }).Count -gt 0
+        # PPU String ID per Microsoft Learn is PBI_PREMIUM_PER_USER; the legacy repo
+        # literal POWER_BI_PREMIUM_PER_USER is retained for backward compatibility.
+        $ppuLiterals = @('POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')
+        $matchedPpuSku = $ctx.SkuList | Where-Object { $_ -in $ppuLiterals } | Select-Object -First 1
+        $hasPbiPPU = [bool]$matchedPpuSku
+        # Single-claimant: 095-Shelfware (Priority 95) may have claimed the PPU's full
+        # annual cost as zero-activity INACTIVE_ADDON (FlaggedSkus names it). The PPU
+        # right-size paths below would double-claim the same euros.
+        $_ppuClaimedByShelfware = $false
+        if ($hasPbiPPU -and $priorResults.ContainsKey('INACTIVE_ADDON')) {
+            foreach ($iaRec in $priorResults['INACTIVE_ADDON']) {
+                if ($iaRec.Metadata -and $iaRec.Metadata.ContainsKey('FlaggedSkus') -and
+                    ([string[]]$iaRec.Metadata['FlaggedSkus']) -contains $matchedPpuSku) { $_ppuClaimedByShelfware = $true; break }
+            }
+        }
 
         # Path 1: Pro + tenant has Premium Capacity - consumers can use Free
         $hasPbiPremiumCapacity = if ($tenant -and $tenant.ContainsKey('HasPbiPremiumCapacity')) { $tenant.HasPbiPremiumCapacity } else { $false }
@@ -27,10 +41,10 @@
         }
 
         # Path 2: PPU standalone + Pro via suite -> swap to cheaper PPU Add-On
-        $hasPpuStandalone = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PREMIUM_PER_USER' }).Count -gt 0
+        $hasPpuStandalone = $hasPbiPPU
         $hasProViaSuite = ($ctx.EffectiveSkuSet.Contains("POWER_BI_PRO") -and -not $hasPbiPro)
-        if ($hasPpuStandalone -and $hasProViaSuite) {
-            $ppuPrice = Get-SkuMonthlyPrice "POWER_BI_PREMIUM_PER_USER"
+        if ($hasPbiPPU -and $hasProViaSuite -and -not $_ppuClaimedByShelfware) {
+            $ppuPrice = Get-SkuMonthlyPrice $matchedPpuSku
             $ppuAddonPrice = Get-SkuMonthlyPrice "PBI_PREMIUM_PER_USER_ADDON"
             if ($ppuAddonPrice -le 0) { $ppuAddonPrice = [math]::Round($ppuPrice / 2, 2) }
             $ppuSavings = [math]::Round($ppuPrice - $ppuAddonPrice, 2)
@@ -62,7 +76,7 @@
             }
             if ($_proClaimedByDup) { break }
         }
-        if ($hasPbiPPU -and $hasPbiPro -and -not $_proClaimedByDup) {
+        if ($hasPbiPPU -and $hasPbiPro -and -not $_proClaimedByDup -and -not $_ppuClaimedByShelfware) {
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_OVERLAP'

@@ -605,7 +605,13 @@ function Initialize-SkuData {
         "PROJECTPREMIUM"      = "Planner and Project Plan 5"
         "PROJECTESSENTIALS"   = "Project Online Essentials"
         "POWER_BI_PRO"        = "Power BI Pro"
-        "POWER_BI_PREMIUM_P"  = "Power BI Premium Per User"
+        # PPU String ID per Microsoft Learn licensing-service-plan-reference is
+        # PBI_PREMIUM_PER_USER (GUID c1d032e0); the legacy repo literal
+        # POWER_BI_PREMIUM_PER_USER is kept for existing fixtures. The former
+        # POWER_BI_PREMIUM_P entry was an undocumented literal mislabeled as PPU
+        # (M365SkuData.json calls it capacity) -- removed 2026-07-04.
+        "POWER_BI_PREMIUM_PER_USER" = "Power BI Premium Per User"
+        "PBI_PREMIUM_PER_USER"      = "Power BI Premium Per User"
         "Microsoft_Teams_Premium" = "Teams Premium"
     }
 
