@@ -7636,4 +7636,25 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             $r[0].Savings | Should -Be 17.52
         }
     }
+
+    Context 'Task 8 -- 070 catches standalone Teams next to a Teams-bearing suite' {
+        It 'ENTERPRISEPACK + Microsoft_Teams_EEA_New fires DUPLICATE claiming the standalone' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'Microsoft_Teams_EEA_New')
+            $results = Invoke-Scenarios -Scenarios @($script:p070) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'Microsoft_Teams_EEA_New'
+            $r[0].Savings | Should -Be 88.80
+        }
+        It 'ENTERPRISEPACK + Microsoft_Teams_Enterprise_New fires DUPLICATE (friendly name + price wired)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'Microsoft_Teams_Enterprise_New')
+            $results = Invoke-Scenarios -Scenarios @($script:p070) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'Microsoft_Teams_Enterprise_New'
+            $r[0].Savings | Should -Be 88.80
+        }
+    }
 }
