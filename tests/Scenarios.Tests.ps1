@@ -7603,4 +7603,20 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             $script:minimalSkuData.ExpensiveStandalone.ContainsKey('PBI_PREMIUM_PER_USER') | Should -BeTrue
         }
     }
+
+    Context 'Task 6 -- 175 defers to NO_ACTIVITY' {
+        It '175 returns nothing when 050 already claimed the user for full removal' {
+            $s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
+            # Arrange zero-activity exactly as the existing 220-VisioSeeded NO_ACTIVITY
+            # deference test does (tests/Scenarios.Tests.ps1:5976-5986) so 050 genuinely fires.
+            $ctx.HasAnyActivity = $false
+            $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 45; $ctx.IsDormant = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($s050, $script:p175) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }).Count | Should -BeGreaterOrEqual 1
+            @($results | Where-Object { $_.Tag -in @('PBI_REVIEW', 'PBI_OVERLAP') }).Count | Should -Be 0
+        }
+    }
 }
