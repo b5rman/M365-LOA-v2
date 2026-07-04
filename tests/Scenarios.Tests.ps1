@@ -7722,4 +7722,19 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             $r[0].Text | Should -BeLike '*already holds Visio Plan 1*'
         }
     }
+
+    Context 'PR2 Task 2 -- 140 skips users who already own a covering Defender suite' {
+        It 'E3 + IDENTITY_THREAT_PROTECTION + 2 standalones does not fire DEFENDER_REVIEW (230 owns the add-on euros)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'IDENTITY_THREAT_PROTECTION', 'AAD_PREMIUM_P2', 'THREAT_INTELLIGENCE')
+            # Capabilities must be present (though individual values don't matter here)
+            # scenario 140 returns early if Capabilities is null
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:q140) -Context $ctx -TenantContext $script:pr2Tenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+        }
+    }
 }

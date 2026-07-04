@@ -82,6 +82,15 @@
             'AAD_PREMIUM_P2'
         )
         $userAddOns = @($ctx.SkuList | Where-Object { $_ -in $atomicDefenderAddOns })
+        # Already-owns guard: a user who already holds a consolidation-target suite
+        # must not be told to buy one, and 230-DefenderOverlap (Priority 230) claims
+        # any leftover standalone add-ons as redundant with that suite -- firing the
+        # arbitrage here on top would double-claim the same add-on euros (same bug
+        # class as PR #5's 085/140 fix). KEEP-IN-SYNC with the consolidation targets
+        # this scenario recommends plus their EMS-E5 variant.
+        $coveringSuites = @('IDENTITY_THREAT_PROTECTION', 'IDENTITY_THREAT_PROTECTION_FOR_EMS_E5',
+                            'M365_DEFENDER_SUITE_BUSINESS', 'SPE_F5_SEC', 'SPE_F5_SECCOMP')
+        $ownsCoveringSuite = @($ctx.SkuList | Where-Object { $_ -in $coveringSuites }).Count -gt 0
         # Single-claimant: when 085-SuiteInversion (Priority 85) already fired a
         # savings-bearing SUITE_INVERSION on this user, the full-E5 upgrade claim
         # subsumes the same stacked add-on euros this arbitrage would claim --
@@ -89,7 +98,7 @@
         # savings=0 variant) is deliberately NOT deferred to: it is a no-savings
         # consolidation note, and the mini-suite arbitrage remains the actionable
         # savings option alongside it (both-options directive).
-        if ($userAddOns.Count -ge 2 -and -not $priorResults.ContainsKey('SUITE_INVERSION')) {
+        if ($userAddOns.Count -ge 2 -and -not $ownsCoveringSuite -and -not $priorResults.ContainsKey('SUITE_INVERSION')) {
             # Microsoft 365 E3 family only. The E3 "Microsoft Defender Suite" add-on
             # (IDENTITY_THREAT_PROTECTION) requires Microsoft 365 E3 as its base --
             # confirmed via Microsoft Learn (Defender XDR prerequisites; "Microsoft
