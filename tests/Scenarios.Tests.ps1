@@ -7619,4 +7619,21 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             @($results | Where-Object { $_.Tag -in @('PBI_REVIEW', 'PBI_OVERLAP') }).Count | Should -Be 0
         }
     }
+
+    Context 'Task 7 -- 090 modern Business Standard partnumber' {
+        It 'M365_BUSINESS_STANDARD with zero Teams activity fires TEAMS_UNBUNDLING with the no-Teams delta' {
+            # Mirror the Batch 2 090 arrangement (tests/Scenarios.Tests.ps1:6323-6333):
+            # HasTeamsEntitlement is a plain settable [bool] on [UserContext] (Classes.psm1:164),
+            # not derived from EffectiveSkuSet, and ActiveUser is the [object] lookup-row shape
+            # (Classes.psm1:69), not a bare boolean.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('M365_BUSINESS_STANDARD')
+            $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:p090) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 17.52
+        }
+    }
 }

@@ -21,7 +21,7 @@
 
         $teamsBundledSkus = @("SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features",
             "ENTERPRISEPACK","ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF",
-            "SPB","O365_BUSINESS_PREMIUM","O365_BUSINESS_ESSENTIALS","DESKLESSPACK","M365_F1_COMM",
+            "SPB","O365_BUSINESS_PREMIUM","M365_BUSINESS_STANDARD","O365_BUSINESS_ESSENTIALS","DESKLESSPACK","M365_F1_COMM",
             "STANDARDPACK","SPE_F1")
         $teamsUnbundlingMap = @{
             'SPE_E3' = 'Microsoft_365_E3_(no_Teams)'; 'SPE_E5' = 'Microsoft_365_E5_(no_Teams)'
@@ -29,6 +29,10 @@
             'ENTERPRISEPACK' = 'O365_w/o_Teams_Bundle_E3'; 'ENTERPRISEPREMIUM' = 'O365_w/o_Teams_Bundle_E5'
             'ENTERPRISEPREMIUM_NOPSTNCONF' = 'O365_w/o_Teams_Bundle_E5'
             'SPB' = 'Microsoft_365_Business_Premium_(no_Teams)'; 'O365_BUSINESS_PREMIUM' = 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'
+            # Modern Business Standard partnumber (verified against Learn in the 2026-06
+            # audit for 270/271); the legacy O365_BUSINESS_PREMIUM entry above only
+            # covered pre-NCE tenants.
+            'M365_BUSINESS_STANDARD' = 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'
             'O365_BUSINESS_ESSENTIALS' = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'
             'DESKLESSPACK' = 'Office_365_F3_EEA_(no_Teams)'; 'M365_F1_COMM' = 'Microsoft_365_F1_EEA_(no_Teams)'
             'STANDARDPACK' = 'Office_365_E1_(no_Teams)'; 'SPE_F1' = 'Microsoft_365_F3_EEA_(no_Teams)'
