@@ -997,15 +997,15 @@ Describe 'Scenario evaluation -- 095-Shelfware' {
     }
 
     Context 'Batch 4b BUG 1 -- Visio/Project confidence demotion when only activation-absence proves shelfware' {
-        It 'Demotes to Review (savings unchanged) when ActivationsData is verifiable and no Visio activation is seen' {
+        It 'Demotes to Review (conservative downgrade delta booked, both options shown) when ActivationsData is verifiable and no Visio activation is seen' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT')
             $results = Invoke-Scenarios -Scenarios @($script:scenario095) -Context $ctx -TenantContext $script:tenant
             $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
             $r | Should -Not -BeNullOrEmpty
             $r.Confidence | Should -Be 'Review'
-            $r.Savings | Should -BeGreaterThan 0
-            $r.Text | Should -Match 'cannot be independently verified'
+            $r.Savings | Should -Be 104.40
+            $r.Text | Should -Match 'downgrade to Visio Plan 1'
         }
 
         It 'Demotes to Review (savings unchanged) for Project Professional with no activation' {
@@ -7674,6 +7674,52 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             $results = Invoke-Scenarios -Scenarios @($script:p095, $s240) -Context $ctx -TenantContext $script:pr1Tenant
             @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 1
             @($results | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }).Count | Should -Be 0
+        }
+    }
+}
+
+# ============================================================
+# PR2 -- scenario fold-ins (2026-07-04)
+# ============================================================
+Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
+    BeforeAll {
+        $script:pr2Tenant = New-TestTenantContext
+        $script:q095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:q140 = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $script:q175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+    }
+
+    Context 'PR2 Task 1 -- 095 Visio/Project both-options downgrade' {
+        It 'Visio Plan 2 with no activation books the conservative downgrade delta and shows both options' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT')
+            $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 104.40
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -BeLike '*downgrade to Visio Plan 1*'
+            $r[0].Text | Should -BeLike '*remove entirely*'
+            $r[0].Text | Should -BeLike '*seeds the Visio web app*'
+        }
+        It 'Project Plan 3 keeps full-cost savings while PROJECT_P1 has no price row, with a no-figure downgrade mention' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PROJECTPROFESSIONAL')
+            $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 351.60
+            $r[0].Text | Should -BeLike '*Planner Plan 1*'
+            $r[0].Text | Should -BeLike '*no price is on file*'
+        }
+        It 'Visio Plan 2 alongside an already-held Plan 1 does not offer downgrade-into-owned; keeps full cost' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT', 'VISIOONLINE_PLAN1')
+            $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and (([string[]]$_.Metadata['FlaggedSkus']) -contains 'VISIOCLIENT') })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 156.00
+            $r[0].Text | Should -BeLike '*already holds Visio Plan 1*'
         }
     }
 }
