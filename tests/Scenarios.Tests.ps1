@@ -7773,4 +7773,34 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
         }
     }
+
+    Context 'PR2 Task 4 -- 175 Path 4 PPU with tenant capacity' {
+        It 'PPU-only holder in a capacity tenant gets a savings-0 PBI_REVIEW with the workspace caveats' {
+            $t = New-TestTenantContext
+            $t['HasPbiPremiumCapacity'] = $true
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:q175) -Context $ctx -TenantContext $t
+            $r = @($results | Where-Object { $_.Tag -eq 'PBI_REVIEW' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -BeLike '*PPU*workspace*'
+        }
+        It 'PPU-only holder WITHOUT capacity gets nothing from 175' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:q175) -Context $ctx -TenantContext $script:pr2Tenant
+            @($results).Count | Should -Be 0
+        }
+        It 'Path 4 stays silent when another path already fired (PPU + Pro + capacity)' {
+            $t = New-TestTenantContext
+            $t['HasPbiPremiumCapacity'] = $true
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:q175) -Context $ctx -TenantContext $t
+            # Path 1 (Pro+capacity) and Path 3 (PPU+Pro) fire; Path 4 must not add a third rec
+            @($results).Count | Should -Be 2
+        }
+    }
 }
