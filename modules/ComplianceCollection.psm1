@@ -311,7 +311,13 @@ function Get-CompliancePosture {
                 Write-Log "  DLP scope entry 'all': skipped (treated as tenant-wide)" -Level DEBUG
                 continue
             }
-            $policyEntries = if ($groupPolicyMap.ContainsKey($entryName.ToLower())) { $groupPolicyMap[$entryName.ToLower()] } else { @() }
+            # Leading comma forces the empty-array else-branch to stay a real array rather than
+            # collapse to $null -- a long-standing PowerShell behavior where output-collecting
+            # constructs (if/else, functions) flatten an empty array unless wrapped (see
+            # 100-CopilotAdoption.ps1). Consumed below via foreach, which is null-safe either way,
+            # but kept consistent so it doesn't silently break if this is ever consumed via
+            # .Contains()/.Count instead.
+            $policyEntries = if ($groupPolicyMap.ContainsKey($entryName.ToLower())) { $groupPolicyMap[$entryName.ToLower()] } else { , @() }
             $escapedName = $entryName -replace "'","''"
             $resolved = $false
 

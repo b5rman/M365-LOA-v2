@@ -105,6 +105,30 @@ function imageType(imagePath) {
   return path.extname(imagePath).toLowerCase() === '.png' ? 'png' : 'jpg';
 }
 
+// PowerShell's ConvertTo-Json collapses single-element arrays to scalars --
+// every iterated payload field must pass through this guard.
+function asArray(v) {
+  if (v == null) return [];
+  return Array.isArray(v) ? v : [v];
+}
+
+// kvTable() fields (accountFlags, activityFlags, compliance, cloudPc,
+// copilot.items) are PowerShell arrays-of-2-element-[key,value]-tuples
+// (`$result.X += @(, @($key, $val))`). ConvertTo-Json's single-element
+// collapse applies one level up from what asArray() can see: an outer
+// array holding exactly one tuple serializes to the flat tuple itself
+// (["Admin Accounts","3"], not [["Admin Accounts","3"]]) -- asArray()
+// is a no-op here because the collapsed value is already an Array, so
+// it can't tell "one valid row" from "a collapsed one-row array of
+// rows". Detect that shape (length-2, both elements non-array scalars)
+// and re-wrap it as a single row before generic asArray() handling.
+function asKvRows(v) {
+  if (Array.isArray(v) && v.length === 2 && !Array.isArray(v[0]) && !Array.isArray(v[1])) {
+    return [v];
+  }
+  return asArray(v);
+}
+
 // Build a simple two-column key-value table
 function kvTable(items, labelWidth = 5500, valueWidth = 3860) {
   const totalWidth = labelWidth + valueWidth;
@@ -314,12 +338,13 @@ if (d.totalAnnualSpend || d.optimizationPotential) {
 }
 
 // Tier 1 Quick Wins
-if (d.tier1 && d.tier1.items && d.tier1.items.length > 0) {
+const tier1Items = d.tier1 ? asArray(d.tier1.items) : [];
+if (tier1Items.length > 0) {
   coverChildren.push(heading('Tier 1 — Quick Wins', HeadingLevel.HEADING_2));
   coverChildren.push(para('Potential license cost that may be recoverable by reviewing dormant, disabled, or unused licenses.', { color: GREY, size: 18 }));
   coverChildren.push(dataTable(
     ['Category', 'Potential Annual Savings', 'Users'],
-    d.tier1.items.map(i => [i.category, i.amount, i.count]),
+    tier1Items.map(i => [i.category, i.amount, i.count]),
     [5000, 2500, 1860]
   ));
   if (d.tier1.subtotal) {
@@ -331,12 +356,13 @@ if (d.tier1 && d.tier1.items && d.tier1.items.length > 0) {
 }
 
 // Tier 2 Right-Sizing
-if (d.tier2 && d.tier2.items && d.tier2.items.length > 0) {
+const tier2Items = d.tier2 ? asArray(d.tier2.items) : [];
+if (tier2Items.length > 0) {
   coverChildren.push(heading('Tier 2 — Right-Sizing Opportunities', HeadingLevel.HEADING_2));
   coverChildren.push(para('Potential savings identified through SKU downgrades, consolidation, and plan alignment. These opportunities should be reviewed with stakeholders before implementation.', { color: GREY, size: 18 }));
   coverChildren.push(dataTable(
     ['Opportunity', 'Potential Annual Savings', 'Users'],
-    d.tier2.items.map(i => [i.category, i.amount, i.count]),
+    tier2Items.map(i => [i.category, i.amount, i.count]),
     [5000, 2500, 1860]
   ));
   if (d.tier2.subtotal) {
@@ -348,12 +374,13 @@ if (d.tier2 && d.tier2.items && d.tier2.items.length > 0) {
 }
 
 // Pool waste
-if (d.poolWaste && d.poolWaste.items && d.poolWaste.items.length > 0) {
+const poolWasteItems = d.poolWaste ? asArray(d.poolWaste.items) : [];
+if (poolWasteItems.length > 0) {
   coverChildren.push(heading('Unassigned License Pool', HeadingLevel.HEADING_2));
   coverChildren.push(para('Paid licenses with unassigned seats. Consider reducing seat count at next renewal or assigning to users who need them.', { color: GREY, size: 18 }));
   coverChildren.push(dataTable(
     ['SKU', 'Unassigned / Total', 'Potential Reclaim'],
-    d.poolWaste.items.map(i => [i.sku, i.seats, i.amount]),
+    poolWasteItems.map(i => [i.sku, i.seats, i.amount]),
     [4500, 2500, 2360]
   ));
   if (d.poolWaste.total) {
@@ -368,16 +395,18 @@ coverChildren.push(new Paragraph({ children: [new PageBreak()] }));
 
 // ── ACCOUNT & ROLE OVERVIEW ─────────────────────────────────────────────────
 coverChildren.push(heading('Account & Role Overview'));
-if (d.accountFlags && d.accountFlags.length > 0) {
-  coverChildren.push(kvTable(d.accountFlags));
+const accountFlags = asKvRows(d.accountFlags);
+if (accountFlags.length > 0) {
+  coverChildren.push(kvTable(accountFlags));
 }
 
 coverChildren.push(emptyPara());
 
 // ── ACTIVITY-BASED FINDINGS ─────────────────────────────────────────────────
 coverChildren.push(heading('Activity-Based Findings'));
-if (d.activityFlags && d.activityFlags.length > 0) {
-  coverChildren.push(kvTable(d.activityFlags));
+const activityFlags = asKvRows(d.activityFlags);
+if (activityFlags.length > 0) {
+  coverChildren.push(kvTable(activityFlags));
 }
 
 coverChildren.push(emptyPara());
@@ -387,8 +416,9 @@ coverChildren.push(new Paragraph({ children: [new PageBreak()] }));
 
 // ── COMPLIANCE GAPS ─────────────────────────────────────────────────────────
 coverChildren.push(heading('Licensing Compliance'));
-if (d.compliance && d.compliance.length > 0) {
-  coverChildren.push(kvTable(d.compliance));
+const compliance = asKvRows(d.compliance);
+if (compliance.length > 0) {
+  coverChildren.push(kvTable(compliance));
   coverChildren.push(emptyPara());
   coverChildren.push(para([
     txt('Note: ', { bold: true, color: GREY, size: 18 }),
@@ -455,60 +485,65 @@ if (d.copilot && d.copilot.totalHolders > 0) {
   coverChildren.push(emptyPara());
 
   // Pipeline detail
-  coverChildren.push(kvTable(d.copilot.items || []));
+  coverChildren.push(kvTable(asKvRows(d.copilot.items)));
   coverChildren.push(emptyPara());
 }
 
 // ── CLOUD PC (conditional) ──────────────────────────────────────────────────
-if (d.cloudPc && d.cloudPc.length > 0) {
+const cloudPc = asKvRows(d.cloudPc);
+if (cloudPc.length > 0) {
   coverChildren.push(heading('Cloud PC Utilization'));
-  coverChildren.push(kvTable(d.cloudPc));
+  coverChildren.push(kvTable(cloudPc));
   coverChildren.push(emptyPara());
 }
 
 // ── SUBSCRIPTION ALERTS (conditional) ───────────────────────────────────────
-if (d.subscriptionAlerts && d.subscriptionAlerts.length > 0) {
+const subscriptionAlerts = asArray(d.subscriptionAlerts);
+if (subscriptionAlerts.length > 0) {
   coverChildren.push(heading('Subscription Alerts'));
   coverChildren.push(para('The following subscriptions are expiring within 90 days or have non-standard status.', { color: GREY, size: 18 }));
   coverChildren.push(dataTable(
     ['SKU', 'Status', 'Days Remaining'],
-    d.subscriptionAlerts.map(a => [a.sku, a.status, a.days]),
+    subscriptionAlerts.map(a => [a.sku, a.status, a.days]),
     [5500, 2000, 1860]
   ));
   coverChildren.push(emptyPara());
 }
 
 // ── SKU INVENTORY (conditional) ──────────────────────────────────────────────
-if (d.skuInventory && d.skuInventory.length > 0) {
+const skuInventory = asArray(d.skuInventory);
+if (skuInventory.length > 0) {
   coverChildren.push(heading('SKU Inventory'));
   coverChildren.push(para('Active license subscriptions with consumed seats and annual cost.', { color: GREY, size: 18 }));
   coverChildren.push(dataTable(
     ['SKU', 'Consumed / Total', 'Available', 'Annual Cost', 'Status'],
-    d.skuInventory.map(s => [s.sku, s.consumed, s.available, s.cost, s.status]),
+    skuInventory.map(s => [s.sku, s.consumed, s.available, s.cost, s.status]),
     [3800, 1600, 1100, 1500, 1360]
   ));
   coverChildren.push(emptyPara());
 }
 
 // ── COST BY DEPARTMENT ──────────────────────────────────────────────────────
-if (d.departments && d.departments.length > 0) {
+const departments = asArray(d.departments);
+if (departments.length > 0) {
   coverChildren.push(heading('Cost by Department'));
   coverChildren.push(dataTable(
     ['Department', 'Users', 'Annual Cost'],
-    d.departments.map(dep => [dep.name, dep.users, dep.cost]),
+    departments.map(dep => [dep.name, dep.users, dep.cost]),
     [5000, 1500, 2860]
   ));
   coverChildren.push(emptyPara());
 }
 
 // ── RECOMMENDATION DISTRIBUTION ─────────────────────────────────────────────
-if (d.recDistribution && d.recDistribution.length > 0) {
+const recDistribution = asArray(d.recDistribution);
+if (recDistribution.length > 0) {
   coverChildren.push(new Paragraph({ children: [new PageBreak()] }));
   coverChildren.push(heading('Assessment Distribution'));
   coverChildren.push(para('Primary assessment category assigned to each user. Users may have multiple secondary findings.', { color: GREY, size: 18 }));
   coverChildren.push(dataTable(
     ['Category', 'Users'],
-    d.recDistribution.map(r => [r.category, r.count]),
+    recDistribution.map(r => [r.category, r.count]),
     [7000, 2360]
   ));
 }

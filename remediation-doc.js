@@ -50,6 +50,67 @@ try {
   process.exit(1);
 }
 
+// ── Payload shape validation ────────────────────────────────────────────────
+// Structural checks only -- these assert the payload has the keys/types
+// M365-RemediationDoc.ps1 always emits (Phases/ComplianceLane/Unplanned/Totals,
+// see its $strippedPlan and $payload construction), NOT that any values are
+// non-zero. A real tenant with 0 recoverable spend and few users is a VALID
+// payload and must pass. A payload missing a required key, or with a key
+// present but of the wrong fundamental type (e.g. Phases as a string/number
+// instead of an array), indicates an upstream PowerShell contract break --
+// that must fail loudly instead of silently rendering a "€0 across 0 users"
+// docx with exit code 0.
+const shapeErrors = [];
+
+if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+  shapeErrors.push('root payload must be a JSON object');
+} else {
+  const plan = data.plan;
+  if (plan === null || typeof plan !== 'object' || Array.isArray(plan)) {
+    shapeErrors.push('"plan" is missing or is not an object');
+  } else {
+    // Phases/ComplianceLane/Unplanned: PowerShell's ConvertTo-Json collapses a
+    // single-element array to a bare object, and an empty array to `[]` (still
+    // an array) -- so the valid shapes here are "array" or "single object",
+    // never a primitive (string/number/boolean).
+    for (const key of ['Phases', 'ComplianceLane', 'Unplanned']) {
+      const val = plan[key];
+      if (val === undefined) {
+        shapeErrors.push(`"plan.${key}" is missing`);
+      } else if (val === null || typeof val !== 'object') {
+        shapeErrors.push(`"plan.${key}" must be an array or object, got ${val === null ? 'null' : typeof val} (${JSON.stringify(val)})`);
+      }
+    }
+
+    // Totals must be present as an object (source: RemediationEngine's plan.Totals,
+    // carrying SavingsEUR/UserCount/ComplianceCostEUR). UserCount is the
+    // user-count field this check anchors on; it must be a valid non-negative
+    // number when present -- a missing/absent value simply means an unpopulated
+    // Totals block, which is a shape problem, not a legitimate zero.
+    const totals = plan.Totals;
+    if (totals === undefined || totals === null || typeof totals !== 'object' || Array.isArray(totals)) {
+      shapeErrors.push('"plan.Totals" is missing or is not an object');
+    } else if (!('UserCount' in totals)) {
+      shapeErrors.push('"plan.Totals.UserCount" is missing');
+    } else if (totals.UserCount === null) {
+      shapeErrors.push('"plan.Totals.UserCount" must be a non-negative number, got null');
+    } else if (typeof totals.UserCount !== 'number') {
+      shapeErrors.push(`"plan.Totals.UserCount" must be a non-negative number, got ${typeof totals.UserCount} (${JSON.stringify(totals.UserCount)})`);
+    } else {
+      const uc = totals.UserCount;
+      if (!Number.isFinite(uc) || uc < 0) {
+        shapeErrors.push(`"plan.Totals.UserCount" must be a non-negative number, got ${JSON.stringify(totals.UserCount)}`);
+      }
+    }
+  }
+}
+
+if (shapeErrors.length > 0) {
+  console.error(`Malformed remediation payload "${inputPath}" -- refusing to generate a document from an invalid shape:`);
+  for (const e of shapeErrors) console.error(`  - ${e}`);
+  process.exit(1);
+}
+
 // ── Helper Functions ────────────────────────────────────────────────────────
 const txt = (text, opts = {}) => new TextRun({
   text, font: FONT, color: opts.color || DARK, size: opts.size || 20,
