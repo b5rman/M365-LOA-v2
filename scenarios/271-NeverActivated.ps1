@@ -61,10 +61,12 @@
         # tripped F-series thresholds. Thresholds now match the actual target.
         $tradeoffs = [System.Collections.Generic.List[string]]::new()
         if ($ctx.MailboxSizeMB -and [decimal]$ctx.MailboxSizeMB -gt 51200) {
-            $mbDisp = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }
+            # Outer guard already requires > 51200 MB (50 GB), so this is always >= 1024 MB --
+            # always display as GB (a MB-display branch here would be unreachable dead code).
+            $mbDisp = "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB"
             [void]$tradeoffs.Add("mailbox $mbDisp exceeds the 50 GB EXO Plan 1 cap on the target")
         }
-        if ($ctx.ArchiveStatus -eq 'Active')  { [void]$tradeoffs.Add("active archive (E1/Business Basic do not include archive -- add EOA or keep a plan with archive)") }
+        if ($ctx.ArchiveStatus -eq 'Active')  { [void]$tradeoffs.Add("archive is capped at 50 GB on E1/Business Basic (no auto-expanding archive) -- add Exchange Online Archiving or keep a plan with expandable archive if more capacity is needed") }
         if ($ctx.HasCpcEnterprise)            { [void]$tradeoffs.Add("Cloud PC Enterprise assigned (requires E3+ as base; downgrade would unbind it)") }
         if ($ctx.CaPolicies) {
             $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count

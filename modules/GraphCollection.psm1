@@ -402,10 +402,21 @@ function Build-UPNLookup {
         Builds a case-insensitive hashtable from report data, keyed by UPN.
         On duplicate UPNs (shared mailboxes, renamed accounts), prefers the row
         with the higher numeric activity score instead of silently using the last row.
+    .PARAMETER UseScoredTiebreak
+        Whether duplicate UPNs should be resolved via Get-RowActivityScore. Defaults
+        to $true for genuine workload-activity reports (Email/Teams/OneDrive/SharePoint/
+        Mailbox/EmailApp/ODUsage/TeamsDevice/CopilotUsage), where summing numeric activity
+        counts is a meaningful tiebreak. Non-activity reports (activeUserDetail,
+        m365AppDetail) carry unrelated numeric-like columns (license-assignment flags,
+        boolean app-usage indicators) that have nothing to do with "how active is this
+        user" -- scoring on them could pick the wrong row on a collision for reasons
+        unrelated to activity. Callers processing those reports should pass
+        -UseScoredTiebreak:$false, which falls back to simple first-row-wins.
     #>
     param (
         [array]$Data,
-        [string]$UPNColumn = 'User Principal Name'
+        [string]$UPNColumn = 'User Principal Name',
+        [bool]$UseScoredTiebreak = $true
     )
     $ht = @{}
     if (-not $Data -or $Data.Count -eq 0) { return $ht }
@@ -421,13 +432,21 @@ function Build-UPNLookup {
         if ($upn) {
             $upnKey = $upn.ToString().Trim().ToLower()
             if ($ht.ContainsKey($upnKey)) {
-                $existingScore = Get-RowActivityScore -Row $ht[$upnKey] -UPNColumn $UPNColumn
-                $newScore      = Get-RowActivityScore -Row $row -UPNColumn $UPNColumn
-                if ($newScore -gt $existingScore) {
-                    $ht[$upnKey] = $row
-                    Write-Log "Duplicate UPN '$upnKey' in report (column '$UPNColumn') -- kept higher-activity row (score $newScore > $existingScore)" -Level WARN
+                if ($UseScoredTiebreak) {
+                    $existingScore = Get-RowActivityScore -Row $ht[$upnKey] -UPNColumn $UPNColumn
+                    $newScore      = Get-RowActivityScore -Row $row -UPNColumn $UPNColumn
+                    if ($newScore -gt $existingScore) {
+                        $ht[$upnKey] = $row
+                        Write-Log "Duplicate UPN '$upnKey' in report (column '$UPNColumn') -- kept higher-activity row (score $newScore > $existingScore)" -Level WARN
+                    } else {
+                        Write-Log "Duplicate UPN '$upnKey' in report (column '$UPNColumn') -- kept existing row (score $existingScore >= $newScore)" -Level WARN
+                    }
                 } else {
-                    Write-Log "Duplicate UPN '$upnKey' in report (column '$UPNColumn') -- kept existing row (score $existingScore >= $newScore)" -Level WARN
+                    # Non-activity report (e.g. activeUserDetail, m365AppDetail): no
+                    # activity-bearing columns to score against, so scoring would key
+                    # off unrelated numeric-like fields (license flags, etc). Keep the
+                    # first row encountered instead of silently overwriting with the last.
+                    Write-Log "Duplicate UPN '$upnKey' in report (column '$UPNColumn') -- kept first row (non-activity report, scored tiebreak skipped)" -Level WARN
                 }
             } else {
                 $ht[$upnKey] = $row
@@ -456,8 +475,12 @@ function Build-ReportLookups {
     Write-Log "[3/12] Indexing report data by UPN"
 
     $lookups = @{
-        ActiveUser   = Build-UPNLookup $Reports["activeUserDetail"]
-        M365App      = Build-UPNLookup $Reports["m365AppDetail"]
+        # activeUserDetail and m365AppDetail are non-activity reports (license flags /
+        # boolean app-usage indicators, not genuine activity counts) -- scoring on their
+        # columns would pick a duplicate-UPN winner for reasons unrelated to activity, so
+        # they use simple first-row-wins instead of Get-RowActivityScore.
+        ActiveUser   = Build-UPNLookup $Reports["activeUserDetail"] -UseScoredTiebreak:$false
+        M365App      = Build-UPNLookup $Reports["m365AppDetail"] -UseScoredTiebreak:$false
         Email        = Build-UPNLookup $Reports["emailActivity"]
         Teams        = Build-UPNLookup $Reports["teamsActivity"]
         OneDrive     = Build-UPNLookup $Reports["oneDriveActivity"]

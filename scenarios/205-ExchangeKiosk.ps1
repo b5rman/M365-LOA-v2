@@ -9,6 +9,10 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsDormant) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
+        # Exchange Online Kiosk supports no holds at all (In-Place Hold / Litigation Hold
+        # both unsupported per the EXO service description feature table). Recommending a
+        # downgrade off a hold-bound Plan 1 mailbox would break the hold -- data-loss risk.
+        if ($ctx.IsLitigationHold) { return $null }
         # Admin identities need full mail access for tenant management (alerts, signed
         # reports, vendor notifications). A small/OWA-only admin mailbox reflects that
         # the admin doesn't use the account for daily mail, not that Kiosk is the
@@ -41,7 +45,14 @@
         if ($ctx.UsesOutlookDesktop) { return $null }
         $usesEmailMobile = ($ctx.EmailClientsStr -match 'Outlook Mobile|Other Mobile')
         if ($usesEmailMobile) { return $null }
-        if ($null -eq $ctx.MailboxSizeMB -or $ctx.MailboxSizeMB -ge 2048) { return $null }
+        # Exchange Online Kiosk supports POP but explicitly does not support IMAP (EXO
+        # service description feature table footnote). A user actively using IMAP4 would
+        # lose that access on conversion.
+        if ($ctx.EmailApp -and $ctx.EmailApp.'IMAP4 App') { return $null }
+        # Kiosk's 2 GB cap: gate at 1843 MB (90%) to match 170-StorageWarnings.ps1's own
+        # Kiosk storage-warning threshold -- recommending a user INTO a plan where they'd
+        # already trip that warning on the very next run is not a sound downgrade target.
+        if ($null -eq $ctx.MailboxSizeMB -or $ctx.MailboxSizeMB -ge 1843) { return $null }
 
         $exoP1Price   = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
         $exoKioskPrice = Get-SkuMonthlyPrice "EXCHANGEDESKLESS"
@@ -73,7 +84,7 @@
         $emailVolume = if ($ctx.EmailTotal -gt 0) { ", $($ctx.EmailTotal) emails ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)" } else { "" }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop or EWS. Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo) may be a better fit. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
+        $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo) may be a better fit. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
         $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

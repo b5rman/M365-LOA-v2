@@ -100,6 +100,14 @@ function capText(v) {
   return s.length > MAX_CELL_TEXT ? s.slice(0, MAX_CELL_TEXT) + '…' : s;
 }
 
+// Derive the docx ImageRun `type` from the actual file extension instead of
+// assuming jpg -- a .png cover/header (allowed by the PowerShell LogoPath
+// allowlist in M365-RemediationDoc.ps1) would otherwise have its PNG bytes
+// declared as image/jpeg, which strict OOXML consumers can render broken.
+function imageType(imagePath) {
+  return path.extname(imagePath).toLowerCase() === '.png' ? 'png' : 'jpg';
+}
+
 // Build a table with headers and data rows
 function dataTable(headers, rows, widths) {
   const totalWidth = widths.reduce((a, b) => a + b, 0);
@@ -161,7 +169,7 @@ if (fs.existsSync(coverPath)) {
     alignment: AlignmentType.CENTER,
     spacing: { after: 400 },
     children: [new ImageRun({
-      type: 'jpg', data: fs.readFileSync(coverPath),
+      type: imageType(coverPath), data: fs.readFileSync(coverPath),
       transformation: { width: 500, height: 200 },
       altText: { title: 'EASI', description: 'EASI logo banner', name: 'cover' }
     })]
@@ -422,7 +430,7 @@ if (fs.existsSync(headerPath)) {
   headerChildren.push(new Paragraph({
     alignment: AlignmentType.LEFT,
     children: [new ImageRun({
-      type: 'jpg', data: fs.readFileSync(headerPath),
+      type: imageType(headerPath), data: fs.readFileSync(headerPath),
       transformation: { width: 100, height: 12 },
       altText: { title: 'EASI', description: 'EASI header logo', name: 'header-logo' }
     })]

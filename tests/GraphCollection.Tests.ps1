@@ -82,6 +82,25 @@ Describe 'Build-UPNLookup' {
         $result = Build-UPNLookup -Data $data -WarningAction SilentlyContinue
         $result['user@contoso.com'].'Send Count' | Should -Be 50
     }
+
+    # -- Batch 3: -UseScoredTiebreak switch for non-activity reports (activeUserDetail, m365AppDetail) --
+    It 'With -UseScoredTiebreak:$false, keeps the FIRST row even though the second row would score higher (unrelated numeric flags must not decide the winner)' {
+        $data = @(
+            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Display Name' = 'first';  'Has Exchange License' = 0; 'Has OneDrive License' = 0; 'Has Teams License' = 0 }
+            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Display Name' = 'second'; 'Has Exchange License' = 1; 'Has OneDrive License' = 1; 'Has Teams License' = 1 }
+        )
+        $result = Build-UPNLookup -Data $data -UseScoredTiebreak:$false -WarningAction SilentlyContinue
+        $result['user@contoso.com'].'Display Name' | Should -Be 'first'
+    }
+
+    It 'Default ($UseScoredTiebreak=$true) still picks the higher-scored row on the SAME fixture (documents the behavior difference is parameter-driven, not a Get-RowActivityScore change)' {
+        $data = @(
+            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Display Name' = 'first';  'Has Exchange License' = 0; 'Has OneDrive License' = 0; 'Has Teams License' = 0 }
+            [PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Display Name' = 'second'; 'Has Exchange License' = 1; 'Has OneDrive License' = 1; 'Has Teams License' = 1 }
+        )
+        $result = Build-UPNLookup -Data $data -WarningAction SilentlyContinue
+        $result['user@contoso.com'].'Display Name' | Should -Be 'second'
+    }
 }
 
 Describe 'Build-ReportLookups' {
@@ -121,6 +140,21 @@ Describe 'Build-ReportLookups' {
         }
         $lookups = Build-ReportLookups -Reports $reports
         $lookups.ActiveUser.Count | Should -Be 0
+    }
+
+    It 'ActiveUser lookup keeps the FIRST row on a duplicate UPN (activeUserDetail is a non-activity report, Batch 3)' {
+        $reports = @{
+            activeUserDetail = @(
+                [PSCustomObject]@{ 'User Principal Name' = 'dup@c.com'; 'Display Name' = 'first';  'Has Exchange License' = 0 }
+                [PSCustomObject]@{ 'User Principal Name' = 'dup@c.com'; 'Display Name' = 'second'; 'Has Exchange License' = 1 }
+            )
+            m365AppDetail = $null; emailActivity = $null; teamsActivity = $null
+            oneDriveActivity = $null; sharePointActivity = $null; mailboxUsage = $null
+            emailAppUsage = $null; oneDriveUsage = $null; teamsDeviceUsage = $null
+            copilotUsage = $null
+        }
+        $lookups = Build-ReportLookups -Reports $reports -WarningAction SilentlyContinue
+        $lookups.ActiveUser['dup@c.com'].'Display Name' | Should -Be 'first'
     }
 
     It 'Tolerates the ReportLoadStatus key in the Reports hashtable (T1 contract)' {

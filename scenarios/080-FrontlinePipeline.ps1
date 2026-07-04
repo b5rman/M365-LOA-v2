@@ -73,7 +73,7 @@
                 if ($netSave -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports 50 GB mailbox + 50 GB archive. A downgrade may be worth considering.$complianceNote Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports 50 GB mailbox + 50 GB archive. A downgrade may be worth considering.$complianceNote Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr). Note: verify current archive size is under 50 GB before downgrading -- archive size isn't available in the collected usage reports."
                     $rec.Savings = $netSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     return $rec
                 } else {
@@ -130,7 +130,7 @@
                 $cpcSkuName = ($ctx.SkuList | Where-Object { $_ -match '^(CPC_E_|Windows_365_E_)' } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
-                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a Cloud PC Enterprise license ($cpcSkuName) -- Cloud PC requires Windows Enterprise E3, Intune, and Entra ID P1, all included in M365 E3 but not in F3. M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) may be a better fit. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a Cloud PC Enterprise license ($cpcSkuName) -- F3 technically meets Windows 365's licensing prerequisites (Windows Enterprise, Intune, and Entra ID P1 are included), but E3 avoids F3's 2 GB storage caps and frontline-eligibility terms that a Cloud PC user would likely exceed. M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) may be a better fit. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
                 $rec.Savings = $e3Save; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 return $rec
             }

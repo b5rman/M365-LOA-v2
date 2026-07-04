@@ -40,8 +40,13 @@
             }
             $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
             $results.Add($rec)
-        } elseif (-not $hasDeviceLicenseOnly -and -not $ctx.UsesDesktop -and -not $ctx.UsesMobile -and -not $ctx.TeamsUsesDesktop -and -not $ctx.TeamsUsesMobile -and ($ctx.UsesWeb -or $ctx.TeamsUsesWeb)) {
-            # Tier 2: web-only access - devices may be enrolled but user never touches desktop/mobile apps
+        } elseif ($managedDevicesLoaded -and $userManagedDevices -gt 0 -and -not $hasDeviceLicenseOnly -and -not $ctx.UsesDesktop -and -not $ctx.UsesMobile -and -not $ctx.TeamsUsesDesktop -and -not $ctx.TeamsUsesMobile -and ($ctx.UsesWeb -or $ctx.TeamsUsesWeb)) {
+            # Tier 2: devices ARE enrolled (verified via ManagedDevicesLoaded), but user never
+            # touches desktop/mobile apps -- Intune's device/app management capability is unutilized.
+            # Requires managedDevicesLoaded=true so we never assert "unutilized" on unverifiable data
+            # (device data failed to load), and requires userManagedDevices>0 so a healthy multi-device
+            # user is never told Intune is "unutilized" -- that case is already covered by the
+            # zero-enrolled-devices branch above.
             $rec = [Recommendation]::new()
             $rec.Text = "User holds a standalone Intune/EMS license but telemetry shows 100% web-only access (no desktop apps, no mobile apps, no Teams desktop/mobile). Intune device/app management is unutilized. If security is required for web access, Entra ID P1 alone (via Conditional Access) may suffice."
             $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2

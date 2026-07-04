@@ -14,8 +14,13 @@
         # 250/255/270/271) -- 180 was the last instance still omitting it.
         if ($priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
             $priorResults.ContainsKey('FRONTLINE_BLOCKED')) { return $null }
+        # Defer when 010 has claimed this account for license REMOVAL (DISABLED_ACCOUNT /
+        # DISABLED_ACCOUNT_REVIEW / DISABLED_SHARED_MAILBOX / INACTIVE_HOLD) -- a voice
+        # downgrade rec on top would contradict it and double-claim savings. NOT suppressed
+        # for SHARED_MAILBOX_HOLD (base license stays licensed for the hold).
+        if (Test-DisabledForRemoval $priorResults) { return $null }
         # Suppress when Tier-1 removal already recommended (voice shelfware is inherent)
-        if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
+        if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }

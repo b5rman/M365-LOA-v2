@@ -97,6 +97,14 @@ function capText(v) {
   return s.length > MAX_CELL_TEXT ? s.slice(0, MAX_CELL_TEXT) + '…' : s;
 }
 
+// Derive the docx ImageRun `type` from the actual file extension instead of
+// assuming jpg -- a .png cover/header (allowed by the PowerShell LogoPath
+// allowlist in M365-AssessmentDoc.ps1) would otherwise have its PNG bytes
+// declared as image/jpeg, which strict OOXML consumers can render broken.
+function imageType(imagePath) {
+  return path.extname(imagePath).toLowerCase() === '.png' ? 'png' : 'jpg';
+}
+
 // Build a simple two-column key-value table
 function kvTable(items, labelWidth = 5500, valueWidth = 3860) {
   const totalWidth = labelWidth + valueWidth;
@@ -144,7 +152,7 @@ if (fs.existsSync(coverPath)) {
     alignment: AlignmentType.CENTER,
     spacing: { after: 400 },
     children: [new ImageRun({
-      type: 'jpg', data: fs.readFileSync(coverPath),
+      type: imageType(coverPath), data: fs.readFileSync(coverPath),
       transformation: { width: 500, height: 200 },
       altText: { title: 'EASI', description: 'EASI logo banner', name: 'cover' }
     })]
@@ -192,7 +200,7 @@ coverChildren.push(para([
   })
 ]));
 coverChildren.push(para([
-  txt('Data was collected from 13+ Microsoft Graph usage-report endpoints, Exchange Online, Entra ID, and Security & Compliance \u2014 covering the last 90 days of activity. Each user was evaluated against 159 optimization checks across three tiers:', {
+  txt('Data was collected from 13+ Microsoft Graph usage-report endpoints, Exchange Online, Entra ID, and Security & Compliance \u2014 covering the last 90 days of activity. Each user was evaluated against this tool\u2019s full set of optimization checks across three tiers:', {
     color: GREY, size: 22
   })
 ]));
@@ -400,7 +408,10 @@ if (d.copilot && d.copilot.totalHolders > 0) {
   const cpWatchlist = d.copilot.watchlistCount || 0;
   const cpReclaim = d.copilot.reclaimCount || 0;
   const adoptionPct = cpTotal > 0 ? Math.round(cpActive / cpTotal * 100) : 0;
-  const annualInvest = d.copilot.annualInvestment || (cpTotal * 312); // prefer data-driven, fallback €26/mo
+  // typeof-check (not ||) so a genuine €0 (e.g. every holder on an unpriced Copilot
+  // SKU) renders as €0 instead of falling back -- only an absent field (older
+  // payload pre-dating the real per-holder computation) falls back to €26/mo.
+  const annualInvest = (typeof d.copilot.annualInvestment === 'number') ? d.copilot.annualInvestment : (cpTotal * 312);
   const costPerActive = cpActive > 0 ? Math.round(annualInvest / cpActive) : 0;
 
   coverChildren.push(new Table({
@@ -508,7 +519,7 @@ if (fs.existsSync(headerPath)) {
   headerChildren.push(new Paragraph({
     alignment: AlignmentType.LEFT,
     children: [new ImageRun({
-      type: 'jpg', data: fs.readFileSync(headerPath),
+      type: imageType(headerPath), data: fs.readFileSync(headerPath),
       transformation: { width: 100, height: 12 },
       altText: { title: 'EASI', description: 'EASI header logo', name: 'header-logo' }
     })]

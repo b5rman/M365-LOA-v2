@@ -44,15 +44,23 @@
         # Sub-tag selection (mutually exclusive):
         # 1. NEVER_SYNCED: ALL devices were provisioned but never connected
         # 2. STALE: ALL devices have not synced in 90+ days
-        # If a user has a mix (some stale, some active), do NOT fire -- the active
-        # device justifies the license.
+        # 3. Mixed unhealthy: every device is EITHER never-synced OR stale (no
+        #    overlap with either pure case), i.e. none are actively syncing --
+        #    the license is still unjustified even though the failure mode
+        #    isn't uniform across devices.
+        # If a user has a mix that includes at least one actively-syncing
+        # device, do NOT fire -- the active device justifies the license.
         $allNeverSynced = ($ctx.ManagedDeviceNeverSyncedCount -ge $ctx.ManagedDeviceCount)
         $allStale       = ($ctx.ManagedDeviceStaleCount       -ge $ctx.ManagedDeviceCount)
+        $allUnhealthy   = (($ctx.ManagedDeviceNeverSyncedCount + $ctx.ManagedDeviceStaleCount) -ge $ctx.ManagedDeviceCount)
 
         # Co-license enrichment: when the user also holds endpoint-Defender add-ons that
         # only protect the same stale/never-synced device(s), surface that waste in the
         # rec text. Savings stay at $deviceAnnual to avoid double-counting if 230-DefenderOverlap
         # or other scenarios later fire on the same SKUs -- this is a text-only enrichment.
+        # MDE_LITE is the real Graph skuPartNumber for Defender for Endpoint P1 --
+        # DEFENDER_ENDPOINT_P1 is only a friendly-name/alias-table key, never a value
+        # ctx.SkuList actually contains (ctx.SkuList is raw Get-MgSubscribedSku output).
         $endpointDefenderSkus = @('MDATP_XPLAT', 'WIN_DEF_ATP', 'MDE_LITE', 'MDE_SMB')
         $coAnnual = 0
         $coNames  = @()
@@ -99,6 +107,23 @@
             if ($coAnnual -gt 0) {
                 $fullStack = [math]::Round($deviceAnnual + $coAnnual, 2)
                 $rec.Text += " Plus $E$($coAnnual.ToString('N2'))/yr in $($coNames -join ', ') covering the same stale $deviceWord -- full stack reclaim is $E$($fullStack.ToString('N2'))/yr."
+            }
+            $rec.Savings    = $deviceAnnual
+            $rec.Confidence = 'Medium'
+            $rec.Tier       = 2
+            $rec.Priority   = 226
+            return $rec
+        } elseif ($allUnhealthy) {
+            # Mixed case: no device is uniformly never-synced or uniformly stale
+            # across the whole fleet, but every device is one or the other --
+            # none are actively syncing, so the license is still unjustified.
+            $rec = [Recommendation]::new()
+            $rec.Tag        = 'INTUNE_DEVICE_STALE'
+            $rec.Category   = 'Intune Shelfware'
+            $rec.Text       = "Unhealthy devices -- $($ctx.ManagedDeviceCount) enrolled Intune $deviceWord, $($ctx.ManagedDeviceNeverSyncedCount) never connected and $($ctx.ManagedDeviceStaleCount) stale (no sync in 90+ days); none actively syncing. Consider reclaiming the per-device Intune license or investigating the $deviceWord."
+            if ($coAnnual -gt 0) {
+                $fullStack = [math]::Round($deviceAnnual + $coAnnual, 2)
+                $rec.Text += " Plus $E$($coAnnual.ToString('N2'))/yr in $($coNames -join ', ') covering the same unhealthy $deviceWord -- full stack reclaim is $E$($fullStack.ToString('N2'))/yr."
             }
             $rec.Savings    = $deviceAnnual
             $rec.Confidence = 'Medium'

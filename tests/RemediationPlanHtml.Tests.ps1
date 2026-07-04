@@ -237,3 +237,41 @@ Describe 'M365-RemediationPlan.ps1 -- progress tracking' {
         $script:html5 | Should -BeLike '*aria-label=*'
     }
 }
+
+Describe 'M365-RemediationPlan.ps1 -- demo-mode PROGRESS_KEY privacy fix (Batch 5)' {
+    BeforeAll {
+        $script:html6 = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'demoprivacy')) -TenantName 'Contoso & Co'
+    }
+    It 'Declares a mutable ACTIVE_PROGRESS_KEY seeded from the real-tenant PROGRESS_KEY const' {
+        $script:html6 | Should -BeLike '*var ACTIVE_PROGRESS_KEY = PROGRESS_KEY;*'
+    }
+    It 'DEMO_Anonymize() repoints ACTIVE_PROGRESS_KEY to a demo-tenant key (real tenant name stripped, run stamp kept)' {
+        $script:html6 | Should -BeLike '*ACTIVE_PROGRESS_KEY = *'
+        $script:html6 | Should -BeLike '*demo-tenant*'
+        # the real tenant name must not appear inside the demo key literal itself
+        $m = [regex]::Match($script:html6, "function DEMO_Anonymize\(\)[\s\S]*?ACTIVE_PROGRESS_KEY\s*=\s*'([^']*)'")
+        if ($m.Success) {
+            $m.Groups[1].Value | Should -BeLike '*demo-tenant*'
+            $m.Groups[1].Value | Should -Not -BeLike '*Contoso*'
+        }
+    }
+    It 'progExport() carries the same DEMO_applied no-op guard as progLoad/progSave/progImportFile' {
+        $m = [regex]::Match($script:html6, 'function progExport\(\)\s*\{\s*if \(DEMO_applied\) return;')
+        $m.Success | Should -BeTrue -Because 'progExport must no-op in demo mode immediately after its signature, mirroring progLoad/progSave/progImportFile'
+    }
+    It 'Demo-detection block runs before the first progLoad() call (ordering fix)' {
+        # Match the CALL SITE ('DEMO_Anonymize();' with trailing semicolon), not the function
+        # declaration ('function DEMO_Anonymize() {') or comment mentions -- the declaration is
+        # always textually first regardless of invocation order, so a bare IndexOf('DEMO_Anonymize()')
+        # would pass even on the pre-fix ordering bug.
+        $demoCallIdx = $script:html6.IndexOf('DEMO_Anonymize();')
+        $progLoadCallIdx = $script:html6.IndexOf('progLoad();')
+        $demoCallIdx | Should -BeGreaterThan -1
+        $progLoadCallIdx | Should -BeGreaterThan -1
+        $demoCallIdx | Should -BeLessThan $progLoadCallIdx -Because 'a demo view''s first paint must not read real localStorage progress under the real key'
+    }
+    It 'progLoad/progSave/progImportFile read/write via ACTIVE_PROGRESS_KEY, not the raw PROGRESS_KEY const' {
+        $script:html6 | Should -BeLike '*localStorage.getItem(ACTIVE_PROGRESS_KEY)*'
+        $script:html6 | Should -BeLike '*localStorage.setItem(ACTIVE_PROGRESS_KEY*'
+    }
+}

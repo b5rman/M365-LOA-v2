@@ -24,21 +24,32 @@
         if ($noActFullRemoval -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
-        $hasEoaStandalone = @($ctx.SkuList | Where-Object { $_ -eq "EXCHANGE_ARCHIVE" }).Count -gt 0
+        # Real Graph skuPartNumber IDs for the standalone Exchange Online Archiving add-on
+        # (per Microsoft Learn licensing-service-plan-reference). EXCHANGEARCHIVE_ADDON is the
+        # modern EXO Archiving add-on; EXCHANGEARCHIVE is the legacy/on-prem-transition variant.
+        # NOTE: "EXCHANGE_ARCHIVE" (no ADDON suffix, single token) is a DIFFERENT thing -- it is
+        # the real service-plan ID for the archiving capability bundled inside suites (see
+        # M365SkuData.json SuiteIncludes expansions) and must not be confused with the
+        # standalone add-on partnumbers matched here.
+        $hasEoaStandalone = @($ctx.SkuList | Where-Object { $_ -in @("EXCHANGEARCHIVE_ADDON","EXCHANGEARCHIVE") }).Count -gt 0
         if (-not $hasEoaStandalone) { return $null }
 
-        # Redundant archive on shared mailbox with Plan 2 entitlement. Check EffectiveSkuSet
-        # (service-plan expansion) as well as SkuList: an E3/E5 shared mailbox carries
+        # Redundant archive when Plan 2 entitlement is present. Check EffectiveSkuSet
+        # (service-plan expansion) as well as SkuList: an E3/E5 mailbox carries
         # ENTERPRISEPACK/SPE_E3/... in SkuList, not the standalone EXCHANGEENTERPRISE
         # partnumber, but its EffectiveSkuSet contains the Plan 2 entitlement.
         $hasExoPlan2 = ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains("EXCHANGEENTERPRISE")) -or
-            @($ctx.SkuList | Where-Object { $_ -in @("EXCHANGEENTERPRISE","EXCHANGE_S_ENTERPRISE") }).Count -gt 0
-        if ($ctx.IsSharedMailbox -and $hasExoPlan2) {
-            $eoaCost = Get-SkuMonthlyPrice "EXCHANGE_ARCHIVE"
+            @($ctx.SkuList | Where-Object { $_ -eq "EXCHANGEENTERPRISE" }).Count -gt 0
+        if ($hasExoPlan2) {
+            $eoaCost = Get-SkuMonthlyPrice "EXCHANGEARCHIVE_ADDON"
             $eoaAnnual = [math]::Round($eoaCost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'REDUNDANT_ARCHIVE'
-            $rec.Text = "Shared mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes auto-expanding archives -- the add-on may be removable. Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
+            if ($ctx.IsSharedMailbox) {
+                $rec.Text = "Shared mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes auto-expanding archives -- the add-on may be removable. Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
+            } else {
+                $rec.Text = "User mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes a 1.5 TB auto-expanding archive -- the add-on may be removable. Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
+            }
             $rec.Savings = $eoaAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
             return $results.ToArray()
@@ -47,7 +58,7 @@
         # Over-licensed archive (small mailbox, no archive provisioned)
         if ($ctx.HasExchangeEntitlement -and -not $ctx.EffectiveSkuSet.Contains("EXCHANGEENTERPRISE")) {
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 25600 -and $ctx.MailboxHasArchive -notin @('True','Yes')) {
-                $eoaCost = [math]::Round((Get-SkuMonthlyPrice "EXCHANGE_ARCHIVE") * 12, 2)
+                $eoaCost = [math]::Round((Get-SkuMonthlyPrice "EXCHANGEARCHIVE_ADDON") * 12, 2)
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'OVER_LICENSED_ARCHIVE'
                 $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and no archive has been provisioned. Removing the add-on until the mailbox approaches 50 GB is an option. Annual savings: $([char]0x20AC)$($eoaCost.ToString('N2'))"

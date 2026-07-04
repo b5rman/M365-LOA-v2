@@ -174,3 +174,120 @@ Describe 'Add-SubscriptionToLifecycleMap (subscription lifecycle aggregation)' {
         }
     }
 }
+
+# ============================================================
+# Batch 3 FIX 1 -- Cloud PC pagination hardening (source-shape assertions)
+# ============================================================
+# Get-TenantSkuInventory is a large orchestrating function that calls Get-MgSubscribedSku,
+# Get-MgUser, Get-EXOMailbox, and a dozen other live Graph/EXO cmdlets sequentially -- not
+# structured for isolated invocation in a unit test (confirmed by inspection; existing
+# SkuInventory.Tests.ps1 only ever exercises the private Add-SubscriptionToLifecycleMap
+# helper via InModuleScope). Per the task's own fallback guidance, these are static
+# source-shape assertions on the CPC pagination block instead of a live invocation.
+Describe 'Get-TenantSkuInventory Cloud PC pagination (source-shape regression, FIX 1)' {
+    BeforeAll {
+        $script:skuInvSource = Get-Content "$PSScriptRoot\..\modules\SkuInventory.psm1" -Raw
+        # Isolate just the CPC aggregated-report block for tighter assertions.
+        $startIdx = $script:skuInvSource.IndexOf('getTotalAggregatedRemoteConnectionReports')
+        $endIdx   = $script:skuInvSource.IndexOf('# -- Cloud PC lookups --')
+        $script:cpcBlock = if ($startIdx -ge 0 -and $endIdx -gt $startIdx) {
+            $script:skuInvSource.Substring($startIdx, $endIdx - $startIdx)
+        } else { $script:skuInvSource }
+    }
+
+    It 'Uses Invoke-GraphWithRetry (not a raw Invoke-RestMethod) for the CPC aggregated report POST' {
+        $script:cpcBlock | Should -Match 'Invoke-GraphWithRetry\s+-Method\s+POST'
+        $script:cpcBlock | Should -Not -Match 'Invoke-RestMethod'
+    }
+
+    It 'No longer manually extracts a bearer token via HttpResponseMessage for the CPC call' {
+        $script:cpcBlock | Should -Not -Match 'OutputType\s+HttpResponseMessage'
+        $script:cpcBlock | Should -Not -Match 'RequestMessage\.Headers\.Authorization'
+    }
+
+    It 'Reads the CPC response via hashtable-key access (Invoke-GraphWithRetry contract), not PSObject.Properties' {
+        $script:cpcBlock | Should -Match "ContainsKey\('Schema'\)"
+        $script:cpcBlock | Should -Match "ContainsKey\('Values'\)"
+        $script:cpcBlock | Should -Not -Match "PSObject\.Properties\['Schema'\]"
+        $script:cpcBlock | Should -Not -Match "PSObject\.Properties\['Values'\]"
+    }
+
+    It 'Defensively handles both hashtable and PSObject row shapes when extracting schema column names' {
+        $script:cpcBlock | Should -Match "_\['Column'\]"
+        $script:cpcBlock | Should -Match '_\.Column'
+    }
+
+    It 'Has a hard pagination cap that WARN-logs and breaks instead of looping unbounded' {
+        $script:cpcBlock | Should -Match '\$cpcMaxPages\s*=\s*200'
+        $script:cpcBlock | Should -Match '-gt\s+\$cpcMaxPages'
+        $script:cpcBlock | Should -Match "Write-Log.*pagination.*-Level WARN|Write-Log.*-Level WARN.*pagination"
+        $script:cpcBlock | Should -Match '\bbreak\b'
+    }
+}
+
+# ============================================================
+# Batch 3 FIX 2 -- InPlaceHolds folded into LkpLitigationHold
+# ============================================================
+# The fix changes the population CONDITION of an existing lookup table
+# ($lkpLitigationHold[$mbxUpnLower] = $true), not its shape/contract. Reproduce the exact
+# guard from modules/SkuInventory.psm1's $script:_FetchMailboxTypes scriptblock
+# (LitigationHoldEnabled -eq $true -or InPlaceHolds non-empty) against representative
+# Get-EXOMailbox-shaped fixtures, mirroring how this test file already replicates
+# orchestrator-level logic (see Add-SubscriptionToLifecycleMap tests above) rather than
+# invoking the full multi-thousand-line collection function.
+Describe 'LkpLitigationHold population folds in InPlaceHolds (FIX 2)' {
+    # Exact guard ported from SkuInventory.psm1's $script:_FetchMailboxTypes scriptblock.
+    function script:Test-MailboxHoldBound {
+        param($Mbx)
+        $hasInPlaceHold = $Mbx.InPlaceHolds -and @($Mbx.InPlaceHolds).Count -gt 0
+        return ($Mbx.LitigationHoldEnabled -eq $true -or $hasInPlaceHold)
+    }
+
+    It 'Marks a mailbox hold-bound when InPlaceHolds is non-empty, even if LitigationHoldEnabled is false' {
+        $mbx = [PSCustomObject]@{
+            UserPrincipalName   = 'ediscovery@contoso.com'
+            LitigationHoldEnabled = $false
+            InPlaceHolds        = @('UniHold;12345678-90ab-cdef-1234-567890abcdef')
+        }
+        Test-MailboxHoldBound $mbx | Should -BeTrue
+    }
+
+    It 'Still marks a mailbox hold-bound via LitigationHoldEnabled alone (regression)' {
+        $mbx = [PSCustomObject]@{
+            UserPrincipalName   = 'litigation@contoso.com'
+            LitigationHoldEnabled = $true
+            InPlaceHolds        = $null
+        }
+        Test-MailboxHoldBound $mbx | Should -BeTrue
+    }
+
+    It 'Does NOT mark a mailbox hold-bound when InPlaceHolds is $null and LitigationHoldEnabled is false (negative control)' {
+        # Critical regression guard: @($null) produces an empty array (Count 0) in
+        # PowerShell -- if that ever silently became "truthy", every mailbox without
+        # InPlaceHolds would be wrongly flagged hold-bound.
+        $mbx = [PSCustomObject]@{
+            UserPrincipalName   = 'normal@contoso.com'
+            LitigationHoldEnabled = $false
+            InPlaceHolds        = $null
+        }
+        Test-MailboxHoldBound $mbx | Should -BeFalse
+    }
+
+    It 'Does NOT mark a mailbox hold-bound when InPlaceHolds is an empty array' {
+        $mbx = [PSCustomObject]@{
+            UserPrincipalName   = 'normal2@contoso.com'
+            LitigationHoldEnabled = $false
+            InPlaceHolds        = @()
+        }
+        Test-MailboxHoldBound $mbx | Should -BeFalse
+    }
+
+    It 'Requests InPlaceHolds in the Get-EXOMailbox -Properties list (source assertion)' {
+        $src = Get-Content "$PSScriptRoot\..\modules\SkuInventory.psm1" -Raw
+        $propsLineIdx = $src.IndexOf('Get-EXOMailbox -ResultSize Unlimited -Properties')
+        $propsLineIdx | Should -BeGreaterThan -1
+        $propsLine = $src.Substring($propsLineIdx, 400).Split("`n")[0]
+        $propsLine | Should -Match 'InPlaceHolds'
+        $propsLine | Should -Match 'LitigationHoldEnabled'
+    }
+}

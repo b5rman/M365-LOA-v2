@@ -17,15 +17,28 @@
         # overlap hygiene note still shows.
         if ($ctx.HasOverlap -and -not (Test-DisabledForRemoval $priorResults)) {
             $rec = [Recommendation]::new()
-            $rec.Text = "$($ctx.OverlappingSkus) assigned both directly and via group ($($ctx.LicenseGroups)). No cost impact (Microsoft deduplicates). Removing the direct assignment would simplify administration."
+            $rec.Text = "$($ctx.OverlappingSkus) assigned both directly and via group ($($ctx.LicenseGroups)). No cost impact (Microsoft deduplicates). Removing the direct assignment would simplify administration -- verify the direct assignment doesn't enable service plans the group assignment disables before removing it."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }
 
         if ($ctx.LicenseErrors) {
+            # Tailor the guidance by error code where we can -- LicenseErrors is a
+            # "PARTNUM: ErrorCode" list (semicolon-joined across multiple assignments).
+            # Only Dependency/MutuallyExclusive violations are genuinely group-configuration
+            # issues; the other common codes point at a different remediation entirely.
+            $errorGuidance = if ($ctx.LicenseErrors -match 'ProhibitedInUsageLocationViolation') {
+                'set the user''s usage location to a country where the SKU is available'
+            } elseif ($ctx.LicenseErrors -match 'CountViolation') {
+                'purchase additional licenses or reassign from an unused seat'
+            } elseif ($ctx.LicenseErrors -match 'MutuallyExclusiveViolation|DependencyViolation') {
+                'review conflicting or dependent service plans in the group-based licensing configuration'
+            } else {
+                'review group-based licensing in Entra ID'
+            }
             $rec = [Recommendation]::new()
             $rec.Tag = 'LICENSE_ERROR'
-            $rec.Text = "License assignment failed: $($ctx.LicenseErrors). Review group-based licensing in Entra ID."
+            $rec.Text = "License assignment failed: $($ctx.LicenseErrors). Typical path: $errorGuidance."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }

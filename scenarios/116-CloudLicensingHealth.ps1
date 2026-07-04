@@ -19,9 +19,17 @@
                 if ($cloudData.ContainsKey($sku)) {
                     $skuData = $cloudData[$sku]
                     if ($skuData.IsTrial) {
-                        $daysLeft = if ($skuData.NextLifecycle) {
-                            try { [int]((Get-Date $skuData.NextLifecycle) - (Get-Date)).TotalDays } catch { 999 }
-                        } else { 999 }
+                        # TryParse Invariant/RoundtripKind (mirrors SkuInventory.psm1's
+                        # Get-TenantSkuInventory NextLifecycle handling): a bare Get-Date cast
+                        # is culture-sensitive and can silently misparse or fail on this same
+                        # raw Graph nextLifecycleDate string, masking trial-expiry urgency.
+                        $daysLeft = 999
+                        if ($skuData.NextLifecycle) {
+                            $_lcDate = [datetime]::MinValue
+                            if ([datetime]::TryParse([string]$skuData.NextLifecycle, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_lcDate)) {
+                                $daysLeft = [int]($_lcDate - [datetime]::UtcNow).TotalDays
+                            }
+                        }
                         $skuName = Resolve-SkuFriendlyName $sku
                         $rec = [Recommendation]::new()
                         $rec.Tag = 'TRIAL_LICENSE'

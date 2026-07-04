@@ -1,4 +1,4 @@
-# 090-TeamsUnbundling.ps1 - Zero Teams activity on bundled suite (EEA)
+# 090-TeamsUnbundling.ps1 - Zero Teams activity on bundled suite (global as of Nov 2025 EC-settlement rollout)
 # Source: M365-LOA.ps1 lines 4727-4767
 @{
     Tag = 'TEAMS_UNBUNDLING'; Category = 'Teams Unbundling'; Tier = 2; Confidence = 'Medium'; Priority = 90
@@ -21,7 +21,8 @@
 
         $teamsBundledSkus = @("SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features",
             "ENTERPRISEPACK","ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF",
-            "SPB","O365_BUSINESS_PREMIUM","O365_BUSINESS_ESSENTIALS","DESKLESSPACK","M365_F1_COMM")
+            "SPB","O365_BUSINESS_PREMIUM","O365_BUSINESS_ESSENTIALS","DESKLESSPACK","M365_F1_COMM",
+            "STANDARDPACK","SPE_F1")
         $teamsUnbundlingMap = @{
             'SPE_E3' = 'Microsoft_365_E3_(no_Teams)'; 'SPE_E5' = 'Microsoft_365_E5_(no_Teams)'
             'MICROSOFT365_E3' = 'Microsoft_365_E3_(no_Teams)'; 'Microsoft_365_E3_Extra_Features' = 'Microsoft_365_E3_(no_Teams)'
@@ -30,6 +31,7 @@
             'SPB' = 'Microsoft_365_Business_Premium_(no_Teams)'; 'O365_BUSINESS_PREMIUM' = 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'
             'O365_BUSINESS_ESSENTIALS' = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'
             'DESKLESSPACK' = 'Office_365_F3_EEA_(no_Teams)'; 'M365_F1_COMM' = 'Microsoft_365_F1_EEA_(no_Teams)'
+            'STANDARDPACK' = 'Office_365_E1_(no_Teams)'; 'SPE_F1' = 'Microsoft_365_F3_EEA_(no_Teams)'
         }
         $tuSku = $ctx.SkuList | Where-Object { $_ -in $teamsBundledSkus } | Select-Object -First 1
         if (-not $tuSku) { return $null }

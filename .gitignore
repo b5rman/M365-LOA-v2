@@ -72,3 +72,7 @@ anonymize_heatmap.py
 AGENTS.md
 LOA.md
 .git-commit-msg-tmp.txt
+
+# Pester test artifacts (CI writes ./TestResults.xml; local runs may too)
+TestResults.xml
+testResults.xml

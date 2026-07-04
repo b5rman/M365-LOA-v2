@@ -201,35 +201,34 @@ function Get-TenantSkuInventory {
         if ($provisionedCloudPCs.Count -gt 0) {
             Write-Host "    $($provisionedCloudPCs.Count) Cloud PC(s) provisioned - fetching usage ..." -ForegroundColor DarkGreen
             try {
-                $cpcToken = $null
-                try {
-                    $cpcTokenResp = Invoke-MgGraphRequest -Method GET -Uri "https://graph.microsoft.com/v1.0/organization" -OutputType HttpResponseMessage
-                    $cpcToken = $cpcTokenResp.RequestMessage.Headers.Authorization.Parameter
-                } catch { }
-
-                if (-not $cpcToken) { throw [System.InvalidOperationException]::new("Could not extract bearer token") }
-
-                $cpcHeaders  = @{ Authorization = "Bearer $cpcToken" }
                 $cpcUri      = 'https://graph.microsoft.com/beta/deviceManagement/virtualEndpoint/reports/getTotalAggregatedRemoteConnectionReports'
                 $cpcSkip     = 0
                 $cpcTop      = 50
                 $cpcAllValues = [System.Collections.Generic.List[object]]::new()
                 $cpcSchema    = $null
+                # Hard cap on pagination iterations -- guards against a service-side paging bug
+                # (e.g. 'skip' not honored) looping forever; 200 pages * 50/page = 10,000 Cloud PCs.
+                $cpcMaxPages  = 200
+                $cpcPageCount = 0
 
                 do {
+                    $cpcPageCount++
+                    if ($cpcPageCount -gt $cpcMaxPages) {
+                        Write-Log "Cloud PC aggregated report pagination exceeded $cpcMaxPages pages - aborting loop" -Level WARN
+                        Write-Host "    Cloud PC usage pagination exceeded $cpcMaxPages pages - stopping early" -ForegroundColor Yellow
+                        break
+                    }
+
                     $cpcBodyJson = @{
                         select = @('CloudPcId','ManagedDeviceName','UserPrincipalName','TotalUsageInHour','LastActiveTime','CreatedDate','PcType','DaysSinceLastSignIn','NeverSignedIn','CloudPCStatus')
                         top    = $cpcTop
                         skip   = $cpcSkip
                     } | ConvertTo-Json -Depth 3
 
-                    $cpcResp = Invoke-RestMethod -Method POST -Uri $cpcUri -Body $cpcBodyJson `
-                        -ContentType 'application/json' -Headers $cpcHeaders
+                    $cpcResp = Invoke-GraphWithRetry -Method POST -Uri $cpcUri -Body $cpcBodyJson -ContentType 'application/json'
 
-                    $schemaP = $cpcResp.PSObject.Properties['Schema']
-                    if (-not $cpcSchema -and $schemaP) { $cpcSchema = $schemaP.Value }
-                    $valsP   = $cpcResp.PSObject.Properties['Values']
-                    $cpcVals = if ($valsP) { $valsP.Value } else { $null }
+                    if (-not $cpcSchema -and $cpcResp.ContainsKey('Schema')) { $cpcSchema = $cpcResp['Schema'] }
+                    $cpcVals = if ($cpcResp.ContainsKey('Values')) { $cpcResp['Values'] } else { $null }
                     if ($cpcVals -and $cpcVals.Count -gt 0) {
                         foreach ($v in $cpcVals) { $cpcAllValues.Add($v) }
                         $cpcSkip += $cpcVals.Count
@@ -237,7 +236,7 @@ function Get-TenantSkuInventory {
                 } while ($cpcVals -and $cpcVals.Count -eq $cpcTop)
 
                 if ($cpcSchema -and $cpcAllValues.Count -gt 0) {
-                    $cpcColNames = @($cpcSchema | ForEach-Object { $_.Column })
+                    $cpcColNames = @($cpcSchema | ForEach-Object { if ($_ -is [hashtable]) { $_['Column'] } else { $_.Column } })
                     foreach ($valRow in $cpcAllValues) {
                         $obj = [ordered]@{}
                         for ($i = 0; $i -lt $cpcColNames.Count; $i++) {
@@ -644,12 +643,17 @@ function Get-TenantSkuInventory {
         Write-Host "`n[7/12] Fetching mailbox types (EXO) ..." -ForegroundColor Cyan
         Write-Log "[7/12] Fetching mailbox types (EXO)"
         $script:_FetchMailboxTypes = {
-            $allMailboxes = @(Get-EXOMailbox -ResultSize Unlimited -Properties RecipientTypeDetails, UserPrincipalName, PrimarySmtpAddress, LitigationHoldEnabled, ArchiveStatus, AutoExpandingArchiveEnabled, ForwardingAddress, ForwardingSmtpAddress, DeliverToMailboxAndForward)
+            $allMailboxes = @(Get-EXOMailbox -ResultSize Unlimited -Properties RecipientTypeDetails, UserPrincipalName, PrimarySmtpAddress, LitigationHoldEnabled, InPlaceHolds, ArchiveStatus, AutoExpandingArchiveEnabled, ForwardingAddress, ForwardingSmtpAddress, DeliverToMailboxAndForward)
             for ($i = 0; $i -lt $allMailboxes.Count; $i++) {
                 $mbx = $allMailboxes[$i]; if (-not $mbx.UserPrincipalName) { continue }
                 $mbxUpnLower = $mbx.UserPrincipalName.ToString().Trim().ToLower()
                 $lkpMailboxType[$mbxUpnLower] = $mbx.RecipientTypeDetails.ToString()
-                if ($mbx.LitigationHoldEnabled -eq $true) { $lkpLitigationHold[$mbxUpnLower] = $true }
+                # InPlaceHolds (eDiscovery case holds) carry the SAME EXO Plan 2 licensing
+                # requirement as LitigationHoldEnabled -- either hold type marks the mailbox
+                # as hold-bound so downstream scenario guards (-not $ctx.IsLitigationHold)
+                # don't recommend a downgrade/removal that would break the hold.
+                $hasInPlaceHold = $mbx.InPlaceHolds -and @($mbx.InPlaceHolds).Count -gt 0
+                if ($mbx.LitigationHoldEnabled -eq $true -or $hasInPlaceHold) { $lkpLitigationHold[$mbxUpnLower] = $true }
                 if ($mbx.ArchiveStatus) { $lkpArchiveStatus[$mbxUpnLower] = $mbx.ArchiveStatus.ToString() }
                 $lkpAutoExpandingArchive[$mbxUpnLower] = ($mbx.AutoExpandingArchiveEnabled -eq $true)
                 $fwdTarget = $null

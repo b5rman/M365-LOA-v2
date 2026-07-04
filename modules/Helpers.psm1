@@ -216,7 +216,18 @@ function ConvertTo-DoubleField {
         $cleaned = $Value -replace '[^\d.]',''
     }
     if ($cleaned) {
-        $result = [double]$cleaned
+        # TryParse (InvariantCulture, already dot-normalized above) instead of a bare [double]
+        # cast -- the comma-vs-thousands-separator heuristic above can misclassify an ambiguous
+        # multi-group string (e.g. "12,345,67" has no '.', and its last group is 2 digits, so it
+        # is read as European-decimal and every comma is replaced with a dot, producing the
+        # unparseable "12.345.67"). A bare [double] cast throws uncaught on that shape today,
+        # which propagates out of this exported/reusable function; TryParse instead returns a
+        # safe 0, matching this file's established safe-default style for malformed input (see
+        # Initialize-SkuData's [decimal]::TryParse handling above).
+        $result = 0.0
+        $parsed = [double]::TryParse($cleaned, [System.Globalization.NumberStyles]::Float,
+            [System.Globalization.CultureInfo]::InvariantCulture, [ref]$result)
+        if (-not $parsed) { return 0 }
         return $(if ($negative) { -$result } else { $result })
     }
     return 0
@@ -403,6 +414,12 @@ function Initialize-SkuData {
             $_price = [decimal]0
             if ([decimal]::TryParse($row.MonthlyPriceEUR, [System.Globalization.NumberStyles]::Number,
                 [System.Globalization.CultureInfo]::InvariantCulture, [ref]$_price) -and $_price -ge 0) {
+                # Duplicate-key detection: two rows for the same partnumber with different prices
+                # is a silent money-integrity bug (last-wins CSV load order decides savings math).
+                # Keep loading (last-wins) but make a conflicting duplicate loud instead of silent.
+                if ($skuMonthlyPrices.ContainsKey($row.SkuPartNumber) -and $skuMonthlyPrices[$row.SkuPartNumber] -ne $_price) {
+                    Write-Log -Message "SKU pricing CSV: duplicate partnumber '$($row.SkuPartNumber)' with conflicting prices (EUR $($skuMonthlyPrices[$row.SkuPartNumber]) vs EUR $_price) - last-wins, using EUR $_price." -Level WARN
+                }
                 $skuMonthlyPrices[$row.SkuPartNumber] = $_price
             } else {
                 $_priceParseFails++
@@ -622,7 +639,7 @@ function Initialize-SkuData {
                             "Microsoft_365_Business_Standard_EEA_(no_Teams)",
                             "Office_365_w/o_Teams_Bundle_Business_Standard")
     $businessPremiumSkus = @("SPB","Office_365_w/o_Teams_Bundle_Business_Premium",
-                            "Microsoft_365_ Business_ Premium_(no Teams)")
+                            "Microsoft_365_Business_Premium_(no_Teams)")
 
     $entraGovSkus   = @("ENTRA_ID_GOVERNANCE","ENTRA_ID_GOVERNANCE_P2",
                          "ENTRA_ID_GOVERNANCE_FLW","ENTRA_ID_GOVERNANCE_P2_FLW")
@@ -643,6 +660,104 @@ function Initialize-SkuData {
                               "Microsoft_365_Business_Standard_EEA_(no_Teams)",
                               "MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS",
                               "Office_365_w/o_Teams_Bundle_Business_Standard")
+
+    # -- Copilot-qualifying base licenses --
+    # Source: https://learn.microsoft.com/microsoft-365/copilot/microsoft-365-copilot-licensing
+    #         https://learn.microsoft.com/microsoft-365/copilot/microsoft-365-copilot-minimum-requirements
+    # Partnumber strings pulled from families already resolved elsewhere in this codebase
+    # (see $e3Suites, $businessNoSecurity, $businessStandardSkus, $businessPremiumSkus above,
+    # plus M365SkuData.json planCapabilityAliases) to keep exact string forms consistent,
+    # including EEA / "(no Teams)" variants. This is deliberately NOT "any paid SKU" --
+    # it is the literal Learn-published qualifying list (E7/E5/E3, F1/F3, Business Basic/
+    # Standard/Premium, Apps for business/enterprise, O365 E1/E3/E5/F3, Teams Essentials/
+    # Enterprise/EEA, Exchange/SharePoint/OneDrive Kiosk+P1+P2, Planner P1, Project P3/P5/
+    # Online Essentials, Visio P1/P2, Clipchamp, Education A1-A5).
+    $copilotQualifyingSkus = [System.Collections.Generic.HashSet[string]]::new(
+        [string[]]@(
+            # Microsoft 365 E7/E5/E3 (incl. no-Teams/EEA variants)
+            "SPE_E5","SPE_E5_NOPSTNCONF","SPE_E5_CALLINGMINUTES",
+            "Microsoft_365_E5_(no_Teams)","Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes",
+            "Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing",
+            "Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB",
+            "Microsoft_365_E5_without_Audio_Conferencing",
+            "O365_w/o_Teams_Bundle_M5","O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB",
+            "MICROSOFT365_E5",
+            "SPE_E3","ENTERPRISEPACK","MICROSOFT365_E3",
+            "Microsoft_365_E3_(no_Teams)","Microsoft_365_E3_EEA_(no_Teams)_Unattended_License",
+            "O365_w/o Teams Bundle_M3","O365_w/o Teams Bundle_M3_(500_seats_min)_HUB",
+            "O365_w/o_Teams_Bundle_E3","Office_365_E3_(no_Teams)",
+            # Microsoft 365 F1/F3
+            "M365_F1","M365_F1_COMM","Microsoft_365_F1_EEA_(no_Teams)",
+            "SPE_F1","Microsoft_365_F3_EEA_(no_Teams)",
+            # Microsoft 365 Business Basic/Standard/Premium (incl. no-Teams/EEA variants)
+            "O365_BUSINESS_ESSENTIALS","SMB_BUSINESS_ESSENTIALS","M365_BUSINESS_BASIC",
+            "Microsoft_365_Business_Basic_(no Teams)","Microsoft_365_Business_Basic_EEA_(no_Teams)",
+            "O365_BUSINESS_PREMIUM","SMB_BUSINESS_PREMIUM","M365_BUSINESS_STANDARD",
+            "Microsoft_365_Business_Standard_EEA_(no_Teams)","MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS",
+            "Office_365_w/o_Teams_Bundle_Business_Standard",
+            "SPB","Office_365_w/o_Teams_Bundle_Business_Premium","Microsoft_365_Business_Premium_(no_Teams)",
+            "Microsoft_365_ Business_ Premium_(no Teams)",
+            # Microsoft 365 Apps for business / for enterprise
+            "O365_BUSINESS","OFFICESUBSCRIPTION",
+            # Office 365 E1/E3/E5/F3
+            "STANDARDPACK","Office_365_E1_(no_Teams)","Office_365_w/o_Teams_Bundle_E1",
+            "ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF",
+            "Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing",
+            "Office_365_w/o_Teams_Bundle_E5",
+            "DESKLESSPACK","Office_365_F3_EEA_(no_Teams)",
+            # Microsoft Teams Essentials / Enterprise / EEA
+            "Teams_Ess","TEAMS_ESSENTIALS_AAD","Microsoft_Teams_Enterprise_New","Microsoft_Teams_EEA_New",
+            # Exchange Online Kiosk / Plan 1 / Plan 2
+            "EXCHANGEDESKLESS","EXCHANGESTANDARD","EXCHANGEENTERPRISE",
+            # SharePoint Online Kiosk / Plan 1 / Plan 2
+            "SHAREPOINTDESKLESS","SHAREPOINTSTANDARD","SHAREPOINTENTERPRISE",
+            # OneDrive for Business Plan 1 / Plan 2
+            "WACONEDRIVESTANDARD","WACONEDRIVEENTERPRISE",
+            # Planner Plan 1
+            "PROJECT_P1",
+            # Project Plan 3 / Plan 5 / Online Essentials
+            "PROJECTPROFESSIONAL","PROJECTPREMIUM","PROJECTESSENTIALS",
+            # Visio Plan 1 / Plan 2
+            "VISIOONLINE_PLAN1","VISIOCLIENT",
+            # Clipchamp
+            "Clipchamp_Standard","Clipchamp_Premium","Clipchamp_Premium_Add_on",
+            # Education A1-A5
+            "M365EDU_A1","M365EDU_A3_FACULTY","M365EDU_A3_STUDENT",
+            "M365EDU_A5_FACULTY","M365EDU_A5_STUDENT","M365EDU_A5_STUUSEBNFT"
+        ),
+        [StringComparer]::OrdinalIgnoreCase)
+
+    # -- Teams Premium (3 real partnumbers per licensing-service-plan-reference) --
+    $teamsPremiumSkus = @("Microsoft_Teams_Premium","Teams_Premium_(for_Departments)","Teams_Premium_for_Faculty")
+
+    # -- Microsoft 365/Office 365 E5-family suites whose bundle includes BI_AZURE_P2 (Power BI Pro) --
+    # Confirmed via M365SkuData.json planCapabilityAliases: SPE_E5 and its no-Teams/no-PSTN/
+    # calling-minutes variants all carry POWER_BI_PRO in their service-plan bundle -- the EEA/
+    # no-Teams/no-PSTN-conferencing variants only strip Teams/audio-conferencing components,
+    # not Power BI Pro.
+    $pbiProBearingSuites = @("SPE_E5","SPE_E5_NOPSTNCONF","SPE_E5_CALLINGMINUTES",
+                             "ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF",
+                             "Microsoft_365_E5_(no_Teams)",
+                             "Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes",
+                             "Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing",
+                             "Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB",
+                             "Microsoft_365_E5_without_Audio_Conferencing",
+                             "O365_w/o_Teams_Bundle_M5","O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB",
+                             "Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing",
+                             "Office_365_w/o_Teams_Bundle_E5",
+                             "MICROSOFT365_E5")
+
+    # -- Visio-seeded suites: SKUs known to include the "Visio in Microsoft 365" seeded web app --
+    # Microsoft Learn (https://learn.microsoft.com/microsoft-365/admin/activity-reports/visio-activity)
+    # states seeded Visio occurs "as part of a Microsoft 365 commercial subscription" but does not
+    # publish an exhaustive SKU list on Learn (the full list lives only on a marketing page outside
+    # Learn docs). Judgment call: build this as the union of every suite/bundle family this codebase
+    # already tracks (E3, Business Standard, Business Premium, Business-no-security, E5-family) --
+    # i.e. "any known suite/bundle SKU", NOT standalone Apps-only or point-product SKUs. Broader-net,
+    # data-driven rather than hand-curated, given the source ambiguity.
+    $visioSeededSuites = [System.Collections.Generic.HashSet[string]]::new(
+        [string[]]($e3Suites + $businessStandardSkus + $businessPremiumSkus + $businessNoSecurity + $pbiProBearingSuites),
+        [StringComparer]::OrdinalIgnoreCase)
 
     # Build the free SKU set (SKUs with zero cost)
     $freeSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -681,6 +796,10 @@ function Initialize-SkuData {
         FlwDefenderSkus      = $flwDefenderSkus
         AdvancedSecCompAddons = $advancedSecCompAddons
         BusinessStandardSkus = $businessStandardSkus
+        CopilotQualifyingSkus = $copilotQualifyingSkus
+        TeamsPremiumSkus     = $teamsPremiumSkus
+        PbiProBearingSuites  = $pbiProBearingSuites
+        VisioSeededSuites    = $visioSeededSuites
         FreeSkuSet           = $freeSkuSet
         DeviceClassSkus      = $deviceClassSkus
         SkuDataLoaded        = $skuDataLoaded
@@ -718,11 +837,13 @@ function Resolve-GroupMembersWithCache {
     # If cached and caller doesn't need full expansion, return cached result.
     # If cached result is [ALL_TENANT] but caller needs full expansion (-NoCircuitBreaker),
     # skip cache and do full resolution (then update cache for future callers).
+    $wasCachedAsAllTenant = $false
     if ($script:__groupMemberCache.ContainsKey($GroupId)) {
         $cached = $script:__groupMemberCache[$GroupId]
         if (-not ($NoCircuitBreaker -and $cached.Contains("[ALL_TENANT]"))) {
             return ,$cached
         }
+        $wasCachedAsAllTenant = $true
     }
 
     $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -760,6 +881,22 @@ function Resolve-GroupMembersWithCache {
     }
 
     if ($success) { $script:__groupMemberCache[$GroupId] = $set }
+    elseif ($wasCachedAsAllTenant) {
+        # The group was previously identified as massive (>10K members, [ALL_TENANT]
+        # sentinel) and this -NoCircuitBreaker full re-expansion just threw partway
+        # through pagination (transient Graph throttling/permission blip). $set here is
+        # empty or only partially filled -- returning it to the caller (e.g. PIM role
+        # resolution) would silently understate a known-large group's membership with no
+        # signal beyond a generic WARN. Callers already know how to interpret the
+        # [ALL_TENANT] sentinel (EntraCollection/ExoCollection treat it as "covers
+        # everyone"), so re-emit it here instead of the empty/partial local $set --
+        # the cache itself is left untouched (still holds the prior successful
+        # [ALL_TENANT] result for the next caller).
+        Write-Log "Group $GroupId full expansion failed but was previously known to be massive -- returning [ALL_TENANT] instead of an incomplete member set" -Level WARN
+        $fallback = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$fallback.Add("[ALL_TENANT]")
+        return ,$fallback
+    }
     return ,$set
 }
 

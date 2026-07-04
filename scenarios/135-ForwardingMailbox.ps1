@@ -42,19 +42,34 @@
             " Note: this mailbox is $($compNotes -join ' and '). Converting to a Mail Contact would remove it from policy scope -- verify this is acceptable."
         } else { "" }
 
+        # Litigation hold: converting to a Mail Contact implies removing the mailbox/license
+        # entirely, which is the same data-loss path 010/020/040/050 all guard against --
+        # removing the license before the hold is lifted or reassigned triggers Microsoft's
+        # 30-day grace period, after which mailbox content is permanently deleted. Keep the
+        # advisory (both options stay visible) but flag the risk and demote Confidence to
+        # 'Review' so it isn't mistaken for a confirmed, no-caveat removal path.
+        # Savings stays at full annual cost (not 0, unlike 010/020's no-reclaim-path branches):
+        # this is an ENABLED account, so there's no reclaim mechanism as concrete as 010's
+        # INACTIVE_HOLD path today -- see the DESIGN NOTE in 010-DisabledAccount.ps1's
+        # litigation-hold block for the full rationale across all five hold-handling scenarios.
+        $holdWarning = if ($ctx.IsLitigationHold) {
+            " Note: this mailbox is on litigation hold -- converting to a Mail Contact removes the mailbox/license entirely; doing so before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which mailbox content is permanently deleted. Review the hold before proceeding."
+        } else { "" }
+        $recConfidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
+
         $signInDataAvailable = ($tenant -and $tenant.ContainsKey('AvailableData') -and $tenant.AvailableData -contains 'SignInData')
         if ($signInDataAvailable -and ($ctx.IsDormant -or ($ctx.LastSignIn -eq "" -and $ctx.EmailTotal -eq 0))) {
             $daysPart = if ($ctx.DaysSinceSignIn -ne '' -and $null -ne $ctx.DaysSinceSignIn) { "for $($ctx.DaysSinceSignIn) days" } else { 'on record' }
             $rec = [Recommendation]::new()
-            $rec.Text = "Mailbox auto-forwards all mail to $fwdTargetDisplay ($fwdMode) with no interactive sign-in $daysPart. This mailbox appears to exist only to forward email. Converting to a free Mail Contact or shared mailbox is an option. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$compWarning"
-            $rec.Savings = $ctx.AnnualCost; $rec.Confidence = 'Medium'; $rec.Tier = 2
+            $rec.Text = "Mailbox auto-forwards all mail to $fwdTargetDisplay ($fwdMode) with no interactive sign-in $daysPart. This mailbox appears to exist only to forward email. Converting to a free Mail Contact or shared mailbox is an option. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$compWarning$holdWarning"
+            $rec.Savings = $ctx.AnnualCost; $rec.Confidence = $recConfidence; $rec.Tier = 2
             return $rec
         }
 
         if ($ctx.EmailIntensity -eq 'Low' -and -not $ctx.DeliverAndForward) {
             $rec = [Recommendation]::new()
-            $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery) with low exchange activity ($($ctx.EmailTotal) emails). Converting to a free Mail Contact is an option. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$compWarning"
-            $rec.Savings = $ctx.AnnualCost; $rec.Confidence = 'Medium'; $rec.Tier = 2
+            $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery) with low exchange activity ($($ctx.EmailTotal) emails). Converting to a free Mail Contact is an option. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$compWarning$holdWarning"
+            $rec.Savings = $ctx.AnnualCost; $rec.Confidence = $recConfidence; $rec.Tier = 2
             return $rec
         }
 

@@ -1,5 +1,5 @@
 # 265-F3ToF1Downgrade.ps1 - F3 user with zero email + zero OneDrive -> F1 candidate
-# Matrix: F3 = Exchange Kiosk (2GB) + OneDrive Kiosk (2GB); F1 = Calendar-only + no OneDrive
+# Matrix: F3 = Exchange Kiosk (2GB) + OneDrive Kiosk (2GB); F1 = Calendar-only + OneDrive Kiosk (2GB, same as F3)
 @{
     Tag = 'F3_TO_F1'; Category = 'F3 to F1 Review'; Tier = 2; Confidence = 'Medium'; Priority = 265
     DependsOn = @('ActivityData')
@@ -26,6 +26,13 @@
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
 
+        # Defer to 235-OneDriveKioskWaste (Priority 235, runs before this scenario at
+        # Priority 265) -- OD_KIOSK_WASTE means OneDrive storage is >=1.5 GB of the 2 GB
+        # Kiosk ceiling (abandoned synced files, not active growth). Recommending F1 here
+        # (grow away from OneDrive) directly contradicts 235's "upgrade for more OneDrive
+        # storage" framing on the same account.
+        if ($priorResults.ContainsKey('OD_KIOSK_WASTE')) { return $null }
+
         $f3Price = Get-SkuMonthlyPrice $userF3
         $f1Price = Get-SkuMonthlyPrice 'M365_F1'
         $delta = $f3Price - $f1Price
@@ -47,9 +54,19 @@
             " No activity detected across any workload in the report period."
         } else { "" }
 
+        # F1 drops more than email/OneDrive: Office web/mobile apps go from full edit to
+        # view-only, and Power Apps/Power Automate for M365, Forms, and To Do are not
+        # included at all. Real SharePoint/collaboration activity (SPTotal>0) is a signal
+        # the user is editing content -- something F1's view-only web apps cannot do --
+        # so demote to Review instead of asserting a clean downgrade.
+        $hasCollabActivity = $ctx.SPTotal -gt 0
+        $confidence = if ($hasCollabActivity) { 'Review' } else { 'Medium' }
+
+        $downgradeImpactNote = " Note: F1's Office web and mobile apps are view-only (not full edit like F3), and Power Apps/Power Automate for Microsoft 365, Forms, and To Do are not included in F1 -- confirm the user does not rely on these before downgrading."
+
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote Microsoft 365 F1 provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering if email is not needed. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
-        $rec.Savings = $annualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote Microsoft 365 F1 provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering if email is not needed.$downgradeImpactNote Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+        $rec.Savings = $annualSave; $rec.Confidence = $confidence; $rec.Tier = 2
         return $rec
     }
 }

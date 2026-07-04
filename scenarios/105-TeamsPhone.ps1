@@ -32,7 +32,7 @@
                 $nhType = if ($ctx.IsSharedMailbox) { "Shared Mailbox" } else { $ctx.MailboxType }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'TEAMS_PHONE_RIGHTSIZE'
-                $rec.Text = "$nhType has Teams Phone ($([char]0x20AC)$($mcoevPrice.ToString('N2'))/mo) but non-human accounts only need Teams Shared Devices ($([char]0x20AC)$($sharedPrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($phoneSaving.ToString('N2'))/mo ($([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr)."
+                $rec.Text = "$nhType has Teams Phone ($([char]0x20AC)$($mcoevPrice.ToString('N2'))/mo) but non-human accounts only need Teams Shared Space ($([char]0x20AC)$($sharedPrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($phoneSaving.ToString('N2'))/mo ($([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr)."
                 $rec.Savings = $phoneAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }
@@ -41,15 +41,22 @@
         # Teams Phone without calling plan
         if ($hasTeamsPhone -and -not $hasCallingPlan -and -not $ctx.IsSharedMailbox -and -not $ctx.IsRoomOrEquipment) {
             $rec = [Recommendation]::new()
-            $rec.Text = "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing or Operator Connect, this is valid. If no PSTN route is configured, review with the Teams administrator."
+            $rec.Text = "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }
 
         # Calling Plan shelfware (0 calls)
+        # Suppress when Tier-1 removal already recommended (calling-plan shelfware is inherent --
+        # a dormant/no-activity/never-signed-in user's calling plan cost is already claimed by
+        # that scenario's full-license-removal savings; flagging it again here double-claims it).
+        $suppressCallingPlanShelfware = $priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('NEVER_SIGNED_IN')
         $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
         $userCallingPlanSkus = @($ctx.SkuList | Where-Object { $callingPlanSkus.Contains($_) -and $_ -ne "MCOPSTNC" })
-        if ($userCallingPlanSkus.Count -gt 0 -and $ctx.TeamsCalls -eq 0 -and $ctx.Teams) {
+        if ($userCallingPlanSkus.Count -gt 0 -and $ctx.TeamsCalls -eq 0 -and $ctx.Teams -and -not $suppressCallingPlanShelfware) {
             # Teams activity context: is the user active in Teams but just not calling?
             $cpCtxParts = [System.Collections.Generic.List[string]]::new()
             if ($ctx.TeamsMeetings -gt 0) { [void]$cpCtxParts.Add("$($ctx.TeamsMeetings) meetings") }

@@ -15,11 +15,20 @@
         $userExo = $ctx.SkuList | Where-Object { $_ -in $exoStandalone } | Select-Object -First 1
         if (-not $userExo) { return $null }
 
-        # Check user doesn't also have a suite (which makes EXO standalone redundant - handled by 070-Duplicate)
-        $suiteSkus = @('SPE_E3','SPE_E5','MICROSOFT365_E3','MICROSOFT365_E5',
-            'ENTERPRISEPACK','ENTERPRISEPREMIUM','SPB','O365_BUSINESS_PREMIUM','O365_BUSINESS_ESSENTIALS')
-        $hasSuite = @($ctx.SkuList | Where-Object { $_ -in $suiteSkus }).Count -gt 0
-        if ($hasSuite) { return $null }
+        # Check user doesn't also have a suite that already bundles Exchange Online (which makes
+        # the standalone EXO SKU redundant -- handled by 070-DuplicateDetection). Data-driven via
+        # tenant.SkuData.SuiteIncludes (same lookup 120-ExoRightSizing uses) instead of a hardcoded
+        # SKU allowlist -- the old list was missing STANDARDPACK (O365 E1, which DOES bundle
+        # EXCHANGESTANDARD per M365SkuData.json), ENTERPRISEPREMIUM_NOPSTNCONF, and the no-Teams
+        # E3/E5 bundle IDs, so an E1 + standalone EXO Plan 1 user fell through this guard and got
+        # double-flagged by both 070 (DUPLICATE) and this scenario (EXO_SHELFWARE) for the same SKU.
+        $suiteIncludes = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { @{} }
+        $addOnBundles  = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('AddOnBundles')) { $tenant.SkuData.AddOnBundles } else { [System.Collections.Generic.HashSet[string]]::new() }
+        $hasSuiteWithExo = @($ctx.SkuList | Where-Object {
+            $_ -notin $exoStandalone -and $suiteIncludes.ContainsKey($_) -and -not $addOnBundles.Contains($_) -and
+            $suiteIncludes[$_] -contains $userExo
+        }).Count -gt 0
+        if ($hasSuiteWithExo) { return $null }
 
         # Zero email activity
         if ($ctx.EmailTotal -gt 0) { return $null }
@@ -29,6 +38,20 @@
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+
+        # Defer to 070-DuplicateDetection when it already claimed this user's standalone EXO SKU
+        # via its single-claimant Metadata.FlaggedSkus mechanism (mirrors 205-ExchangeKiosk's
+        # deference check) -- prevents the same SKU being double-counted as both DUPLICATE
+        # (partial overlap savings) and EXO_SHELFWARE (full-cost removal) with contradictory
+        # guidance ("suite already covers this" vs "unused license, remove it").
+        if ($priorResults.ContainsKey('DUPLICATE') -or $priorResults.ContainsKey('DUPLICATE_REVIEW')) {
+            $dupRecs = @()
+            foreach ($dk in @('DUPLICATE', 'DUPLICATE_REVIEW')) {
+                if ($priorResults.ContainsKey($dk)) { $dupRecs += @($priorResults[$dk]) }
+            }
+            $flaggedSkus = @($dupRecs | Where-Object { $_.Metadata -and $_.Metadata.FlaggedSkus } | ForEach-Object { $_.Metadata.FlaggedSkus }) | Select-Object -Unique
+            if ($flaggedSkus -contains $userExo) { return $null }
+        }
 
         # Policy dependency note
         $policyNotes = @()
@@ -42,7 +65,7 @@
 
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $rec = [Recommendation]::new()
-        $rec.Text = "Standalone $exoName ($([char]0x20AC)$($exoPrice.ToString('N2'))/mo) with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting.$policyWarning Potential annual savings: $([char]0x20AC)$($exoAnnual.ToString('N2'))"
+        $rec.Text = "Standalone $exoName ($([char]0x20AC)$($exoPrice.ToString('N2'))/mo) with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting -- it may be a candidate for conversion to a free shared mailbox (under 50 GB) rather than outright removal, preserving the primary SMTP address and aliases. Removing the license outright starts Microsoft's 30-day grace period, after which the mailbox content is permanently deleted and cannot be recovered.$policyWarning Potential annual savings: $([char]0x20AC)$($exoAnnual.ToString('N2'))"
         $rec.Savings = $exoAnnual; $rec.Confidence = 'High'; $rec.Tier = 1
         return $rec
     }

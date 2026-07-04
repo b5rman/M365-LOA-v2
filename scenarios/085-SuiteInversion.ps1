@@ -19,7 +19,13 @@
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
-        $e3Suites = $tenant.SkuData.E3Suites
+        # E3Suites (tenant.SkuData) includes EDU SKUs (M365EDU_A3_FACULTY/M365EDU_A3_STUDENT).
+        # This scenario's comparison target is hardcoded to the commercial SPE_E5 SKU -- for
+        # an EDU tenant the real consolidation path is A3 -> A5, not commercial M365 E5, and
+        # EDU SKUs are typically absent from M365SkuPricing.csv entirely (Get-SkuMonthlyPrice
+        # would return 0 for the A3 side, producing a spurious/meaningless delta). Exclude EDU
+        # SKUs from the E3-suite match here rather than building a full A3->A5 path.
+        $e3Suites = @($tenant.SkuData.E3Suites | Where-Object { $_ -notlike 'M365EDU_*' })
         $e5AddOns = $tenant.SkuData.E5AddOns
         $hasE3 = $ctx.SkuList | Where-Object { $_ -in $e3Suites } | Select-Object -First 1
         if (-not $hasE3) { return $null }

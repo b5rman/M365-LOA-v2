@@ -797,11 +797,43 @@ $cpHolderJs = @($copilotHolders | ForEach-Object {
 })
 $jsCpHolders = To-JsonString $cpHolderJs
 
+# ── Copilot annual investment (real cost, not a hardcoded per-seat guess) ────
+# KEEP-IN-SYNC: canonical productivity/business Copilot SKU set mirrors
+# Helpers.psm1's $copilotProductivitySkus/$copilotBusinessSkus. This script
+# doesn't import Helpers.psm1 (standalone CSV-only post-processor), so the
+# price lookup is a local, minimal read of M365SkuPricing.csv rather than a
+# full Initialize-SkuData call. MICROSOFT_COPILOT has no CSV price row today
+# -- the ContainsKey/-gt 0 guard skips it rather than treating $0 as real.
+# Exact-token match against the "; "-split Assigned Licenses list (not -match
+# substring search): "Microsoft_365_Copilot" is a literal prefix of
+# "Microsoft_365_Copilot_Business", so a substring match would misattribute
+# Business-tier holders to the Enterprise-tier SKU.
+$copilotPriceSkus = @('MICROSOFT_COPILOT', 'Microsoft_365_Copilot', 'SPE_E3_RPA1', 'Microsoft_365_Copilot_Business')
+$copilotPrices = @{}
+if (Test-Path "$PSScriptRoot\M365SkuPricing.csv") {
+    foreach ($priceRow in Import-Csv "$PSScriptRoot\M365SkuPricing.csv") {
+        if ($priceRow.SkuPartNumber -in $copilotPriceSkus) {
+            $copilotPrices[$priceRow.SkuPartNumber] = [decimal]$priceRow.MonthlyPriceEUR
+        }
+    }
+}
+$copilotAnnualInvestment = 0
+foreach ($ch in $copilotHolders) {
+    $licTokens = @($ch.'Assigned Licenses' -split '; ')
+    foreach ($sku in $copilotPriceSkus) {
+        if ($sku -in $licTokens -and $copilotPrices.ContainsKey($sku) -and $copilotPrices[$sku] -gt 0) {
+            $copilotAnnualInvestment += [math]::Round($copilotPrices[$sku] * 12, 2)
+            break
+        }
+    }
+}
+
 $copilotRoiData = [PSCustomObject]@{
     total     = $copilotHolders.Count
     active    = if ($copilotRoi.ContainsKey('Active Users (Copilot usage detected)')) { [int]$copilotRoi['Active Users (Copilot usage detected)'] } else { 0 }
     watchlist = if ($copilotRoi.ContainsKey('Watchlist (zero Copilot, active M365)')) { [int]$copilotRoi['Watchlist (zero Copilot, active M365)'] } else { 0 }
     reclaim   = if ($copilotRoi.ContainsKey('Reclaim (zero Copilot, zero M365)'))    { [int]$copilotRoi['Reclaim (zero Copilot, zero M365)'] }    else { 0 }
+    annualInvestment = $copilotAnnualInvestment
     apps      = $cpAppStats
 }
 
@@ -1418,9 +1450,12 @@ function renderCopilotRoi() {
   if (!box || !COPILOT_ROI || COPILOT_ROI.total === 0) return;
   const d = COPILOT_ROI;
   const adoptionPct = d.total > 0 ? Math.round(d.active / d.total * 100) : 0;
-  const costPerUser = d.total > 0 ? Math.round(26 * 12 / 1) : 312; // €26/mo standard
-  const totalInvest = d.total * 312;
-  const activeInvest = d.active * 312;
+  // annualInvestment is computed PS-side from real per-holder Copilot SKU pricing
+  // (M365-Heatmap.ps1's $copilotAnnualInvestment). typeof-check (not ||) so a
+  // genuine €0 (e.g. every holder on an unpriced Copilot SKU) renders as €0
+  // instead of falling back -- only an absent field (older HTML pre-dating this
+  // computation) falls back to the €26/mo placeholder.
+  const totalInvest = (typeof d.annualInvestment === 'number') ? d.annualInvestment : d.total * 312;
   // App adoption bars
   const apps = d.apps || {};
   const appList = [
@@ -2290,7 +2325,7 @@ function renderGroupTable() {
     +'<td>'+typeBadge(g.type)+'</td>'
     +'<td style="text-align:center;font-weight:600">'+(g.members < 0 ? '?' : g.members)+'</td>'
     +'<td style="text-align:center">'+(g.directOnly > 0 ? g.directOnly : g.directOnly === 0 ? '0' : '')+'</td>'
-    +'<td style="text-align:center;color:#9898b8">'+(g.skuSeats||'')+'</td>'
+    +'<td style="text-align:center;color:#9898b8">'+escHtml(g.skuSeats||'')+'</td>'
     +'<td style="text-align:left">'+skuBadges(g.skus)+'</td></tr>'
   ).join('');
 }

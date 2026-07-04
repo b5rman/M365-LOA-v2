@@ -9,8 +9,8 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
 
-        # Only Business Premium
-        $bizPremSkus = @('SPB')
+        # Only Business Premium (bare partnumber + EEA/no-Teams variants)
+        $bizPremSkus = $tenant.SkuData.BusinessPremiumSkus
         $userBizPrem = $ctx.SkuList | Where-Object { $_ -in $bizPremSkus } | Select-Object -First 1
         if (-not $userBizPrem) { return $null }
 
@@ -55,7 +55,7 @@
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, and Entra ID P1. However, no managed devices were found and no scoped Conditional Access policies target this user. If the security and device management features are not planned, Business Standard may provide sufficient functionality. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, and Entra ID P1. However, no managed devices were found and no Conditional Access policy scoped to this user was detected -- tenant-wide (include-all) CA policies, if any, were not evaluated by this check. If the security and device management features are not planned, Business Standard may provide sufficient functionality. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
         $rec.Savings = $annualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
         $results.Add($rec)
 

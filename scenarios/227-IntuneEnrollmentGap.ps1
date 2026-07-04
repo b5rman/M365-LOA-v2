@@ -18,6 +18,12 @@
         if ($ctx.IsPhoneResource) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
 
+        # 028-DeviceAccount's kiosk classification already speaks to device-managed
+        # accounts with no productivity license -- a compliance-gap finding here would
+        # contradict its deliberate scope-exclusion posture (kiosks should be excluded
+        # from policy/license scope, not have licenses recommended for purchase).
+        if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
+
         # Must have enrolled devices
         if ($ctx.ManagedDeviceCount -le 0) { return $null }
 
@@ -48,7 +54,7 @@
         $rec = [Recommendation]::new()
         $rec.Tag        = 'INTUNE_ENROLLMENT_GAP'
         $rec.Category   = 'Compliance Gap'
-        $rec.Text       = "$($ctx.ManagedDeviceCount) enrolled $deviceWord but no Intune-bearing license. Assigning an Intune user license, a device license (for shared/kiosk terminals), or removing the enrollment may be appropriate. Estimated cost: $E$($intuneUserAnnual.ToString('N2'))/yr (User) or $E$($intuneDeviceAnnual.ToString('N2'))/yr (Device)."
+        $rec.Text       = "$($ctx.ManagedDeviceCount) enrolled $deviceWord but no Intune-bearing license. Assigning an Intune user license, a device license (for shared/kiosk terminals), or removing the enrollment may be appropriate -- or the device may already be covered by unassigned Intune device licenses in the tenant's license pool (device licenses are tenant-pooled and don't need to be assigned to a specific device), so this is worth verifying before purchasing additional licenses. Estimated cost: $E$($intuneUserAnnual.ToString('N2'))/yr (User) or $E$($intuneDeviceAnnual.ToString('N2'))/yr (Device)."
         $rec.Savings    = 0
         # Mirror B1 from 110-ComplianceGaps: for an unlicensed user the realistic
         # remediation is to unenroll the device (or block enrollment), not to

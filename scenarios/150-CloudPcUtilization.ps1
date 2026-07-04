@@ -106,7 +106,7 @@
                 if ($cpcHours -eq 0) {
                     $rec = [Recommendation]::new()
                     $rec.Savings = $cpcAnnualCost
-                    if ($ctx.IsDormant -or $ctx.LastSignIn -eq '') {
+                    if ($ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq '')) {
                         $rec.Tag = if ($ctx.CpcNeverSignedIn) { 'CPC_NEVER_SIGNED_IN' } else { 'CPC_DORMANT' }
                         $rec.Confidence = 'High'
                         $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the last 90 days and no recent sign-in activity.$cpcNeverNote$cpcActivityStr The Cloud PC license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
@@ -127,7 +127,7 @@
                 # User has CPC SKU but does NOT appear in usage report
                 $rec = [Recommendation]::new()
                 $rec.Savings = $cpcAnnualCost
-                if ($ctx.IsDormant -or $ctx.LastSignIn -eq '') {
+                if ($ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq '')) {
                     $rec.Tag = if ($ctx.CpcNeverSignedIn) { 'CPC_NEVER_SIGNED_IN' } else { 'CPC_DORMANT' }
                     $rec.Confidence = 'High'
                     $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and there is no recent sign-in activity.$cpcNeverNote$cpcActivityStr The license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"

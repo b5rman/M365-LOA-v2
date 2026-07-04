@@ -1,5 +1,8 @@
 # 245-SharePointMismatch.ps1 - E3/E5 user with zero SharePoint activity
-# Matrix: E3/E5 include SharePoint Plan 2; supports downgrade evidence
+# Matrix: E3/E5 include SharePoint Plan 2; supports downgrade evidence -- gated on the
+# SHAREPOINTENTERPRISE service-plan token (via ctx.EffectiveSkuSet) rather than a
+# hardcoded suite partnumber list, so every E3/E5 variant (incl. EEA/no-Teams) is
+# covered automatically since suiteIncludes already expands each variant to this token.
 @{
     Tag = 'SPO_PLAN_MISMATCH'; Category = 'SharePoint Underutilization'; Tier = 2; Confidence = 'Review'; Priority = 245
     DependsOn = @('ActivityData')
@@ -9,11 +12,10 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
 
-        # Only E3/E5 enterprise suites with SharePoint Plan 2
-        $spPlan2Suites = @('SPE_E3','SPE_E5','MICROSOFT365_E3','MICROSOFT365_E5',
-            'ENTERPRISEPACK','ENTERPRISEPREMIUM','ENTERPRISEPREMIUM_NOPSTNCONF')
-        $hasSPPlan2 = @($ctx.SkuList | Where-Object { $_ -in $spPlan2Suites }).Count -gt 0
-        if (-not $hasSPPlan2) { return $null }
+        # Only E3/E5 enterprise suites with SharePoint Plan 2 -- SHAREPOINTENTERPRISE is
+        # the service-plan token every E3/E5 SKU (incl. EEA/no-Teams variants) expands to
+        # via suiteIncludes.
+        if (-not $ctx.EffectiveSkuSet.Contains('SHAREPOINTENTERPRISE')) { return $null }
 
         # Check for zero SharePoint activity
         if ($ctx.SPTotal -gt 0) { return $null }
@@ -31,7 +33,14 @@
         if ($ctx.TeamsCalls -gt 0) { return $null }           # Active Teams Phone/PSTN
         if ($ctx.UsesDesktop) { return $null }                 # Desktop app activations (E3+ feature)
 
-        $skuName = Resolve-SkuFriendlyName ($ctx.SkuList | Where-Object { $_ -in $spPlan2Suites } | Select-Object -First 1)
+        # Resolve the friendly name of the assigned SKU that actually carries SharePoint
+        # Plan 2 (data-driven via SuiteIncludes, not a hardcoded partnumber list) so the
+        # rec text names the real culprit SKU even for EEA/no-Teams variants.
+        $suiteIncludes = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { $null }
+        $spPlan2Sku = $ctx.SkuList | Where-Object {
+            $suiteIncludes -and $suiteIncludes.ContainsKey($_) -and $suiteIncludes[$_] -contains 'SHAREPOINTENTERPRISE'
+        } | Select-Object -First 1
+        $skuName = Resolve-SkuFriendlyName $spPlan2Sku
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $rec = [Recommendation]::new()
         $rec.Text = "Holds $skuName which includes SharePoint Plan 2, but shows zero SharePoint activity (no files viewed, edited, or shared) in the last $rpDays days. If SharePoint collaboration is not part of this user's workflow, a license with fewer collaboration features may be more cost-effective -- this observation may support a broader right-sizing review."

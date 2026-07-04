@@ -87,22 +87,33 @@
                 "No interactive sign-in on record (workload activity reports not loaded -- counts unavailable)."
             }
 
-            # Disambiguate "truly never signed in" from "sign-in beyond Graph retention" using
-            # the account's createdDateTime. Per Microsoft Learn (user resource type), Graph
-            # sign-in retention is typically ~180 days. Four buckets:
+            # Disambiguate "truly never signed in" from "sign-in not recorded" using the
+            # account's createdDateTime. Per Microsoft Learn (signInActivity resource type),
+            # Entra ID stores signInActivity for as long as the user object exists -- it does
+            # NOT age out on any retention clock (that ~180-day framing was wrong and has been
+            # removed; see 040-Dormant.ps1's $retentionNote for the accurate model on sign-in
+            # LOG retention vs. the signInActivity PROPERTY). The one genuine blind spot:
+            # interactive sign-ins have only been recorded into signInActivity since April
+            # 2020, so an account created before that date could have a real early sign-in
+            # that was simply never captured. Three buckets:
             #   - createdDateTime null (pre-June-2018 / on-prem-synced before then): cannot tell
-            #   - account < 30d old: too new to have lost sign-in to retention -> likely truly never
-            #   - account 30-180d old: still within retention window -> likely truly never
-            #   - account > 180d old: sign-in could have aged out of Graph -> ambiguous
+            #   - account created on/after 1 Apr 2020: definitive -- signInActivity has covered
+            #     this account's entire lifetime, so a blank lastSignInDateTime is trustworthy
+            #   - account created before 1 Apr 2020: genuinely ambiguous -- a pre-April-2020
+            #     sign-in would not have been recorded
+            $april2020 = [datetime]::new(2020, 4, 1)
             $createdAge = $ctx.DaysSinceAccountCreated
-            $signInQualifier = if ($createdAge -eq "" -or $null -eq $createdAge) {
-                " Account creation date is not reported (account predates June 2018 or was on-prem-synced before then) -- cannot distinguish 'never signed in' from 'sign-in beyond Graph's ~180-day retention'."
-            } elseif ([int]$createdAge -lt 30) {
-                " Account is $createdAge days old (created $($ctx.AccountCreatedDate)) -- too recent for sign-in records to have aged out of Graph retention, so the absence is meaningful."
-            } elseif ([int]$createdAge -le 180) {
-                " Account is $createdAge days old (created $($ctx.AccountCreatedDate)) -- within Graph's typical ~180-day sign-in retention window, so the absence is meaningful."
+            $_signInConfidence = 'High'
+            $signInQualifier = if ($createdAge -eq "" -or $null -eq $createdAge -or [string]::IsNullOrEmpty($ctx.AccountCreatedDate)) {
+                " Account creation date is not reported (account predates June 2018 or was on-prem-synced before then) -- cannot confirm whether a pre-April-2020 sign-in went unrecorded, so treat this as ambiguous."
             } else {
-                " Account is $createdAge days old (created $($ctx.AccountCreatedDate)) -- older than Graph's typical ~180-day sign-in retention, so the user may have signed in beyond what Entra still reports."
+                $createdDt = [datetime]::ParseExact($ctx.AccountCreatedDate, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+                if ($createdDt -ge $april2020) {
+                    " Account is $createdAge days old (created $($ctx.AccountCreatedDate)) -- Entra has recorded sign-in activity for this account's entire lifetime, so the absence of any recorded sign-in is a definitive signal."
+                } else {
+                    $_signInConfidence = 'Review'
+                    " Account is $createdAge days old (created $($ctx.AccountCreatedDate), before Entra began recording interactive sign-ins in April 2020) -- a sign-in prior to April 2020 would not have been captured, so the absence is genuinely ambiguous."
+                }
             }
 
             $rec = [Recommendation]::new()
@@ -113,7 +124,7 @@
                 $rec.Text = "$activityLine$signInQualifier No financial impact -- cleanup candidate."
                 $rec.Savings = 0
             }
-            $rec.Confidence = 'High'
+            $rec.Confidence = $_signInConfidence
             $rec.Tier       = 1
             $results.Add($rec)
         }

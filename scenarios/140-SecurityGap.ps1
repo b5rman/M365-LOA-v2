@@ -25,6 +25,10 @@
         $hasAnyDefenderCap = ($userCaps.MdoP1 -or $userCaps.MdoP2 -or $userCaps.MdeP1 -or $userCaps.MdeP2OrBusiness)
         $hasFlwDefender = @($ctx.SkuList | Where-Object { $_ -in $tenant.SkuData.FlwDefenderSkus }).Count -gt 0
 
+        # SECURITY_GAP ("no protection at all") is only meaningful when the user's stack
+        # doesn't already deliver full Defender coverage -- gated on $hasFullDefenderStack.
+        # DEFENDER_REVIEW (below) is evaluated independently of this gate -- see its comment
+        # block for why a full-stack user is exactly the case that should NOT be excluded.
         if (-not $hasFullDefenderStack) {
             # No protection at all
             if ($onBusinessNoSec -and -not $hasAnyDefenderCap -and -not $onBusinessPrem -and -not $hasFlwDefender) {
@@ -39,99 +43,132 @@
                 $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
                 $results.Add($rec)
             }
+        }
 
-            # DEFENDER_REVIEW: arbitrage analysis on stacked standalone Defender add-ons.
-            #
-            # An LOA is about right-sizing and reclaim, not security upsell. The previous
-            # logic fired DEFENDER_REVIEW for any user with partial Defender coverage
-            # (~658 firings in the Protection Unit tenant) and recommended adding the
-            # missing capabilities -- pure upsell framing with no number to act on.
-            #
-            # New logic: only fire when the user holds >=2 atomic Defender add-ons stacked
-            # on a base where Defender Suite consolidation is realistic (M365 E3 / SPB).
-            # Compute the actual arbitrage between the stack cost and the equivalent
-            # Defender Suite cost, and surface the delta as a real LOA finding.
-            #
-            # Users on Business Basic / Standard / EXO Plan 1 with stacked add-ons: no
-            # consolidation path without a base upgrade, so don't fire here -- that's
-            # out of LOA scope. Users on SPB/E3 with 0-1 add-ons: nothing to arbitrage,
-            # don't fire (drops the previous upsell-noise firings).
-            # SKU partnumbers per Microsoft Learn licensing-service-plan-reference.
-            # MDE_LITE is a service-plan name (not a user-purchasable SKU), so it never
-            # appears in $ctx.SkuList -- the actual P1 SKU is DEFENDER_ENDPOINT_P1.
-            $atomicDefenderAddOns = @(
-                'MDATP_XPLAT', 'WIN_DEF_ATP', 'DEFENDER_ENDPOINT_P1',
-                'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE',
-                'ATA',
-                'ADALLOM_STANDALONE', 'ADALLOM_O365',
-                'AAD_PREMIUM_P2'
-            )
-            $userAddOns = @($ctx.SkuList | Where-Object { $_ -in $atomicDefenderAddOns })
-            if ($userAddOns.Count -ge 2) {
-                $isE3 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|ENTERPRISEPACK|MICROSOFT365_E3)' }).Count -gt 0
-                $isSPB = ($ctx.SkuList -contains 'SPB')
-                $suiteSku = $null
-                $suiteName = $null
-                if ($isE3) {
-                    $suiteSku  = 'IDENTITY_THREAT_PROTECTION'
-                    $suiteName = 'Microsoft Defender Suite (E3 base)'
-                } elseif ($isSPB) {
-                    $suiteSku  = 'M365_DEFENDER_SUITE_BUSINESS'
-                    $suiteName = 'Defender Suite for Business Premium'
+        # DEFENDER_REVIEW: arbitrage analysis on stacked standalone Defender add-ons.
+        #
+        # An LOA is about right-sizing and reclaim, not security upsell. The previous
+        # logic fired DEFENDER_REVIEW for any user with partial Defender coverage
+        # (~658 firings in the Protection Unit tenant) and recommended adding the
+        # missing capabilities -- pure upsell framing with no number to act on.
+        #
+        # New logic: only fire when the user holds >=2 atomic Defender add-ons stacked
+        # on a base where Defender Suite consolidation is realistic (M365 E3 / SPB).
+        # Compute the actual arbitrage between the stack cost and the equivalent
+        # Defender Suite cost, and surface the delta as a real LOA finding.
+        #
+        # Deliberately evaluated OUTSIDE the $hasFullDefenderStack gate above: a user
+        # whose stacked standalone add-ons already deliver full-stack coverage (e.g. E3 +
+        # MDATP_XPLAT + THREAT_INTELLIGENCE + ATA + ADALLOM_STANDALONE, all four add-ons
+        # present) is exactly the biggest consolidation win in this scenario -- paying for
+        # 4 separate add-ons instead of one suite. The prior nesting inside
+        # `if (-not $hasFullDefenderStack)` excluded that user from ever being considered,
+        # suppressing the single largest arbitrage case this scenario exists to find.
+        # $hasFullDefenderStack remains the correct gate for SECURITY_GAP only (the "you're
+        # missing coverage" finding legitimately should not fire when coverage is complete).
+        #
+        # Users on Business Basic / Standard / EXO Plan 1 with stacked add-ons: no
+        # consolidation path without a base upgrade, so don't fire here -- that's
+        # out of LOA scope. Users on SPB/E3 with 0-1 add-ons: nothing to arbitrage,
+        # don't fire (drops the previous upsell-noise firings).
+        # SKU partnumbers per Microsoft Learn licensing-service-plan-reference.
+        # MDE_LITE is a service-plan name (not a user-purchasable SKU), so it never
+        # appears in $ctx.SkuList -- the actual P1 SKU is DEFENDER_ENDPOINT_P1.
+        $atomicDefenderAddOns = @(
+            'MDATP_XPLAT', 'WIN_DEF_ATP', 'DEFENDER_ENDPOINT_P1',
+            'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE',
+            'ATA',
+            'ADALLOM_STANDALONE', 'ADALLOM_O365',
+            'AAD_PREMIUM_P2'
+        )
+        $userAddOns = @($ctx.SkuList | Where-Object { $_ -in $atomicDefenderAddOns })
+        if ($userAddOns.Count -ge 2) {
+            # Microsoft 365 E3 family only. The E3 "Microsoft Defender Suite" add-on
+            # (IDENTITY_THREAT_PROTECTION) requires Microsoft 365 E3 as its base --
+            # confirmed via Microsoft Learn (Defender XDR prerequisites; "Microsoft
+            # Defender Experts for XDR" eligibility table; Microsoft 365 for enterprise
+            # overview), which consistently describe the add-on as "Microsoft 365 E3 +
+            # Microsoft Defender Suite" and never mention Office 365 E3 as a qualifying
+            # base. ENTERPRISEPACK (Office 365 E3 -- productivity + compliance only, no
+            # Windows/EMS/Defender components) is deliberately excluded from this match:
+            # it is NOT a valid Defender Suite base, even though it is a legitimate
+            # sibling arbitrage SKU elsewhere in this codebase. Prefix pattern also
+            # covers the EEA/no-Teams Microsoft 365 E3 variants (Microsoft_365_E3_(no_Teams),
+            # Microsoft_365_E3_EEA_(no_Teams)_Unattended_License -- see M365SkuData.json
+            # planCapabilityAliases) alongside the modern MICROSOFT365_E3 partnumber.
+            $isE3 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|MICROSOFT365_E3|Microsoft_365_E3)' }).Count -gt 0
+            $isSPB = ($ctx.SkuList -contains 'SPB')
+            $suiteSku = $null
+            $suiteName = $null
+            if ($isE3) {
+                $suiteSku  = 'IDENTITY_THREAT_PROTECTION'
+                $suiteName = 'Microsoft Defender Suite (E3 base)'
+            } elseif ($isSPB) {
+                $suiteSku  = 'M365_DEFENDER_SUITE_BUSINESS'
+                $suiteName = 'Defender Suite for Business Premium'
+            }
+            if ($suiteSku) {
+                # Suite-vs-stack capability map (internal tracking -- not user-visible text).
+                # Friendly product names for $stackNames are resolved via Resolve-SkuFriendlyName
+                # (reads M365SkuData.json -- single source of truth, no hardcoded names to drift).
+                # MDATP_XPLAT and WIN_DEF_ATP both deliver the WINDEFATP service plan
+                # (full MDE feature set), so both cover the Suite's MDE-P2 capability.
+                # DEFENDER_ENDPOINT_P1 only delivers MDE_LITE (P1 features) -- does NOT
+                # cover MDE-P2, so leaving it out of the cover-map is intentional.
+                # ADALLOM_O365 (Office 365 Cloud App Security) is only a SUBSET of full
+                # Microsoft Defender for Cloud Apps -- confirmed via Microsoft Learn
+                # (power-bi/guidance/powerbi-implementation-planning-defender-for-cloud-apps
+                # #licensing-requirements). Mapping it as full MDCA coverage would hide a
+                # genuine capability upgrade from the gain-analysis, so it is intentionally
+                # left OUT of $atomicCovers (partial/subset coverage, not full) -- it still
+                # counts toward $stackAnnual (the user is still paying for it) but never
+                # suppresses the "Defender for Cloud Apps" entry in $gainCaps.
+                $suiteCapsOrder = @('Defender for Office 365 P2','Defender for Identity','Defender for Cloud Apps','Defender for Endpoint P2','Entra ID P2')
+                $atomicCovers = @{
+                    'THREAT_INTELLIGENCE' = 'Defender for Office 365 P2'
+                    'MDATP_XPLAT'         = 'Defender for Endpoint P2'
+                    'WIN_DEF_ATP'         = 'Defender for Endpoint P2'
+                    'ATA'                 = 'Defender for Identity'
+                    'ADALLOM_STANDALONE'  = 'Defender for Cloud Apps'
+                    # ADALLOM_O365 (O365 Cloud App Security) intentionally NOT mapped here --
+                    # it is only a partial/subset of full Defender for Cloud Apps, so it must
+                    # not suppress the MDCA capability gain (see comment above).
+                    'AAD_PREMIUM_P2'      = 'Entra ID P2'
                 }
-                if ($suiteSku) {
-                    # Suite-vs-stack capability map (internal tracking -- not user-visible text).
-                    # Friendly product names for $stackNames are resolved via Resolve-SkuFriendlyName
-                    # (reads M365SkuData.json -- single source of truth, no hardcoded names to drift).
-                    # MDATP_XPLAT and WIN_DEF_ATP both deliver the WINDEFATP service plan
-                    # (full MDE feature set), so both cover the Suite's MDE-P2 capability.
-                    # DEFENDER_ENDPOINT_P1 only delivers MDE_LITE (P1 features) -- does NOT
-                    # cover MDE-P2, so leaving it out of the cover-map is intentional.
-                    $suiteCapsOrder = @('Defender for Office 365 P2','Defender for Identity','Defender for Cloud Apps','Defender for Endpoint P2','Entra ID P2')
-                    $atomicCovers = @{
-                        'THREAT_INTELLIGENCE' = 'Defender for Office 365 P2'
-                        'MDATP_XPLAT'         = 'Defender for Endpoint P2'
-                        'WIN_DEF_ATP'         = 'Defender for Endpoint P2'
-                        'ATA'                 = 'Defender for Identity'
-                        'ADALLOM_STANDALONE'  = 'Defender for Cloud Apps'
-                        'ADALLOM_O365'        = 'Defender for Cloud Apps'
-                        'AAD_PREMIUM_P2'      = 'Entra ID P2'
+                [decimal]$stackAnnual = 0
+                $stackNames = @()
+                $alreadyCovered = [System.Collections.Generic.HashSet[string]]::new()
+                foreach ($a in $userAddOns) {
+                    $price = [decimal](Get-SkuMonthlyPrice $a)
+                    if ($price -gt 0) {
+                        $stackAnnual += [math]::Round($price * 12, 2)
+                        $stackNames  += Resolve-SkuFriendlyName $a
                     }
-                    [decimal]$stackAnnual = 0
-                    $stackNames = @()
-                    $alreadyCovered = [System.Collections.Generic.HashSet[string]]::new()
-                    foreach ($a in $userAddOns) {
-                        $price = [decimal](Get-SkuMonthlyPrice $a)
-                        if ($price -gt 0) {
-                            $stackAnnual += [math]::Round($price * 12, 2)
-                            $stackNames  += Resolve-SkuFriendlyName $a
-                        }
-                        if ($atomicCovers.ContainsKey($a)) { [void]$alreadyCovered.Add($atomicCovers[$a]) }
-                    }
-                    $gainCaps = @($suiteCapsOrder | Where-Object { -not $alreadyCovered.Contains($_) })
-                    $gainCapsText = if ($gainCaps.Count -gt 0) { $gainCaps -join ', ' } else { 'no additional capabilities beyond what the current stack already provides' }
-                    [decimal]$suitePrice  = [decimal](Get-SkuMonthlyPrice $suiteSku)
-                    [decimal]$suiteAnnual = [math]::Round($suitePrice * 12, 2)
-                    # Only fire on positive arbitrage -- consolidating saves real money.
-                    # Negative-arbitrage (suite costs more than the stack) is upsell framing
-                    # with no LOA action attached, so it's intentionally suppressed -- see
-                    # the comment block above on the original 658-firing noise problem this
-                    # scenario was rewritten to eliminate.
-                    if ($stackAnnual -gt 0 -and $suiteAnnual -gt 0 -and $stackNames.Count -ge 2) {
-                        $delta = [math]::Round($stackAnnual - $suiteAnnual, 2)
-                        if ($delta -gt 0) {
-                            $E = [char]0x20AC
-                            $gainPhrase = if ($gainCaps.Count -gt 0) { "and adds $gainCapsText" } else { 'with no new capabilities lost' }
-                            $rec = [Recommendation]::new()
-                            $rec.Tag      = 'DEFENDER_REVIEW'
-                            $rec.Category = 'Defender Coverage Review'
-                            $rec.Tier     = 2
-                            $rec.ComplianceCost = 0
-                            $rec.Text       = "Defender add-on stack: $($stackNames -join ' + ') = $E$($stackAnnual.ToString('N2'))/yr. $suiteName ($E$($suiteAnnual.ToString('N2'))/yr) covers the same capabilities $gainPhrase. Consolidating saves $E$($delta.ToString('N2'))/yr."
-                            $rec.Savings    = $delta
-                            $rec.Confidence = 'High'
-                            $results.Add($rec)
-                        }
+                    if ($atomicCovers.ContainsKey($a)) { [void]$alreadyCovered.Add($atomicCovers[$a]) }
+                }
+                $gainCaps = @($suiteCapsOrder | Where-Object { -not $alreadyCovered.Contains($_) })
+                $gainCapsText = if ($gainCaps.Count -gt 0) { $gainCaps -join ', ' } else { 'no additional capabilities beyond what the current stack already provides' }
+                [decimal]$suitePrice  = [decimal](Get-SkuMonthlyPrice $suiteSku)
+                [decimal]$suiteAnnual = [math]::Round($suitePrice * 12, 2)
+                # Only fire on positive arbitrage -- consolidating saves real money.
+                # Negative-arbitrage (suite costs more than the stack) is upsell framing
+                # with no LOA action attached, so it's intentionally suppressed -- see
+                # the comment block above on the original 658-firing noise problem this
+                # scenario was rewritten to eliminate.
+                if ($stackAnnual -gt 0 -and $suiteAnnual -gt 0 -and $stackNames.Count -ge 2) {
+                    $delta = [math]::Round($stackAnnual - $suiteAnnual, 2)
+                    if ($delta -gt 0) {
+                        $E = [char]0x20AC
+                        $gainPhrase = if ($gainCaps.Count -gt 0) { "and adds $gainCapsText" } else { 'with no new capabilities lost' }
+                        $rec = [Recommendation]::new()
+                        $rec.Tag      = 'DEFENDER_REVIEW'
+                        $rec.Category = 'Defender Coverage Review'
+                        $rec.Tier     = 2
+                        $rec.ComplianceCost = 0
+                        $rec.Text       = "Defender add-on stack: $($stackNames -join ' + ') = $E$($stackAnnual.ToString('N2'))/yr. $suiteName ($E$($suiteAnnual.ToString('N2'))/yr) covers the same capabilities $gainPhrase. Consolidating saves $E$($delta.ToString('N2'))/yr."
+                        $rec.Savings    = $delta
+                        $rec.Confidence = 'High'
+                        $results.Add($rec)
                     }
                 }
             }

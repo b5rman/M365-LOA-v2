@@ -18,53 +18,112 @@
         if ($ctx.SkuList.Count -lt 2) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
-        # E5-equivalent bases that bundle MDO P2 + MDE P2 + Identity + Cloud Apps. Any of
-        # these alongside a standalone Defender add-on = overlap. Prior list only included
-        # the 4 core E5 suite SKUs and silently missed users with E5-Security-as-add-on
-        # (IDENTITY_THREAT_PROTECTION on E3, M365_DEFENDER_SUITE_BUSINESS on SPB, F5_SEC
-        # on F-series). Real money on the table for redundant licenses in those tenants.
-        $e5Suites = @(
-            'SPE_E5','MICROSOFT365_E5','ENTERPRISEPREMIUM','ENTERPRISEPREMIUM_NOPSTNCONF',
+        # PER-SUITE Defender coverage map (pattern mirrors 140-SecurityGap.ps1's
+        # $atomicCovers suite-vs-stack arithmetic). CRITICAL: Office 365 E5
+        # (ENTERPRISEPREMIUM / ENTERPRISEPREMIUM_NOPSTNCONF) is NOT the same product as
+        # Microsoft 365 E5 (SPE_E5) for security purposes -- O365 E5 only includes MDO
+        # P1+P2. It does NOT include MDE P2 (Defender for Endpoint), Defender for
+        # Identity, Defender for Cloud Apps, or Entra ID P2 (O365 E5 only carries Entra
+        # ID FREE). Flattening these together previously told an O365 E5 + WIN_DEF_ATP
+        # user their ONLY endpoint protection was "redundant" -- a High-confidence rec
+        # that, if actioned, strips real endpoint security. Verified against Microsoft
+        # Learn licensing-service-plan-reference (Entra ID service description) and the
+        # Defender tenant-level licensing guidance (MDE P2 / Defender for Identity SKU
+        # lists) -- O365 E5 is absent from both.
+        #
+        # Each suite maps to the set of standalone Defender add-on partnumbers it
+        # genuinely renders redundant. A user's triggering suite(s) are intersected with
+        # $ctx.SkuList; the add-on loop below only flags an add-on if at least one of the
+        # user's ACTUAL triggering suites covers that specific add-on (not just any E5
+        # variant they hold).
+        $e5FullStackSuites = @(
+            'SPE_E5','MICROSOFT365_E5',
+            # EEA / no-Teams / no-audio-conf / calling-minutes variants of Microsoft 365
+            # E5 carry identical security entitlements to SPE_E5 -- only the Teams/audio
+            # component differs. String forms copied verbatim from M365SkuData.json
+            # planCapabilityAliases (~1408-1412) so casing/format stays in lockstep with
+            # the rest of the codebase's SKU matching.
+            'Microsoft_365_E5_(no_Teams)',
+            'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes',
+            'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing',
+            'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB',
+            'Microsoft_365_E5_without_Audio_Conferencing',
+            'SPE_E5_NOPSTNCONF','SPE_E5_CALLINGMINUTES',
             'IDENTITY_THREAT_PROTECTION',                  # Microsoft 365 E5 Security (E3 add-on)
             'IDENTITY_THREAT_PROTECTION_FOR_EMS_E5',       # E5 Security for EMS E5
             'M365_DEFENDER_SUITE_BUSINESS',                # Defender Suite for Business Premium
             'SPE_F5_SEC',                                  # Microsoft 365 F5 Security Add-on
             'SPE_F5_SECCOMP'                               # Microsoft 365 F5 Security + Compliance Add-on
         )
-        $triggeringSuites = @($ctx.SkuList | Where-Object { $_ -in $e5Suites })
-        if ($triggeringSuites.Count -eq 0) { return $null }
-        # Name the actual triggering SKU(s) in the rec text instead of the generic
-        # "an E5 suite". Users on E3 + IDENTITY_THREAT_PROTECTION (M365 E5 Security
-        # add-on) or SPB + M365_DEFENDER_SUITE_BUSINESS were being told they "have
-        # an E5 suite" -- which is wrong even though the detection itself is correct.
-        $triggeringNames = ($triggeringSuites | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
+        # Office 365 E5 (with or without PSTN conferencing, and its EEA/no-Teams variant)
+        # covers ONLY MDO P1+P2. It does NOT cover MDE P2 / Identity / Cloud Apps / Entra P2.
+        $o365E5MdoOnlySuites = @(
+            'ENTERPRISEPREMIUM','ENTERPRISEPREMIUM_NOPSTNCONF',
+            'Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing',
+            'Office_365_w/o_Teams_Bundle_E5'
+        )
 
-        # Standalone Defender add-ons that E5 already covers. Friendly name is resolved
-        # via Resolve-SkuFriendlyName (reads M365SkuData.json) — single source of truth,
-        # avoids drift from hardcoded labels (prior versions had WIN_DEF_ATP / MDATP_XPLAT
-        # P1 / P2 swapped, surfacing wrong tier names in user-facing rec text).
+        # Add-on -> the specific capability it delivers (mirrors 140-SecurityGap's
+        # $atomicCovers naming).
+        $addOnCapability = @{
+            'ATP_ENTERPRISE'      = 'MdoP1'
+            'THREAT_INTELLIGENCE' = 'MdoP2'
+            'WIN_DEF_ATP'         = 'MdeP2'
+            'MDATP_XPLAT'         = 'MdeP2'
+            'ATA'                 = 'Mdi'
+            'ADALLOM_STANDALONE'  = 'Mdca'
+        }
+        # Suite -> set of capabilities it genuinely covers.
+        $fullStackCaps = @('MdoP1','MdoP2','MdeP2','Mdi','Mdca')
+        $mdoOnlyCaps   = @('MdoP1','MdoP2')
+
+        $triggeringFullStack = @($ctx.SkuList | Where-Object { $_ -in $e5FullStackSuites })
+        $triggeringMdoOnly   = @($ctx.SkuList | Where-Object { $_ -in $o365E5MdoOnlySuites })
+        if ($triggeringFullStack.Count -eq 0 -and $triggeringMdoOnly.Count -eq 0) { return $null }
+
+        # Union of capabilities actually covered by whatever the user holds, plus which
+        # suite name(s) to cite per capability (prefers the full-stack suite name when
+        # both are present, since it is the more complete covering entitlement).
+        $coveredCaps = [System.Collections.Generic.HashSet[string]]::new()
+        $capSourceSuites = @{}
+        foreach ($cap in $fullStackCaps) {
+            if ($triggeringFullStack.Count -gt 0) {
+                [void]$coveredCaps.Add($cap)
+                $capSourceSuites[$cap] = $triggeringFullStack
+            }
+        }
+        foreach ($cap in $mdoOnlyCaps) {
+            if ($triggeringMdoOnly.Count -gt 0 -and -not $coveredCaps.Contains($cap)) {
+                [void]$coveredCaps.Add($cap)
+                $capSourceSuites[$cap] = $triggeringMdoOnly
+            }
+        }
+
+        # Standalone Defender add-ons that at least one triggering suite covers. Friendly
+        # name is resolved via Resolve-SkuFriendlyName (reads M365SkuData.json) — single
+        # source of truth, avoids drift from hardcoded labels (prior versions had
+        # WIN_DEF_ATP / MDATP_XPLAT P1 / P2 swapped, surfacing wrong tier names in
+        # user-facing rec text).
         # INTENTIONAL EXCLUSIONS (do NOT add these — they are valid alongside E5):
         #   MDVM Premium add-on: E5 includes MDVM Core only; Premium tier (firmware/cert/browser assessments) requires standalone add-on + MDE P2 prerequisite
         #   Defender Experts for Hunting / XDR: managed service, not a software overlap; requires E5/MDE P2 as prerequisite
         #   Standalone MDO held unassigned at tenant level: legitimately purchased to license shared mailboxes (never appears in a user's SkuList)
-        $defenderAddOns = @(
-            'ATP_ENTERPRISE',       # MDO P1
-            'THREAT_INTELLIGENCE',  # MDO P2
-            'WIN_DEF_ATP',          # Microsoft Defender for Endpoint
-            'MDATP_XPLAT',          # MDE P2
-            'ATA',                  # Defender for Identity
-            'ADALLOM_STANDALONE'    # Defender for Cloud Apps
-        )
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         foreach ($sku in $ctx.SkuList) {
-            if ($defenderAddOns -contains $sku) {
+            if ($addOnCapability.ContainsKey($sku) -and $coveredCaps.Contains($addOnCapability[$sku])) {
                 $addOnName = Resolve-SkuFriendlyName $sku
                 $addOnPrice = Get-SkuMonthlyPrice $sku
                 $addOnAnnual = [math]::Round($addOnPrice * 12, 2)
                 # Skip when the price is unknown (0) -- a High-confidence rec claiming
                 # "savings: EUR 0.00" is misleading.
                 if ($addOnAnnual -le 0) { continue }
+
+                # Name only the suite(s) that actually cover THIS add-on's capability --
+                # not every E5-family suite the user happens to hold (an O365 E5 user
+                # must never be cited as the reason a Defender-for-Identity add-on is
+                # redundant, since O365 E5 doesn't cover Identity at all).
+                $triggeringNames = ($capSourceSuites[$addOnCapability[$sku]] | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
 
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'DEFENDER_OVERLAP'

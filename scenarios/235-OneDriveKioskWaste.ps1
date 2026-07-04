@@ -1,5 +1,8 @@
 # 235-OneDriveKioskWaste.ps1 - Frontline user approaching OneDrive Kiosk ceiling
-# Matrix: F1/F3 include OneDrive Kiosk (2 GB)
+# Matrix: F1/F3 include OneDrive Kiosk (2 GB) -- gated on the SHAREPOINTDESKLESS
+# service-plan token (via ctx.EffectiveSkuSet) rather than a hardcoded SKU partnumber
+# list, so every F1/F3 variant (incl. EEA/no-Teams) is covered automatically since
+# suiteIncludes already expands each variant to this token.
 @{
     Tag = 'OD_KIOSK_WASTE'; Category = 'OneDrive Kiosk Risk'; Tier = 2; Confidence = 'High'; Priority = 235
     DependsOn = @()
@@ -19,10 +22,10 @@
             $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DEVICE_ACCOUNT') -or
             $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or $priorResults.ContainsKey('DORMANT_ADMIN')) { return $null }
 
-        # Only frontline SKUs with OneDrive Kiosk (2 GB)
-        $kioskSkus = @('SPE_F1','DESKLESSPACK')
-        $hasKioskSku = @($ctx.SkuList | Where-Object { $_ -in $kioskSkus }).Count -gt 0
-        if (-not $hasKioskSku) { return $null }
+        # Only frontline SKUs with OneDrive Kiosk (2 GB) -- SHAREPOINTDESKLESS is the
+        # service-plan token every F1/F3 SKU (incl. EEA/no-Teams variants) expands to
+        # via suiteIncludes; OneDrive Kiosk storage rides along with SharePoint Kiosk.
+        if (-not $ctx.EffectiveSkuSet.Contains('SHAREPOINTDESKLESS')) { return $null }
 
         # Check OneDrive storage
         if ($null -eq $ctx.ODStorageMB -or $ctx.ODStorageMB -lt 1500) { return $null }  # < 1.5 GB = not at risk

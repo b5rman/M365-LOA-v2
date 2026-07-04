@@ -17,8 +17,9 @@
         if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
 
-        # E5 suites that include Power BI Pro
-        $pbiProSuites = @('SPE_E5','MICROSOFT365_E5','ENTERPRISEPREMIUM','ENTERPRISEPREMIUM_NOPSTNCONF')
+        # E5 suites that include Power BI Pro (canonical list -- verified against
+        # M365SkuData.json planCapabilityAliases; covers EEA/no-Teams/no-PSTN variants)
+        $pbiProSuites = $tenant.SkuData.PbiProBearingSuites
         $hasE5 = @($ctx.SkuList | Where-Object { $_ -in $pbiProSuites }).Count -gt 0
         if (-not $hasE5) { return $null }
 

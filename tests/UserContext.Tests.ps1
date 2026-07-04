@@ -344,6 +344,45 @@ Describe 'Build-UserContext' {
         }
     }
 
+    Context 'CreatedDateTime parse failure logging (Batch 3 fix)' {
+        It 'Logs a WARN naming the UPN and the bad raw value, and still degrades gracefully' {
+            $ski = New-MockSkuInventoryData
+            $ski.LkpUserObj['user@contoso.com'] = [PSCustomObject]@{
+                DisplayName = 'Test User'; Department = 'IT'; UserType = 'Member'; AccountEnabled = $true
+                CreatedDateTime = 'not-a-date'
+            }
+            Mock Write-Log -ModuleName UserContext {}
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+
+            # Graceful degradation unchanged
+            $ctx.AccountCreatedDate | Should -Be ''
+            $ctx.DaysSinceAccountCreated | Should -Be ''
+
+            Should -Invoke Write-Log -ModuleName UserContext -Times 1 -Exactly -ParameterFilter {
+                $Level -eq 'WARN' -and $Message -like '*user@contoso.com*' -and $Message -like '*not-a-date*'
+            }
+        }
+
+        It 'Does NOT log a CreatedDateTime-parse WARN on the happy path (well-formed date)' {
+            $ski = New-MockSkuInventoryData
+            $ski.LkpUserObj['user@contoso.com'] = [PSCustomObject]@{
+                DisplayName = 'Test User'; Department = 'IT'; UserType = 'Member'; AccountEnabled = $true
+                CreatedDateTime = '2024-01-15T00:00:00Z'
+            }
+            Mock Write-Log -ModuleName UserContext {}
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+
+            $ctx.AccountCreatedDate | Should -Be '2024-01-15'
+            Should -Invoke Write-Log -ModuleName UserContext -Times 0 -Exactly -ParameterFilter {
+                $Level -eq 'WARN' -and $Message -like '*Failed to parse CreatedDateTime*'
+            }
+        }
+    }
+
     Context 'Guest user' {
         It 'Detects guest with license' {
             $ski = New-MockSkuInventoryData

@@ -8,11 +8,25 @@
         if (-not $ctx.IsLicensed) { return $null }
         # Defer to 010 when it claimed this account for license removal (not SHARED_MAILBOX_HOLD).
         if (Test-DisabledForRemoval $priorResults) { return $null }
+        # Suppress if already flagged for removal/right-sizing by a Tier 1 finding -- a
+        # dormant/no-activity/never-signed-in user already recommended for full license
+        # removal must not also get a "keep the suite, drop Visio" contradictory rec.
+        if ($priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
 
         $hasVisioPlan1 = @($ctx.SkuList | Where-Object { $_ -eq "VISIOONLINE_PLAN1" }).Count -gt 0
         if (-not $hasVisioPlan1) { return $null }
 
-        $visioSeededSuites = @("SPE_E3","SPE_E5","ENTERPRISEPACK","ENTERPRISEPREMIUM","STANDARDPACK")
+        # Broader canonical set: any Microsoft 365 commercial subscription ships the seeded
+        # "Visio in Microsoft 365" web app (learn.microsoft.com/microsoft-365/admin/activity-reports/visio-activity),
+        # not just the core E3/E5 suites -- includes EEA no-Teams, F-series, and Business variants.
+        $visioSeededSuites = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.VisioSeededSuites) {
+            $tenant.SkuData.VisioSeededSuites
+        } else {
+            @("SPE_E3","SPE_E5","ENTERPRISEPACK","ENTERPRISEPREMIUM","STANDARDPACK")
+        }
         $hasSeededSuite = @($ctx.SkuList | Where-Object { $_ -in $visioSeededSuites }).Count -gt 0
         if (-not $hasSeededSuite) { return $null }
         if ($ctx.SPViewed -ge 5) { return $null }  # Likely active Visio user

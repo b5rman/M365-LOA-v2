@@ -23,11 +23,16 @@
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $hasEntraP1 = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM") -or $ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2"))
-        $hasEntraP2 = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2") -or $ctx.EffectiveSkuSet.Contains("ENTRA_ID_GOVERNANCE") -or $ctx.EffectiveSkuSet.Contains("ENTRA_SUITE"))
+        # PIM licensing (learn.microsoft.com/entra/id-governance/licensing-fundamentals#privileged-identity-management):
+        # requires Entra ID P2 OR Entra ID Governance OR Entra Suite (Governance and Suite both include PIM).
+        $hasPimEntitlement = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2") -or $ctx.EffectiveSkuSet.Contains("ENTRA_ID_GOVERNANCE") -or $ctx.EffectiveSkuSet.Contains("ENTRA_SUITE"))
+        # Identity Protection / risk-based CA licensing (learn.microsoft.com/entra/id-protection/overview-identity-protection#license-requirements):
+        # requires Entra ID P2 OR Entra Suite ONLY -- Entra ID Governance does NOT include Identity Protection.
+        $hasIdProtection = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2") -or $ctx.EffectiveSkuSet.Contains("ENTRA_SUITE"))
         $hasDefenderForO365 = ($ctx.EffectiveSkuSet.Contains("ATP_ENTERPRISE") -or $ctx.EffectiveSkuSet.Contains("THREAT_INTELLIGENCE") -or $ctx.EffectiveSkuSet.Contains("MDO_P1_FLW") -or $ctx.EffectiveSkuSet.Contains("MDO_P2_FLW"))
 
-        # PIM without P2
-        if (($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) -and -not $hasEntraP2) {
+        # PIM without P2/Governance/Suite
+        if (($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) -and -not $hasPimEntitlement) {
             $p2Cost = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
             $p2Annual = [math]::Round($p2Cost * 12, 2)
             $rec = [Recommendation]::new()
@@ -37,35 +42,38 @@
             $pimDetail = if ($pimEligCount -gt 0 -and $pimActCount -gt 0) { "eligible for $pimEligCount role(s), $pimActCount active" }
                          elseif ($pimEligCount -gt 0) { "eligible for $pimEligCount role(s)" }
                          else { "$pimActCount active role(s)" }
-            $rec.Text = "PIM role assignments detected ($pimDetail) but has no Entra ID P2 entitlement. Entra ID P2 is required for PIM (standalone: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Review whether assigning Entra ID P2 or removing the PIM-eligible role assignment is the appropriate action -- P2 is a superset of P1 and also covers Conditional Access requirements."
+            $rec.Text = "PIM role assignments detected ($pimDetail) but has no Entra ID P2, Entra ID Governance, or Entra Suite entitlement. PIM requires Entra ID P2 or Entra ID Governance (standalone P2: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Review whether assigning Entra ID P2 (or Entra ID Governance) or removing the PIM-eligible role assignment is the appropriate action -- P2 is a superset of P1 and also covers Conditional Access requirements."
             $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }
 
-        # C2: Risk-based CA without P2 (Identity Protection requires P2)
+        # C2: Risk-based CA without P2/Suite (Identity Protection requires P2 or Suite -- NOT Governance)
         # Only fire for scoped risk policies (not tenant-wide) to avoid noise
-        if ($ctx.MatchedScopedRiskPolicy -and $ctx.RiskPolicies -and -not $hasEntraP2) {
-            # Skip if PIM already recommends P2 (would be redundant)
-            $pimAlreadyNeedsP2 = (($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) -and -not $hasEntraP2)
-            if (-not $pimAlreadyNeedsP2) {
-                $p2Cost = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
-                $p2Annual = [math]::Round($p2Cost * 12, 2)
-                $rec = [Recommendation]::new()
-                $rec.Tag = 'RISK_CA_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
-                $rec.Text = "User is targeted by a risk-based Conditional Access policy ($($ctx.RiskPolicies)) but has no Entra ID P2 entitlement. Identity Protection features require Entra ID P2 (standalone: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Review whether assigning Entra ID P2 or excluding this user from the risk-based CA policy is the appropriate action."
-                $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
-                $results.Add($rec)
-            }
+        if ($ctx.MatchedScopedRiskPolicy -and $ctx.RiskPolicies -and -not $hasIdProtection) {
+            # NOTE: do NOT suppress this on "PIM already recommends P2" -- PIM_COMPLIANCE's
+            # own remediation text offers Entra ID Governance as an equally valid alternative
+            # to P2, and Governance does not cover Identity Protection. Suppressing here would
+            # silently drop the CA/Identity-Protection gap for a customer who follows the PIM
+            # rec down the Governance-only path.
+            $p2Cost = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
+            $p2Annual = [math]::Round($p2Cost * 12, 2)
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'RISK_CA_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
+            $rec.Text = "User is targeted by a risk-based Conditional Access policy ($($ctx.RiskPolicies)) but has no Entra ID P2 entitlement. Identity Protection features require Entra ID P2 (standalone: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5) -- Entra ID Governance alone does not include Identity Protection. Review whether assigning Entra ID P2 or excluding this user from the risk-based CA policy is the appropriate action."
+            $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
+            $results.Add($rec)
         }
 
         # CA gap (P1) + MDO gap
         $b2bGuestsCovered = if ($tenant -and $tenant.ContainsKey('B2bGuestsCovered')) { $tenant.B2bGuestsCovered } else { $false }
         $guestCoveredByRatio = ($ctx.IsGuest -and $b2bGuestsCovered)
-        $pimAlreadyNeedsP2 = (($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) -and -not $hasEntraP2)
+        # NOTE: PIM needing P2 is NOT used to suppress the CA gap here -- see the C2 comment
+        # above. PIM_COMPLIANCE's remediation may resolve via Governance alone, which does not
+        # cover Conditional Access, so a PIM gap can't be assumed to bring CA coverage with it.
         # P2 is a superset of P1 -- if RISK_CA_COMPLIANCE recommends P2, the customer
         # gets CA coverage for free. Charging P1 again on top is double-counting.
-        $riskCaAlreadyNeedsP2 = ($ctx.MatchedScopedRiskPolicy -and $ctx.RiskPolicies -and -not $hasEntraP2 -and -not $pimAlreadyNeedsP2)
-        $_hasCaGap = ($ctx.CaPolicies -and -not $hasEntraP1 -and -not $guestCoveredByRatio -and -not $pimAlreadyNeedsP2 -and -not $riskCaAlreadyNeedsP2)
+        $riskCaAlreadyNeedsP2 = ($ctx.MatchedScopedRiskPolicy -and $ctx.RiskPolicies -and -not $hasIdProtection)
+        $_hasCaGap = ($ctx.CaPolicies -and -not $hasEntraP1 -and -not $guestCoveredByRatio -and -not $riskCaAlreadyNeedsP2)
 
         # C3: Suppress MDO gap when shared mailbox scenarios (010/020) already handled MDO guidance
         $sharedMbxMdoHandled = ($ctx.IsSharedMailbox -and (
@@ -102,7 +110,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'MDO_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ }).Count
-            $rec.Text = "Mailbox is covered by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) but has no MDO P1 entitlement. MDO P1 is required ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) -- note that M365 E3/E5/Business Premium already include MDO P1. Review whether assigning MDO P1 or excluding this mailbox from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
+            $rec.Text = "Mailbox is covered by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) but has no MDO P1 entitlement. MDO P1 is required ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) -- note that M365 E5 and Business Premium already include MDO P1. Review whether assigning MDO P1 or excluding this mailbox from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $mdoP1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }
@@ -111,12 +119,16 @@
 
         # B1: For unlicensed users, the realistic remediation is to exclude them from
         # the policy scope, not buy them P1/MDO P1 add-ons. Zero out the ComplianceCost
-        # AND replace the cost-bearing rec text with an exclusion-focused framing so
-        # the column and the narrative agree. Otherwise the report shows EUR 0 in
-        # the column but quotes an annual compliance cost in the text.
+        # for every fired rec (a license-less account shouldn't carry a compliance cost
+        # figure regardless of which gap fired). The exclusion-focused text rewrite,
+        # however, is built ONLY from CA/MDO scope counts -- it must NOT overwrite
+        # PIM_COMPLIANCE / RISK_CA_COMPLIANCE text, or a PIM-only unlicensed user gets
+        # a malformed "in scope of ." sentence with the PIM context lost entirely.
         if (-not $ctx.IsLicensed) {
+            $caMdoTags = @('CA_COMPLIANCE', 'MDO_COMPLIANCE', 'CA_MDO_COMBINED')
             foreach ($r in $results) {
                 $r.ComplianceCost = 0
+                if ($caMdoTags -notcontains $r.Tag) { continue }
                 $caCount  = if ($ctx.CaPolicies)        { @($ctx.CaPolicies        -split ';\s*' | Where-Object { $_.Trim() }).Count } else { 0 }
                 $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
                     @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count

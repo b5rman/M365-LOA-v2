@@ -225,6 +225,34 @@ Describe 'Build-ExecutiveSummary' {
         ($unassigned | Where-Object { $_.Category -match 'STREAM|Stream' }) | Should -BeNullOrEmpty
         ($unassigned | Where-Object { $_.Category -match 'Business Premium|SPB' }) | Should -Not -BeNullOrEmpty
     }
+
+    # -- Batch 3 FIX 3: E3_TO_BP itemized Tier 2 row --
+    It 'Emits an itemized Tier 2 row for E3_TO_BP (M365 E3 to Business Premium), matching the E1_TO_BASIC/E3_TO_E1 pattern' {
+        $rows = @(
+            (New-MockUserRow -UPN 'e3bp@c.com' -AnnualCost 300 -Savings 90 -Category 'License Arbitrage' -Tags 'E3_TO_BP')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $e3bpRow = $result | Where-Object { $_.Category -eq 'M365 E3 to Business Premium (<300 seats, cheaper)' }
+        $e3bpRow | Should -Not -BeNullOrEmpty
+        $e3bpRow.Tier  | Should -Be 'Tier 2'
+        $e3bpRow.Users | Should -Be 1
+        $e3bpRow.'Annual Amount (EUR)' | Should -Be 90
+    }
+
+    It 'E3_TO_BP itemized savings do not double-count into the Tier 2 subtotal' {
+        # The user's savings were already included in TIER 2 SUBTOTAL before this fix
+        # (E3_TO_BP's Category isn't in the tier1/Tier-2-exclusion lists) -- itemizing it
+        # as its own visible row must not change that subtotal.
+        $rows = @(
+            (New-MockUserRow -UPN 'e3bp@c.com' -AnnualCost 300 -Savings 90 -Category 'License Arbitrage' -Tags 'E3_TO_BP')
+            (New-MockUserRow -UPN 'other@c.com' -AnnualCost 300 -Savings 50 -Category 'Frontline Right-Sizing')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $tier2Sub = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -eq 'TIER 2 SUBTOTAL' }
+        $tier2Sub | Should -Not -BeNullOrEmpty
+        # 90 (E3_TO_BP) + 50 (Frontline) = 140 -- both rows counted exactly once each.
+        $tier2Sub.'Annual Amount (EUR)' | Should -Be 140
+    }
 }
 
 # ════════════════════════════════════════════════════════════════
@@ -358,6 +386,53 @@ Describe 'Export-OptimizationSummaryText' {
         $content | Should -Match '\d+[.,]\d{2}'
     }
 
+    # -- Batch 3 FIX 2: Frontline candidates cost derives from the FRONTLINE tag --
+    It 'Frontline candidates cost is nonzero and matches the FRONTLINE-tagged user''s annual cost' {
+        # Regression: the old prose regex '(^|\| )FRONTLINE CANDIDATE' never matches the
+        # advisory-tone rec text, so this line always showed EUR0.00.
+        $flRows = @(
+            (New-MockUserRow -UPN 'fl@c.com' -AnnualCost 456.78 -Savings 200 `
+                -Category 'Frontline Right-Sizing' -Tags 'FRONTLINE' `
+                -Recommendation 'Web/mobile-only usage on a premium suite -- consider F3.')
+        )
+        $flSummary = Build-ExecutiveSummary -UserRows $flRows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText `
+            -UserRows $flRows -SummaryRows $flSummary `
+            -OutputFolder $TestDrive -Timestamp 'TEST008'
+        $content = Get-Content $outPath -Raw
+        $content | Should -Match 'Frontline candidates'
+        # Two distinct "Frontline candidates" lines exist in the report: the "Right-sizing
+        # potential" section's EUR-amount line (this fix) and a separate count-only line
+        # under RIGHT-SIZING OPPORTUNITIES ("Frontline candidates (E3/E5) : N <- ..."). Match
+        # the EUR-amount line specifically via its distinguishing "users)" suffix.
+        $flCostLine = ($content -split "`r?`n") | Where-Object { $_ -match 'Frontline candidates\s*:.*users\)' }
+        $flCostLine | Should -Not -BeNullOrEmpty
+        $flCostLine | Should -Not -Match 'EUR0[.,]00'
+        $flCostLine | Should -Match '456[.,]78'
+    }
+
+    It 'FRONTLINE_RESCUE-only users are excluded from the Frontline candidates cost figure' {
+        # Population must match $frontlineCandidate's count (FRONTLINE tag only, not
+        # FRONTLINE_RESCUE) -- otherwise the count and cost figures disagree.
+        $rescueRows = @(
+            (New-MockUserRow -UPN 'rescue@c.com' -AnnualCost 999.00 -Savings 0 `
+                -Category 'Frontline Right-Sizing' -Tags 'FRONTLINE_RESCUE' `
+                -Recommendation 'Archive mailbox detected -- rescue path applies.')
+        )
+        $rescueSummary = Build-ExecutiveSummary -UserRows $rescueRows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText `
+            -UserRows $rescueRows -SummaryRows $rescueSummary `
+            -OutputFolder $TestDrive -Timestamp 'TEST009'
+        $content = Get-Content $outPath -Raw
+        $flCostLine = ($content -split "`r?`n") | Where-Object { $_ -match 'Frontline candidates\s*:.*users\)' }
+        $flCostLine | Should -Not -BeNullOrEmpty
+        $flCostLine | Should -Not -Match '999[.,]00'
+        # 0 FRONTLINE-tagged users -> "(0 users)", cost figure reads 0.00 regardless of
+        # which currency glyph the console encoding renders it with.
+        $flCostLine | Should -Match '\(0 users\)'
+        $flCostLine | Should -Match '0[.,]00'
+    }
+
     It 'Forwarding mailbox count derives from the FORWARDING_MAILBOX tag' {
         # Counts now come from the structured 'All Tags' column, not advisory rec prose.
         # Two forwarding mailboxes (tagged) -> the forwarding line should show 2.
@@ -382,5 +457,84 @@ Describe 'Export-OptimizationSummaryText' {
         # Forward-only vs low-activity-forward was a rec-text distinction with no separate
         # tag, so the review sub-count is no longer derivable and reports 0.
         $content | Should -Match 'Forwarding mailbox review\s*:\s*0'
+    }
+}
+
+# ════════════════════════════════════════════════════════════════
+# Export-DeltaReport (Batch 3 FIX 1: locale-robust money parsing)
+# ════════════════════════════════════════════════════════════════
+
+Describe 'Export-DeltaReport money-cell parsing (culture-invariant, audit crit-gap style)' {
+    function script:New-DeltaCsv {
+        param([string]$Path, [string]$CostCellString)
+        # Written via Export-Csv (not raw string concatenation) so a comma-decimal cost
+        # cell like '1234,56' or '1.234,56' is correctly quoted -- an unquoted raw CSV
+        # line would let Import-Csv split the embedded comma into an extra column and
+        # corrupt every column after it, which is a fixture bug, not a source bug.
+        [PSCustomObject]@{
+            'User Principal Name'       = 'user@contoso.com'
+            'Display Name'              = 'Test User'
+            'Assigned Licenses'         = 'Microsoft 365 E3'
+            'Annual License Cost (EUR)' = $CostCellString
+            'Recommendation Category'   = 'No Findings'
+            'Dormant Account'           = 'False'
+            'Exchange Intensity'        = 'Low'
+            'Teams Intensity'           = 'Low'
+            'OneDrive Intensity'        = 'Low'
+            'SharePoint Intensity'      = 'Low'
+        } | Export-Csv -Path $Path -NoTypeInformation -Encoding utf8NoBOM
+    }
+
+    # Test-side helper: parse a CSV-emitted decimal cell for ASSERTION purposes only. The
+    # value under test (Export-DeltaReport's own $deltaParseDecimal) is culture-invariant
+    # by design -- but Export-Csv/Import-Csv themselves render/read [decimal] typed values
+    # using the CURRENT thread culture (this host runs en-BE, comma-decimal), so a plain
+    # [decimal] cast here would misparse regardless of whether the source fix is correct.
+    # Parse with NumberStyles.Any against the CURRENT culture (matching what Export-Csv
+    # wrote), which is orthogonal to the InvariantCulture parsing $deltaParseDecimal does
+    # on the STRING cell it reads from the prior-run CSV.
+    function script:ParseInv([string]$s) {
+        [decimal]::Parse($s, [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::CurrentCulture)
+    }
+
+    It 'Parses a European comma-decimal prior cost cell correctly (not 100x inflated)' {
+        $priorCsv = Join-Path $TestDrive 'prior-eu.csv'
+        New-DeltaCsv -Path $priorCsv -CostCellString '1234,56'
+        $currentRows = @([PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Annual License Cost (EUR)' = '1234,56' })
+        $result = Export-DeltaReport -PriorReportPath $priorCsv -CurrentRows $currentRows -OutputFolder $TestDrive -Timestamp 'DELTA001'
+        $csvOut = Import-Csv $result
+        (ParseInv $csvOut[0].'Prior Annual Cost (EUR)') | Should -Be 1234.56
+        (ParseInv $csvOut[0].'Cost Delta (EUR)') | Should -Be 0
+    }
+
+    It 'Parses a European dot-thousands + comma-decimal prior cost cell correctly' {
+        $priorCsv = Join-Path $TestDrive 'prior-eu-thousands.csv'
+        New-DeltaCsv -Path $priorCsv -CostCellString '1.234,56'
+        $currentRows = @([PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Annual License Cost (EUR)' = '1234.56' })
+        $result = Export-DeltaReport -PriorReportPath $priorCsv -CurrentRows $currentRows -OutputFolder $TestDrive -Timestamp 'DELTA002'
+        $csvOut = Import-Csv $result
+        (ParseInv $csvOut[0].'Prior Annual Cost (EUR)') | Should -Be 1234.56
+        # Never the 100x-inflated wrong value a naive [decimal] cast under a European
+        # host culture (or a bare culture-invariant parse of "1.234,56") could produce.
+        (ParseInv $csvOut[0].'Prior Annual Cost (EUR)') | Should -Not -Be 123456
+    }
+
+    It 'Parses a plain US-style comma-thousands cost cell correctly' {
+        $priorCsv = Join-Path $TestDrive 'prior-us.csv'
+        New-DeltaCsv -Path $priorCsv -CostCellString '1,234.56'
+        $currentRows = @([PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Annual License Cost (EUR)' = '1234.56' })
+        $result = Export-DeltaReport -PriorReportPath $priorCsv -CurrentRows $currentRows -OutputFolder $TestDrive -Timestamp 'DELTA003'
+        $csvOut = Import-Csv $result
+        (ParseInv $csvOut[0].'Prior Annual Cost (EUR)') | Should -Be 1234.56
+    }
+
+    It 'Treats an empty prior cost cell as 0 without throwing' {
+        $priorCsv = Join-Path $TestDrive 'prior-empty.csv'
+        New-DeltaCsv -Path $priorCsv -CostCellString ''
+        $currentRows = @([PSCustomObject]@{ 'User Principal Name' = 'user@contoso.com'; 'Annual License Cost (EUR)' = '100.00' })
+        { $script:deltaResult = Export-DeltaReport -PriorReportPath $priorCsv -CurrentRows $currentRows -OutputFolder $TestDrive -Timestamp 'DELTA004' } | Should -Not -Throw
+        $csvOut = Import-Csv $script:deltaResult
+        (ParseInv $csvOut[0].'Prior Annual Cost (EUR)') | Should -Be 0
+        (ParseInv $csvOut[0].'Cost Delta (EUR)') | Should -Be 100.00
     }
 }

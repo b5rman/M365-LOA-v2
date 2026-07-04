@@ -345,7 +345,13 @@ $html += "const TAG_LABEL_STYLE_MAP = " + $jsTagLabelStyleMap + ";`n"
 # on the same machine never collide. Serialized via To-JsonString so a tenant name
 # containing '</script>' or other markup is \uXXXX-hardened (S1 XSS contract) --
 # raw ConvertTo-Json would let '<'/'>' through. Injected by concatenation like REMPLAN.
+# PROGRESS_KEY itself stays `const` and holds the real value for non-demo use;
+# ACTIVE_PROGRESS_KEY is the mutable key everything actually reads/writes --
+# DEMO_Anonymize() repoints it at a redacted placeholder when ?demo=1 is active
+# so the real tenant name never reaches localStorage, an exported progress
+# file, or view-source in a shared demo dashboard.
 $html += "const PROGRESS_KEY = " + (To-JsonString "loa-remplan::$TenantName::$runStamp") + ";`n"
+$html += "var ACTIVE_PROGRESS_KEY = PROGRESS_KEY;`n"
 
 # Literal JS section -- no PS variable expansion; escHtml and all rendering logic.
 # KEEP IN SYNC with escHtml() in M365-Heatmap.ps1 (JS layer XSS protection).
@@ -388,14 +394,14 @@ var PROGRESS = {};            // rowKey -> true (addressed)
 function progLoad() {
   if (DEMO_applied) return;
   try {
-    var raw = window.localStorage.getItem(PROGRESS_KEY);
+    var raw = window.localStorage.getItem(ACTIVE_PROGRESS_KEY);
     if (raw) { var o = JSON.parse(raw); if (o && o.done && typeof o.done === 'object') PROGRESS = o.done; }
   } catch (e) { /* private mode / disabled storage -- stay in-memory */ }
 }
 function progSave() {
   if (DEMO_applied) return;
   try {
-    window.localStorage.setItem(PROGRESS_KEY, JSON.stringify({ v: 1, key: PROGRESS_KEY, savedAt: new Date().toISOString(), done: PROGRESS }));
+    window.localStorage.setItem(ACTIVE_PROGRESS_KEY, JSON.stringify({ v: 1, key: ACTIVE_PROGRESS_KEY, savedAt: new Date().toISOString(), done: PROGRESS }));
   } catch (e) { /* quota / private mode -- progress stays in-memory this session */ }
 }
 // Package identity = the engine's own grouping key (Phase|Action for savings,
@@ -479,13 +485,14 @@ function renderProgressToolbar() {
     + '</span></div>';
 }
 function progExport() {
+  if (DEMO_applied) return;   // demo is throwaway -- never export progress under the anonymized view
   try {
-    var data = JSON.stringify({ v: 1, key: PROGRESS_KEY, savedAt: new Date().toISOString(), done: PROGRESS }, null, 2);
+    var data = JSON.stringify({ v: 1, key: ACTIVE_PROGRESS_KEY, savedAt: new Date().toISOString(), done: PROGRESS }, null, 2);
     var blob = new Blob([data], { type: 'application/json' });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
     a.href = url;
-    a.download = 'M365_RemediationProgress_' + String(PROGRESS_KEY).replace(/[^A-Za-z0-9_.-]+/g, '_') + '.json';
+    a.download = 'M365_RemediationProgress_' + String(ACTIVE_PROGRESS_KEY).replace(/[^A-Za-z0-9_.-]+/g, '_') + '.json';
     document.body.appendChild(a); a.click();
     setTimeout(function() { URL.revokeObjectURL(url); if (a.parentNode) a.parentNode.removeChild(a); }, 0);
   } catch (e) { window.alert('Could not export progress in this browser.'); }
@@ -1002,6 +1009,15 @@ function DEMO_Anonymize() {
   // @redacted.local UPNs as new keys and hand every user a fresh character.
   if (DEMO_applied) { return; }
   DEMO_applied = true;
+  // PROGRESS_KEY is baked in server-side from the REAL tenant name (see the
+  // PS-side `const PROGRESS_KEY = ...` injection) so it survives view source
+  // and any exported/localStorage-persisted progress file. Demo mode is meant
+  // for external sharing (e.g. a sales deck) -- the real tenant name must not
+  // leak through this channel. Repoint the mutable ACTIVE_PROGRESS_KEY (every
+  // consumer -- progLoad/progSave/progExport/the toolbar -- reads that, never
+  // the const) at a redacted placeholder BEFORE any of them run. Run stamp is
+  // kept (harmless, not tenant-identifying) so demo keys stay unique per run.
+  ACTIVE_PROGRESS_KEY = 'loa-remplan::demo-tenant::' + String(PROGRESS_KEY).split('::').pop();
   function anonPackageUsers(p) {
     // Pool package rows are SKU names, not personal data -- never rewrite them.
     if (asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0) return;
@@ -1058,18 +1074,22 @@ function showHowItWorks() {
   if (b) b.addEventListener('click', showHowItWorks);
 })();
 
-progLoad();
-renderKpis();
-renderPhases();
-renderUnplanned();
-renderProgressToolbar();
-
 // Demo trigger: ?demo=1 URL param (works on file:// -- append it to the file URL).
+// Must run BEFORE progLoad()/the first render -- DEMO_Anonymize() repoints
+// ACTIVE_PROGRESS_KEY at a redacted placeholder, and progLoad() must never
+// read real localStorage progress (under the real-tenant key) into a demo
+// view, even for the very first paint.
 var _isDemoView = false;
 try {
   _isDemoView = /[?&]demo=1(&|$)/.test(window.location.search);
   if (_isDemoView) { DEMO_Anonymize(); }
 } catch (demoErr) { /* location unavailable in exotic embeddings -- demo stays off */ }
+
+progLoad();
+renderKpis();
+renderPhases();
+renderUnplanned();
+renderProgressToolbar();
 
 // Auto-open the guide on first visit (once per browser; skipped in demo mode so it
 // never lands in a presentation screenshot). Mirrors the heatmap welcome behaviour:

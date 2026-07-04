@@ -27,6 +27,27 @@
         $userMonthlyCost    = $ctx.MonthlyCost
 
         # Litigation hold scenarios
+        #
+        # DESIGN NOTE (deliberate, not an inconsistency -- canonical explanation; 020/040/050/135
+        # reference this comment rather than repeating it): whether a hold branch shows Savings=0
+        # or the full annual cost depends on whether a reclaim path exists at all, not on whether
+        # the account happens to be disabled or enabled.
+        #   - No reclaim path, ever, while the resource persists on hold (shared mailboxes: this
+        #     file's SHARED_MAILBOX_HOLD branch below, and all of 020-SharedMailbox.ps1) -- the
+        #     mailbox must keep its license for as long as both the mailbox and the hold exist, and
+        #     no user/account action changes that. Savings=0: no forward-looking number is even
+        #     meaningful here.
+        #   - A concrete reclaim path exists TODAY (this file's INACTIVE_HOLD branch below: delete
+        #     the disabled account, Microsoft converts the mailbox to a no-license Inactive
+        #     Mailbox) -- Savings=full annual cost, Confidence=High. This is the most confident of
+        #     the three treatments, since the mechanism is documented and immediate.
+        #   - No clean reclaim mechanism exists today, only once the hold lifts or the account
+        #     later becomes a genuine offboarding candidate (active/enabled accounts that are
+        #     merely dormant/no-activity/forwarding-only and also happen to be on hold: see
+        #     040-Dormant.ps1, 050-NoActivity.ps1, 135-ForwardingMailbox.ps1) -- Savings=full
+        #     annual cost (informative, forward-looking), Confidence=Review (demoted: genuinely
+        #     less certain/actionable right now than the INACTIVE_HOLD case above, since deleting
+        #     an active account is not on the table the way it is for a disabled one).
         if ($ctx.IsLitigationHold) {
             if ($ctx.IsSharedMailbox) {
                 # Shared mailboxes on hold REQUIRE a license (cannot be unlicensed or deleted)
@@ -48,7 +69,7 @@
                 # Litigation Hold capability. Recommending Inactive Mailbox on F-series would
                 # drive a license-removal action that destroys mailbox content after 30-day grace.
                 $expensiveHoldSkus = @(
-                    "SPE_E5","SPE_E3","ENTERPRISEPACK","ENTERPRISEPREMIUM","SPB",
+                    "SPE_E5","SPE_E3","ENTERPRISEPACK","ENTERPRISEPREMIUM",
                     "M365EDU_A3_FACULTY","M365EDU_A3_STUDENT","M365EDU_A5_FACULTY","M365EDU_A5_STUDENT",
                     "ENTERPRISEPACK_GOV","ENTERPRISEPREMIUM_GOV"
                 )
@@ -82,6 +103,36 @@
             $rec.Confidence = 'Review'
             $rec.Tier       = 1
             $rec.Savings    = $userAnnualCost
+            $results.Add($rec)
+            return $results.ToArray()
+        }
+
+        # Disabled shared mailbox: size/archive guards (mirrors 020-SharedMailbox.ps1) --
+        # a mailbox at/over the 50 GB Plan 1 ceiling or carrying an active in-place archive
+        # still needs a Plan 2 (or Plan 1 + Archive add-on) license to retain that capacity/
+        # archive, so a full-savings removal or "swap to standalone MDO P1" rec would break
+        # the entitlement exactly as it would on an active shared mailbox.
+        $mbSizeMB = $ctx.MailboxSizeMB
+        $mbDisplay = if ($null -ne $mbSizeMB) { "${mbSizeMB} MB" } else { "unknown" }
+        if ($ctx.IsSharedMailbox -and $null -ne $mbSizeMB -and $mbSizeMB -ge 51200) {
+            $rec = [Recommendation]::new()
+            $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
+            $rec.Text       = "Account is disabled and converted to a shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive) or an E3/E5 suite. Exchange Plan 1 and Business Basic/Standard cap at 50 GB. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Savings    = 0
+            $rec.Confidence = 'High'
+            $rec.Tier       = 2
+            $results.Add($rec)
+            return $results.ToArray()
+        }
+        if ($ctx.IsSharedMailbox -and $ctx.ArchiveStatus -eq 'Active') {
+            $exo2Price = Get-SkuMonthlyPrice "EXCHANGEENTERPRISE"
+            $eoaPrice  = Get-SkuMonthlyPrice "EXCHANGE_ARCHIVE"
+            $rec = [Recommendation]::new()
+            $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
+            $rec.Text       = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($eoaPrice.ToString('N2'))/mo). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Savings    = 0
+            $rec.Confidence = 'High'
+            $rec.Tier       = 2
             $results.Add($rec)
             return $results.ToArray()
         }

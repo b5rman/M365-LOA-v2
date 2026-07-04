@@ -42,7 +42,7 @@ function Set-XlsCurrencyFormat {
     $lastCol = $Worksheet.Dimension.End.Column
     for ($c = 1; $c -le $lastCol; $c++) {
         $hdr = $Worksheet.Cells[1, $c].Text
-        if ($hdr -match 'Cost \(EUR\)|Price \(EUR\)|Amount \(EUR\)') {
+        if ($hdr -match 'Cost \(EUR\)|Price \(EUR\)|Amount \(EUR\)|Savings \(EUR\)') {
             $Worksheet.Column($c).Style.Numberformat.Format = [char]0x20AC + '#,##0.00'
         }
     }
@@ -494,8 +494,19 @@ function Export-LicenseOptimizationXlsx {
             $execWs.Cells[$eRow, 2].Value = $r.Category
             $execWs.Cells[$eRow, 3].Value = $r.Users
             $amtRaw = $r.'Annual Amount (EUR)'
-            if ($null -ne $amtRaw -and "$amtRaw".Trim() -match '\d') {
+            # Subscription Alert rows (Tier='Sub') repurpose these columns for
+            # non-money data -- Users holds a seat-count string like "487/497"
+            # and 'Annual Amount (EUR)' holds a lifecycle status like "Enabled"
+            # or "Enabled (Trial)" (see SummaryEngine.psm1's Sub addRow call /
+            # M365-Heatmap.ps1's $subAlerts parsing). A string such as "12/20"
+            # still contains digits, so the numeric-conversion path below would
+            # strip the "/" and misparse it as 1220 and stamp a garbled
+            # currency value -- write it as plain text instead.
+            $isSubAlertRow = ($r.Tier -eq 'Sub')
+            if (-not $isSubAlertRow -and $null -ne $amtRaw -and "$amtRaw".Trim() -match '\d') {
                 try { $execWs.Cells[$eRow, 4].Value = (ConvertTo-LoaDecimal $amtRaw); $execWs.Cells[$eRow, 4].Style.Numberformat.Format = [char]0x20AC + '#,##0.00' } catch {}
+            } elseif ($isSubAlertRow -and $null -ne $amtRaw -and "$amtRaw".Trim() -ne '') {
+                $execWs.Cells[$eRow, 4].Value = "$amtRaw"
             }
             $execWs.Cells[$eRow, 5].Value = $r.'Pct of Spend'
             $eRow++
