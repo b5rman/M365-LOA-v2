@@ -82,7 +82,14 @@
             'AAD_PREMIUM_P2'
         )
         $userAddOns = @($ctx.SkuList | Where-Object { $_ -in $atomicDefenderAddOns })
-        if ($userAddOns.Count -ge 2) {
+        # Single-claimant: when 085-SuiteInversion (Priority 85) already fired a
+        # savings-bearing SUITE_INVERSION on this user, the full-E5 upgrade claim
+        # subsumes the same stacked add-on euros this arbitrage would claim --
+        # firing both double-counts overlapping savings. E5_CONSOLIDATION (085's
+        # savings=0 variant) is deliberately NOT deferred to: it is a no-savings
+        # consolidation note, and the mini-suite arbitrage remains the actionable
+        # savings option alongside it (both-options directive).
+        if ($userAddOns.Count -ge 2 -and -not $priorResults.ContainsKey('SUITE_INVERSION')) {
             # Microsoft 365 E3 family only. The E3 "Microsoft Defender Suite" add-on
             # (IDENTITY_THREAT_PROTECTION) requires Microsoft 365 E3 as its base --
             # confirmed via Microsoft Learn (Defender XDR prerequisites; "Microsoft

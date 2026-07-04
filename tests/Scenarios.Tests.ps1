@@ -7454,3 +7454,48 @@ Describe 'Scenario evaluation -- 272-ExternalSharingReview' {
         }
     }
 }
+
+Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
+    BeforeAll {
+        $script:pr1Tenant = New-TestTenantContext
+        $script:p085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $script:p140 = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $script:p095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:p100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:p175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        $script:p090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:p070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+    }
+
+    Context 'Task 1 -- 085/140 double-claim' {
+        It '140 defers DEFENDER_REVIEW when 085 fired savings-bearing SUITE_INVERSION' {
+            # E3 34.90 + stack 25.10 (P2 7.80 + TI 4.30 + WDATP 5.20 + ATA 4.80 + ADALLOM 3.00)
+            # = 60.00 > E5 55.20 -> 085 fires SUITE_INVERSION; 140's stack arbitrage also
+            # positive (301.20/yr vs 124.80/yr) -> pre-fix both claim overlapping euros.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'AAD_PREMIUM_P2', 'THREAT_INTELLIGENCE', 'WIN_DEF_ATP', 'ATA', 'ADALLOM_STANDALONE')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $true
+                MdeP1 = $false; MdeP2OrBusiness = $true
+                Mdi = $true; MdcApps = $true
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:p085, $script:p140) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+        }
+        It '140 still fires DEFENDER_REVIEW alongside savings-0 E5_CONSOLIDATION' {
+            # Stack 12.10 (P2 7.80 + TI 4.30): 34.90+12.10=47.00 < 55.20 -> 085 fires
+            # E5_CONSOLIDATION (savings 0). 140 arbitrage: 145.20 vs 124.80 -> fires.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'AAD_PREMIUM_P2', 'THREAT_INTELLIGENCE')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $true
+                MdeP1 = $false; MdeP2OrBusiness = $false
+                Mdi = $false; MdcApps = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:p085, $script:p140) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 1
+        }
+    }
+}
