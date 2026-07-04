@@ -94,8 +94,10 @@ if (data === null || typeof data !== 'object' || Array.isArray(data)) {
       shapeErrors.push('"plan.Totals.UserCount" is missing');
     } else if (totals.UserCount === null) {
       shapeErrors.push('"plan.Totals.UserCount" must be a non-negative number, got null');
+    } else if (typeof totals.UserCount !== 'number') {
+      shapeErrors.push(`"plan.Totals.UserCount" must be a non-negative number, got ${typeof totals.UserCount} (${JSON.stringify(totals.UserCount)})`);
     } else {
-      const uc = Number(totals.UserCount);
+      const uc = totals.UserCount;
       if (!Number.isFinite(uc) || uc < 0) {
         shapeErrors.push(`"plan.Totals.UserCount" must be a non-negative number, got ${JSON.stringify(totals.UserCount)}`);
       }

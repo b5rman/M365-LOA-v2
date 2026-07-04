@@ -312,7 +312,8 @@ function Get-CompliancePosture {
                 continue
             }
             # Leading comma forces the empty-array else-branch to stay a real array rather than
-            # collapse to $null -- PowerShell 7.6.2 if/else tail-expression quirk (see
+            # collapse to $null -- a long-standing PowerShell behavior where output-collecting
+            # constructs (if/else, functions) flatten an empty array unless wrapped (see
             # 100-CopilotAdoption.ps1). Consumed below via foreach, which is null-safe either way,
             # but kept consistent so it doesn't silently break if this is ever consumed via
             # .Contains()/.Count instead.
