@@ -7543,4 +7543,29 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
         }
     }
+
+    Context 'Task 4 -- 095/100 Teams Premium double-claim' {
+        It 'AI_ADDON_OVERLAP defers when 095 claimed the TP SKU (organizer=0)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'Microsoft_Teams_Premium', 'Microsoft_365_Copilot')
+            $results = Invoke-Scenarios -Scenarios @($script:p095, $script:p100) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }).Count | Should -Be 0
+        }
+        It 'AI_ADDON_OVERLAP still fires when 095 did not run' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'Microsoft_Teams_Premium', 'Microsoft_365_Copilot')
+            $results = Invoke-Scenarios -Scenarios @($script:p100) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }).Count | Should -Be 1
+        }
+        It 'AI_OVERLAP_REVIEW (savings 0) still co-fires with a 095 TP claim when organizer>0' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'Microsoft_Teams_Premium', 'Microsoft_365_Copilot')
+            $ctx.TeamsMeetingsOrganized = 2
+            $results = Invoke-Scenarios -Scenarios @($script:p095, $script:p100) -Context $ctx -TenantContext $script:pr1Tenant
+            $rev = @($results | Where-Object { $_.Tag -eq 'AI_OVERLAP_REVIEW' })
+            $rev.Count | Should -Be 1
+            $rev[0].Savings | Should -Be 0
+        }
+    }
 }
