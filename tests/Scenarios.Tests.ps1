@@ -7498,4 +7498,22 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 1
         }
     }
+
+    Context 'Task 2 -- 140 recognizes DEFENDER_ENDPOINT_P2' {
+        It 'E3 + DEFENDER_ENDPOINT_P2 + AAD_PREMIUM_P2 fires DEFENDER_REVIEW with the P2 stack priced in' {
+            # Stack 12.30/mo (4.50 + 7.80) = 147.60/yr vs suite 124.80/yr -> delta 22.80.
+            # Pre-fix: DEFENDER_ENDPOINT_P2 not in the atomic list -> only 1 add-on -> no fire.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'DEFENDER_ENDPOINT_P2', 'AAD_PREMIUM_P2')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $false
+                MdeP1 = $false; MdeP2OrBusiness = $true
+                Mdi = $false; MdcApps = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:p140) -Context $ctx -TenantContext $script:pr1Tenant
+            $dr = @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })
+            $dr.Count | Should -Be 1
+            $dr[0].Savings | Should -Be 22.80
+        }
+    }
 }

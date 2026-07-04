@@ -75,7 +75,7 @@
         # MDE_LITE is a service-plan name (not a user-purchasable SKU), so it never
         # appears in $ctx.SkuList -- the actual P1 SKU is DEFENDER_ENDPOINT_P1.
         $atomicDefenderAddOns = @(
-            'MDATP_XPLAT', 'WIN_DEF_ATP', 'DEFENDER_ENDPOINT_P1',
+            'MDATP_XPLAT', 'WIN_DEF_ATP', 'DEFENDER_ENDPOINT_P1', 'DEFENDER_ENDPOINT_P2',
             'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE',
             'ATA',
             'ADALLOM_STANDALONE', 'ADALLOM_O365',
@@ -135,6 +135,12 @@
                     'THREAT_INTELLIGENCE' = 'Defender for Office 365 P2'
                     'MDATP_XPLAT'         = 'Defender for Endpoint P2'
                     'WIN_DEF_ATP'         = 'Defender for Endpoint P2'
+                    # DEFENDER_ENDPOINT_P2: carried by this repo's own alias table
+                    # (M365SkuData.json skuCoverageAliases -> WIN_DEF_ATP) and E5AddOns
+                    # list; a matching String ID row was NOT locatable in the Learn
+                    # licensing-service-plan-reference on 2026-07-04 -- kept for
+                    # internal consistency (inert if the partnumber never occurs).
+                    'DEFENDER_ENDPOINT_P2' = 'Defender for Endpoint P2'
                     'ATA'                 = 'Defender for Identity'
                     'ADALLOM_STANDALONE'  = 'Defender for Cloud Apps'
                     # ADALLOM_O365 (O365 Cloud App Security) intentionally NOT mapped here --
