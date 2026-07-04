@@ -1048,9 +1048,12 @@ Describe 'Scenario evaluation -- 095-Shelfware' {
             $r.Text | Should -Match 'Power BI admin usage metrics'
         }
 
-        It 'Demotes POWER_BI_PREMIUM_P to Review the same way' {
+        It 'Demotes PBI_PREMIUM_PER_USER to Review the same way' {
+            # Task 5 (2026-07-04): POWER_BI_PREMIUM_P was an undocumented literal
+            # mislabeled as PPU and has been retired from ExpensiveStandalone; the
+            # Microsoft-Learn-documented PPU String ID is PBI_PREMIUM_PER_USER.
             $ctx = New-BaseUserContext
-            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PREMIUM_P')
+            $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
             $results = Invoke-Scenarios -Scenarios @($script:scenario095) -Context $ctx -TenantContext $script:tenant
             $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
@@ -7451,6 +7454,226 @@ Describe 'Scenario evaluation -- 272-ExternalSharingReview' {
             $rec = $results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'D90'
+        }
+    }
+}
+
+Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
+    BeforeAll {
+        $script:pr1Tenant = New-TestTenantContext
+        $script:p085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $script:p140 = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $script:p095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:p100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:p175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        $script:p090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:p070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+    }
+
+    Context 'Task 1 -- 085/140 double-claim' {
+        It '140 defers DEFENDER_REVIEW when 085 fired savings-bearing SUITE_INVERSION' {
+            # E3 34.90 + stack 25.10 (P2 7.80 + TI 4.30 + WDATP 5.20 + ATA 4.80 + ADALLOM 3.00)
+            # = 60.00 > E5 55.20 -> 085 fires SUITE_INVERSION; 140's stack arbitrage also
+            # positive (301.20/yr vs 124.80/yr) -> pre-fix both claim overlapping euros.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'AAD_PREMIUM_P2', 'THREAT_INTELLIGENCE', 'WIN_DEF_ATP', 'ATA', 'ADALLOM_STANDALONE')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $true
+                MdeP1 = $false; MdeP2OrBusiness = $true
+                Mdi = $true; MdcApps = $true
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:p085, $script:p140) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+        }
+        It '140 still fires DEFENDER_REVIEW alongside savings-0 E5_CONSOLIDATION' {
+            # Stack 12.10 (P2 7.80 + TI 4.30): 34.90+12.10=47.00 < 55.20 -> 085 fires
+            # E5_CONSOLIDATION (savings 0). 140 arbitrage: 145.20 vs 124.80 -> fires.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'AAD_PREMIUM_P2', 'THREAT_INTELLIGENCE')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $true
+                MdeP1 = $false; MdeP2OrBusiness = $false
+                Mdi = $false; MdcApps = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:p085, $script:p140) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 1
+        }
+    }
+
+    Context 'Task 2 -- 140 recognizes DEFENDER_ENDPOINT_P2' {
+        It 'E3 + DEFENDER_ENDPOINT_P2 + AAD_PREMIUM_P2 fires DEFENDER_REVIEW with the P2 stack priced in' {
+            # Stack 12.30/mo (4.50 + 7.80) = 147.60/yr vs suite 124.80/yr -> delta 22.80.
+            # Pre-fix: DEFENDER_ENDPOINT_P2 not in the atomic list -> only 1 add-on -> no fire.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'DEFENDER_ENDPOINT_P2', 'AAD_PREMIUM_P2')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $false
+                MdeP1 = $false; MdeP2OrBusiness = $true
+                Mdi = $false; MdcApps = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:p140) -Context $ctx -TenantContext $script:pr1Tenant
+            $dr = @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })
+            $dr.Count | Should -Be 1
+            $dr[0].Savings | Should -Be 22.80
+        }
+    }
+
+    Context 'Task 3 -- 095 FlaggedSkus emission' {
+        It 'Teams Premium branch flags the TP SKU' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'Microsoft_Teams_Premium')
+            $results = Invoke-Scenarios -Scenarios @($script:p095) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'Microsoft_Teams_Premium'
+        }
+        It 'Visio/Project branch flags the Visio SKU' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT')
+            $results = Invoke-Scenarios -Scenarios @($script:p095) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'VISIOCLIENT'
+        }
+        It 'Generic branch flags the Power BI Pro SKU' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO')
+            $results = Invoke-Scenarios -Scenarios @($script:p095) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+        }
+    }
+
+    Context 'Task 4 -- 095/100 Teams Premium double-claim' {
+        It 'AI_ADDON_OVERLAP defers when 095 claimed the TP SKU (organizer=0)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'Microsoft_Teams_Premium', 'Microsoft_365_Copilot')
+            $results = Invoke-Scenarios -Scenarios @($script:p095, $script:p100) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }).Count | Should -Be 0
+        }
+        It 'AI_ADDON_OVERLAP still fires when 095 did not run' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'Microsoft_Teams_Premium', 'Microsoft_365_Copilot')
+            $results = Invoke-Scenarios -Scenarios @($script:p100) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }).Count | Should -Be 1
+        }
+        It 'AI_OVERLAP_REVIEW (savings 0) still co-fires with a 095 TP claim when organizer>0' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'Microsoft_Teams_Premium', 'Microsoft_365_Copilot')
+            $ctx.TeamsMeetingsOrganized = 2
+            $results = Invoke-Scenarios -Scenarios @($script:p095, $script:p100) -Context $ctx -TenantContext $script:pr1Tenant
+            $rev = @($results | Where-Object { $_.Tag -eq 'AI_OVERLAP_REVIEW' })
+            $rev.Count | Should -Be 1
+            $rev[0].Savings | Should -Be 0
+        }
+    }
+
+    Context 'Task 5 -- documented PPU literal PBI_PREMIUM_PER_USER' {
+        It '175 Path 3 fires on the Microsoft Learn PPU String ID' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:p175) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 145.20
+        }
+        It '095 generic branch treats a zero-activity PBI_PREMIUM_PER_USER holder as shelfware (Review)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:p095) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $r.Count | Should -Be 1
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Savings | Should -Be 249.60
+        }
+        It '175 PPU paths defer when 095 already claimed the PPU as shelfware' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'PBI_PREMIUM_PER_USER')
+            $ctx.EffectiveSkuSet.Add('POWER_BI_PRO') | Out-Null
+            $results = Invoke-Scenarios -Scenarios @($script:p095, $script:p175) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 0
+        }
+        It 'expensiveStandalone no longer carries the undocumented POWER_BI_PREMIUM_P literal' {
+            $script:minimalSkuData.ExpensiveStandalone.ContainsKey('POWER_BI_PREMIUM_P') | Should -BeFalse
+            $script:minimalSkuData.ExpensiveStandalone.ContainsKey('PBI_PREMIUM_PER_USER') | Should -BeTrue
+        }
+    }
+
+    Context 'Task 6 -- 175 defers to NO_ACTIVITY' {
+        It '175 returns nothing when 050 already claimed the user for full removal' {
+            $s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
+            # Arrange zero-activity exactly as the existing 220-VisioSeeded NO_ACTIVITY
+            # deference test does (tests/Scenarios.Tests.ps1:5976-5986) so 050 genuinely fires.
+            $ctx.HasAnyActivity = $false
+            $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 45; $ctx.IsDormant = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($s050, $script:p175) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }).Count | Should -BeGreaterOrEqual 1
+            @($results | Where-Object { $_.Tag -in @('PBI_REVIEW', 'PBI_OVERLAP') }).Count | Should -Be 0
+        }
+    }
+
+    Context 'Task 7 -- 090 modern Business Standard partnumber' {
+        It 'M365_BUSINESS_STANDARD with zero Teams activity fires TEAMS_UNBUNDLING with the no-Teams delta' {
+            # Mirror the Batch 2 090 arrangement (tests/Scenarios.Tests.ps1:6323-6333):
+            # HasTeamsEntitlement is a plain settable [bool] on [UserContext] (Classes.psm1:164),
+            # not derived from EffectiveSkuSet, and ActiveUser is the [object] lookup-row shape
+            # (Classes.psm1:69), not a bare boolean.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('M365_BUSINESS_STANDARD')
+            $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:p090) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 17.52
+        }
+    }
+
+    Context 'Task 8 -- 070 catches standalone Teams next to a Teams-bearing suite' {
+        It 'ENTERPRISEPACK + Microsoft_Teams_EEA_New fires DUPLICATE claiming the standalone' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'Microsoft_Teams_EEA_New')
+            $results = Invoke-Scenarios -Scenarios @($script:p070) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'Microsoft_Teams_EEA_New'
+            $r[0].Savings | Should -Be 88.80
+        }
+        It 'ENTERPRISEPACK + Microsoft_Teams_Enterprise_New fires DUPLICATE (friendly name + price wired)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'Microsoft_Teams_Enterprise_New')
+            $results = Invoke-Scenarios -Scenarios @($script:p070) -Context $ctx -TenantContext $script:pr1Tenant
+            $r = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'Microsoft_Teams_Enterprise_New'
+            $r[0].Savings | Should -Be 88.80
+        }
+    }
+
+    Context 'Task 9 -- final-review fixes: 095/240 Pro single-claimant' {
+        It '095 skips a Pro already claimed by 070 DUPLICATE (email-active, zero app activity)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'POWER_BI_PRO')
+            $ctx.EmailTotal = 50
+            $results = Invoke-Scenarios -Scenarios @($script:p070, $script:p095) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 0
+        }
+        It '240 defers when 095 already claimed the Pro as shelfware (MICROSOFT365_E5 base)' {
+            $s240 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO')
+            $results = Invoke-Scenarios -Scenarios @($script:p095, $s240) -Context $ctx -TenantContext $script:pr1Tenant
+            @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }).Count | Should -Be 0
         }
     }
 }

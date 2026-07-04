@@ -136,23 +136,37 @@
             $teamsPremiumSkus = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('TeamsPremiumSkus')) { $tenant.SkuData.TeamsPremiumSkus } else { @('Microsoft_Teams_Premium') }
             $matchedTeamsPremiumSku = $ctx.SkuList | Where-Object { $_ -in $teamsPremiumSkus } | Select-Object -First 1
             $hasTeamsPremium = [bool]$matchedTeamsPremiumSku
+            # Single-claimant: 095-Shelfware (Priority 95) claims the TP SKU's full annual
+            # cost as INACTIVE_ADDON when the user organized <3 meetings. Firing the
+            # savings-bearing AI_ADDON_OVERLAP on top double-counts the same euros
+            # (pre-existing bug found 2026-07-04). FlaggedSkus makes the check SKU-precise
+            # -- a Visio INACTIVE_ADDON must not suppress this branch. The savings=0
+            # AI_OVERLAP_REVIEW variant stays: complementary Copilot context, no euros.
+            $_tpClaimedByShelfware = $false
+            if ($hasTeamsPremium) {
+                $_tpClaimedByShelfware = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON') -Sku $matchedTeamsPremiumSku
+            }
             if ($hasTeamsPremium -and ($hasCopilotProd -or $hasCopilotBusiness)) {
                 $tpCost = Get-SkuMonthlyPrice $matchedTeamsPremiumSku
                 $tpAnnual = [math]::Round($tpCost * 12, 2)
-                $rec = [Recommendation]::new()
                 if ($ctx.TeamsMeetingsOrganized -eq 0) {
-                    $rec.Tag = 'AI_ADDON_OVERLAP'; $rec.Category = 'Copilot Adoption'
-                    $rec.Text = "Has both Teams Premium ($([char]0x20AC)$($tpCost.ToString('N2'))/mo) and Microsoft 365 Copilot. Copilot natively includes Teams Intelligent Recap, and this user organized 0 meetings (no Premium webinar/branding features used). Teams Premium may be redundant. Annual savings: $([char]0x20AC)$($tpAnnual.ToString('N2'))"
-                    $rec.Savings = $tpAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                    if (-not $_tpClaimedByShelfware) {
+                        $rec = [Recommendation]::new()
+                        $rec.Tag = 'AI_ADDON_OVERLAP'; $rec.Category = 'Copilot Adoption'
+                        $rec.Text = "Has both Teams Premium ($([char]0x20AC)$($tpCost.ToString('N2'))/mo) and Microsoft 365 Copilot. Copilot natively includes Teams Intelligent Recap, and this user organized 0 meetings (no Premium webinar/branding features used). Teams Premium may be redundant. Annual savings: $([char]0x20AC)$($tpAnnual.ToString('N2'))"
+                        $rec.Savings = $tpAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                        $results.Add($rec)
+                    }
                 } else {
+                    $rec = [Recommendation]::new()
                     $rec.Tag = 'AI_OVERLAP_REVIEW'; $rec.Category = 'Copilot Adoption'
                     $rec.Text = "Has both Teams Premium ($([char]0x20AC)$($tpCost.ToString('N2'))/mo) and Microsoft 365 Copilot. Copilot includes Teams Intelligent Recap. This user organized $($ctx.TeamsMeetingsOrganized) meeting(s) -- review whether Premium's advanced webinar branding is needed. Potential savings: $([char]0x20AC)$($tpCost.ToString('N2'))/mo ($([char]0x20AC)$($tpAnnual.ToString('N2'))/yr)."
                     # Savings stay 0: the user IS organizing meetings, so Teams Premium may be
                     # in legitimate use -- claiming the full annual cost would inflate the
                     # savings column for a Review-confidence finding (text says "potential").
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    $results.Add($rec)
                 }
-                $results.Add($rec)
             }
         }
 

@@ -44,6 +44,11 @@
 
         foreach ($sku in $ctx.SkuList) {
             if (-not $expensiveStandalone.ContainsKey($sku)) { continue }
+            # Single-claimant: 070-DuplicateDetection (Priority 70) may already have
+            # claimed this SKU's full annual cost as DUPLICATE/DUPLICATE_REVIEW
+            # (FlaggedSkus names it, e.g. a suite that already includes Power BI Pro).
+            # Firing shelfware on top would double-claim the same euros.
+            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $sku) { continue }
 
             # Teams Premium: organizer-driven. TP also carries genuine attendee-level
             # features (AI-generated chapters, personalized timeline markers, live-
@@ -68,6 +73,10 @@
                         $rec.Savings = $shelfCost; $rec.Confidence = 'High'
                     }
                     $rec.Tag = 'INACTIVE_ADDON'
+                    # Single-claimant metadata: name the SKU this branch claimed so later
+                    # scenarios (100 TP-overlap, 175 PPU paths) can defer SKU-precisely
+                    # instead of over-suppressing on the shared INACTIVE_ADDON tag.
+                    $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku) }
                     $results.Add($rec)
                 }
                 continue
@@ -101,6 +110,10 @@
                         $rec.Text = "Add-on license assigned; the activations report was unavailable for this run, so $targetProduct shelfware cannot be confirmed -- verify activation manually before reclaiming.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                         $rec.Savings = 0; $rec.Confidence = 'Review'
                     }
+                    # Single-claimant metadata: name the SKU this branch claimed so later
+                    # scenarios (100 TP-overlap, 175 PPU paths) can defer SKU-precisely
+                    # instead of over-suppressing on the shared INACTIVE_ADDON tag.
+                    $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku) }
                     $results.Add($rec)
                 }
                 continue
@@ -117,13 +130,17 @@
                 if ($shelfCost -le 0) { continue }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
-                if ($sku -eq 'POWER_BI_PRO' -or $sku -eq 'POWER_BI_PREMIUM_P') {
+                if ($sku -in @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')) {
                     $rec.Text = "Add-on license assigned but no app/SharePoint activity detected. Power BI Service usage is not captured by the reports this tool collects -- verify in the Power BI admin usage metrics before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                     $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
                 } else {
                     $rec.Text = "Add-on license assigned but no app/SharePoint activity detected.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                     $rec.Savings = $shelfCost; $rec.Confidence = 'High'
                 }
+                # Single-claimant metadata: name the SKU this branch claimed so later
+                # scenarios (100 TP-overlap, 175 PPU paths) can defer SKU-precisely
+                # instead of over-suppressing on the shared INACTIVE_ADDON tag.
+                $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku) }
                 $results.Add($rec)
             }
         }

@@ -605,7 +605,13 @@ function Initialize-SkuData {
         "PROJECTPREMIUM"      = "Planner and Project Plan 5"
         "PROJECTESSENTIALS"   = "Project Online Essentials"
         "POWER_BI_PRO"        = "Power BI Pro"
-        "POWER_BI_PREMIUM_P"  = "Power BI Premium Per User"
+        # PPU String ID per Microsoft Learn licensing-service-plan-reference is
+        # PBI_PREMIUM_PER_USER (GUID c1d032e0); the legacy repo literal
+        # POWER_BI_PREMIUM_PER_USER is kept for existing fixtures. The former
+        # POWER_BI_PREMIUM_P entry was an undocumented literal mislabeled as PPU
+        # (M365SkuData.json calls it capacity) -- removed 2026-07-04.
+        "POWER_BI_PREMIUM_PER_USER" = "Power BI Premium Per User"
+        "PBI_PREMIUM_PER_USER"      = "Power BI Premium Per User"
         "Microsoft_Teams_Premium" = "Teams Premium"
     }
 
@@ -982,6 +988,34 @@ function Get-AvailableDataTokens {
     return ,[string[]]$tokens.ToArray()
 }
 
+function Test-SkuClaimedByPrior {
+    <#
+    .SYNOPSIS
+        Single-claimant helper: returns $true when any rec under the given prior
+        tags carries Metadata.FlaggedSkus naming the SKU -- i.e. an earlier
+        scenario already claimed that SKU's euros and later savings-bearing
+        recs on the same SKU must defer.
+    .DESCRIPTION
+        Consolidates the loop previously copied inline in 100-CopilotAdoption.ps1
+        ($_tpClaimedByShelfware), 175-PowerBIReview.ps1 ($_ppuClaimedByShelfware
+        and $_proClaimedByDup), and 240-PowerBIProWaste.ps1 (the DUPLICATE
+        FlaggedSkus loop).
+    #>
+    param(
+        [Parameter(Mandatory)] $PriorResults,
+        [Parameter(Mandatory)] [string[]]$Tags,
+        [Parameter(Mandatory)] [string]$Sku
+    )
+    foreach ($tag in $Tags) {
+        if (-not $PriorResults.ContainsKey($tag)) { continue }
+        foreach ($rec in $PriorResults[$tag]) {
+            if ($rec.Metadata -and $rec.Metadata.ContainsKey('FlaggedSkus') -and
+                ([string[]]$rec.Metadata['FlaggedSkus']) -contains $Sku) { return $true }
+        }
+    }
+    return $false
+}
+
 function Test-DisabledForRemoval {
     <#
     .SYNOPSIS
@@ -1031,5 +1065,6 @@ Export-ModuleMember -Function @(
     'Initialize-SkuData',
     'Resolve-GroupMembersWithCache',
     'Get-AvailableDataTokens',
-    'Test-DisabledForRemoval'
+    'Test-DisabledForRemoval',
+    'Test-SkuClaimedByPrior'
 )

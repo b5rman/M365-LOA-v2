@@ -29,17 +29,13 @@
 
         # Single-claimant rule for the standalone Pro's savings: defer when an earlier
         # scenario already claimed it -- 070 DUPLICATE/DUPLICATE_REVIEW (FlaggedSkus
-        # metadata names POWER_BI_PRO when SuiteIncludes covers it) or 175 PBI_OVERLAP
-        # (its Path 3 claims the Pro cost; Path 2 cannot have fired here because it
-        # requires the user NOT to hold standalone Pro). Without this, the same Pro
-        # license was counted up to three times in per-user savings.
-        foreach ($dupTag in @('DUPLICATE', 'DUPLICATE_REVIEW')) {
-            if (-not $priorResults.ContainsKey($dupTag)) { continue }
-            foreach ($dupRec in $priorResults[$dupTag]) {
-                if ($dupRec.Metadata -and $dupRec.Metadata.ContainsKey('FlaggedSkus') -and
-                    ([string[]]$dupRec.Metadata['FlaggedSkus']) -contains 'POWER_BI_PRO') { return $null }
-            }
-        }
+        # metadata names POWER_BI_PRO when SuiteIncludes covers it), 095 INACTIVE_ADDON
+        # (FlaggedSkus names it when the generic shelfware branch claimed it as
+        # zero-activity), or 175 PBI_OVERLAP (its Path 3 claims the Pro cost; Path 2
+        # cannot have fired here because it requires the user NOT to hold standalone
+        # Pro). Without this, the same Pro license was counted up to three times in
+        # per-user savings.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON') -Sku 'POWER_BI_PRO') { return $null }
         if ($priorResults.ContainsKey('PBI_OVERLAP')) { return $null }
 
         $pbiPrice = Get-SkuMonthlyPrice 'POWER_BI_PRO'
