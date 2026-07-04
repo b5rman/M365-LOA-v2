@@ -1919,9 +1919,10 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $tenant = New-TestTenantContext
         $tenant.SkuData = $null
-        { Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant } | Should -Not -Throw
+        Mock Write-Log -ModuleName ScenarioEngine
         $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }) | Should -Not -BeNullOrEmpty
+        Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' } -Because 'the fallback must not silently error the whole scenario out'
     }
 }
 
@@ -4381,9 +4382,10 @@ Describe 'Scenario evaluation -- 280-UsageObservations FreeSkuSet fallback' {
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $tenant = New-TestTenantContext
         $tenant.SkuData = $null
-        { Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant } | Should -Not -Throw
+        Mock Write-Log -ModuleName ScenarioEngine
         $results = Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Tag -eq 'NO_APP_CLIENT' }) | Should -Not -BeNullOrEmpty
+        Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' } -Because 'the fallback must not silently error the whole scenario out'
     }
 }
 
