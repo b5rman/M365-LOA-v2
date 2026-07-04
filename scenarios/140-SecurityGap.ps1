@@ -114,6 +114,15 @@
             # planCapabilityAliases) alongside the modern MICROSOFT365_E3 partnumber.
             $isE3 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|MICROSOFT365_E3|Microsoft_365_E3)' }).Count -gt 0
             $isSPB = ($ctx.SkuList -contains 'SPB')
+            # F-series leg (PR2): the F5 Security Add-on attaches to Microsoft 365 F1
+            # and F3 bases -- verified 2026-07-04 against Microsoft's licensing news
+            # ("new F5 Security and Compliance offer") and the Teams add-on licensing
+            # doc. Repo partnumbers: M365_F1/M365_F1_COMM (M365 F1) and SPE_F1 (the
+            # String ID for Microsoft 365 F3). DESKLESSPACK (Office 365 F3) is
+            # deliberately excluded -- the eligibility statement names Microsoft 365
+            # F1/F3 only. SPE_F5_SECCOMP (adds the Purview side) is a follow-up for
+            # users also stacking compliance standalones, not built here.
+            $isFSeries = @($ctx.SkuList | Where-Object { $_ -in @('SPE_F1', 'M365_F1', 'M365_F1_COMM') }).Count -gt 0
             $suiteSku = $null
             $suiteName = $null
             if ($isE3) {
@@ -122,6 +131,9 @@
             } elseif ($isSPB) {
                 $suiteSku  = 'M365_DEFENDER_SUITE_BUSINESS'
                 $suiteName = 'Defender Suite for Business Premium'
+            } elseif ($isFSeries) {
+                $suiteSku  = 'SPE_F5_SEC'
+                $suiteName = "$(Resolve-SkuFriendlyName 'SPE_F5_SEC') (F1/F3 base)"
             }
             if ($suiteSku) {
                 # Suite-vs-stack capability map (internal tracking -- not user-visible text).

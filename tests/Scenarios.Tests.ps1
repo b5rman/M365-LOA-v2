@@ -7737,4 +7737,40 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
         }
     }
+
+    Context 'PR2 Task 3 -- 140 F-series leg' {
+        It 'M365 F3 (SPE_F1) + P2 + MDO P2 stack consolidates to F5 Security with the exact delta' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_F1', 'AAD_PREMIUM_P2', 'THREAT_INTELLIGENCE')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:q140) -Context $ctx -TenantContext $script:pr2Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 56.40
+            $r[0].Text | Should -BeLike '*F5 Security*'
+        }
+        It 'Office 365 F3 (DESKLESSPACK) is deliberately NOT an F5 base' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('DESKLESSPACK', 'AAD_PREMIUM_P2', 'THREAT_INTELLIGENCE')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:q140) -Context $ctx -TenantContext $script:pr2Tenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+        }
+        It 'An SPE_F5_SEC holder is not told to buy the suite again (Task 2 guard covers the F leg)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_F1', 'SPE_F5_SEC', 'AAD_PREMIUM_P2', 'THREAT_INTELLIGENCE')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:q140) -Context $ctx -TenantContext $script:pr2Tenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+        }
+    }
 }
