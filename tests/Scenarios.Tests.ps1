@@ -4952,7 +4952,7 @@ Describe 'Batch C -- missing-data guards' {
                 return $ctx
             }
         }
-        It 'Books full savings when ActivationsData IS available and no Visio activation seen (Batch 4b: demoted to Review, savings unchanged)' {
+        It 'Books the downgrade delta when ActivationsData IS available and no Visio activation is seen' {
             $results = Invoke-Scenarios -Scenarios @($script:s095) -Context (New-VisioCtx) -TenantContext $script:cTenant
             $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
             $r | Should -Not -BeNullOrEmpty
@@ -7801,6 +7801,28 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             $results = Invoke-Scenarios -Scenarios @($script:q175) -Context $ctx -TenantContext $t
             # Path 1 (Pro+capacity) and Path 3 (PPU+Pro) fire; Path 4 must not add a third rec
             @($results).Count | Should -Be 2
+        }
+    }
+
+    Context 'PR2 Task 5 -- final-review fixes' {
+        It 'Project + already-held Planner Plan 1 does not also suggest downgrading into it' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PROJECTPROFESSIONAL', 'PROJECT_P1')
+            $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and (([string[]]$_.Metadata['FlaggedSkus']) -contains 'PROJECTPROFESSIONAL') })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -BeLike '*already holds Planner Plan 1*'
+            $r[0].Text | Should -Not -BeLike '*Alternatively, a downgrade*'
+        }
+        It 'F3 + DEFENDER_SUITE_FLW + standalones does not fire the F5 Security arbitrage' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_F1', 'DEFENDER_SUITE_FLW', 'AAD_PREMIUM_P2', 'THREAT_INTELLIGENCE')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:q140) -Context $ctx -TenantContext $script:pr2Tenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
         }
     }
 }

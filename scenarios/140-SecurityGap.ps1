@@ -84,12 +84,15 @@
         $userAddOns = @($ctx.SkuList | Where-Object { $_ -in $atomicDefenderAddOns })
         # Already-owns guard: a user who already holds a consolidation-target suite
         # must not be told to buy one, and 230-DefenderOverlap (Priority 230) claims
-        # any leftover standalone add-ons as redundant with that suite -- firing the
-        # arbitrage here on top would double-claim the same add-on euros (same bug
-        # class as PR #5's 085/140 fix). KEEP-IN-SYNC with the consolidation targets
-        # this scenario recommends plus their EMS-E5 variant.
+        # the leftover standalone add-ons its capability map covers as redundant with
+        # that suite -- firing the arbitrage here on top would double-claim the same
+        # add-on euros (same bug class as PR #5's 085/140 fix). KEEP-IN-SYNC with the
+        # consolidation targets this scenario recommends plus their EMS-E5 variant.
+        # DEFENDER_SUITE_FLW's component list is identical to SPE_F5_SEC's (M365SkuData.json)
+        # so it is listed alongside it. M365_SECURITY_COMPLIANCE_FOR_FLW is deliberately
+        # NOT listed here -- it is only a partial cover (MDO+MDE, no Entra P2/MDI/MDCA).
         $coveringSuites = @('IDENTITY_THREAT_PROTECTION', 'IDENTITY_THREAT_PROTECTION_FOR_EMS_E5',
-                            'M365_DEFENDER_SUITE_BUSINESS', 'SPE_F5_SEC', 'SPE_F5_SECCOMP')
+                            'M365_DEFENDER_SUITE_BUSINESS', 'SPE_F5_SEC', 'SPE_F5_SECCOMP', 'DEFENDER_SUITE_FLW')
         $ownsCoveringSuite = @($ctx.SkuList | Where-Object { $_ -in $coveringSuites }).Count -gt 0
         # Single-claimant: when 085-SuiteInversion (Priority 85) already fired a
         # savings-bearing SUITE_INVERSION on this user, the full-E5 upgrade claim

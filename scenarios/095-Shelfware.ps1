@@ -130,7 +130,7 @@
 
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
-                    if ($activationsVerifiable -and $dgPrice -gt 0 -and -not $alreadyHoldsTarget) {
+                    if ($activationsVerifiable -and $dgPrice -gt 0 -and $dgAnnualSave -gt 0 -and -not $alreadyHoldsTarget) {
                         $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Options: (1) downgrade to $(Resolve-SkuFriendlyName $dgTarget) ($([char]0x20AC)$($dgPrice.ToString('N2'))/mo), which keeps the licensed web app -- saves $([char]0x20AC)$($dgAnnualSave.ToString('N2'))/yr; or (2) remove entirely ($([char]0x20AC)$($shelfCost.ToString('N2'))/yr) if the web app is also unused -- web usage cannot be verified with the reports this tool collects.$seededNote$swActNote"
                         $rec.Savings = $dgAnnualSave; $rec.Confidence = 'Review'
                     } elseif ($activationsVerifiable) {
@@ -138,7 +138,7 @@
                         if ($alreadyHoldsTarget) {
                             $rec.Text += " The user already holds $(Resolve-SkuFriendlyName $dgTarget), so removing this plan loses only the desktop client."
                         }
-                        if ($dgTarget -and $dgPrice -le 0) {
+                        if ($dgTarget -and $dgPrice -le 0 -and -not $alreadyHoldsTarget) {
                             $rec.Text += " Alternatively, a downgrade to $(Resolve-SkuFriendlyName $dgTarget) (keeps web-based use) may be worth considering -- no price is on file for that plan this run, so no savings are estimated for that path."
                         }
                         $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
