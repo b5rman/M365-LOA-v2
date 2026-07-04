@@ -41,7 +41,6 @@
         }
 
         # Path 2: PPU standalone + Pro via suite -> swap to cheaper PPU Add-On
-        $hasPpuStandalone = $hasPbiPPU
         $hasProViaSuite = ($ctx.EffectiveSkuSet.Contains("POWER_BI_PRO") -and -not $hasPbiPro)
         if ($hasPbiPPU -and $hasProViaSuite -and -not $_ppuClaimedByShelfware) {
             $ppuPrice = Get-SkuMonthlyPrice $matchedPpuSku
