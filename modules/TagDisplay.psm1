@@ -31,6 +31,7 @@ function Get-LoaTagDisplay {
         'ADMIN_REVIEW'         = 'Admin Review'
         'DUPLICATE'            = 'Duplicate Assignment'
         'DUPLICATE_REVIEW'     = 'Duplicate Review'
+        'DUPLICATE_PERSON'     = 'Duplicate Person Review'
         'FRONTLINE'            = 'Frontline Review'
         'FRONTLINE_RESCUE'     = 'Frontline Rescue'
         'FRONTLINE_BLOCKED'    = 'Frontline Review'
@@ -200,6 +201,7 @@ function Get-LoaTagDisplay {
         'SPO_PLAN_MISMATCH'='gold'; 'PBI_REVIEW'='gold'; 'E5_CONSOLIDATION'='gold'
         'USAGE_OBSERVATION'='gold'; 'NO_APP_CLIENT'='gold'; 'WEB_MOBILE_ONLY'='gold'
         'LOW_EXCHANGE'='gold'; 'LOW_TEAMS'='gold'; 'EXTERNAL_SHARING'='gold'
+        'DUPLICATE_PERSON'='gold'
         # Copilot — deep teal
         'COPILOT_WATCHLIST'='dteal'; 'COPILOT_PREREQUISITE'='dteal'; 'COPILOT_ACTIVE'='dteal'
         'COPILOT_STUDIO'='dteal'; 'COPILOT_SECURITY'='dteal'

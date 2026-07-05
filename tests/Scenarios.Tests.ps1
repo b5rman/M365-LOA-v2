@@ -40,8 +40,8 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 62 scenario files load successfully' {
-        $script:allScenarios.Count | Should -Be 62
+    It 'All 63 scenario files load successfully' {
+        $script:allScenarios.Count | Should -Be 63
     }
 
     It 'All scenarios have required keys' {
@@ -7827,10 +7827,11 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
     }
 }
 
-Describe 'PR3 -- new scenario: Teams standalone shelfware (2026-07-05)' {
+Describe 'PR3 -- new scenarios: Teams standalone shelfware + duplicate person (2026-07-05)' {
     BeforeAll {
         $script:pr3Tenant = New-TestTenantContext
         $script:r091 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $script:r072 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }
     }
 
     Context 'Task 1 -- 091 standalone Teams SKU shelfware' {
@@ -7889,6 +7890,54 @@ Describe 'PR3 -- new scenario: Teams standalone shelfware (2026-07-05)' {
             $results = Invoke-Scenarios -Scenarios @($scenario040, $script:r091) -Context $ctx -TenantContext $script:pr3Tenant
             ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 1 -Because 'DORMANT must actually fire for this test to prove anything'
             ($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be 0 -Because '091 must defer once DORMANT has fired'
+        }
+    }
+
+    Context 'Task 3 -- 072 duplicate person review' {
+        It 'Fires Review/savings-0 when DuplicateCandidateUpns is populated' {
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'other.jane@contoso.com'
+            $results = Invoke-Scenarios -Scenarios @($script:r072) -Context $ctx -TenantContext $script:pr3Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -BeLike '*other.jane@contoso.com*'
+            $r[0].Text | Should -BeLike '*Common names can coincidentally match*'
+        }
+        It 'Does not fire when DuplicateCandidateUpns is empty' {
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = ''
+            $results = Invoke-Scenarios -Scenarios @($script:r072) -Context $ctx -TenantContext $script:pr3Tenant
+            @($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }).Count | Should -Be 0
+        }
+        It 'Does not fire for guest accounts' {
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'other.jane@contoso.com'
+            $ctx.IsGuest = $true
+            $results = Invoke-Scenarios -Scenarios @($script:r072) -Context $ctx -TenantContext $script:pr3Tenant
+            @($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }).Count | Should -Be 0
+        }
+        It 'Does not fire for room/equipment mailboxes' {
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'other.jane@contoso.com'
+            $ctx.IsRoomOrEquipment = $true
+            $results = Invoke-Scenarios -Scenarios @($script:r072) -Context $ctx -TenantContext $script:pr3Tenant
+            @($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }).Count | Should -Be 0
+        }
+        It 'Defers when 040-Dormant (DORMANT) already fired, chained in one Invoke-Scenarios call' {
+            # Same chaining pattern as Task 1's equivalent test -- Invoke-Scenarios builds
+            # priorResults internally from the scenarios array evaluated in priority order.
+            # 040-Dormant fires on IsDormant=true (New-BaseUserContext already satisfies its
+            # other gates: IsRoomOrEquipment=false, IsAccountEnabled=true, IsSharedMailbox=
+            # false, IsLicensed=true, no DEVICE_ACCOUNT in priorResults).
+            $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'other.jane@contoso.com'
+            $ctx.IsDormant = $true
+            $results = Invoke-Scenarios -Scenarios @($scenario040, $script:r072) -Context $ctx -TenantContext $script:pr3Tenant
+            ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 1 -Because 'DORMANT must actually fire for this test to prove anything'
+            ($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }).Count | Should -Be 0 -Because '072 must defer once DORMANT has fired'
         }
     }
 }
