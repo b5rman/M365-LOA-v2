@@ -283,10 +283,10 @@ them automatically instead.
 
 ```powershell
 # Safe default: script stops and tells you what to install
-.\M365-LOA.ps1
+.\M365-LOA-v08.ps1
 
 # Auto-install missing required modules (CurrentUser scope)
-.\M365-LOA.ps1 -AutoInstallModules
+.\M365-LOA-v08.ps1 -AutoInstallModules
 ```
 
 ### Graph API Permissions
@@ -306,56 +306,62 @@ them automatically instead.
 
 ## Setup
 
-### Option 1 — App Registration (recommended for production)
+Authentication is certificate-based only — there is no interactive/browser login path.
+`Connection.psm1` throws immediately if it can't find a valid app registration + certificate,
+either from an auto-detected `LOA-Connection.json` or from explicit parameters.
+
+### Option 1 — App Registration (recommended, auto-detected config)
 
 Run `LOA-App-Registration-Setup.ps1` to create a dedicated app registration with
 certificate-based auth. This creates a `LOA-Connection.json` file that the main
-script auto-detects — no parameters needed.
+script auto-detects from one of 4 candidate paths — no parameters needed on every run.
 
 ```powershell
 # One-time setup (requires Global Admin)
 .\App registration\LOA-App-Registration-Setup.ps1
 
 # Then just run the report — connection config is auto-detected
-.\M365-LOA.ps1
+.\M365-LOA-v08.ps1
 ```
 
-### Option 2 — Interactive login (quick ad-hoc runs)
+### Option 2 — Explicit certificate parameters (ad-hoc runs, no `LOA-Connection.json`)
+
+Pass the app registration's identity and certificate directly — useful when running against
+a tenant you haven't set up `LOA-Connection.json` for yet.
 
 ```powershell
-# Signs in interactively via browser — no setup required
-.\M365-LOA.ps1
+.\M365-LOA-v08.ps1 -ClientId "xxx" -TenantId "yyy" -CertificateThumbprint "zzz"
 ```
 
 ## Usage
 
 ```powershell
 # Basic run (30-day lookback, output in current directory)
-.\M365-LOA.ps1
+.\M365-LOA-v08.ps1
 
 # Certificate auth with explicit parameters
-.\M365-LOA.ps1 -ClientId "xxx" -TenantId "yyy" -CertificateThumbprint "zzz"
+.\M365-LOA-v08.ps1 -ClientId "xxx" -TenantId "yyy" -CertificateThumbprint "zzz"
 
 # Custom lookback and output folder
-.\M365-LOA.ps1 -InactiveSignInDays 30 -OutputFolder "C:\Reports"
+.\M365-LOA-v08.ps1 -InactiveSignInDays 30 -OutputFolder "C:\Reports"
 
 # Keep UPNs hashed in usage reports (default unhides them)
-.\M365-LOA.ps1 -KeepHashedUPNs
+.\M365-LOA-v08.ps1 -KeepHashedUPNs
 
 # Run without Exchange Online (Graph-only mode)
-.\M365-LOA.ps1 -SkipEXO
+.\M365-LOA-v08.ps1 -SkipEXO
 
 # Delta report comparing against a previous run
-.\M365-LOA.ps1 -PriorReportPath "C:\Reports\M365_LicenseOptimization_20260201.csv"
+.\M365-LOA-v08.ps1 -PriorReportPath "C:\Reports\M365_LicenseOptimization_20260201.csv"
 
 # Custom pricing CSV (default: M365SkuPricing.csv alongside script)
-.\M365-LOA.ps1 -PricingCsvPath "C:\Pricing\custom_prices.csv"
+.\M365-LOA-v08.ps1 -PricingCsvPath "C:\Pricing\custom_prices.csv"
 
 # Reduce parallel downloads to avoid throttling on busy tenants
-.\M365-LOA.ps1 -MaxParallel 2
+.\M365-LOA-v08.ps1 -MaxParallel 2
 
 # Include disabled+unlicensed accounts, skip Excel output
-.\M365-LOA.ps1 -IncludeDisabledAccounts -NoExcel
+.\M365-LOA-v08.ps1 -IncludeDisabledAccounts -NoExcel
 ```
 
 ### Parameters
@@ -492,11 +498,37 @@ than 90 days. To refresh SKU friendly names:
 ## Project Structure
 
 ```
-M365-LOA.ps1    # Main audit script (~8400 lines)
-M365-Heatmap.ps1               # Interactive HTML dashboard generator
-M365-AssessmentDoc.ps1             # Word assessment report generator (calls generate-report.js)
-generate-report.js                       # Node.js docx builder (requires: npm install docx)
-M365-SummaryXLS.ps1                   # XLSX post-processor (customer-facing copy)
+M365-LOA-v08.ps1                         # v0.8 orchestrator -- imports modules, runs the
+                                          # per-user scenario engine, invokes post-processors
+modules/
+  Classes.psm1                           # Core types: UserContext, Recommendation
+  ScenarioEngine.psm1                    # Scenario loader/runner (Import-Scenarios, Invoke-Scenarios)
+  Helpers.psm1                           # Logging, Graph retry, SKU resolution, CSV-injection guards
+  Connection.psm1                        # Microsoft Graph + Exchange Online authentication
+  GraphCollection.psm1                   # Parallel usage-report + Copilot report download
+  SkuInventory.psm1                      # SKU maps, Cloud PC usage, pricing, license assignment states
+  ExoCollection.psm1                     # Exchange Online mailbox types, MDO policy coverage
+  EntraCollection.psm1                   # PIM roles, admin roles, CA policies, Intune device data
+  ComplianceCollection.psm1              # Purview: DLP policies, sensitivity labels, retention
+  UserContext.psm1                       # Builds the per-user UserContext from all lookups
+  ExcelWriter.psm1                       # 9-sheet XLSX workbook
+  OutputWriter.psm1                      # CSV row builder + export (formula-injection-safe)
+  SummaryEngine.psm1                     # Executive summary CSV + .txt report
+  TagDisplay.psm1                        # Shared tag label/colour maps (heatmap + remediation dashboard)
+  RemediationEngine.psm1                 # Phased remediation-plan engine (pure CSV transform, no Graph)
+scenarios/                               # 64 per-scenario .ps1 files, each returns a hashtable
+                                          # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
+remediation/
+  RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
+tests/                                   # 19 Pester test files, ~968 tests
+M365-Heatmap.ps1                         # Interactive HTML dashboard generator
+M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
+M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
+M365-RemediationPlan.ps1                 # Remediation dashboard HTML generator
+M365-RemediationDoc.ps1                  # Remediation proposal docx generator (calls remediation-doc.js)
+M365-MakeXLS.ps1                         # Standalone: regenerate XLSX from CSVs without re-running the audit
+generate-report.js                       # Node.js docx builder for the assessment report (requires: npm install docx)
+remediation-doc.js                       # Node.js docx builder for the remediation proposal
 M365SkuData.json                         # SKU reference data (names, suite maps, capabilities, aliases)
 M365SkuPricing.csv                       # SKU monthly prices (EUR) — editable CSV
 LOA_RulePack_M365.json                   # Manual audit checklist rules and documentation refs
