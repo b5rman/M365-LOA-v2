@@ -60,6 +60,9 @@
                 # choice. Confidence is Review until consultant confirms.
                 $rec.Text = "Has full Power BI Premium Per User ($([char]0x20AC)$($ppuPrice.ToString('N2'))/mo) and already gets Power BI Pro from their base suite. Swapping to the PPU Add-On ($([char]0x20AC)$($ppuAddonPrice.ToString('N2'))/mo), which layers Premium features on top of the included Pro, may be worth considering. Note: Microsoft permits PPU + Pro to coexist intentionally via the PPU add-on billing model -- verify the assignment is not deliberate before changing. Potential savings: $([char]0x20AC)$($ppuSavings.ToString('N2'))/mo ($([char]0x20AC)$($ppuAnnSavings.ToString('N2'))/yr)."
                 $rec.Savings = $ppuAnnSavings; $rec.Confidence = 'Review'; $rec.Tier = 2
+                # Single-claimant metadata: name the PPU whose delta this path claims
+                # so later scenarios can defer SKU-precisely (mirrors 095's plumbing).
+                $rec.Metadata = @{ FlaggedSkus = [string[]]@($matchedPpuSku) }
                 $results.Add($rec)
             }
         }
@@ -83,6 +86,9 @@
             # add-on billing). Lower confidence until consultant confirms intent.
             $rec.Text = "User has both Power BI Premium Per User and Power BI Pro. Premium Per User is a superset of Pro, so the separate Pro license appears removable. Note: Microsoft permits PPU + Pro to coexist intentionally via the PPU add-on billing model -- verify before removing. Annual savings if independent: $([char]0x20AC)$($pbiProCost.ToString('N2'))"
             $rec.Savings = $pbiProCost; $rec.Confidence = 'Review'; $rec.Tier = 2
+            # Single-claimant metadata: this path claims the standalone Pro's cost --
+            # 240-PowerBIProWaste defers SKU-precisely on this (was tag-level before).
+            $rec.Metadata = @{ FlaggedSkus = [string[]]@('POWER_BI_PRO') }
             $results.Add($rec)
         }
 

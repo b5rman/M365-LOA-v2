@@ -8496,3 +8496,271 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
         }
     }
 }
+
+# ============================================================
+# Follow-ups -- deference cleanup (2026-07-05)
+# Tracked in PR #6/#7 disclosures: 090/280 missing DORMANT_ADMIN +
+# AUTOMATION_ACCOUNT deference (040 emits these INSTEAD OF plain DORMANT),
+# 220-VisioSeeded double-claiming a Plan-1 already claimed by 095, and
+# 175's PBI_OVERLAP recs lacking FlaggedSkus for SKU-precise deference.
+# ============================================================
+Describe 'Follow-ups -- deference cleanup (2026-07-05)' {
+    BeforeAll {
+        $script:fuTenant = New-TestTenantContext
+        $script:f040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:f090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:f095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:f175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        $script:f220 = $script:allScenarios | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }
+        $script:f240 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }
+        $script:f280 = $script:allScenarios | Where-Object { $_.Tag -eq 'USAGE_OBSERVATION' }
+
+        # Automation-shaped dormant user: 040 emits AUTOMATION_ACCOUNT (Tier 1, full
+        # AnnualCost) INSTEAD OF plain DORMANT -- the sub-tag key is what downstream
+        # suppression lists must honor.
+        function script:New-AutomationDormantContext {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2026-07-01'
+            $ctx.EmailSend = 0; $ctx.TeamsTotal = 0
+            return $ctx
+        }
+    }
+
+    Context '090-TeamsUnbundling defers to 040 sub-tags' {
+        It '090 fires standalone for the same context when 040 did not run (non-vacuous baseline)' {
+            $ctx = script:New-AutomationDormantContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:f090) -Context $ctx -TenantContext $script:fuTenant
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 1
+        }
+
+        It '090 defers when 040 claimed the user as AUTOMATION_ACCOUNT' {
+            $ctx = script:New-AutomationDormantContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:f040, $script:f090) -Context $ctx -TenantContext $script:fuTenant
+            @($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 0
+        }
+
+        It '090 defers when 040 claimed the user as DORMANT_ADMIN' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+            $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+            $ctx.HasAnyActivity = $false; $ctx.HasRecentNonInteractive = $false
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:f040, $script:f090) -Context $ctx -TenantContext $script:fuTenant
+            @($results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 0
+        }
+    }
+
+    Context '280-UsageObservations defers to 040 sub-tags' {
+        It '280 fires LOW_EXCHANGE standalone for the same context when 040 did not run (non-vacuous baseline)' {
+            $ctx = script:New-AutomationDormantContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.Email = $true
+            $ctx.EmailIntensity = 'Low'
+            $ctx.EmailReceive = 5
+            $results = Invoke-Scenarios -Scenarios @($script:f280) -Context $ctx -TenantContext $script:fuTenant
+            @($results | Where-Object { $_.Tag -eq 'LOW_EXCHANGE' }).Count | Should -Be 1
+        }
+
+        It '280 stays silent when 040 claimed the user as AUTOMATION_ACCOUNT' {
+            $ctx = script:New-AutomationDormantContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.Email = $true
+            $ctx.EmailIntensity = 'Low'
+            $ctx.EmailReceive = 5
+            $results = Invoke-Scenarios -Scenarios @($script:f040, $script:f280) -Context $ctx -TenantContext $script:fuTenant
+            @($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -in @('LOW_EXCHANGE', 'NO_APP_CLIENT', 'WEB_MOBILE_ONLY', 'LOW_TEAMS') }).Count | Should -Be 0
+        }
+    }
+
+    Context '220-VisioSeeded single-claimant vs 095 INACTIVE_ADDON' {
+        It '220 fires standalone when 095 did not run (non-vacuous baseline)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1')
+            $results = Invoke-Scenarios -Scenarios @($script:f220) -Context $ctx -TenantContext $script:fuTenant
+            @($results | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }).Count | Should -Be 1
+        }
+
+        It '220 defers when 095 already claimed the Plan-1 as zero-activity shelfware' {
+            # 095's generic branch (no desktop/web/mobile/SP activity) claims
+            # VISIOONLINE_PLAN1's full annual cost with FlaggedSkus naming it; 220
+            # firing on top would claim the same euros a second time.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1')
+            $results = Invoke-Scenarios -Scenarios @($script:f095, $script:f220) -Context $ctx -TenantContext $script:fuTenant
+            $shelf = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $shelf.Count | Should -Be 1
+            ([string[]]$shelf[0].Metadata['FlaggedSkus']) | Should -Contain 'VISIOONLINE_PLAN1'
+            @($results | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }).Count | Should -Be 0
+        }
+
+        It '220 still fires when 095 claimed a DIFFERENT SKU (SKU-precise, not tag-level)' {
+            # User is web-active (so 095's generic zero-activity branch cannot fire
+            # for the Visio Plan 1) but holds a Teams Premium with 0 meetings organized
+            # -- 095 claims THAT SKU. 220's deference must not over-suppress on the
+            # shared INACTIVE_ADDON tag.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1', 'Microsoft_Teams_Premium')
+            $ctx.EmailTotal = 50; $ctx.UsesWeb = $true
+            $results = Invoke-Scenarios -Scenarios @($script:f095, $script:f220) -Context $ctx -TenantContext $script:fuTenant
+            $shelf = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $shelf.Count | Should -Be 1
+            ([string[]]$shelf[0].Metadata['FlaggedSkus']) | Should -Contain 'Microsoft_Teams_Premium'
+            @($results | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }).Count | Should -Be 1
+        }
+    }
+
+    Context '175 PBI_OVERLAP carries FlaggedSkus (SKU-precise single-claimant plumbing)' {
+        It 'Path 3 (PPU + standalone Pro) names POWER_BI_PRO in FlaggedSkus' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:f175) -Context $ctx -TenantContext $script:fuTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+        }
+
+        It 'Path 2 (PPU + Pro via suite) names the held PPU literal in FlaggedSkus' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'PBI_PREMIUM_PER_USER')
+            $ctx.EffectiveSkuSet.Add('POWER_BI_PRO') | Out-Null
+            $results = Invoke-Scenarios -Scenarios @($script:f175) -Context $ctx -TenantContext $script:fuTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'PBI_PREMIUM_PER_USER'
+        }
+
+        It '240 still defers to a Path 3 PBI_OVERLAP after the SKU-precise switch' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:f175, $script:f240) -Context $ctx -TenantContext $script:fuTenant
+            @($results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }).Count | Should -Be 0
+        }
+    }
+}
+
+
+# ============================================================
+# Follow-up: 230 EntraP2 capability extension (2026-07-05)
+# Verified against docs/Modern-Work-Plan-Comparison-Enterprise.pdf (June 2026):
+# Entra ID P2 is BUNDLED in M365 E5/E7, Defender Suite (=E5 Security/ITP),
+# EMS E5, Defender Suite FLW (SPE_F5_SEC) and Defender+Purview Suite FLW
+# (SPE_F5_SECCOMP) -- and NOT in Office 365 E5 (Entra Free only).
+# ENTRA_SUITE and ENTRA_ID_GOVERNANCE(_P2) are PREREQUISITE products (PDF
+# footnotes 14/15: Suite requires a P1/P2 base, Governance P2 REQUIRES P2)
+# -- next to those the standalone P2 is load-bearing, never redundant.
+# ============================================================
+Describe 'Follow-up -- 230 EntraP2 capability extension (2026-07-05)' {
+    BeforeAll {
+        $script:epTenant = New-TestTenantContext
+        $script:e200 = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
+        $script:e230 = $script:allScenarios | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
+        $script:e232 = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }
+    }
+
+    Context '230 flags standalone Entra P2 next to a bundling suite' {
+        It 'SPE_E5 + AAD_PREMIUM_P2 fires DEFENDER_OVERLAP at full P2 cost with FlaggedSkus' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'AAD_PREMIUM_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:e230) -Context $ctx -TenantContext $script:epTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
+            $r.Count | Should -Be 1
+            # AAD_PREMIUM_P2 = 7.80/mo in M365SkuPricing.csv -> 93.60/yr
+            $r[0].Savings | Should -Be 93.60
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'AAD_PREMIUM_P2'
+        }
+
+        It 'EMSPREMIUM + AAD_PREMIUM_P2 fires (EMS E5 bundles Entra P2 per the plan-comparison PDF)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EMSPREMIUM', 'AAD_PREMIUM_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:e230) -Context $ctx -TenantContext $script:epTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 93.60
+        }
+
+        It 'ENTERPRISEPREMIUM (O365 E5) + AAD_PREMIUM_P2 does NOT fire (O365 E5 carries Entra Free only)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPREMIUM', 'AAD_PREMIUM_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:e230) -Context $ctx -TenantContext $script:epTenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 0
+        }
+
+        It 'ENTRA_SUITE + AAD_PREMIUM_P2 does NOT fire (Suite is a prerequisite product, not a bundler)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTRA_SUITE', 'AAD_PREMIUM_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:e230) -Context $ctx -TenantContext $script:epTenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 0
+        }
+
+        It 'Existing Defender add-on legs still carry FlaggedSkus now (plumbing regression)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'ATP_ENTERPRISE')
+            $results = Invoke-Scenarios -Scenarios @($script:e230) -Context $ctx -TenantContext $script:epTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'ATP_ENTERPRISE'
+        }
+    }
+
+    Context '200 defers to 230 on bundling suites and guards the Governance P2 prerequisite' {
+        It '200 still fires for a bare standalone P2 (non-admin, no PIM/Risk-CA) -- baseline' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('AAD_PREMIUM_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:e200) -Context $ctx -TenantContext $script:epTenant
+            @($results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 1
+        }
+
+        It '200 stays silent when a P2-bundling suite is held (230 owns the full-removal claim)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'AAD_PREMIUM_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:e200, $script:e230) -Context $ctx -TenantContext $script:epTenant
+            @($results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 0
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 1
+        }
+
+        It '200 stays silent when Governance P2 is held (downgrade would break its Entra P2 prerequisite)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:e200) -Context $ctx -TenantContext $script:epTenant
+            @($results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 0
+        }
+    }
+
+    Context '232 Check 2 defers when 230 already claimed the P2' {
+        It 'SPE_E5 + P2 + Governance: 230 claims the P2, ENTRA_BUNDLE stays silent' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+            $results = Invoke-Scenarios -Scenarios @($script:e230, $script:e232) -Context $ctx -TenantContext $script:epTenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }).Count | Should -Be 0
+        }
+
+        It 'P2 + Governance WITHOUT a bundling suite: ENTRA_BUNDLE consolidation still fires -- baseline' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+            $results = Invoke-Scenarios -Scenarios @($script:e230, $script:e232) -Context $ctx -TenantContext $script:epTenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 0
+            @($results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }).Count | Should -Be 1
+        }
+    }
+}
+

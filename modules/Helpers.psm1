@@ -1016,6 +1016,37 @@ function Test-SkuClaimedByPrior {
     return $false
 }
 
+function Test-SkuBundlesEntraP2 {
+    <#
+    .SYNOPSIS
+        Returns $true when the SKU's bundle carries Entra ID P2 as a component --
+        i.e. removing a standalone AAD_PREMIUM_P2 next to it loses nothing.
+    .DESCRIPTION
+        Single source of truth for the Entra-P2-bundler classification shared by
+        200-EntraP2Downgrade (deference: a bundled P2 makes the downgrade rec
+        wrong) and 230-DefenderOverlap (the EntraP2 redundancy leg). Verified
+        against docs/Modern-Work-Plan-Comparison-Enterprise.pdf (June 2026, page
+        7): M365 E5/E7, Defender Suite (=E5 Security/IDENTITY_THREAT_PROTECTION),
+        EMS E5, Defender Suite FLW and Defender + Purview Suite FLW bundle Entra
+        ID P2; Office 365 E5 does NOT (Entra Free only). Derived from
+        M365SkuData.json planCapabilities EntraIdTier == 'P2' (Get-PlanCapabilities
+        resolves the no-Teams/EEA aliases) with PREREQUISITE products excluded:
+        ENTRA_SUITE requires an Entra P1/P2 base (Microsoft sells a separate
+        'Entra Suite Add-On for Entra ID P2'), and ENTRA_ID_GOVERNANCE(_P2)
+        REQUIRES Entra P1/P2 (PDF footnotes 14/15) -- next to those a standalone
+        P2 is load-bearing, not redundant. AAD_PREMIUM_P2 itself is the add-on
+        under test. ITP_FOR_EMS_E5 has no P2 capability entry by design (its
+        mandatory EMS E5 base carries the P2 and triggers on its own).
+    #>
+    param([Parameter(Mandatory)] [string]$Sku)
+    $entraP2NonBundlers = @('AAD_PREMIUM_P2', 'ENTRA_SUITE', 'Microsoft_Entra_Suite',
+                            'ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance',
+                            'ENTRA_ID_GOVERNANCE_P2', 'Microsoft_Entra_ID_Governance_P2')
+    if ($Sku -in $entraP2NonBundlers) { return $false }
+    $caps = Get-PlanCapabilities $Sku
+    return [bool]($caps -and $caps.EntraIdTier -eq 'P2')
+}
+
 function Get-DuplicateNameLookup {
     <#
     .SYNOPSIS
@@ -1107,5 +1138,6 @@ Export-ModuleMember -Function @(
     'Get-AvailableDataTokens',
     'Test-DisabledForRemoval',
     'Test-SkuClaimedByPrior',
+    'Test-SkuBundlesEntraP2',
     'Get-DuplicateNameLookup'
 )

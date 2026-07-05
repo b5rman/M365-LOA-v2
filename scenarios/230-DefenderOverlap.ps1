@@ -63,6 +63,16 @@
             'Office_365_w/o_Teams_Bundle_E5'
         )
 
+        # Suites whose bundle carries Entra ID P2 as a component. Classification lives
+        # in Helpers' Test-SkuBundlesEntraP2 (single source of truth shared with
+        # 200-EntraP2Downgrade's deference guard): planCapabilities EntraIdTier == 'P2'
+        # with prerequisite products (Entra Suite / Governance) excluded -- see the
+        # helper's doc comment for the plan-comparison-PDF verification detail.
+        $triggeringEntraP2 = [System.Collections.Generic.List[string]]::new()
+        foreach ($heldSku in $ctx.SkuList) {
+            if (Test-SkuBundlesEntraP2 $heldSku) { [void]$triggeringEntraP2.Add($heldSku) }
+        }
+
         # Add-on -> the specific capability it delivers (mirrors 140-SecurityGap's
         # $atomicCovers naming).
         $addOnCapability = @{
@@ -72,6 +82,7 @@
             'MDATP_XPLAT'         = 'MdeP2'
             'ATA'                 = 'Mdi'
             'ADALLOM_STANDALONE'  = 'Mdca'
+            'AAD_PREMIUM_P2'      = 'EntraP2'
         }
         # Suite -> set of capabilities it genuinely covers.
         $fullStackCaps = @('MdoP1','MdoP2','MdeP2','Mdi','Mdca')
@@ -79,7 +90,7 @@
 
         $triggeringFullStack = @($ctx.SkuList | Where-Object { $_ -in $e5FullStackSuites })
         $triggeringMdoOnly   = @($ctx.SkuList | Where-Object { $_ -in $o365E5MdoOnlySuites })
-        if ($triggeringFullStack.Count -eq 0 -and $triggeringMdoOnly.Count -eq 0) { return $null }
+        if ($triggeringFullStack.Count -eq 0 -and $triggeringMdoOnly.Count -eq 0 -and $triggeringEntraP2.Count -eq 0) { return $null }
 
         # Union of capabilities actually covered by whatever the user holds, plus which
         # suite name(s) to cite per capability (prefers the full-stack suite name when
@@ -98,13 +109,20 @@
                 $capSourceSuites[$cap] = $triggeringMdoOnly
             }
         }
+        # EntraP2 has its own trigger group (capability-derived above): the full-stack
+        # list is Defender-scoped and would wrongly exclude EMS E5, which bundles Entra
+        # P2 but none of the MDE/MDO capabilities.
+        if ($triggeringEntraP2.Count -gt 0) {
+            [void]$coveredCaps.Add('EntraP2')
+            $capSourceSuites['EntraP2'] = @($triggeringEntraP2)
+        }
 
         # Standalone Defender add-ons that at least one triggering suite covers. Friendly
-        # name is resolved via Resolve-SkuFriendlyName (reads M365SkuData.json) — single
+        # name is resolved via Resolve-SkuFriendlyName (reads M365SkuData.json) -- single
         # source of truth, avoids drift from hardcoded labels (prior versions had
         # WIN_DEF_ATP / MDATP_XPLAT P1 / P2 swapped, surfacing wrong tier names in
         # user-facing rec text).
-        # INTENTIONAL EXCLUSIONS (do NOT add these — they are valid alongside E5):
+        # INTENTIONAL EXCLUSIONS (do NOT add these -- they are valid alongside E5):
         #   MDVM Premium add-on: E5 includes MDVM Core only; Premium tier (firmware/cert/browser assessments) requires standalone add-on + MDE P2 prerequisite
         #   Defender Experts for Hunting / XDR: managed service, not a software overlap; requires E5/MDE P2 as prerequisite
         #   Standalone MDO held unassigned at tenant level: legitimately purchased to license shared mailboxes (never appears in a user's SkuList)
@@ -129,6 +147,9 @@
                 $rec.Tag = 'DEFENDER_OVERLAP'
                 $rec.Text = "Standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) assigned alongside $triggeringNames, which already includes this capability. The add-on appears redundant -- the standalone license may be removable. Potential annual savings: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"
                 $rec.Savings = $addOnAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                # Single-claimant metadata: name the claimed SKU so later scenarios
+                # (e.g. 232's ENTRA_BUNDLE consolidation path) can defer SKU-precisely.
+                $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku) }
                 $results.Add($rec)
             }
         }
