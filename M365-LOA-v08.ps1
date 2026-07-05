@@ -414,6 +414,9 @@ foreach ($u in $allUPNs) {
     }
 }
 
+# -- Pre-compute duplicate-DisplayName clusters (rehire/leaver artifacts, dual admin accounts) --
+$preDuplicateNames = Get-DuplicateNameLookup -LkpUserObj $SkuInventoryData.LkpUserObj -LkpMailboxType $SkuInventoryData.LkpMailboxType -UserLicenseMap $SkuInventoryData.UserLicenseMap
+
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
 $userCount = 0; $recCount = 0; $userFailCount = 0; $userSkipCount = 0
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -444,6 +447,13 @@ foreach ($upn in $allUPNs) {
             $ctx.MdoCoverageNonBuiltIn = $preMdo[$upn].NonBuiltIn
             $ctx.MdoPolicySummary = $preMdo[$upn].Summary
         }
+
+        # -- Duplicate-DisplayName candidates (pre-computed) --
+        $_dupKey = if ($ctx.DisplayName) { ($ctx.DisplayName.Trim().ToLowerInvariant() -replace '\s+', ' ') } else { $null }
+        $ctx.DuplicateCandidateUpns = if ($_dupKey -and $preDuplicateNames.ContainsKey($_dupKey)) {
+            (($preDuplicateNames[$_dupKey] | Where-Object { $_ -ne $upn }) | Sort-Object) -join "; "
+        } else { "" }
+
         # Shared mailbox domain validation for MDO
         if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn -and $ExoData.MdoPolicyDomains) {
             $userPrimarySmtp = if ($SkuInventoryData.LkpMailboxPrimarySmtp -and $SkuInventoryData.LkpMailboxPrimarySmtp.ContainsKey($upn)) { $SkuInventoryData.LkpMailboxPrimarySmtp[$upn] } else { $upn }

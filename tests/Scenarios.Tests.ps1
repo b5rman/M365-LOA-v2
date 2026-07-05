@@ -1,4 +1,4 @@
-# Scenarios.Tests.ps1 — Pester tests for scenario files (contract + basic logic)
+# Scenarios.Tests.ps1 -- Pester tests for scenario files (contract + basic logic)
 using module ..\modules\Classes.psm1
 
 BeforeAll {
@@ -40,8 +40,8 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 61 scenario files load successfully' {
-        $script:allScenarios.Count | Should -Be 61
+    It 'All 63 scenario files load successfully' {
+        $script:allScenarios.Count | Should -Be 63
     }
 
     It 'All scenarios have required keys' {
@@ -106,7 +106,7 @@ Describe 'Scenario contract compliance' {
     }
 }
 
-Describe 'Scenario evaluation — unlicensed user returns null' {
+Describe 'Scenario evaluation -- unlicensed user returns null' {
     It 'No scenario fires for unlicensed users' {
         $ctx = [UserContext]::new()
         $ctx.UPN = 'nolicense@contoso.com'
@@ -128,7 +128,7 @@ Describe 'Scenario evaluation — unlicensed user returns null' {
     }
 }
 
-Describe 'Scenario evaluation — disabled account' {
+Describe 'Scenario evaluation -- disabled account' {
     It '010-DisabledAccount fires for disabled licensed user' {
         $ctx = [UserContext]::new()
         $ctx.UPN = 'disabled@contoso.com'
@@ -145,7 +145,7 @@ Describe 'Scenario evaluation — disabled account' {
     }
 }
 
-Describe 'Scenario evaluation — 050-NoActivity' {
+Describe 'Scenario evaluation -- 050-NoActivity' {
     It 'Fires for licensed enabled user with zero activity and valid sign-in' {
         $ctx = [UserContext]::new()
         $ctx.UPN = 'idle@contoso.com'
@@ -180,7 +180,7 @@ Describe 'Scenario evaluation — 050-NoActivity' {
     }
 }
 
-Describe 'Scenario evaluation — 090-TeamsUnbundling' {
+Describe 'Scenario evaluation -- 090-TeamsUnbundling' {
     It 'Does not fire for shared mailboxes' {
         $ctx = [UserContext]::new()
         $ctx.UPN = 'shared@contoso.com'
@@ -2051,7 +2051,7 @@ Describe 'Scenario evaluation -- 230-DefenderOverlap' {
 
     It 'Surfaces correct tier name when E5 user has standalone MDATP_XPLAT (MDE P2, not P1)' {
         # Regression test for the WIN_DEF_ATP / MDATP_XPLAT P1/P2 swap bug. Pre-fix the
-        # scenario hardcoded MDATP_XPLAT as "Defender for Endpoint Plan 1" — wrong: per
+        # scenario hardcoded MDATP_XPLAT as "Defender for Endpoint Plan 1" -- wrong: per
         # Microsoft Learn licensing-service-plan-reference, MDATP_XPLAT is MDE P2 and
         # WIN_DEF_ATP has no tier marker. Now the rec text resolves names via
         # Resolve-SkuFriendlyName so the JSON canonical naming is the single source of truth.
@@ -7823,6 +7823,216 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             }
             $results = Invoke-Scenarios -Scenarios @($script:q140) -Context $ctx -TenantContext $script:pr2Tenant
             @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+        }
+    }
+}
+
+Describe 'PR3 -- new scenarios: Teams standalone shelfware + duplicate person (2026-07-05)' {
+    BeforeAll {
+        $script:pr3Tenant = New-TestTenantContext
+        $script:r091 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $script:r273 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }
+    }
+
+    Context 'Task 1 -- 091 standalone Teams SKU shelfware' {
+        It 'Standalone Teams Enterprise with 0 Teams, 0 email, no web use books full reclaim' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:r091) -Context $ctx -TenantContext $script:pr3Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+            $r.Count | Should -Be 1
+            $r[0].Tier | Should -Be 1
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -BeLike '*0 Teams activity*'
+            $r[0].Text | Should -BeLike '*Reclaiming*'
+        }
+        It 'Standalone Teams EEA with 0 Teams but active email demotes to Review, savings 0' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_EEA_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 12; $ctx.UsesWeb = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:r091) -Context $ctx -TenantContext $script:pr3Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+            $r.Count | Should -Be 1
+            $r[0].Tier | Should -Be 2
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -BeLike '*bundled Exchange Online Kiosk*'
+        }
+        It 'Standalone Teams SKU with 0 Teams/email/web but active OneDrive demotes to Review, savings 0' {
+            # Both standalone Teams SKUs also bundle OneDrive for Business (Basic 2) --
+            # a user active only on OneDrive must not sail through to full reclaim.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false; $ctx.ODTotal = 5
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:r091) -Context $ctx -TenantContext $script:pr3Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+            $r.Count | Should -Be 1
+            $r[0].Tier | Should -Be 2
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Savings | Should -Be 0
+        }
+        It 'Standalone Teams SKU with nonzero Teams activity does not fire' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+            $ctx.TeamsTotal = 5
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:r091) -Context $ctx -TenantContext $script:pr3Tenant
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be 0
+        }
+        It 'Suite holder (not standalone Teams SKU) does not fire' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:r091) -Context $ctx -TenantContext $script:pr3Tenant
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be 0
+        }
+        It 'Does not fire when ActiveUser is unset (user not in the active-user report)' {
+            # Parity guard (Fix 5): 091 must not book savings on a user whose data
+            # wasn't actually measured, same rationale as 090-TeamsUnbundling's
+            # ActiveUser guard. New-BaseUserContext leaves ActiveUser unset ($null).
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false
+            $results = Invoke-Scenarios -Scenarios @($script:r091) -Context $ctx -TenantContext $script:pr3Tenant
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be 0
+        }
+        It 'Defers when 040-Dormant (DORMANT) already fired, chained in one Invoke-Scenarios call' {
+            # Invoke-Scenarios has no -PriorResults parameter -- it builds priorResults
+            # internally as each scenario in the array evaluates in priority order (confirmed
+            # pattern: tests/Scenarios.Tests.ps1's existing 235+265 chained test, ~line 3724).
+            # 040-Dormant's own gates (verified in scenarios/040-Dormant.ps1): IsDormant=true,
+            # IsRoomOrEquipment=false, IsAccountEnabled=true, IsSharedMailbox=false,
+            # IsLicensed=true, no DEVICE_ACCOUNT in priorResults -- New-BaseUserContext's
+            # defaults already satisfy all but IsDormant.
+            $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false
+            $ctx.IsDormant = $true
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($scenario040, $script:r091) -Context $ctx -TenantContext $script:pr3Tenant
+            ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 1 -Because 'DORMANT must actually fire for this test to prove anything'
+            ($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be 0 -Because '091 must defer once DORMANT has fired'
+        }
+        It 'Defers when 070-DuplicateDetection already claimed the standalone Teams SKU, chained in one Invoke-Scenarios call' {
+            # SPE_E3's SuiteIncludes contains TEAMS1 (M365SkuData.json), and
+            # Microsoft_Teams_Enterprise_New aliases to TEAMS1 via skuCoverageAliases --
+            # so co-holding both fires 070's DUPLICATE with Metadata.FlaggedSkus
+            # naming the standalone SKU. 091 must not book that same SKU's cost again.
+            $scenario070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' -or $_.Tag -eq 'DUPLICATE_REVIEW' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'Microsoft_Teams_Enterprise_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($scenario070, $script:r091) -Context $ctx -TenantContext $script:pr3Tenant
+            ($results | Where-Object { $_.Tag -eq 'DUPLICATE' -or $_.Tag -eq 'DUPLICATE_REVIEW' }).Count | Should -Be 1 -Because '070 must actually fire for this test to prove anything'
+            ($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be 0 -Because '091 must defer once 070 already claimed the standalone Teams SKU'
+        }
+    }
+
+    Context 'Task 3 -- 273 (formerly 072) duplicate person review' {
+        It 'Fires Review/savings-0 when DuplicateCandidateUpns is populated' {
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'other.jane@contoso.com'
+            $results = Invoke-Scenarios -Scenarios @($script:r273) -Context $ctx -TenantContext $script:pr3Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -BeLike '*other.jane@contoso.com*'
+            $r[0].Text | Should -BeLike '*Common names can coincidentally match*'
+        }
+        It 'Does not fire when DuplicateCandidateUpns is empty' {
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = ''
+            $results = Invoke-Scenarios -Scenarios @($script:r273) -Context $ctx -TenantContext $script:pr3Tenant
+            @($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }).Count | Should -Be 0
+        }
+        It 'Does not fire for guest accounts' {
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'other.jane@contoso.com'
+            $ctx.IsGuest = $true
+            $results = Invoke-Scenarios -Scenarios @($script:r273) -Context $ctx -TenantContext $script:pr3Tenant
+            @($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }).Count | Should -Be 0
+        }
+        It 'Does not fire for room/equipment mailboxes' {
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'other.jane@contoso.com'
+            $ctx.IsRoomOrEquipment = $true
+            $results = Invoke-Scenarios -Scenarios @($script:r273) -Context $ctx -TenantContext $script:pr3Tenant
+            @($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }).Count | Should -Be 0
+        }
+        It 'Defers when 040-Dormant (DORMANT) already fired, chained in one Invoke-Scenarios call' {
+            # Same chaining pattern as Task 1's equivalent test -- Invoke-Scenarios builds
+            # priorResults internally from the scenarios array evaluated in priority order.
+            # 040-Dormant fires on IsDormant=true (New-BaseUserContext already satisfies its
+            # other gates: IsRoomOrEquipment=false, IsAccountEnabled=true, IsSharedMailbox=
+            # false, IsLicensed=true, no DEVICE_ACCOUNT in priorResults).
+            $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'other.jane@contoso.com'
+            $ctx.IsDormant = $true
+            $results = Invoke-Scenarios -Scenarios @($scenario040, $script:r273) -Context $ctx -TenantContext $script:pr3Tenant
+            ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 1 -Because 'DORMANT must actually fire for this test to prove anything'
+            ($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }).Count | Should -Be 0 -Because 'DUPLICATE_PERSON must defer once DORMANT has fired'
+        }
+        It 'Defers when 040-Dormant fires AUTOMATION_ACCOUNT (not the plain DORMANT tag), chained in one Invoke-Scenarios call' {
+            # Regression for the CodeRabbit finding on PR #7: 040-Dormant emits
+            # AUTOMATION_ACCOUNT or DORMANT_ADMIN INSTEAD OF the base DORMANT tag for
+            # those sub-cases (they "win over base" per 040's own logic) -- so a
+            # deference check that only tests for DORMANT misses them. This test uses
+            # 040's HasRecentNonInteractive branch (scenarios/040-Dormant.ps1): fires
+            # AUTOMATION_ACCOUNT when IsDormant=true, HasRecentNonInteractive=true,
+            # HasAnyActivity=false, and -not IsGuest -- all satisfied by
+            # New-BaseUserContext plus the two overrides below.
+            $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'other.jane@contoso.com'
+            $ctx.IsDormant = $true
+            $ctx.HasRecentNonInteractive = $true
+            $results = Invoke-Scenarios -Scenarios @($scenario040, $script:r273) -Context $ctx -TenantContext $script:pr3Tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 1 -Because 'AUTOMATION_ACCOUNT must actually fire for this test to prove anything'
+            ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0 -Because '040 emits AUTOMATION_ACCOUNT INSTEAD OF the base DORMANT tag for this sub-case'
+            ($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }).Count | Should -Be 0 -Because 'DUPLICATE_PERSON must defer once AUTOMATION_ACCOUNT has fired'
+        }
+        It 'Defers when 028-DeviceAccount (DEVICE_ACCOUNT) already fired, chained in one Invoke-Scenarios call' {
+            # Same chaining pattern as the DORMANT-chain test above -- 028's gates
+            # (verified in scenarios/028-DeviceAccount.ps1): IsLicensed=true,
+            # IsAccountEnabled=true, -not IsAdmin, -not IsSharedMailbox/IsRoomOrEquipment,
+            # SkuList containing ONLY device-class SKUs (INTUNE_A_D anchor). Kiosk/device
+            # fleets routinely share identical display names (e.g. "Reception iPad" x3),
+            # which Get-DuplicateNameLookup would cluster -- DUPLICATE_PERSON must not
+            # fire noisy false recs on them.
+            $scenario028 = $script:allScenarios | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('INTUNE_A_D')
+            $ctx.DuplicateCandidateUpns = 'other.kiosk@contoso.com'
+            $results = Invoke-Scenarios -Scenarios @($scenario028, $script:r273) -Context $ctx -TenantContext $script:pr3Tenant
+            ($results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }).Count | Should -Be 1 -Because 'DEVICE_ACCOUNT must actually fire for this test to prove anything'
+            ($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }).Count | Should -Be 0 -Because 'DUPLICATE_PERSON must defer once DEVICE_ACCOUNT has fired'
+        }
+        It 'Defers when 010-DisabledAccount fires INACTIVE_HOLD (not just the plain DISABLED_ACCOUNT tag), chained in one Invoke-Scenarios call' {
+            # Test-DisabledForRemoval (Helpers.psm1) matches DISABLED_ACCOUNT,
+            # DISABLED_ACCOUNT_REVIEW, DISABLED_SHARED_MAILBOX, and INACTIVE_HOLD -- pins
+            # the fix-round correction (072 previously checked only the raw DISABLED_ACCOUNT
+            # key, which happened to catch this tag by name but not the other three
+            # variants). INACTIVE_HOLD fires on IsAccountEnabled=false, IsLicensed=true,
+            # IsRoomOrEquipment=false, IsSharedMailbox=false, IsLitigationHold=true
+            # (verified in scenarios/010-DisabledAccount.ps1's litigation-hold branch).
+            $scenario010 = $script:allScenarios | Where-Object { $_.Priority -eq 10 }
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'other.jane@contoso.com'
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLitigationHold = $true
+            $results = Invoke-Scenarios -Scenarios @($scenario010, $script:r273) -Context $ctx -TenantContext $script:pr3Tenant
+            ($results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' }).Count | Should -Be 1 -Because 'INACTIVE_HOLD must actually fire for this test to prove anything'
+            ($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }).Count | Should -Be 0 -Because 'DUPLICATE_PERSON must defer once INACTIVE_HOLD has fired'
         }
     }
 }
