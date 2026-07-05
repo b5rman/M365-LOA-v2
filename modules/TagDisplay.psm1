@@ -109,6 +109,7 @@ function Get-LoaTagDisplay {
         'SPO_PLAN_MISMATCH'    = 'SharePoint Underutilization'
         'AUDIO_CONF_SHELFWARE' = 'Inactive Audio Conferencing'
         'E3_TO_E1'             = 'E3 to E1 Review'
+        'EXO_ONLY_DOWNGRADE'   = 'Exchange-Only Downgrade'
         'BIZ_PREMIUM_WASTE'    = 'Business Premium Review'
         'F3_TO_F1'             = 'F3 to F1 Review'
         'STALE_ACTIVATION'     = 'Stale Activation'
@@ -184,6 +185,7 @@ function Get-LoaTagDisplay {
         'FRANKENSTEIN_BUNDLE'='purple'; 'INACTIVE_ADDON'='purple'
         'BIZ_DOWNGRADE'='purple'; 'BIZ_BASIC_REVIEW'='purple'; 'BIZ_PREMIUM_WASTE'='purple'
         'E3_TO_E1'='purple'; 'F3_TO_F1'='purple'; 'EXO_RIGHTSIZE'='purple'; 'EXO_KIOSK'='purple'
+        'EXO_ONLY_DOWNGRADE'='purple'
         'ENTRA_P2_DOWNGRADE'='purple'; 'STANDALONE_APPS'='purple'
         'STALE_ACTIVATION'='purple'; 'NEVER_ACTIVATED'='purple'
         # Tier 2 — steel (duplicates / overlaps / bundles)

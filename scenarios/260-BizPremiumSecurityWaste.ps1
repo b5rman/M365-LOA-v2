@@ -37,12 +37,17 @@
         )
         if (@($ctx.SkuList | Where-Object { $_ -in $standaloneSecurityAddOns }).Count -gt 0) { return $null }
 
-        # Suppress if already flagged
+        # Suppress if already flagged. EXO_ONLY_DOWNGRADE (256, Priority 256, runs before this
+        # scenario's Priority 260) added 2026-07-05: an email-only Business Premium user was
+        # claimed by 256 (SPB -> Exchange Plan 1) and then again by this scenario (SPB ->
+        # Business Standard) -- two contradictory downgrade targets double-booking the same
+        # SPB euros.
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
-            $priorResults.ContainsKey('BIZ_DOWNGRADE')) { return $null }
+            $priorResults.ContainsKey('BIZ_DOWNGRADE') -or
+            $priorResults.ContainsKey('EXO_ONLY_DOWNGRADE')) { return $null }
 
         $premPrice = Get-SkuMonthlyPrice $userBizPrem
         $stdPrice  = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'  # Business Standard
