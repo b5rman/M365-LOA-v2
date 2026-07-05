@@ -90,7 +90,9 @@ function Build-UserRow {
     # savings clamped to 0 rather than bypassing the cap entirely -- prevents a row that
     # displays €0.00 annual cost from also displaying nonzero estimated savings.
     # Max(0, ...) guards the theoretical case where $userEstimatedSavings itself is negative.
-    $userEstimatedSavings = [math]::Max(0, [math]::Min($userEstimatedSavings, $ctx.AnnualCost))
+    # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick Math.Max(int, int)
+    # and silently truncate the decimal result to a whole euro.
+    $userEstimatedSavings = [math]::Max([decimal]0, [math]::Min($userEstimatedSavings, $ctx.AnnualCost))
     $userEstimatedSavings  = [math]::Round($userEstimatedSavings, 2)
     $userEstimatedCompCost = [math]::Round($userEstimatedCompCost, 2)
 

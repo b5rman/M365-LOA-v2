@@ -2850,6 +2850,32 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
         $rec.Confidence | Should -Be 'Review'
     }
 
+    It 'Regression: net annual savings retains cents (guards against [math]::Max(0, ...) truncating to a whole euro via the Math.Max(int,int) overload)' {
+        # Prices chosen so the netted monthly delta (34.90 - 8.70 - 5.20 = 21.00) would land on
+        # a whole euro -- shifting AAD_PREMIUM by 5 cents forces a fractional annual result
+        # (21.05 * 12 = 252.60) that only survives if [math]::Max([decimal]0, ...) is used.
+        # A bare int 0 would silently truncate this to 252.
+        $originalE3 = $script:minimalSkuData.MonthlyPrices['SPE_E3']
+        $originalE1 = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+        $originalAad = $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM']
+        try {
+            $script:minimalSkuData.MonthlyPrices['SPE_E3'] = 34.90
+            $script:minimalSkuData.MonthlyPrices['STANDARDPACK'] = 8.70
+            $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = 5.15
+
+            $ctx = New-E3E1Ctx
+            $ctx.CaPolicies = 'Require MFA for all users'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 252.60
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['SPE_E3'] = $originalE3
+            $script:minimalSkuData.MonthlyPrices['STANDARDPACK'] = $originalE1
+            $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = $originalAad
+        }
+    }
+
     It 'Nets MDO P1 (ATP_ENTERPRISE) -- not MDE P1/MDE_LITE -- out of the delta when MdoCoverageNonBuiltIn is true (SPE_E3)' {
         # ctx.MdoCoverageNonBuiltIn tracks Defender for OFFICE 365 (Safe Links/Attachments/
         # Anti-Phish) scope, priced as ATP_ENTERPRISE (MDO P1) everywhere else in this
@@ -2872,7 +2898,7 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
         $e3Monthly = Get-SkuMonthlyPrice 'SPE_E3'
         $e1Monthly = Get-SkuMonthlyPrice 'STANDARDPACK'
         $mdoMonthly = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
-        $expectedNetted = [math]::Max(0, [math]::Round(($e3Monthly - $e1Monthly - $mdoMonthly) * 12, 2))
+        $expectedNetted = [math]::Max([decimal]0, [math]::Round(($e3Monthly - $e1Monthly - $mdoMonthly) * 12, 2))
         $rec.Savings | Should -Be $expectedNetted
         $rec.Text | Should -Match 'MDO P1'
         $rec.Text | Should -Not -Match 'MDE P1|MDE_LITE'
@@ -6798,7 +6824,7 @@ Describe 'Batch 4a -- 020-SharedMailbox active-archive precedence over MDO-swap'
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Defender for Office 365 P1 add-on'
         $mdoP1Annual = [math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2)
-        $rec.Savings | Should -Be ([math]::Max(0, $ctx.AnnualCost - $mdoP1Annual))
+        $rec.Savings | Should -Be ([math]::Max([decimal]0, $ctx.AnnualCost - $mdoP1Annual))
     }
 }
 
