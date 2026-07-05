@@ -63,28 +63,14 @@
             'Office_365_w/o_Teams_Bundle_E5'
         )
 
-        # Suites whose bundle carries Entra ID P2 as a component -- verified against
-        # docs/Modern-Work-Plan-Comparison-Enterprise.pdf (June 2026, page 7): M365 E5/E7,
-        # Defender Suite (formerly E5 Security = IDENTITY_THREAT_PROTECTION), EMS E5,
-        # Defender Suite FLW (SPE_F5_SEC) and Defender + Purview Suite FLW (SPE_F5_SECCOMP)
-        # all include Entra ID P2; Office 365 E5 does NOT (Entra Free only -- consistent
-        # with the MDO-only split above). Derived from M365SkuData.json planCapabilities
-        # EntraIdTier == 'P2' (Get-PlanCapabilities resolves the no-Teams/EEA aliases)
-        # with PREREQUISITE products excluded: ENTRA_SUITE requires an Entra P1/P2 base
-        # (Microsoft sells a separate 'Entra Suite Add-On for Entra ID P2'), and
-        # ENTRA_ID_GOVERNANCE(_P2) REQUIRES Entra P1/P2 (PDF footnotes 14/15) -- next to
-        # those a standalone P2 is load-bearing, not redundant. AAD_PREMIUM_P2 itself is
-        # the add-on under test. ITP_FOR_EMS_E5 has no P2 capability entry by design (its
-        # mandatory EMS E5 base carries the P2) -- that base appears in SkuList and
-        # triggers on its own.
-        $entraP2NonBundlers = @('AAD_PREMIUM_P2', 'ENTRA_SUITE', 'Microsoft_Entra_Suite',
-                                'ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance',
-                                'ENTRA_ID_GOVERNANCE_P2', 'Microsoft_Entra_ID_Governance_P2')
+        # Suites whose bundle carries Entra ID P2 as a component. Classification lives
+        # in Helpers' Test-SkuBundlesEntraP2 (single source of truth shared with
+        # 200-EntraP2Downgrade's deference guard): planCapabilities EntraIdTier == 'P2'
+        # with prerequisite products (Entra Suite / Governance) excluded -- see the
+        # helper's doc comment for the plan-comparison-PDF verification detail.
         $triggeringEntraP2 = [System.Collections.Generic.List[string]]::new()
         foreach ($heldSku in $ctx.SkuList) {
-            if ($heldSku -in $entraP2NonBundlers) { continue }
-            $heldCaps = Get-PlanCapabilities $heldSku
-            if ($heldCaps -and $heldCaps.EntraIdTier -eq 'P2') { [void]$triggeringEntraP2.Add($heldSku) }
+            if (Test-SkuBundlesEntraP2 $heldSku) { [void]$triggeringEntraP2.Add($heldSku) }
         }
 
         # Add-on -> the specific capability it delivers (mirrors 140-SecurityGap's
@@ -132,11 +118,11 @@
         }
 
         # Standalone Defender add-ons that at least one triggering suite covers. Friendly
-        # name is resolved via Resolve-SkuFriendlyName (reads M365SkuData.json) — single
+        # name is resolved via Resolve-SkuFriendlyName (reads M365SkuData.json) -- single
         # source of truth, avoids drift from hardcoded labels (prior versions had
         # WIN_DEF_ATP / MDATP_XPLAT P1 / P2 swapped, surfacing wrong tier names in
         # user-facing rec text).
-        # INTENTIONAL EXCLUSIONS (do NOT add these — they are valid alongside E5):
+        # INTENTIONAL EXCLUSIONS (do NOT add these -- they are valid alongside E5):
         #   MDVM Premium add-on: E5 includes MDVM Core only; Premium tier (firmware/cert/browser assessments) requires standalone add-on + MDE P2 prerequisite
         #   Defender Experts for Hunting / XDR: managed service, not a software overlap; requires E5/MDE P2 as prerequisite
         #   Standalone MDO held unassigned at tenant level: legitimately purchased to license shared mailboxes (never appears in a user's SkuList)

@@ -18,20 +18,15 @@
         if (-not $hasStandaloneP2) { return $null }
 
         # Defer to 230-DefenderOverlap when another held SKU BUNDLES Entra ID P2
-        # (M365 E5 family / Defender Suite / EMS E5 / F5 Security -- verified against
-        # docs/Modern-Work-Plan-Comparison-Enterprise.pdf): the standalone P2 is wholly
-        # redundant there, so a P2->P1 downgrade is the wrong advice (the user needs
-        # neither tier standalone) and would double-claim the euros 230 books as full
-        # removal. Prerequisite products (Entra Suite, Governance) deliberately do NOT
-        # trigger this deference -- they require a P1/P2 base rather than bundling one
-        # (PDF footnotes 14/15); the non-bundler list is kept in lockstep with 230's.
-        $entraP2NonBundlers = @('AAD_PREMIUM_P2', 'ENTRA_SUITE', 'Microsoft_Entra_Suite',
-                                'ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance',
-                                'ENTRA_ID_GOVERNANCE_P2', 'Microsoft_Entra_ID_Governance_P2')
+        # (M365 E5 family / Defender Suite / EMS E5 / F5 Security): the standalone P2
+        # is wholly redundant there, so a P2->P1 downgrade is the wrong advice (the
+        # user needs neither tier standalone) and would double-claim the euros 230
+        # books as full removal. Classification lives in Helpers'
+        # Test-SkuBundlesEntraP2 (shared with 230 -- single source of truth);
+        # prerequisite products (Entra Suite, Governance) deliberately do NOT count
+        # as bundlers there, see the helper's doc comment.
         foreach ($heldSku in $ctx.SkuList) {
-            if ($heldSku -in $entraP2NonBundlers) { continue }
-            $heldCaps = Get-PlanCapabilities $heldSku
-            if ($heldCaps -and $heldCaps.EntraIdTier -eq 'P2') { return $null }
+            if (Test-SkuBundlesEntraP2 $heldSku) { return $null }
         }
         # Governance P2 REQUIRES Entra ID P2 (plan-comparison PDF footnote 14). Reaching
         # this point means no other held SKU bundles P2, so this standalone P2 is the
