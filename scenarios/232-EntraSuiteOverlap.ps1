@@ -60,7 +60,12 @@
         # Entra Suite would drop the tenant's required P1 base for this user. Guard: check
         # whether any OTHER SkuList entry besides AAD_PREMIUM_P2 already provides Entra ID
         # P1 or P2 (E3, Business Premium, EMS, etc.) before recommending the bare Suite swap.
-        if ($hasEntraP2 -and $hasEntraGov -and -not $hasEntraSuite) {
+        # Single-claimant: 230-DefenderOverlap (Priority 230) claims the standalone P2's
+        # full cost when a held suite already bundles Entra P2 (FlaggedSkus names it).
+        # The consolidation rec below would claim overlapping euros AND give
+        # contradictory advice (buy Entra Suite vs remove the redundant P2).
+        if ($hasEntraP2 -and $hasEntraGov -and -not $hasEntraSuite -and
+            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DEFENDER_OVERLAP') -Sku 'AAD_PREMIUM_P2')) {
             $otherP1Skus = @($ctx.SkuList | Where-Object {
                 $_ -ne 'AAD_PREMIUM_P2' -and (Get-PlanCapabilities $_) -and
                 (Get-PlanCapabilities $_).EntraIdTier -in @('P1', 'P2')

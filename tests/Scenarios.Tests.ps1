@@ -8657,3 +8657,110 @@ Describe 'Follow-ups -- deference cleanup (2026-07-05)' {
     }
 }
 
+
+# ============================================================
+# Follow-up: 230 EntraP2 capability extension (2026-07-05)
+# Verified against docs/Modern-Work-Plan-Comparison-Enterprise.pdf (June 2026):
+# Entra ID P2 is BUNDLED in M365 E5/E7, Defender Suite (=E5 Security/ITP),
+# EMS E5, Defender Suite FLW (SPE_F5_SEC) and Defender+Purview Suite FLW
+# (SPE_F5_SECCOMP) -- and NOT in Office 365 E5 (Entra Free only).
+# ENTRA_SUITE and ENTRA_ID_GOVERNANCE(_P2) are PREREQUISITE products (PDF
+# footnotes 14/15: Suite requires a P1/P2 base, Governance P2 REQUIRES P2)
+# -- next to those the standalone P2 is load-bearing, never redundant.
+# ============================================================
+Describe 'Follow-up -- 230 EntraP2 capability extension (2026-07-05)' {
+    BeforeAll {
+        $script:epTenant = New-TestTenantContext
+        $script:e200 = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
+        $script:e230 = $script:allScenarios | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
+        $script:e232 = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }
+    }
+
+    Context '230 flags standalone Entra P2 next to a bundling suite' {
+        It 'SPE_E5 + AAD_PREMIUM_P2 fires DEFENDER_OVERLAP at full P2 cost with FlaggedSkus' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'AAD_PREMIUM_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:e230) -Context $ctx -TenantContext $script:epTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
+            $r.Count | Should -Be 1
+            # AAD_PREMIUM_P2 = 7.80/mo in M365SkuPricing.csv -> 93.60/yr
+            $r[0].Savings | Should -Be 93.60
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'AAD_PREMIUM_P2'
+        }
+
+        It 'EMSPREMIUM + AAD_PREMIUM_P2 fires (EMS E5 bundles Entra P2 per the plan-comparison PDF)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EMSPREMIUM', 'AAD_PREMIUM_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:e230) -Context $ctx -TenantContext $script:epTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 93.60
+        }
+
+        It 'ENTERPRISEPREMIUM (O365 E5) + AAD_PREMIUM_P2 does NOT fire (O365 E5 carries Entra Free only)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPREMIUM', 'AAD_PREMIUM_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:e230) -Context $ctx -TenantContext $script:epTenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 0
+        }
+
+        It 'ENTRA_SUITE + AAD_PREMIUM_P2 does NOT fire (Suite is a prerequisite product, not a bundler)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTRA_SUITE', 'AAD_PREMIUM_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:e230) -Context $ctx -TenantContext $script:epTenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 0
+        }
+
+        It 'Existing Defender add-on legs still carry FlaggedSkus now (plumbing regression)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'ATP_ENTERPRISE')
+            $results = Invoke-Scenarios -Scenarios @($script:e230) -Context $ctx -TenantContext $script:epTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'ATP_ENTERPRISE'
+        }
+    }
+
+    Context '200 defers to 230 on bundling suites and guards the Governance P2 prerequisite' {
+        It '200 still fires for a bare standalone P2 (non-admin, no PIM/Risk-CA) -- baseline' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('AAD_PREMIUM_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:e200) -Context $ctx -TenantContext $script:epTenant
+            @($results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 1
+        }
+
+        It '200 stays silent when a P2-bundling suite is held (230 owns the full-removal claim)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'AAD_PREMIUM_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:e200, $script:e230) -Context $ctx -TenantContext $script:epTenant
+            @($results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 0
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 1
+        }
+
+        It '200 stays silent when Governance P2 is held (downgrade would break its Entra P2 prerequisite)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:e200) -Context $ctx -TenantContext $script:epTenant
+            @($results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 0
+        }
+    }
+
+    Context '232 Check 2 defers when 230 already claimed the P2' {
+        It 'SPE_E5 + P2 + Governance: 230 claims the P2, ENTRA_BUNDLE stays silent' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+            $results = Invoke-Scenarios -Scenarios @($script:e230, $script:e232) -Context $ctx -TenantContext $script:epTenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }).Count | Should -Be 0
+        }
+
+        It 'P2 + Governance WITHOUT a bundling suite: ENTRA_BUNDLE consolidation still fires -- baseline' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+            $results = Invoke-Scenarios -Scenarios @($script:e230, $script:e232) -Context $ctx -TenantContext $script:epTenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 0
+            @($results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }).Count | Should -Be 1
+        }
+    }
+}
+

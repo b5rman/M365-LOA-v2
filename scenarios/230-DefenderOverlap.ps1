@@ -63,6 +63,30 @@
             'Office_365_w/o_Teams_Bundle_E5'
         )
 
+        # Suites whose bundle carries Entra ID P2 as a component -- verified against
+        # docs/Modern-Work-Plan-Comparison-Enterprise.pdf (June 2026, page 7): M365 E5/E7,
+        # Defender Suite (formerly E5 Security = IDENTITY_THREAT_PROTECTION), EMS E5,
+        # Defender Suite FLW (SPE_F5_SEC) and Defender + Purview Suite FLW (SPE_F5_SECCOMP)
+        # all include Entra ID P2; Office 365 E5 does NOT (Entra Free only -- consistent
+        # with the MDO-only split above). Derived from M365SkuData.json planCapabilities
+        # EntraIdTier == 'P2' (Get-PlanCapabilities resolves the no-Teams/EEA aliases)
+        # with PREREQUISITE products excluded: ENTRA_SUITE requires an Entra P1/P2 base
+        # (Microsoft sells a separate 'Entra Suite Add-On for Entra ID P2'), and
+        # ENTRA_ID_GOVERNANCE(_P2) REQUIRES Entra P1/P2 (PDF footnotes 14/15) -- next to
+        # those a standalone P2 is load-bearing, not redundant. AAD_PREMIUM_P2 itself is
+        # the add-on under test. ITP_FOR_EMS_E5 has no P2 capability entry by design (its
+        # mandatory EMS E5 base carries the P2) -- that base appears in SkuList and
+        # triggers on its own.
+        $entraP2NonBundlers = @('AAD_PREMIUM_P2', 'ENTRA_SUITE', 'Microsoft_Entra_Suite',
+                                'ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance',
+                                'ENTRA_ID_GOVERNANCE_P2', 'Microsoft_Entra_ID_Governance_P2')
+        $triggeringEntraP2 = [System.Collections.Generic.List[string]]::new()
+        foreach ($heldSku in $ctx.SkuList) {
+            if ($heldSku -in $entraP2NonBundlers) { continue }
+            $heldCaps = Get-PlanCapabilities $heldSku
+            if ($heldCaps -and $heldCaps.EntraIdTier -eq 'P2') { [void]$triggeringEntraP2.Add($heldSku) }
+        }
+
         # Add-on -> the specific capability it delivers (mirrors 140-SecurityGap's
         # $atomicCovers naming).
         $addOnCapability = @{
@@ -72,6 +96,7 @@
             'MDATP_XPLAT'         = 'MdeP2'
             'ATA'                 = 'Mdi'
             'ADALLOM_STANDALONE'  = 'Mdca'
+            'AAD_PREMIUM_P2'      = 'EntraP2'
         }
         # Suite -> set of capabilities it genuinely covers.
         $fullStackCaps = @('MdoP1','MdoP2','MdeP2','Mdi','Mdca')
@@ -79,7 +104,7 @@
 
         $triggeringFullStack = @($ctx.SkuList | Where-Object { $_ -in $e5FullStackSuites })
         $triggeringMdoOnly   = @($ctx.SkuList | Where-Object { $_ -in $o365E5MdoOnlySuites })
-        if ($triggeringFullStack.Count -eq 0 -and $triggeringMdoOnly.Count -eq 0) { return $null }
+        if ($triggeringFullStack.Count -eq 0 -and $triggeringMdoOnly.Count -eq 0 -and $triggeringEntraP2.Count -eq 0) { return $null }
 
         # Union of capabilities actually covered by whatever the user holds, plus which
         # suite name(s) to cite per capability (prefers the full-stack suite name when
@@ -97,6 +122,13 @@
                 [void]$coveredCaps.Add($cap)
                 $capSourceSuites[$cap] = $triggeringMdoOnly
             }
+        }
+        # EntraP2 has its own trigger group (capability-derived above): the full-stack
+        # list is Defender-scoped and would wrongly exclude EMS E5, which bundles Entra
+        # P2 but none of the MDE/MDO capabilities.
+        if ($triggeringEntraP2.Count -gt 0) {
+            [void]$coveredCaps.Add('EntraP2')
+            $capSourceSuites['EntraP2'] = @($triggeringEntraP2)
         }
 
         # Standalone Defender add-ons that at least one triggering suite covers. Friendly
@@ -129,6 +161,9 @@
                 $rec.Tag = 'DEFENDER_OVERLAP'
                 $rec.Text = "Standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) assigned alongside $triggeringNames, which already includes this capability. The add-on appears redundant -- the standalone license may be removable. Potential annual savings: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"
                 $rec.Savings = $addOnAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                # Single-claimant metadata: name the claimed SKU so later scenarios
+                # (e.g. 232's ENTRA_BUNDLE consolidation path) can defer SKU-precisely.
+                $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku) }
                 $results.Add($rec)
             }
         }
