@@ -997,15 +997,15 @@ Describe 'Scenario evaluation -- 095-Shelfware' {
     }
 
     Context 'Batch 4b BUG 1 -- Visio/Project confidence demotion when only activation-absence proves shelfware' {
-        It 'Demotes to Review (savings unchanged) when ActivationsData is verifiable and no Visio activation is seen' {
+        It 'Demotes to Review (conservative downgrade delta booked, both options shown) when ActivationsData is verifiable and no Visio activation is seen' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT')
             $results = Invoke-Scenarios -Scenarios @($script:scenario095) -Context $ctx -TenantContext $script:tenant
             $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
             $r | Should -Not -BeNullOrEmpty
             $r.Confidence | Should -Be 'Review'
-            $r.Savings | Should -BeGreaterThan 0
-            $r.Text | Should -Match 'cannot be independently verified'
+            $r.Savings | Should -Be 104.40
+            $r.Text | Should -Match 'downgrade to Visio Plan 1'
         }
 
         It 'Demotes to Review (savings unchanged) for Project Professional with no activation' {
@@ -4952,7 +4952,7 @@ Describe 'Batch C -- missing-data guards' {
                 return $ctx
             }
         }
-        It 'Books full savings when ActivationsData IS available and no Visio activation seen (Batch 4b: demoted to Review, savings unchanged)' {
+        It 'Books the downgrade delta when ActivationsData IS available and no Visio activation is seen' {
             $results = Invoke-Scenarios -Scenarios @($script:s095) -Context (New-VisioCtx) -TenantContext $script:cTenant
             $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
             $r | Should -Not -BeNullOrEmpty
@@ -7674,6 +7674,155 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             $results = Invoke-Scenarios -Scenarios @($script:p095, $s240) -Context $ctx -TenantContext $script:pr1Tenant
             @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 1
             @($results | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }).Count | Should -Be 0
+        }
+    }
+}
+
+# ============================================================
+# PR2 -- scenario fold-ins (2026-07-04)
+# ============================================================
+Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
+    BeforeAll {
+        $script:pr2Tenant = New-TestTenantContext
+        $script:q095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:q140 = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $script:q175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+    }
+
+    Context 'PR2 Task 1 -- 095 Visio/Project both-options downgrade' {
+        It 'Visio Plan 2 with no activation books the conservative downgrade delta and shows both options' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT')
+            $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 104.40
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -BeLike '*downgrade to Visio Plan 1*'
+            $r[0].Text | Should -BeLike '*remove entirely*'
+            $r[0].Text | Should -BeLike '*seeds the Visio web app*'
+        }
+        It 'Project Plan 3 keeps full-cost savings while PROJECT_P1 has no price row, with a no-figure downgrade mention' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PROJECTPROFESSIONAL')
+            $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 351.60
+            $r[0].Text | Should -BeLike '*Planner Plan 1*'
+            $r[0].Text | Should -BeLike '*no price is on file*'
+        }
+        It 'Visio Plan 2 alongside an already-held Plan 1 does not offer downgrade-into-owned; keeps full cost' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT', 'VISIOONLINE_PLAN1')
+            $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and (([string[]]$_.Metadata['FlaggedSkus']) -contains 'VISIOCLIENT') })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 156.00
+            $r[0].Text | Should -BeLike '*already holds Visio Plan 1*'
+        }
+    }
+
+    Context 'PR2 Task 2 -- 140 skips users who already own a covering Defender suite' {
+        It 'E3 + IDENTITY_THREAT_PROTECTION + 2 standalones does not fire DEFENDER_REVIEW (230 owns the add-on euros)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'IDENTITY_THREAT_PROTECTION', 'AAD_PREMIUM_P2', 'THREAT_INTELLIGENCE')
+            # Capabilities must be present (though individual values don't matter here)
+            # scenario 140 returns early if Capabilities is null
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:q140) -Context $ctx -TenantContext $script:pr2Tenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+        }
+    }
+
+    Context 'PR2 Task 3 -- 140 F-series leg' {
+        It 'M365 F3 (SPE_F1) + P2 + MDO P2 stack consolidates to F5 Security with the exact delta' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_F1', 'AAD_PREMIUM_P2', 'THREAT_INTELLIGENCE')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:q140) -Context $ctx -TenantContext $script:pr2Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 56.40
+            $r[0].Text | Should -BeLike '*F5 Security*'
+        }
+        It 'Office 365 F3 (DESKLESSPACK) is deliberately NOT an F5 base' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('DESKLESSPACK', 'AAD_PREMIUM_P2', 'THREAT_INTELLIGENCE')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:q140) -Context $ctx -TenantContext $script:pr2Tenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+        }
+        It 'An SPE_F5_SEC holder is not told to buy the suite again (Task 2 guard covers the F leg)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_F1', 'SPE_F5_SEC', 'AAD_PREMIUM_P2', 'THREAT_INTELLIGENCE')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:q140) -Context $ctx -TenantContext $script:pr2Tenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+        }
+    }
+
+    Context 'PR2 Task 4 -- 175 Path 4 PPU with tenant capacity' {
+        It 'PPU-only holder in a capacity tenant gets a savings-0 PBI_REVIEW with the workspace caveats' {
+            $t = New-TestTenantContext
+            $t['HasPbiPremiumCapacity'] = $true
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:q175) -Context $ctx -TenantContext $t
+            $r = @($results | Where-Object { $_.Tag -eq 'PBI_REVIEW' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -BeLike '*PPU*workspace*'
+        }
+        It 'PPU-only holder WITHOUT capacity gets nothing from 175' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:q175) -Context $ctx -TenantContext $script:pr2Tenant
+            @($results).Count | Should -Be 0
+        }
+        It 'Path 4 stays silent when another path already fired (PPU + Pro + capacity)' {
+            $t = New-TestTenantContext
+            $t['HasPbiPremiumCapacity'] = $true
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:q175) -Context $ctx -TenantContext $t
+            # Path 1 (Pro+capacity) and Path 3 (PPU+Pro) fire; Path 4 must not add a third rec
+            @($results).Count | Should -Be 2
+        }
+    }
+
+    Context 'PR2 Task 5 -- final-review fixes' {
+        It 'Project + already-held Planner Plan 1 does not also suggest downgrading into it' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PROJECTPROFESSIONAL', 'PROJECT_P1')
+            $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and (([string[]]$_.Metadata['FlaggedSkus']) -contains 'PROJECTPROFESSIONAL') })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -BeLike '*already holds Planner Plan 1*'
+            $r[0].Text | Should -Not -BeLike '*Alternatively, a downgrade*'
+        }
+        It 'F3 + DEFENDER_SUITE_FLW + standalones does not fire the F5 Security arbitrage' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_F1', 'DEFENDER_SUITE_FLW', 'AAD_PREMIUM_P2', 'THREAT_INTELLIGENCE')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:q140) -Context $ctx -TenantContext $script:pr2Tenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
         }
     }
 }

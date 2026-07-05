@@ -1,7 +1,9 @@
 # 175-PowerBIReview.ps1 - Power BI Pro vs Premium Per User vs Free
 # Source: M365-LOA.ps1 lines 5126-5142
-# Two paths: (1) Pro + tenant has Premium Capacity -> review creator vs consumer
-#             (2) PPU + Pro overlap -> remove redundant Pro
+# Four paths: (1) Pro + tenant has Premium Capacity -> review creator vs consumer
+#             (2) PPU standalone + Pro via suite -> swap to cheaper PPU Add-On
+#             (3) PPU + Pro overlap -> remove redundant Pro
+#             (4) PPU + tenant has capacity -> review workspace types (savings=0)
 @{
     Tag = 'PBI_REVIEW'; Category = 'Power BI Review'; Tier = 2; Confidence = 'Review'; Priority = 175
     DependsOn = @()
@@ -81,6 +83,25 @@
             # add-on billing). Lower confidence until consultant confirms intent.
             $rec.Text = "User has both Power BI Premium Per User and Power BI Pro. Premium Per User is a superset of Pro, so the separate Pro license appears removable. Note: Microsoft permits PPU + Pro to coexist intentionally via the PPU add-on billing model -- verify before removing. Annual savings if independent: $([char]0x20AC)$($pbiProCost.ToString('N2'))"
             $rec.Savings = $pbiProCost; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $results.Add($rec)
+        }
+
+        # Path 4 (PR2): PPU holder in a tenant with Premium/Fabric capacity, when no
+        # other path applies. Verified against Microsoft Learn (2026-07-04): on P-SKUs
+        # or Fabric F64+ capacity, report viewers consume with the FREE license and
+        # authors need only Pro -- per-user PPU is required only for PPU-type
+        # workspaces and PPU-only features. Role and workspace types are unknowable
+        # from SKU data alone, so this mirrors Path 1: savings=0, Review (the same
+        # epistemic situation must not carry savings -- see AI_OVERLAP_REVIEW
+        # precedent). Fires only when Paths 1-3 stayed silent: with an overlap rec
+        # already emitted, a third PBI segment is noise, not signal.
+        if ($hasPbiPPU -and $hasPbiPremiumCapacity -and -not $_ppuClaimedByShelfware -and $results.Count -eq 0) {
+            $ppuMonthly = Get-SkuMonthlyPrice $matchedPpuSku
+            $ppuAnnual = [math]::Round($ppuMonthly * 12, 2)
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'PBI_REVIEW'
+            $rec.Text = "Tenant has Power BI Premium/Fabric capacity, and this user holds Premium Per User ($([char]0x20AC)$($ppuMonthly.ToString('N2'))/mo). On capacity-backed workspaces, viewers can consume with the Free license and authors need only Pro -- per-user PPU is required only for PPU-type workspaces and PPU-only features. Consider whether this user's workspaces justify PPU. Caution: content in PPU workspaces requires PPU for ALL its consumers and must be migrated to capacity before mixing license types, and free viewers need both the report and its semantic model hosted on capacity. Annual cost: $([char]0x20AC)$($ppuAnnual.ToString('N2'))"
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }
 

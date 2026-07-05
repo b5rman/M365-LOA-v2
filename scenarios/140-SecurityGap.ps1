@@ -82,6 +82,18 @@
             'AAD_PREMIUM_P2'
         )
         $userAddOns = @($ctx.SkuList | Where-Object { $_ -in $atomicDefenderAddOns })
+        # Already-owns guard: a user who already holds a consolidation-target suite
+        # must not be told to buy one, and 230-DefenderOverlap (Priority 230) claims
+        # the leftover standalone add-ons its capability map covers as redundant with
+        # that suite -- firing the arbitrage here on top would double-claim the same
+        # add-on euros (same bug class as PR #5's 085/140 fix). KEEP-IN-SYNC with the
+        # consolidation targets this scenario recommends plus their EMS-E5 variant.
+        # DEFENDER_SUITE_FLW's component list is identical to SPE_F5_SEC's (M365SkuData.json)
+        # so it is listed alongside it. M365_SECURITY_COMPLIANCE_FOR_FLW is deliberately
+        # NOT listed here -- it is only a partial cover (MDO+MDE, no Entra P2/MDI/MDCA).
+        $coveringSuites = @('IDENTITY_THREAT_PROTECTION', 'IDENTITY_THREAT_PROTECTION_FOR_EMS_E5',
+                            'M365_DEFENDER_SUITE_BUSINESS', 'SPE_F5_SEC', 'SPE_F5_SECCOMP', 'DEFENDER_SUITE_FLW')
+        $ownsCoveringSuite = @($ctx.SkuList | Where-Object { $_ -in $coveringSuites }).Count -gt 0
         # Single-claimant: when 085-SuiteInversion (Priority 85) already fired a
         # savings-bearing SUITE_INVERSION on this user, the full-E5 upgrade claim
         # subsumes the same stacked add-on euros this arbitrage would claim --
@@ -89,7 +101,7 @@
         # savings=0 variant) is deliberately NOT deferred to: it is a no-savings
         # consolidation note, and the mini-suite arbitrage remains the actionable
         # savings option alongside it (both-options directive).
-        if ($userAddOns.Count -ge 2 -and -not $priorResults.ContainsKey('SUITE_INVERSION')) {
+        if ($userAddOns.Count -ge 2 -and -not $ownsCoveringSuite -and -not $priorResults.ContainsKey('SUITE_INVERSION')) {
             # Microsoft 365 E3 family only. The E3 "Microsoft Defender Suite" add-on
             # (IDENTITY_THREAT_PROTECTION) requires Microsoft 365 E3 as its base --
             # confirmed via Microsoft Learn (Defender XDR prerequisites; "Microsoft
@@ -105,6 +117,15 @@
             # planCapabilityAliases) alongside the modern MICROSOFT365_E3 partnumber.
             $isE3 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|MICROSOFT365_E3|Microsoft_365_E3)' }).Count -gt 0
             $isSPB = ($ctx.SkuList -contains 'SPB')
+            # F-series leg (PR2): the F5 Security Add-on attaches to Microsoft 365 F1
+            # and F3 bases -- verified 2026-07-04 against Microsoft's licensing news
+            # ("new F5 Security and Compliance offer") and the Teams add-on licensing
+            # doc. Repo partnumbers: M365_F1/M365_F1_COMM (M365 F1) and SPE_F1 (the
+            # String ID for Microsoft 365 F3). DESKLESSPACK (Office 365 F3) is
+            # deliberately excluded -- the eligibility statement names Microsoft 365
+            # F1/F3 only. SPE_F5_SECCOMP (adds the Purview side) is a follow-up for
+            # users also stacking compliance standalones, not built here.
+            $isFSeries = @($ctx.SkuList | Where-Object { $_ -in @('SPE_F1', 'M365_F1', 'M365_F1_COMM') }).Count -gt 0
             $suiteSku = $null
             $suiteName = $null
             if ($isE3) {
@@ -113,6 +134,9 @@
             } elseif ($isSPB) {
                 $suiteSku  = 'M365_DEFENDER_SUITE_BUSINESS'
                 $suiteName = 'Defender Suite for Business Premium'
+            } elseif ($isFSeries) {
+                $suiteSku  = 'SPE_F5_SEC'
+                $suiteName = "$(Resolve-SkuFriendlyName 'SPE_F5_SEC') (F1/F3 base)"
             }
             if ($suiteSku) {
                 # Suite-vs-stack capability map (internal tracking -- not user-visible text).
