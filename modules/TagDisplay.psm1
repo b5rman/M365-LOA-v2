@@ -37,6 +37,7 @@ function Get-LoaTagDisplay {
         'FRONTLINE_COMPLIANCE' = 'Frontline Compliance'
         'SUITE_INVERSION'      = 'Suite Inversion'
         'TEAMS_UNBUNDLING'     = 'Inactive Teams Entitlement'
+        'TEAMS_STANDALONE_SHELFWARE' = 'Teams Standalone Shelfware'
         'INACTIVE_ADDON'       = 'Inactive Add-On'
         'COPILOT_PREREQUISITE' = 'Copilot Prerequisite'
         'COPILOT_RECLAIM'      = 'Copilot Reclaim'
@@ -193,7 +194,7 @@ function Get-LoaTagDisplay {
         'ARCHIVE_WASTE'='steel'; 'REDUNDANT_ARCHIVE'='steel'; 'OVER_LICENSED_ARCHIVE'='steel'
         'VIRAL_CLEANUP'='steel'
         # Tier 2 — gold (reviews / observations / usage)
-        'TEAMS_UNBUNDLING'='gold'; 'E5_VOICE'='gold'; 'AUDIO_CONF_SHELFWARE'='gold'
+        'TEAMS_UNBUNDLING'='gold'; 'TEAMS_STANDALONE_SHELFWARE'='gold'; 'E5_VOICE'='gold'; 'AUDIO_CONF_SHELFWARE'='gold'
         'TEAMS_PHONE'='gold'; 'TEAMS_PHONE_RIGHTSIZE'='gold'; 'CALLING_PLAN_SHELFWARE'='gold'
         'WINDOWS_WASTE'='gold'; 'VISIO_SEEDED'='gold'; 'INTUNE_SHELFWARE'='gold'
         'SPO_PLAN_MISMATCH'='gold'; 'PBI_REVIEW'='gold'; 'E5_CONSOLIDATION'='gold'

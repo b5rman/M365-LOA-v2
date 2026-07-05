@@ -40,8 +40,8 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 61 scenario files load successfully' {
-        $script:allScenarios.Count | Should -Be 61
+    It 'All 62 scenario files load successfully' {
+        $script:allScenarios.Count | Should -Be 62
     }
 
     It 'All scenarios have required keys' {
@@ -7823,6 +7823,72 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             }
             $results = Invoke-Scenarios -Scenarios @($script:q140) -Context $ctx -TenantContext $script:pr2Tenant
             @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+        }
+    }
+}
+
+Describe 'PR3 -- new scenario: Teams standalone shelfware (2026-07-05)' {
+    BeforeAll {
+        $script:pr3Tenant = New-TestTenantContext
+        $script:r091 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+    }
+
+    Context 'Task 1 -- 091 standalone Teams SKU shelfware' {
+        It 'Standalone Teams Enterprise with 0 Teams, 0 email, no web use books full reclaim' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false
+            $results = Invoke-Scenarios -Scenarios @($script:r091) -Context $ctx -TenantContext $script:pr3Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+            $r.Count | Should -Be 1
+            $r[0].Tier | Should -Be 1
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -BeLike '*0 Teams activity*'
+            $r[0].Text | Should -BeLike '*Reclaiming*'
+        }
+        It 'Standalone Teams EEA with 0 Teams but active email demotes to Review, savings 0' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_EEA_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 12; $ctx.UsesWeb = $false
+            $results = Invoke-Scenarios -Scenarios @($script:r091) -Context $ctx -TenantContext $script:pr3Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+            $r.Count | Should -Be 1
+            $r[0].Tier | Should -Be 2
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -BeLike '*bundled Exchange Online Kiosk*'
+        }
+        It 'Standalone Teams SKU with nonzero Teams activity does not fire' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+            $ctx.TeamsTotal = 5
+            $results = Invoke-Scenarios -Scenarios @($script:r091) -Context $ctx -TenantContext $script:pr3Tenant
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be 0
+        }
+        It 'Suite holder (not standalone Teams SKU) does not fire' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false
+            $results = Invoke-Scenarios -Scenarios @($script:r091) -Context $ctx -TenantContext $script:pr3Tenant
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be 0
+        }
+        It 'Defers when 040-Dormant (DORMANT) already fired, chained in one Invoke-Scenarios call' {
+            # Invoke-Scenarios has no -PriorResults parameter -- it builds priorResults
+            # internally as each scenario in the array evaluates in priority order (confirmed
+            # pattern: tests/Scenarios.Tests.ps1's existing 235+265 chained test, ~line 3724).
+            # 040-Dormant's own gates (verified in scenarios/040-Dormant.ps1): IsDormant=true,
+            # IsRoomOrEquipment=false, IsAccountEnabled=true, IsSharedMailbox=false,
+            # IsLicensed=true, no DEVICE_ACCOUNT in priorResults -- New-BaseUserContext's
+            # defaults already satisfy all but IsDormant.
+            $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false
+            $ctx.IsDormant = $true
+            $results = Invoke-Scenarios -Scenarios @($scenario040, $script:r091) -Context $ctx -TenantContext $script:pr3Tenant
+            ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 1 -Because 'DORMANT must actually fire for this test to prove anything'
+            ($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be 0 -Because '091 must defer once DORMANT has fired'
         }
     }
 }
