@@ -8496,3 +8496,164 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
         }
     }
 }
+
+# ============================================================
+# Follow-ups -- deference cleanup (2026-07-05)
+# Tracked in PR #6/#7 disclosures: 090/280 missing DORMANT_ADMIN +
+# AUTOMATION_ACCOUNT deference (040 emits these INSTEAD OF plain DORMANT),
+# 220-VisioSeeded double-claiming a Plan-1 already claimed by 095, and
+# 175's PBI_OVERLAP recs lacking FlaggedSkus for SKU-precise deference.
+# ============================================================
+Describe 'Follow-ups -- deference cleanup (2026-07-05)' {
+    BeforeAll {
+        $script:fuTenant = New-TestTenantContext
+        $script:f040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:f090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:f095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:f175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        $script:f220 = $script:allScenarios | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }
+        $script:f240 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }
+        $script:f280 = $script:allScenarios | Where-Object { $_.Tag -eq 'USAGE_OBSERVATION' }
+
+        # Automation-shaped dormant user: 040 emits AUTOMATION_ACCOUNT (Tier 1, full
+        # AnnualCost) INSTEAD OF plain DORMANT -- the sub-tag key is what downstream
+        # suppression lists must honor.
+        function script:New-AutomationDormantContext {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2026-07-01'
+            $ctx.EmailSend = 0; $ctx.TeamsTotal = 0
+            return $ctx
+        }
+    }
+
+    Context '090-TeamsUnbundling defers to 040 sub-tags' {
+        It '090 fires standalone for the same context when 040 did not run (non-vacuous baseline)' {
+            $ctx = script:New-AutomationDormantContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:f090) -Context $ctx -TenantContext $script:fuTenant
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 1
+        }
+
+        It '090 defers when 040 claimed the user as AUTOMATION_ACCOUNT' {
+            $ctx = script:New-AutomationDormantContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:f040, $script:f090) -Context $ctx -TenantContext $script:fuTenant
+            @($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 0
+        }
+
+        It '090 defers when 040 claimed the user as DORMANT_ADMIN' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+            $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+            $ctx.HasAnyActivity = $false; $ctx.HasRecentNonInteractive = $false
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:f040, $script:f090) -Context $ctx -TenantContext $script:fuTenant
+            @($results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 0
+        }
+    }
+
+    Context '280-UsageObservations defers to 040 sub-tags' {
+        It '280 fires LOW_EXCHANGE standalone for the same context when 040 did not run (non-vacuous baseline)' {
+            $ctx = script:New-AutomationDormantContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.Email = $true
+            $ctx.EmailIntensity = 'Low'
+            $ctx.EmailReceive = 5
+            $results = Invoke-Scenarios -Scenarios @($script:f280) -Context $ctx -TenantContext $script:fuTenant
+            @($results | Where-Object { $_.Tag -eq 'LOW_EXCHANGE' }).Count | Should -Be 1
+        }
+
+        It '280 stays silent when 040 claimed the user as AUTOMATION_ACCOUNT' {
+            $ctx = script:New-AutomationDormantContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.Email = $true
+            $ctx.EmailIntensity = 'Low'
+            $ctx.EmailReceive = 5
+            $results = Invoke-Scenarios -Scenarios @($script:f040, $script:f280) -Context $ctx -TenantContext $script:fuTenant
+            @($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -in @('LOW_EXCHANGE', 'NO_APP_CLIENT', 'WEB_MOBILE_ONLY', 'LOW_TEAMS') }).Count | Should -Be 0
+        }
+    }
+
+    Context '220-VisioSeeded single-claimant vs 095 INACTIVE_ADDON' {
+        It '220 fires standalone when 095 did not run (non-vacuous baseline)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1')
+            $results = Invoke-Scenarios -Scenarios @($script:f220) -Context $ctx -TenantContext $script:fuTenant
+            @($results | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }).Count | Should -Be 1
+        }
+
+        It '220 defers when 095 already claimed the Plan-1 as zero-activity shelfware' {
+            # 095's generic branch (no desktop/web/mobile/SP activity) claims
+            # VISIOONLINE_PLAN1's full annual cost with FlaggedSkus naming it; 220
+            # firing on top would claim the same euros a second time.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1')
+            $results = Invoke-Scenarios -Scenarios @($script:f095, $script:f220) -Context $ctx -TenantContext $script:fuTenant
+            $shelf = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $shelf.Count | Should -Be 1
+            ([string[]]$shelf[0].Metadata['FlaggedSkus']) | Should -Contain 'VISIOONLINE_PLAN1'
+            @($results | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }).Count | Should -Be 0
+        }
+
+        It '220 still fires when 095 claimed a DIFFERENT SKU (SKU-precise, not tag-level)' {
+            # User is web-active (so 095's generic zero-activity branch cannot fire
+            # for the Visio Plan 1) but holds a Teams Premium with 0 meetings organized
+            # -- 095 claims THAT SKU. 220's deference must not over-suppress on the
+            # shared INACTIVE_ADDON tag.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1', 'Microsoft_Teams_Premium')
+            $ctx.EmailTotal = 50; $ctx.UsesWeb = $true
+            $results = Invoke-Scenarios -Scenarios @($script:f095, $script:f220) -Context $ctx -TenantContext $script:fuTenant
+            $shelf = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $shelf.Count | Should -Be 1
+            ([string[]]$shelf[0].Metadata['FlaggedSkus']) | Should -Contain 'Microsoft_Teams_Premium'
+            @($results | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }).Count | Should -Be 1
+        }
+    }
+
+    Context '175 PBI_OVERLAP carries FlaggedSkus (SKU-precise single-claimant plumbing)' {
+        It 'Path 3 (PPU + standalone Pro) names POWER_BI_PRO in FlaggedSkus' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:f175) -Context $ctx -TenantContext $script:fuTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+        }
+
+        It 'Path 2 (PPU + Pro via suite) names the held PPU literal in FlaggedSkus' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'PBI_PREMIUM_PER_USER')
+            $ctx.EffectiveSkuSet.Add('POWER_BI_PRO') | Out-Null
+            $results = Invoke-Scenarios -Scenarios @($script:f175) -Context $ctx -TenantContext $script:fuTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' })
+            $r.Count | Should -Be 1
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'PBI_PREMIUM_PER_USER'
+        }
+
+        It '240 still defers to a Path 3 PBI_OVERLAP after the SKU-precise switch' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:f175, $script:f240) -Context $ctx -TenantContext $script:fuTenant
+            @($results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }).Count | Should -Be 0
+        }
+    }
+}
+

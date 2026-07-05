@@ -13,8 +13,12 @@
         # Suppress for non-human account types or when contradictory scenarios already fired
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
-        # Suppress when Tier-1 removal already recommended (right-sizing is moot)
-        if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+        # Suppress when Tier-1 removal already recommended (right-sizing is moot).
+        # DORMANT_ADMIN / AUTOMATION_ACCOUNT included: 040 emits these INSTEAD OF
+        # plain DORMANT for those sub-cases, so the DORMANT key alone misses them.
+        if ($priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
             $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }

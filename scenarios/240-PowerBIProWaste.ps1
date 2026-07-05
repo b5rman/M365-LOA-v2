@@ -31,12 +31,14 @@
         # scenario already claimed it -- 070 DUPLICATE/DUPLICATE_REVIEW (FlaggedSkus
         # metadata names POWER_BI_PRO when SuiteIncludes covers it), 095 INACTIVE_ADDON
         # (FlaggedSkus names it when the generic shelfware branch claimed it as
-        # zero-activity), or 175 PBI_OVERLAP (its Path 3 claims the Pro cost; Path 2
-        # cannot have fired here because it requires the user NOT to hold standalone
-        # Pro). Without this, the same Pro license was counted up to three times in
-        # per-user savings.
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON') -Sku 'POWER_BI_PRO') { return $null }
-        if ($priorResults.ContainsKey('PBI_OVERLAP')) { return $null }
+        # zero-activity), or 175 PBI_OVERLAP (its Path 3 claims the Pro cost and now
+        # names POWER_BI_PRO in FlaggedSkus; Path 2 cannot have fired here because it
+        # requires the user NOT to hold standalone Pro). Without this, the same Pro
+        # license was counted up to three times in per-user savings. The PBI_OVERLAP
+        # check was tag-level before 175 carried FlaggedSkus -- now SKU-precise like
+        # the rest, so a hypothetical future PBI_OVERLAP claiming a different SKU
+        # cannot over-suppress this scenario.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'PBI_OVERLAP') -Sku 'POWER_BI_PRO') { return $null }
 
         $pbiPrice = Get-SkuMonthlyPrice 'POWER_BI_PRO'
         $pbiAnnual = [math]::Round($pbiPrice * 12, 2)
