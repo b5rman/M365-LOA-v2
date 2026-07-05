@@ -828,7 +828,12 @@ Describe 'Get-DuplicateNameLookup' {
             'bob.jones@contoso.com'   = [PSCustomObject]@{ DisplayName = 'Bob Jones'; UserType = 'Member' }
         }
         $lkpMailboxType = @{}
-        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType $lkpMailboxType
+        $userLicenseMap = @{
+            'jane.smith@contoso.com'  = 'SPE_E3'
+            'jane.smith2@contoso.com' = 'SPE_E3'
+            'bob.jones@contoso.com'   = 'SPE_E3'
+        }
+        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType $lkpMailboxType -UserLicenseMap $userLicenseMap
         $result.ContainsKey('jane smith') | Should -Be $true
         $result['jane smith'].Count | Should -Be 2
         $result.ContainsKey('bob jones') | Should -Be $false
@@ -838,7 +843,11 @@ Describe 'Get-DuplicateNameLookup' {
             'jane.smith@contoso.com'    = [PSCustomObject]@{ DisplayName = 'Jane Smith'; UserType = 'Member' }
             'jane.smith@partner.com'    = [PSCustomObject]@{ DisplayName = 'Jane Smith'; UserType = 'Guest' }
         }
-        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{}
+        $userLicenseMap = @{
+            'jane.smith@contoso.com' = 'SPE_E3'
+            'jane.smith@partner.com' = 'SPE_E3'
+        }
+        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{} -UserLicenseMap $userLicenseMap
         $result.ContainsKey('jane smith') | Should -Be $false
     }
     It 'Excludes room, equipment, and shared mailboxes from grouping' {
@@ -847,12 +856,17 @@ Describe 'Get-DuplicateNameLookup' {
             'conf.room1@contoso.com'   = [PSCustomObject]@{ DisplayName = 'Jane Smith'; UserType = 'Member' }
         }
         $lkpMailboxType = @{ 'conf.room1@contoso.com' = 'RoomMailbox' }
-        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType $lkpMailboxType
+        $userLicenseMap = @{
+            'jane.smith@contoso.com' = 'SPE_E3'
+            'conf.room1@contoso.com' = 'SPE_E3'
+        }
+        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType $lkpMailboxType -UserLicenseMap $userLicenseMap
         $result.ContainsKey('jane smith') | Should -Be $false
     }
     It 'Returns an empty hashtable when no duplicates exist' {
         $lkpUserObj = @{ 'jane.smith@contoso.com' = [PSCustomObject]@{ DisplayName = 'Jane Smith'; UserType = 'Member' } }
-        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{}
+        $userLicenseMap = @{ 'jane.smith@contoso.com' = 'SPE_E3' }
+        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{} -UserLicenseMap $userLicenseMap
         $result.Count | Should -Be 0
     }
     It 'Skips entries with a null or empty DisplayName' {
@@ -860,7 +874,25 @@ Describe 'Get-DuplicateNameLookup' {
             'jane.smith@contoso.com' = [PSCustomObject]@{ DisplayName = $null; UserType = 'Member' }
             'bob.jones@contoso.com'  = [PSCustomObject]@{ DisplayName = ''; UserType = 'Member' }
         }
-        { Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{} } | Should -Not -Throw
-        (Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{}).Count | Should -Be 0
+        $userLicenseMap = @{
+            'jane.smith@contoso.com' = 'SPE_E3'
+            'bob.jones@contoso.com'  = 'SPE_E3'
+        }
+        { Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{} -UserLicenseMap $userLicenseMap } | Should -Not -Throw
+        (Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{} -UserLicenseMap $userLicenseMap).Count | Should -Be 0
+    }
+    It 'Excludes an unlicensed user from the cluster, leaving the licensed remainder below the 2-member threshold' {
+        # An unlicensed name-match isn't the signal 273-DuplicatePersonReview is for --
+        # its rec text asserts the match is "another licensed account" in the tenant.
+        $lkpUserObj = @{
+            'jane.smith@contoso.com'  = [PSCustomObject]@{ DisplayName = 'Jane Smith'; UserType = 'Member' }
+            'jane.smith2@contoso.com' = [PSCustomObject]@{ DisplayName = 'Jane Smith'; UserType = 'Member' }
+        }
+        $userLicenseMap = @{
+            'jane.smith@contoso.com'  = 'SPE_E3'
+            'jane.smith2@contoso.com' = '[UNLICENSED]'
+        }
+        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{} -UserLicenseMap $userLicenseMap
+        $result.ContainsKey('jane smith') | Should -Be $false
     }
 }

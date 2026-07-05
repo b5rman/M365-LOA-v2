@@ -1019,15 +1019,22 @@ function Test-SkuClaimedByPrior {
 function Get-DuplicateNameLookup {
     <#
     .SYNOPSIS
-        Groups Member-type, non-room/equipment/shared-mailbox users by normalized
-        DisplayName. Returns a hashtable: normalized name -> [string[]] of UPNs,
-        containing only names held by 2 or more qualifying users.
+        Groups licensed, Member-type, non-room/equipment/shared-mailbox users by
+        normalized DisplayName. Returns a hashtable: normalized name -> [string[]]
+        of UPNs, containing only names held by 2 or more qualifying users.
+    .DESCRIPTION
+        Licensing status is checked against $UserLicenseMap: a UPN absent from the
+        map, or mapped to the literal "[UNLICENSED]" sentinel, is excluded. This
+        tool audits license spend, and the consuming scenario's rec text asserts
+        the match is "another licensed account" -- an unlicensed name-match isn't
+        the signal that scenario is for, so it must never enter a cluster.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)][hashtable]$LkpUserObj,
-        [Parameter(Mandatory)][hashtable]$LkpMailboxType
+        [Parameter(Mandatory)][hashtable]$LkpMailboxType,
+        [Parameter(Mandatory)][hashtable]$UserLicenseMap
     )
     $groups = @{}
     foreach ($kv in $LkpUserObj.GetEnumerator()) {
@@ -1037,6 +1044,7 @@ function Get-DuplicateNameLookup {
         if ($user.UserType -eq 'Guest') { continue }
         $mbxType = if ($LkpMailboxType.ContainsKey($upn)) { $LkpMailboxType[$upn] } else { '' }
         if ($mbxType -eq 'RoomMailbox' -or $mbxType -eq 'EquipmentMailbox' -or $mbxType -eq 'SharedMailbox') { continue }
+        if (-not $UserLicenseMap.ContainsKey($upn) -or $UserLicenseMap[$upn] -eq '[UNLICENSED]') { continue }
         $normalized = ($user.DisplayName.Trim().ToLowerInvariant()) -replace '\s+', ' '
         if (-not $groups.ContainsKey($normalized)) { $groups[$normalized] = [System.Collections.Generic.List[string]]::new() }
         $groups[$normalized].Add($upn)

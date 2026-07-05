@@ -24,10 +24,15 @@
         # stacked on top -- shares the dormancy-tag deference list (plus DEVICE_ACCOUNT
         # above) with 280-UsageObservations, and keeps this scenario's signal on the
         # seemingly-normal twin (the useful case: an active-looking account whose
-        # duplicate is a rehire/leaver artifact elsewhere).
+        # duplicate is a rehire/leaver artifact elsewhere). DORMANT_ADMIN and
+        # AUTOMATION_ACCOUNT are included because 040-Dormant emits them INSTEAD OF the
+        # base DORMANT tag for those sub-cases (they "win over base"), so checking only
+        # DORMANT would miss them and let this scenario fire a redundant rec on an
+        # account 040 already fully explained.
         if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-            $priorResults.ContainsKey('STALE_SIGNIN')) { return $null }
+            $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DORMANT_ADMIN') -or
+            $priorResults.ContainsKey('AUTOMATION_ACCOUNT')) { return $null }
 
         $others = $ctx.DuplicateCandidateUpns
         $rec = [Recommendation]::new()

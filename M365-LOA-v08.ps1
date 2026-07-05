@@ -415,7 +415,7 @@ foreach ($u in $allUPNs) {
 }
 
 # -- Pre-compute duplicate-DisplayName clusters (rehire/leaver artifacts, dual admin accounts) --
-$preDuplicateNames = Get-DuplicateNameLookup -LkpUserObj $SkuInventoryData.LkpUserObj -LkpMailboxType $SkuInventoryData.LkpMailboxType
+$preDuplicateNames = Get-DuplicateNameLookup -LkpUserObj $SkuInventoryData.LkpUserObj -LkpMailboxType $SkuInventoryData.LkpMailboxType -UserLicenseMap $SkuInventoryData.UserLicenseMap
 
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
 $userCount = 0; $recCount = 0; $userFailCount = 0; $userSkipCount = 0
