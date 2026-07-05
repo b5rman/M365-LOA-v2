@@ -819,3 +819,48 @@ Describe 'Test-DisabledForRemoval' {
         Test-DisabledForRemoval @{ 'DORMANT' = @(); 'PBI_PRO_WASTE' = @() } | Should -BeFalse
     }
 }
+
+Describe 'Get-DuplicateNameLookup' {
+    It 'Groups two members sharing a normalized display name' {
+        $lkpUserObj = @{
+            'jane.smith@contoso.com'  = [PSCustomObject]@{ DisplayName = 'Jane Smith'; UserType = 'Member' }
+            'jane.smith2@contoso.com' = [PSCustomObject]@{ DisplayName = '  jane smith  '; UserType = 'Member' }
+            'bob.jones@contoso.com'   = [PSCustomObject]@{ DisplayName = 'Bob Jones'; UserType = 'Member' }
+        }
+        $lkpMailboxType = @{}
+        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType $lkpMailboxType
+        $result.ContainsKey('jane smith') | Should -Be $true
+        $result['jane smith'].Count | Should -Be 2
+        $result.ContainsKey('bob jones') | Should -Be $false
+    }
+    It 'Excludes Guest users from grouping' {
+        $lkpUserObj = @{
+            'jane.smith@contoso.com'    = [PSCustomObject]@{ DisplayName = 'Jane Smith'; UserType = 'Member' }
+            'jane.smith@partner.com'    = [PSCustomObject]@{ DisplayName = 'Jane Smith'; UserType = 'Guest' }
+        }
+        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{}
+        $result.ContainsKey('jane smith') | Should -Be $false
+    }
+    It 'Excludes room, equipment, and shared mailboxes from grouping' {
+        $lkpUserObj = @{
+            'jane.smith@contoso.com'   = [PSCustomObject]@{ DisplayName = 'Jane Smith'; UserType = 'Member' }
+            'conf.room1@contoso.com'   = [PSCustomObject]@{ DisplayName = 'Jane Smith'; UserType = 'Member' }
+        }
+        $lkpMailboxType = @{ 'conf.room1@contoso.com' = 'RoomMailbox' }
+        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType $lkpMailboxType
+        $result.ContainsKey('jane smith') | Should -Be $false
+    }
+    It 'Returns an empty hashtable when no duplicates exist' {
+        $lkpUserObj = @{ 'jane.smith@contoso.com' = [PSCustomObject]@{ DisplayName = 'Jane Smith'; UserType = 'Member' } }
+        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{}
+        $result.Count | Should -Be 0
+    }
+    It 'Skips entries with a null or empty DisplayName' {
+        $lkpUserObj = @{
+            'jane.smith@contoso.com' = [PSCustomObject]@{ DisplayName = $null; UserType = 'Member' }
+            'bob.jones@contoso.com'  = [PSCustomObject]@{ DisplayName = ''; UserType = 'Member' }
+        }
+        { Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{} } | Should -Not -Throw
+        (Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{}).Count | Should -Be 0
+    }
+}

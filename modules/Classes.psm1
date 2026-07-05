@@ -158,6 +158,7 @@ class UserContext {
     [bool]$MdoCoverageNonBuiltIn
     [bool]$MdoSharedDomainOk = $true
     [string]$MdoUpnNote
+    [string]$DuplicateCandidateUpns              # semicolon-joined UPNs sharing this user's normalized DisplayName; empty when none
 
     # â”€â”€ Entitlement flags â”€â”€
     [bool]$HasExchangeEntitlement

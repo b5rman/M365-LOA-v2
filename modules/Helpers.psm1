@@ -1016,6 +1016,38 @@ function Test-SkuClaimedByPrior {
     return $false
 }
 
+function Get-DuplicateNameLookup {
+    <#
+    .SYNOPSIS
+        Groups Member-type, non-room/equipment/shared-mailbox users by normalized
+        DisplayName. Returns a hashtable: normalized name -> [string[]] of UPNs,
+        containing only names held by 2 or more qualifying users.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][hashtable]$LkpUserObj,
+        [Parameter(Mandatory)][hashtable]$LkpMailboxType
+    )
+    $groups = @{}
+    foreach ($kv in $LkpUserObj.GetEnumerator()) {
+        $upn = $kv.Key
+        $user = $kv.Value
+        if (-not $user -or [string]::IsNullOrWhiteSpace($user.DisplayName)) { continue }
+        if ($user.UserType -eq 'Guest') { continue }
+        $mbxType = if ($LkpMailboxType.ContainsKey($upn)) { $LkpMailboxType[$upn] } else { '' }
+        if ($mbxType -eq 'RoomMailbox' -or $mbxType -eq 'EquipmentMailbox' -or $mbxType -eq 'SharedMailbox') { continue }
+        $normalized = ($user.DisplayName.Trim().ToLowerInvariant()) -replace '\s+', ' '
+        if (-not $groups.ContainsKey($normalized)) { $groups[$normalized] = [System.Collections.Generic.List[string]]::new() }
+        $groups[$normalized].Add($upn)
+    }
+    $result = @{}
+    foreach ($kv in $groups.GetEnumerator()) {
+        if ($kv.Value.Count -gt 1) { $result[$kv.Key] = $kv.Value.ToArray() }
+    }
+    return $result
+}
+
 function Test-DisabledForRemoval {
     <#
     .SYNOPSIS
@@ -1066,5 +1098,6 @@ Export-ModuleMember -Function @(
     'Resolve-GroupMembersWithCache',
     'Get-AvailableDataTokens',
     'Test-DisabledForRemoval',
-    'Test-SkuClaimedByPrior'
+    'Test-SkuClaimedByPrior',
+    'Get-DuplicateNameLookup'
 )
