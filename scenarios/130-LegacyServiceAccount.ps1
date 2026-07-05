@@ -69,7 +69,9 @@
 
         $rec = [Recommendation]::new()
         $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)$kioskAlt may be a better fit.$savingsNote Note: legacy protocols do not support MFA or other modern authentication controls -- Microsoft recommends blocking legacy authentication via Conditional Access.$lsaCompNote"
-        $rec.Savings = [math]::Max(0, $lsaSavings); $rec.Confidence = 'Medium'; $rec.Tier = 2
+        # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
+        # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
+        $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }
 }

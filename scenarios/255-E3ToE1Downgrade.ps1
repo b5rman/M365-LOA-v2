@@ -78,7 +78,11 @@
             }
         }
 
-        $netAnnualSave = [math]::Max(0, [math]::Round(($delta - $compAddon) * 12, 2))
+        # NOTE: the zero MUST be typed [decimal] -- with a bare int 0 the .NET binder can pick
+        # the Math.Max(int, int) overload and silently truncate the decimal result to a whole
+        # euro (verified live on this expression shape, PS 7.5). See 256-ExoOnlyDowngrade's
+        # identical NOTE.
+        $netAnnualSave = [math]::Max([decimal]0, [math]::Round(($delta - $compAddon) * 12, 2))
 
         $mbxNote = if ($null -ne $ctx.MailboxSizeMB) {
             $mbD = if ($ctx.MailboxSizeMB -ge 1024) { "$([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([math]::Round($ctx.MailboxSizeMB, 0)) MB" }

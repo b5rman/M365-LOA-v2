@@ -145,7 +145,9 @@
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
             $rec.Text       = "Account is disabled and converted to a shared mailbox, protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection. Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$($ctx.MdoUpnNote)"
-            $rec.Savings    = [math]::Max(0, $userAnnualCost - $mdoP1Annual)
+            # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
+            # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
+            $rec.Savings    = [math]::Max([decimal]0, $userAnnualCost - $mdoP1Annual)
             $rec.Confidence = 'High'
             $rec.Tier       = 1
             $results.Add($rec)
