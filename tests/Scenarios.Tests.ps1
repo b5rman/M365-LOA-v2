@@ -40,8 +40,8 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 63 scenario files load successfully' {
-        $script:allScenarios.Count | Should -Be 63
+    It 'All 64 scenario files load successfully' {
+        $script:allScenarios.Count | Should -Be 64
     }
 
     It 'All scenarios have required keys' {
@@ -8033,6 +8033,256 @@ Describe 'PR3 -- new scenarios: Teams standalone shelfware + duplicate person (2
             $results = Invoke-Scenarios -Scenarios @($scenario010, $script:r273) -Context $ctx -TenantContext $script:pr3Tenant
             ($results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' }).Count | Should -Be 1 -Because 'INACTIVE_HOLD must actually fire for this test to prove anything'
             ($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }).Count | Should -Be 0 -Because 'DUPLICATE_PERSON must defer once INACTIVE_HOLD has fired'
+        }
+    }
+}
+
+Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
+    BeforeAll {
+        $script:pr4aTenant = New-TestTenantContext
+        $script:r256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+    }
+
+    Context 'Task 1 -- 256 EXO-only downgrade' {
+        It 'Fires full downgrade to EXCHANGESTANDARD for a genuinely email-only E1 user, no hold/archive' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -BeLike '*Exchange Online (Plan 1)*'
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+        It 'Routes to EXCHANGEENTERPRISE when the mailbox is on litigation hold' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $true
+            $ctx.MailboxSizeMB = 1000
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -BeLike '*Exchange Online (Plan 2)*'
+        }
+        It 'Routes to EXCHANGEENTERPRISE when mailbox size is at or over 50 GB' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 51000
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -BeLike '*Exchange Online (Plan 2)*'
+        }
+        It 'Does not fire when Teams activity is nonzero' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 5; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
+        }
+        It 'Does not fire when desktop apps are used' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $true; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
+        }
+        It 'Does not fire when SharePoint activity is nonzero' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 3; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
+        }
+        It 'Does not fire when OneDrive activity is nonzero' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 4
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
+        }
+        It 'Does not fire for F-series SKUs (already has cheaper bundled Exchange Kiosk)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_F1')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
+        }
+        It 'Defers to 255-E3ToE1Downgrade (E3_TO_E1) when it already fired with real savings, chained in one Invoke-Scenarios call' {
+            # 255's own gates (verified in scenarios/255-E3ToE1Downgrade.ps1): E3 suite,
+            # UsesDesktop=false, MailboxSizeMB<50000, ArchiveStatus not 'Active'.
+            $scenario255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.MailboxSizeMB = 1000; $ctx.ArchiveStatus = 'None'
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $results = Invoke-Scenarios -Scenarios @($scenario255, $script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 1 -Because 'E3_TO_E1 must actually fire for this test to prove anything'
+            ($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0 -Because '256 must defer once E3_TO_E1 has fired'
+        }
+        It 'Does NOT defer to 090-TeamsUnbundling when it fired with Savings=0 (savings-aware deference)' {
+            # 090's Savings=0 branch (scenarios/090-TeamsUnbundling.ps1:59-65) fires when the
+            # mapped no-Teams SKU price is missing or the delta is not positive. Verified against
+            # M365SkuPricing.csv (2026-07-05): every no-Teams variant mapped from a suite that is
+            # ALSO in 256's own suite gate is priced with a positive delta, so no single SKU can
+            # drive both 090's Savings=0 branch and 256's suite gate. Microsoft_365_E3_Extra_Features
+            # (the EEA-unbundling-era E3 companion SKU) IS in 090's $teamsBundledSkus but has NO
+            # price row (Get-SkuMonthlyPrice returns 0 -> delta negative -> Savings=0 branch), and
+            # is NOT in 256's suite set. 090 evaluates only the FIRST matched SKU in SkuList order,
+            # so an Extra Features + SPE_E3 co-hold drives 090 down the Savings=0 branch while
+            # 256 keys on the SPE_E3.
+            $scenario090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_365_E3_Extra_Features', 'SPE_E3')
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $results = Invoke-Scenarios -Scenarios @($scenario090, $script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $tuRec = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+            $tuRec | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must actually fire for this test to prove anything'
+            $tuRec.Savings | Should -Be 0 -Because 'this test specifically exercises the Savings=0 branch'
+            # 256 must NOT be blocked by a savings=0 TEAMS_UNBUNDLING: this ctx satisfies all of
+            # 256's own gates, so it must actually FIRE (with real savings off the SPE_E3) --
+            # proving the deference is savings-aware, not a blanket ContainsKey check.
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1 -Because 'a savings-0 TEAMS_UNBUNDLING must not suppress 256'
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+        It 'Defers to 090-TeamsUnbundling when it fired WITH real savings, chained in one Invoke-Scenarios call' {
+            # Converse of the savings-aware test above: SPE_E3 maps to Microsoft_365_E3_(no_Teams)
+            # (30.36, priced) so 090 fires its savings branch -- 256 must then defer.
+            $scenario090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $results = Invoke-Scenarios -Scenarios @($scenario090, $script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $tuRec = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+            $tuRec | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must actually fire for this test to prove anything'
+            $tuRec.Savings | Should -BeGreaterThan 0 -Because 'this test exercises the savings-bearing branch'
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0 -Because '256 must defer once TEAMS_UNBUNDLING claimed real savings'
+        }
+        It 'Demotes to Review/savings-0 with a sane annual euro figure when the activations report is unavailable' {
+            # Regression for the else-branch euro-formatting bug flagged in the plan: the annual
+            # cost must render as 104.40 (8.70 * 12), not a string repeated 12 times.
+            $tenantNoAct = New-TestTenantContext
+            $tenantNoAct.AvailableData = @('SignInData', 'ActivityData', 'CopilotData')
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $tenantNoAct
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            # Culture-agnostic euro assertion: .ToString('N2') renders 104.40 or 104,40
+            # depending on the runner's culture -- match either separator.
+            $r[0].Text | Should -Match '104[.,]40'
+            $r[0].Text | Should -Not -Match '(8[.,]70){2}' -Because 'the string-times-int bug would repeat the monthly figure instead of multiplying it'
+            $r[0].Text | Should -BeLike '*activations report was unavailable*'
+        }
+        It 'Demotes to Review/savings-0 when a desktop Office activation exists despite zero desktop activity' {
+            # Mirrors 080-FrontlinePipeline: an activated desktop Office that shows zero USE in
+            # the report window is a dependency signal the activity report alone cannot see.
+            $tenantAct = New-TestTenantContext
+            $tenantAct.Lookups = @{ Activations = @{
+                'testuser@contoso.com' = @([PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps for enterprise'; 'Windows' = '1'; 'Mac' = '0' })
+            } }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $tenantAct
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -BeLike '*activated on at least one Windows/Mac device*'
+        }
+        It 'Nets Entra ID P1 (AAD_PREMIUM) out of the savings for an E3-tier user with CA coverage' {
+            # (34.90 - 3.50 - 5.20) * 12 = 314.40 -- mirrors 255's netting scoping.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $ctx.CaPolicies = 'Require MFA for all users'
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 314.40
+            $r[0].Text | Should -BeLike '*Conditional Access*'
+        }
+        It 'Nets Entra ID P2 (AAD_PREMIUM_P2) instead of P1 for an E5-tier user with CA coverage' {
+            # E5-tier bundles Entra P2, not P1: (55.20 - 3.50 - 7.80) * 12 = 526.80.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $ctx.CaPolicies = 'Require MFA for all users'
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 526.80
+        }
+        It 'Skips compliance netting entirely for an E1 holder even with CA coverage (E1 bundles no add-ons)' {
+            # (8.70 - 3.50) * 12 = 62.40, un-netted -- matches 255's own scoping, which nets
+            # only for SPE_E3/MICROSOFT365_E3.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $ctx.CaPolicies = 'Require MFA for all users'
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 62.40
         }
     }
 }

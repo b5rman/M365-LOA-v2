@@ -465,6 +465,7 @@ $_autoTileDesc = @{
     'E3 to E1 Review'                  = 'E3, web-only with small mailbox'
     'Exchange Kiosk Candidate'         = 'EXO Plan 1 OWA-only, under 2 GB'
     'Exchange Shelfware'               = 'Standalone Exchange plan, zero email'
+    'Exchange-Only Downgrade'          = 'Suite user with email-only activity'
     'EXO Right-Sizing'                 = 'Plan 2 user under 50 GB'
     'F3 to F1 Review'                  = 'F3, zero email + zero OneDrive'
     'Forwarding Mailbox'               = 'Mailbox forwards externally, no direct usage'
@@ -2422,6 +2423,7 @@ function showTileGuide() {
     'E3 to E1 Review':'E3 user with web/mobile-only app activity and a small mailbox. Office 365 E1 may provide equivalent functionality at a lower price (no desktop apps, 50 GB mailbox).',
     'Exchange Kiosk Candidate':'User holds Exchange Online Plan 1 but only uses Outlook on the Web with a small mailbox. Exchange Online Kiosk (2 GB) may match the actual usage at a lower cost.',
     'Exchange Shelfware':'Standalone Exchange Online plan assigned but zero email activity in the reporting period. Verify whether the mailbox is still in use.',
+    'Exchange-Only Downgrade':'Suite user whose entire measured activity is email -- zero Teams, desktop apps, SharePoint, or OneDrive. A standalone Exchange Online plan (Plan 1, or Plan 2 when a hold/archive or a 50 GB+ mailbox requires it) may match the actual usage at a lower cost. Verify no Power Platform or other invisible workload dependency before downgrading.',
     'EXO Right-Sizing':'User holds Exchange Online Plan 2 (100 GB mailbox) but actual mailbox use is well below the Plan 1 ceiling (50 GB) and there is no archive or litigation hold. Plan 1 may suffice.',
     'F3 to F1 Review':'F3 user with no email and no OneDrive activity. F1 (Teams + SharePoint read-only) may match the actual usage profile. Note: F1 has no mailbox rights.',
     'Forwarding Mailbox':'Mailbox is configured to forward inbound mail externally with little or no direct user activity. A Mail Contact or shared mailbox may be a more appropriate fit, depending on the use case.',
