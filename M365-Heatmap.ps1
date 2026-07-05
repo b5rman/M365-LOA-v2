@@ -2434,7 +2434,7 @@ function showTileGuide() {
     'Stale App Activation':'Office apps were activated long ago but no current usage was detected. Review whether the desktop entitlement is still needed, or whether the user has moved off the device.',
     'Unlicensed Data Risk':'Account is unlicensed but still has a mailbox and/or OneDrive with data. Microsoft purges unlicensed mailboxes after 30 days. Either re-license, convert to an Inactive Mailbox (requires Litigation Hold + qualifying license at the time of conversion), or accept the data loss timeline.',
     'Usage Observation':'Per-workload observation on a user with standalone (non-suite) licensing. Examples: low Exchange or Teams volume, web/mobile-only, no app client detected. Informational — no automated savings, but worth a manual sanity check.',
-    'Teams Standalone Shelfware':'Standalone Microsoft Teams SKU with zero Teams activity in the reporting period. The SKU also bundles an Exchange Online Kiosk mailbox and Office for the Web — verify those are unused too before reclaiming; if either is active, only a partial (Review) finding applies.',
+    'Teams Standalone Shelfware':'Standalone Microsoft Teams SKU with zero Teams activity in the reporting period. The SKU also bundles an Exchange Online Kiosk mailbox, Office for the Web, and OneDrive — verify those are unused too before reclaiming; if any is active, only a partial (Review) finding applies.',
     'Duplicate Person Review':'Display name matches another licensed account in the tenant. Common names can coincidentally match, so verify before acting — but this can also indicate a rehire, name change, or a leftover account from a role transition worth consolidating.'
   };
   let html = '<div style="width:100%;text-align:left">';

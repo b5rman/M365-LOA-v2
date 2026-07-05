@@ -7998,5 +7998,22 @@ Describe 'PR3 -- new scenarios: Teams standalone shelfware + duplicate person (2
             ($results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }).Count | Should -Be 1 -Because 'DEVICE_ACCOUNT must actually fire for this test to prove anything'
             ($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }).Count | Should -Be 0 -Because 'DUPLICATE_PERSON must defer once DEVICE_ACCOUNT has fired'
         }
+        It 'Defers when 010-DisabledAccount fires INACTIVE_HOLD (not just the plain DISABLED_ACCOUNT tag), chained in one Invoke-Scenarios call' {
+            # Test-DisabledForRemoval (Helpers.psm1) matches DISABLED_ACCOUNT,
+            # DISABLED_ACCOUNT_REVIEW, DISABLED_SHARED_MAILBOX, and INACTIVE_HOLD -- pins
+            # the fix-round correction (072 previously checked only the raw DISABLED_ACCOUNT
+            # key, which happened to catch this tag by name but not the other three
+            # variants). INACTIVE_HOLD fires on IsAccountEnabled=false, IsLicensed=true,
+            # IsRoomOrEquipment=false, IsSharedMailbox=false, IsLitigationHold=true
+            # (verified in scenarios/010-DisabledAccount.ps1's litigation-hold branch).
+            $scenario010 = $script:allScenarios | Where-Object { $_.Priority -eq 10 }
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'other.jane@contoso.com'
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLitigationHold = $true
+            $results = Invoke-Scenarios -Scenarios @($scenario010, $script:r072) -Context $ctx -TenantContext $script:pr3Tenant
+            ($results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' }).Count | Should -Be 1 -Because 'INACTIVE_HOLD must actually fire for this test to prove anything'
+            ($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' }).Count | Should -Be 0 -Because 'DUPLICATE_PERSON must defer once INACTIVE_HOLD has fired'
+        }
     }
 }
