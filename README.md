@@ -36,7 +36,7 @@ generates per-user assessments.
 | Assigned Licenses | Graph v1.0 | SKU IDs and disabled plans per user |
 | Subscribed SKUs | Graph v1.0 | Tenant license inventory |
 
-### Optimization Checks (162 Scenarios across 61 files + Compliance Cost Tracking)
+### Optimization Checks (162 Scenarios across 64 files + Compliance Cost Tracking)
 
 #### Tier 0 — Unlicensed & Non-Human Accounts
 | # | Check | Description |
@@ -233,6 +233,25 @@ generates per-user assessments.
 | 149 | **Device-managed account classification** | User account holds only device-class SKUs (INTUNE_A_D, MDATP_XPLAT) and no productivity entitlement — categorized as a kiosk/shared terminal so it does not get falsely flagged as a dormant human or charged for P1/MDO P1 add-ons. Carries CA/MDO scope guidance when applicable |
 | 150 | **Stale Intune per-device license** | INTUNE_A_D-licensed user where ALL enrolled devices have not synced in 90+ days — likely retired hardware, license is paying for a dead device |
 | 151 | **Never-synced Intune per-device license** | INTUNE_A_D-licensed user where ALL enrolled devices were provisioned but have never synced (lastSync == enrolledDateTime) — typically a failed provisioning or undelivered device |
+
+#### Newly Catalogued Checks (2026-07 engagement)
+
+These scenarios existed in earlier releases but were never added to this table; catalogued
+here alongside the two genuinely new scenarios (256, and 091/273 from the July engagement).
+
+| # | Check | Description |
+|---|-------|-------------|
+| 152 | **Teams standalone shelfware** | Standalone Microsoft Teams license with zero Teams activity — if the bundled Exchange Online Kiosk mailbox, Office for the Web, and OneDrive are also unused, the license may be reclaimed; if any of those are active, a review is suggested instead of full removal |
+| 153 | **Exchange-only downgrade** | Suite user (E1/E3/E5/Business Basic/Standard/Premium) whose only measured activity is email — a standalone Exchange Online plan may be sufficient; nets out any Conditional Access or Defender for Office 365 cost the suite genuinely bundles and the user is covered by |
+| 154 | **Duplicate person review** | Licensed account's display name matches another licensed account in the tenant (rehire, name change, or a leftover account from a role transition) — informational, verify before consolidating |
+| 155 | **Standalone Exchange shelfware** | Standalone Exchange Online Plan 1/2 (not part of a suite) with zero email activity — strong candidate for reclaim, or conversion to a free shared mailbox if the address is still needed |
+| 156 | **Standalone Apps review** | Standalone Microsoft 365 Apps license used only via web or mobile, no desktop activations detected — a downgrade to F3/O365 E1 (Enterprise tenants) or Business Basic/F3 (SMB tenants) may be worth exploring |
+| 157 | **A la carte consolidation (Business)** | Exchange Kiosk or Exchange Plan 1 purchased separately alongside a standalone Apps license costs more combined than a single M365 Business Standard license — consolidating also upgrades the mailbox and adds Teams + 1 TB OneDrive |
+| 158 | **SharePoint underutilization** | E3/E5 user with SharePoint Plan 2 entitlement but zero SharePoint activity — may support a broader right-sizing review if collaboration features aren't part of this user's workflow |
+| 159 | **Audio Conferencing shelfware** | E5 user with zero PSTN dial-in or Teams calling activity — the no-Audio-Conferencing E5 variant may be cheaper where one exists, otherwise informational |
+| 160 | **OneDrive Kiosk storage warning** | Frontline (F1/F3) user approaching or over the 2 GB OneDrive Kiosk ceiling — sync will stop at the cap; a plan that includes OneDrive Plan 1 (1 TB) may be worth considering |
+| 161 | **Compliance coverage review** | User has Defender for Endpoint/Office 365 protection but no Microsoft Purview compliance capabilities (DLP, Information Protection, eDiscovery Premium, Insider Risk) — review whether add-ons are warranted for this user's data handling |
+| 162 | **Intune enrollment without license** | User has Intune-enrolled devices but no license entitling Intune management — a licensing compliance gap; may already be covered by unassigned Intune device licenses in the tenant pool, worth verifying before purchasing |
 
 ## Requirements
 
@@ -497,7 +516,63 @@ App registration\
 
 ## Version
 
-Current: **v0.9.1**
+Current: **v0.9.3**
+
+### v0.9.3 — New scenarios, cross-scenario dedupe fixes, and decimal-precision correctness
+
+Two new scenarios and a wide correctness sweep across the existing catalog, driven by a
+conflict-check exercise that vetted 10 proposed new scenarios against the 61 already in
+production.
+
+- **New scenario — Exchange-only downgrade (256)**: a suite user (E1/E3/E5/Business Basic/
+  Standard/Premium) whose only measured activity is email gets assessed against a standalone
+  Exchange Online plan. Its final review found 10 cross-scenario blocking issues before merge
+  — missing deference to 5 other right-sizers, a reverse-direction collision with Business
+  Premium security review (both scenarios claiming the same user's savings with contradictory
+  targets), a stale suite gate that included apps-only SKUs with no Exchange entitlement at
+  all, a missing single-claimant guard against the duplicate-detection scenario, an
+  activity gate that admitted web/mobile-only users, and two compliance-netting bugs from
+  hardcoded SKU-tier buckets — replaced with a data-driven lookup against the tenant's own
+  suite-to-service-plan map.
+- **New scenario — Teams standalone shelfware (091)**: standalone Microsoft Teams license
+  with zero Teams activity, checked against its bundled Exchange Kiosk mailbox, Office for
+  the Web, and OneDrive before recommending full reclaim vs. a lighter review.
+- **New scenario — Duplicate person review (273)**: flags when a licensed account's display
+  name matches another licensed account in the tenant (rehire, name change, leftover
+  role-transition account) — informational only, never books savings twice.
+- **Cross-scenario double-claim fixes**: 9 pre-existing bugs found while vetting the new
+  scenarios against the existing catalog — two scenarios claiming overlapping Defender
+  add-on savings on the same user, two more double-booking the same Teams Premium or Power
+  BI Pro savings, a dead Microsoft Learn SKU literal that silently zeroed a right-sizing
+  path, a capacity SKU mismatched for a per-user one, and a few missing activity guards.
+  Fixed with a new exported single-claimant helper now used at multiple call sites.
+- **Decimal-precision fix**: a PowerShell method-overload pitfall (`[math]::Max(0, <decimal
+  expression>)` silently resolves to the integer overload, truncating currency to whole
+  euros) found and fixed across the per-user savings cap and four scenario files, plus two
+  existing tests that shared the identical bug in their own expected-value math.
+- **Test coverage**: 887 → 968 Pester tests.
+
+### v0.9.2 — Deep-review batch: real bugs across the full scenario catalog
+
+An 11-agent review (code quality + Microsoft Learn scenario validation) checked every one of
+the then-61 scenario files against official Microsoft licensing documentation, followed by a
+remediation cycle across several PRs.
+
+- **Dead-in-production fixes**: an archive-waste scenario was gated on a repo-internal token
+  instead of the real Exchange Archive add-on partnumbers (never fired on real data); a
+  Defender-overlap scenario wrongly treated Office 365 E5 as covering Endpoint P2/Identity/
+  Cloud Apps protection it does not include.
+- **EEA/no-Teams SKU canonicalization**: added shared lookup sets for Copilot-qualifying,
+  Teams Premium, Power BI Pro-bearing, and Visio-seeded suites so region/bundle SKU variants
+  are covered consistently instead of scenario-by-scenario.
+- **PowerShell tail-expression quirk swept**: a bare `@()` or generic-collection `::new()` as
+  the last expression of an `else` branch can silently collapse to `$null` — found and fixed
+  across 6 scenario files and one collection module.
+- **Report generation hardening**: the Word/docx report generator gained array-normalization
+  helpers (PowerShell's `ConvertTo-Json` collapses single-element arrays, corrupting
+  key/value-tuple fields if not guarded) and the remediation-proposal generator gained
+  payload-shape validation instead of silently producing an empty report on malformed input.
+- **Test coverage**: 526 → 887 Pester tests.
 
 ### v0.9.1 — Remediation deliverables: fixed-price model, savings-attribution correctness, client workflow
 
