@@ -8285,4 +8285,188 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $r[0].Savings | Should -Be 62.40
         }
     }
+
+    Context 'Final-review fixes -- double-claims, suite gate, and netting corrections (2026-07-05)' {
+        It 'Defers to 130-LegacyServiceAccount (LEGACY_SERVICE) when it already fired, chained in one Invoke-Scenarios call' {
+            $scenario130 = $script:allScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $ctx.EmailApp = [PSCustomObject]@{ 'IMAP4 App' = 'True' }
+            $results = Invoke-Scenarios -Scenarios @($scenario130, $script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 1 -Because 'LEGACY_SERVICE must actually fire for this test to prove anything'
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0 -Because '256 must defer once LEGACY_SERVICE has fired'
+        }
+        It 'Defers to 135-ForwardingMailbox (FORWARDING_MAILBOX) when it already fired, chained in one Invoke-Scenarios call' {
+            $scenario135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $ctx.ForwardingTarget = 'someone@contoso.com'
+            $ctx.DeliverAndForward = $false
+            $ctx.EmailIntensity = 'Low'
+            $results = Invoke-Scenarios -Scenarios @($scenario135, $script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            ($results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }).Count | Should -Be 1 -Because 'FORWARDING_MAILBOX must actually fire for this test to prove anything'
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0 -Because '256 must defer once FORWARDING_MAILBOX has fired'
+        }
+        It 'Defers to 040-Dormant when its SHARED_MBX_CANDIDATE sub-tag fired, chained in one Invoke-Scenarios call' {
+            # 040 emits SHARED_MBX_CANDIDATE INSTEAD OF plain DORMANT for a dormant
+            # receive-only mailbox -- the exact sub-tag trap this scenario's dormancy
+            # comment warns about. EmailReceive>100 drives EmailTotal/HasAnyActivity,
+            # so this ctx would pass every other 256 gate.
+            $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $ctx.IsDormant = $true
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 150; $ctx.EmailTotal = 150
+            $ctx.HasAnyActivity = $true
+            $ctx.DaysSinceSignIn = 90
+            $results = Invoke-Scenarios -Scenarios @($scenario040, $script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 1 -Because 'SHARED_MBX_CANDIDATE must actually fire for this test to prove anything'
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0 -Because '256 must defer once SHARED_MBX_CANDIDATE has fired'
+        }
+        It 'Defers to 085-SuiteInversion (SUITE_INVERSION) when it already fired with real savings, chained in one Invoke-Scenarios call' {
+            # SPE_E3 (34.90) + THREAT_INTELLIGENCE (4.30) + POWER_BI_PRO (12.10) +
+            # WIN_DEF_ATP (5.20) = 56.50/mo vs SPE_E5 (55.20/mo) -> positive delta,
+            # exercises the savings-bearing SUITE_INVERSION branch (not E5_CONSOLIDATION).
+            $scenario085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'THREAT_INTELLIGENCE', 'POWER_BI_PRO', 'WIN_DEF_ATP')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $results = Invoke-Scenarios -Scenarios @($scenario085, $script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $siRec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+            $siRec | Should -Not -BeNullOrEmpty -Because 'SUITE_INVERSION must actually fire for this test to prove anything'
+            $siRec.Savings | Should -BeGreaterThan 0 -Because 'this test exercises the savings-bearing branch, not E5_CONSOLIDATION'
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0 -Because '256 must defer once SUITE_INVERSION has fired'
+        }
+        It 'Defers to 180-E5VoiceShelfware (E5_VOICE) when it already fired, chained in one Invoke-Scenarios call' {
+            # SPE_E5 (55.20) vs SPE_E5_NOPSTNCONF (52.00) with TeamsCalls=0 -> E5_VOICE fires;
+            # HasTeamsEntitlement defaults false here so 090 never engages, meaning 090's
+            # own deference (already in 256) can never protect against this collision.
+            $scenario180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $results = Invoke-Scenarios -Scenarios @($scenario180, $script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            ($results | Where-Object { $_.Tag -eq 'E5_VOICE' }).Count | Should -Be 1 -Because 'E5_VOICE must actually fire for this test to prove anything'
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0 -Because '256 must defer once E5_VOICE has fired'
+        }
+        It 'Defers 260-BizPremiumSecurityWaste to 256 (EXO_ONLY_DOWNGRADE) once 256 has claimed the same SPB user (reverse-direction collision)' {
+            # 260 runs AFTER 256 (Priority 260 vs 256) and had no knowledge of it -- an
+            # email-only Business Premium user was claimed by both: 256 (SPB -> Exchange
+            # Plan 1) and 260 (SPB -> Business Standard), two contradictory downgrade
+            # targets double-booking the same SPB euros.
+            $scenario260 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+            $tenant = New-TestTenantContext
+            $tenant.ManagedDevicesLoaded = $true
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPB')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $ctx.ManagedDeviceCount = 0
+            $ctx.MatchedScopedCaPolicy = $false
+            $results = Invoke-Scenarios -Scenarios @($script:r256, $scenario260) -Context $ctx -TenantContext $tenant
+            ($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 1 -Because '256 must actually fire for this test to prove anything'
+            @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }).Count | Should -Be 0 -Because '260 must defer once EXO_ONLY_DOWNGRADE has claimed this SPB user'
+        }
+        It 'Does not fire for O365_BUSINESS (Microsoft 365 Apps for Business -- apps-only, no Exchange service plan)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
+        }
+        It 'Does not fire for a zero-email user whose only activity is Office web app usage' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 0; $ctx.UsesWeb = $true; $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
+        }
+        It 'Nets Entra ID P1 (AAD_PREMIUM) out of the savings for a Business Premium (SPB) user with CA coverage' {
+            # (19.10 - 3.50 - 5.20) * 12 = 124.80. SPB bundles AAD_PREMIUM (P1, not P2) per
+            # M365SkuData.json suiteIncludes -- the original hardcoded isE5Tier/isModernE3Tier
+            # buckets skipped SPB entirely, understating its savings.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPB')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $ctx.CaPolicies = 'Require MFA for all users'
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 124.80
+            $r[0].Text | Should -BeLike '*Conditional Access*'
+        }
+        It 'Does not net Entra ID cost for ENTERPRISEPREMIUM (Office 365 E5), which bundles no Entra SKU at all' {
+            # (38.40 - 3.50) * 12 = 418.80, un-netted. Unlike SPE_E5/MICROSOFT365_E5,
+            # M365SkuData.json shows ENTERPRISEPREMIUM's suiteIncludes has no AAD_PREMIUM or
+            # AAD_PREMIUM_P2 entry -- the original isE5Tier bucket wrongly netted P2 out for it.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPREMIUM')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $ctx.CaPolicies = 'Require MFA for all users'
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 418.80
+        }
+        It 'Skips a suite already claimed by 070-DuplicateDetection and prices off the unclaimed suite instead' {
+            # ENTERPRISEPACK's suiteIncludes (M365SkuData.json) is a proper subset of SPE_E3's
+            # -- 070's suite-covers-suite pass flags ENTERPRISEPACK (23.20/mo) as fully covered
+            # by SPE_E3 and claims it via Metadata.FlaggedSkus. Without Test-SkuClaimedByPrior,
+            # 256 would pick ENTERPRISEPACK (first in SkuList) and book (23.20-3.50)*12=236.40
+            # on top of 070's already-claimed 23.20*12=278.40 -- the same license double-counted.
+            $scenario070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'SPE_E3')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $results = Invoke-Scenarios -Scenarios @($scenario070, $script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $dupRec = $results | Where-Object { $_.Tag -eq 'DUPLICATE' }
+            $dupRec | Should -Not -BeNullOrEmpty -Because 'DUPLICATE must actually fire for this test to prove anything'
+            $dupRec.Metadata['FlaggedSkus'] | Should -Contain 'ENTERPRISEPACK'
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 376.80 -Because 'must price off the unclaimed SPE_E3 (34.90/mo), not the 070-claimed ENTERPRISEPACK (23.20/mo)'
+        }
+    }
 }

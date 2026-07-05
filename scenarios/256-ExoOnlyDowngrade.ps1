@@ -1,13 +1,23 @@
 # 256-ExoOnlyDowngrade.ps1 - Suite user with email-only activity -> standalone Exchange Online
 # Defer-to-all design: every other suite right-sizer that could plausibly claim the same
-# email-only profile runs at a lower Priority and is checked here first. Verified 2026-07-05
-# against live source (not the original 2026-07-04 design note, which under-listed the
-# deference set): 080 (FRONTLINE/FRONTLINE_RESCUE/FRONTLINE_BLOCKED), 090 (TEAMS_UNBUNDLING,
-# savings-aware only), 145 (BIZ_DOWNGRADE), 190 (E1_TO_BASIC/E3_TO_E1/E3_TO_BP/APPS_ARBITRAGE),
-# and 255 (E3_TO_E1 -- same tag as 190's sub-tag, one check covers both sources).
-# 085/195/205/265/276 were checked and confirmed non-overlapping (each requires a signal --
-# paid add-ons, F-series SKU, or an already-standalone SKU -- that a suite-holding,
-# email-only user would not have).
+# email-only profile runs at a lower Priority and is checked here first. The 2026-07-05
+# adversarial final-branch review found the FIRST verified deference set (080/090/145/190/255)
+# still missed five real double-claim/contradiction scenarios -- 130 (LEGACY_SERVICE: same
+# target Exchange Plan 1), 135 (FORWARDING_MAILBOX: contradictory Mail-Contact-vs-downgrade
+# advice), 040's SHARED_MBX_CANDIDATE sub-tag (emitted INSTEAD OF plain DORMANT, the exact
+# sub-tag trap this file's own dormancy comment warned about), 085 (SUITE_INVERSION /
+# E5_CONSOLIDATION -- the original "085 confirmed non-overlapping" claim assumed an
+# email-only user won't hold paid E5 add-ons, which nothing enforces), and 180 (E5_VOICE, on
+# an E5 user with Teams disabled so 090 never engages) -- plus one REVERSE-direction
+# collision fixed in 260-BizPremiumSecurityWaste.ps1 (a later scenario must defer to this
+# one too, not just the other way around) and two data-correctness fixes:
+# Test-SkuClaimedByPrior against 070-DuplicateDetection's suite-covers-suite claims (the
+# exact class PR3's final review blocked on for 091), and removing O365_BUSINESS/
+# SMB_BUSINESS from the suite gate (apps-only SKUs with no Exchange service plan at all --
+# wholesale-copied from Helpers' $businessNoSecurity, whose "Business family without
+# security add-ons" meaning differs from this file's "suite that actually provides a
+# mailbox"). 195/205/265/276 remain confirmed non-overlapping (F-series SKU or an
+# already-standalone SKU that a suite-holding, email-only user would not have).
 @{
     Tag = 'EXO_ONLY_DOWNGRADE'; Category = 'Exchange-Only Downgrade'; Tier = 2; Confidence = 'Medium'; Priority = 256
     DependsOn = @('ActivityData')
@@ -19,20 +29,34 @@
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
         if (-not $ctx.ActiveUser) { return $null }
 
-        # Dormancy deference (full correct set -- 040 emits DORMANT_ADMIN/AUTOMATION_ACCOUNT
-        # INSTEAD OF plain DORMANT for those sub-cases; DEVICE_ACCOUNT covers kiosk fleets).
+        # Dormancy deference (full correct set -- 040 emits DORMANT_ADMIN/AUTOMATION_ACCOUNT/
+        # SHARED_MBX_CANDIDATE INSTEAD OF plain DORMANT for those sub-cases; DEVICE_ACCOUNT
+        # covers kiosk fleets). SHARED_MBX_CANDIDATE added 2026-07-05: a dormant receive-only
+        # mailbox (EmailReceive>100 drives EmailTotal>0/HasAnyActivity=true) passed every gate
+        # below and got a suite-to-Exchange delta booked on top of 040's full-cost
+        # shared-mailbox-conversion claim.
         if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-            $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
+            $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DEVICE_ACCOUNT') -or
+            $priorResults.ContainsKey('SHARED_MBX_CANDIDATE')) { return $null }
 
         # Defer to every other suite right-sizer already claiming this user's savings --
         # verified 2026-07-05 by reading each scenario's actual fire conditions/tags/Savings
-        # logic directly (not the original design note, which only listed 080/090).
+        # logic directly. LEGACY_SERVICE (130) and FORWARDING_MAILBOX (135) both recommend the
+        # same standalone-Exchange-class target for an overlapping population; SUITE_INVERSION/
+        # E5_CONSOLIDATION (085) recommend the OPPOSITE move (upgrade to E5) for a suite +
+        # paid-E5-add-on holder, mirroring 255's own "defer to the authoritative E5 path"
+        # precedent; E5_VOICE (180) claims Teams-voice shelfware savings on an E5 user whose
+        # Teams service plan may be disabled (so 090 never engages and its deference never
+        # fires) -- all five were missing from the original design note.
         if ($priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
             $priorResults.ContainsKey('FRONTLINE_BLOCKED') -or $priorResults.ContainsKey('BIZ_DOWNGRADE') -or
             $priorResults.ContainsKey('E1_TO_BASIC') -or $priorResults.ContainsKey('E3_TO_E1') -or
-            $priorResults.ContainsKey('E3_TO_BP') -or $priorResults.ContainsKey('APPS_ARBITRAGE')) { return $null }
+            $priorResults.ContainsKey('E3_TO_BP') -or $priorResults.ContainsKey('APPS_ARBITRAGE') -or
+            $priorResults.ContainsKey('LEGACY_SERVICE') -or $priorResults.ContainsKey('FORWARDING_MAILBOX') -or
+            $priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION') -or
+            $priorResults.ContainsKey('E5_VOICE')) { return $null }
         # Savings-aware: 090 also fires TEAMS_UNBUNDLING with Savings=0 in some branches
         # (scenarios/090-TeamsUnbundling.ps1:59-65) -- only defer when it carried real savings.
         if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) {
@@ -48,9 +72,13 @@
                       "Microsoft_365_E3_(no_Teams)","O365_w/o Teams Bundle_M3",
                       "O365_w/o_Teams_Bundle_E3","Office_365_E3_(no_Teams)")
         $e5Suites = @("SPE_E5","ENTERPRISEPREMIUM","MICROSOFT365_E5")
+        # O365_BUSINESS/SMB_BUSINESS ("Microsoft 365 Apps for Business") deliberately EXCLUDED
+        # here despite being in Helpers' own $businessNoSecurity: they have no suiteIncludes
+        # entry at all (apps-only, no Exchange service plan -- 278-BundleOpportunity.ps1
+        # classifies them as standalone APP SKUs) -- "downgrade to standalone Exchange" is
+        # incoherent for a SKU that never provided a mailbox. Found 2026-07-05.
         $businessNoSecurity = @("O365_BUSINESS_ESSENTIALS","SMB_BUSINESS_ESSENTIALS",
                                 "O365_BUSINESS_PREMIUM","SMB_BUSINESS_PREMIUM",
-                                "O365_BUSINESS","SMB_BUSINESS",
                                 "M365_BUSINESS_BASIC","M365_BUSINESS_STANDARD",
                                 "Microsoft_365_Business_Basic_(no Teams)",
                                 "Microsoft_365_Business_Basic_EEA_(no_Teams)",
@@ -65,14 +93,26 @@
                                   "MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS",
                                   "Office_365_w/o_Teams_Bundle_Business_Standard")
         $exoOnlySuites = @("STANDARDPACK") + $e3Suites + $e5Suites + $businessNoSecurity + $businessPremiumSkus + $businessStandardSkus
-        $userSuite = $ctx.SkuList | Where-Object { $_ -in $exoOnlySuites } | Select-Object -First 1
+        # Single-claimant: skip a suite already claimed by 070-DuplicateDetection's
+        # suite-covers-suite pass (Metadata.FlaggedSkus) -- the same class of double-claim
+        # PR3's final review blocked 091 on. Found 2026-07-05.
+        $userSuite = $ctx.SkuList | Where-Object {
+            $_ -in $exoOnlySuites -and
+            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $_)
+        } | Select-Object -First 1
         if (-not $userSuite) { return $null }
 
-        # Genuinely email-only: zero Teams, zero desktop, zero SharePoint, zero OneDrive.
-        # Narrower than 080/145/190/255's "web/mobile-only" gate (which still allows SharePoint/
-        # OneDrive/web-Teams usage) by design -- this scenario's whole premise is "nothing but email."
-        if ($ctx.TeamsTotal -gt 0 -or $ctx.UsesDesktop -or $ctx.SPTotal -gt 0 -or $ctx.ODTotal -gt 0) { return $null }
-        if (-not $ctx.HasAnyActivity) { return $null }
+        # Genuinely email-only: some email activity, and zero Teams, desktop apps, web/mobile
+        # Office app usage, SharePoint, or OneDrive. Narrower than 080/145/190/255's
+        # "web/mobile-only" gate (which still allows SharePoint/OneDrive/web-Teams usage) by
+        # design -- this scenario's whole premise is "nothing but email." EmailTotal must be
+        # positive and UsesWeb/UsesMobile must be false: HasAnyActivity is also true for a
+        # zero-email user whose only signal is Office web/mobile app usage (found 2026-07-05),
+        # and a standalone Exchange plan would drop the very workload (Office web apps) such
+        # a user actually relies on.
+        if ($ctx.TeamsTotal -gt 0 -or $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or
+            $ctx.SPTotal -gt 0 -or $ctx.ODTotal -gt 0) { return $null }
+        if ($ctx.EmailTotal -le 0) { return $null }
 
         # Activations-based confidence demotion (mirrors 080-FrontlinePipeline's pattern):
         # a desktop Office activation that exists but shows zero recent USE in the activity
@@ -105,22 +145,29 @@
         $targetPrice = Get-SkuMonthlyPrice $targetSku
         $grossDelta = $currentPrice - $targetPrice
 
-        # Compliance add-on netting (mirrors 255-E3ToE1Downgrade's pattern). E1 bundles no
-        # such add-ons -- skip netting entirely for E1 holders, matching 255's own scoping
-        # (which nets only for SPE_E3/MICROSOFT365_E3, excluding the legacy ENTERPRISEPACK
-        # that bundles nothing extra). E5-tier bundles Entra P2 (not P1), so the CA line is
-        # priced as AAD_PREMIUM_P2 there.
+        # Compliance add-on netting (mirrors 255-E3ToE1Downgrade's pattern), driven by the
+        # suite's REAL bundled components (tenant.SkuData.SuiteIncludes -- the same source of
+        # truth 070-DuplicateDetection uses) rather than a hardcoded per-tier bucket. Found
+        # 2026-07-05: the original hardcoded isE5Tier/isModernE3Tier buckets both (a) skipped
+        # SPB (Business Premium) entirely, understating savings by the AAD_PREMIUM + ATP_
+        # ENTERPRISE it genuinely bundles, and (b) wrongly netted AAD_PREMIUM_P2 out for
+        # ENTERPRISEPREMIUM (Office 365 E5), which per M365SkuData.json bundles NO Entra ID
+        # SKU at all -- ($isE5Tier -eq $true for ENTERPRISEPREMIUM) understated its savings and
+        # asserted a bundling fact the tenant's licensing does not support.
         [decimal]$compAddon = 0; $complianceNote = ""
-        $isE5Tier = $userSuite -in $e5Suites
-        $isModernE3Tier = $userSuite -in @('SPE_E3', 'MICROSOFT365_E3')
-        if ($isE5Tier -or $isModernE3Tier) {
+        $suiteComponents = if ($tenant.ContainsKey('SkuData') -and $tenant.SkuData -and $tenant.SkuData.SuiteIncludes -and
+            $tenant.SkuData.SuiteIncludes.ContainsKey($userSuite)) { $tenant.SkuData.SuiteIncludes[$userSuite] } else { @() }
+        $bundlesEntraP2 = $suiteComponents -contains 'AAD_PREMIUM_P2'
+        $bundlesEntraP1 = (-not $bundlesEntraP2) -and ($suiteComponents -contains 'AAD_PREMIUM')
+        $bundlesMdo = $suiteComponents -contains 'ATP_ENTERPRISE'
+        if ($bundlesEntraP1 -or $bundlesEntraP2 -or $bundlesMdo) {
             $depParts = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.CaPolicies -and $ctx.CaPolicies -ne '') {
-                $p1Sku = if ($isE5Tier) { 'AAD_PREMIUM_P2' } else { 'AAD_PREMIUM' }
+            if (($bundlesEntraP1 -or $bundlesEntraP2) -and $ctx.CaPolicies -and $ctx.CaPolicies -ne '') {
+                $p1Sku = if ($bundlesEntraP2) { 'AAD_PREMIUM_P2' } else { 'AAD_PREMIUM' }
                 $compAddon += Get-SkuMonthlyPrice $p1Sku
                 [void]$depParts.Add("Conditional Access")
             }
-            if ($ctx.MdoCoverageNonBuiltIn) {
+            if ($bundlesMdo -and $ctx.MdoCoverageNonBuiltIn) {
                 $compAddon += Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
                 [void]$depParts.Add("Defender for Office 365 coverage")
             }
