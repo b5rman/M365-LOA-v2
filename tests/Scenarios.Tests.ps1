@@ -1148,6 +1148,29 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
         $active.Savings | Should -Be 0
     }
 
+    It 'COPILOT_SECURITY next to M365 E5 carries the packaging-2026 inclusion advisory (savings stay 0)' {
+        # From August 2026 M365 E5 includes Security Copilot. The standalone remains
+        # SCU-metered, so this stays an informational note -- never a savings claim.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'MICROSOFT_SECURITY_COPILOT')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario100) -Context $ctx -TenantContext $script:tenant
+        $sec = @($results | Where-Object { $_.Tag -eq 'COPILOT_SECURITY' })
+        $sec.Count | Should -Be 1
+        $sec[0].Savings | Should -Be 0
+        $sec[0].Confidence | Should -Be 'Review'
+        $sec[0].Text | Should -Match 'Microsoft 365 E5 includes Security Copilot'
+        $sec[0].Text | Should -Match '(?i)review whether'
+    }
+
+    It 'COPILOT_SECURITY without an E5 co-hold keeps the plain SOC-tool text (no inclusion advisory)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'MICROSOFT_SECURITY_COPILOT')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario100) -Context $ctx -TenantContext $script:tenant
+        $sec = @($results | Where-Object { $_.Tag -eq 'COPILOT_SECURITY' })
+        $sec.Count | Should -Be 1
+        $sec[0].Text | Should -Not -Match 'Microsoft 365 E5 includes Security Copilot'
+    }
+
     It 'Fires COPILOT_WATCHLIST for active user with zero Copilot usage' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
