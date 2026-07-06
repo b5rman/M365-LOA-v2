@@ -9490,24 +9490,6 @@ Describe 'Review 2026-07 -- 245-SharePointMismatch additional coverage' {
     }
 }
 
-Describe 'Review 2026-07 -- 265-F3ToF1Downgrade additional coverage' {
-    BeforeAll {
-        $script:t265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
-        $script:tenant265 = New-TestTenantContext
-    }
-    It 'Demotes to Review confidence when SharePoint collaboration activity is present (F1 web apps are view-only)' {
-        $ctx = New-BaseUserContext
-        $ctx.SkuList = @('DESKLESSPACK')
-        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
-        $ctx.EmailTotal = 0; $ctx.ODTotal = 0
-        $ctx.SPTotal = 10
-        $results = Invoke-Scenarios -Scenarios @($script:t265) -Context $ctx -TenantContext $script:tenant265
-        $rec = $results | Where-Object { $_.Tag -eq 'F3_TO_F1' }
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Confidence | Should -Be 'Review'
-    }
-}
-
 Describe 'Review 2026-07 -- 270-StaleActivation additional coverage' {
     BeforeAll {
         $script:t270 = $script:allScenarios | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }

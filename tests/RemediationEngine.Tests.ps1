@@ -552,9 +552,23 @@ Describe 'RemediationActions coverage lockstep -- derived from live scenario emi
     BeforeAll {
         # Conditional-expression assignments (.Tag = if (...) { 'X' } else { 'Y' }) are invisible
         # to the plain single-quote pass (no quote follows the '='), so both branch literals must
-        # be captured by a second pass. Shared here so the drift guard and its regex self-test
-        # below always use the SAME pattern -- an edit to one cannot silently diverge from the other.
+        # be captured by a second pass.
         $script:tagConditionalRx = "\.Tag\s*=\s*if\b[^\n]*?\{\s*'([A-Z0-9_]+)'\s*\}\s*else\s*\{\s*'([A-Z0-9_]+)'\s*\}"
+
+        # Shared low-level scanner: given one line of scenario source, returns every
+        # candidate .Tag literal on it (0, 1, or 2 -- a conditional assignment yields
+        # both branches). Used by BOTH the drift guard's rec-boundary walk and its regex
+        # self-test below, so the two can never silently diverge on how a .Tag line is
+        # parsed -- fixing/extending the pattern here changes both at once.
+        function script:Get-TagCandidatesInLine {
+            param([string]$Line)
+            $candidates = [System.Collections.Generic.List[string]]::new()
+            $tm = [regex]::Match($Line, "\.Tag\s*=\s*'([A-Z0-9_]+)'")
+            if ($tm.Success) { $candidates.Add($tm.Groups[1].Value) }
+            $cm = [regex]::Match($Line, $script:tagConditionalRx)
+            if ($cm.Success) { $candidates.Add($cm.Groups[1].Value); $candidates.Add($cm.Groups[2].Value) }
+            return $candidates
+        }
     }
     It 'Every scenario tag emitted with non-zero Savings has a RemediationActions.json key' {
         # Root fix for the audit #1 class: instead of trusting a hardcoded $required array,
@@ -591,17 +605,7 @@ Describe 'RemediationActions coverage lockstep -- derived from live scenario emi
             }
             foreach ($l in $lines) {
                 if ($l -match '\[Recommendation\]::new\(\)') { & $closeRec; $recTags.Clear(); $recSav = $false }
-                $tm = [regex]::Match($l, "\.Tag\s*=\s*'([A-Z0-9_]+)'")
-                if ($tm.Success) { [void]$recTags.Add($tm.Groups[1].Value) }
-                # Conditional-expression assignments (.Tag = if (...) { 'X' } else { 'Y' }, e.g.
-                # 150-CloudPcUtilization.ps1) have no quote directly after '=', so the plain
-                # single-quote pass above never matches the line at all -- both branch literals
-                # would be invisible to the drift guard. Capture both as separate candidates.
-                $cm = [regex]::Match($l, $script:tagConditionalRx)
-                if ($cm.Success) {
-                    [void]$recTags.Add($cm.Groups[1].Value)
-                    [void]$recTags.Add($cm.Groups[2].Value)
-                }
+                foreach ($cand in (Get-TagCandidatesInLine -Line $l)) { [void]$recTags.Add($cand) }
                 $sm = [regex]::Match($l, '\.Savings\s*=\s*(.+?)\s*(;|$)')
                 if ($sm.Success -and $sm.Groups[1].Value.Trim() -ne '0') { $recSav = $true }
             }
@@ -614,19 +618,15 @@ Describe 'RemediationActions coverage lockstep -- derived from live scenario emi
         # CPC_NEVER_SIGNED_IN and CPC_DORMANT are emitted ONLY via 150's conditional .Tag
         # assignment (no plain .Tag = 'CPC_...' literal exists anywhere in the scenario
         # files) -- their presence in the live scan's candidate set proves the conditional
-        # regex pass actually ran, not just that it was defined and never exercised.
+        # regex pass actually ran, not just that it was defined and never exercised. Uses
+        # the SAME Get-TagCandidatesInLine helper as the drift guard above, so this test
+        # can never silently diverge from what the guard actually scans for.
         $data = Import-RemediationActions -Path $script:actionsPath
         $seenTags = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $scenDir = "$PSScriptRoot\..\scenarios"
         foreach ($file in (Get-ChildItem $scenDir -Filter '*.ps1')) {
             foreach ($l in (Get-Content $file.FullName)) {
-                $tm = [regex]::Match($l, "\.Tag\s*=\s*'([A-Z0-9_]+)'")
-                if ($tm.Success) { [void]$seenTags.Add($tm.Groups[1].Value) }
-                $cm = [regex]::Match($l, $script:tagConditionalRx)
-                if ($cm.Success) {
-                    [void]$seenTags.Add($cm.Groups[1].Value)
-                    [void]$seenTags.Add($cm.Groups[2].Value)
-                }
+                foreach ($cand in (Get-TagCandidatesInLine -Line $l)) { [void]$seenTags.Add($cand) }
             }
         }
         $seenTags.Contains('CPC_NEVER_SIGNED_IN') | Should -BeTrue -Because 'only reachable via the conditional-assignment regex pass'

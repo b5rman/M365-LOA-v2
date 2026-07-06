@@ -185,14 +185,11 @@ Describe 'Catastrophic-failure guard logic (inline-replicated, since the orchest
 
     It 'Does NOT throw when zero users failed, regardless of row count' {
         { Invoke-CatastrophicFailureGuardLogic -UserFailCount 0 -UserRowsCount 100 } | Should -Not -Throw
-        { Invoke-CatastrophicFailureGuardLogic -UserFailCount 0 -UserRowsCount 0 } | Should -Not -Throw
-    }
-
-    It 'The 0-failed/0-rows case does not throw here -- that shape is caught earlier by the empty-tenant guard, not this one (the two guards are distinct)' {
-        # If $allUPNs was empty, the empty-tenant guard (Stage 4, before the per-user loop)
-        # already aborted and this guard is never reached in a real run. In isolation this
-        # guard alone treats 0-failed/0-rows as a no-op, which is correct: it only exists to
-        # catch "everyone we tried to process failed", not "we tried to process nobody".
+        # The 0-failed/0-rows shape is caught earlier in a real run by the empty-tenant
+        # guard (Stage 4, before the per-user loop even starts) -- if $allUPNs was empty,
+        # this guard is never reached. In isolation this guard alone treats 0-failed/0-rows
+        # as a no-op, which is correct: it only exists to catch "everyone we tried to
+        # process failed", not "we tried to process nobody" (the two guards are distinct).
         { Invoke-CatastrophicFailureGuardLogic -UserFailCount 0 -UserRowsCount 0 } | Should -Not -Throw
     }
 }

@@ -241,4 +241,32 @@ Describe 'Review 2026-07 -- all-No-Findings tenant does not crash the workbook (
         $pkg.Workbook.Worksheets['Recommendations'] | Should -BeNullOrEmpty
         $pkg.Dispose()
     }
+
+    It 'Produces a valid workbook without throwing when no user has Exchange/Teams Intensity data (the sibling $intensityData collapse path)' {
+        # New-MinimalUserContext always sets EmailIntensity/TeamsIntensity to 'Medium', so the
+        # test above never exercises $intensityData's identical zero-result collapse fix
+        # (ExcelWriter.psm1's `Where-Object { $_.'Exchange Intensity' -and $_.'Teams Intensity' }`
+        # filter). This fixture blanks both fields so that filter excludes every row.
+        $ctx = New-MinimalUserContext
+        $ctx.EmailIntensity = ''
+        $ctx.TeamsIntensity = ''
+        $noIntensityRow = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $noIntensityRow.'Exchange Intensity' | Should -BeNullOrEmpty
+        $noIntensityRow.'Teams Intensity'    | Should -BeNullOrEmpty
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 432; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 0; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-no-intensity-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $out = Export-LicenseOptimizationXlsx -UserRows @($noIntensityRow) -SummaryRows $summaryRows -OutputFolder $outFolder -Timestamp '20260706_000001'
+        $out | Should -Not -BeNullOrEmpty
+        Test-Path $out | Should -BeTrue
+        $pkg = Open-ExcelPackage -Path $out
+        # No Intensity Analysis sheet is created at all when the cross-tab is empty
+        # (guarded by `if ($intensityData.Count -gt 0)`) -- asserts that guard is reached
+        # cleanly, not skipped by the same $null-collapse crash class as $recPivot.
+        $pkg.Workbook.Worksheets['Intensity Analysis'] | Should -BeNullOrEmpty
+        $pkg.Dispose()
+    }
 }
