@@ -205,8 +205,14 @@ function ConvertTo-NumericField {
     $negative = $Value.TrimStart().StartsWith('-')
     $cleaned = $Value -replace '[^\d]',''
     if ($cleaned) {
-        $n = [int]$cleaned
-        return $(if ($negative) { -$n } else { $n })
+        # TryParse instead of a bare [int] cast -- a garbled cell that strips down to
+        # more than ~10 digits throws an uncaught OverflowException otherwise (same
+        # safe-default rationale as ConvertTo-DoubleField's TryParse guard below).
+        $n = 0
+        if ([int]::TryParse($cleaned, [ref]$n)) {
+            return $(if ($negative) { -$n } else { $n })
+        }
+        return 0
     }
     return 0
 }

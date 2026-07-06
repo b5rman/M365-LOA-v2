@@ -48,6 +48,13 @@ Describe 'ConvertTo-NumericField' {
         ConvertTo-NumericField ' -1,234' | Should -Be -1234
         ConvertTo-NumericField '5'       | Should -Be 5
     }
+    It 'Returns 0 (does not throw) for a digit string too large for Int32 (CodeRabbit PR20)' {
+        # A garbled/corrupted numeric cell that strips down to >10 digits threw an
+        # uncaught OverflowException from a bare [int] cast; TryParse now returns the
+        # safe default 0, matching ConvertTo-DoubleField's established rationale.
+        { ConvertTo-NumericField '99999999999999999999' } | Should -Not -Throw
+        ConvertTo-NumericField '99999999999999999999' | Should -Be 0
+    }
 }
 
 Describe 'ConvertTo-DoubleField' {

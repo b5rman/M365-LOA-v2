@@ -34,6 +34,11 @@ Describe 'Review 2026-07 -- reverse lockstep: every scenario-emitted tag has a D
     # onto any rec that leaves its own .Tag unset. Scanned ONCE here and cached -- both
     # It blocks below reuse the same result rather than re-scanning every file twice.
     BeforeAll {
+        # Fetched directly rather than relying on the sibling 'Get-LoaTagDisplay' Describe's
+        # $script:td -- Pester happens to run Describes in file order today, but this block
+        # must not depend on that (test randomization or reordering would otherwise turn
+        # into a null-reference instead of a clear failure).
+        $script:tagDisplayLocal = Get-LoaTagDisplay
         $script:emittedTags = Get-AllEmittedScenarioTags -ScenarioDir "$PSScriptRoot\..\scenarios"
     }
 
@@ -43,7 +48,7 @@ Describe 'Review 2026-07 -- reverse lockstep: every scenario-emitted tag has a D
     }
 
     It 'Every emitted tag has a DisplayMap entry -- no allow-listed gaps exist as of this review' {
-        $missing = @($script:emittedTags | Where-Object { -not $script:td.DisplayMap.ContainsKey($_) })
+        $missing = @($script:emittedTags | Where-Object { -not $script:tagDisplayLocal.DisplayMap.ContainsKey($_) })
         $missing | Should -BeNullOrEmpty -Because "these scenario-emitted tags render no heatmap bubble: $($missing -join ', ')"
     }
 }
