@@ -5166,6 +5166,74 @@ Describe 'Scenario evaluation -- 232-EntraSuiteOverlap (audit-fix regressions)' 
         (Get-Content "$PSScriptRoot\..\scenarios\232-EntraSuiteOverlap.ps1" -Raw) | Should -Not -Match '-ge\s+\$suitePrice'
         (Get-Content "$PSScriptRoot\..\scenarios\232-EntraSuiteOverlap.ps1" -Raw) | Should -Not -Match '-ge\s+\$stepUpPrice'
     }
+
+    Context 'Check 3 split (packaging 2026: Intune components folded into M365 E3/E5 + EMS)' {
+        It 'M365 E5 + Intune Suite fires a savings-bearing overlap with the MAM Tunnel caveat' {
+            # After the summer 2026 update, M365 E5 includes every Intune Suite component
+            # EXCEPT Microsoft Tunnel for MAM -- the add-on is near-fully redundant.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'Microsoft_Intune_Suite')
+            $results = & $script:s232fix.Evaluate $ctx @{} $script:tenant232fix
+            $r = @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be ([math]::Round($script:minimalSkuData.MonthlyPrices['Microsoft_Intune_Suite'] * 12, 2))
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Category | Should -Be 'Intune Suite Overlap'
+            $r[0].Text | Should -Match 'Microsoft Tunnel'
+            $r[0].Text | Should -Match '(?i)review whether'
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'Microsoft_Intune_Suite'
+        }
+
+        It 'M365 E3 + Intune Suite stays a savings-0 review naming the still-unique capabilities' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'INTUNE_SUITE')
+            $results = & $script:s232fix.Evaluate $ctx @{} $script:tenant232fix
+            $r = @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Category | Should -Be 'Intune Suite Overlap'
+            foreach ($unique in @('Endpoint Privilege Management', 'Cloud PKI', 'Enterprise Application Management', 'Microsoft Tunnel')) {
+                $r[0].Text | Should -Match ([regex]::Escape($unique))
+            }
+            $r[0].Text | Should -Match 'Remote Help'
+        }
+
+        It 'EMS E5 + Intune Suite fires the review leg (the old E3/E5 regex missed EMS entirely)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EMSPREMIUM', 'Microsoft_Intune_Suite')
+            $results = & $script:s232fix.Evaluate $ctx @{} $script:tenant232fix
+            $r = @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+        }
+
+        It 'O365 E3 + Intune Suite emits NO overlap rec (O365 suites include no Intune -- the old rec was misleading)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'Microsoft_Intune_Suite')
+            $results = & $script:s232fix.Evaluate $ctx @{} $script:tenant232fix
+            @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' }).Count | Should -Be 0
+        }
+
+        It 'Holding both E5 and E3 yields a single rec on the E5 leg (no double emission)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'SPE_E3', 'Microsoft_Intune_Suite')
+            $results = & $script:s232fix.Evaluate $ctx @{} $script:tenant232fix
+            $r = @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Defers when a prior 070 claim already names the held Intune Suite partnumber (belt-and-braces)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'Microsoft_Intune_Suite')
+            $dupRec = [Recommendation]::new()
+            $dupRec.Tag = 'DUPLICATE'; $dupRec.Text = 'stub'; $dupRec.Tier = 2; $dupRec.Confidence = 'High'
+            $dupRec.Metadata = @{ FlaggedSkus = [string[]]@('Microsoft_Intune_Suite') }
+            $results = & $script:s232fix.Evaluate $ctx @{ 'DUPLICATE' = @($dupRec) } $script:tenant232fix
+            @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' }).Count | Should -Be 0
+        }
+    }
 }
 
 # ------------------------------------------------------------

@@ -113,16 +113,56 @@
             }
         }
 
-        # Check 3: Intune Suite add-on overlap with E3/E5 (informational - rollout context)
+        # Check 3: Intune Suite add-on overlap, split by base suite (packaging 2026).
+        # Microsoft's summer 2026 update folds Intune Plan 2 + Remote Help + Advanced
+        # Analytics into M365 E3/E5 and EMS E3/E5, and additionally EPM + Cloud PKI +
+        # Enterprise App Management into M365 E5 -- so next to M365 E5 the Intune Suite
+        # add-on is redundant except Microsoft Tunnel for MAM (savings-bearing Medium),
+        # while next to M365 E3 / EMS it still uniquely provides EPM, Cloud PKI, EAM,
+        # and Tunnel (savings-0 review). O365 E3/E5 include no Intune at all -- the old
+        # blanket "E3/E5" rec fired there too, which was misleading; deliberately silent.
         if ($hasIntuneSuite) {
-            $hasE3orE5 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E[35]|MICROSOFT365_E[35]|ENTERPRISEPACK|ENTERPRISEPREMIUM)' }).Count -gt 0
-            if ($hasE3orE5) {
+            # Price and claim off the HELD partnumber (mirrors 095's held-literal rule);
+            # fall back to the internal INTUNE_SUITE row when the long form is unpriced.
+            $heldIntuneSku = @($ctx.SkuList | Where-Object { $_ -in @('INTUNE_SUITE', 'Microsoft_Intune_Suite') -or $_ -match '^INTUNE_SUITE' }) | Select-Object -First 1
+            if (-not $heldIntuneSku) { $heldIntuneSku = 'INTUNE_SUITE' }
+            $intSuitePrice = Get-SkuMonthlyPrice $heldIntuneSku
+            if ($intSuitePrice -le 0) { $intSuitePrice = Get-SkuMonthlyPrice "INTUNE_SUITE" }
+            $intSuiteAnnual = [math]::Round($intSuitePrice * 12, 2)
+
+            # Belt-and-braces single-claimant guard: skip when an earlier scenario
+            # (070 suite-covers-suite) already claimed the held Intune Suite SKU.
+            $intuneSuiteClaimed = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldIntuneSku
+
+            $m365E5Suites = @('SPE_E5', 'MICROSOFT365_E5', 'SPE_E5_NOPSTNCONF', 'SPE_E5_CALLINGMINUTES',
+                              'Microsoft_365_E5_(no_Teams)', 'O365_w/o_Teams_Bundle_M5', 'DEVELOPERPACK_E5')
+            $m365E3EmsSuites = @('SPE_E3', 'MICROSOFT365_E3', 'Microsoft_365_E3_(no_Teams)',
+                                 'O365_w/o Teams Bundle_M3', 'EMS', 'EMSPREMIUM')
+            $onM365E5 = @($ctx.SkuList | Where-Object { $_ -in $m365E5Suites }).Count -gt 0
+            $onM365E3orEms = @($ctx.SkuList | Where-Object { $_ -in $m365E3EmsSuites }).Count -gt 0
+
+            if (-not $intuneSuiteClaimed -and $onM365E5) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'INTUNE_SUITE_OVERLAP'
-                $intSuitePrice = Get-SkuMonthlyPrice "INTUNE_SUITE"
-                $intSuiteAnnual = [math]::Round($intSuitePrice * 12, 2)
-                $rec.Text = "User has Intune Suite add-on ($([char]0x20AC)$($intSuitePrice.ToString('N2'))/mo, $([char]0x20AC)$($intSuiteAnnual.ToString('N2'))/yr) alongside an E3/E5 suite. The advanced capabilities (Endpoint Privilege Management, Remote Help, advanced analytics) may be worth reviewing for active use -- if unutilized, the add-on may be removable."
+                $rec.Category = 'Intune Suite Overlap'
+                if ($intSuiteAnnual -gt 0) {
+                    $rec.Text = "Intune Suite add-on ($([char]0x20AC)$($intSuitePrice.ToString('N2'))/mo, $([char]0x20AC)$($intSuiteAnnual.ToString('N2'))/yr) assigned alongside Microsoft 365 E5, which includes Intune Plan 2, Remote Help, Advanced Analytics, Endpoint Privilege Management, Cloud PKI, and Enterprise Application Management as of Microsoft's summer 2026 packaging update. The add-on's only remaining unique capability is Microsoft Tunnel for Mobile Application Management -- review whether Tunnel for MAM is deployed for this user; if not, the add-on may be removable. Potential annual savings: $([char]0x20AC)$($intSuiteAnnual.ToString('N2'))"
+                    $rec.Savings = $intSuiteAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                } else {
+                    # Price guard: no priced row for the held partnumber -- present the
+                    # same finding without a savings figure rather than claim EUR 0.00.
+                    $rec.Text = "Intune Suite add-on assigned alongside Microsoft 365 E5, which includes Intune Plan 2, Remote Help, Advanced Analytics, Endpoint Privilege Management, Cloud PKI, and Enterprise Application Management as of Microsoft's summer 2026 packaging update. The add-on's only remaining unique capability is Microsoft Tunnel for Mobile Application Management -- review whether Tunnel for MAM is deployed for this user; if not, the add-on may be removable."
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                }
+                $rec.Metadata = @{ FlaggedSkus = [string[]]@($heldIntuneSku) }
+                $results.Add($rec)
+            } elseif (-not $intuneSuiteClaimed -and $onM365E3orEms) {
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'INTUNE_SUITE_OVERLAP'
+                $rec.Category = 'Intune Suite Overlap'
+                $rec.Text = "Intune Suite add-on ($([char]0x20AC)$($intSuitePrice.ToString('N2'))/mo, $([char]0x20AC)$($intSuiteAnnual.ToString('N2'))/yr) assigned alongside a suite that includes Intune Plan 2, Remote Help, and Advanced Analytics as of Microsoft's summer 2026 packaging update. The add-on still uniquely provides Endpoint Privilege Management, Cloud PKI, Enterprise Application Management, and Microsoft Tunnel for MAM -- review whether those capabilities are in active use before deciding whether the add-on earns its cost."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                $rec.Metadata = @{ FlaggedSkus = [string[]]@($heldIntuneSku) }
                 $results.Add($rec)
             }
         }
