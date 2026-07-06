@@ -168,7 +168,7 @@ generates per-user assessments.
 | 108 | **Entra Suite overlap** | User has both Entra ID P2 and Entra ID Governance separately — paying for overlapping capabilities |
 | 109 | **Bundle consolidation (Entra)** | Entra ID P2 + Governance purchased separately — cheaper as a single Entra Suite license |
 | 110 | **Entra Suite review** | Entra Suite assigned alongside E3/E5 — verify bundled Entra P1/P2 features don't already cover the need |
-| 111 | **Intune Suite waste** | Intune Suite add-on on E3/E5 user — Remote Help, Advanced Analytics, and EPM are now included in E3/E5 (late 2025) |
+| 111 | **Intune Suite waste** | Intune Suite add-on on M365 E3/E5 user — Intune Plan 2, Remote Help, and Advanced Analytics are included in M365 E3/E5 (and EPM, Cloud PKI, and Enterprise App Management in E5) per Microsoft's summer 2026 packaging update |
 
 #### Administrative & Compliance
 | # | Check | Description |

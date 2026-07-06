@@ -5176,7 +5176,11 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps (audit-fix regressions)' {
         $pim.ComplianceCost | Should -Be 0
     }
 
-    It 'MDO_COMPLIANCE rec text no longer contains the substring "E3" (Bug 3 wording fix)' {
+    It 'MDO_COMPLIANCE rec text names the MDO-P1-bearing suites accurately (Bug 3 wording fix, packaging-2026 revision)' {
+        # History: the Bug 3 fix removed a WRONG E3 mention from this text (E3 did not
+        # include MDO P1 then, and this test pinned "no substring E3"). Microsoft's
+        # summer 2026 packaging update added MDO P1 to the E3 family, so the accurate
+        # advisory now deliberately names E3 again -- with the rollout attribution.
         $ctx = New-BaseUserContext
         $ctx.MdoCoverageNonBuiltIn = $true
         $ctx.MdoPolicyCoverage = 'DomainScope:contoso.com'
@@ -5185,8 +5189,8 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps (audit-fix regressions)' {
         $results = Invoke-Scenarios -Scenarios @($script:s110fix) -Context $ctx -TenantContext $script:tenant110fix
         $mdo = $results | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' }
         $mdo | Should -Not -BeNullOrEmpty
-        $mdo.Text | Should -Not -Match 'E3'
-        $mdo.Text | Should -Match 'M365 E5 and Business Premium already include MDO P1'
+        $mdo.Text | Should -Match 'M365 E3/E5, Office 365 E3/E5, and Business Premium already include MDO P1'
+        $mdo.Text | Should -Match 'summer 2026 packaging update'
     }
 
     It 'A P2-only user still satisfies both PIM and RISK_CA checks (unchanged behavior)' {
@@ -9550,3 +9554,125 @@ Describe 'Review 2026-07 -- 205-ExchangeKiosk additional coverage' {
     }
 }
 
+
+# ============================================================
+# Packaging 2026 -- MDO P1 added to E3 family + Intune components
+# (Microsoft December 2025 announcement, rollout completes 2026-08-01)
+# ============================================================
+Describe 'Packaging 2026 -- scenario behavior after the M365SkuData.json data flip' {
+    BeforeAll {
+        $script:pkg070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:pkg110 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
+        $script:pkgTenant = New-TestTenantContext
+
+        # Mirrors the production one-level suite expansion (UserContext.psm1, "Effective
+        # entitlements" block) so these tests read the LIVE SuiteIncludes data -- a manual
+        # EffectiveSkuSet.Add() here would defeat the data-flip regression's purpose.
+        function script:Add-ExpandedSkuSet {
+            param([UserContext]$Ctx, [hashtable]$Tenant)
+            foreach ($sku in $Ctx.SkuList) {
+                [void]$Ctx.EffectiveSkuSet.Add($sku)
+                if ($Tenant.SkuData.SuiteIncludes.ContainsKey($sku)) {
+                    foreach ($inc in $Tenant.SkuData.SuiteIncludes[$sku]) {
+                        [void]$Ctx.EffectiveSkuSet.Add($inc)
+                    }
+                }
+            }
+        }
+    }
+
+    Context '070-DuplicateDetection claims the standalone MDO P1 next to an E3 suite' {
+        It 'SPE_E3 + ATP_ENTERPRISE fires DUPLICATE with FlaggedSkus and the MDO P1 annual cost' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'ATP_ENTERPRISE')
+            $results = Invoke-Scenarios -Scenarios @($script:pkg070) -Context $ctx -TenantContext $script:pkgTenant
+            $dup = @($results | Where-Object { $_.Tag -eq 'DUPLICATE' })
+            $dup.Count | Should -Be 1
+            ([string[]]$dup[0].Metadata['FlaggedSkus']) | Should -Contain 'ATP_ENTERPRISE'
+            $dup[0].Savings | Should -Be ([math]::Round($script:minimalSkuData.MonthlyPrices['ATP_ENTERPRISE'] * 12, 2))
+        }
+
+        It 'ENTERPRISEPACK (O365 E3) + ATP_ENTERPRISE fires DUPLICATE as well' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'ATP_ENTERPRISE')
+            $results = Invoke-Scenarios -Scenarios @($script:pkg070) -Context $ctx -TenantContext $script:pkgTenant
+            $dup = @($results | Where-Object { $_.Tag -eq 'DUPLICATE' })
+            $dup.Count | Should -Be 1
+            ([string[]]$dup[0].Metadata['FlaggedSkus']) | Should -Contain 'ATP_ENTERPRISE'
+        }
+
+        It 'Emits the DUPLICATE_NOTE rollout-timing caveat alongside the E3+MDO duplicate claim' {
+            # The note used to be future-tense ("If Microsoft adds MDO P1 ... in the
+            # future"); after the December 2025 announcement it must carry the concrete
+            # rollout framing and a verify-before-acting advisory.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'ATP_ENTERPRISE')
+            $results = Invoke-Scenarios -Scenarios @($script:pkg070) -Context $ctx -TenantContext $script:pkgTenant
+            $note = @($results | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' })
+            $note.Count | Should -Be 1
+            $note[0].Text | Should -Match 'August 1, 2026'
+            $note[0].Text | Should -Match 'Verify'
+            $note[0].Text | Should -Not -Match 'If Microsoft adds'
+            $note[0].Savings | Should -Be 0
+        }
+
+        It 'A standalone Intune component (INTUNE_REMOTE_HELP) next to SPE_E5 is now a duplicate' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'INTUNE_REMOTE_HELP')
+            $results = Invoke-Scenarios -Scenarios @($script:pkg070) -Context $ctx -TenantContext $script:pkgTenant
+            $dup = @($results | Where-Object { $_.Tag -eq 'DUPLICATE' })
+            $dup.Count | Should -Be 1
+            ([string[]]$dup[0].Metadata['FlaggedSkus']) | Should -Contain 'INTUNE_REMOTE_HELP'
+        }
+
+        It 'Does NOT declare the Intune Suite fully covered by SPE_E5 (MAM Tunnel stays unique)' {
+            # Pass 2 (suite-covers-suite) must stay silent for both the real Graph
+            # partnumber and the internal short form -- the E5 near-redundancy is 232''s
+            # Review finding (with the Microsoft Tunnel caveat), not a High-confidence
+            # 070 duplicate. Write-Log mock distinguishes suppression from a crash.
+            Mock Write-Log { } -ModuleName ScenarioEngine
+            foreach ($intuneSku in @('Microsoft_Intune_Suite', 'INTUNE_SUITE')) {
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('SPE_E5', $intuneSku)
+                $results = Invoke-Scenarios -Scenarios @($script:pkg070) -Context $ctx -TenantContext $script:pkgTenant
+                $flagged = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') } |
+                    Where-Object { ([string[]]$_.Metadata['FlaggedSkus']) -contains $intuneSku })
+                $flagged.Count | Should -Be 0 -Because $intuneSku
+            }
+            Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' }
+        }
+    }
+
+    Context '110-ComplianceGaps stops flagging an MDO gap the E3 suite now covers' {
+        It 'SPE_E3 user with MDO policy coverage no longer fires MDO_COMPLIANCE (EffectiveSkuSet from live SuiteIncludes)' {
+            Mock Write-Log { } -ModuleName ScenarioEngine
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            Add-ExpandedSkuSet -Ctx $ctx -Tenant $script:pkgTenant
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoPolicyCoverage = 'DomainScope:contoso.com'
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.CaPolicies = ''
+            $results = Invoke-Scenarios -Scenarios @($script:pkg110) -Context $ctx -TenantContext $script:pkgTenant
+            @($results | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' }).Count | Should -Be 0
+            Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' }
+        }
+
+        It 'A Business Standard user with MDO policy coverage STILL fires MDO_COMPLIANCE (no MDO P1 there)' {
+            # Guards the flip against over-reach: the announcement gave Business
+            # Basic/Standard URL time-of-click protection only, NOT MDO P1.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('M365_BUSINESS_STANDARD')
+            Add-ExpandedSkuSet -Ctx $ctx -Tenant $script:pkgTenant
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoPolicyCoverage = 'DomainScope:contoso.com'
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.CaPolicies = ''
+            $results = Invoke-Scenarios -Scenarios @($script:pkg110) -Context $ctx -TenantContext $script:pkgTenant
+            $mdo = @($results | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' })
+            $mdo.Count | Should -Be 1
+            # The advisory sentence now names the E3 family among the MDO-P1-bearing suites.
+            $mdo[0].Text | Should -Match 'E3'
+        }
+    }
+}
