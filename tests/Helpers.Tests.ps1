@@ -944,3 +944,88 @@ Describe 'Get-DuplicateNameLookup' {
         $result.ContainsKey('jane smith') | Should -Be $false
     }
 }
+
+Describe 'M365SkuPricing.csv -- July 2026 CSP price increases' {
+    # Microsoft's December 4, 2025 announcement raised commercial list prices effective
+    # July 1, 2026. Per Bruno's decision (2026-07-06) the EUR rows carry the announced
+    # USD percentage increases applied to the prior EUR values (2-decimal, midpoint
+    # away-from-zero) until the real CSP EUR list lands (tracked follow-up). These pins
+    # protect the CSV against accidental edits AND document which % each family got.
+    BeforeAll {
+        $repoRoot = Split-Path $PSScriptRoot -Parent
+        $script:prices = (Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue).MonthlyPrices
+    }
+
+    It 'Enterprise suites carry the July 2026 increases (O365 E3 +13%, O365 E5 +8%, M365 E3 +8%, M365 E5 +5%)' {
+        $script:prices['ENTERPRISEPACK']               | Should -Be ([decimal]26.22)
+        $script:prices['ENTERPRISEPREMIUM']            | Should -Be ([decimal]41.47)
+        $script:prices['ENTERPRISEPREMIUM_NOPSTNCONF'] | Should -Be ([decimal]41.47)
+        $script:prices['SPE_E3']                       | Should -Be ([decimal]37.69)
+        $script:prices['SPE_E5']                       | Should -Be ([decimal]57.96)
+        $script:prices['SPE_E5_NOPSTNCONF']            | Should -Be ([decimal]54.60)
+    }
+
+    It 'Enterprise alias rows stay in lockstep with their canonical rows' {
+        $script:prices['MICROSOFT365_E3'] | Should -Be $script:prices['SPE_E3']
+        $script:prices['MICROSOFT365_E5'] | Should -Be $script:prices['SPE_E5']
+    }
+
+    It 'No-Teams enterprise variants carry their own announced percentages (+14%/+10%/+11%/+6%)' {
+        $script:prices['O365_w/o_Teams_Bundle_E3']    | Should -Be ([decimal]21.49)
+        $script:prices['O365_w/o_Teams_Bundle_E5']    | Should -Be ([decimal]34.10)
+        $script:prices['Microsoft_365_E3_(no_Teams)'] | Should -Be ([decimal]33.70)
+        $script:prices['Microsoft_365_E5_(no_Teams)'] | Should -Be ([decimal]53.75)
+    }
+
+    It 'Frontline suites carry the July 2026 increases (F1 +33%, F3 +25%, no-Teams +43%/+29%)' {
+        $script:prices['M365_F1']                          | Should -Be ([decimal]2.53)
+        $script:prices['SPE_F1']                           | Should -Be ([decimal]10.83)
+        $script:prices['Microsoft_365_F1_EEA_(no_Teams)']  | Should -Be ([decimal]3.09)
+        $script:prices['Microsoft_365_F3_EEA_(no_Teams)']  | Should -Be ([decimal]9.97)
+        # M365_F1_COMM is the same product on a different channel partnumber
+        # (planCapabilityAliases maps it to M365_F1) -- moves with the F1 increase.
+        $script:prices['M365_F1_COMM']                     | Should -Be ([decimal]2.50)
+    }
+
+    It 'Business suites carry the July 2026 increases (Basic +16%, Standard +12%, Premium unchanged)' {
+        $script:prices['M365_BUSINESS_BASIC']    | Should -Be ([decimal]6.03)
+        $script:prices['M365_BUSINESS_STANDARD'] | Should -Be ([decimal]12.10)
+        $script:prices['SPB']                    | Should -Be ([decimal]19.10)
+        $script:prices['Microsoft_365_Business_Basic_EEA_(no_Teams)']  | Should -Be ([decimal]5.74)
+        $script:prices['MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS']     | Should -Be ([decimal]10.83)
+    }
+
+    It 'Business legacy alias rows stay in lockstep with their modern rows' {
+        $script:prices['O365_BUSINESS_ESSENTIALS'] | Should -Be $script:prices['M365_BUSINESS_BASIC']
+        $script:prices['SMB_BUSINESS_ESSENTIALS']  | Should -Be $script:prices['M365_BUSINESS_BASIC']
+        $script:prices['O365_BUSINESS_PREMIUM']    | Should -Be $script:prices['M365_BUSINESS_STANDARD']
+        $script:prices['SMB_BUSINESS_PREMIUM']     | Should -Be $script:prices['M365_BUSINESS_STANDARD']
+    }
+
+    It 'Apps SKUs carry the July 2026 increases (Apps for Business +21%, Apps for enterprise +17%)' {
+        $script:prices['O365_BUSINESS']      | Should -Be ([decimal]11.50)
+        $script:prices['SMB_BUSINESS']       | Should -Be ([decimal]11.50)
+        $script:prices['OFFICESUBSCRIPTION'] | Should -Be ([decimal]15.44)
+    }
+
+    It 'Security and identity standalones carry the July 2026 increases (EMS +13%/+10%, Entra +16%/+11%, Windows +15%/+9%)' {
+        $script:prices['EMS']               | Should -Be ([decimal]10.40)
+        $script:prices['EMSPREMIUM']        | Should -Be ([decimal]15.62)
+        $script:prices['AAD_PREMIUM']       | Should -Be ([decimal]6.03)
+        $script:prices['AAD_PREMIUM_P2']    | Should -Be ([decimal]8.66)
+        $script:prices['WIN10_PRO_ENT_SUB'] | Should -Be ([decimal]7.02)
+        # VDA (device) rows assumed to move with the announced user-SKU percentages.
+        $script:prices['WIN10_VDA_E3']      | Should -Be ([decimal]12.88)
+        $script:prices['WIN10_VDA_E5']      | Should -Be ([decimal]12.10)
+    }
+
+    It 'SKUs outside the announcement are unchanged (guards against fat-fingering neighbors)' {
+        $script:prices['STANDARDPACK']  | Should -Be ([decimal]8.70)   # O365 E1: announced "no change"
+        $script:prices['DESKLESSPACK']  | Should -Be ([decimal]3.68)   # O365 F3: not in the announcement
+        $script:prices['ATP_ENTERPRISE'] | Should -Be ([decimal]1.73)
+        # Purview Suite / Defender Suite are RENAMES of these SKUs with no derivable
+        # percentage ("new pricing", no prior listed) -- EUR rows deliberately kept.
+        $script:prices['IDENTITY_THREAT_PROTECTION']        | Should -Be ([decimal]10.40)
+        $script:prices['INFORMATION_PROTECTION_COMPLIANCE'] | Should -Be ([decimal]10.40)
+    }
+}

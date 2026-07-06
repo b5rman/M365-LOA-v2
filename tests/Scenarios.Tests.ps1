@@ -4270,9 +4270,9 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite extended' {
 
     It 'Fires BIZ_PREMIUM_INVERSION when Business Standard + Intune + Entra meets or exceeds Business Premium price' {
         $ctx = New-BaseUserContext
-        # O365_BUSINESS_PREMIUM (Biz Std 10.80) + INTUNE_A (6.90) + AAD_PREMIUM (5.20)
-        # = 22.90 >= SPB (19.10) => fires
-        # (Biz Std + INTUNE_A alone = 17.70 < SPB; need the third add-on to flip the inversion.)
+        # O365_BUSINESS_PREMIUM (Biz Std 12.10) + INTUNE_A (6.90) + AAD_PREMIUM (6.03)
+        # = 25.03 >= SPB (19.10) => fires
+        # (Biz Std + INTUNE_A alone = 19.00 < SPB; need the third add-on to flip the inversion.)
         $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A', 'AAD_PREMIUM')
         $ctx.MonthlyCost = 23; $ctx.AnnualCost = 276
         $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $script:tenant195ext
@@ -4284,14 +4284,14 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite extended' {
 
     It 'BIZ_PREMIUM_INVERSION savings formula yields correct annual value' {
         $ctx = New-BaseUserContext
-        # Biz Std (10.80) + INTUNE_A (6.90) + AAD_PREMIUM (5.20) = 22.90 > SPB (19.10)
-        # savings = Round((22.90 - 19.10) * 12, 2) = Round(45.6, 2) = 45.6
+        # Biz Std (12.10) + INTUNE_A (6.90) + AAD_PREMIUM (6.03) = 25.03 > SPB (19.10)
+        # savings = Round((25.03 - 19.10) * 12, 2) = Round(71.16, 2) = 71.16 (July 2026 prices)
         $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A', 'AAD_PREMIUM')
-        $ctx.MonthlyCost = 23; $ctx.AnnualCost = 276
+        $ctx.MonthlyCost = 26; $ctx.AnnualCost = 312
         $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $script:tenant195ext
         $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -Be 45.6
+        $rec.Savings | Should -Be 71.16
     }
 
     It 'BIZ_PREMIUM_INVERSION does not fire a EUR0.00-savings High-confidence rec when a la carte price exactly equals SPB' {
@@ -4300,11 +4300,14 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite extended' {
         # (hashtables are reference types) -- mutating it here is visible to the scenario's
         # Get-SkuMonthlyPrice calls without needing to mock a module-exported function.
         $spbPrice = $script:minimalSkuData.MonthlyPrices['SPB']
+        $bizStdPrice = $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_PREMIUM']
         $originalIntuneAPrice = $script:minimalSkuData.MonthlyPrices['INTUNE_A']
         try {
-            # Biz Std (O365_BUSINESS_PREMIUM = 10.80) + INTUNE_A forced to exactly
-            # (spbPrice - 10.80) so totalAlaCartePrice == bpInvPrice precisely.
-            $script:minimalSkuData.MonthlyPrices['INTUNE_A'] = [math]::Round($spbPrice - 10.80, 2)
+            # Biz Std (O365_BUSINESS_PREMIUM) + INTUNE_A forced to exactly
+            # (spbPrice - bizStdPrice) so totalAlaCartePrice == bpInvPrice precisely.
+            # Derived from the live price map (not a literal) so CSV price sweeps
+            # cannot silently move this test off its exact-equality boundary.
+            $script:minimalSkuData.MonthlyPrices['INTUNE_A'] = [math]::Round($spbPrice - $bizStdPrice, 2)
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A')
             $ctx.MonthlyCost = $spbPrice; $ctx.AnnualCost = [math]::Round($spbPrice * 12, 2)
@@ -5100,7 +5103,11 @@ Describe 'Scenario evaluation -- 232-EntraSuiteOverlap (audit-fix regressions)' 
             $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'High'
-            $rec.Savings | Should -Be ([math]::Round((7.80 + 6.10 - 9.00) * 12, 2))
+            # Derived from the live price map (P2 + Governance - forced Step-Up price)
+            # so CSV price sweeps recompute automatically instead of going stale.
+            $p2 = $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM_P2']
+            $gov = $script:minimalSkuData.MonthlyPrices['ENTRA_ID_GOVERNANCE']
+            $rec.Savings | Should -Be ([math]::Round(($p2 + $gov - 9.00) * 12, 2))
             $rec.Text | Should -Match 'Step-Up'
         } finally {
             $script:minimalSkuData.MonthlyPrices[$stepUpKey] = $originalStepUpPrice
@@ -5114,7 +5121,11 @@ Describe 'Scenario evaluation -- 232-EntraSuiteOverlap (audit-fix regressions)' 
         $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'High'
-        $rec.Savings | Should -Be 42.00
+        # (P2 8.66 + Governance 6.10 - Entra Suite 10.40) * 12 = 52.32 (July 2026 prices)
+        $p2 = $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM_P2']
+        $gov = $script:minimalSkuData.MonthlyPrices['ENTRA_ID_GOVERNANCE']
+        $suite = $script:minimalSkuData.MonthlyPrices['ENTRA_SUITE']
+        $rec.Savings | Should -Be ([math]::Round(($p2 + $gov - $suite) * 12, 2))
         $rec.Text | Should -Match 'Consolidating into Entra Suite'
     }
 
@@ -6201,16 +6212,41 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
         }
     }
 
-    It 'Matches O365_w/o_Teams_Bundle_E3 (EEA a-la-carte E3) into the $o365E3Skus gate (plumbing; combo prices below bundle so no positive-delta payout)' {
-        # O365_w/o_Teams_Bundle_E3 (14.24) + EMS (9.20) + WIN10_PRO_ENT_SUB (6.10) = 29.54/mo,
-        # which is CHEAPER than SPE_E3 (34.90/mo) -- the EEA no-Teams a-la-carte combo is
-        # already less expensive than the bundle, so no rec should fire (delta <= 0, matching
-        # the scenario's own bundleCost/delta guard). This proves the EEA SKU now reaches the
+    It 'Matches O365_w/o_Teams_Bundle_E3 (EEA a-la-carte E3) into the $o365E3Skus gate and fires with the July 2026 positive delta' {
+        # July 2026 prices flipped this combo across the bundle boundary:
+        # O365_w/o_Teams_Bundle_E3 (21.49) + EMS (10.40) + WIN10_PRO_ENT_SUB (7.02) = 38.91/mo,
+        # which now EXCEEDS SPE_E3 (37.69/mo) -- so the EEA no-Teams a-la-carte combo fires
+        # a consolidation rec with a real delta. Firing at all proves the EEA SKU reaches the
         # price-comparison branch instead of silently falling through the old hardcoded list.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('O365_w/o_Teams_Bundle_E3', 'EMS', 'WIN10_PRO_ENT_SUB')
         $results = Invoke-Scenarios -Scenarios @($script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
-        $results.Count | Should -Be 0
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'BUNDLE'
+        $alaCarte = $script:minimalSkuData.MonthlyPrices['O365_w/o_Teams_Bundle_E3'] +
+                    $script:minimalSkuData.MonthlyPrices['EMS'] +
+                    $script:minimalSkuData.MonthlyPrices['WIN10_PRO_ENT_SUB']
+        $expected = [math]::Round([math]::Round($alaCarte - $script:minimalSkuData.MonthlyPrices['SPE_E3'], 2) * 12, 2)
+        $results[0].Savings | Should -Be $expected
+    }
+
+    It 'Does not fire when the a-la-carte combo prices below the bundle (delta <= 0 guard, EEA path)' {
+        # Preserves the pre-July-2026 negative-path coverage the It above used to provide:
+        # force the EEA E3 row back under the bundle boundary and assert the delta guard holds.
+        # Write-Log mock distinguishes genuine suppression from a silently-swallowed crash
+        # (Invoke-Scenarios logs ERROR and continues, so both produce Count 0).
+        Mock Write-Log { } -ModuleName ScenarioEngine
+        $originalEeaE3 = $script:minimalSkuData.MonthlyPrices['O365_w/o_Teams_Bundle_E3']
+        try {
+            $script:minimalSkuData.MonthlyPrices['O365_w/o_Teams_Bundle_E3'] = [decimal]18.85
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_w/o_Teams_Bundle_E3', 'EMS', 'WIN10_PRO_ENT_SUB')
+            $results = Invoke-Scenarios -Scenarios @($script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
+            $results.Count | Should -Be 0
+            Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' }
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['O365_w/o_Teams_Bundle_E3'] = $originalEeaE3
+        }
     }
 
     It 'Regression-guards the pre-existing ENTERPRISEPACK a-la-carte E3 bundle path (still fires with real savings)' {
@@ -7530,7 +7566,9 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
 
     Context 'Task 2 -- 140 recognizes DEFENDER_ENDPOINT_P2' {
         It 'E3 + DEFENDER_ENDPOINT_P2 + AAD_PREMIUM_P2 fires DEFENDER_REVIEW with the P2 stack priced in' {
-            # Stack 12.30/mo (4.50 + 7.80) = 147.60/yr vs suite 124.80/yr -> delta 22.80.
+            # Stack (DEFENDER_ENDPOINT_P2 4.50 + AAD_PREMIUM_P2 8.66) vs Defender Suite (ITP
+            # 10.40) -> delta 33.12/yr at July 2026 prices. Computed from the live price map
+            # so CSV sweeps recompute automatically; the formula is what this test pins.
             # Pre-fix: DEFENDER_ENDPOINT_P2 not in the atomic list -> only 1 add-on -> no fire.
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'DEFENDER_ENDPOINT_P2', 'AAD_PREMIUM_P2')
@@ -7542,7 +7580,8 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             $results = Invoke-Scenarios -Scenarios @($script:p140) -Context $ctx -TenantContext $script:pr1Tenant
             $dr = @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })
             $dr.Count | Should -Be 1
-            $dr[0].Savings | Should -Be 22.80
+            $stack = $script:minimalSkuData.MonthlyPrices['DEFENDER_ENDPOINT_P2'] + $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM_P2']
+            $dr[0].Savings | Should -Be ([math]::Round(($stack - $script:minimalSkuData.MonthlyPrices['IDENTITY_THREAT_PROTECTION']) * 12, 2))
         }
     }
 
@@ -7659,7 +7698,8 @@ Describe 'PR1 -- pre-existing dedupe and SKU-literal fixes (2026-07-04)' {
             $results = Invoke-Scenarios -Scenarios @($script:p090) -Context $ctx -TenantContext $script:pr1Tenant
             $r = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -Be 17.52
+            # (Business Standard 12.10 - no-Teams variant 10.83) * 12 = 15.24 at July 2026 prices
+            $r[0].Savings | Should -Be ([math]::Round(($script:minimalSkuData.MonthlyPrices['M365_BUSINESS_STANDARD'] - $script:minimalSkuData.MonthlyPrices['MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS']) * 12, 2))
         }
     }
 
@@ -7775,7 +7815,9 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             $results = Invoke-Scenarios -Scenarios @($script:q140) -Context $ctx -TenantContext $script:pr2Tenant
             $r = @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -Be 56.40
+            # (AAD_PREMIUM_P2 8.66 + THREAT_INTELLIGENCE 4.30 - SPE_F5_SEC 7.40) * 12 = 66.72 at July 2026 prices
+            $stack = $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM_P2'] + $script:minimalSkuData.MonthlyPrices['THREAT_INTELLIGENCE']
+            $r[0].Savings | Should -Be ([math]::Round(($stack - $script:minimalSkuData.MonthlyPrices['SPE_F5_SEC']) * 12, 2))
             $r[0].Text | Should -BeLike '*F5 Security*'
         }
         It 'Office 365 F3 (DESKLESSPACK) is deliberately NOT an F5 base' {
@@ -8264,7 +8306,7 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $r[0].Text | Should -BeLike '*activated on at least one Windows/Mac device*'
         }
         It 'Nets Entra ID P1 (AAD_PREMIUM) out of the savings for an E3-tier user with CA coverage' {
-            # (34.90 - 3.50 - 5.20) * 12 = 314.40 -- mirrors 255's netting scoping.
+            # (37.69 - 3.50 - 6.03) * 12 = 337.92 at July 2026 prices -- mirrors 255's netting scoping.
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3')
             $ctx.ActiveUser = 'row'
@@ -8276,11 +8318,11 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
             $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -Be 314.40
+            $r[0].Savings | Should -Be ([math]::Round(($script:minimalSkuData.MonthlyPrices['SPE_E3'] - $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD'] - $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM']) * 12, 2))
             $r[0].Text | Should -BeLike '*Conditional Access*'
         }
         It 'Nets Entra ID P2 (AAD_PREMIUM_P2) instead of P1 for an E5-tier user with CA coverage' {
-            # E5-tier bundles Entra P2, not P1: (55.20 - 3.50 - 7.80) * 12 = 526.80.
+            # E5-tier bundles Entra P2, not P1: (57.96 - 3.50 - 8.66) * 12 = 549.60 at July 2026 prices.
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E5')
             $ctx.ActiveUser = 'row'
@@ -8292,7 +8334,7 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
             $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -Be 526.80
+            $r[0].Savings | Should -Be ([math]::Round(($script:minimalSkuData.MonthlyPrices['SPE_E5'] - $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD'] - $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM_P2']) * 12, 2))
         }
         It 'Skips compliance netting entirely for an E1 holder even with CA coverage (E1 bundles no add-ons)' {
             # (8.70 - 3.50) * 12 = 62.40, un-netted -- matches 255's own scoping, which nets
@@ -8438,7 +8480,8 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
         }
         It 'Nets Entra ID P1 (AAD_PREMIUM) out of the savings for a Business Premium (SPB) user with CA coverage' {
-            # (19.10 - 3.50 - 5.20) * 12 = 124.80. SPB bundles AAD_PREMIUM (P1, not P2) per
+            # (19.10 - 3.50 - 6.03) * 12 = 114.84 at July 2026 prices (SPB itself unchanged,
+            # but the netted AAD_PREMIUM rose). SPB bundles AAD_PREMIUM (P1, not P2) per
             # M365SkuData.json suiteIncludes -- the original hardcoded isE5Tier/isModernE3Tier
             # buckets skipped SPB entirely, understating its savings.
             $ctx = New-BaseUserContext
@@ -8452,11 +8495,11 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
             $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -Be 124.80
+            $r[0].Savings | Should -Be ([math]::Round(($script:minimalSkuData.MonthlyPrices['SPB'] - $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD'] - $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM']) * 12, 2))
             $r[0].Text | Should -BeLike '*Conditional Access*'
         }
         It 'Does not net Entra ID cost for ENTERPRISEPREMIUM (Office 365 E5), which bundles no Entra SKU at all' {
-            # (38.40 - 3.50) * 12 = 418.80, un-netted. Unlike SPE_E5/MICROSOFT365_E5,
+            # (41.47 - 3.50) * 12 = 455.64 at July 2026 prices, un-netted. Unlike SPE_E5/MICROSOFT365_E5,
             # M365SkuData.json shows ENTERPRISEPREMIUM's suiteIncludes has no AAD_PREMIUM or
             # AAD_PREMIUM_P2 entry -- the original isE5Tier bucket wrongly netted P2 out for it.
             $ctx = New-BaseUserContext
@@ -8470,7 +8513,7 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
             $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -Be 418.80
+            $r[0].Savings | Should -Be ([math]::Round(($script:minimalSkuData.MonthlyPrices['ENTERPRISEPREMIUM'] - $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD']) * 12, 2))
         }
         It 'Skips a suite already claimed by 070-DuplicateDetection and prices off the unclaimed suite instead' {
             # ENTERPRISEPACK's suiteIncludes (M365SkuData.json) is a proper subset of SPE_E3's
@@ -8492,7 +8535,8 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $dupRec.Metadata['FlaggedSkus'] | Should -Contain 'ENTERPRISEPACK'
             $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -Be 376.80 -Because 'must price off the unclaimed SPE_E3 (34.90/mo), not the 070-claimed ENTERPRISEPACK (23.20/mo)'
+            $expectedUnclaimed = [math]::Round(($script:minimalSkuData.MonthlyPrices['SPE_E3'] - $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD']) * 12, 2)
+            $r[0].Savings | Should -Be $expectedUnclaimed -Because 'must price off the unclaimed SPE_E3 (37.69/mo), not the 070-claimed ENTERPRISEPACK (26.22/mo)'
         }
     }
 }
@@ -8683,8 +8727,8 @@ Describe 'Follow-up -- 230 EntraP2 capability extension (2026-07-05)' {
             $results = Invoke-Scenarios -Scenarios @($script:e230) -Context $ctx -TenantContext $script:epTenant
             $r = @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
             $r.Count | Should -Be 1
-            # AAD_PREMIUM_P2 = 7.80/mo in M365SkuPricing.csv -> 93.60/yr
-            $r[0].Savings | Should -Be 93.60
+            # AAD_PREMIUM_P2 = 8.66/mo in M365SkuPricing.csv (July 2026) -> 103.92/yr
+            $r[0].Savings | Should -Be ([math]::Round($script:minimalSkuData.MonthlyPrices['AAD_PREMIUM_P2'] * 12, 2))
             ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'AAD_PREMIUM_P2'
         }
 
@@ -8694,7 +8738,7 @@ Describe 'Follow-up -- 230 EntraP2 capability extension (2026-07-05)' {
             $results = Invoke-Scenarios -Scenarios @($script:e230) -Context $ctx -TenantContext $script:epTenant
             $r = @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -Be 93.60
+            $r[0].Savings | Should -Be ([math]::Round($script:minimalSkuData.MonthlyPrices['AAD_PREMIUM_P2'] * 12, 2))
         }
 
         It 'ENTERPRISEPREMIUM (O365 E5) + AAD_PREMIUM_P2 does NOT fire (O365 E5 carries Entra Free only)' {
