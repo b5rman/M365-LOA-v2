@@ -272,6 +272,52 @@ Describe 'Packaging 2026 -- suite data flip (Microsoft December 2025 announcemen
         $script:pkgSku.MailboxQuotaOverrideGB.ContainsKey('EXCHANGESTANDARD') | Should -BeFalse
         $script:pkgSku.MailboxQuotaOverrideGB.ContainsKey('STANDARDPACK')     | Should -BeFalse
     }
+
+    It 'Every M365 E5-family SKU (base + EEA/no-audio-conf variants) is present in M365E5FamilySkus' {
+        # CodeRabbit PR23: 100-CopilotAdoption.ps1 and 232-EntraSuiteOverlap.ps1 each
+        # hand-duplicated a 7-entry M365 E5 list that silently omitted the 4 EEA/
+        # calling-minutes/no-audio-conf variants 230-DefenderOverlap.ps1's own list
+        # already documents as carrying "identical security entitlements to SPE_E5".
+        # A single canonical list closes that drift for all three scenarios at once.
+        foreach ($sku in @('SPE_E5', 'MICROSOFT365_E5', 'SPE_E5_NOPSTNCONF', 'SPE_E5_CALLINGMINUTES',
+                           'Microsoft_365_E5_(no_Teams)', 'O365_w/o_Teams_Bundle_M5', 'DEVELOPERPACK_E5',
+                           'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes',
+                           'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing',
+                           'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB',
+                           'Microsoft_365_E5_without_Audio_Conferencing')) {
+            $script:pkgSku.M365E5FamilySkus | Should -Contain $sku -Because $sku
+        }
+        # O365 E5 (no Intune bundle) must NOT be in this list -- it's the M365-family list.
+        $script:pkgSku.M365E5FamilySkus | Should -Not -Contain 'ENTERPRISEPREMIUM'
+    }
+}
+
+Describe 'Get-MailboxQuotaGB' {
+    BeforeAll {
+        $repoRoot = Split-Path $PSScriptRoot -Parent
+        $script:quotaSku = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
+    }
+
+    It 'Returns the 50 GB default for a SKU list with no override' {
+        Get-MailboxQuotaGB -SkuData $script:quotaSku -Skus @('EXCHANGESTANDARD') | Should -Be 50
+    }
+
+    It 'Returns 100 GB for a Business Basic/Standard/Premium holder' {
+        Get-MailboxQuotaGB -SkuData $script:quotaSku -Skus @('M365_BUSINESS_STANDARD') | Should -Be 100
+    }
+
+    It 'Returns the highest override across multiple held SKUs' {
+        Get-MailboxQuotaGB -SkuData $script:quotaSku -Skus @('EXCHANGESTANDARD', 'M365_BUSINESS_BASIC') | Should -Be 100
+    }
+
+    It 'Falls back to the default when SkuData is null or lacks the override key' {
+        Get-MailboxQuotaGB -SkuData $null -Skus @('M365_BUSINESS_STANDARD') | Should -Be 50
+        Get-MailboxQuotaGB -SkuData @{} -Skus @('M365_BUSINESS_STANDARD') | Should -Be 50
+    }
+
+    It 'Accepts a custom default GB' {
+        Get-MailboxQuotaGB -SkuData $script:quotaSku -Skus @('EXCHANGEDESKLESS') -DefaultGB 2 | Should -Be 2
+    }
 }
 
 Describe 'Write-Log' {

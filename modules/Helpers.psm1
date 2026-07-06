@@ -314,6 +314,24 @@ function Get-SkuMonthlyPrice {
     return [decimal]0.00
 }
 
+function Get-MailboxQuotaGB {
+    <#
+    .SYNOPSIS
+        Resolves the licensed primary-mailbox quota (GB) for a held SKU list, honoring
+        per-suite overrides (e.g. the Business family's 100 GB summer 2026 packaging
+        bump). Default 50 GB when SkuData carries no override for any held SKU.
+    #>
+    param([hashtable]$SkuData, [string[]]$Skus, [int]$DefaultGB = 50)
+    $quotaGB = $DefaultGB
+    if ($SkuData -and $SkuData.ContainsKey('MailboxQuotaOverrideGB')) {
+        $overrides = $SkuData.MailboxQuotaOverrideGB
+        foreach ($sku in $Skus) {
+            if ($overrides.ContainsKey($sku) -and [int]$overrides[$sku] -gt $quotaGB) { $quotaGB = [int]$overrides[$sku] }
+        }
+    }
+    return $quotaGB
+}
+
 function Test-SkuKnown {
     param([string]$SkuPartNumber)
     $clean = $SkuPartNumber -replace '[\u200B\uFEFF]', ''
@@ -765,6 +783,24 @@ function Initialize-SkuData {
     # -- Teams Premium (3 real partnumbers per licensing-service-plan-reference) --
     $teamsPremiumSkus = @("Microsoft_Teams_Premium","Teams_Premium_(for_Departments)","Teams_Premium_for_Faculty")
 
+    # -- Microsoft 365 E5-family suites (packaging 2026: Intune Plan 2/Remote Help/Advanced
+    # Analytics/EPM/Cloud PKI/Enterprise App Management + Security Copilot inclusion) --
+    # Single source of truth for the M365-E5-specific check used by 100-CopilotAdoption,
+    # 232-EntraSuiteOverlap, and (as the M365-E5 subset of its own broader Defender-capability
+    # list) 230-DefenderOverlap -- CodeRabbit PR23 caught 100/232's hand-duplicated 7-entry
+    # list silently missing the 4 EEA/calling-minutes/no-audio-conf variants that 230's own
+    # list already carries as "identical security entitlements to SPE_E5" (M365SkuData.json
+    # planCapabilityAliases ~1415-1418 confirms all 4 alias to SPE_E5). Deliberately excludes
+    # O365 E5 (ENTERPRISEPREMIUM) -- O365 E5 bundles no Intune components.
+    $m365E5FamilySkus = @(
+        "SPE_E5","MICROSOFT365_E5","SPE_E5_NOPSTNCONF","SPE_E5_CALLINGMINUTES",
+        "Microsoft_365_E5_(no_Teams)","O365_w/o_Teams_Bundle_M5","DEVELOPERPACK_E5",
+        "Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes",
+        "Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing",
+        "Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB",
+        "Microsoft_365_E5_without_Audio_Conferencing"
+    )
+
     # -- Microsoft 365/Office 365 E5-family suites whose bundle includes BI_AZURE_P2 (Power BI Pro) --
     # Confirmed via M365SkuData.json planCapabilityAliases: SPE_E5 and its no-Teams/no-PSTN/
     # calling-minutes variants all carry POWER_BI_PRO in their service-plan bundle -- the EEA/
@@ -833,6 +869,7 @@ function Initialize-SkuData {
         BusinessStandardSkus = $businessStandardSkus
         CopilotQualifyingSkus = $copilotQualifyingSkus
         TeamsPremiumSkus     = $teamsPremiumSkus
+        M365E5FamilySkus     = $m365E5FamilySkus
         PbiProBearingSuites  = $pbiProBearingSuites
         VisioSeededSuites    = $visioSeededSuites
         FreeSkuSet           = $freeSkuSet
@@ -1191,6 +1228,7 @@ Export-ModuleMember -Function @(
     'Download-GraphReportNoPeriod',
     'Resolve-SkuFriendlyName',
     'Get-SkuMonthlyPrice',
+    'Get-MailboxQuotaGB',
     'Test-SkuKnown',
     'Get-PlanCapabilities',
     'Merge-UserCapabilities',

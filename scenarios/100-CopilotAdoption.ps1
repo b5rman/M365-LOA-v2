@@ -180,8 +180,14 @@
             # so this remains an informational note -- never a savings claim, and the
             # standalone is deliberately NOT in SPE_E5's suiteIncludes (070 would
             # otherwise auto-claim it at High confidence).
-            $m365E5Suites = @('SPE_E5', 'MICROSOFT365_E5', 'SPE_E5_NOPSTNCONF', 'SPE_E5_CALLINGMINUTES',
-                              'Microsoft_365_E5_(no_Teams)', 'O365_w/o_Teams_Bundle_M5', 'DEVELOPERPACK_E5')
+            # Single canonical M365 E5-family list shared with 232-EntraSuiteOverlap and
+            # (as the M365-E5 subset of its own broader list) 230-DefenderOverlap --
+            # CodeRabbit PR23 caught the prior hand-duplicated 7-entry list silently
+            # missing the EEA/calling-minutes/no-audio-conf variants.
+            $m365E5Suites = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('M365E5FamilySkus')) { $tenant.SkuData.M365E5FamilySkus } else {
+                @('SPE_E5', 'MICROSOFT365_E5', 'SPE_E5_NOPSTNCONF', 'SPE_E5_CALLINGMINUTES',
+                  'Microsoft_365_E5_(no_Teams)', 'O365_w/o_Teams_Bundle_M5', 'DEVELOPERPACK_E5')
+            }
             if (@($ctx.SkuList | Where-Object { $_ -in $m365E5Suites }).Count -gt 0) {
                 $rec.Text += " Note: from August 2026, Microsoft 365 E5 includes Security Copilot -- review whether the standalone Security Copilot assignment is still needed alongside this user's E5."
             }

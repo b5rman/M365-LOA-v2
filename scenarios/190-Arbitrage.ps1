@@ -85,7 +85,13 @@
         $hasM365E3 = @($ctx.SkuList | Where-Object { $_ -eq "SPE_E3" }).Count -gt 0
         if ($hasM365E3 -and $e3ToBpEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOnsE3 = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
-            if ($enterpriseAddOnsE3.Count -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 45000) {
+            # Threshold derived from Business Premium's real mailbox quota (90% margin,
+            # matching 170-StorageWarnings' convention) rather than a hardcoded 45000 MB
+            # -- that literal was calibrated to BP's OLD 50 GB cap and wrongly excluded
+            # mailboxes that fit comfortably under BP's 100 GB quota since Microsoft's
+            # summer 2026 packaging update (CodeRabbit PR23).
+            $bpMailboxThresholdMB = [int][math]::Floor((Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('SPB')) * 1024 * 0.9)
+            if ($enterpriseAddOnsE3.Count -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt $bpMailboxThresholdMB) {
                 $e3Price = Get-SkuMonthlyPrice "SPE_E3"
                 $bpPrice = Get-SkuMonthlyPrice "SPB"
                 $e3Savings = [math]::Round($e3Price - $bpPrice, 2)

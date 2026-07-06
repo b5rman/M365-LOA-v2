@@ -66,11 +66,7 @@
                 $rescuePrice = Get-SkuMonthlyPrice $rescueSku
                 # Primary-mailbox quota of the rescue TARGET (not the current suite):
                 # Business Basic carries a 100 GB override since summer 2026; E1 has none.
-                $rescueQuotaGB = 50
-                if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('MailboxQuotaOverrideGB') -and
-                    $tenant.SkuData.MailboxQuotaOverrideGB.ContainsKey($rescueSku)) {
-                    $rescueQuotaGB = [int]$tenant.SkuData.MailboxQuotaOverrideGB[$rescueSku]
-                }
+                $rescueQuotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($rescueSku)
                 # Compliance add-on netting: neither E1 nor Business Basic includes Entra P1 or MDO P1
                 [decimal]$compAddon = 0; $complianceNote = ""
                 if ($ctx.CaPolicies -and $ctx.CaPolicies -ne '') {

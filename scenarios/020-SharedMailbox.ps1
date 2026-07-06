@@ -60,9 +60,13 @@
 
         # Over 50 GB - needs Plan 2
         if ($mbSizeMB -ge 51200) {
+            # Business quota derived from SkuData.MailboxQuotaOverrideGB (CodeRabbit PR23)
+            # rather than a hardcoded "100 GB" literal, so this text tracks the override
+            # map if it ever changes instead of silently drifting from it.
+            $bizQuotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('M365_BUSINESS_STANDARD')
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX'
-            $rec.Text       = "Shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive), an E3/E5 suite, or a Microsoft 365 Business Basic/Standard/Premium suite (100 GB since the 2025-12 packaging update). Exchange Plan 1 caps at 50 GB."
+            $rec.Text       = "Shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive), an E3/E5 suite, or a Microsoft 365 Business Basic/Standard/Premium suite ($bizQuotaGB GB since the 2025-12 packaging update). Exchange Plan 1 caps at 50 GB."
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
