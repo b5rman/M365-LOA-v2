@@ -47,7 +47,13 @@
         # -- GUARD 1: Archive mailbox -> F3 Kiosk has zero archive rights --
         if ($ctx.HasArchiveMailbox) {
             $mbDisp = if ($null -ne $ctx.MailboxSizeMB) { "$($ctx.MailboxSizeMB) MB primary" } else { "unknown primary size" }
-            # Check for rescue target (E1/Business Basic - both support archives with 50 GB + 50 GB archive)
+            # Check for rescue target (E1/Business Basic -- both support a 50 GB archive;
+            # the PRIMARY mailbox differs since Microsoft's summer 2026 packaging update:
+            # E1 keeps 50 GB, Business Basic is now 100 GB -- sized per target below via
+            # SkuData.MailboxQuotaOverrideGB. The <45000 MB gate deliberately stays at the
+            # conservative 50 GB-derived value for both targets; relaxing the Business
+            # path to <92160 MB is a tracked follow-up (the archive-size caveat would
+            # need re-examination first).
             if ($null -eq $ctx.MailboxSizeMB -or $ctx.MailboxSizeMB -lt 45000) {
                 $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
                 if ($tenantFamily -ne 'Enterprise') {
@@ -58,6 +64,13 @@
                 # Friendly name resolved from M365SkuData.json (single source of truth).
                 $rescueTarget = Resolve-SkuFriendlyName $rescueSku
                 $rescuePrice = Get-SkuMonthlyPrice $rescueSku
+                # Primary-mailbox quota of the rescue TARGET (not the current suite):
+                # Business Basic carries a 100 GB override since summer 2026; E1 has none.
+                $rescueQuotaGB = 50
+                if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('MailboxQuotaOverrideGB') -and
+                    $tenant.SkuData.MailboxQuotaOverrideGB.ContainsKey($rescueSku)) {
+                    $rescueQuotaGB = [int]$tenant.SkuData.MailboxQuotaOverrideGB[$rescueSku]
+                }
                 # Compliance add-on netting: neither E1 nor Business Basic includes Entra P1 or MDO P1
                 [decimal]$compAddon = 0; $complianceNote = ""
                 if ($ctx.CaPolicies -and $ctx.CaPolicies -ne '') {
@@ -73,7 +86,7 @@
                 if ($netSave -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports 50 GB mailbox + 50 GB archive. A downgrade may be worth considering.$complianceNote Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr). Note: verify current archive size is under 50 GB before downgrading -- archive size isn't available in the collected usage reports."
+                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports ${rescueQuotaGB} GB mailbox + 50 GB archive. A downgrade may be worth considering.$complianceNote Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr). Note: verify current archive size is under 50 GB before downgrading -- archive size isn't available in the collected usage reports."
                     $rec.Savings = $netSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     return $rec
                 } else {

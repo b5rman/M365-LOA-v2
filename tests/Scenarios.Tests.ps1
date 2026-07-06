@@ -1975,6 +1975,35 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $rescue.Savings | Should -BeGreaterThan 0
     }
 
+    It 'Rescue text sizes the mailbox per target: E1 keeps 50 GB, Business Basic reads 100 GB (packaging 2026)' {
+        $newRescueCtx = {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx
+        }
+        # Enterprise tenant -> rescue target O365 E1 (STANDARDPACK): still a 50 GB mailbox.
+        $entTenant = New-TestTenantContext
+        $entTenant.TenantFamily = 'Enterprise'
+        $resE1 = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context (& $newRescueCtx) -TenantContext $entTenant
+        $rescueE1 = @($resE1 | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })
+        $rescueE1.Count | Should -Be 1
+        $rescueE1[0].Text | Should -Match '50 GB mailbox \+ 50 GB archive'
+
+        # Business tenant -> rescue target Business Basic: 100 GB primary since summer 2026.
+        $bizTenant = New-TestTenantContext
+        $bizTenant.TenantFamily = 'Business'
+        $resBB = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context (& $newRescueCtx) -TenantContext $bizTenant
+        $rescueBB = @($resBB | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })
+        $rescueBB.Count | Should -Be 1
+        $rescueBB[0].Text | Should -Match '100 GB mailbox \+ 50 GB archive'
+        $rescueBB[0].Text | Should -Not -Match '50 GB mailbox \+'
+    }
+
     It 'Fires FRONTLINE_BLOCKED for user with Office activated on 2+ devices' {
         $ctx = New-BaseUserContext
         $ctx.HasAnyActivity = $true
