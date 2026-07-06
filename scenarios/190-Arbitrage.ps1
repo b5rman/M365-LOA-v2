@@ -93,7 +93,7 @@
                 if ($e3Savings -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'E3_TO_BP'
-                    $rec.Text = "Holds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is under 50 GB. M365 Business Premium ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) offers the same apps with better endpoint security at a lower price. Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
+                    $rec.Text = "Holds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is well within Business Premium's mailbox capacity. M365 Business Premium ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) offers the same apps with better endpoint security at a lower price. Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
                     $rec.Savings = $e3AnnSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
                 }

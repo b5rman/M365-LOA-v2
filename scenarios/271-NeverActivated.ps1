@@ -57,14 +57,14 @@
         # Trade-off list keyed to the recommended target (E1 or Business Basic).
         # Earlier versions of this list compared against F-series limits (2 GB mailbox,
         # F1/F3 OneDrive caps) even though the rec recommends E1/BB -- that produced
-        # noise for users who fit E1/BB comfortably (50 GB mailbox, 1 TB OneDrive) but
+        # noise for users who fit E1/BB comfortably (E1: 50 GB mailbox; Business Basic: 100 GB mailbox; both: 1 TB OneDrive) but
         # tripped F-series thresholds. Thresholds now match the actual target.
         $tradeoffs = [System.Collections.Generic.List[string]]::new()
         if ($ctx.MailboxSizeMB -and [decimal]$ctx.MailboxSizeMB -gt 51200) {
             # Outer guard already requires > 51200 MB (50 GB), so this is always >= 1024 MB --
             # always display as GB (a MB-display branch here would be unreachable dead code).
             $mbDisp = "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB"
-            [void]$tradeoffs.Add("mailbox $mbDisp exceeds the 50 GB EXO Plan 1 cap on the target")
+            [void]$tradeoffs.Add("mailbox $mbDisp exceeds the 50 GB cap on E1 (Business Basic now allows up to 100 GB, so it may still fit there)")
         }
         if ($ctx.ArchiveStatus -eq 'Active')  { [void]$tradeoffs.Add("archive is capped at 50 GB on E1/Business Basic (no auto-expanding archive) -- add Exchange Online Archiving or keep a plan with expandable archive if more capacity is needed") }
         if ($ctx.HasCpcEnterprise)            { [void]$tradeoffs.Add("Cloud PC Enterprise assigned (requires E3+ as base; downgrade would unbind it)") }

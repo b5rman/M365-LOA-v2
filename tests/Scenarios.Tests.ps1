@@ -231,6 +231,23 @@ Describe 'Scenario evaluation -- 020-SharedMailbox' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
+
+    It 'Over-50GB rec text names the Business Basic/Standard/Premium 100 GB option (packaging 2026)' {
+        # A licensed Business suite mailbox is no longer capped at 50 GB (2025-12
+        # packaging update) -- "Exchange Plan 1 and Business Basic/Standard cap at
+        # 50 GB" was a false claim once that update rolls out. Only standalone
+        # Exchange Online Plan 1 stays at 50 GB.
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'shared@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 60000
+        $ctx.MailboxType = 'SharedMailbox'
+        $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Microsoft 365 Business Basic/Standard/Premium suite \(100 GB'
+        $rec.Text | Should -Not -Match 'Business Basic/Standard cap at 50 GB'
+    }
 }
 
 # ============================================================
@@ -3470,7 +3487,22 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -BeGreaterThan 0 -Because 'the old fake EXCHANGE_ARCHIVE token made this gate dead code'
-        ($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }).Savings | Should -Be 31.20
+        $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+        $rec.Savings | Should -Be 31.20
+        $rec.Text | Should -Match 'approaches 50 GB' -Because 'no Business-suite quota override applies here'
+    }
+
+    It 'OVER_LICENSED_ARCHIVE names the 100 GB ceiling for a Business Basic holder (packaging 2026)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_BASIC', 'EXCHANGEARCHIVE_ADDON')
+        [void]$ctx.EffectiveSkuSet.Add('EXCHANGESTANDARD')
+        $ctx.HasExchangeEntitlement = $true
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'approaches 100 GB'
+        $rec.Text | Should -Not -Match 'approaches 50 GB'
     }
 
     It 'Proceeds past the top gate when SkuList carries the legacy EXCHANGEARCHIVE partnumber (-in match)' {
@@ -4055,6 +4087,25 @@ Describe 'Scenario evaluation -- 271-NeverActivated' {
             $rec.Text | Should -Match '\d+(\.\d+)? GB exceeds the 50 GB'
             $rec.Text | Should -Not -Match '\d+ MB exceeds'
         }
+
+        It 'Attributes the 50 GB cap to E1 specifically and notes Business Basic now allows 100 GB (packaging 2026)' {
+            # The old text named "the target" generically even though the recommended
+            # target is "E1 or Business Basic" -- two different SKUs with different
+            # ceilings since Microsoft's summer 2026 packaging update (E1 stays 50 GB,
+            # Business Basic is now 100 GB). A mailbox between 50-100 GB may still fit
+            # under Business Basic even though it exceeds E1's cap.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.ActivatedPlatforms = ''
+            $ctx.MailboxSizeMB = 60000
+            $ctx.LastSignIn = '2025-03-01'
+            $ctx.IsDormant = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'cap on E1 \(Business Basic now allows up to 100 GB'
+            $rec.Text | Should -Not -Match 'EXO Plan 1 cap on the target'
+        }
     }
 }
 
@@ -4338,6 +4389,11 @@ Describe 'Scenario evaluation -- 190-Arbitrage extended' {
         $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_BP' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -BeGreaterThan 0
+        # Packaging 2026: Business Premium's licensed mailbox is now 100 GB, so a
+        # flat "mailbox is under 50 GB" claim reads as if 50 GB were the TARGET's
+        # ceiling. Text should credit the target's actual (larger) capacity instead.
+        $rec.Text | Should -Not -Match 'mailbox is under 50 GB'
+        $rec.Text | Should -Match "Business Premium's mailbox capacity"
     }
 
     It 'Fires APPS_ARBITRAGE for Apps Enterprise user when AppsEntToBizEligible' {
@@ -6938,6 +6994,11 @@ Describe 'Batch 4a -- 010-DisabledAccount SPB hold caveat + shared-mailbox size/
         $rec.Text | Should -Match 'over 50 GB'
         $rec.Text | Should -Match 'Plan 2'
         $rec.Savings | Should -Not -Be $ctx.AnnualCost
+        # Packaging 2026: a licensed Business suite mailbox is no longer capped at
+        # 50 GB, so the old "Exchange Plan 1 and Business Basic/Standard cap at
+        # 50 GB" claim is stale for the Business half.
+        $rec.Text | Should -Match 'Microsoft 365 Business suite \(Basic/Standard/Premium\) covers up to 100 GB'
+        $rec.Text | Should -Not -Match 'Business Basic/Standard cap at 50 GB'
     }
 
     It 'FIX2b: disabled shared mailbox with active archive (under 50 GB) gets Savings=0 Tier=2 archive text' {
@@ -7402,6 +7463,21 @@ Describe 'Scenario evaluation -- 278-BundleOpportunity price fallback' {
         $tenant.TenantFamily = 'Business'
         $tenant.BusinessFamilyConsumed = 10
         return $tenant
+    }
+
+    It 'Rec text credits the consolidation target with the 100 GB mailbox (packaging 2026)' {
+        # The consolidation TARGET is always M365 Business Standard -- its licensed
+        # mailbox is now 100 GB (Microsoft summer 2026 packaging update), not 2 GB's
+        # old "50 GB" upgrade claim.
+        $tenant = New-Bundle278Tenant
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'from 2 GB to 100 GB'
+        $rec.Text | Should -Not -Match 'from 2 GB to 50 GB'
     }
 
     It 'Path 1 (Exchange Kiosk + Apps) still fires using the legacy O365_BUSINESS_PREMIUM price when the modern key resolves to 0' {

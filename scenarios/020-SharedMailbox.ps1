@@ -62,7 +62,7 @@
         if ($mbSizeMB -ge 51200) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX'
-            $rec.Text       = "Shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive) or an E3/E5 suite. Exchange Plan 1 and Business Basic/Standard cap at 50 GB."
+            $rec.Text       = "Shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive), an E3/E5 suite, or a Microsoft 365 Business Basic/Standard/Premium suite (100 GB since the 2025-12 packaging update). Exchange Plan 1 caps at 50 GB."
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
