@@ -182,6 +182,98 @@ Describe 'Initialize-SkuData pricing CSV robustness' {
     }
 }
 
+Describe 'Packaging 2026 -- suite data flip (Microsoft December 2025 announcement, rollout completes 2026-08-01)' {
+    # Microsoft's summer 2026 packaging update adds MDO P1 to the E3 family, the Intune
+    # Plan 2 / Remote Help / Advanced Analytics trio to M365 E3/E5 + EMS E3/E5, and
+    # EPM / Cloud PKI / Enterprise App Management to M365 E5 only. These tests pin the
+    # M365SkuData.json data flip; downstream scenario behavior is covered in
+    # Scenarios.Tests.ps1 ('Packaging 2026' Describe).
+    BeforeAll {
+        $repoRoot = Split-Path $PSScriptRoot -Parent
+        $script:pkgSku = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
+    }
+
+    It 'Every E3-family suiteIncludes entry now carries ATP_ENTERPRISE (MDO P1)' {
+        foreach ($suite in @('ENTERPRISEPACK', 'SPE_E3', 'MICROSOFT365_E3',
+                             'Microsoft_365_E3_(no_Teams)', 'O365_w/o Teams Bundle_M3',
+                             'O365_w/o_Teams_Bundle_E3', 'Office_365_E3_(no_Teams)')) {
+            $script:pkgSku.SuiteIncludes[$suite] | Should -Contain 'ATP_ENTERPRISE' -Because $suite
+        }
+    }
+
+    It 'E3-family planCapabilities now report MdoP1 and DefenderForO365 (no-Teams variants inherit via aliases)' {
+        foreach ($sku in @('ENTERPRISEPACK', 'SPE_E3', 'MICROSOFT365_E3', 'Microsoft_365_E3_(no_Teams)')) {
+            $caps = Get-PlanCapabilities $sku
+            $caps | Should -Not -BeNullOrEmpty -Because $sku
+            $caps.MdoP1 | Should -BeTrue -Because $sku
+            $caps.DefenderForO365 | Should -BeTrue -Because $sku
+        }
+    }
+
+    It 'Merge-UserCapabilities flips MdoP1 for an E3-only user but not for an E1-only user' {
+        (Merge-UserCapabilities -SkuList @('ENTERPRISEPACK')).MdoP1 | Should -BeTrue
+        (Merge-UserCapabilities -SkuList @('SPE_E3')).MdoP1        | Should -BeTrue
+        # O365 E1 was NOT given MDO P1 by the announcement (only URL time-of-click
+        # protection, a Safe Links subset that must not read as an MDO P1 entitlement).
+        (Merge-UserCapabilities -SkuList @('STANDARDPACK')).MdoP1  | Should -BeFalse
+    }
+
+    It 'M365 E3/E5 + EMS families gain the Intune trio; O365 suites do not (they include no Intune)' {
+        $trio = @('INTUNE_REMOTE_HELP', 'INTUNE_ADVANCED_ANALYTICS', 'INTUNE_P2')
+        foreach ($suite in @('SPE_E3', 'MICROSOFT365_E3', 'Microsoft_365_E3_(no_Teams)', 'O365_w/o Teams Bundle_M3',
+                             'EMS', 'EMSPREMIUM',
+                             'SPE_E5', 'MICROSOFT365_E5', 'SPE_E5_CALLINGMINUTES', 'SPE_E5_NOPSTNCONF',
+                             'Microsoft_365_E5_(no_Teams)', 'O365_w/o_Teams_Bundle_M5', 'DEVELOPERPACK_E5')) {
+            foreach ($token in $trio) {
+                $script:pkgSku.SuiteIncludes[$suite] | Should -Contain $token -Because "$suite / $token"
+            }
+        }
+        foreach ($suite in @('ENTERPRISEPACK', 'ENTERPRISEPREMIUM', 'ENTERPRISEPREMIUM_NOPSTNCONF')) {
+            foreach ($token in $trio) {
+                $script:pkgSku.SuiteIncludes[$suite] | Should -Not -Contain $token -Because "$suite / $token"
+            }
+        }
+    }
+
+    It 'E5 family additionally gains EPM, Cloud PKI, and Enterprise App Management; E3 family does not' {
+        $e5Only = @('INTUNE_EPM', 'INTUNE_CLOUD_PKI', 'INTUNE_EAM')
+        foreach ($suite in @('SPE_E5', 'MICROSOFT365_E5', 'SPE_E5_CALLINGMINUTES', 'SPE_E5_NOPSTNCONF',
+                             'Microsoft_365_E5_(no_Teams)', 'O365_w/o_Teams_Bundle_M5', 'DEVELOPERPACK_E5')) {
+            foreach ($token in $e5Only) {
+                $script:pkgSku.SuiteIncludes[$suite] | Should -Contain $token -Because "$suite / $token"
+            }
+        }
+        foreach ($suite in @('SPE_E3', 'MICROSOFT365_E3', 'EMS', 'EMSPREMIUM')) {
+            foreach ($token in $e5Only) {
+                $script:pkgSku.SuiteIncludes[$suite] | Should -Not -Contain $token -Because "$suite / $token"
+            }
+        }
+    }
+
+    It 'INTUNE_SUITE keeps MAM Tunnel (and EAM) in its own component list so E5 never fully covers it' {
+        # Anti-overreach guard: Microsoft Tunnel for MAM stays unique to the Intune Suite
+        # add-on, so 070-DuplicateDetection Pass 2 must never declare the Suite "fully
+        # covered by" M365 E5 -- the near-redundancy is 232's finding (with the MAM
+        # caveat), not a High-confidence duplicate claim.
+        $script:pkgSku.SuiteIncludes['INTUNE_SUITE'] | Should -Contain 'INTUNE_MAM_TUNNEL'
+        $script:pkgSku.SuiteIncludes['INTUNE_SUITE'] | Should -Contain 'INTUNE_EAM'
+        $script:pkgSku.SuiteIncludes['SPE_E5']       | Should -Not -Contain 'INTUNE_MAM_TUNNEL'
+    }
+
+    It 'mailboxQuotaOverrideGB loads for the Business family (100 GB) and nothing else' {
+        $script:pkgSku.ContainsKey('MailboxQuotaOverrideGB') | Should -BeTrue
+        foreach ($sku in @('M365_BUSINESS_BASIC', 'O365_BUSINESS_ESSENTIALS', 'SMB_BUSINESS_ESSENTIALS',
+                           'M365_BUSINESS_STANDARD', 'O365_BUSINESS_PREMIUM', 'SMB_BUSINESS_PREMIUM', 'SPB',
+                           'Microsoft_365_Business_Basic_EEA_(no_Teams)', 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS',
+                           'Microsoft_365_Business_Premium_(no_Teams)')) {
+            [int]$script:pkgSku.MailboxQuotaOverrideGB[$sku] | Should -Be 100 -Because $sku
+        }
+        # Standalone EXO Plan 1 and O365 E1 keep the 50 GB default -- no override rows.
+        $script:pkgSku.MailboxQuotaOverrideGB.ContainsKey('EXCHANGESTANDARD') | Should -BeFalse
+        $script:pkgSku.MailboxQuotaOverrideGB.ContainsKey('STANDARDPACK')     | Should -BeFalse
+    }
+}
+
 Describe 'Write-Log' {
     It 'Does not throw when logFile is not set' {
         { Write-Log 'test message' -Level INFO } | Should -Not -Throw

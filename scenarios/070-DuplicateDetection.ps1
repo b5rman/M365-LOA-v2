@@ -100,19 +100,18 @@
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $results.Add($rec)
 
-        # MDO P1 forward-looking caveat for E3 users carrying standalone MDO P1.
-        # As of audit date 2026-05-08, current Microsoft service descriptions do not
-        # list M365 E3 / O365 E3 as MDO entitlements -- our suiteIncludes reflects
-        # that. If Microsoft adds MDO P1 to E3 in the future (a long-discussed but
-        # unconfirmed rollout), restore ATP_ENTERPRISE to the E3 suiteIncludes so
-        # the duplicate-detection branch above naturally flags it; this caveat
-        # remains here so the rec text is ready when that happens.
+        # MDO P1 rollout-timing caveat for E3 users carrying standalone MDO P1.
+        # Microsoft's December 2025 packaging update adds MDO P1 to M365 E3 / O365 E3,
+        # with the rollout completing August 1, 2026 -- the E3 suiteIncludes now carry
+        # ATP_ENTERPRISE, so the duplicate-detection branch above flags the standalone
+        # add-on. Individual tenants may not have the service plan provisioned until
+        # the rollout completes, so the claim ships with a verify-before-acting note.
         if ($alreadyFlagged.Contains("ATP_ENTERPRISE")) {
             $hasE3Suite = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|ENTERPRISEPACK|Microsoft_365_E3|Office_365_E3|O365_w/o)' }).Count -gt 0
             if ($hasE3Suite) {
                 $caveat = [Recommendation]::new()
                 $caveat.Tag = 'DUPLICATE_NOTE'
-                $caveat.Text = "If Microsoft adds MDO P1 entitlement to M365 E3 / O365 E3 in the future, the standalone MDO P1 add-on may become removable. Verify entitlement in your tenant (Message Center / Product Terms / service plan list) before acting."
+                $caveat.Text = "Microsoft's December 2025 packaging update adds MDO P1 to M365 E3 / O365 E3 (rollout completes August 1, 2026), which makes a standalone MDO P1 add-on redundant. Verify the Defender for Office 365 P1 service plan is already present on this tenant's E3 (Message Center / service plan list) before removing the standalone add-on."
                 $caveat.Savings = 0; $caveat.Confidence = 'Review'; $caveat.Tier = 2
                 $results.Add($caveat)
             }

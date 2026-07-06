@@ -500,9 +500,12 @@ function Initialize-SkuData {
     }
 
     # -- Suite includes (inline fallbacks + JSON overrides) --
+    # Keep in lockstep with M365SkuData.json suiteIncludes (packaging 2026: E3 gains
+    # ATP_ENTERPRISE; M365 E3/E5 gain the Intune P2/Remote Help/Advanced Analytics trio,
+    # E5 additionally EPM/Cloud PKI/EAM).
     $suiteIncludes = @{
-        "SPE_E3" = @("EXCHANGESTANDARD","EXCHANGEENTERPRISE","EXCHANGE_ARCHIVE","SHAREPOINTSTANDARD","SHAREPOINTENTERPRISE","MCOSTANDARD","OFFICESUBSCRIPTION","INTUNE_A","AAD_PREMIUM","RIGHTSMANAGEMENT","ATP_ENTERPRISE","MDE_LITE","FLOW_FREE","POWERAPPS_VIRAL","STREAM","TEAMS1","TEAMS_EXPLORATORY")
-        "SPE_E5" = @("EXCHANGESTANDARD","EXCHANGEENTERPRISE","EXCHANGE_ARCHIVE","SHAREPOINTSTANDARD","SHAREPOINTENTERPRISE","MCOSTANDARD","OFFICESUBSCRIPTION","INTUNE_A","AAD_PREMIUM","AAD_PREMIUM_P2","EMSPREMIUM","RIGHTSMANAGEMENT","ATP_ENTERPRISE","THREAT_INTELLIGENCE","MCOEV","MCOMEETADV","INFORMATION_PROTECTION_COMPLIANCE","POWER_BI_PRO","ATA","ADALLOM_S_STANDALONE","WIN_DEF_ATP","FLOW_FREE","POWERAPPS_VIRAL","STREAM","TEAMS1","TEAMS_EXPLORATORY")
+        "SPE_E3" = @("EXCHANGESTANDARD","EXCHANGEENTERPRISE","EXCHANGE_ARCHIVE","SHAREPOINTSTANDARD","SHAREPOINTENTERPRISE","MCOSTANDARD","OFFICESUBSCRIPTION","INTUNE_A","AAD_PREMIUM","RIGHTSMANAGEMENT","ATP_ENTERPRISE","MDE_LITE","FLOW_FREE","POWERAPPS_VIRAL","STREAM","TEAMS1","TEAMS_EXPLORATORY","INTUNE_P2","INTUNE_REMOTE_HELP","INTUNE_ADVANCED_ANALYTICS")
+        "SPE_E5" = @("EXCHANGESTANDARD","EXCHANGEENTERPRISE","EXCHANGE_ARCHIVE","SHAREPOINTSTANDARD","SHAREPOINTENTERPRISE","MCOSTANDARD","OFFICESUBSCRIPTION","INTUNE_A","AAD_PREMIUM","AAD_PREMIUM_P2","EMSPREMIUM","RIGHTSMANAGEMENT","ATP_ENTERPRISE","THREAT_INTELLIGENCE","MCOEV","MCOMEETADV","INFORMATION_PROTECTION_COMPLIANCE","POWER_BI_PRO","ATA","ADALLOM_S_STANDALONE","WIN_DEF_ATP","FLOW_FREE","POWERAPPS_VIRAL","STREAM","TEAMS1","TEAMS_EXPLORATORY","INTUNE_P2","INTUNE_REMOTE_HELP","INTUNE_ADVANCED_ANALYTICS","INTUNE_EPM","INTUNE_CLOUD_PKI","INTUNE_EAM")
         "SPB" = @("EXCHANGESTANDARD","EXCHANGE_ARCHIVE","SHAREPOINTSTANDARD","MCOSTANDARD","O365_BUSINESS","INTUNE_A","AAD_PREMIUM","ATP_ENTERPRISE","MDE_SMB","RIGHTSMANAGEMENT")
         "O365_BUSINESS_ESSENTIALS" = @("EXCHANGESTANDARD","SHAREPOINTSTANDARD","MCOSTANDARD","TEAMS1")
         "SMB_BUSINESS_ESSENTIALS"  = @("EXCHANGESTANDARD","SHAREPOINTSTANDARD","MCOSTANDARD","TEAMS1")
@@ -525,6 +528,14 @@ function Initialize-SkuData {
     # Kiosk / device-bound account SKU shape (per-device licenses with no productivity entitlement).
     # Drives 035-DeviceAccount classification. Override-able via M365SkuData.json deviceClassSkus.
     $deviceClassSkus = @('INTUNE_A_D','MDATP_XPLAT')
+
+    # Per-suite mailbox quota overrides in GB (partnumber -> quota). Microsoft's summer 2026
+    # packaging update raised the Business-family primary mailbox from 50 GB to 100 GB while
+    # standalone EXO Plan 1 and O365 E1 stay at 50 GB -- an Exchange-tier token alone can no
+    # longer distinguish them. Populated from M365SkuData.json mailboxQuotaOverrideGB;
+    # consumers (170-StorageWarnings, 080-FrontlinePipeline) fall back to the tier default
+    # when a SKU has no override row.
+    $mailboxQuotaOverrideGB = @{}
 
     $planCapabilities = @{}
     $planCapabilityAliases = @{
@@ -574,6 +585,11 @@ function Initialize-SkuData {
         }
         if ($jsonData.PSObject.Properties['deviceClassSkus']) {
             $deviceClassSkus = @($jsonData.deviceClassSkus)
+        }
+        if ($jsonData.PSObject.Properties['mailboxQuotaOverrideGB']) {
+            foreach ($prop in $jsonData.mailboxQuotaOverrideGB.PSObject.Properties) {
+                $mailboxQuotaOverrideGB[$prop.Name] = [int]$prop.Value
+            }
         }
         Write-Host "  Loaded licensing matrices: $($suiteIncludes.Count) suites, $($planCapabilities.Count) capability profiles, $($planCapabilityAliases.Count) aliases" -ForegroundColor Green
     } elseif (-not $skuDataLoaded) {
@@ -821,6 +837,7 @@ function Initialize-SkuData {
         VisioSeededSuites    = $visioSeededSuites
         FreeSkuSet           = $freeSkuSet
         DeviceClassSkus      = $deviceClassSkus
+        MailboxQuotaOverrideGB = $mailboxQuotaOverrideGB
         SkuDataLoaded        = $skuDataLoaded
         SkuDataDate          = $skuDataDate
         SkuDataAge           = $skuDataAge
