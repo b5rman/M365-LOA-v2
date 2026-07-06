@@ -24,6 +24,19 @@ function Get-PstnCallWindow {
         than 90 days is capped to 90 (the getPstnCalls hard limit); a malformed or zero
         period also falls back to 90. Timestamps are emitted as UTC ISO-8601 (Z-suffixed).
         $Now is injectable for deterministic testing.
+
+        RETENTION NOTE (verified 2026-07-06 against Microsoft Learn): the generic call
+        records API FAQ states callRecord OBJECTS are retained 30 days (404 beyond), but the
+        Teams PSTN usage report doc explicitly scopes the longer per-country regulatory
+        retention -- 150-730 days, >=365 for most countries (NL/DE/SE 180, UK 450) -- to
+        "the PSTN and Direct Routing call logs available via Microsoft Graph", i.e. this
+        getPstnCalls billing log. So a 90-day window returns data in every country. We keep
+        the full window deliberately: a SHORTER window would see fewer calls and thus be MORE
+        likely to miss an older international call and false-flag a user as domestic-only. If
+        a range ever does fall outside retention and 404s, Get-PstnData's try/catch degrades
+        gracefully (PstnDataLoaded=$false -> 106 skipped), so partial data never drives a rec.
+        Refs: learn.microsoft.com/microsoftteams/teams-analytics-and-reports/pstn-usage-report
+              learn.microsoft.com/graph/api/callrecords-callrecord-getpstncalls
     #>
     param(
         [string]$ReportPeriod = 'D90',
@@ -31,7 +44,7 @@ function Get-PstnCallWindow {
     )
     $days = 90
     if ($ReportPeriod -match '^D(\d+)$') { $days = [int]$Matches[1] }
-    if ($days -gt 90 -or $days -lt 1) { $days = 90 }  # API max 90; guard D0/garbage
+    if ($days -gt 90 -or $days -lt 1) { $days = 90 }  # getPstnCalls query-range hard limit; guard D0/garbage
     $toUtc   = $Now.ToUniversalTime()
     $fromUtc = $toUtc.AddDays(-$days)
     return @{
