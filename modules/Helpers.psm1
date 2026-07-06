@@ -323,7 +323,7 @@ function Get-MailboxQuotaGB {
     #>
     param([hashtable]$SkuData, [string[]]$Skus, [int]$DefaultGB = 50)
     $quotaGB = $DefaultGB
-    if ($SkuData -and $SkuData.ContainsKey('MailboxQuotaOverrideGB')) {
+    if ($SkuData -and $SkuData.ContainsKey('MailboxQuotaOverrideGB') -and $SkuData.MailboxQuotaOverrideGB) {
         $overrides = $SkuData.MailboxQuotaOverrideGB
         foreach ($sku in $Skus) {
             if ($overrides.ContainsKey($sku) -and [int]$overrides[$sku] -gt $quotaGB) { $quotaGB = [int]$overrides[$sku] }
