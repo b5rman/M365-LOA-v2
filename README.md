@@ -364,6 +364,9 @@ a tenant you haven't set up `LOA-Connection.json` for yet.
 
 # Include disabled+unlicensed accounts, skip Excel output
 .\M365-LOA-v08.ps1 -IncludeDisabledAccounts -NoExcel
+
+# Engagement's final run: restore the tenant privacy setting on completion
+.\M365-LOA-v08.ps1 -RestorePrivacySetting
 ```
 
 ### Parameters
@@ -396,6 +399,10 @@ a tenant you haven't set up `LOA-Connection.json` for yet.
 | `-SharePointHighThreshold` | 100 | SharePoint actions above this = High |
 | `-SharePointLowThreshold` | 10 | SharePoint actions below this = Low |
 | `-InactiveSignInDays` | 30 | Days without sign-in to flag as dormant (1-365) |
+| `-SkipCompliance` | Value of `-SkipEXO` | Skip Security & Compliance posture collection (DLP, sensitivity labels, retention) |
+| `-VerboseLog` | Off | Enable DEBUG-level logging for per-user/per-scenario tracing |
+| `-NoHeatmap` | Off | Skip automatic heatmap HTML generation after CSV export |
+| `-RestorePrivacySetting` | Off | Restore the tenant report privacy setting (`displayConcealedNames = true`) at run completion. Leave off for every run except the engagement's last — `displayConcealedNames` changes take time to propagate into Graph usage reports, so restoring after every run would return hashed UPNs on the *next* run. Pass this switch only on the final run of an engagement (GDPR: the unhidden state should not outlive the engagement) |
 
 ## Output Files
 
