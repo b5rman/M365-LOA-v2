@@ -550,25 +550,12 @@ Describe 'Build-RemediationPlan -- Unplanned keying (audit crit gap 5)' {
 
 Describe 'RemediationActions coverage lockstep -- derived from live scenario emissions (drift guard)' {
     BeforeAll {
-        # Conditional-expression assignments (.Tag = if (...) { 'X' } else { 'Y' }) are invisible
-        # to the plain single-quote pass (no quote follows the '='), so both branch literals must
-        # be captured by a second pass.
-        $script:tagConditionalRx = "\.Tag\s*=\s*if\b[^\n]*?\{\s*'([A-Z0-9_]+)'\s*\}\s*else\s*\{\s*'([A-Z0-9_]+)'\s*\}"
-
-        # Shared low-level scanner: given one line of scenario source, returns every
-        # candidate .Tag literal on it (0, 1, or 2 -- a conditional assignment yields
-        # both branches). Used by BOTH the drift guard's rec-boundary walk and its regex
-        # self-test below, so the two can never silently diverge on how a .Tag line is
-        # parsed -- fixing/extending the pattern here changes both at once.
-        function script:Get-TagCandidatesInLine {
-            param([string]$Line)
-            $candidates = [System.Collections.Generic.List[string]]::new()
-            $tm = [regex]::Match($Line, "\.Tag\s*=\s*'([A-Z0-9_]+)'")
-            if ($tm.Success) { $candidates.Add($tm.Groups[1].Value) }
-            $cm = [regex]::Match($Line, $script:tagConditionalRx)
-            if ($cm.Success) { $candidates.Add($cm.Groups[1].Value); $candidates.Add($cm.Groups[2].Value) }
-            return $candidates
-        }
+        # Get-ScenarioTagCandidatesInLine (ScenarioTagScanner.psm1, shared with
+        # TagDisplay.Tests.ps1's reverse-lockstep test) is the single place that
+        # defines how a .Tag line (plain or conditional-expression) is parsed --
+        # this drift guard and its regex self-test below, plus TagDisplay's own
+        # scan, can never silently diverge on the pattern.
+        Import-Module "$PSScriptRoot\ScenarioTagScanner.psm1" -Force
     }
     It 'Every scenario tag emitted with non-zero Savings has a RemediationActions.json key' {
         # Root fix for the audit #1 class: instead of trusting a hardcoded $required array,
@@ -581,11 +568,7 @@ Describe 'RemediationActions coverage lockstep -- derived from live scenario emi
         $strand = [System.Collections.Generic.List[string]]::new()
         foreach ($file in (Get-ChildItem $scenDir -Filter '*.ps1')) {
             $lines = Get-Content $file.FullName
-            $scenTag = $null
-            foreach ($l in $lines) {
-                $m = [regex]::Match($l, "^\s*Tag\s*=\s*'([A-Z0-9_]+)'")
-                if ($m.Success) { $scenTag = $m.Groups[1].Value; break }
-            }
+            $scenTag = Get-ScenarioTopLevelTag -Lines $lines
             # Per-rec candidate-tag sets: a rec is bounded by [Recommendation]::new(). When a
             # rec carries a non-zero Savings, its candidate tags are every .Tag literal inside
             # it (branched if/else recs set several), or the scenario-level Tag when none.
@@ -605,7 +588,7 @@ Describe 'RemediationActions coverage lockstep -- derived from live scenario emi
             }
             foreach ($l in $lines) {
                 if ($l -match '\[Recommendation\]::new\(\)') { & $closeRec; $recTags.Clear(); $recSav = $false }
-                foreach ($cand in (Get-TagCandidatesInLine -Line $l)) { [void]$recTags.Add($cand) }
+                foreach ($cand in (Get-ScenarioTagCandidatesInLine -Line $l)) { [void]$recTags.Add($cand) }
                 $sm = [regex]::Match($l, '\.Savings\s*=\s*(.+?)\s*(;|$)')
                 if ($sm.Success -and $sm.Groups[1].Value.Trim() -ne '0') { $recSav = $true }
             }
@@ -619,14 +602,14 @@ Describe 'RemediationActions coverage lockstep -- derived from live scenario emi
         # assignment (no plain .Tag = 'CPC_...' literal exists anywhere in the scenario
         # files) -- their presence in the live scan's candidate set proves the conditional
         # regex pass actually ran, not just that it was defined and never exercised. Uses
-        # the SAME Get-TagCandidatesInLine helper as the drift guard above, so this test
-        # can never silently diverge from what the guard actually scans for.
+        # the SAME Get-ScenarioTagCandidatesInLine helper as the drift guard above, so this
+        # test can never silently diverge from what the guard actually scans for.
         $data = Import-RemediationActions -Path $script:actionsPath
         $seenTags = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $scenDir = "$PSScriptRoot\..\scenarios"
         foreach ($file in (Get-ChildItem $scenDir -Filter '*.ps1')) {
             foreach ($l in (Get-Content $file.FullName)) {
-                foreach ($cand in (Get-TagCandidatesInLine -Line $l)) { [void]$seenTags.Add($cand) }
+                foreach ($cand in (Get-ScenarioTagCandidatesInLine -Line $l)) { [void]$seenTags.Add($cand) }
             }
         }
         $seenTags.Contains('CPC_NEVER_SIGNED_IN') | Should -BeTrue -Because 'only reachable via the conditional-assignment regex pass'

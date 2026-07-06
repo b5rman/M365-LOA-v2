@@ -843,6 +843,24 @@ Describe 'Test-DisabledForRemoval' {
     }
 }
 
+Describe 'Test-FullCostRemovalClaimed' {
+    It 'Returns true for each of the full-cost Tier-1 removal tags (030/040)' {
+        foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
+            Test-FullCostRemovalClaimed @{ $t = @() } | Should -BeTrue -Because "$t claims the whole AnnualCost"
+        }
+    }
+    It 'Returns FALSE for STALE_SIGNIN (savings-0 hygiene review on a workload-active user)' {
+        Test-FullCostRemovalClaimed @{ 'STALE_SIGNIN' = @() } | Should -BeFalse
+    }
+    It 'Returns false for empty or null priorResults' {
+        Test-FullCostRemovalClaimed @{} | Should -BeFalse
+        Test-FullCostRemovalClaimed $null | Should -BeFalse
+    }
+    It 'Returns false when only unrelated tags are present' {
+        Test-FullCostRemovalClaimed @{ 'NO_ACTIVITY' = @(); 'PBI_PRO_WASTE' = @() } | Should -BeFalse
+    }
+}
+
 Describe 'Get-DuplicateNameLookup' {
     It 'Groups two members sharing a normalized display name' {
         $lkpUserObj = @{

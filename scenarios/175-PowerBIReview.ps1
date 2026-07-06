@@ -15,11 +15,9 @@
         # Defer to 050-NoActivity (Priority 50): a user already flagged for FULL license
         # removal (zero workload activity) must not also get a partial PBI right-size rec.
         if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
-        # Same rationale for the full-cost Tier-1 removals from 030/040 (DORMANT_ADMIN and
-        # AUTOMATION_ACCOUNT are emitted INSTEAD OF plain DORMANT for those sub-cases) --
-        # they already claim the whole AnnualCost, PBI euros included (review 2026-07 S5).
-        if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('DORMANT_ADMIN') -or
-            $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+        # A full-cost Tier-1 removal (030/040) already claims the whole AnnualCost, PBI
+        # euros included (review 2026-07 S5) -- see Test-FullCostRemovalClaimed's docstring.
+        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $hasPbiPro = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PRO' }).Count -gt 0

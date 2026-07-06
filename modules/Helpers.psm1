@@ -1126,6 +1126,31 @@ function Test-DisabledForRemoval {
     return $false
 }
 
+function Test-FullCostRemovalClaimed {
+    <#
+    .SYNOPSIS
+        True when a full-cost Tier-1 removal scenario (030/040) has already claimed
+        this user's entire AnnualCost, so a downstream partial/sub-SKU rec must defer
+        (it would contradict the removal and double-count savings on the same row).
+    .DESCRIPTION
+        Matches NEVER_SIGNED_IN (030's own removal tag) plus DORMANT/DORMANT_ADMIN/
+        AUTOMATION_ACCOUNT (040 emits DORMANT_ADMIN/AUTOMATION_ACCOUNT INSTEAD OF plain
+        DORMANT for those sub-cases, so checking DORMANT alone misses them). Deliberately
+        EXCLUDES STALE_SIGNIN -- that is a savings-0 hygiene review on a workload-ACTIVE
+        user, and a structural finding (duplicate coverage, PBI overlap, etc.) on the same
+        row stays valid and actionable there. Consolidates the identical inline check
+        previously copied in 070-DuplicateDetection.ps1, 175-PowerBIReview.ps1, and
+        240-PowerBIProWaste.ps1 (review 2026-07 S5), following the Test-DisabledForRemoval/
+        Test-SkuClaimedByPrior pattern for single-claimant guards.
+    #>
+    param($priorResults)
+    if ($null -eq $priorResults) { return $false }
+    foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
+        if ($priorResults.ContainsKey($t)) { return $true }
+    }
+    return $false
+}
+
 #endregion
 
 Export-ModuleMember -Function @(
@@ -1152,5 +1177,6 @@ Export-ModuleMember -Function @(
     'Test-DisabledForRemoval',
     'Test-SkuClaimedByPrior',
     'Test-SkuBundlesEntraP2',
+    'Test-FullCostRemovalClaimed',
     'Get-DuplicateNameLookup'
 )
