@@ -130,6 +130,13 @@
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         foreach ($sku in $ctx.SkuList) {
             if ($addOnCapability.ContainsKey($sku) -and $coveredCaps.Contains($addOnCapability[$sku])) {
+                # Single-claimant rule (review 2026-07): the E5-family suiteIncludes list
+                # most of these standalones, so 070-DuplicateDetection (Priority 70) has
+                # usually already claimed the SKU's euros via FlaggedSkus -- skip it here
+                # (SKU-precise) instead of double-booking the same annual cost. 070 also
+                # owns the new E3+MDO-P1 redundancy (packaging 2026) for the same reason,
+                # which is why 230 deliberately has no E3 trigger group.
+                if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $sku) { continue }
                 $addOnName = Resolve-SkuFriendlyName $sku
                 $addOnPrice = Get-SkuMonthlyPrice $sku
                 $addOnAnnual = [math]::Round($addOnPrice * 12, 2)
