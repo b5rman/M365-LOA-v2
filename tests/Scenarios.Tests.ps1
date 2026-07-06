@@ -3230,6 +3230,48 @@ Describe 'Scenario evaluation -- 170-StorageWarnings' {
         $results.Count | Should -Be 0
     }
 
+    Context 'Packaging 2026 -- Business-family 100 GB mailbox quota (mailboxQuotaOverrideGB)' {
+        # Microsoft's summer 2026 update raised the Business primary mailbox from 50 GB
+        # to 100 GB. Business suites still expand to the EXCHANGESTANDARD tier token, so
+        # the ceiling now comes from SkuData.MailboxQuotaOverrideGB, not the tier alone.
+        BeforeAll {
+            function script:New-BizMbxCtx {
+                param([string]$Sku, [int]$SizeMB)
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @($Sku)
+                [void]$ctx.EffectiveSkuSet.Add('EXCHANGESTANDARD')
+                $ctx.HasExchangeEntitlement = $true
+                $ctx.MailboxSizeMB = $SizeMB
+                return $ctx
+            }
+        }
+
+        It 'Business Basic at 47000 MB no longer warns (old 50 GB threshold would have fired)' {
+            Mock Write-Log { } -ModuleName ScenarioEngine
+            $ctx = New-BizMbxCtx -Sku 'M365_BUSINESS_BASIC' -SizeMB 47000
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            @($results | Where-Object { $_.Tag -eq 'MAILBOX_STORAGE' }).Count | Should -Be 0
+            Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' }
+        }
+
+        It 'Business Standard at 93000 MB warns against the 100 GB ceiling with the increase attributed' {
+            $ctx = New-BizMbxCtx -Sku 'M365_BUSINESS_STANDARD' -SizeMB 93000
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'MAILBOX_STORAGE' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -Match '100 GB'
+            $rec[0].Text | Should -Not -Match '50 GB Plan 1 limit'
+        }
+
+        It 'Standalone EXO Plan 1 keeps the 50 GB ceiling (no override row)' {
+            $ctx = New-BizMbxCtx -Sku 'EXCHANGESTANDARD' -SizeMB 47000
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'MAILBOX_STORAGE' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -Match '50 GB Plan 1 limit'
+        }
+    }
+
     Context 'Batch 4b -- OneDrive storage warning wording + E3/E5 remedy branch' {
         It 'ONEDRIVE_STORAGE text avoids asserting 1 TB as fact and mentions the 5 TB raise option' {
             $ctx = New-BaseUserContext
