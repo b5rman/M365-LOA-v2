@@ -8946,10 +8946,12 @@ Describe 'Review 2026-07 -- 250-AudioConfShelfware is PSTN-aware (M1)' {
             return $ctx
         }
         function script:New-250PstnTenant {
-            param([hashtable]$Profile = @{})
+            # Named $CallProfile, not $Profile -- PowerShell variable names are
+            # case-insensitive, so $Profile shadows the automatic $PROFILE variable.
+            param([hashtable]$CallProfile = @{})
             $t = New-TestTenantContext
             $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
-            $t.PstnCallProfile = $Profile
+            $t.PstnCallProfile = $CallProfile
             return $t
         }
     }
@@ -8959,7 +8961,7 @@ Describe 'Review 2026-07 -- 250-AudioConfShelfware is PSTN-aware (M1)' {
         # conf_out), so absence from the profile = no dial-in usage at all -- VoIP-only
         # meetings do not justify the PSTN conferencing entitlement.
         $ctx = New-250PstnCtx -Meetings 30 -Calls 12
-        $tenant = New-250PstnTenant -Profile @{}
+        $tenant = New-250PstnTenant -CallProfile @{}
         $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
         $rec | Should -Not -BeNullOrEmpty
@@ -8969,14 +8971,14 @@ Describe 'Review 2026-07 -- 250-AudioConfShelfware is PSTN-aware (M1)' {
 
     It 'Fires when the profile exists but Total is 0 (equivalent to absent)' {
         $ctx = New-250PstnCtx -Meetings 5
-        $tenant = New-250PstnTenant -Profile @{ 'confuser@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0 } }
+        $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
         @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 1
     }
 
     It 'Stays silent when the user has PSTN activity, even with zero Teams meetings/calls' {
         $ctx = New-250PstnCtx -Meetings 0 -Calls 0
-        $tenant = New-250PstnTenant -Profile @{ 'confuser@contoso.com' = @{ Domestic = 4; International = 0; Unknown = 0; Total = 4 } }
+        $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 4; International = 0; Unknown = 0; Total = 4 } }
         $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
         @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
     }
