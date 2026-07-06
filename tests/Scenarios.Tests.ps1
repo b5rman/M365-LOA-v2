@@ -2036,6 +2036,34 @@ Describe 'Scenario evaluation -- 230-DefenderOverlap' {
         $overlap.Count | Should -Be 2
     }
 
+    It 'Skips an add-on already claimed by a prior 070 DUPLICATE, SKU-precisely (review 2026-07 double-claim fix)' {
+        # Pre-existing bug: E5-family suiteIncludes list ATP_ENTERPRISE/WIN_DEF_ATP/etc.,
+        # so 070 (Priority 70, FlaggedSkus) already claims these standalones -- and 230
+        # booked the SAME euros again on the same user. Single-claimant rule: 230 must
+        # defer per SKU, still flagging add-ons 070 did NOT claim.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'ATP_ENTERPRISE', 'WIN_DEF_ATP')
+        $dupRec = [Recommendation]::new()
+        $dupRec.Tag = 'DUPLICATE'; $dupRec.Text = 'stub'; $dupRec.Tier = 2; $dupRec.Confidence = 'High'
+        $dupRec.Metadata = @{ FlaggedSkus = [string[]]@('ATP_ENTERPRISE') }
+        $results = & $script:scenario230.Evaluate $ctx @{ 'DUPLICATE' = @($dupRec) } $script:tenant
+        $overlap = @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
+        $overlap.Count | Should -Be 1
+        ([string[]]$overlap[0].Metadata['FlaggedSkus']) | Should -Contain 'WIN_DEF_ATP'
+        ([string[]]$overlap[0].Metadata['FlaggedSkus']) | Should -Not -Contain 'ATP_ENTERPRISE'
+    }
+
+    It 'In-pipeline: 070 claims the E5-covered standalone and 230 stays silent for it (no double-booked euros)' {
+        $scenario070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'ATP_ENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($scenario070, $script:scenario230) -Context $ctx -TenantContext $script:tenant
+        $dup = @($results | Where-Object { $_.Tag -eq 'DUPLICATE' })
+        $dup.Count | Should -Be 1 -Because '070 must actually claim the add-on for this test to prove anything'
+        ([string[]]$dup[0].Metadata['FlaggedSkus']) | Should -Contain 'ATP_ENTERPRISE'
+        @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 0
+    }
+
     It 'Fires DEFENDER_OVERLAP for F3 + F5 Security Add-on + standalone ATP_ENTERPRISE' {
         # Regression test for the post-F5_SEC bug: F5 Security Add-on includes MDO P1+P2,
         # so a standalone ATP_ENTERPRISE alongside it is redundant. Pre-fix, 230 only fired
