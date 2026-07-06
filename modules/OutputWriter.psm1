@@ -4,6 +4,22 @@
 
 using module .\Classes.psm1
 
+# Private helper: "lowest Priority wins" tie-break, shared by every winner-selection
+# call site below (primary Tier, Confidence, and the NoActRightsizeSave metadata
+# winner) so a future tweak to the tie-break rule can't silently diverge between them.
+# Stable-sort semantics: on a Priority tie, the first-encountered rec wins (matches
+# Sort-Object's stable sort, confirmed equivalent to Get-PrimaryCategory's own
+# independent winner selection in ScenarioEngine.psm1).
+function Get-WinningRecommendation {
+    param([Recommendation[]]$Recommendations)
+    if (-not $Recommendations -or $Recommendations.Count -eq 0) { return $null }
+    $winner = $null
+    foreach ($rec in $Recommendations) {
+        if (-not $winner -or $rec.Priority -lt $winner.Priority) { $winner = $rec }
+    }
+    return $winner
+}
+
 function Build-UserRow {
     <#
     .SYNOPSIS
@@ -49,13 +65,16 @@ function Build-UserRow {
         "No Findings - active user with matching license profile."
     }
 
-    # -- Primary recommendation Tier (winner = lowest Priority, same rule as Get-PrimaryCategory) --
+    # -- Winning recommendation (lowest Priority, same rule as Get-PrimaryCategory) --
+    # Shared by primaryTier and recConfidence below -- both read a property off the
+    # SAME winning rec, so compute it once here rather than re-deriving it twice.
+    $winningRec = Get-WinningRecommendation -Recommendations $Recommendations
+
+    # -- Primary recommendation Tier --
     # Carried in the CSV so post-processors (heatmap auto-tile) render a category under its
     # actual Tier instead of a hardcoded default -- eliminates the auto-tile drift class
     # where Tier-1/Tier-3 categories without a predefined tile rendered as Tier 2 (crit gap 2).
-    $primaryTier = if ($Recommendations -and $Recommendations.Count -gt 0) {
-        ($Recommendations | Sort-Object Priority | Select-Object -First 1).Tier
-    } else { '' }
+    $primaryTier = if ($winningRec) { $winningRec.Tier } else { '' }
 
     # -- Estimated savings (Tier 1 full-cost override, or sum of Tier 2 partials) --
     $userEstimatedSavings = [decimal]0
@@ -63,23 +82,21 @@ function Build-UserRow {
     $userTier1Savings = $false
     [decimal]$userNoActRightsizeSave = -1  # -1 = not set; 0 = explicitly no savings; >0 = right-size amount
     $hasNoActRightsizeMeta = $false
-    $noActRightsizePriority = [int]::MaxValue
 
     if ($Recommendations) {
         foreach ($rec in $Recommendations) {
             if ($rec.Tier -le 2) { $userEstimatedSavings += $rec.Savings }
             $userEstimatedCompCost += $rec.ComplianceCost
-            # Track NO ACTIVITY right-sizing savings (CPC->E3 or standard->E1+compliance).
-            # The WINNING (lowest-Priority) rec's value is used -- iteration runs in
-            # scenario-fire order, so a plain overwrite would be last-writer-wins if a
-            # second scenario ever adopted this metadata key (today only 050 sets it).
-            if ($rec.Metadata -and $rec.Metadata.ContainsKey('NoActRightsizeSave')) {
-                if ($rec.Priority -lt $noActRightsizePriority) {
-                    $userNoActRightsizeSave = [decimal]$rec.Metadata['NoActRightsizeSave']
-                    $noActRightsizePriority = $rec.Priority
-                }
-                $hasNoActRightsizeMeta = $true
-            }
+        }
+        # Track NO ACTIVITY right-sizing savings (CPC->E3 or standard->E1+compliance).
+        # The WINNING (lowest-Priority) rec AMONG THOSE CARRYING THIS METADATA KEY wins --
+        # today only 050 sets it, but a second scenario adopting the key must not silently
+        # regress to last-writer-wins (same shared helper as primaryTier/recConfidence above).
+        $noActRecs = @($Recommendations | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('NoActRightsizeSave') })
+        $hasNoActRightsizeMeta = $noActRecs.Count -gt 0
+        if ($hasNoActRightsizeMeta) {
+            $noActWinner = Get-WinningRecommendation -Recommendations $noActRecs
+            $userNoActRightsizeSave = [decimal]$noActWinner.Metadata['NoActRightsizeSave']
         }
         # Detect Tier 1 via structured Recommendation.Tier property
         if ($Recommendations | Where-Object { $_.Tier -eq 1 }) {
@@ -109,10 +126,8 @@ function Build-UserRow {
     $userEstimatedSavings  = [math]::Round($userEstimatedSavings, 2)
     $userEstimatedCompCost = [math]::Round($userEstimatedCompCost, 2)
 
-    # -- Recommendation confidence (highest-priority rec's confidence) --
-    $recConfidence = if ($Recommendations -and $Recommendations.Count -gt 0) {
-        ($Recommendations | Sort-Object Priority | Select-Object -First 1).Confidence
-    } else { "" }
+    # -- Recommendation confidence (winning rec's confidence -- same $winningRec as primaryTier above) --
+    $recConfidence = if ($winningRec) { $winningRec.Confidence } else { "" }
 
     # -- All fired recommendation tags (for heatmap secondary category bubbles) --
     # Drawn from the same $taggedRecs array as the pipe-joined text above (1:1 contract).
