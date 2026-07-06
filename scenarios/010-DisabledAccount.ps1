@@ -115,9 +115,13 @@
         $mbSizeMB = $ctx.MailboxSizeMB
         $mbDisplay = if ($null -ne $mbSizeMB) { "${mbSizeMB} MB" } else { "unknown" }
         if ($ctx.IsSharedMailbox -and $null -ne $mbSizeMB -and $mbSizeMB -ge 51200) {
+            # Business quota derived from SkuData.MailboxQuotaOverrideGB (CodeRabbit PR23)
+            # rather than a hardcoded "100 GB" literal, so this text tracks the override
+            # map if it ever changes instead of silently drifting from it.
+            $bizQuotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('M365_BUSINESS_STANDARD')
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
-            $rec.Text       = "Account is disabled and converted to a shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive) or an E3/E5 suite. Exchange Plan 1 caps at 50 GB; a licensed Microsoft 365 Business suite (Basic/Standard/Premium) covers up to 100 GB. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "Account is disabled and converted to a shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive) or an E3/E5 suite. Exchange Plan 1 caps at 50 GB; a licensed Microsoft 365 Business suite (Basic/Standard/Premium) covers up to $bizQuotaGB GB. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2

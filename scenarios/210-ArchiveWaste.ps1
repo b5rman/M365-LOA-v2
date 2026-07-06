@@ -61,17 +61,10 @@
                 $eoaCost = [math]::Round((Get-SkuMonthlyPrice "EXCHANGEARCHIVE_ADDON") * 12, 2)
                 # Ceiling text: this branch's EXCHANGESTANDARD-tier population covers both
                 # standalone EXO Plan 1/O365 E1 (50 GB) and Business Basic/Standard/Premium
-                # (100 GB since Microsoft's summer 2026 packaging update) -- resolve the
-                # held SKU's real quota via SkuData.MailboxQuotaOverrideGB rather than
-                # assuming 50 GB for everyone in this branch. The <25600 MB trigger gate
-                # stays conservative for both families.
-                $quotaGB = 50
-                $quotaOverrides = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('MailboxQuotaOverrideGB')) { $tenant.SkuData.MailboxQuotaOverrideGB } else { $null }
-                if ($quotaOverrides) {
-                    foreach ($sku in $ctx.SkuList) {
-                        if ($quotaOverrides.ContainsKey($sku) -and [int]$quotaOverrides[$sku] -gt $quotaGB) { $quotaGB = [int]$quotaOverrides[$sku] }
-                    }
-                }
+                # (100 GB since Microsoft's summer 2026 packaging update) -- Get-MailboxQuotaGB
+                # resolves the held SKU's real quota rather than assuming 50 GB for everyone
+                # in this branch. The <25600 MB trigger gate stays conservative for both families.
+                $quotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus $ctx.SkuList
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'OVER_LICENSED_ARCHIVE'
                 $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and no archive has been provisioned. Removing the add-on until the mailbox approaches $quotaGB GB is an option. Annual savings: $([char]0x20AC)$($eoaCost.ToString('N2'))"

@@ -14,19 +14,13 @@
         # packaging update raised the Business-family primary mailbox to 100 GB while
         # standalone EXO Plan 1 and O365 E1 stay at 50 GB. Business suites still expand
         # to the same EXCHANGESTANDARD tier token, so the tier alone can no longer
-        # distinguish the two quotas: SkuData.MailboxQuotaOverrideGB (keyed by raw
-        # partnumber) carries the per-suite override, tier default when absent.
+        # distinguish the two quotas: Get-MailboxQuotaGB resolves the per-suite override
+        # from SkuData.MailboxQuotaOverrideGB, tier default when absent.
         $hasExoPlan1Only = ($ctx.HasExchangeEntitlement -and
             $ctx.EffectiveSkuSet.Contains("EXCHANGESTANDARD") -and
             -not $ctx.EffectiveSkuSet.Contains("EXCHANGEENTERPRISE"))
         if ($hasExoPlan1Only -and $null -ne $mbSizeMB) {
-            $quotaGB = 50
-            $quotaOverrides = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('MailboxQuotaOverrideGB')) { $tenant.SkuData.MailboxQuotaOverrideGB } else { $null }
-            if ($quotaOverrides) {
-                foreach ($sku in $ctx.SkuList) {
-                    if ($quotaOverrides.ContainsKey($sku) -and [int]$quotaOverrides[$sku] -gt $quotaGB) { $quotaGB = [int]$quotaOverrides[$sku] }
-                }
-            }
+            $quotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus $ctx.SkuList
             $quotaMB = $quotaGB * 1024
             $thresholdMB = [int][math]::Floor($quotaMB * 0.9)
             if ($mbSizeMB -ge $thresholdMB) {
