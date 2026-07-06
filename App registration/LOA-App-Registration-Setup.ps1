@@ -66,7 +66,10 @@ $graphPermissions = @(
     "DeviceManagementManagedDevices.Read.All",    # Enrolled device count per user (Intune shelfware detection)
 
     # Cloud PC (Windows 365) — beta endpoint for remote connection usage
-    "CloudPC.Read.All"                            # Cloud PC usage hours, last active time, device type (dormant CPC detection)
+    "CloudPC.Read.All",                           # Cloud PC usage hours, last active time, device type (dormant CPC detection)
+
+    # PSTN Call Records (Teams calling-plan tier rightsizing)
+    "CallRecords.Read.All"                        # getPstnCalls domestic/international PSTN call log (calling-plan rightsize, scenario 106)
 )
 
 
@@ -865,6 +868,7 @@ PERMISSIONS GRANTED:
     - Policy.Read.All (Conditional Access policies)
     - RoleManagement.Read.Directory (PIM role assignments)
     - DeviceManagementManagedDevices.Read.All (Intune device count per user)
+    - CallRecords.Read.All (PSTN call log for calling-plan rightsizing)
 
   Exchange Online:
     - Exchange.ManageAsApp API permission

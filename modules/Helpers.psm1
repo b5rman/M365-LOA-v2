@@ -933,7 +933,8 @@ function Get-AvailableDataTokens {
     param(
         [hashtable]$Lookups,
         [bool]$SignInDataLoaded,
-        [hashtable]$ReportLoadStatus
+        [hashtable]$ReportLoadStatus,
+        [bool]$PstnDataLoaded
     )
     $tokens = [System.Collections.Generic.List[string]]::new()
 
@@ -985,6 +986,11 @@ function Get-AvailableDataTokens {
     }
 
     if ($SignInDataLoaded) { [void]$tokens.Add('SignInData') }
+    # PstnData comes from PstnCollection.Get-PstnData (getPstnCalls), NOT Get-GraphReports,
+    # so it is passed as a standalone flag rather than read from ReportLoadStatus. Gates
+    # 106-PstnCallingPlanRightsize; withheld when CallRecords.Read.All is absent / the call
+    # failed, so the scenario is skipped rather than reading missing data as zero calls.
+    if ($PstnDataLoaded) { [void]$tokens.Add('PstnData') }
     return ,[string[]]$tokens.ToArray()
 }
 

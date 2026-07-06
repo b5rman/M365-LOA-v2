@@ -1,0 +1,86 @@
+# 106-PstnCallingPlanRightsize.ps1 - International calling plan on a domestic-only caller
+#
+# A holder of the Domestic AND International Calling Plan (MCOPSTN2, EUR 20.80/mo) who
+# placed PSTN calls but ZERO international calls over the report window is a candidate to
+# downgrade to the Domestic Calling Plan (MCOPSTN1, EUR 10.40/mo). The domestic vs.
+# international split comes from the getPstnCalls call log (destinationContext), collected
+# by modules/PstnCollection.psm1 and exposed per-user as $tenant.PstnCallProfile[UPN].
+#
+# Boundary with 105-TeamsPhone: when PSTN data is available, BOTH scenarios key on the same
+# authoritative getPstnCalls log, so the space partitions cleanly -- 105 owns 0 PSTN calls
+# (CALLING_PLAN_SHELFWARE, remove), 106 owns "PSTN calls exist but all domestic" (downgrade
+# the international plan), and calls including any international leg justify the plan (neither
+# fires). 106 fires only when the user IS placing domestic calls, so a user absent from the
+# PSTN profile is left to 105. 106 also defers to 105's shelfware tag and to any Tier-1
+# removal that already claims the whole license cost, so a plan is never double-claimed.
+# Verified SKU/price mapping (Microsoft Learn licensing-service-plan-reference
+# + teams-add-on-licensing): MCOPSTN2 = International, MCOPSTN1 = Domestic (3000/1200 min).
+@{
+    Tag = 'PSTN_RIGHTSIZE'; Category = 'Teams Phone Review'; Tier = 2; Confidence = 'Medium'; Priority = 106
+    DependsOn = @('PstnData')
+    Evaluate = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        if (-not $ctx.IsLicensed) { return $null }
+        if (-not $ctx.IsAccountEnabled) { return $null }
+        if (-not $tenant -or -not $tenant.SkuData) { return $null }
+
+        # International-capable calling plan -> its domestic-only downgrade target.
+        $intlToDomestic = @{
+            'MCOPSTN2'      = 'MCOPSTN1'       # Domestic AND International -> Domestic
+            'MCOPSTN_2_GOV' = 'MCOPSTN_1_GOV'  # GCC variant (target unpriced -> Review branch)
+        }
+
+        $userIntlSku = $null
+        foreach ($sku in $ctx.SkuList) {
+            if ($intlToDomestic.ContainsKey($sku)) { $userIntlSku = $sku; break }
+        }
+        if (-not $userIntlSku) { return $null }
+
+        # Defer to 105's zero-calls shelfware tag and to any Tier-1 removal already claiming
+        # this user's full license cost (mirrors 105-TeamsPhone's suppression set) so the
+        # calling-plan euros are never double-claimed.
+        if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('DORMANT_ADMIN') -or
+            $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
+            $priorResults.ContainsKey('BACKGROUND_SYNC') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('CALLING_PLAN_SHELFWARE')) { return $null }
+
+        # Per-user PSTN profile (keyed by UPN). Absent => no PSTN calls at all => that is
+        # 105's calling-plan-shelfware territory, not a rightsize; defer.
+        $profile = $null
+        if ($tenant.ContainsKey('PstnCallProfile') -and $tenant.PstnCallProfile.ContainsKey($ctx.UPN)) {
+            $profile = $tenant.PstnCallProfile[$ctx.UPN]
+        }
+        if (-not $profile -or [int]$profile.Total -le 0) { return $null }
+
+        # Any international call justifies the international plan.
+        if ([int]$profile.International -gt 0) { return $null }
+
+        # Zero international but the user IS placing domestic PSTN calls -> downgrade candidate.
+        $targetSku = $intlToDomestic[$userIntlSku]
+        $srcName   = Resolve-SkuFriendlyName $userIntlSku
+        $tgtName   = Resolve-SkuFriendlyName $targetSku
+        $srcPrice  = Get-SkuMonthlyPrice $userIntlSku
+        $tgtPrice  = Get-SkuMonthlyPrice $targetSku
+        $reportPeriod  = if ($tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
+        $domesticCount = [int]$profile.Domestic
+        $callCtx = "$domesticCount domestic PSTN call(s) and 0 international in $reportPeriod"
+        $eur = [char]0x20AC
+
+        $rec = [Recommendation]::new()
+        $rec.Tag = 'PSTN_RIGHTSIZE'; $rec.Tier = 2
+        $rec.Metadata['FlaggedSkus'] = [string[]]@($userIntlSku)
+
+        if ($srcPrice -gt 0 -and $tgtPrice -gt 0 -and ($srcPrice - $tgtPrice) -gt 0) {
+            $save   = [math]::Round($srcPrice - $tgtPrice, 2)
+            $annual = [math]::Round($save * 12, 2)
+            $rec.Text = "User holds $srcName ($eur$($srcPrice.ToString('N2'))/mo) but placed $callCtx. Consider whether downgrading to $tgtName ($eur$($tgtPrice.ToString('N2'))/mo) is appropriate -- review whether this user needs to place international calls, even occasionally. Note: getPstnCalls does not report Telstra calling plans. Potential savings: $eur$($save.ToString('N2'))/mo ($eur$($annual.ToString('N2'))/yr)."
+            $rec.Savings = $annual; $rec.Confidence = 'Medium'
+        } else {
+            # Target plan not in the current price list (e.g. GCC variants): surface the
+            # candidate without a euro figure rather than assert an unverifiable number.
+            $rec.Text = "User holds $srcName but placed $callCtx. Consider whether downgrading to $tgtName (the domestic-only equivalent) is appropriate -- review whether this user needs international calling. A savings figure is unavailable because the domestic plan is not in the current price list. Note: getPstnCalls does not report Telstra calling plans."
+            $rec.Savings = 0; $rec.Confidence = 'Review'
+        }
+        return $rec
+    }
+}

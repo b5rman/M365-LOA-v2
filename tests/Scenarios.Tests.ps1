@@ -40,8 +40,8 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 64 scenario files load successfully' {
-        $script:allScenarios.Count | Should -Be 64
+    It 'All 65 scenario files load successfully' {
+        $script:allScenarios.Count | Should -Be 65
     }
 
     It 'All scenarios have required keys' {
@@ -75,7 +75,7 @@ Describe 'Scenario contract compliance' {
     }
 
     It 'DependsOn contains only valid dependency names' {
-        $validDeps = @('SignInData', 'ActivityData', 'ActivationsData')
+        $validDeps = @('SignInData', 'ActivityData', 'ActivationsData', 'PstnData')
         foreach ($s in $script:allScenarios) {
             foreach ($dep in $s.DependsOn) {
                 $dep | Should -BeIn $validDeps -Because "$($s._SourceFile) declares unknown DependsOn: $dep"
@@ -8761,6 +8761,172 @@ Describe 'Follow-up -- 230 EntraP2 capability extension (2026-07-05)' {
             @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 0
             @($results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }).Count | Should -Be 1
         }
+    }
+}
+
+Describe 'PR5 -- 106-PstnCallingPlanRightsize (international calling plan, domestic-only usage)' {
+    BeforeAll {
+        $script:s106 = $script:allScenarios | Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' }
+        # Tenant with PstnData advertised and a per-user PSTN profile keyed by UPN
+        $script:pstnTenant = New-TestTenantContext
+        $script:pstnTenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+        $script:pstnTenant.PstnCallProfile = @{}
+    }
+
+    function script:New-Pstn106Ctx {
+        param([string]$Sku = 'MCOPSTN2')
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @($Sku)
+        return $ctx
+    }
+    function script:Set-PstnProfile {
+        param([int]$Domestic = 0, [int]$International = 0, [string]$Upn = 'phoneuser@contoso.com')
+        $script:pstnTenant.PstnCallProfile = @{
+            $Upn = @{ Domestic = $Domestic; International = $International; Unknown = 0; Total = ($Domestic + $International) }
+        }
+    }
+
+    It 'Scenario is registered with the expected contract' {
+        $script:s106 | Should -Not -BeNullOrEmpty
+        $script:s106.Priority | Should -Be 106
+        $script:s106.DependsOn | Should -Contain 'PstnData'
+    }
+
+    It 'Fires PSTN_RIGHTSIZE with priced savings on an MCOPSTN2 holder with domestic-only calls' {
+        $ctx = New-Pstn106Ctx -Sku 'MCOPSTN2'
+        Set-PstnProfile -Domestic 12 -International 0 -Upn $ctx.UPN
+        $rec = & $script:s106.Evaluate $ctx @{} $script:pstnTenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'PSTN_RIGHTSIZE'
+        $rec.Tier | Should -Be 2
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'MCOPSTN2') - (Get-SkuMonthlyPrice 'MCOPSTN1')) * 12, 2)
+        $rec.Savings | Should -Be $expected
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Match 'international'
+    }
+
+    It 'Stays silent when the user placed international calls (plan is justified)' {
+        $ctx = New-Pstn106Ctx -Sku 'MCOPSTN2'
+        Set-PstnProfile -Domestic 5 -International 3 -Upn $ctx.UPN
+        (& $script:s106.Evaluate $ctx @{} $script:pstnTenant) | Should -BeNullOrEmpty
+    }
+
+    It 'Stays silent when the user has no PSTN calls at all (105 shelfware territory)' {
+        $ctx = New-Pstn106Ctx -Sku 'MCOPSTN2'
+        $script:pstnTenant.PstnCallProfile = @{}   # user absent from the profile map
+        (& $script:s106.Evaluate $ctx @{} $script:pstnTenant) | Should -BeNullOrEmpty
+    }
+
+    It 'Stays silent when the profile exists but Total is 0' {
+        $ctx = New-Pstn106Ctx -Sku 'MCOPSTN2'
+        Set-PstnProfile -Domestic 0 -International 0 -Upn $ctx.UPN
+        (& $script:s106.Evaluate $ctx @{} $script:pstnTenant) | Should -BeNullOrEmpty
+    }
+
+    It 'Stays silent when the user holds only a domestic plan (no international SKU to rightsize)' {
+        $ctx = New-Pstn106Ctx -Sku 'MCOPSTN1'
+        Set-PstnProfile -Domestic 12 -International 0 -Upn $ctx.UPN
+        (& $script:s106.Evaluate $ctx @{} $script:pstnTenant) | Should -BeNullOrEmpty
+    }
+
+    It 'Defers to 105 CALLING_PLAN_SHELFWARE (never double-claims a removed plan)' {
+        $ctx = New-Pstn106Ctx -Sku 'MCOPSTN2'
+        Set-PstnProfile -Domestic 12 -International 0 -Upn $ctx.UPN
+        (& $script:s106.Evaluate $ctx @{ 'CALLING_PLAN_SHELFWARE' = @() } $script:pstnTenant) | Should -BeNullOrEmpty
+    }
+
+    It 'Defers to Tier-1 removals (DORMANT already claims the whole license cost)' {
+        $ctx = New-Pstn106Ctx -Sku 'MCOPSTN2'
+        Set-PstnProfile -Domestic 12 -International 0 -Upn $ctx.UPN
+        (& $script:s106.Evaluate $ctx @{ 'DORMANT' = @() } $script:pstnTenant) | Should -BeNullOrEmpty
+        (& $script:s106.Evaluate $ctx @{ 'NO_ACTIVITY' = @() } $script:pstnTenant) | Should -BeNullOrEmpty
+        (& $script:s106.Evaluate $ctx @{ 'NEVER_SIGNED_IN' = @() } $script:pstnTenant) | Should -BeNullOrEmpty
+    }
+
+    It 'GOV variant (unpriced) demotes to Review/savings=0 but still surfaces the candidate' {
+        $ctx = New-Pstn106Ctx -Sku 'MCOPSTN_2_GOV'
+        Set-PstnProfile -Domestic 12 -International 0 -Upn $ctx.UPN
+        $rec = & $script:s106.Evaluate $ctx @{} $script:pstnTenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'Skips disabled accounts' {
+        $ctx = New-Pstn106Ctx -Sku 'MCOPSTN2'
+        $ctx.IsAccountEnabled = $false
+        Set-PstnProfile -Domestic 12 -International 0 -Upn $ctx.UPN
+        (& $script:s106.Evaluate $ctx @{} $script:pstnTenant) | Should -BeNullOrEmpty
+    }
+
+    It 'Uses advisory tone (no directive command, no ALL-CAPS tag prefix)' {
+        $ctx = New-Pstn106Ctx -Sku 'MCOPSTN2'
+        Set-PstnProfile -Domestic 12 -International 0 -Upn $ctx.UPN
+        $rec = & $script:s106.Evaluate $ctx @{} $script:pstnTenant
+        $rec.Text | Should -Match 'onsider whether|eview whether'
+        $rec.Text | Should -Not -Match '^[A-Z_]{3,}:'
+    }
+
+    It 'DependsOn gate: skipped when PstnData is not advertised, fires when it is' {
+        $ctx = New-Pstn106Ctx -Sku 'MCOPSTN2'
+        Set-PstnProfile -Domestic 12 -International 0 -Upn $ctx.UPN
+        $noPstn = New-TestTenantContext
+        $noPstn.PstnCallProfile = $script:pstnTenant.PstnCallProfile
+        # AvailableData deliberately lacks 'PstnData'
+        @(Invoke-Scenarios -Scenarios @($script:s106) -Context $ctx -TenantContext $noPstn |
+            Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' }).Count | Should -Be 0
+        @(Invoke-Scenarios -Scenarios @($script:s106) -Context $ctx -TenantContext $script:pstnTenant |
+            Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' }).Count | Should -Be 1
+    }
+}
+
+Describe 'PR5 -- 105-TeamsPhone CALLING_PLAN_SHELFWARE becomes PSTN-aware' {
+    BeforeAll {
+        $script:s105p = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+    }
+
+    function script:New-105CpCtx {
+        param([int]$TeamsCalls = 0)
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN1')  # any calling plan; MCOPSTN1 is priced (shelfware rec needs price>0)
+        $ctx.Teams = $true
+        $ctx.TeamsCalls = $TeamsCalls
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        return $ctx
+    }
+    function script:New-105PstnTenant {
+        param([hashtable]$Profile = @{})
+        $t = New-TestTenantContext
+        $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+        $t.PstnCallProfile = $Profile
+        return $t
+    }
+
+    It 'PSTN-aware: fires CALLING_PLAN_SHELFWARE on zero PSTN calls even when TeamsCalls > 0' {
+        $ctx = New-105CpCtx -TeamsCalls 25   # would NOT fire under the legacy Teams-calls heuristic
+        $tenant = New-105PstnTenant -Profile @{}   # user absent from the PSTN log => 0 PSTN calls
+        $recs = & $script:s105p.Evaluate $ctx @{} $tenant
+        $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'PSTN calls'
+    }
+
+    It 'PSTN-aware: stays silent when the user placed PSTN calls, even if TeamsCalls == 0 (plan is in use)' {
+        $ctx = New-105CpCtx -TeamsCalls 0   # would fire under the legacy heuristic
+        $tenant = New-105PstnTenant -Profile @{ 'phoneuser@contoso.com' = @{ Domestic = 8; International = 0; Unknown = 0; Total = 8 } }
+        $recs = & $script:s105p.Evaluate $ctx @{} $tenant
+        @($recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'Legacy heuristic preserved when PstnData is unavailable (0 Teams calls -> fires, text says Teams calls)' {
+        $ctx = New-105CpCtx -TeamsCalls 0
+        $tenant = New-TestTenantContext   # no PstnData token, no PstnCallProfile
+        $recs = & $script:s105p.Evaluate $ctx @{} $tenant
+        $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Teams calls'
     }
 }
 
