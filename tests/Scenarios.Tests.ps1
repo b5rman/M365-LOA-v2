@@ -231,6 +231,45 @@ Describe 'Scenario evaluation -- 020-SharedMailbox' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
+
+    It 'Over-50GB rec text names the Business Basic/Standard/Premium 100 GB option (packaging 2026)' {
+        # A licensed Business suite mailbox is no longer capped at 50 GB (2025-12
+        # packaging update) -- "Exchange Plan 1 and Business Basic/Standard cap at
+        # 50 GB" was a false claim once that update rolls out. Only standalone
+        # Exchange Online Plan 1 stays at 50 GB.
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'shared@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 60000
+        $ctx.MailboxType = 'SharedMailbox'
+        $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Microsoft 365 Business Basic/Standard/Premium suite \(100 GB'
+        $rec.Text | Should -Not -Match 'Business Basic/Standard cap at 50 GB'
+    }
+
+    It 'Over-50GB rec text derives the Business quota from SkuData.MailboxQuotaOverrideGB (CodeRabbit PR23, not a hardcoded literal)' {
+        # Clone tenant + SkuData + the override hashtable itself so this mutation is fully
+        # isolated from $script:tenant/$script:minimalSkuData shared by every other test.
+        $mutatedTenant = $script:tenant.Clone()
+        $mutatedSkuData = $script:tenant.SkuData.Clone()
+        $mutatedOverrides = $script:tenant.SkuData.MailboxQuotaOverrideGB.Clone()
+        $mutatedOverrides['M365_BUSINESS_STANDARD'] = 150
+        $mutatedSkuData.MailboxQuotaOverrideGB = $mutatedOverrides
+        $mutatedTenant.SkuData = $mutatedSkuData
+
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'shared@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 60000
+        $ctx.MailboxType = 'SharedMailbox'
+        $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $mutatedTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'suite \(150 GB'
+        $rec.Text | Should -Not -Match 'suite \(100 GB'
+    }
 }
 
 # ============================================================
@@ -1148,6 +1187,39 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
         $active.Savings | Should -Be 0
     }
 
+    It 'COPILOT_SECURITY next to M365 E5 carries the packaging-2026 inclusion advisory (savings stay 0)' {
+        # From August 2026 M365 E5 includes Security Copilot. The standalone remains
+        # SCU-metered, so this stays an informational note -- never a savings claim.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'MICROSOFT_SECURITY_COPILOT')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario100) -Context $ctx -TenantContext $script:tenant
+        $sec = @($results | Where-Object { $_.Tag -eq 'COPILOT_SECURITY' })
+        $sec.Count | Should -Be 1
+        $sec[0].Savings | Should -Be 0
+        $sec[0].Confidence | Should -Be 'Review'
+        $sec[0].Text | Should -Match 'Microsoft 365 E5 includes Security Copilot'
+        $sec[0].Text | Should -Match '(?i)review whether'
+    }
+
+    It 'COPILOT_SECURITY carries the advisory for an EEA/calling-minutes M365 E5 variant too (CodeRabbit PR23 drift fix)' {
+        # The prior hand-duplicated 7-entry list missed this exact variant.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes', 'MICROSOFT_SECURITY_COPILOT')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario100) -Context $ctx -TenantContext $script:tenant
+        $sec = @($results | Where-Object { $_.Tag -eq 'COPILOT_SECURITY' })
+        $sec.Count | Should -Be 1
+        $sec[0].Text | Should -Match 'Microsoft 365 E5 includes Security Copilot'
+    }
+
+    It 'COPILOT_SECURITY without an E5 co-hold keeps the plain SOC-tool text (no inclusion advisory)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'MICROSOFT_SECURITY_COPILOT')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario100) -Context $ctx -TenantContext $script:tenant
+        $sec = @($results | Where-Object { $_.Tag -eq 'COPILOT_SECURITY' })
+        $sec.Count | Should -Be 1
+        $sec[0].Text | Should -Not -Match 'Microsoft 365 E5 includes Security Copilot'
+    }
+
     It 'Fires COPILOT_WATCHLIST for active user with zero Copilot usage' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
@@ -1952,6 +2024,35 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $rescue.Savings | Should -BeGreaterThan 0
     }
 
+    It 'Rescue text sizes the mailbox per target: E1 keeps 50 GB, Business Basic reads 100 GB (packaging 2026)' {
+        $newRescueCtx = {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx
+        }
+        # Enterprise tenant -> rescue target O365 E1 (STANDARDPACK): still a 50 GB mailbox.
+        $entTenant = New-TestTenantContext
+        $entTenant.TenantFamily = 'Enterprise'
+        $resE1 = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context (& $newRescueCtx) -TenantContext $entTenant
+        $rescueE1 = @($resE1 | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })
+        $rescueE1.Count | Should -Be 1
+        $rescueE1[0].Text | Should -Match '50 GB mailbox \+ 50 GB archive'
+
+        # Business tenant -> rescue target Business Basic: 100 GB primary since summer 2026.
+        $bizTenant = New-TestTenantContext
+        $bizTenant.TenantFamily = 'Business'
+        $resBB = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context (& $newRescueCtx) -TenantContext $bizTenant
+        $rescueBB = @($resBB | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })
+        $rescueBB.Count | Should -Be 1
+        $rescueBB[0].Text | Should -Match '100 GB mailbox \+ 50 GB archive'
+        $rescueBB[0].Text | Should -Not -Match '50 GB mailbox \+'
+    }
+
     It 'Fires FRONTLINE_BLOCKED for user with Office activated on 2+ devices' {
         $ctx = New-BaseUserContext
         $ctx.HasAnyActivity = $true
@@ -2034,6 +2135,34 @@ Describe 'Scenario evaluation -- 230-DefenderOverlap' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario230) -Context $ctx -TenantContext $script:tenant
         $overlap = $results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
         $overlap.Count | Should -Be 2
+    }
+
+    It 'Skips an add-on already claimed by a prior 070 DUPLICATE, SKU-precisely (review 2026-07 double-claim fix)' {
+        # Pre-existing bug: E5-family suiteIncludes list ATP_ENTERPRISE/WIN_DEF_ATP/etc.,
+        # so 070 (Priority 70, FlaggedSkus) already claims these standalones -- and 230
+        # booked the SAME euros again on the same user. Single-claimant rule: 230 must
+        # defer per SKU, still flagging add-ons 070 did NOT claim.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'ATP_ENTERPRISE', 'WIN_DEF_ATP')
+        $dupRec = [Recommendation]::new()
+        $dupRec.Tag = 'DUPLICATE'; $dupRec.Text = 'stub'; $dupRec.Tier = 2; $dupRec.Confidence = 'High'
+        $dupRec.Metadata = @{ FlaggedSkus = [string[]]@('ATP_ENTERPRISE') }
+        $results = & $script:scenario230.Evaluate $ctx @{ 'DUPLICATE' = @($dupRec) } $script:tenant
+        $overlap = @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
+        $overlap.Count | Should -Be 1
+        ([string[]]$overlap[0].Metadata['FlaggedSkus']) | Should -Contain 'WIN_DEF_ATP'
+        ([string[]]$overlap[0].Metadata['FlaggedSkus']) | Should -Not -Contain 'ATP_ENTERPRISE'
+    }
+
+    It 'In-pipeline: 070 claims the E5-covered standalone and 230 stays silent for it (no double-booked euros)' {
+        $scenario070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'ATP_ENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($scenario070, $script:scenario230) -Context $ctx -TenantContext $script:tenant
+        $dup = @($results | Where-Object { $_.Tag -eq 'DUPLICATE' })
+        $dup.Count | Should -Be 1 -Because '070 must actually claim the add-on for this test to prove anything'
+        ([string[]]$dup[0].Metadata['FlaggedSkus']) | Should -Contain 'ATP_ENTERPRISE'
+        @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 0
     }
 
     It 'Fires DEFENDER_OVERLAP for F3 + F5 Security Add-on + standalone ATP_ENTERPRISE' {
@@ -3179,6 +3308,48 @@ Describe 'Scenario evaluation -- 170-StorageWarnings' {
         $results.Count | Should -Be 0
     }
 
+    Context 'Packaging 2026 -- Business-family 100 GB mailbox quota (mailboxQuotaOverrideGB)' {
+        # Microsoft's summer 2026 update raised the Business primary mailbox from 50 GB
+        # to 100 GB. Business suites still expand to the EXCHANGESTANDARD tier token, so
+        # the ceiling now comes from SkuData.MailboxQuotaOverrideGB, not the tier alone.
+        BeforeAll {
+            function script:New-BizMbxCtx {
+                param([string]$Sku, [int]$SizeMB)
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @($Sku)
+                [void]$ctx.EffectiveSkuSet.Add('EXCHANGESTANDARD')
+                $ctx.HasExchangeEntitlement = $true
+                $ctx.MailboxSizeMB = $SizeMB
+                return $ctx
+            }
+        }
+
+        It 'Business Basic at 47000 MB no longer warns (old 50 GB threshold would have fired)' {
+            Mock Write-Log { } -ModuleName ScenarioEngine
+            $ctx = New-BizMbxCtx -Sku 'M365_BUSINESS_BASIC' -SizeMB 47000
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            @($results | Where-Object { $_.Tag -eq 'MAILBOX_STORAGE' }).Count | Should -Be 0
+            Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' }
+        }
+
+        It 'Business Standard at 93000 MB warns against the 100 GB ceiling with the increase attributed' {
+            $ctx = New-BizMbxCtx -Sku 'M365_BUSINESS_STANDARD' -SizeMB 93000
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'MAILBOX_STORAGE' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -Match '100 GB'
+            $rec[0].Text | Should -Not -Match '50 GB Plan 1 limit'
+        }
+
+        It 'Standalone EXO Plan 1 keeps the 50 GB ceiling (no override row)' {
+            $ctx = New-BizMbxCtx -Sku 'EXCHANGESTANDARD' -SizeMB 47000
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'MAILBOX_STORAGE' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -Match '50 GB Plan 1 limit'
+        }
+    }
+
     Context 'Batch 4b -- OneDrive storage warning wording + E3/E5 remedy branch' {
         It 'ONEDRIVE_STORAGE text avoids asserting 1 TB as fact and mentions the 5 TB raise option' {
             $ctx = New-BaseUserContext
@@ -3348,7 +3519,22 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -BeGreaterThan 0 -Because 'the old fake EXCHANGE_ARCHIVE token made this gate dead code'
-        ($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }).Savings | Should -Be 31.20
+        $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+        $rec.Savings | Should -Be 31.20
+        $rec.Text | Should -Match 'approaches 50 GB' -Because 'no Business-suite quota override applies here'
+    }
+
+    It 'OVER_LICENSED_ARCHIVE names the 100 GB ceiling for a Business Basic holder (packaging 2026)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_BASIC', 'EXCHANGEARCHIVE_ADDON')
+        [void]$ctx.EffectiveSkuSet.Add('EXCHANGESTANDARD')
+        $ctx.HasExchangeEntitlement = $true
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'approaches 100 GB'
+        $rec.Text | Should -Not -Match 'approaches 50 GB'
     }
 
     It 'Proceeds past the top gate when SkuList carries the legacy EXCHANGEARCHIVE partnumber (-in match)' {
@@ -3933,6 +4119,45 @@ Describe 'Scenario evaluation -- 271-NeverActivated' {
             $rec.Text | Should -Match '\d+(\.\d+)? GB exceeds the 50 GB'
             $rec.Text | Should -Not -Match '\d+ MB exceeds'
         }
+
+        It 'Attributes the 50 GB cap to E1 specifically and notes Business Basic now allows 100 GB (packaging 2026)' {
+            # The old text named "the target" generically even though the recommended
+            # target is "E1 or Business Basic" -- two different SKUs with different
+            # ceilings since Microsoft's summer 2026 packaging update (E1 stays 50 GB,
+            # Business Basic is now 100 GB). A mailbox between 50-100 GB may still fit
+            # under Business Basic even though it exceeds E1's cap.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.ActivatedPlatforms = ''
+            $ctx.MailboxSizeMB = 60000
+            $ctx.LastSignIn = '2025-03-01'
+            $ctx.IsDormant = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'cap on E1 \(Business Basic now allows up to 100 GB'
+            $rec.Text | Should -Not -Match 'EXO Plan 1 cap on the target'
+        }
+
+        It 'Derives the Business Basic quota from SkuData.MailboxQuotaOverrideGB (CodeRabbit PR24, not a hardcoded literal)' {
+            $mutatedTenant = $script:tenant.Clone()
+            $mutatedSkuData = $script:tenant.SkuData.Clone()
+            $mutatedOverrides = $script:tenant.SkuData.MailboxQuotaOverrideGB.Clone()
+            $mutatedOverrides['O365_BUSINESS_ESSENTIALS'] = 150
+            $mutatedSkuData.MailboxQuotaOverrideGB = $mutatedOverrides
+            $mutatedTenant.SkuData = $mutatedSkuData
+
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.ActivatedPlatforms = ''
+            $ctx.MailboxSizeMB = 60000
+            $ctx.LastSignIn = '2025-03-01'
+            $ctx.IsDormant = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $mutatedTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'up to 150 GB'
+        }
     }
 }
 
@@ -4216,6 +4441,43 @@ Describe 'Scenario evaluation -- 190-Arbitrage extended' {
         $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_BP' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -BeGreaterThan 0
+        # Packaging 2026: Business Premium's licensed mailbox is now 100 GB, so a
+        # flat "mailbox is under 50 GB" claim reads as if 50 GB were the TARGET's
+        # ceiling. Text should credit the target's actual (larger) capacity instead.
+        $rec.Text | Should -Not -Match 'mailbox is under 50 GB'
+        $rec.Text | Should -Match "Business Premium's mailbox capacity"
+    }
+
+    It 'E3_TO_BP fires for a 60000 MB mailbox now that Business Premium supports 100 GB (CodeRabbit PR23)' {
+        # The <45000 MB gate was calibrated to BP's OLD 50 GB cap; a mailbox in the
+        # ~44-90 GB range was wrongly excluded even though it fits comfortably under
+        # BP's new 100 GB quota (packaging 2026). Threshold now derives from
+        # Get-MailboxQuotaGB (90% of the real BP quota) instead of a stale literal.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.UsesDesktop = $true; $ctx.TeamsUsesDesktop = $false
+        $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+        $ctx.MailboxSizeMB = 60000
+        $tenant = New-TestTenantContext
+        $tenant.TenantFamily = 'Business'
+        $tenant.E3ToBpEligible = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_BP' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'E3_TO_BP does not fire at or above the 90%-of-100GB BP quota threshold (upper bound preserved)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.UsesDesktop = $true; $ctx.TeamsUsesDesktop = $false
+        $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+        $ctx.MailboxSizeMB = 92160
+        $tenant = New-TestTenantContext
+        $tenant.TenantFamily = 'Business'
+        $tenant.E3ToBpEligible = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'E3_TO_BP' }).Count | Should -Be 0
     }
 
     It 'Fires APPS_ARBITRAGE for Apps Enterprise user when AppsEntToBizEligible' {
@@ -5137,6 +5399,104 @@ Describe 'Scenario evaluation -- 232-EntraSuiteOverlap (audit-fix regressions)' 
     It 'Bug 3 boundary: does not emit a High-confidence rec when combinedCost exactly equals the Suite price (-gt not -ge)' {
         (Get-Content "$PSScriptRoot\..\scenarios\232-EntraSuiteOverlap.ps1" -Raw) | Should -Not -Match '-ge\s+\$suitePrice'
         (Get-Content "$PSScriptRoot\..\scenarios\232-EntraSuiteOverlap.ps1" -Raw) | Should -Not -Match '-ge\s+\$stepUpPrice'
+    }
+
+    Context 'Check 3 split (packaging 2026: Intune components folded into M365 E3/E5 + EMS)' {
+        It 'M365 E5 + Intune Suite fires a savings-bearing overlap with the MAM Tunnel caveat' {
+            # After the summer 2026 update, M365 E5 includes every Intune Suite component
+            # EXCEPT Microsoft Tunnel for MAM -- the add-on is near-fully redundant.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'Microsoft_Intune_Suite')
+            $results = & $script:s232fix.Evaluate $ctx @{} $script:tenant232fix
+            $r = @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be ([math]::Round($script:minimalSkuData.MonthlyPrices['Microsoft_Intune_Suite'] * 12, 2))
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Category | Should -Be 'Intune Suite Overlap'
+            $r[0].Text | Should -Match 'Microsoft Tunnel'
+            $r[0].Text | Should -Match '(?i)review whether'
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'Microsoft_Intune_Suite'
+        }
+
+        It 'An EEA/calling-minutes M365 E5 variant + Intune Suite also fires the savings-bearing leg (CodeRabbit PR23 drift fix)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes', 'Microsoft_Intune_Suite')
+            $results = & $script:s232fix.Evaluate $ctx @{} $script:tenant232fix
+            $r = @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'M365 E3 + Intune Suite stays a savings-0 review naming the still-unique capabilities' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'INTUNE_SUITE')
+            $results = & $script:s232fix.Evaluate $ctx @{} $script:tenant232fix
+            $r = @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Category | Should -Be 'Intune Suite Overlap'
+            foreach ($unique in @('Endpoint Privilege Management', 'Cloud PKI', 'Enterprise Application Management', 'Microsoft Tunnel')) {
+                $r[0].Text | Should -Match ([regex]::Escape($unique))
+            }
+            $r[0].Text | Should -Match 'Remote Help'
+        }
+
+        It 'M365 E3 + Intune Suite with an unpriced held SKU omits the euro figures (CodeRabbit PR24, mirrors the E5 leg guard)' {
+            $originalIntuneSuite = $script:minimalSkuData.MonthlyPrices['INTUNE_SUITE']
+            $originalIntuneSuiteLong = $script:minimalSkuData.MonthlyPrices['Microsoft_Intune_Suite']
+            try {
+                $script:minimalSkuData.MonthlyPrices['INTUNE_SUITE'] = 0
+                $script:minimalSkuData.MonthlyPrices['Microsoft_Intune_Suite'] = 0
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('SPE_E3', 'Microsoft_Intune_Suite')
+                $results = & $script:s232fix.Evaluate $ctx @{} $script:tenant232fix
+                $r = @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+                $r.Count | Should -Be 1
+                $r[0].Savings | Should -Be 0
+                $r[0].Text | Should -Not -Match '0\.00/mo'
+                $r[0].Text | Should -Not -Match '0\.00/yr'
+                $r[0].Text | Should -Match '^Intune Suite add-on assigned alongside'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['INTUNE_SUITE'] = $originalIntuneSuite
+                $script:minimalSkuData.MonthlyPrices['Microsoft_Intune_Suite'] = $originalIntuneSuiteLong
+            }
+        }
+
+        It 'EMS E5 + Intune Suite fires the review leg (the old E3/E5 regex missed EMS entirely)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EMSPREMIUM', 'Microsoft_Intune_Suite')
+            $results = & $script:s232fix.Evaluate $ctx @{} $script:tenant232fix
+            $r = @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+        }
+
+        It 'O365 E3 + Intune Suite emits NO overlap rec (O365 suites include no Intune -- the old rec was misleading)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'Microsoft_Intune_Suite')
+            $results = & $script:s232fix.Evaluate $ctx @{} $script:tenant232fix
+            @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' }).Count | Should -Be 0
+        }
+
+        It 'Holding both E5 and E3 yields a single rec on the E5 leg (no double emission)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'SPE_E3', 'Microsoft_Intune_Suite')
+            $results = & $script:s232fix.Evaluate $ctx @{} $script:tenant232fix
+            $r = @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Defers when a prior 070 claim already names the held Intune Suite partnumber (belt-and-braces)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'Microsoft_Intune_Suite')
+            $dupRec = [Recommendation]::new()
+            $dupRec.Tag = 'DUPLICATE'; $dupRec.Text = 'stub'; $dupRec.Tier = 2; $dupRec.Confidence = 'High'
+            $dupRec.Metadata = @{ FlaggedSkus = [string[]]@('Microsoft_Intune_Suite') }
+            $results = & $script:s232fix.Evaluate $ctx @{ 'DUPLICATE' = @($dupRec) } $script:tenant232fix
+            @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' }).Count | Should -Be 0
+        }
     }
 }
 
@@ -6789,6 +7149,33 @@ Describe 'Batch 4a -- 010-DisabledAccount SPB hold caveat + shared-mailbox size/
         $rec.Text | Should -Match 'over 50 GB'
         $rec.Text | Should -Match 'Plan 2'
         $rec.Savings | Should -Not -Be $ctx.AnnualCost
+        # Packaging 2026: a licensed Business suite mailbox is no longer capped at
+        # 50 GB, so the old "Exchange Plan 1 and Business Basic/Standard cap at
+        # 50 GB" claim is stale for the Business half.
+        $rec.Text | Should -Match 'Microsoft 365 Business suite \(Basic/Standard/Premium\) covers up to 100 GB'
+        $rec.Text | Should -Not -Match 'Business Basic/Standard cap at 50 GB'
+    }
+
+    It 'FIX2a text derives the Business quota from SkuData.MailboxQuotaOverrideGB (CodeRabbit PR23, not a hardcoded literal)' {
+        $mutatedTenant = $script:b4Tenant.Clone()
+        $mutatedSkuData = $script:b4Tenant.SkuData.Clone()
+        $mutatedOverrides = $script:b4Tenant.SkuData.MailboxQuotaOverrideGB.Clone()
+        $mutatedOverrides['M365_BUSINESS_STANDARD'] = 150
+        $mutatedSkuData.MailboxQuotaOverrideGB = $mutatedOverrides
+        $mutatedTenant.SkuData = $mutatedSkuData
+
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsLicensed = $true
+        $ctx.IsLitigationHold = $false
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 60000
+        $ctx.ArchiveStatus = 'None'
+        $results = Invoke-Scenarios -Scenarios @($script:b4s010) -Context $ctx -TenantContext $mutatedTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '150 GB'
+        $rec.Text | Should -Not -Match 'up to 100 GB'
     }
 
     It 'FIX2b: disabled shared mailbox with active archive (under 50 GB) gets Savings=0 Tier=2 archive text' {
@@ -7253,6 +7640,38 @@ Describe 'Scenario evaluation -- 278-BundleOpportunity price fallback' {
         $tenant.TenantFamily = 'Business'
         $tenant.BusinessFamilyConsumed = 10
         return $tenant
+    }
+
+    It 'Rec text credits the consolidation target with the 100 GB mailbox (packaging 2026)' {
+        # The consolidation TARGET is always M365 Business Standard -- its licensed
+        # mailbox is now 100 GB (Microsoft summer 2026 packaging update), not 2 GB's
+        # old "50 GB" upgrade claim.
+        $tenant = New-Bundle278Tenant
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'from 2 GB to 100 GB'
+        $rec.Text | Should -Not -Match 'from 2 GB to 50 GB'
+    }
+
+    It 'Rec text derives the Business Standard quota from SkuData.MailboxQuotaOverrideGB (CodeRabbit PR24, not a hardcoded literal)' {
+        $mutatedTenant = (New-Bundle278Tenant).Clone()
+        $mutatedSkuData = $mutatedTenant.SkuData.Clone()
+        $mutatedOverrides = $mutatedTenant.SkuData.MailboxQuotaOverrideGB.Clone()
+        $mutatedOverrides['M365_BUSINESS_STANDARD'] = 150
+        $mutatedSkuData.MailboxQuotaOverrideGB = $mutatedOverrides
+        $mutatedTenant.SkuData = $mutatedSkuData
+
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $mutatedTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'from 2 GB to 150 GB'
     }
 
     It 'Path 1 (Exchange Kiosk + Apps) still fires using the legacy O365_BUSINESS_PREMIUM price when the modern key resolves to 0' {

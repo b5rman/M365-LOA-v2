@@ -36,6 +36,15 @@
         # $ctx.SkuList; the add-on loop below only flags an add-on if at least one of the
         # user's ACTUAL triggering suites covers that specific add-on (not just any E5
         # variant they hold).
+        # NOTE (CodeRabbit PR23): the M365-E5-suite subset of this list (everything up to
+        # SPE_E5_CALLINGMINUTES below) is the same population as Helpers.psm1's canonical
+        # M365E5FamilySkus (used by 100-CopilotAdoption / 232-EntraSuiteOverlap) plus
+        # O365_w/o_Teams_Bundle_M5/DEVELOPERPACK_E5, which those two Intune/Security-Copilot
+        # scenarios need but this Defender-capability list doesn't currently enumerate
+        # separately (M365E5FamilySkus is a superset here). Keep the EEA/no-Teams/no-audio-
+        # conf/calling-minutes variant set below in lockstep with M365E5FamilySkus if either
+        # changes -- this list additionally unions in Defender-equivalent standalone/add-on
+        # SKUs (IDENTITY_THREAT_PROTECTION etc.) that are not M365 E5 suites at all.
         $e5FullStackSuites = @(
             'SPE_E5','MICROSOFT365_E5',
             # EEA / no-Teams / no-audio-conf / calling-minutes variants of Microsoft 365
@@ -130,6 +139,13 @@
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         foreach ($sku in $ctx.SkuList) {
             if ($addOnCapability.ContainsKey($sku) -and $coveredCaps.Contains($addOnCapability[$sku])) {
+                # Single-claimant rule (review 2026-07): the E5-family suiteIncludes list
+                # most of these standalones, so 070-DuplicateDetection (Priority 70) has
+                # usually already claimed the SKU's euros via FlaggedSkus -- skip it here
+                # (SKU-precise) instead of double-booking the same annual cost. 070 also
+                # owns the new E3+MDO-P1 redundancy (packaging 2026) for the same reason,
+                # which is why 230 deliberately has no E3 trigger group.
+                if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $sku) { continue }
                 $addOnName = Resolve-SkuFriendlyName $sku
                 $addOnPrice = Get-SkuMonthlyPrice $sku
                 $addOnAnnual = [math]::Round($addOnPrice * 12, 2)

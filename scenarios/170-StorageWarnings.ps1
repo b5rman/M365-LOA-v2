@@ -10,19 +10,33 @@
 
         $mbSizeMB = $ctx.MailboxSizeMB
 
-        # EXO Plan 1 storage ceiling (50 GB)
+        # EXO Plan 1 storage ceiling -- 50 GB by default, but Microsoft's summer 2026
+        # packaging update raised the Business-family primary mailbox to 100 GB while
+        # standalone EXO Plan 1 and O365 E1 stay at 50 GB. Business suites still expand
+        # to the same EXCHANGESTANDARD tier token, so the tier alone can no longer
+        # distinguish the two quotas: Get-MailboxQuotaGB resolves the per-suite override
+        # from SkuData.MailboxQuotaOverrideGB, tier default when absent.
         $hasExoPlan1Only = ($ctx.HasExchangeEntitlement -and
             $ctx.EffectiveSkuSet.Contains("EXCHANGESTANDARD") -and
             -not $ctx.EffectiveSkuSet.Contains("EXCHANGEENTERPRISE"))
-        if ($hasExoPlan1Only -and $null -ne $mbSizeMB -and $mbSizeMB -ge 46080) {
-            $pctUsed = [math]::Round($mbSizeMB / 51200 * 100, 0)
-            $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "${mbSizeMB} MB" }
-            $emailCtx = if ($ctx.EmailTotal -gt 0) { ", $($ctx.EmailTotal) emails in the report period ($($ctx.EmailIntensity) intensity)" } else { "" }
-            $rec = [Recommendation]::new()
-            $rec.Tag = 'MAILBOX_STORAGE'; $rec.Category = 'Mailbox Storage Warning'
-            $rec.Text = "Mailbox is $mbDisplay (${pctUsed}% of 50 GB Plan 1 limit)$emailCtx. Mail flow stops at 50 GB. Adding Exchange Online Archiving or upgrading to Plan 2 may be worth considering."
-            $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
-            $results.Add($rec)
+        if ($hasExoPlan1Only -and $null -ne $mbSizeMB) {
+            $quotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus $ctx.SkuList
+            $quotaMB = $quotaGB * 1024
+            $thresholdMB = [int][math]::Floor($quotaMB * 0.9)
+            if ($mbSizeMB -ge $thresholdMB) {
+                $pctUsed = [math]::Round($mbSizeMB / $quotaMB * 100, 0)
+                $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "${mbSizeMB} MB" }
+                $emailCtx = if ($ctx.EmailTotal -gt 0) { ", $($ctx.EmailTotal) emails in the report period ($($ctx.EmailIntensity) intensity)" } else { "" }
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'MAILBOX_STORAGE'; $rec.Category = 'Mailbox Storage Warning'
+                $rec.Text = if ($quotaGB -gt 50) {
+                    "Mailbox is $mbDisplay (${pctUsed}% of the ${quotaGB} GB Business mailbox limit, raised from 50 GB by Microsoft's summer 2026 packaging update)$emailCtx. Mail flow stops at ${quotaGB} GB. Adding Exchange Online Archiving or upgrading to an Exchange Plan 2-bearing suite may be worth considering."
+                } else {
+                    "Mailbox is $mbDisplay (${pctUsed}% of 50 GB Plan 1 limit)$emailCtx. Mail flow stops at 50 GB. Adding Exchange Online Archiving or upgrading to Plan 2 may be worth considering."
+                }
+                $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
+                $results.Add($rec)
+            }
         }
 
         # EXO Plan 2 storage ceiling (100 GB)

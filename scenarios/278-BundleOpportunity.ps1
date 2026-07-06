@@ -52,9 +52,12 @@
                 $savings = [math]::Round($combinedCost - $bizStdPrice, 2)
                 $annualSavings = [math]::Round($savings * 12, 2)
                 $appName = Resolve-SkuFriendlyName $appSku
+                # Quota derived from SkuData.MailboxQuotaOverrideGB (CodeRabbit PR24)
+                # rather than a hardcoded "100 GB" literal, matching the sibling scenarios.
+                $bizStdQuotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('M365_BUSINESS_STANDARD')
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BUNDLE_OPPORTUNITY'
-                $rec.Text = "Exchange Kiosk ($([char]0x20AC)$($kioskPrice.ToString('N2'))/mo) + $appName ($([char]0x20AC)$($appCost.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into M365 Business Standard ($([char]0x20AC)$($bizStdPrice.ToString('N2'))/mo) saves $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annualSavings.ToString('N2'))/yr) and upgrades the mailbox from 2 GB to 50 GB with 1 TB OneDrive included. Note: Business SKUs limited to 300-seat tenants."
+                $rec.Text = "Exchange Kiosk ($([char]0x20AC)$($kioskPrice.ToString('N2'))/mo) + $appName ($([char]0x20AC)$($appCost.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into M365 Business Standard ($([char]0x20AC)$($bizStdPrice.ToString('N2'))/mo) saves $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annualSavings.ToString('N2'))/yr) and upgrades the mailbox from 2 GB to $bizStdQuotaGB GB with 1 TB OneDrive included. Note: Business SKUs limited to 300-seat tenants."
                 $rec.Savings = $annualSavings; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }

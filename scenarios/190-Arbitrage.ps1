@@ -85,7 +85,13 @@
         $hasM365E3 = @($ctx.SkuList | Where-Object { $_ -eq "SPE_E3" }).Count -gt 0
         if ($hasM365E3 -and $e3ToBpEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOnsE3 = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
-            if ($enterpriseAddOnsE3.Count -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 45000) {
+            # Threshold derived from Business Premium's real mailbox quota (90% margin,
+            # matching 170-StorageWarnings' convention) rather than a hardcoded 45000 MB
+            # -- that literal was calibrated to BP's OLD 50 GB cap and wrongly excluded
+            # mailboxes that fit comfortably under BP's 100 GB quota since Microsoft's
+            # summer 2026 packaging update (CodeRabbit PR23).
+            $bpMailboxThresholdMB = [int][math]::Floor((Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('SPB')) * 1024 * 0.9)
+            if ($enterpriseAddOnsE3.Count -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt $bpMailboxThresholdMB) {
                 $e3Price = Get-SkuMonthlyPrice "SPE_E3"
                 $bpPrice = Get-SkuMonthlyPrice "SPB"
                 $e3Savings = [math]::Round($e3Price - $bpPrice, 2)
@@ -93,7 +99,7 @@
                 if ($e3Savings -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'E3_TO_BP'
-                    $rec.Text = "Holds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is under 50 GB. M365 Business Premium ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) offers the same apps with better endpoint security at a lower price. Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
+                    $rec.Text = "Holds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is well within Business Premium's mailbox capacity. M365 Business Premium ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) offers the same apps with better endpoint security at a lower price. Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
                     $rec.Savings = $e3AnnSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
                 }
