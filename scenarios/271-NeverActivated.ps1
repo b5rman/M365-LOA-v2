@@ -1,4 +1,4 @@
-# 272-NeverActivated.ps1 - License assigned but zero app activations
+# 271-NeverActivated.ps1 - License assigned but zero app activations
 # Detects: licensed, enabled users who sign in but have never activated M365 Apps
 # on any platform (Windows, Mac, iOS, Android). Different from 270-StaleActivation
 # (which requires activations to exist) and from 050-NoActivity (which checks

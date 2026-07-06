@@ -368,7 +368,13 @@ function Export-LicenseOptimizationXlsx {
 
     # ── [9/9] Recommendations pivot + Intensity Analysis ──────────────────────
     Write-Host "[9/9] Building Recommendations pivot and Intensity Analysis..." -ForegroundColor Cyan
-    $recPivot = $UserRows |
+    # @() wrap (review 2026-07 fix -- same class as the codebase's other pipeline
+    # zero-result collapse fixes): a fully-optimized tenant where every UserRow is
+    # 'No Findings' makes this pipeline produce ZERO output objects, which PowerShell
+    # assigns as $null rather than an empty array -- $recPivot.Count on $null then
+    # throws below and crashes Stage 6 of a real audit run. @(...) forces array
+    # context so a zero-result pipeline yields an empty array instead.
+    $recPivot = @($UserRows |
         Where-Object { $_.'Recommendation Category' -and $_.'Recommendation Category' -ne 'No Findings' } |
         Group-Object -Property 'Recommendation Category' |
         ForEach-Object {
@@ -382,7 +388,7 @@ function Export-LicenseOptimizationXlsx {
                 # not license cost -- the old 'Annual Cost (EUR)' label misled customers
                 'Estimated Annual Savings (EUR)' = [math]::Round($annualCost, 2)
             }
-        } | Sort-Object 'Estimated Annual Savings (EUR)' -Descending
+        } | Sort-Object 'Estimated Annual Savings (EUR)' -Descending)
 
     if ($recPivot.Count -gt 0) {
         $recPivot | Export-Excel -Path $xlFile -WorksheetName "Recommendations" `
@@ -410,7 +416,9 @@ function Export-LicenseOptimizationXlsx {
         Write-Host "  Recommendations: $($recPivot.Count) categories" -ForegroundColor Green
     }
 
-    $intensityData = $UserRows |
+    # @() wrap for the same zero-result collapse reason as $recPivot above -- a UserRows
+    # set with no Exchange/Teams Intensity values populated would otherwise assign $null.
+    $intensityData = @($UserRows |
         Where-Object { $_.'Exchange Intensity' -and $_.'Teams Intensity' } |
         Group-Object @{ Expression = { "$($_.'Exchange Intensity'),$($_.'Teams Intensity')" } } |
         ForEach-Object {
@@ -420,7 +428,7 @@ function Export-LicenseOptimizationXlsx {
                 'Teams Intensity'    = $parts[1]
                 'User Count'         = $_.Count
             }
-        } | Sort-Object 'Exchange Intensity','Teams Intensity'
+        } | Sort-Object 'Exchange Intensity','Teams Intensity')
 
     if ($intensityData.Count -gt 0) {
         $intensityData | Export-Excel -Path $xlFile -WorksheetName "Intensity Analysis" `
