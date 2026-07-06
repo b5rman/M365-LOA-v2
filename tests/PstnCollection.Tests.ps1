@@ -1,0 +1,149 @@
+# PstnCollection.Tests.ps1 - unit tests for the PSTN call-record collection module (PR5)
+# Covers the two pure helpers (window computation, row aggregation) and Get-PstnData's
+# paging + 403/failure contract (Invoke-GraphWithRetry mocked).
+
+BeforeAll {
+    Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
+    Import-Module "$PSScriptRoot\..\modules\PstnCollection.psm1" -Force
+}
+
+Describe 'Get-PstnCallWindow' {
+    It 'D90 returns a 90-day window (From is 90 days before To)' {
+        $now = [datetime]::new(2026, 7, 6, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $w = Get-PstnCallWindow -ReportPeriod 'D90' -Now $now
+        $w.Days | Should -Be 90
+        # From should parse back to 90 days before To
+        $from = [datetime]::Parse($w.From, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+        $to   = [datetime]::Parse($w.To,   [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+        ($to - $from).Days | Should -Be 90
+    }
+
+    It 'Caps windows longer than 90 days at 90 (API hard limit)' {
+        $now = [datetime]::new(2026, 7, 6, 0, 0, 0, [System.DateTimeKind]::Utc)
+        $w = Get-PstnCallWindow -ReportPeriod 'D180' -Now $now
+        $w.Days | Should -Be 90
+    }
+
+    It 'Honors a shorter window (D30)' {
+        $now = [datetime]::new(2026, 7, 6, 0, 0, 0, [System.DateTimeKind]::Utc)
+        $w = Get-PstnCallWindow -ReportPeriod 'D30' -Now $now
+        $w.Days | Should -Be 30
+    }
+
+    It 'Falls back to 90 days on a malformed ReportPeriod' {
+        $now = [datetime]::new(2026, 7, 6, 0, 0, 0, [System.DateTimeKind]::Utc)
+        (Get-PstnCallWindow -ReportPeriod 'garbage' -Now $now).Days | Should -Be 90
+        (Get-PstnCallWindow -ReportPeriod 'D0'      -Now $now).Days | Should -Be 90
+    }
+
+    It 'Emits UTC ISO-8601 (Z-suffixed) timestamps' {
+        $now = [datetime]::new(2026, 7, 6, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $w = Get-PstnCallWindow -ReportPeriod 'D90' -Now $now
+        $w.To   | Should -Match 'Z$'
+        $w.From | Should -Match 'Z$'
+    }
+}
+
+Describe 'ConvertTo-PstnUserProfile' {
+    It 'Aggregates domestic and international calls per user' {
+        $rows = @(
+            [PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'domestic' }
+            [PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'domestic' }
+            [PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'international' }
+            [PSCustomObject]@{ userPrincipalName = 'b@contoso.com'; destinationContext = 'domestic' }
+        )
+        $p = ConvertTo-PstnUserProfile -Rows $rows
+        $p.Count | Should -Be 2
+        $p['a@contoso.com'].Domestic      | Should -Be 2
+        $p['a@contoso.com'].International  | Should -Be 1
+        $p['a@contoso.com'].Total         | Should -Be 3
+        $p['b@contoso.com'].Domestic      | Should -Be 1
+        $p['b@contoso.com'].International  | Should -Be 0
+    }
+
+    It 'Merges UPN casing (case-insensitive) into one entry' {
+        $rows = @(
+            [PSCustomObject]@{ userPrincipalName = 'User@Contoso.com'; destinationContext = 'domestic' }
+            [PSCustomObject]@{ userPrincipalName = 'user@contoso.com'; destinationContext = 'international' }
+        )
+        $p = ConvertTo-PstnUserProfile -Rows $rows
+        $p.Count | Should -Be 1
+        $p['user@contoso.com'].Total | Should -Be 2
+    }
+
+    It 'Skips bot rows with null/blank userPrincipalName (ucap_in/ucap_out)' {
+        $rows = @(
+            [PSCustomObject]@{ userPrincipalName = $null;             destinationContext = 'domestic' }
+            [PSCustomObject]@{ userPrincipalName = '';                destinationContext = 'international' }
+            [PSCustomObject]@{ userPrincipalName = 'real@contoso.com'; destinationContext = 'domestic' }
+        )
+        $p = ConvertTo-PstnUserProfile -Rows $rows
+        $p.Count | Should -Be 1
+        $p.ContainsKey('real@contoso.com') | Should -BeTrue
+    }
+
+    It 'Buckets an unrecognised destinationContext as Unknown but still counts it in Total' {
+        $rows = @(
+            [PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'somethingelse' }
+            [PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = $null }
+        )
+        $p = ConvertTo-PstnUserProfile -Rows $rows
+        $p['a@contoso.com'].Unknown      | Should -Be 2
+        $p['a@contoso.com'].Domestic     | Should -Be 0
+        $p['a@contoso.com'].International | Should -Be 0
+        $p['a@contoso.com'].Total        | Should -Be 2
+    }
+
+    It 'Returns an empty hashtable for null or empty input' {
+        (ConvertTo-PstnUserProfile -Rows $null).Count | Should -Be 0
+        (ConvertTo-PstnUserProfile -Rows @()).Count   | Should -Be 0
+    }
+}
+
+Describe 'Get-PstnData' {
+    It 'Loads a single page and reports PstnDataLoaded=true' {
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+            @{ value = @(
+                [PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'domestic' }
+                [PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'international' }
+            ) }
+        }
+        Mock Write-Log  -ModuleName PstnCollection {}
+        Mock Write-Host -ModuleName PstnCollection {}
+        $r = Get-PstnData -ReportPeriod 'D90'
+        $r.PstnDataLoaded | Should -BeTrue
+        $r.RowCount       | Should -Be 2
+        $r.UserPstnProfile['a@contoso.com'].International | Should -Be 1
+    }
+
+    It 'Follows @odata.nextLink across pages' {
+        $script:pstnCall = 0
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+            $script:pstnCall++
+            if ($script:pstnCall -eq 1) {
+                @{ value = @([PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'domestic' })
+                   '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/next-page' }
+            } else {
+                @{ value = @([PSCustomObject]@{ userPrincipalName = 'b@contoso.com'; destinationContext = 'domestic' }) }
+            }
+        }
+        Mock Write-Log  -ModuleName PstnCollection {}
+        Mock Write-Host -ModuleName PstnCollection {}
+        $r = Get-PstnData -ReportPeriod 'D90'
+        $r.PstnDataLoaded | Should -BeTrue
+        $r.PageCount      | Should -Be 2
+        $r.RowCount       | Should -Be 2
+        $r.UserPstnProfile.Count | Should -Be 2
+    }
+
+    It 'On a 403/permission failure returns PstnDataLoaded=false and an empty profile' {
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection { throw 'Forbidden (403): CallRecords.Read.All not granted' }
+        Mock Write-Log  -ModuleName PstnCollection {}
+        Mock Write-Host -ModuleName PstnCollection {}
+        $warns = [System.Collections.Generic.List[string]]::new()
+        $r = Get-PstnData -ReportPeriod 'D90' -SkippedWarnings $warns
+        $r.PstnDataLoaded          | Should -BeFalse
+        $r.UserPstnProfile.Count   | Should -Be 0
+        $warns.Count               | Should -BeGreaterThan 0
+    }
+}

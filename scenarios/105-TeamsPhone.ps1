@@ -56,7 +56,26 @@
             $priorResults.ContainsKey('NEVER_SIGNED_IN')
         $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
         $userCallingPlanSkus = @($ctx.SkuList | Where-Object { $callingPlanSkus.Contains($_) -and $_ -ne "MCOPSTNC" })
-        if ($userCallingPlanSkus.Count -gt 0 -and $ctx.TeamsCalls -eq 0 -and $ctx.Teams -and -not $suppressCallingPlanShelfware) {
+
+        # Zero-PSTN-calls determination. Prefer the authoritative getPstnCalls log (PR5,
+        # collected into $tenant.PstnCallProfile) when available -- a calling plan's shelfware
+        # condition is "no PSTN calls", which the PSTN call log answers directly. ctx.TeamsCalls
+        # is the Teams activity report's 1:1 "Call Count" (VoIP/video participation), NOT a PSTN
+        # metric, so the two genuinely diverge; it is only a fallback for when PstnData was not
+        # collected (CallRecords.Read.All absent / download failed), where 106 is also skipped.
+        # Using PSTN data here also partitions cleanly with 106-PstnCallingPlanRightsize on the
+        # same source: 0 PSTN calls -> 105 (remove); domestic-only calls -> 106 (downgrade).
+        $pstnAvailable = $tenant -and ($tenant.AvailableData -contains 'PstnData') -and $tenant.ContainsKey('PstnCallProfile')
+        if ($pstnAvailable) {
+            $cpProfile = if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $tenant.PstnCallProfile[$ctx.UPN] } else { $null }
+            $noPstnCalls = (-not $cpProfile) -or ([int]$cpProfile.Total -le 0)
+            $callBasis = 'PSTN calls'
+        } else {
+            $noPstnCalls = ($ctx.Teams -and $ctx.TeamsCalls -eq 0)
+            $callBasis = 'Teams calls'
+        }
+
+        if ($userCallingPlanSkus.Count -gt 0 -and $noPstnCalls -and -not $suppressCallingPlanShelfware) {
             # Teams activity context: is the user active in Teams but just not calling?
             $cpCtxParts = [System.Collections.Generic.List[string]]::new()
             if ($ctx.TeamsMeetings -gt 0) { [void]$cpCtxParts.Add("$($ctx.TeamsMeetings) meetings") }
@@ -69,7 +88,7 @@
                     $cpAnnual = [math]::Round($cpPrice * 12, 2)
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'CALLING_PLAN_SHELFWARE'
-                    $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 Teams calls in $reportPeriod.$cpCtxNote Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
+                    $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $reportPeriod.$cpCtxNote Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
                     $rec.Savings = $cpAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 }

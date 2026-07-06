@@ -709,6 +709,16 @@ Describe 'Get-AvailableDataTokens (AvailableData scenario gating)' {
         $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false
         $tokens | Should -Contain 'CopilotData'
     }
+    It 'Advertises PstnData when PstnDataLoaded is true (PR5)' {
+        $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{} }
+        $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false -PstnDataLoaded $true
+        $tokens | Should -Contain 'PstnData'
+    }
+    It 'Withholds PstnData when PstnDataLoaded is false or omitted (PR5)' {
+        $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{} }
+        (Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false -PstnDataLoaded $false) | Should -Not -Contain 'PstnData'
+        (Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false) | Should -Not -Contain 'PstnData'
+    }
 }
 
 Describe 'Get-AvailableDataTokens with ReportLoadStatus (T1 partial-report gate)' {
@@ -760,6 +770,12 @@ Describe 'Get-AvailableDataTokens with ReportLoadStatus (T1 partial-report gate)
         $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status
         $tokens | Should -Contain 'ActivityData'
         $tokens | Should -Not -Contain 'ActivationsData'
+    }
+
+    It 'Advertises PstnData alongside report-derived tokens when PstnDataLoaded is true (PR5)' {
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $true -ReportLoadStatus $script:allLoaded -PstnDataLoaded $true
+        $tokens | Should -Contain 'PstnData'
+        $tokens | Should -Contain 'ActivityData'
     }
 
     It 'Advertises CopilotData when the Copilot usage report downloaded (audit #8)' {

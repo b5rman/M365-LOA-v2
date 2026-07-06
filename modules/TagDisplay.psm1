@@ -51,6 +51,7 @@ function Get-LoaTagDisplay {
         'TEAMS_PHONE'          = 'Teams Phone Review'
         'TEAMS_PHONE_RIGHTSIZE'= 'Teams Phone Right-Sizing'
         'CALLING_PLAN_SHELFWARE' = 'Calling Plan Review'
+        'PSTN_RIGHTSIZE'       = 'Calling Plan Right-Sizing'
         'COMPLIANCE_GAP'       = 'Licensing Compliance Gap'
         'PIM_COMPLIANCE'       = 'Licensing Compliance Gap'
         'CA_COMPLIANCE'        = 'Licensing Compliance Gap'
@@ -198,7 +199,7 @@ function Get-LoaTagDisplay {
         'VIRAL_CLEANUP'='steel'
         # Tier 2 — gold (reviews / observations / usage)
         'TEAMS_UNBUNDLING'='gold'; 'TEAMS_STANDALONE_SHELFWARE'='gold'; 'E5_VOICE'='gold'; 'AUDIO_CONF_SHELFWARE'='gold'
-        'TEAMS_PHONE'='gold'; 'TEAMS_PHONE_RIGHTSIZE'='gold'; 'CALLING_PLAN_SHELFWARE'='gold'
+        'TEAMS_PHONE'='gold'; 'TEAMS_PHONE_RIGHTSIZE'='gold'; 'CALLING_PLAN_SHELFWARE'='gold'; 'PSTN_RIGHTSIZE'='gold'
         'WINDOWS_WASTE'='gold'; 'VISIO_SEEDED'='gold'; 'INTUNE_SHELFWARE'='gold'
         'SPO_PLAN_MISMATCH'='gold'; 'PBI_REVIEW'='gold'; 'E5_CONSOLIDATION'='gold'
         'USAGE_OBSERVATION'='gold'; 'NO_APP_CLIENT'='gold'; 'WEB_MOBILE_ONLY'='gold'

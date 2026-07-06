@@ -62,6 +62,7 @@ Import-Module "$PSScriptRoot\modules\ScenarioEngine.psm1" -Force -DisableNameChe
 Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\Connection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\GraphCollection.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\PstnCollection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\SkuInventory.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\ExoCollection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\EntraCollection.psm1" -Force -DisableNameChecking
@@ -166,6 +167,12 @@ $EntraData = Get-EntraData -SkuInventoryData $SkuInventoryData -SkippedWarnings 
 $skipComplianceEffective = if ($PSBoundParameters.ContainsKey('SkipCompliance')) { $SkipCompliance } else { $SkipEXO }
 $ComplianceData = Get-CompliancePosture -ConnectionState $ConnectionState -SkipCompliance:$skipComplianceEffective
 
+# 3f. PSTN call records (getPstnCalls) -- per-user domestic/international profile for
+# calling-plan rightsizing (106). Non-fatal: a 403 (CallRecords.Read.All not consented)
+# or any download failure returns PstnDataLoaded=$false, so the 'PstnData' token is
+# withheld and 106 is skipped rather than reading missing data as zero international calls.
+$PstnData = Get-PstnData -ReportPeriod $ReportPeriod -SkippedWarnings $SkippedWarnings
+
 if ($SkippedWarnings.Count -gt 0) {
     Write-Log "Data collection completed with $($SkippedWarnings.Count) warning(s)" -Level WARN
 }
@@ -250,10 +257,14 @@ $TenantContext = @{
     # Must be a real [string[]] -- a $()+$() expression here once collapsed to the
     # concatenated string 'ActivityDataSignInData' and silently skipped all 29
     # ActivityData-gated scenarios (zero DORMANT/NEVER_ACTIVATED/etc. in the output).
-    AvailableData   = Get-AvailableDataTokens -Lookups $Lookups -SignInDataLoaded ($SkuInventoryData.SignInDataLoaded -eq $true) -ReportLoadStatus $Reports['ReportLoadStatus']
+    AvailableData   = Get-AvailableDataTokens -Lookups $Lookups -SignInDataLoaded ($SkuInventoryData.SignInDataLoaded -eq $true) -ReportLoadStatus $Reports['ReportLoadStatus'] -PstnDataLoaded ($PstnData.PstnDataLoaded -eq $true)
     InactiveSignInDays = $InactiveSignInDays
     MdoCoverageChecked = ($ExoData.MdoCoverageChecked -eq $true)
     UserDisabledPlansMap = $SkuInventoryData.UserDisabledPlansMap
+    # Per-user PSTN call profile (UPN -> @{Domestic;International;Unknown;Total}) for 106.
+    # Empty @{} when PstnData was withheld -- 106 is DependsOn-gated on 'PstnData' so it
+    # never reads this on a failed collection.
+    PstnCallProfile = $PstnData.UserPstnProfile
     # Tenant family & cross-family gates
     TenantFamily    = $_tenantFamily
     E1ToBasicEligible    = ($_stdpackConsumed -gt 0 -and $_combinedArbitrageSeats -le 250)
