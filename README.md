@@ -537,14 +537,36 @@ App registration\
 
 ## Version
 
-Current: **v0.9.5**
+Current: **v0.9.4**
 
-### v0.9.5 — July 2026 Microsoft pricing & packaging update
+### v0.9.4 — PSTN calling-plan right-sizing + July 2026 Microsoft pricing & packaging update
 
-Microsoft's December 2025 pricing and packaging changes — list-price increases effective
-July 1, 2026, and a capability-packaging rollout completing August 1, 2026 — applied to the
-tool's reference data and scenario logic so savings figures, compliance gaps, and overlap
+Two bodies of work since v0.9.3: a new PSTN calling-plan right-sizing capability, and the
+application of Microsoft's December 2025 pricing and packaging changes — list-price increases
+effective July 1, 2026, and a capability-packaging rollout completing August 1, 2026 — to the
+tool's reference data and scenario logic, so savings figures, compliance gaps, and overlap
 findings reflect the new SKU contents.
+
+**PSTN calling-plan right-sizing**
+
+- **New scenario — PSTN calling-plan right-size (106)**: a holder of the combined Domestic +
+  International Calling Plan who placed PSTN calls but zero international calls over the window
+  is assessed for a downgrade to the Domestic-only Calling Plan. Partitions cleanly with the
+  existing calling-plan shelfware check (zero PSTN calls → remove; domestic-only → downgrade;
+  any international → neither).
+- **New collection module — `PstnCollection.psm1`**: per-user PSTN call profile from the Graph
+  v1.0 `getPstnCalls` call log, keyed by UPN into domestic / international / unknown buckets. A
+  403 or collection failure is non-fatal — calling-plan scenarios fall back to the Teams-activity
+  heuristic and the right-size scenario is skipped.
+- **Calling-plan shelfware now PSTN-aware** — the existing shelfware check keys on authoritative
+  `getPstnCalls` data when available, falling back to the legacy Teams-call heuristic otherwise.
+- **App registration** — `CallRecords.Read.All` (application) added to the setup script; existing
+  app registrations must re-run setup and re-consent before PSTN data is collected.
+- **Cross-scenario deference cleanup** — closed the tracked follow-ups from the prior review
+  cycle (duplicate-name and usage-observation scenarios gained the dormant-admin/automation
+  deference their peers already carried; Power BI and Visio single-claimant guards tightened).
+
+**July 2026 Microsoft pricing & packaging update**
 
 - **Pricing** — the announced per-SKU list-price increases applied across `M365SkuPricing.csv`
   (E3/E5, Frontline, EMS, Entra, Windows, and Apps families). These are the announced
@@ -564,27 +586,7 @@ findings reflect the new SKU contents.
   hardcoded 50 GB literal.
 - **Defender-overlap deference** — the Defender-overlap scenario now defers to duplicate
   detection on the same SKU, closing a pre-existing double-claim.
-- **Test coverage**: 1,020 → 1,145 Pester tests.
-
-### v0.9.4 — PSTN calling-plan right-sizing
-
-- **New scenario — PSTN calling-plan right-size (106)**: a holder of the combined Domestic +
-  International Calling Plan who placed PSTN calls but zero international calls over the window
-  is assessed for a downgrade to the Domestic-only Calling Plan. Partitions cleanly with the
-  existing calling-plan shelfware check (zero PSTN calls → remove; domestic-only → downgrade;
-  any international → neither).
-- **New collection module — `PstnCollection.psm1`**: per-user PSTN call profile from the Graph
-  v1.0 `getPstnCalls` call log, keyed by UPN into domestic / international / unknown buckets. A
-  403 or collection failure is non-fatal — calling-plan scenarios fall back to the Teams-activity
-  heuristic and the right-size scenario is skipped.
-- **Calling-plan shelfware now PSTN-aware** — the existing shelfware check keys on authoritative
-  `getPstnCalls` data when available, falling back to the legacy Teams-call heuristic otherwise.
-- **App registration** — `CallRecords.Read.All` (application) added to the setup script; existing
-  app registrations must re-run setup and re-consent before PSTN data is collected.
-- **Cross-scenario deference cleanup** — closed the tracked follow-ups from the prior review
-  cycle (duplicate-name and usage-observation scenarios gained the dormant-admin/automation
-  deference their peers already carried; Power BI and Visio single-claimant guards tightened).
-- **Test coverage**: 968 → 1,020 Pester tests.
+- **Test coverage**: 968 → 1,145 Pester tests.
 
 ### v0.9.3 — New scenarios, cross-scenario dedupe fixes, and decimal-precision correctness
 
