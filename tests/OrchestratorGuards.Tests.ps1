@@ -117,3 +117,29 @@ Describe 'Empty-tenant guard logic (inline-replicated, since the orchestrator ca
         $r.AllUPNs.Contains('sole.user@contoso.com') | Should -BeTrue
     }
 }
+
+Describe 'M365-LOA-v08.ps1 privacy-setting restore is opt-in (review 2026-07 S15, source-shape assertions)' {
+    # Per Bruno's directive during the 2026-07-06 review ("we need to be able to run the
+    # LOA multiple times so do not reset privacy settings"): displayConcealedNames changes
+    # take time to propagate into Graph usage reports, so an automatic restore after every
+    # run made the NEXT run's reports come back with hashed UPNs. Restore must only happen
+    # when the operator passes -RestorePrivacySetting (the engagement's final run).
+
+    It 'Declares the [switch]$RestorePrivacySetting parameter' {
+        $script:orchestratorSource | Should -Match '\[switch\]\$RestorePrivacySetting'
+    }
+
+    It 'Every Restore-LOAPrivacySetting call site is gated on $RestorePrivacySetting' {
+        $calls = [regex]::Matches($script:orchestratorSource, 'Restore-LOAPrivacySetting \| Out-Null')
+        $calls.Count | Should -Be 2   # abort path + COMPLETION
+        foreach ($m in $calls) {
+            $preceding = $script:orchestratorSource.Substring([math]::Max(0, $m.Index - 500), 500)
+            $preceding | Should -Match '\$RestorePrivacySetting' -Because 'an ungated restore would hash the next run''s UPNs'
+        }
+    }
+
+    It 'Without the switch, the operator is told the setting remains lowered and how to close out' {
+        $script:orchestratorSource | Should -Match 'remains LOWERED'
+        $script:orchestratorSource | Should -Match 'pass -RestorePrivacySetting'
+    }
+}

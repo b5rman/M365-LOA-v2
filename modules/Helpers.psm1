@@ -199,8 +199,15 @@ function Get-Intensity {
 
 function ConvertTo-NumericField {
     param([string]$Value)
+    if (-not $Value) { return 0 }
+    # Preserve a leading minus sign -- the digit strip below would silently turn a
+    # negative figure positive (same guard as ConvertTo-DoubleField).
+    $negative = $Value.TrimStart().StartsWith('-')
     $cleaned = $Value -replace '[^\d]',''
-    if ($cleaned) { return [int]$cleaned }
+    if ($cleaned) {
+        $n = [int]$cleaned
+        return $(if ($negative) { -$n } else { $n })
+    }
     return 0
 }
 

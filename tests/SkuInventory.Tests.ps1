@@ -291,3 +291,32 @@ Describe 'LkpLitigationHold population folds in InPlaceHolds (FIX 2)' {
         $propsLine | Should -Match 'LitigationHoldEnabled'
     }
 }
+
+Describe 'Review 2026-07 -- Cloud Licensing sub-fetch failures are never silent (S2, source-shape)' {
+    # The waitingMembers / assignmentErrors paging loops live deep inside
+    # Get-TenantSkuInventory (which needs a live Graph connection), so per this suite's
+    # convention the no-silent-catch property is asserted on the module source itself.
+    BeforeAll {
+        $script:skuInvSource = Get-Content "$PSScriptRoot\..\modules\SkuInventory.psm1" -Raw
+    }
+
+    It 'The Cloud Licensing region contains no bare empty catch blocks' {
+        $start = $script:skuInvSource.IndexOf('cloudLicensing/allotments')
+        $end   = $script:skuInvSource.IndexOf('[5/12] Retrieving users')
+        $start | Should -BeGreaterThan -1
+        $end   | Should -BeGreaterThan $start
+        $region = $script:skuInvSource.Substring($start, $end - $start)
+        # A bare `catch { }` here made an empty waitingMembers/assignmentErrors result
+        # indistinguishable from a failed fetch (false-clean 'Cloud License Errors' column).
+        $region | Should -Not -Match 'catch\s*\{\s*\}'
+    }
+
+    It 'waitingMembers and assignmentErrors failures log WARN and record a SkippedWarnings entry' {
+        $script:skuInvSource | Should -Match 'Cloud Licensing waitingMembers fetch failed'
+        $script:skuInvSource | Should -Match 'Cloud Licensing assignmentErrors fetch failed'
+        # All three Cloud Licensing failure paths must feed the operator-visible
+        # skipped-data warning list (outer API failure + waitingMembers + assignmentErrors).
+        ([regex]::Matches($script:skuInvSource, 'SkippedWarnings\.Add\("Cloud Licensing')).Count |
+            Should -BeGreaterOrEqual 3
+    }
+}

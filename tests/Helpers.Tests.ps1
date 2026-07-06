@@ -41,6 +41,13 @@ Describe 'ConvertTo-NumericField' {
     It 'Returns 0 for all non-numeric' {
         ConvertTo-NumericField 'abc' | Should -Be 0
     }
+    It 'Preserves a leading minus sign (parity with ConvertTo-DoubleField)' {
+        # Review 2026-07 S7: the digit strip silently flipped '-5' to 5; the sibling
+        # ConvertTo-DoubleField has carried this guard (with rationale) all along.
+        ConvertTo-NumericField '-5'      | Should -Be -5
+        ConvertTo-NumericField ' -1,234' | Should -Be -1234
+        ConvertTo-NumericField '5'       | Should -Be 5
+    }
 }
 
 Describe 'ConvertTo-DoubleField' {

@@ -37,8 +37,14 @@ function Build-UserRow {
     $upn = $ctx.UPN
 
     # -- Recommendation text (pipe-joined) --
-    $recommendationText = if ($Recommendations -and $Recommendations.Count -gt 0) {
-        ($Recommendations | ForEach-Object { $_.Text }) -join " | "
+    # Text and tags must stay 1:1 by position: the heatmap/remediation renderers split
+    # 'Recommendation' on ' | ' and 'All Tags' on ';' and zip them pairwise. Both joins
+    # therefore draw from the SAME Tag-filtered array -- a rec with an empty Tag
+    # (impossible after ScenarioEngine's Tag backfill, but not enforced at this boundary)
+    # must drop from BOTH columns or neither, never shift the alignment.
+    $taggedRecs = @(if ($Recommendations) { $Recommendations | Where-Object { $_.Tag } })
+    $recommendationText = if ($taggedRecs.Count -gt 0) {
+        ($taggedRecs | ForEach-Object { $_.Text }) -join " | "
     } else {
         "No Findings - active user with matching license profile."
     }
@@ -57,14 +63,21 @@ function Build-UserRow {
     $userTier1Savings = $false
     [decimal]$userNoActRightsizeSave = -1  # -1 = not set; 0 = explicitly no savings; >0 = right-size amount
     $hasNoActRightsizeMeta = $false
+    $noActRightsizePriority = [int]::MaxValue
 
     if ($Recommendations) {
         foreach ($rec in $Recommendations) {
             if ($rec.Tier -le 2) { $userEstimatedSavings += $rec.Savings }
             $userEstimatedCompCost += $rec.ComplianceCost
-            # Track NO ACTIVITY right-sizing savings (CPC->E3 or standard->E1+compliance)
+            # Track NO ACTIVITY right-sizing savings (CPC->E3 or standard->E1+compliance).
+            # The WINNING (lowest-Priority) rec's value is used -- iteration runs in
+            # scenario-fire order, so a plain overwrite would be last-writer-wins if a
+            # second scenario ever adopted this metadata key (today only 050 sets it).
             if ($rec.Metadata -and $rec.Metadata.ContainsKey('NoActRightsizeSave')) {
-                $userNoActRightsizeSave = [decimal]$rec.Metadata['NoActRightsizeSave']
+                if ($rec.Priority -lt $noActRightsizePriority) {
+                    $userNoActRightsizeSave = [decimal]$rec.Metadata['NoActRightsizeSave']
+                    $noActRightsizePriority = $rec.Priority
+                }
                 $hasNoActRightsizeMeta = $true
             }
         }
@@ -102,8 +115,9 @@ function Build-UserRow {
     } else { "" }
 
     # -- All fired recommendation tags (for heatmap secondary category bubbles) --
-    $allRecTags = if ($Recommendations -and $Recommendations.Count -gt 0) {
-        ($Recommendations | ForEach-Object { $_.Tag } | Where-Object { $_ }) -join "; "
+    # Drawn from the same $taggedRecs array as the pipe-joined text above (1:1 contract).
+    $allRecTags = if ($taggedRecs.Count -gt 0) {
+        ($taggedRecs | ForEach-Object { $_.Tag }) -join "; "
     } else { "" }
 
     # -- Copilot active apps --
