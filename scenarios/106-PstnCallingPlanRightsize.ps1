@@ -8,11 +8,15 @@
 #
 # Boundary with 105-TeamsPhone: when PSTN data is available, BOTH scenarios key on the same
 # authoritative getPstnCalls log, so the space partitions cleanly -- 105 owns 0 PSTN calls
-# (CALLING_PLAN_SHELFWARE, remove), 106 owns "PSTN calls exist but all domestic" (downgrade
-# the international plan), and calls including any international leg justify the plan (neither
-# fires). 106 fires only when the user IS placing domestic calls, so a user absent from the
-# PSTN profile is left to 105. 106 also defers to 105's shelfware tag and to any Tier-1
-# removal that already claims the whole license cost, so a plan is never double-claimed.
+# (CALLING_PLAN_SHELFWARE, remove), 106 owns "PSTN calls exist and ALL are confirmed
+# domestic" (downgrade the international plan), and calls including any international leg
+# justify the plan (neither fires). Unknown-context calls (destinationContext outside
+# domestic/international, bucketed by ConvertTo-PstnUserProfile) also suppress 106 -- an
+# unclassifiable call could be international, so advising a domestic-only downgrade on that
+# data is not defensible (review 2026-07 S1); such users get neither 105 nor 106, which is
+# the intended conservative outcome. A user absent from the PSTN profile is left to 105.
+# 106 also defers to 105's shelfware tag and to any Tier-1 removal that already claims the
+# whole license cost, so a plan is never double-claimed.
 # Verified SKU/price mapping (Microsoft Learn licensing-service-plan-reference
 # + teams-add-on-licensing): MCOPSTN2 = International, MCOPSTN1 = Domestic (3000/1200 min).
 @{
@@ -54,6 +58,11 @@
 
         # Any international call justifies the international plan.
         if ([int]$profile.International -gt 0) { return $null }
+
+        # An unknown-context call could be international -- only advise the downgrade when
+        # every recorded call is confirmed domestic (Total == Domestic > 0).
+        if ([int]$profile.Unknown -gt 0) { return $null }
+        if ([int]$profile.Domestic -le 0) { return $null }
 
         # Zero international but the user IS placing domestic PSTN calls -> downgrade candidate.
         $targetSku = $intlToDomestic[$userIntlSku]

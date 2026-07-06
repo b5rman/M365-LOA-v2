@@ -1,6 +1,12 @@
 # 250-AudioConfShelfware.ps1 - E5 Audio Conferencing entitlement unused
 # Matrix: E5 includes full Teams Audio Conferencing (PSTN dial-in); E3 does not
-# Requires: CallRecords.Read.All permission + PSTN usage data collection
+# PSTN authority (review 2026-07 M1): when CallRecords.Read.All is granted,
+# modules/PstnCollection.psm1 exposes $tenant.PstnCallProfile (getPstnCalls) and the
+# orchestrator advertises the 'PstnData' AvailableData token -- the same source 105/106
+# key on. getPstnCalls includes Audio Conferencing dial-in/dial-out rows (callType
+# conf_in/conf_out) alongside calling-plan calls, so zero profile rows = zero PSTN
+# usage of any kind. Without PstnData the Teams meeting/call proxy remains as fallback
+# (it over-suppresses: VoIP-only meeting organizers never touch PSTN dial-in).
 @{
     Tag = 'AUDIO_CONF_SHELFWARE'; Category = 'Inactive Audio Conferencing'; Tier = 2; Confidence = 'Medium'; Priority = 250
     DependsOn = @('ActivityData')
@@ -14,18 +20,20 @@
         $userE5 = $ctx.SkuList | Where-Object { $_ -in $e5Suites } | Select-Object -First 1
         if (-not $userE5) { return $null }
 
-        # Check if PSTN usage data is available in tenant context
-        $pstnLoaded = ($tenant -and $tenant.ContainsKey('PstnUsageLoaded') -and $tenant.PstnUsageLoaded)
-        $pstnLookup = if ($tenant -and $tenant.ContainsKey('LkpPstnUsage')) { $tenant.LkpPstnUsage } else { $null }
-
-        # If PSTN data not loaded, fall back to Teams meeting+call counts
-        if (-not $pstnLoaded -or -not $pstnLookup) {
-            # No PSTN data - use Teams calls + meetings organized as proxy
-            if ($ctx.TeamsCalls -gt 0 -or $ctx.TeamsMeetingsOrganized -gt 0) { return $null }
+        # PSTN authority: PstnCallProfile (getPstnCalls) covers calling-plan calls AND
+        # Audio Conferencing dial-in/dial-out rows, so any per-user PSTN activity means
+        # the entitlement is in use. Absent/zero profile = confirmed-zero PSTN usage,
+        # regardless of how many VoIP-only Teams meetings the user organizes.
+        $pstnAvailable = ($tenant -and $tenant.ContainsKey('AvailableData') -and
+                          @($tenant.AvailableData) -contains 'PstnData' -and
+                          $tenant.ContainsKey('PstnCallProfile'))
+        if ($pstnAvailable) {
+            $pstnProfile = $null
+            if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $pstnProfile = $tenant.PstnCallProfile[$ctx.UPN] }
+            if ($pstnProfile -and [int]$pstnProfile.Total -gt 0) { return $null }
         } else {
-            # PSTN data available - check for dial-in usage
-            $hasPstnUsage = $pstnLookup.ContainsKey($ctx.UPN) -and $pstnLookup[$ctx.UPN] -gt 0
-            if ($hasPstnUsage) { return $null }
+            # No PSTN data - use Teams calls + meetings organized as conservative proxy
+            if ($ctx.TeamsCalls -gt 0 -or $ctx.TeamsMeetingsOrganized -gt 0) { return $null }
         }
 
         # Suppress when contradictory scenarios already fired (mirrors 180-E5VoiceShelfware --
@@ -47,6 +55,13 @@
         $e5Name = Resolve-SkuFriendlyName $userE5
         $e5Price = Get-SkuMonthlyPrice $userE5
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+        # State the actual evidence basis: on the PSTN log the user may legitimately have
+        # organized VoIP meetings -- the claim is zero PSTN usage, not zero meetings.
+        $usageCtx = if ($pstnAvailable) {
+            "no PSTN usage (no calling-plan calls and no Audio Conferencing dial-in) was recorded in the last $rpDays days"
+        } else {
+            "organized 0 meetings and made 0 Teams calls in the last $rpDays days"
+        }
         # Map each E5 family to its no-PSTN-conferencing variant (SPE_E5 was previously
         # unmapped, zeroing out real savings).
         $noAudioMap = @{ 'ENTERPRISEPREMIUM' = 'ENTERPRISEPREMIUM_NOPSTNCONF'; 'SPE_E5' = 'SPE_E5_NOPSTNCONF'; 'MICROSOFT365_E5' = 'SPE_E5_NOPSTNCONF' }
@@ -59,11 +74,11 @@
         if ($noAudioSku -and $noAudioPrice -gt 0 -and $annualSave -gt 0) {
             $noAudioName = Resolve-SkuFriendlyName $noAudioSku
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e5Name ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but organized 0 meetings and made 0 Teams calls in the last $rpDays days. If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo) may be a better fit. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+            $rec.Text = "Holds $e5Name ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but $usageCtx. If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo) may be a better fit. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
             $rec.Savings = $annualSave
         } else {
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e5Name ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) which includes Teams Audio Conferencing (PSTN dial-in), but no conferencing or calling activity was detected in the last $rpDays days. If Audio Conferencing is not required, a license without this entitlement may be worth considering."
+            $rec.Text = "Holds $e5Name ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) which includes Teams Audio Conferencing (PSTN dial-in), but $usageCtx. If Audio Conferencing is not required, a license without this entitlement may be worth considering."
             $rec.Savings = 0
         }
         $rec.Confidence = 'Medium'; $rec.Tier = 2
