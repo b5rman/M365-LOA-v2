@@ -14,7 +14,7 @@
 
         $copilotProductivitySkus = $tenant.SkuData.CopilotProductivitySkus
         $copilotBusinessSkus     = $tenant.SkuData.CopilotBusinessSkus
-        $copilotSecuritySkus     = if ($tenant.SkuData.ContainsKey('CopilotSecuritySkus')) { $tenant.SkuData.CopilotSecuritySkus } else { @('Microsoft_Security_Copilot') }
+        $copilotSecuritySkus     = if ($tenant.SkuData.ContainsKey('CopilotSecuritySkus')) { $tenant.SkuData.CopilotSecuritySkus } else { @('MICROSOFT_SECURITY_COPILOT') }
         $copilotStudioSkus       = if ($tenant.SkuData.ContainsKey('CopilotStudioSkus')) { $tenant.SkuData.CopilotStudioSkus } else { @('COPILOT_STUDIO','COPILOT_STUDIO_VIRAL') }
 
         $hasCopilotProd     = @($ctx.SkuList | Where-Object { $_ -in $copilotProductivitySkus }).Count -gt 0
@@ -175,6 +175,16 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'COPILOT_SECURITY'; $rec.Category = 'Copilot Adoption'
             $rec.Text = "Microsoft Security Copilot assigned. Security Copilot is a SOC/security analyst tool billed by Security Compute Units. Review whether this user actively uses Defender/Sentinel investigations."
+            # Packaging 2026: M365 E5 includes Security Copilot from August 2026. The
+            # standalone stays SCU-metered (consumption billing, not a per-user price),
+            # so this remains an informational note -- never a savings claim, and the
+            # standalone is deliberately NOT in SPE_E5's suiteIncludes (070 would
+            # otherwise auto-claim it at High confidence).
+            $m365E5Suites = @('SPE_E5', 'MICROSOFT365_E5', 'SPE_E5_NOPSTNCONF', 'SPE_E5_CALLINGMINUTES',
+                              'Microsoft_365_E5_(no_Teams)', 'O365_w/o_Teams_Bundle_M5', 'DEVELOPERPACK_E5')
+            if (@($ctx.SkuList | Where-Object { $_ -in $m365E5Suites }).Count -gt 0) {
+                $rec.Text += " Note: from August 2026, Microsoft 365 E5 includes Security Copilot -- review whether the standalone Security Copilot assignment is still needed alongside this user's E5."
+            }
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }
