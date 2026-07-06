@@ -186,7 +186,11 @@
             # missing the EEA/calling-minutes/no-audio-conf variants.
             $m365E5Suites = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('M365E5FamilySkus')) { $tenant.SkuData.M365E5FamilySkus } else {
                 @('SPE_E5', 'MICROSOFT365_E5', 'SPE_E5_NOPSTNCONF', 'SPE_E5_CALLINGMINUTES',
-                  'Microsoft_365_E5_(no_Teams)', 'O365_w/o_Teams_Bundle_M5', 'DEVELOPERPACK_E5')
+                  'Microsoft_365_E5_(no_Teams)', 'O365_w/o_Teams_Bundle_M5', 'DEVELOPERPACK_E5',
+                  'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes',
+                  'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing',
+                  'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB',
+                  'Microsoft_365_E5_without_Audio_Conferencing')
             }
             if (@($ctx.SkuList | Where-Object { $_ -in $m365E5Suites }).Count -gt 0) {
                 $rec.Text += " Note: from August 2026, Microsoft 365 E5 includes Security Copilot -- review whether the standalone Security Copilot assignment is still needed alongside this user's E5."

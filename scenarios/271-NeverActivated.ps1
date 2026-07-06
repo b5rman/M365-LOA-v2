@@ -64,7 +64,10 @@
             # Outer guard already requires > 51200 MB (50 GB), so this is always >= 1024 MB --
             # always display as GB (a MB-display branch here would be unreachable dead code).
             $mbDisp = "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB"
-            [void]$tradeoffs.Add("mailbox $mbDisp exceeds the 50 GB cap on E1 (Business Basic now allows up to 100 GB, so it may still fit there)")
+            # Business Basic quota derived from SkuData.MailboxQuotaOverrideGB (CodeRabbit
+            # PR24) rather than a hardcoded "100 GB" literal, matching the sibling scenarios.
+            $bbQuotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('O365_BUSINESS_ESSENTIALS')
+            [void]$tradeoffs.Add("mailbox $mbDisp exceeds the 50 GB cap on E1 (Business Basic now allows up to $bbQuotaGB GB, so it may still fit there)")
         }
         if ($ctx.ArchiveStatus -eq 'Active')  { [void]$tradeoffs.Add("archive is capped at 50 GB on E1/Business Basic (no auto-expanding archive) -- add Exchange Online Archiving or keep a plan with expandable archive if more capacity is needed") }
         if ($ctx.HasCpcEnterprise)            { [void]$tradeoffs.Add("Cloud PC Enterprise assigned (requires E3+ as base; downgrade would unbind it)") }

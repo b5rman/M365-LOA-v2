@@ -140,7 +140,11 @@
             # missing the EEA/calling-minutes/no-audio-conf variants.
             $m365E5Suites = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('M365E5FamilySkus')) { $tenant.SkuData.M365E5FamilySkus } else {
                 @('SPE_E5', 'MICROSOFT365_E5', 'SPE_E5_NOPSTNCONF', 'SPE_E5_CALLINGMINUTES',
-                  'Microsoft_365_E5_(no_Teams)', 'O365_w/o_Teams_Bundle_M5', 'DEVELOPERPACK_E5')
+                  'Microsoft_365_E5_(no_Teams)', 'O365_w/o_Teams_Bundle_M5', 'DEVELOPERPACK_E5',
+                  'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes',
+                  'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing',
+                  'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB',
+                  'Microsoft_365_E5_without_Audio_Conferencing')
             }
             $m365E3EmsSuites = @('SPE_E3', 'MICROSOFT365_E3', 'Microsoft_365_E3_(no_Teams)',
                                  'O365_w/o Teams Bundle_M3', 'EMS', 'EMSPREMIUM')
@@ -166,7 +170,10 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'INTUNE_SUITE_OVERLAP'
                 $rec.Category = 'Intune Suite Overlap'
-                $rec.Text = "Intune Suite add-on ($([char]0x20AC)$($intSuitePrice.ToString('N2'))/mo, $([char]0x20AC)$($intSuiteAnnual.ToString('N2'))/yr) assigned alongside a suite that includes Intune Plan 2, Remote Help, and Advanced Analytics as of Microsoft's summer 2026 packaging update. The add-on still uniquely provides Endpoint Privilege Management, Cloud PKI, Enterprise Application Management, and Microsoft Tunnel for MAM -- review whether those capabilities are in active use before deciding whether the add-on earns its cost."
+                # Price guard mirrors the E5 leg above: an unpriced held partnumber must
+                # not render as "EUR 0.00/mo, EUR 0.00/yr".
+                $priceClause = if ($intSuiteAnnual -gt 0) { "Intune Suite add-on ($([char]0x20AC)$($intSuitePrice.ToString('N2'))/mo, $([char]0x20AC)$($intSuiteAnnual.ToString('N2'))/yr)" } else { "Intune Suite add-on" }
+                $rec.Text = "$priceClause assigned alongside a suite that includes Intune Plan 2, Remote Help, and Advanced Analytics as of Microsoft's summer 2026 packaging update. The add-on still uniquely provides Endpoint Privilege Management, Cloud PKI, Enterprise Application Management, and Microsoft Tunnel for MAM -- review whether those capabilities are in active use before deciding whether the add-on earns its cost."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 $rec.Metadata = @{ FlaggedSkus = [string[]]@($heldIntuneSku) }
                 $results.Add($rec)

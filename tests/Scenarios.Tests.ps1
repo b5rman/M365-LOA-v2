@@ -4138,6 +4138,26 @@ Describe 'Scenario evaluation -- 271-NeverActivated' {
             $rec.Text | Should -Match 'cap on E1 \(Business Basic now allows up to 100 GB'
             $rec.Text | Should -Not -Match 'EXO Plan 1 cap on the target'
         }
+
+        It 'Derives the Business Basic quota from SkuData.MailboxQuotaOverrideGB (CodeRabbit PR24, not a hardcoded literal)' {
+            $mutatedTenant = $script:tenant.Clone()
+            $mutatedSkuData = $script:tenant.SkuData.Clone()
+            $mutatedOverrides = $script:tenant.SkuData.MailboxQuotaOverrideGB.Clone()
+            $mutatedOverrides['O365_BUSINESS_ESSENTIALS'] = 150
+            $mutatedSkuData.MailboxQuotaOverrideGB = $mutatedOverrides
+            $mutatedTenant.SkuData = $mutatedSkuData
+
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.ActivatedPlatforms = ''
+            $ctx.MailboxSizeMB = 60000
+            $ctx.LastSignIn = '2025-03-01'
+            $ctx.IsDormant = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $mutatedTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'up to 150 GB'
+        }
     }
 }
 
@@ -5420,6 +5440,27 @@ Describe 'Scenario evaluation -- 232-EntraSuiteOverlap (audit-fix regressions)' 
                 $r[0].Text | Should -Match ([regex]::Escape($unique))
             }
             $r[0].Text | Should -Match 'Remote Help'
+        }
+
+        It 'M365 E3 + Intune Suite with an unpriced held SKU omits the euro figures (CodeRabbit PR24, mirrors the E5 leg guard)' {
+            $originalIntuneSuite = $script:minimalSkuData.MonthlyPrices['INTUNE_SUITE']
+            $originalIntuneSuiteLong = $script:minimalSkuData.MonthlyPrices['Microsoft_Intune_Suite']
+            try {
+                $script:minimalSkuData.MonthlyPrices['INTUNE_SUITE'] = 0
+                $script:minimalSkuData.MonthlyPrices['Microsoft_Intune_Suite'] = 0
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('SPE_E3', 'Microsoft_Intune_Suite')
+                $results = & $script:s232fix.Evaluate $ctx @{} $script:tenant232fix
+                $r = @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+                $r.Count | Should -Be 1
+                $r[0].Savings | Should -Be 0
+                $r[0].Text | Should -Not -Match '0\.00/mo'
+                $r[0].Text | Should -Not -Match '0\.00/yr'
+                $r[0].Text | Should -Match '^Intune Suite add-on assigned alongside'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['INTUNE_SUITE'] = $originalIntuneSuite
+                $script:minimalSkuData.MonthlyPrices['Microsoft_Intune_Suite'] = $originalIntuneSuiteLong
+            }
         }
 
         It 'EMS E5 + Intune Suite fires the review leg (the old E3/E5 regex missed EMS entirely)' {
@@ -7614,6 +7655,23 @@ Describe 'Scenario evaluation -- 278-BundleOpportunity price fallback' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'from 2 GB to 100 GB'
         $rec.Text | Should -Not -Match 'from 2 GB to 50 GB'
+    }
+
+    It 'Rec text derives the Business Standard quota from SkuData.MailboxQuotaOverrideGB (CodeRabbit PR24, not a hardcoded literal)' {
+        $mutatedTenant = (New-Bundle278Tenant).Clone()
+        $mutatedSkuData = $mutatedTenant.SkuData.Clone()
+        $mutatedOverrides = $mutatedTenant.SkuData.MailboxQuotaOverrideGB.Clone()
+        $mutatedOverrides['M365_BUSINESS_STANDARD'] = 150
+        $mutatedSkuData.MailboxQuotaOverrideGB = $mutatedOverrides
+        $mutatedTenant.SkuData = $mutatedSkuData
+
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $mutatedTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'from 2 GB to 150 GB'
     }
 
     It 'Path 1 (Exchange Kiosk + Apps) still fires using the legacy O365_BUSINESS_PREMIUM price when the modern key resolves to 0' {
