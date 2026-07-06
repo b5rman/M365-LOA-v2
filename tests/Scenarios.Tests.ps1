@@ -4284,14 +4284,19 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite extended' {
 
     It 'BIZ_PREMIUM_INVERSION savings formula yields correct annual value' {
         $ctx = New-BaseUserContext
-        # Biz Std (12.10) + INTUNE_A (6.90) + AAD_PREMIUM (6.03) = 25.03 > SPB (19.10)
-        # savings = Round((25.03 - 19.10) * 12, 2) = Round(71.16, 2) = 71.16 (July 2026 prices)
+        # Biz Std + INTUNE_A + AAD_PREMIUM vs SPB -- derived from the live price map
+        # (CodeRabbit PR21) so a future CSV sweep recomputes this automatically,
+        # matching the sibling assertions in this cohort.
         $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A', 'AAD_PREMIUM')
         $ctx.MonthlyCost = 26; $ctx.AnnualCost = 312
         $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $script:tenant195ext
         $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -Be 71.16
+        $bizStd = $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_PREMIUM']
+        $intuneA = $script:minimalSkuData.MonthlyPrices['INTUNE_A']
+        $aad = $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM']
+        $spb = $script:minimalSkuData.MonthlyPrices['SPB']
+        $rec.Savings | Should -Be ([math]::Round((($bizStd + $intuneA + $aad) - $spb) * 12, 2))
     }
 
     It 'BIZ_PREMIUM_INVERSION does not fire a EUR0.00-savings High-confidence rec when a la carte price exactly equals SPB' {
