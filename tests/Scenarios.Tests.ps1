@@ -9157,3 +9157,412 @@ Describe 'Review 2026-07 -- category uniqueness drift guard (S6)' {
     }
 }
 
+# ============================================================
+# Review 2026-07 -- global scenario crash sweep
+# ============================================================
+Describe 'Review 2026-07 -- global scenario crash sweep (no silent Evaluate exceptions)' {
+    # Invoke-Scenarios (ScenarioEngine.psm1) swallows scenario-level exceptions internally
+    # (logs ERROR, continues), so a count-only "does not fire" assertion cannot tell a
+    # correctly-suppressed scenario from one that silently crashed. Running every scenario
+    # at once against a well-populated context and asserting zero ERROR log calls closes
+    # that blind spot across the whole suite in one pass.
+    BeforeAll {
+        function script:New-CrashSweepTenant {
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+            $t.PstnCallProfile = @{}
+            $t.ManagedDevicesLoaded = $true
+            $t.CloudPcUsageLoaded = $true
+            $t.CloudLicensingLoaded = $true
+            $t.HasPbiPremiumCapacity = $false
+            $t.TenantFamily = 'Enterprise'
+            $t.BusinessFamilyConsumed = 10
+            return $t
+        }
+        function script:New-CrashSweepCtx {
+            $ctx = New-BaseUserContext
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.TeamsTotal = 20; $ctx.EmailTotal = 30; $ctx.ODTotal = 5; $ctx.SPTotal = 5
+            $ctx.MailboxSizeMB = 1024
+            $ctx.UsesWeb = $true; $ctx.UsesDesktop = $true; $ctx.UsesMobile = $false
+            $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            return $ctx
+        }
+    }
+
+    It 'A well-populated licensed+enabled user triggers zero ERROR-level scenario log entries' {
+        Mock Write-Log -ModuleName ScenarioEngine
+        $ctx = New-CrashSweepCtx
+        Invoke-Scenarios -Scenarios $script:allScenarios -Context $ctx -TenantContext (New-CrashSweepTenant) | Out-Null
+        Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' } `
+            -Because 'every scenario must handle a normal active user without throwing'
+    }
+
+    It 'An unlicensed user triggers zero ERROR-level scenario log entries (every guard must return null, not throw)' {
+        Mock Write-Log -ModuleName ScenarioEngine
+        $ctx = New-CrashSweepCtx
+        $ctx.IsLicensed = $false
+        Invoke-Scenarios -Scenarios $script:allScenarios -Context $ctx -TenantContext (New-CrashSweepTenant) | Out-Null
+        Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' } `
+            -Because 'unlicensed-user guards must return null cleanly, never throw'
+    }
+
+    It 'A disabled-account user triggers zero ERROR-level scenario log entries' {
+        Mock Write-Log -ModuleName ScenarioEngine
+        $ctx = New-CrashSweepCtx
+        $ctx.IsAccountEnabled = $false
+        Invoke-Scenarios -Scenarios $script:allScenarios -Context $ctx -TenantContext (New-CrashSweepTenant) | Out-Null
+        Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' } `
+            -Because 'disabled-account guards must return null cleanly, never throw'
+    }
+}
+
+# ============================================================
+# Review 2026-07 -- thin-scenario coverage (16 items from the test-gap analysis)
+# ============================================================
+
+Describe 'Review 2026-07 -- 116-CloudLicensingHealth additional coverage' {
+    BeforeAll {
+        $script:t116 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_LICENSING' }
+        $script:tenant116 = New-TestTenantContext
+    }
+    It 'Does not fire when CloudLicensingLoaded is false, even with trial data present (guard)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $tenant = New-TestTenantContext
+        $tenant.CloudLicensingLoaded = $false
+        $tenant.CloudLicensingData = @{ 'SPE_E3' = @{ IsTrial = $true; NextLifecycle = $null } }
+        $results = Invoke-Scenarios -Scenarios @($script:t116) -Context $ctx -TenantContext $tenant
+        $results | Should -BeNullOrEmpty
+    }
+    It 'An expired trial (NextLifecycle in the past) renders "(expired N days ago)" in the rec text' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $tenant = New-TestTenantContext
+        $tenant.CloudLicensingLoaded = $true
+        $tenant.CloudLicensingData = @{ 'SPE_E3' = @{ IsTrial = $true; NextLifecycle = '2020-01-01T00:00:00Z' } }
+        $results = Invoke-Scenarios -Scenarios @($script:t116) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TRIAL_LICENSE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -BeLike '*expired*days ago*'
+    }
+}
+
+Describe 'Review 2026-07 -- 125-GuestReview additional coverage' {
+    BeforeAll {
+        $script:t125 = $script:allScenarios | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
+        $script:tenant125 = New-TestTenantContext
+    }
+    It 'Defers to 010 when the guest account is already claimed for removal (Test-DisabledForRemoval)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true
+        $ctx.AnnualCost = 100
+        $stubRemoval = @{
+            Tag = 'INACTIVE_HOLD'; Category = 'Disabled Account'; Tier = 1; Confidence = 'High'; Priority = 10
+            Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='INACTIVE_HOLD'; $r.Text='stub'; $r.Savings=100; $r.Tier=1; $r.Confidence='High'; return $r }
+        }
+        $results = Invoke-Scenarios -Scenarios @($stubRemoval, $script:t125) -Context $ctx -TenantContext $script:tenant125
+        ($results | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }).Count | Should -Be 0
+    }
+    It 'A guest on a free SKU (AnnualCost <= 0) gets the no-financial-waste path, not the paid-license math' {
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true
+        $ctx.AnnualCost = 0
+        $results = Invoke-Scenarios -Scenarios @($script:t125) -Context $ctx -TenantContext $script:tenant125
+        $rec = $results | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -BeLike '*free SKU only*'
+    }
+}
+
+Describe 'Review 2026-07 -- 130-LegacyServiceAccount additional coverage' {
+    BeforeAll {
+        $script:t130 = $script:allScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $script:tenant130 = New-TestTenantContext
+        function script:New-Lsa130Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.IsAdmin = $false
+            $ctx.EmailTotal = 50
+            $ctx.AnnualCost = 300; $ctx.MonthlyCost = 25
+            $ctx.CaPolicies = ''; $ctx.MdoCoverageNonBuiltIn = $false
+            return $ctx
+        }
+    }
+    It 'IMAP4 in active use suppresses the Kiosk alternative mention (Kiosk does not support IMAP)' {
+        $ctx = New-Lsa130Ctx
+        $ctx.EmailApp = [PSCustomObject]@{ 'IMAP4 App' = 'True' }
+        $results = Invoke-Scenarios -Scenarios @($script:t130) -Context $ctx -TenantContext $script:tenant130
+        $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -BeLike '*Exchange Kiosk*'
+    }
+    It 'Does not fire when AnnualCost is at or below the 50 EUR noise floor' {
+        $ctx = New-Lsa130Ctx
+        $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }
+        $ctx.AnnualCost = 50
+        $results = Invoke-Scenarios -Scenarios @($script:t130) -Context $ctx -TenantContext $script:tenant130
+        $results | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Review 2026-07 -- 142-ComplianceCoverageReview additional coverage' {
+    BeforeAll {
+        $script:t142 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' }
+        $script:tenant142 = New-TestTenantContext
+        function script:New-Cc142Ctx {
+            param([string]$Sku = 'SPB')
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($Sku)
+            $ctx.IsAdmin = $false
+            $ctx.Capabilities = @{ MdoP1 = $true }
+            return $ctx
+        }
+    }
+    It 'Defers when DEVICE_ACCOUNT already classified this kiosk-shape account' {
+        $ctx = New-Cc142Ctx
+        $results = Invoke-Scenarios -Scenarios @($script:t142) -Context $ctx -TenantContext $script:tenant142
+        ($results | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' }).Count | Should -BeGreaterThan 0
+        $stub028 = @{
+            Tag = 'DEVICE_ACCOUNT'; Category = 'Device Account'; Tier = 2; Confidence = 'Review'; Priority = 28
+            Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='DEVICE_ACCOUNT'; $r.Text='stub'; $r.Savings=0; $r.Tier=2; $r.Confidence='Review'; return $r }
+        }
+        $results2 = Invoke-Scenarios -Scenarios @($stub028, $script:t142) -Context $ctx -TenantContext $script:tenant142
+        ($results2 | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' }).Count | Should -Be 0
+    }
+    It 'A Business-family SKU gets Business-worded text; an E3 SKU gets the E5-exclusive-workload text (branch selection)' {
+        $bizCtx = New-Cc142Ctx -Sku 'SPB'
+        $bizResults = Invoke-Scenarios -Scenarios @($script:t142) -Context $bizCtx -TenantContext $script:tenant142
+        ($bizResults | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' }).Text | Should -BeLike '*Microsoft Purview add-ons*'
+
+        $e3Ctx = New-Cc142Ctx -Sku 'SPE_E3'
+        $e3Results = Invoke-Scenarios -Scenarios @($script:t142) -Context $e3Ctx -TenantContext $script:tenant142
+        ($e3Results | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' }).Text | Should -BeLike '*E5-exclusive workloads*'
+    }
+}
+
+Describe 'Review 2026-07 -- 145-BusinessDowngrade additional coverage' {
+    BeforeAll {
+        $script:t145 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $script:tenant145 = New-TestTenantContext
+        function script:New-Bd145Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($script:minimalSkuData.BusinessStandardSkus[0])
+            $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            return $ctx
+        }
+    }
+    It 'Demotes to BIZ_BASIC_REVIEW (savings=0, Review) when M365 app-platform data is missing' {
+        $ctx = New-Bd145Ctx
+        $ctx.M365App = $null
+        $results = Invoke-Scenarios -Scenarios @($script:t145) -Context $ctx -TenantContext $script:tenant145
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+    }
+    It 'A full (non-low-priv) admin is suppressed entirely, even on web/mobile-only usage' {
+        $ctx = New-Bd145Ctx
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true
+        $ctx.IsAdmin = $true; $ctx.IsLowPrivAdmin = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t145) -Context $ctx -TenantContext $script:tenant145
+        $results | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Review 2026-07 -- 165-ViralCleanup additional coverage' {
+    BeforeAll {
+        $script:t165 = $script:allScenarios | Where-Object { $_.Tag -eq 'VIRAL_CLEANUP' }
+        $script:tenant165 = New-TestTenantContext
+    }
+    It 'Defers to 010 when the account is already claimed for removal (Test-DisabledForRemoval)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'TEAMS_EXPLORATORY')
+        $stubRemoval = @{
+            Tag = 'DISABLED_ACCOUNT'; Category = 'Disabled Account'; Tier = 1; Confidence = 'High'; Priority = 10
+            Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='DISABLED_ACCOUNT'; $r.Text='stub'; $r.Savings=100; $r.Tier=1; $r.Confidence='High'; return $r }
+        }
+        $results = Invoke-Scenarios -Scenarios @($stubRemoval, $script:t165) -Context $ctx -TenantContext $script:tenant165
+        ($results | Where-Object { $_.Tag -eq 'VIRAL_CLEANUP' }).Count | Should -Be 0
+    }
+    It 'Does not fire when the viral SKU is held WITHOUT a paid productivity suite alongside it' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('TEAMS_EXPLORATORY')
+        $results = Invoke-Scenarios -Scenarios @($script:t165) -Context $ctx -TenantContext $script:tenant165
+        $results | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Review 2026-07 -- 170-StorageWarnings additional coverage' {
+    BeforeAll {
+        $script:t170 = $script:allScenarios | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }
+        $script:tenant170 = New-TestTenantContext
+    }
+    It 'EXO Plan 1 mailbox-size threshold: does not fire at 46079 MB, fires at 46080 MB (90% of 50 GB)' {
+        $ctxBelow = New-BaseUserContext
+        $ctxBelow.SkuList = @('EXCHANGESTANDARD')
+        [void]$ctxBelow.EffectiveSkuSet.Add('EXCHANGESTANDARD')
+        $ctxBelow.HasExchangeEntitlement = $true
+        $ctxBelow.MailboxSizeMB = 46079
+        $resultsBelow = Invoke-Scenarios -Scenarios @($script:t170) -Context $ctxBelow -TenantContext $script:tenant170
+        ($resultsBelow | Where-Object { $_.Tag -eq 'MAILBOX_STORAGE' }).Count | Should -Be 0
+
+        $ctxAt = New-BaseUserContext
+        $ctxAt.SkuList = @('EXCHANGESTANDARD')
+        [void]$ctxAt.EffectiveSkuSet.Add('EXCHANGESTANDARD')
+        $ctxAt.HasExchangeEntitlement = $true
+        $ctxAt.MailboxSizeMB = 46080
+        $resultsAt = Invoke-Scenarios -Scenarios @($script:t170) -Context $ctxAt -TenantContext $script:tenant170
+        ($resultsAt | Where-Object { $_.Tag -eq 'MAILBOX_STORAGE' }).Count | Should -Be 1
+    }
+    It 'OneDrive warning text differs for an E3/E5-suite user (raise-the-limit) vs a non-suite user (suite-upgrade)' {
+        $ctxSuite = New-BaseUserContext
+        $ctxSuite.SkuList = @('SPE_E3')
+        $ctxSuite.ODStorageMB = 1000000
+        $resultsSuite = Invoke-Scenarios -Scenarios @($script:t170) -Context $ctxSuite -TenantContext $script:tenant170
+        ($resultsSuite | Where-Object { $_.Tag -eq 'ONEDRIVE_STORAGE' }).Text | Should -BeLike '*storage limit*may need to be raised*'
+
+        $ctxNonSuite = New-BaseUserContext
+        $ctxNonSuite.SkuList = @('O365_BUSINESS_ESSENTIALS')
+        $ctxNonSuite.ODStorageMB = 1000000
+        $resultsNonSuite = Invoke-Scenarios -Scenarios @($script:t170) -Context $ctxNonSuite -TenantContext $script:tenant170
+        ($resultsNonSuite | Where-Object { $_.Tag -eq 'ONEDRIVE_STORAGE' }).Text | Should -BeLike '*suite upgrade may be worth considering*'
+    }
+}
+
+Describe 'Review 2026-07 -- 227-IntuneEnrollmentGap additional coverage' {
+    BeforeAll {
+        $script:t227 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }
+        function script:New-Ieg227Tenant {
+            $t = New-TestTenantContext
+            $t.ManagedDevicesLoaded = $true
+            return $t
+        }
+        function script:New-Ieg227Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.IsRoomOrEquipment = $false; $ctx.IsPhoneResource = $false
+            $ctx.ManagedDeviceCount = 2
+            $ctx.Capabilities = @{}
+            return $ctx
+        }
+    }
+    It 'INTUNE_A_D (the per-device license) counts as entitlement -- an enrolled device is not a gap' {
+        $ctx = New-Ieg227Ctx
+        $ctx.SkuList = @('SPE_E3', 'INTUNE_A_D')
+        $results = Invoke-Scenarios -Scenarios @($script:t227) -Context $ctx -TenantContext (New-Ieg227Tenant)
+        ($results | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }).Count | Should -Be 0
+    }
+    It 'Does not fire when ManagedDevicesLoaded is false (unverifiable device data)' {
+        $ctx = New-Ieg227Ctx
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t227) -Context $ctx -TenantContext $tenant
+        $results | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Review 2026-07 -- 245-SharePointMismatch additional coverage' {
+    BeforeAll {
+        $script:t245 = $script:allScenarios | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }
+        $script:tenant245 = New-TestTenantContext
+        function script:New-Spo245Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTENTERPRISE')
+            $ctx.SPTotal = 0
+            $ctx.TeamsCalls = 0; $ctx.UsesDesktop = $false
+            return $ctx
+        }
+    }
+    It 'Defers to DORMANT_ADMIN (040 emits this INSTEAD OF plain DORMANT for that sub-case)' {
+        $ctx = New-Spo245Ctx
+        (& $script:t245.Evaluate $ctx @{ 'DORMANT_ADMIN' = @() } $script:tenant245) | Should -BeNullOrEmpty
+    }
+    It 'Suppressed when the user has active Teams Phone/PSTN calling (E5-anchored regardless of SharePoint use)' {
+        $ctx = New-Spo245Ctx
+        $ctx.TeamsCalls = 5
+        $results = Invoke-Scenarios -Scenarios @($script:t245) -Context $ctx -TenantContext $script:tenant245
+        $results | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Review 2026-07 -- 265-F3ToF1Downgrade additional coverage' {
+    BeforeAll {
+        $script:t265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:tenant265 = New-TestTenantContext
+    }
+    It 'Demotes to Review confidence when SharePoint collaboration activity is present (F1 web apps are view-only)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK')
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.EmailTotal = 0; $ctx.ODTotal = 0
+        $ctx.SPTotal = 10
+        $results = Invoke-Scenarios -Scenarios @($script:t265) -Context $ctx -TenantContext $script:tenant265
+        $rec = $results | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+    }
+}
+
+Describe 'Review 2026-07 -- 270-StaleActivation additional coverage' {
+    BeforeAll {
+        $script:t270 = $script:allScenarios | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+        $script:tenant270 = New-TestTenantContext
+        function script:New-Sa270Ctx {
+            param([string]$Platforms = 'Windows')
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.ActivatedPlatforms = $Platforms
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            return $ctx
+        }
+    }
+    It 'Defers when a Tier-1/Frontline finding already claimed this account (FRONTLINE_BLOCKED)' {
+        $ctx = New-Sa270Ctx
+        (& $script:t270.Evaluate $ctx @{ 'FRONTLINE_BLOCKED' = @() } $script:tenant270) | Should -BeNullOrEmpty
+    }
+    It 'Three or more activated platforms render as an Oxford-comma list ("A, B, and C")' {
+        $ctx = New-Sa270Ctx -Platforms 'Windows; Mac; iOS'
+        $results = Invoke-Scenarios -Scenarios @($script:t270) -Context $ctx -TenantContext $script:tenant270
+        $rec = $results | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -BeLike '*Windows, Mac, and iOS*'
+    }
+}
+
+Describe 'Review 2026-07 -- 205-ExchangeKiosk additional coverage' {
+    BeforeAll {
+        $script:t205u = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        $script:tenant205u = New-TestTenantContext
+        function script:New-Kiosk205uCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.IsDormant = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.IsAdmin = $false
+            $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.IsLitigationHold = $false
+            $ctx.UsesOutlookDesktop = $false
+            $ctx.EmailClientsStr = 'OWA'
+            $ctx.MailboxSizeMB = 500
+            $ctx.EmailApp = $null
+            return $ctx
+        }
+    }
+    It 'Defers when EXCHANGESTANDARD was flagged as duplicate under DUPLICATE_REVIEW specifically (not just DUPLICATE)' {
+        $ctx = New-Kiosk205uCtx
+        $dupRec = [Recommendation]::new()
+        $dupRec.Tag = 'DUPLICATE_REVIEW'; $dupRec.Text = 'stub'; $dupRec.Tier = 2; $dupRec.Confidence = 'High'
+        $dupRec.Metadata = @{ FlaggedSkus = [string[]]@('EXCHANGESTANDARD') }
+        $results = Invoke-Scenarios -Scenarios @($script:t205u) -Context $ctx -TenantContext $script:tenant205u
+        ($results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }).Count | Should -BeGreaterThan 0
+        $result2 = & $script:t205u.Evaluate $ctx @{ 'DUPLICATE_REVIEW' = @($dupRec) } $script:tenant205u
+        $result2 | Should -BeNullOrEmpty
+    }
+}
+

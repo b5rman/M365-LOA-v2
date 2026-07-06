@@ -143,3 +143,56 @@ Describe 'M365-LOA-v08.ps1 privacy-setting restore is opt-in (review 2026-07 S15
         $script:orchestratorSource | Should -Match 'pass -RestorePrivacySetting'
     }
 }
+
+Describe 'M365-LOA-v08.ps1 catastrophic-failure guard (source-shape assertions)' {
+    It 'Aborts with an ABORT-prefixed message when userFailCount > 0 and userRows.Count == 0' {
+        $script:orchestratorSource | Should -Match '\$userFailCount -gt 0 -and \$userRows\.Count -eq 0'
+        $script:orchestratorSource | Should -Match 'throw\s+"ABORT:\s+all \$userFailCount user\(s\) failed per-user analysis'
+    }
+
+    It 'Is placed AFTER the per-user loop and BEFORE the elapsed-time summary' {
+        $loopEndIdx    = $script:orchestratorSource.IndexOf('users processed ...')
+        $guardIdx      = $script:orchestratorSource.IndexOf('$userFailCount -gt 0 -and $userRows.Count -eq 0')
+        $summaryIdx    = $script:orchestratorSource.IndexOf('$sw.Stop()')
+        $loopEndIdx | Should -BeGreaterThan -1
+        $guardIdx   | Should -BeGreaterThan $loopEndIdx
+        $summaryIdx | Should -BeGreaterThan $guardIdx
+    }
+}
+
+Describe 'Catastrophic-failure guard logic (inline-replicated, since the orchestrator cannot be invoked in a unit test)' {
+    # Exact replication of M365-LOA-v08.ps1's post-loop guard (lines ~514-523). Distinct
+    # from the empty-tenant guard above -- that one fires BEFORE the per-user loop ever
+    # runs (zero UPNs to iterate); this one fires AFTER the loop, when every user that WAS
+    # iterated threw (e.g. a renamed Build-UserContext param), which the per-user try/catch
+    # would otherwise swallow silently into an empty report.
+    function script:Invoke-CatastrophicFailureGuardLogic {
+        param([int]$UserFailCount = 0, [int]$UserRowsCount = 0)
+        if ($UserFailCount -gt 0 -and $UserRowsCount -eq 0) {
+            throw "ABORT: all $UserFailCount user(s) failed per-user analysis -- no output rows produced. Check the WARN log entries above for the root cause."
+        }
+        return $true
+    }
+
+    It 'Throws when every user failed (userFailCount > 0, zero rows produced)' {
+        { Invoke-CatastrophicFailureGuardLogic -UserFailCount 5 -UserRowsCount 0 } |
+            Should -Throw '*ABORT: all 5 user(s) failed per-user analysis*'
+    }
+
+    It 'Does NOT throw when some users failed but others produced rows (partial failure is recoverable)' {
+        { Invoke-CatastrophicFailureGuardLogic -UserFailCount 3 -UserRowsCount 47 } | Should -Not -Throw
+    }
+
+    It 'Does NOT throw when zero users failed, regardless of row count' {
+        { Invoke-CatastrophicFailureGuardLogic -UserFailCount 0 -UserRowsCount 100 } | Should -Not -Throw
+        { Invoke-CatastrophicFailureGuardLogic -UserFailCount 0 -UserRowsCount 0 } | Should -Not -Throw
+    }
+
+    It 'The 0-failed/0-rows case does not throw here -- that shape is caught earlier by the empty-tenant guard, not this one (the two guards are distinct)' {
+        # If $allUPNs was empty, the empty-tenant guard (Stage 4, before the per-user loop)
+        # already aborted and this guard is never reached in a real run. In isolation this
+        # guard alone treats 0-failed/0-rows as a no-op, which is correct: it only exists to
+        # catch "everyone we tried to process failed", not "we tried to process nobody".
+        { Invoke-CatastrophicFailureGuardLogic -UserFailCount 0 -UserRowsCount 0 } | Should -Not -Throw
+    }
+}

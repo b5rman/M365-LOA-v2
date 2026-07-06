@@ -212,3 +212,33 @@ Describe 'Sub-tier row guard condition (unit-level, no Excel I/O)' {
         $takesNumericPath | Should -BeTrue
     }
 }
+
+Describe 'Review 2026-07 -- all-No-Findings tenant does not crash the workbook (fixed)' -Skip:(-not $script:hasImportExcel) {
+    # Found during review 2026-07-06 test-writing: a tenant where EVERY UserRow is
+    # 'No Findings' (a fully-optimized customer, or a small clean tenant with zero
+    # recommendations across all users) crashed Export-LicenseOptimizationXlsx --
+    # $recPivot collapsed to $null (zero-result pipeline assignment, the same collapse
+    # class this codebase has fixed many times elsewhere) and `$recPivot.Count` on
+    # $null threw. Fixed by wrapping both $recPivot and the sibling $intensityData
+    # pipeline in @() (ExcelWriter.psm1 Stage [9/9]).
+    It 'Produces a valid workbook without throwing when every user is No Findings' {
+        $ctx = New-MinimalUserContext
+        $noFindingsRow = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $noFindingsRow.'Recommendation Category' | Should -Be 'No Findings' -Because 'Build-UserRow defaults a licensed user with no PrimaryCategory to No Findings -- the pivot filter excludes exactly this value'
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 432; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 0; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-no-findings-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $out = Export-LicenseOptimizationXlsx -UserRows @($noFindingsRow) -SummaryRows $summaryRows -OutputFolder $outFolder -Timestamp '20260706_000000'
+        $out | Should -Not -BeNullOrEmpty
+        Test-Path $out | Should -BeTrue
+        $pkg = Open-ExcelPackage -Path $out
+        # No Recommendations sheet is created at all when the pivot is empty (guarded by
+        # `if ($recPivot.Count -gt 0)`) -- this asserts that guard is reached cleanly,
+        # not skipped by a crash.
+        $pkg.Workbook.Worksheets['Recommendations'] | Should -BeNullOrEmpty
+        $pkg.Dispose()
+    }
+}
