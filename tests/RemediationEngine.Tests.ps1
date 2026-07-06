@@ -42,6 +42,21 @@ Describe 'RemediationActions.json schema' {
             }
         }
     }
+
+    It 'E3_TO_BP mailbox prerequisite tracks the Business Premium 100 GB quota, not the pre-2026 50 GB cap' {
+        # Remediation-layer counterpart to 190-Arbitrage's relaxed E3_TO_BP gate: the
+        # scenario now fires the downgrade for mailboxes up to ~90 GB (90% of Business
+        # Premium's post-summer-2026 100 GB quota), so a "Mailbox under 50 GB"
+        # prerequisite here would tell the consultant to gate out 50-90 GB mailboxes
+        # the tool itself flags. This is the exact finding/remediation drift a whole-
+        # layer audit surfaced after the packaging change (2026-07-06). Keep the
+        # prerequisite in lockstep with the scenario gate if either is retuned.
+        $e3bp = ($script:raw.Actions.PSObject.Properties | Where-Object { $_.Name -eq 'E3_TO_BP' }).Value
+        $mbxPrereq = @($e3bp.Prerequisites | Where-Object { $_ -match '(?i)mailbox' })
+        $mbxPrereq.Count | Should -Be 1 -Because 'E3_TO_BP carries exactly one mailbox-size prerequisite'
+        $mbxPrereq[0] | Should -Not -Match '50 GB' -Because 'Business Premium is 100 GB since the summer 2026 packaging update'
+        $mbxPrereq[0] | Should -Match '(90|100) GB'
+    }
 }
 
 Describe 'Import-RemediationActions' {
