@@ -277,17 +277,9 @@ pwsh -File M365-LOA-v08.ps1
 | ExchangeOnlineManagement | Optional | Mailbox type, shared mailbox, and MDO policy detection — without it the script skips mailbox type checks and MDO evaluation |
 | ImportExcel | Optional | Excel workbook output (.xlsx) — without it the script produces CSV/TXT only |
 
-By default, the script **stops with a clear error** listing the exact `Install-Module`
-commands needed if any required modules are missing. Use `-AutoInstallModules` to install
-them automatically instead.
-
-```powershell
-# Safe default: script stops and tells you what to install
-.\M365-LOA-v08.ps1
-
-# Auto-install missing required modules (CurrentUser scope)
-.\M365-LOA-v08.ps1 -AutoInstallModules
-```
+If any required module is missing, the script **stops with a clear error** listing the exact
+`Install-Module` commands needed — there is no auto-install path; install the listed modules
+and re-run.
 
 ### Graph API Permissions
 
@@ -308,11 +300,9 @@ them automatically instead.
 
 ## Setup
 
-Authentication is certificate-based only — there is no interactive/browser login path.
-`Connection.psm1` throws immediately if it can't find a valid app registration + certificate,
-either from an auto-detected `LOA-Connection.json` or from explicit parameters.
-
-### Option 1 — App Registration (recommended, auto-detected config)
+Authentication is certificate-based only — there is no interactive/browser login path, and
+no CLI parameters for the app registration identity or certificate. `Connection.psm1` throws
+immediately if it can't find a valid app registration + certificate in `LOA-Connection.json`.
 
 Run `LOA-App-Registration-Setup.ps1` to create a dedicated app registration with
 certificate-based auth. This creates a `LOA-Connection.json` file that the main
@@ -326,44 +316,30 @@ script auto-detects from one of 4 candidate paths — no parameters needed on ev
 .\M365-LOA-v08.ps1
 ```
 
-### Option 2 — Explicit certificate parameters (ad-hoc runs, no `LOA-Connection.json`)
-
-Pass the app registration's identity and certificate directly — useful when running against
-a tenant you haven't set up `LOA-Connection.json` for yet.
-
-```powershell
-.\M365-LOA-v08.ps1 -ClientId "xxx" -TenantId "yyy" -CertificateThumbprint "zzz"
-```
+To point the tool at a different app registration or certificate, edit `LOA-Connection.json`
+directly (`ClientId`, `TenantId`, `CertificateThumbprint`) — there is currently no per-run
+CLI override.
 
 ## Usage
 
 ```powershell
-# Basic run (30-day lookback, output in current directory)
+# Basic run (30-day lookback, output in <script folder>\output)
 .\M365-LOA-v08.ps1
-
-# Certificate auth with explicit parameters
-.\M365-LOA-v08.ps1 -ClientId "xxx" -TenantId "yyy" -CertificateThumbprint "zzz"
 
 # Custom lookback and output folder
 .\M365-LOA-v08.ps1 -InactiveSignInDays 30 -OutputFolder "C:\Reports"
 
-# Keep UPNs hashed in usage reports (default unhides them)
-.\M365-LOA-v08.ps1 -KeepHashedUPNs
-
-# Run without Exchange Online (Graph-only mode)
+# Run without Exchange Online (Graph-only mode) -- also skips Compliance by default
 .\M365-LOA-v08.ps1 -SkipEXO
 
 # Delta report comparing against a previous run
 .\M365-LOA-v08.ps1 -PriorReportPath "C:\Reports\M365_LicenseOptimization_20260201.csv"
 
-# Custom pricing CSV (default: M365SkuPricing.csv alongside script)
-.\M365-LOA-v08.ps1 -PricingCsvPath "C:\Pricing\custom_prices.csv"
+# Verbose per-user/per-scenario debug logging, skip heatmap generation
+.\M365-LOA-v08.ps1 -VerboseLog -NoHeatmap
 
-# Reduce parallel downloads to avoid throttling on busy tenants
-.\M365-LOA-v08.ps1 -MaxParallel 2
-
-# Include disabled+unlicensed accounts, skip Excel output
-.\M365-LOA-v08.ps1 -IncludeDisabledAccounts -NoExcel
+# Engagement's final run: restore the tenant privacy setting on completion
+.\M365-LOA-v08.ps1 -RestorePrivacySetting
 ```
 
 ### Parameters
@@ -371,31 +347,14 @@ a tenant you haven't set up `LOA-Connection.json` for yet.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `-ReportPeriod` | D90 | Lookback window: D7, D30, D90, D180 |
-| `-OutputFolder` | Current dir | Folder for output files (auto-created if missing) |
-| `-IncludeDisabledAccounts` | Off | Include disabled+unlicensed accounts in output |
-| `-KeepHashedUPNs` | Off | Skip unhiding UPNs in reports (default unhides; supports `-WhatIf`) |
-| `-SkipEXO` | Off | Run without Exchange Online (skips mailbox type/litigation hold/MDO) |
-| `-AutoInstallModules` | Off | Auto-install missing required modules (safe default: stops with instructions) |
-| `-PriorReportPath` | (none) | Previous run's main CSV for delta analysis |
-| `-SkuDataPath` | `M365SkuData.json` | External SKU names + prices JSON file |
-| `-PricingCsvPath` | `M365SkuPricing.csv` | CSV with `SkuPartNumber,MonthlyPriceEUR` columns (default file ships with script) |
-| `-MaxParallel` | 6 | Max concurrent Graph API report downloads (1-11) |
-| `-RulePackPath` | `LOA_RulePack_M365.json` | LOA rule pack with manual audit checklist rules and doc refs |
-| `-NoExcel` | Off | Skip Excel workbook even if ImportExcel is installed |
-| `-ClientId` | (auto) | App registration client ID (auto-detected from LOA-Connection.json) |
-| `-TenantId` | (auto) | Tenant ID for certificate auth |
-| `-CertificateThumbprint` | (auto) | Certificate thumbprint for app-only auth |
-| `-CertificatePath` | (none) | Path to .pfx file (alternative to thumbprint) |
-| `-CertificatePassword` | (none) | SecureString password for .pfx file |
-| `-ExchangeHighThreshold` | 500 | Emails above this = High intensity |
-| `-ExchangeLowThreshold` | 50 | Emails below this = Low intensity |
-| `-TeamsHighThreshold` | 200 | Teams actions above this = High |
-| `-TeamsLowThreshold` | 20 | Teams actions below this = Low |
-| `-OneDriveHighThreshold` | 100 | OneDrive actions above this = High |
-| `-OneDriveLowThreshold` | 10 | OneDrive actions below this = Low |
-| `-SharePointHighThreshold` | 100 | SharePoint actions above this = High |
-| `-SharePointLowThreshold` | 10 | SharePoint actions below this = Low |
+| `-OutputFolder` | `<script folder>\output` | Folder for output files (auto-created if missing) |
 | `-InactiveSignInDays` | 30 | Days without sign-in to flag as dormant (1-365) |
+| `-SkipEXO` | Off | Run without Exchange Online (skips mailbox type/litigation hold/MDO) |
+| `-SkipCompliance` | Value of `-SkipEXO` | Skip Security & Compliance posture collection (DLP, sensitivity labels, retention) |
+| `-VerboseLog` | Off | Enable DEBUG-level logging for per-user/per-scenario tracing |
+| `-NoHeatmap` | Off | Skip automatic heatmap HTML generation after CSV export |
+| `-RestorePrivacySetting` | Off | Restore the tenant report privacy setting (`displayConcealedNames = true`) at run completion. Leave off for every run except the engagement's last — `displayConcealedNames` changes take time to propagate into Graph usage reports, so restoring after every run would return hashed UPNs on the *next* run. Pass this switch only on the final run of an engagement (GDPR: the unhidden state should not outlive the engagement) |
+| `-PriorReportPath` | (none) | Previous run's main CSV for delta analysis |
 
 ## Output Files
 
@@ -559,8 +518,11 @@ App registration\
 ## Notes
 
 - Usage data has ~48 hour reporting latency from Microsoft
-- UPNs are unhidden by default — pass `-KeepHashedUPNs` to skip this step
-- Unhiding UPNs changes a tenant-wide setting — the customer must manually re-enable hashing in M365 Admin Center after the assessment if desired
+- UPNs are unhidden automatically for the run (this is a tenant-wide setting; there is no
+  parameter to skip it) — pass `-RestorePrivacySetting` on the engagement's *final* run to
+  restore hashing, or restore it manually in M365 Admin Center. Leave it off on every
+  earlier run: `displayConcealedNames` changes take time to propagate into Graph usage
+  reports, so restoring after every run would return hashed UPNs on the next one
 - Sign-in activity uses the beta Graph API and requires `AuditLog.Read.All`
 - Mailbox type detection requires `ExchangeOnlineManagement` module (optional)
 - The script uses `Set-StrictMode -Version Latest` for reliability

@@ -35,6 +35,13 @@ using module .\modules\Classes.psm1
     Enable DEBUG-level logging for per-user/per-scenario tracing.
 .PARAMETER NoHeatmap
     Skip automatic heatmap HTML generation after CSV export.
+.PARAMETER RestorePrivacySetting
+    Restore the tenant report privacy setting (displayConcealedNames = true) at run
+    completion. OFF by default: LOA engagements run the audit multiple times, and the
+    setting takes time to propagate into Graph usage reports -- restoring after every
+    run makes the NEXT run's reports come back with hashed UPNs. Pass this switch on
+    the engagement's FINAL run to close out (GDPR: the unhidden state should not
+    outlive the engagement).
 #>
 
 #Requires -Version 7.0
@@ -50,6 +57,7 @@ param(
     [switch]$SkipCompliance,
     [switch]$VerboseLog,
     [switch]$NoHeatmap,
+    [switch]$RestorePrivacySetting,
     [string]$PriorReportPath
 )
 
@@ -197,8 +205,10 @@ if ($allUPNs.Count -eq 0) {
     # Restore privacy before aborting -- Connect-LOA may have already lowered
     # displayConcealedNames for this run (Stage 2, well before this guard), and the
     # normal restore point (COMPLETION, below) never runs once this throw unwinds
-    # the script. GDPR: the unhidden state must not outlive the run even on abort.
-    if ($ConnectionState.PrivacyChanged) {
+    # the script. Gated on -RestorePrivacySetting like COMPLETION: engagements run
+    # the LOA multiple times and the setting takes time to propagate into the usage
+    # reports, so an automatic restore would hash the next run's UPNs.
+    if ($RestorePrivacySetting -and $ConnectionState.PrivacyChanged) {
         Restore-LOAPrivacySetting | Out-Null
     }
     throw "ABORT: no users found in tenant inventory -- aborting. This likely indicates a Graph permission gap, wrong tenant connection, or an upstream data-collection failure."
@@ -663,11 +673,20 @@ if (Test-Path $remediationDocScript) {
 # ==============================================================================
 # COMPLETION
 # ==============================================================================
-# Restore the tenant report privacy setting if Connect-LOA lowered it for this run
-# (GDPR: the unhidden-UPN state must not outlive the audit). All report downloads
-# are long finished at this point.
+# Restore the tenant report privacy setting ONLY when -RestorePrivacySetting was
+# passed (the engagement's final run). Default is to LEAVE it lowered: engagements
+# run the LOA multiple times, and displayConcealedNames changes take time to
+# propagate into Graph usage reports -- an automatic restore after every run made
+# the next run's reports come back with hashed UPNs (review 2026-07 S15).
 if ($ConnectionState.PrivacyChanged) {
-    Restore-LOAPrivacySetting | Out-Null
+    if ($RestorePrivacySetting) {
+        Restore-LOAPrivacySetting | Out-Null
+    } else {
+        Write-Host "`n[i] Report privacy setting (displayConcealedNames) remains LOWERED for follow-up runs." -ForegroundColor Yellow
+        Write-Host "    On the engagement's final run, pass -RestorePrivacySetting to restore it (GDPR close-out)," -ForegroundColor Yellow
+        Write-Host "    or restore manually: M365 admin center > Settings > Org settings > Reports." -ForegroundColor Yellow
+        Write-Log "Report privacy setting left lowered (no -RestorePrivacySetting) -- restore on the engagement's final run"
+    }
 }
 
 $totalSavings = ($userRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum

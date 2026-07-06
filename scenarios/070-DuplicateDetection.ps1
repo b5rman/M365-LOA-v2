@@ -19,6 +19,11 @@
         # Defer to 050-NoActivity (Priority 50): a user already flagged for FULL license
         # removal (zero workload activity) must not also get a partial duplicate-removal rec.
         if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
+        # A full-cost Tier-1 removal (030/040) already claims the user's entire AnnualCost,
+        # so a partial duplicate-removal rec on the same row would be contradictory.
+        # STALE_SIGNIN is deliberately excluded from this check -- see
+        # Test-FullCostRemovalClaimed's docstring.
+        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 

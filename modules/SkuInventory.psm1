@@ -410,7 +410,12 @@ function Get-TenantSkuInventory {
                     try {
                         $wmUri = "https://graph.microsoft.com/beta/admin/cloudLicensing/allotments/$allotId/waitingMembers"
                         while ($wmUri) { $wmResp = Invoke-GraphWithRetry -Method GET -Uri $wmUri; foreach ($wm in $wmResp['value']) { if ($wm['id']) { [void]$clWaitingMembers.Add($wm['id']) } }; $wmUri = $wmResp['@odata.nextLink'] }
-                    } catch { }
+                    } catch {
+                        # Non-fatal (allotment data itself loaded), but never silent: an empty
+                        # waiting-members list must be distinguishable from a failed fetch.
+                        Write-Log "Cloud Licensing waitingMembers fetch failed for allotment $allotId -- waiting-member data is incomplete" -Level WARN -ErrorRecord $_
+                        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud Licensing waitingMembers (allotment $allotId) - $($_.Exception.Message)") }
+                    }
                 }
             }
             $allotUri = $allotResp['@odata.nextLink']
@@ -430,7 +435,13 @@ function Get-TenantSkuInventory {
                 }
                 $errUri = $errResp['@odata.nextLink']
             }
-        } catch { }
+        } catch {
+            # Non-fatal, but never silent: the per-user 'Cloud License Errors' CSV column is
+            # populated from $clAssignmentErrors -- on a failed fetch an empty column would
+            # otherwise read as "no errors" when the truth is "could not check".
+            Write-Log "Cloud Licensing assignmentErrors fetch failed -- the per-user 'Cloud License Errors' column may be incomplete for this run" -Level WARN -ErrorRecord $_
+            if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud Licensing assignmentErrors - $($_.Exception.Message)") }
+        }
         $cloudLicensingLoaded = $true
         $trialCount = @($cloudLicensingData.GetEnumerator() | Where-Object { $_.Value.IsTrial }).Count
         Write-Host "  Cloud Licensing: $($cloudLicensingData.Count) allotment(s), $trialCount trial(s)." -ForegroundColor Green

@@ -398,3 +398,54 @@ Describe 'Export-SkuInventoryCsv' {
         $unknownRow.'Pricing Known' | Should -Be 'False'
     }
 }
+
+Describe 'Review 2026-07 -- Build-UserRow hardening (S8 NoActRightsizeSave, S10 segment parity)' {
+    It 'NoActRightsizeSave: the WINNING (lowest-Priority) rec value is used, regardless of array order (S8)' {
+        # Today only 050-NoActivity sets this metadata key; the loop previously took the
+        # LAST matching rec in fire order, an implicit single-setter contract that a second
+        # scenario adopting the key would silently break.
+        $ctx = New-MinimalUserContext -AnnualCost 432.00
+        $recWinner = [Recommendation]::new()
+        $recWinner.Tag = 'NO_ACTIVITY'; $recWinner.Text = 'winner'; $recWinner.Tier = 1
+        $recWinner.Priority = 50; $recWinner.Savings = 0
+        $recWinner.Metadata = @{ NoActRightsizeSave = [decimal]120.00 }
+        $recLoser = [Recommendation]::new()
+        $recLoser.Tag = 'HYPOTHETICAL_LATER'; $recLoser.Text = 'loser'; $recLoser.Tier = 1
+        $recLoser.Priority = 150; $recLoser.Savings = 0
+        $recLoser.Metadata = @{ NoActRightsizeSave = [decimal]300.00 }
+
+        $rowA = Build-UserRow -Context $ctx -Recommendations @($recWinner, $recLoser) -PrimaryCategory 'No Activity' -SkuInventoryData (New-MinimalSkuInventoryData)
+        [decimal]$rowA.'Estimated Annual Savings (EUR)' | Should -Be 120.00 -Because 'the Priority-50 rec wins (winner first)'
+        $rowB = Build-UserRow -Context $ctx -Recommendations @($recLoser, $recWinner) -PrimaryCategory 'No Activity' -SkuInventoryData (New-MinimalSkuInventoryData)
+        [decimal]$rowB.'Estimated Annual Savings (EUR)' | Should -Be 120.00 -Because 'the Priority-50 rec wins even when it appears last (the old last-writer-wins order)'
+    }
+
+    It 'Recommendation text and All Tags stay 1:1 by position when a rec carries an empty Tag (S10)' {
+        # The heatmap/remediation renderers split 'Recommendation' on ' | ' and 'All Tags'
+        # on ';' and zip them pairwise. ScenarioEngine backfills every Tag today, but
+        # Build-UserRow must not rely on that: an untagged rec has to drop from BOTH
+        # columns, never shift every later tag against the wrong text segment.
+        $ctx = New-MinimalUserContext
+        $r1 = [Recommendation]::new(); $r1.Tag = 'DORMANT';   $r1.Text = 'first';  $r1.Tier = 2; $r1.Priority = 40
+        $r2 = [Recommendation]::new(); $r2.Tag = '';          $r2.Text = 'untagged'; $r2.Tier = 2; $r2.Priority = 95
+        $r3 = [Recommendation]::new(); $r3.Tag = 'EXO_KIOSK'; $r3.Text = 'third';  $r3.Tier = 2; $r3.Priority = 205
+
+        $row = Build-UserRow -Context $ctx -Recommendations @($r1, $r2, $r3) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $textSegments = @($row.'Recommendation' -split ' \| ')
+        $tagSegments  = @($row.'All Tags' -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $textSegments.Count | Should -Be $tagSegments.Count
+        $textSegments.Count | Should -Be 2
+        $tagSegments[0] | Should -Be 'DORMANT'
+        $textSegments[1] | Should -Be 'third'
+        $tagSegments[1] | Should -Be 'EXO_KIOSK'
+    }
+
+    It 'All-tagged recs keep byte-identical text/tag output (no behavior change on the normal path)' {
+        $ctx = New-MinimalUserContext
+        $r1 = [Recommendation]::new(); $r1.Tag = 'DORMANT';   $r1.Text = 'first'; $r1.Tier = 2; $r1.Priority = 40
+        $r2 = [Recommendation]::new(); $r2.Tag = 'EXO_KIOSK'; $r2.Text = 'second'; $r2.Tier = 2; $r2.Priority = 205
+        $row = Build-UserRow -Context $ctx -Recommendations @($r1, $r2) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $row.'Recommendation' | Should -Be 'first | second'
+        $row.'All Tags'       | Should -Be 'DORMANT; EXO_KIOSK'
+    }
+}

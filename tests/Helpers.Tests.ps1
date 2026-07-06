@@ -41,6 +41,20 @@ Describe 'ConvertTo-NumericField' {
     It 'Returns 0 for all non-numeric' {
         ConvertTo-NumericField 'abc' | Should -Be 0
     }
+    It 'Preserves a leading minus sign (parity with ConvertTo-DoubleField)' {
+        # Review 2026-07 S7: the digit strip silently flipped '-5' to 5; the sibling
+        # ConvertTo-DoubleField has carried this guard (with rationale) all along.
+        ConvertTo-NumericField '-5'      | Should -Be -5
+        ConvertTo-NumericField ' -1,234' | Should -Be -1234
+        ConvertTo-NumericField '5'       | Should -Be 5
+    }
+    It 'Returns 0 (does not throw) for a digit string too large for Int32 (CodeRabbit PR20)' {
+        # A garbled/corrupted numeric cell that strips down to >10 digits threw an
+        # uncaught OverflowException from a bare [int] cast; TryParse now returns the
+        # safe default 0, matching ConvertTo-DoubleField's established rationale.
+        { ConvertTo-NumericField '99999999999999999999' } | Should -Not -Throw
+        ConvertTo-NumericField '99999999999999999999' | Should -Be 0
+    }
 }
 
 Describe 'ConvertTo-DoubleField' {
@@ -833,6 +847,24 @@ Describe 'Test-DisabledForRemoval' {
     }
     It 'Returns false when only unrelated tags are present' {
         Test-DisabledForRemoval @{ 'DORMANT' = @(); 'PBI_PRO_WASTE' = @() } | Should -BeFalse
+    }
+}
+
+Describe 'Test-FullCostRemovalClaimed' {
+    It 'Returns true for each of the full-cost Tier-1 removal tags (030/040)' {
+        foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
+            Test-FullCostRemovalClaimed @{ $t = @() } | Should -BeTrue -Because "$t claims the whole AnnualCost"
+        }
+    }
+    It 'Returns FALSE for STALE_SIGNIN (savings-0 hygiene review on a workload-active user)' {
+        Test-FullCostRemovalClaimed @{ 'STALE_SIGNIN' = @() } | Should -BeFalse
+    }
+    It 'Returns false for empty or null priorResults' {
+        Test-FullCostRemovalClaimed @{} | Should -BeFalse
+        Test-FullCostRemovalClaimed $null | Should -BeFalse
+    }
+    It 'Returns false when only unrelated tags are present' {
+        Test-FullCostRemovalClaimed @{ 'NO_ACTIVITY' = @(); 'PBI_PRO_WASTE' = @() } | Should -BeFalse
     }
 }
 

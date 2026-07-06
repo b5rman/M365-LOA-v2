@@ -212,3 +212,61 @@ Describe 'Sub-tier row guard condition (unit-level, no Excel I/O)' {
         $takesNumericPath | Should -BeTrue
     }
 }
+
+Describe 'Review 2026-07 -- all-No-Findings tenant does not crash the workbook (fixed)' -Skip:(-not $script:hasImportExcel) {
+    # Found during review 2026-07-06 test-writing: a tenant where EVERY UserRow is
+    # 'No Findings' (a fully-optimized customer, or a small clean tenant with zero
+    # recommendations across all users) crashed Export-LicenseOptimizationXlsx --
+    # $recPivot collapsed to $null (zero-result pipeline assignment, the same collapse
+    # class this codebase has fixed many times elsewhere) and `$recPivot.Count` on
+    # $null threw. Fixed by wrapping both $recPivot and the sibling $intensityData
+    # pipeline in @() (ExcelWriter.psm1 Stage [9/9]).
+    It 'Produces a valid workbook without throwing when every user is No Findings' {
+        $ctx = New-MinimalUserContext
+        $noFindingsRow = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $noFindingsRow.'Recommendation Category' | Should -Be 'No Findings' -Because 'Build-UserRow defaults a licensed user with no PrimaryCategory to No Findings -- the pivot filter excludes exactly this value'
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 432; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 0; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-no-findings-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $out = Export-LicenseOptimizationXlsx -UserRows @($noFindingsRow) -SummaryRows $summaryRows -OutputFolder $outFolder -Timestamp '20260706_000000'
+        $out | Should -Not -BeNullOrEmpty
+        Test-Path $out | Should -BeTrue
+        $pkg = Open-ExcelPackage -Path $out
+        # No Recommendations sheet is created at all when the pivot is empty (guarded by
+        # `if ($recPivot.Count -gt 0)`) -- this asserts that guard is reached cleanly,
+        # not skipped by a crash.
+        $pkg.Workbook.Worksheets['Recommendations'] | Should -BeNullOrEmpty
+        $pkg.Dispose()
+    }
+
+    It 'Produces a valid workbook without throwing when no user has Exchange/Teams Intensity data (the sibling $intensityData collapse path)' {
+        # New-MinimalUserContext always sets EmailIntensity/TeamsIntensity to 'Medium', so the
+        # test above never exercises $intensityData's identical zero-result collapse fix
+        # (ExcelWriter.psm1's `Where-Object { $_.'Exchange Intensity' -and $_.'Teams Intensity' }`
+        # filter). This fixture blanks both fields so that filter excludes every row.
+        $ctx = New-MinimalUserContext
+        $ctx.EmailIntensity = ''
+        $ctx.TeamsIntensity = ''
+        $noIntensityRow = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $noIntensityRow.'Exchange Intensity' | Should -BeNullOrEmpty
+        $noIntensityRow.'Teams Intensity'    | Should -BeNullOrEmpty
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 432; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 0; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-no-intensity-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $out = Export-LicenseOptimizationXlsx -UserRows @($noIntensityRow) -SummaryRows $summaryRows -OutputFolder $outFolder -Timestamp '20260706_000001'
+        $out | Should -Not -BeNullOrEmpty
+        Test-Path $out | Should -BeTrue
+        $pkg = Open-ExcelPackage -Path $out
+        # No Intensity Analysis sheet is created at all when the cross-tab is empty
+        # (guarded by `if ($intensityData.Count -gt 0)`) -- asserts that guard is reached
+        # cleanly, not skipped by the same $null-collapse crash class as $recPivot.
+        $pkg.Workbook.Worksheets['Intensity Analysis'] | Should -BeNullOrEmpty
+        $pkg.Dispose()
+    }
+}

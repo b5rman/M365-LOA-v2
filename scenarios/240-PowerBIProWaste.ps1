@@ -15,6 +15,9 @@
         # Defer to 050-NoActivity (Priority 50): a user already flagged for FULL license
         # removal (zero workload activity) must not also get a partial Pro-removal rec.
         if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
+        # A full-cost Tier-1 removal (030/040) already claims the whole AnnualCost, Pro's
+        # euros included (review 2026-07 S5) -- see Test-FullCostRemovalClaimed's docstring.
+        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
 
         # E5 suites that include Power BI Pro (canonical list -- verified against
