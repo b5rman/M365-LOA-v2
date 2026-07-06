@@ -146,4 +146,28 @@ Describe 'Get-PstnData' {
         $r.UserPstnProfile.Count   | Should -Be 0
         $warns.Count               | Should -BeGreaterThan 0
     }
+
+    It 'A mid-stream paging failure soft-fails the whole collection (no partial profile leaks out)' {
+        # Contract: partial data must never drive a rec. A failure on page 2..N behaves
+        # exactly like a full failure -- PstnDataLoaded=false, EMPTY profile, warning
+        # recorded -- so the 'PstnData' token is withheld and 106 is DependsOn-gated off
+        # instead of under-counting a user's international calls from half a log.
+        $script:pstnMidFail = 0
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+            $script:pstnMidFail++
+            if ($script:pstnMidFail -eq 1) {
+                @{ value = @([PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'domestic' })
+                   '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/next-page' }
+            } else {
+                throw 'Gateway Timeout (504) after retries'
+            }
+        }
+        Mock Write-Log  -ModuleName PstnCollection {}
+        Mock Write-Host -ModuleName PstnCollection {}
+        $warns = [System.Collections.Generic.List[string]]::new()
+        $r = Get-PstnData -ReportPeriod 'D90' -SkippedWarnings $warns
+        $r.PstnDataLoaded        | Should -BeFalse
+        $r.UserPstnProfile.Count | Should -Be 0   # page-1 rows must NOT survive as a partial profile
+        $warns.Count             | Should -BeGreaterThan 0
+    }
 }

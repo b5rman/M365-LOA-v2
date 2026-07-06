@@ -8930,3 +8930,115 @@ Describe 'PR5 -- 105-TeamsPhone CALLING_PLAN_SHELFWARE becomes PSTN-aware' {
     }
 }
 
+# ============================================================
+# Review 2026-07 PR A -- PSTN correctness (M1 + S1)
+# ============================================================
+Describe 'Review 2026-07 -- 250-AudioConfShelfware is PSTN-aware (M1)' {
+    BeforeAll {
+        $script:s250pstn = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        function script:New-250PstnCtx {
+            param([int]$Meetings = 0, [int]$Calls = 0)
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'confuser@contoso.com'
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.TeamsCalls = $Calls
+            $ctx.TeamsMeetingsOrganized = $Meetings
+            return $ctx
+        }
+        function script:New-250PstnTenant {
+            # Named $CallProfile, not $Profile -- PowerShell variable names are
+            # case-insensitive, so $Profile shadows the automatic $PROFILE variable.
+            param([hashtable]$CallProfile = @{})
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+            $t.PstnCallProfile = $CallProfile
+            return $t
+        }
+    }
+
+    It 'Fires for an E5 meeting organizer with zero PSTN activity when PstnData is available (the meeting proxy previously suppressed this)' {
+        # getPstnCalls includes Audio Conferencing dial-in/dial-out rows (callType conf_in /
+        # conf_out), so absence from the profile = no dial-in usage at all -- VoIP-only
+        # meetings do not justify the PSTN conferencing entitlement.
+        $ctx = New-250PstnCtx -Meetings 30 -Calls 12
+        $tenant = New-250PstnTenant -CallProfile @{}
+        $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Match 'PSTN'
+    }
+
+    It 'Fires when the profile exists but Total is 0 (equivalent to absent)' {
+        $ctx = New-250PstnCtx -Meetings 5
+        $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0 } }
+        $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 1
+    }
+
+    It 'Stays silent when the user has PSTN activity, even with zero Teams meetings/calls' {
+        $ctx = New-250PstnCtx -Meetings 0 -Calls 0
+        $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 4; International = 0; Unknown = 0; Total = 4 } }
+        $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'Proxy fallback preserved without PstnData: a meeting organizer stays suppressed' {
+        $ctx = New-250PstnCtx -Meetings 30
+        $tenant = New-TestTenantContext   # no PstnData token
+        $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'Proxy fallback preserved without PstnData: zero meetings/calls still fires' {
+        $ctx = New-250PstnCtx -Meetings 0 -Calls 0
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Review 2026-07 -- 106 unknown-destination guard (S1)' {
+    BeforeAll {
+        $script:s106u = $script:allScenarios | Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' }
+        function script:New-106uCtx {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'phoneuser@contoso.com'
+            $ctx.SkuList = @('MCOPSTN2')
+            return $ctx
+        }
+        function script:New-106uTenant {
+            param([int]$Domestic = 0, [int]$International = 0, [int]$Unknown = 0)
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+            $t.PstnCallProfile = @{
+                'phoneuser@contoso.com' = @{
+                    Domestic = $Domestic; International = $International; Unknown = $Unknown
+                    Total    = ($Domestic + $International + $Unknown)
+                }
+            }
+            return $t
+        }
+    }
+
+    It 'Stays silent when every call is unknown-context (an unclassified call could be international)' {
+        $ctx = New-106uCtx
+        (& $script:s106u.Evaluate $ctx @{} (New-106uTenant -Unknown 5)) | Should -BeNullOrEmpty
+    }
+
+    It 'Stays silent when unknown-context calls are mixed with domestic ones' {
+        $ctx = New-106uCtx
+        (& $script:s106u.Evaluate $ctx @{} (New-106uTenant -Domestic 3 -Unknown 2)) | Should -BeNullOrEmpty
+    }
+
+    It 'Still fires with priced savings on an all-domestic profile (no over-suppression)' {
+        $ctx = New-106uCtx
+        $rec = & $script:s106u.Evaluate $ctx @{} (New-106uTenant -Domestic 12)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Confidence | Should -Be 'Medium'
+    }
+}
+
