@@ -6,9 +6,9 @@ license reviews on tenants from 100 to 100,000+ users.
 
 ## What It Does
 
-Pulls data from 13 Graph usage-report endpoints (including Cloud PC), sign-in activity,
-license assignments, mailbox types, and admin roles — merges everything by UPN and
-generates per-user assessments.
+Pulls data from 13 Graph usage-report endpoints (including Cloud PC), PSTN call records,
+sign-in activity, license assignments, mailbox types, and admin roles — merges everything
+by UPN and generates per-user assessments.
 
 ### Data Sources
 
@@ -31,12 +31,13 @@ generates per-user assessments.
 | Admin Roles | Graph v1.0 | Directory role assignments |
 | Mailbox Types + Holds | Exchange Online | User/Shared/Room/Equipment, Litigation Hold, Archive Status, Auto-Expanding Archive, Forwarding rules |
 | Copilot Usage Detail | Graph Beta | Per-user Copilot activity across M365 apps |
+| PSTN Call Records | Graph v1.0 (`getPstnCalls`) | Per-user domestic vs. international PSTN call volume for calling-plan right-sizing |
 | Cloud PC Provisioning | Graph v1.0 | Provisioned Windows 365 Cloud PCs per user |
 | Cloud PC Usage Reports | Graph Beta | Remote connection hours over 90 days (aggregated) |
 | Assigned Licenses | Graph v1.0 | SKU IDs and disabled plans per user |
 | Subscribed SKUs | Graph v1.0 | Tenant license inventory |
 
-### Optimization Checks (162 Scenarios across 64 files + Compliance Cost Tracking)
+### Optimization Checks (163 Scenarios across 65 files + Compliance Cost Tracking)
 
 #### Tier 0 — Unlicensed & Non-Human Accounts
 | # | Check | Description |
@@ -105,7 +106,7 @@ generates per-user assessments.
 | 53 | **Business Basic review** | Business Standard user may qualify for Basic but app usage data is unavailable — manual review needed |
 | 54 | **E1→Business Basic arbitrage** | Office 365 E1 user on a tenant under 300 seats — Business Basic offers the same features at a lower price |
 | 55 | **O365 E3→E1 downgrade** | Office 365 E3 user with no desktop app usage and mailbox under 50 GB — Office 365 E1 provides sufficient capability |
-| 56 | **E3→Business Premium** | M365 E3 user on a tenant under 300 seats with mailbox under 50 GB — Business Premium is cheaper and includes security features |
+| 56 | **E3→Business Premium** | M365 E3 user on a tenant under 300 seats with a mailbox within Business Premium's 100 GB capacity — Business Premium is cheaper and includes security features |
 | 57 | **Business Premium inversion** | Business Standard + security/compliance add-ons costs more than Business Premium — upgrade saves money and adds Intune + Entra P1 |
 | 58 | **Business Premium security review** | Business Premium already includes Defender for Business — verify the additional Defender Suite add-on is justified |
 | 59 | **E5 Voice waste** | M365 E5 user with zero Teams calls and meetings — swap to E5 without Audio Conferencing to save on telephony cost |
@@ -252,6 +253,12 @@ here alongside the two genuinely new scenarios (256, and 091/273 from the July e
 | 160 | **OneDrive Kiosk storage warning** | Frontline (F1/F3) user approaching or over the 2 GB OneDrive Kiosk ceiling — sync will stop at the cap; a plan that includes OneDrive Plan 1 (1 TB) may be worth considering |
 | 161 | **Compliance coverage review** | User has Defender for Endpoint/Office 365 protection but no Microsoft Purview compliance capabilities (DLP, Information Protection, eDiscovery Premium, Insider Risk) — review whether add-ons are warranted for this user's data handling |
 | 162 | **Intune enrollment without license** | User has Intune-enrolled devices but no license entitling Intune management — a licensing compliance gap; may already be covered by unassigned Intune device licenses in the tenant pool, worth verifying before purchasing |
+
+#### PSTN Calling-Plan Optimization
+
+| # | Check | Description |
+|---|-------|-------------|
+| 163 | **PSTN calling-plan right-size** | Holder of the combined Domestic + International Calling Plan (MCOPSTN2) who placed PSTN calls but zero international calls over the reporting window — a downgrade to the Domestic-only Calling Plan (MCOPSTN1) may be worth reviewing. Uses the authoritative `getPstnCalls` call log; partitions cleanly with the calling-plan shelfware check (zero PSTN calls → remove, domestic-only → downgrade, any international → neither) and degrades gracefully when the `CallRecords.Read.All` permission is absent |
 
 ## Requirements
 
@@ -484,6 +491,7 @@ modules/
   Helpers.psm1                           # Logging, Graph retry, SKU resolution, CSV-injection guards
   Connection.psm1                        # Microsoft Graph + Exchange Online authentication
   GraphCollection.psm1                   # Parallel usage-report + Copilot report download
+  PstnCollection.psm1                    # Per-user PSTN call profile (getPstnCalls) for calling-plan right-sizing
   SkuInventory.psm1                      # SKU maps, Cloud PC usage, pricing, license assignment states
   ExoCollection.psm1                     # Exchange Online mailbox types, MDO policy coverage
   EntraCollection.psm1                   # PIM roles, admin roles, CA policies, Intune device data
@@ -494,11 +502,11 @@ modules/
   SummaryEngine.psm1                     # Executive summary CSV + .txt report
   TagDisplay.psm1                        # Shared tag label/colour maps (heatmap + remediation dashboard)
   RemediationEngine.psm1                 # Phased remediation-plan engine (pure CSV transform, no Graph)
-scenarios/                               # 64 per-scenario .ps1 files, each returns a hashtable
+scenarios/                               # 65 per-scenario .ps1 files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 19 Pester test files, ~968 tests
+tests/                                   # 20 Pester test files, 1,145 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -529,7 +537,54 @@ App registration\
 
 ## Version
 
-Current: **v0.9.3**
+Current: **v0.9.5**
+
+### v0.9.5 — July 2026 Microsoft pricing & packaging update
+
+Microsoft's December 2025 pricing and packaging changes — list-price increases effective
+July 1, 2026, and a capability-packaging rollout completing August 1, 2026 — applied to the
+tool's reference data and scenario logic so savings figures, compliance gaps, and overlap
+findings reflect the new SKU contents.
+
+- **Pricing** — the announced per-SKU list-price increases applied across `M365SkuPricing.csv`
+  (E3/E5, Frontline, EMS, Entra, Windows, and Apps families). These are the announced
+  percentage uplifts over the prior EUR rows; replacing them with a real CSP EUR price list
+  remains a tracked follow-up.
+- **Packaging — Defender for Office 365 P1 into E3** — MDO P1 now ships inside Microsoft 365 /
+  Office 365 E3. Duplicate detection now flags a standalone MDO add-on next to E3 as redundant,
+  and the E3 MDO compliance-gap check no longer falsely fires.
+- **Packaging — Intune into E3/E5/EMS** — Intune Plan 2, Remote Help, and Advanced Analytics
+  now ship in M365 E3/E5 and EMS; Endpoint Privilege Management, Cloud PKI, and Enterprise App
+  Management additionally ship in M365 E5. The Intune Suite overlap check was split — a
+  savings-bearing finding next to E5 (only Microsoft Tunnel for MAM remains unique) and a
+  savings-0 review next to E3/EMS.
+- **Packaging — Business mailbox 100 GB** — Business Basic/Standard/Premium mailboxes moved from
+  50 GB to 100 GB. Storage warnings, archive checks, and the E3→Business Premium downgrade gate
+  now derive the mailbox ceiling from a shared `Get-MailboxQuotaGB` helper instead of a
+  hardcoded 50 GB literal.
+- **Defender-overlap deference** — the Defender-overlap scenario now defers to duplicate
+  detection on the same SKU, closing a pre-existing double-claim.
+- **Test coverage**: 1,020 → 1,145 Pester tests.
+
+### v0.9.4 — PSTN calling-plan right-sizing
+
+- **New scenario — PSTN calling-plan right-size (106)**: a holder of the combined Domestic +
+  International Calling Plan who placed PSTN calls but zero international calls over the window
+  is assessed for a downgrade to the Domestic-only Calling Plan. Partitions cleanly with the
+  existing calling-plan shelfware check (zero PSTN calls → remove; domestic-only → downgrade;
+  any international → neither).
+- **New collection module — `PstnCollection.psm1`**: per-user PSTN call profile from the Graph
+  v1.0 `getPstnCalls` call log, keyed by UPN into domestic / international / unknown buckets. A
+  403 or collection failure is non-fatal — calling-plan scenarios fall back to the Teams-activity
+  heuristic and the right-size scenario is skipped.
+- **Calling-plan shelfware now PSTN-aware** — the existing shelfware check keys on authoritative
+  `getPstnCalls` data when available, falling back to the legacy Teams-call heuristic otherwise.
+- **App registration** — `CallRecords.Read.All` (application) added to the setup script; existing
+  app registrations must re-run setup and re-consent before PSTN data is collected.
+- **Cross-scenario deference cleanup** — closed the tracked follow-ups from the prior review
+  cycle (duplicate-name and usage-observation scenarios gained the dormant-admin/automation
+  deference their peers already carried; Power BI and Visio single-claimant guards tightened).
+- **Test coverage**: 968 → 1,020 Pester tests.
 
 ### v0.9.3 — New scenarios, cross-scenario dedupe fixes, and decimal-precision correctness
 
