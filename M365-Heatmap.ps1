@@ -436,6 +436,7 @@ $_autoTileDesc = @{
     'AI Overlap Review'                = 'Possible AI add-on overlap'
     'Teams Phone Review'               = 'Phone license, no calling activity'
     'Teams Phone Right-Sizing'         = 'Phone plan exceeds actual usage'
+    'Calling Plan Right-Sizing'        = 'International plan, domestic-only calls'
     'Calling Plan Review'              = 'Calling plan with low utilisation'
     'Power BI Pro Review'              = 'Power BI Pro with zero report views'
     'OneDrive Plan 2 Review'           = 'OD Plan 2, under 1 TB usage'
@@ -2387,6 +2388,7 @@ function showTileGuide() {
     'Standalone Licenses':'Individual product licenses (e.g., Exchange, SharePoint) that could be consolidated into a suite (e.g., M365 E3) for better value or simpler management.',
     'Inactive Teams Entitlement':'Suite bundles Teams but zero Teams activity detected. A "Without Teams" variant may reduce cost.',
     'Inactive Audio Conferencing':'No calling or conferencing usage detected. The "No Audio Conferencing" variant is lower cost.',
+    'Calling Plan Right-Sizing':'User holds the Domestic and International Calling Plan but every PSTN call in the reporting window was confirmed domestic. The domestic-only plan may fit -- verify whether occasional international calling is required before downgrading. Note: getPstnCalls does not report Telstra calling plans.',
     'Bundle Opportunity':'Multiple standalone licenses assigned separately. Combining them into a single suite (e.g., M365 E3 or Business Premium) may reduce overall cost.',
     'Web-Only Mailbox':'Web-only access with minimal mailbox usage. A lighter plan provides the same functionality at lower cost.',
     'Forwarding Mailbox Review':'All inbound email is forwarded. Consider whether a Mail Contact or shared mailbox would suffice.',

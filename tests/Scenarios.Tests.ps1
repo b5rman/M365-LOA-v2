@@ -9040,3 +9040,120 @@ Describe 'Review 2026-07 -- 106 unknown-destination guard (S1)' {
     }
 }
 
+# ============================================================
+# Review 2026-07 PR B -- deference/collision fixes (S3/S4/S5/S6)
+# ============================================================
+Describe 'Review 2026-07 -- Tier-1 deference alignment (S4 091, S5 070/175/240)' {
+    BeforeAll {
+        $script:t1d091 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $script:t1d070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:t1d175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        $script:t1d240 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }
+        $script:t1dTenant = New-TestTenantContext
+    }
+
+    It '091 defers to DORMANT_ADMIN and AUTOMATION_ACCOUNT (040 emits these INSTEAD OF plain DORMANT)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+        $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        (& $script:t1d091.Evaluate $ctx @{ 'DORMANT_ADMIN' = @() } $script:t1dTenant)      | Should -BeNullOrEmpty
+        (& $script:t1d091.Evaluate $ctx @{ 'AUTOMATION_ACCOUNT' = @() } $script:t1dTenant) | Should -BeNullOrEmpty
+        # Control: still fires with empty priorResults (no over-suppression)
+        (& $script:t1d091.Evaluate $ctx @{} $script:t1dTenant) | Should -Not -BeNullOrEmpty
+    }
+
+    It '070 defers to the full-cost Tier-1 removals (DORMANT/DORMANT_ADMIN/AUTOMATION_ACCOUNT/NEVER_SIGNED_IN)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
+        foreach ($t1 in @('DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN')) {
+            (& $script:t1d070.Evaluate $ctx @{ $t1 = @() } $script:t1dTenant) | Should -BeNullOrEmpty -Because "a prior $t1 already claims the whole AnnualCost"
+        }
+        (& $script:t1d070.Evaluate $ctx @{} $script:t1dTenant) | Should -Not -BeNullOrEmpty
+    }
+
+    It '070 deliberately still fires on STALE_SIGNIN (savings-0 hygiene on a workload-ACTIVE user, structural dupe stays valid)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
+        (& $script:t1d070.Evaluate $ctx @{ 'STALE_SIGNIN' = @() } $script:t1dTenant) | Should -Not -BeNullOrEmpty
+    }
+
+    It '175 defers to DORMANT (previously fired PBI_OVERLAP alongside a full-cost removal)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('PBI_PREMIUM_PER_USER', 'POWER_BI_PRO')
+        (& $script:t1d175.Evaluate $ctx @{ 'DORMANT' = @() } $script:t1dTenant) | Should -BeNullOrEmpty
+        (& $script:t1d175.Evaluate $ctx @{} $script:t1dTenant) | Should -Not -BeNullOrEmpty
+    }
+
+    It '240 defers to DORMANT (previously fired PBI_PRO_WASTE alongside a full-cost removal)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'POWER_BI_PRO')
+        (& $script:t1d240.Evaluate $ctx @{ 'DORMANT' = @() } $script:t1dTenant) | Should -BeNullOrEmpty
+        (& $script:t1d240.Evaluate $ctx @{} $script:t1dTenant) | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'Review 2026-07 -- 278/279 bundle-vs-standalone collision (S3)' {
+    BeforeAll {
+        $script:c278 = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
+        $script:c279 = $script:allScenarios | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }
+        function script:New-BundleCollisionCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'OFFICESUBSCRIPTION')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+        function script:New-BundleCollisionTenant {
+            param([int]$Consumed = 50)
+            $t = New-TestTenantContext
+            $t.TenantFamily = 'Business'
+            $t.BusinessFamilyConsumed = $Consumed
+            return $t
+        }
+    }
+
+    It 'STANDALONE_APPS runs after BUNDLE_OPPORTUNITY (276 -> 279 renumbering)' {
+        $script:c279.Priority | Should -BeGreaterThan $script:c278.Priority
+    }
+
+    It 'Only BUNDLE_OPPORTUNITY fires on an Exchange Plan 1 + Apps web-only Business user (no contradictory pair)' {
+        $ctx = New-BundleCollisionCtx
+        $tenant = New-BundleCollisionTenant -Consumed 50
+        $results = Invoke-Scenarios -Scenarios @($script:c278, $script:c279) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }).Count   | Should -Be 0
+    }
+
+    It 'STANDALONE_APPS still fires when the seat cap silences 278 (no lost informational review)' {
+        $ctx = New-BundleCollisionCtx
+        $tenant = New-BundleCollisionTenant -Consumed 260   # >= 250 suppresses BUNDLE_OPPORTUNITY
+        $results = Invoke-Scenarios -Scenarios @($script:c278, $script:c279) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 0
+        @($results | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }).Count   | Should -Be 1
+    }
+}
+
+Describe 'Review 2026-07 -- category uniqueness drift guard (S6)' {
+    It 'No two scenario files share a Category string unless explicitly allow-listed' {
+        # Shared categories conflate Get-PrimaryCategory rollups (heatmap tile, Excel
+        # pivot, SummaryXLS tabs). Allow-listed pairs share a bucket DELIBERATELY:
+        #  - 'Intune Shelfware' (225/226): categorization vs stale-device reclaim on the
+        #    same per-device Intune spend -- documented complementary pair.
+        #  - 'Compliance Gap' (110/227): both are Tier-3 buy-the-missing-license findings
+        #    with identical remediation semantics.
+        $allowShared = @('Intune Shelfware', 'Compliance Gap')
+        $dupes = @($script:allScenarios | Group-Object Category |
+            Where-Object { $_.Count -gt 1 -and $_.Name -notin $allowShared })
+        $dupes | Should -BeNullOrEmpty -Because ("shared scenario categories conflate rollups: " +
+            (($dupes | ForEach-Object { $_.Name }) -join ', '))
+    }
+
+    It '106 carries the Calling Plan Right-Sizing category (rollup no longer conflated with 105)' {
+        ($script:allScenarios | Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' }).Category |
+            Should -Be 'Calling Plan Right-Sizing'
+        ($script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }).Category |
+            Should -Be 'Teams Phone Review'
+    }
+}
+

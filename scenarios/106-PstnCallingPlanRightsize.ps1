@@ -20,7 +20,11 @@
 # Verified SKU/price mapping (Microsoft Learn licensing-service-plan-reference
 # + teams-add-on-licensing): MCOPSTN2 = International, MCOPSTN1 = Domestic (3000/1200 min).
 @{
-    Tag = 'PSTN_RIGHTSIZE'; Category = 'Teams Phone Review'; Tier = 2; Confidence = 'Medium'; Priority = 106
+    # Category is deliberately DISTINCT from 105's 'Teams Phone Review' (review 2026-07 S6):
+    # Get-PrimaryCategory rollups (heatmap tile, Excel pivot, SummaryXLS) must not conflate
+    # "remove the calling plan entirely" (105) with "downgrade to the domestic plan" (106).
+    # Matches this tag's TagDisplay label.
+    Tag = 'PSTN_RIGHTSIZE'; Category = 'Calling Plan Right-Sizing'; Tier = 2; Confidence = 'Medium'; Priority = 106
     DependsOn = @('PstnData')
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)

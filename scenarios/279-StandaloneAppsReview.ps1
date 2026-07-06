@@ -1,8 +1,13 @@
-# 276-StandaloneAppsReview.ps1 - Standalone desktop app SKU on web/mobile-only user
+# 279-StandaloneAppsReview.ps1 - Standalone desktop app SKU on web/mobile-only user
 # Source: M365-LOA.ps1 lines 5900-5912
 # Detects: OFFICESUBSCRIPTION, O365_BUSINESS, SMB_BUSINESS with no desktop activations
+# Renumbered 276 -> 279 (review 2026-07 S3, same idiom as 273's renumbering from 072):
+# at 276 this savings-0 informational review ran BEFORE 278-BundleOpportunity and the two
+# gave contradictory advice on the same standalone Apps SKU (downgrade the Apps SKU vs.
+# keep it and consolidate Exchange+Apps into Business Standard). Running after 278 lets
+# this scenario defer to the priced consolidation via priorResults.
 @{
-    Tag = 'STANDALONE_APPS'; Category = 'Standalone Apps Review'; Tier = 2; Confidence = 'Medium'; Priority = 276
+    Tag = 'STANDALONE_APPS'; Category = 'Standalone Apps Review'; Tier = 2; Confidence = 'Medium'; Priority = 279
     DependsOn = @('ActivityData')
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
@@ -13,6 +18,13 @@
         $standaloneAppSkus = @("OFFICESUBSCRIPTION","O365_BUSINESS","SMB_BUSINESS")
         $appSku = $ctx.SkuList | Where-Object { $_ -in $standaloneAppSkus } | Select-Object -First 1
         if (-not $appSku) { return $null }
+
+        # Defer to 278-BundleOpportunity (runs first since the 276->279 renumbering): when
+        # the same standalone Apps SKU is part of a priced Exchange+Apps consolidation into
+        # Business Standard, a simultaneous "downgrade the Apps SKU" note would contradict
+        # it. When 278 stays silent (Enterprise family, seat cap, no Exchange plan, price
+        # guard), this informational review still fires as before.
+        if ($priorResults.ContainsKey('BUNDLE_OPPORTUNITY')) { return $null }
 
         # Single-claimant rule: defer when 070 already flagged this standalone Apps SKU as
         # duplicate-of-suite (FlaggedSkus metadata) -- e.g. a full suite (which already covers
