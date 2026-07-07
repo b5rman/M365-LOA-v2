@@ -275,3 +275,51 @@ Describe 'M365-RemediationPlan.ps1 -- demo-mode PROGRESS_KEY privacy fix (Batch 
         $script:html6 | Should -BeLike '*localStorage.setItem(ACTIVE_PROGRESS_KEY*'
     }
 }
+
+Describe 'Shared formatRec render helpers stay byte-identical across heatmap + remediation dashboard' {
+    BeforeAll {
+        # Extract a JS function body by name via brace-counting, skipping braces inside
+        # strings / regex literals / comments. These helpers contain no division, so a bare
+        # '/' is always a regex-literal start.
+        function script:Get-JsFunction {
+            param([string]$Text, [string]$Name)
+            $start = $Text.IndexOf("function $Name(")
+            if ($start -lt 0) { return $null }
+            $i = $Text.IndexOf('{', $start); if ($i -lt 0) { return $null }
+            $depth = 0; $inS = $null; $inLine = $false; $inBlock = $false; $inRegex = $false
+            for ($j = $i; $j -lt $Text.Length; $j++) {
+                $c = $Text[$j]; $n = if ($j + 1 -lt $Text.Length) { $Text[$j + 1] } else { '' }
+                if ($inLine)  { if ($c -eq "`n") { $inLine = $false }; continue }
+                if ($inBlock) { if ($c -eq '*' -and $n -eq '/') { $inBlock = $false; $j++ }; continue }
+                if ($inRegex) { if ($c -eq '\') { $j++ } elseif ($c -eq '/') { $inRegex = $false }; continue }
+                if ($inS)     { if ($c -eq '\') { $j++ } elseif ($c -eq $inS) { $inS = $null }; continue }
+                if ($c -eq "'" -or $c -eq '"' -or $c -eq '`') { $inS = $c; continue }
+                if ($c -eq '/' -and $n -eq '/') { $inLine = $true; $j++; continue }
+                if ($c -eq '/' -and $n -eq '*') { $inBlock = $true; $j++; continue }
+                if ($c -eq '/') { $inRegex = $true; continue }
+                if ($c -eq '{') { $depth++ }
+                elseif ($c -eq '}') { $depth--; if ($depth -eq 0) { return $Text.Substring($start, $j - $start + 1) } }
+            }
+            return $null
+        }
+        $script:hmText = Get-Content -Raw "$PSScriptRoot\..\M365-Heatmap.ps1"
+        $script:rpText = Get-Content -Raw "$PSScriptRoot\..\M365-RemediationPlan.ps1"
+    }
+
+    # CLAUDE.md documents cleanBody/extractAmount/styleNotes/getTagLabelStyle/formatRecBody as
+    # "byte-identical KEEP-IN-SYNC copies" across both post-processors, but the suite only ever
+    # checked substring presence -- a one-sided edit could silently diverge the two renderers.
+    # This guard fails the moment they drift. formatRec (the wrapper) is deliberately excluded:
+    # its signature legitimately differs -- heatmap formatRec(raw,tags) vs remediation
+    # formatRec(raw,tags,onlyTags).
+    It '<fn> is byte-identical in M365-Heatmap.ps1 and M365-RemediationPlan.ps1' -ForEach @(
+        @{ fn = 'cleanBody' }, @{ fn = 'extractAmount' }, @{ fn = 'styleNotes' }
+        @{ fn = 'getTagLabelStyle' }, @{ fn = 'formatRecBody' }
+    ) {
+        $a = Get-JsFunction $script:hmText $fn
+        $b = Get-JsFunction $script:rpText $fn
+        $a | Should -Not -BeNullOrEmpty -Because "$fn must be extractable from M365-Heatmap.ps1"
+        $b | Should -Not -BeNullOrEmpty -Because "$fn must be extractable from M365-RemediationPlan.ps1"
+        $a | Should -BeExactly $b -Because "$fn is a documented byte-identical KEEP-IN-SYNC copy and has drifted between the two renderers"
+    }
+}
