@@ -106,7 +106,7 @@ by UPN and generates per-user assessments.
 | 53 | **Business Basic review** | Business Standard user may qualify for Basic but app usage data is unavailable — manual review needed |
 | 54 | **E1→Business Basic arbitrage** | Office 365 E1 user on a tenant under 300 seats — Business Basic offers the same features at a lower price |
 | 55 | **O365 E3→E1 downgrade** | Office 365 E3 user with no desktop app usage and mailbox under 50 GB — Office 365 E1 provides sufficient capability |
-| 56 | **E3→Business Premium** | M365 E3 user on a tenant under 300 seats with a mailbox within Business Premium's 100 GB capacity — Business Premium is cheaper and includes security features |
+| 56 | **E3→Business Premium** | M365 E3 user on a tenant under 300 seats with a mailbox within Business Premium's 100 GB capacity (raised from 50 GB by Microsoft's July 2026 Business packaging update, rolling out over summer 2026) — Business Premium is cheaper and includes security features |
 | 57 | **Business Premium inversion** | Business Standard + security/compliance add-ons costs more than Business Premium — upgrade saves money and adds Intune + Entra P1 |
 | 58 | **Business Premium security review** | Business Premium already includes Defender for Business — verify the additional Defender Suite add-on is justified |
 | 59 | **E5 Voice waste** | M365 E5 user with zero Teams calls and meetings — swap to E5 without Audio Conferencing to save on telephony cost |
