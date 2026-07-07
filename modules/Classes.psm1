@@ -130,6 +130,11 @@ class UserContext {
     [bool]$AutoExpandingArchive
     [string]$ForwardingTarget
     [bool]$DeliverAndForward
+    # Whether the forward target is EXTERNAL to the tenant (a valid free-Mail-Contact reclaim
+    # candidate) vs INTERNAL (forwards to another tenant recipient, where the Mail-Contact
+    # conversion does not apply). Defaults true: absent proof of internal, treat as external
+    # (miss = external), so direct-constructed contexts keep the pre-gate reclaim behaviour.
+    [bool]$ForwardingIsExternal = $true
 
     # â”€â”€ Email client usage â”€â”€
     [string]$EmailClientsStr

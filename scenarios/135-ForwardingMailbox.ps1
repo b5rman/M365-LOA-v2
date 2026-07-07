@@ -57,19 +57,31 @@
         } else { "" }
         $recConfidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
 
+        # External vs internal forward target. The savings figure assumes the mailbox can be
+        # replaced by a free Mail Contact -- which only works for an EXTERNAL target. An
+        # INTERNAL forward (to another tenant recipient) cannot be converted that way, so
+        # booking the full license as recoverable there inflates the headline with a rec the
+        # customer will reject. Internal -> Review, Savings 0, corrected action wording.
+        $isExternalFwd = $ctx.ForwardingIsExternal
+        $reclaimSavings = if ($isExternalFwd) { $ctx.AnnualCost } else { [decimal]0 }
+        if (-not $isExternalFwd) { $recConfidence = 'Review' }
+        $internalFwdClause = 'The target is another recipient inside your tenant, so the free Mail Contact conversion does not apply -- review whether this mailbox is still needed rather than treating it as a direct reclaim.'
+
         $signInDataAvailable = ($tenant -and $tenant.ContainsKey('AvailableData') -and $tenant.AvailableData -contains 'SignInData')
         if ($signInDataAvailable -and ($ctx.IsDormant -or ($ctx.LastSignIn -eq "" -and $ctx.EmailTotal -eq 0))) {
             $daysPart = if ($ctx.DaysSinceSignIn -ne '' -and $null -ne $ctx.DaysSinceSignIn) { "for $($ctx.DaysSinceSignIn) days" } else { 'on record' }
+            $actionClause = if ($isExternalFwd) { 'Converting to a free Mail Contact or shared mailbox is an option.' } else { $internalFwdClause }
             $rec = [Recommendation]::new()
-            $rec.Text = "Mailbox auto-forwards all mail to $fwdTargetDisplay ($fwdMode) with no interactive sign-in $daysPart. This mailbox appears to exist only to forward email. Converting to a free Mail Contact or shared mailbox is an option. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$compWarning$holdWarning"
-            $rec.Savings = $ctx.AnnualCost; $rec.Confidence = $recConfidence; $rec.Tier = 2
+            $rec.Text = "Mailbox auto-forwards all mail to $fwdTargetDisplay ($fwdMode) with no interactive sign-in $daysPart. This mailbox appears to exist only to forward email. $actionClause Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$compWarning$holdWarning"
+            $rec.Savings = $reclaimSavings; $rec.Confidence = $recConfidence; $rec.Tier = 2
             return $rec
         }
 
         if ($ctx.EmailIntensity -eq 'Low' -and -not $ctx.DeliverAndForward) {
+            $actionClause = if ($isExternalFwd) { 'Converting to a free Mail Contact is an option.' } else { $internalFwdClause }
             $rec = [Recommendation]::new()
-            $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery) with low exchange activity ($($ctx.EmailTotal) emails). Converting to a free Mail Contact is an option. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$compWarning$holdWarning"
-            $rec.Savings = $ctx.AnnualCost; $rec.Confidence = $recConfidence; $rec.Tier = 2
+            $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery) with low exchange activity ($($ctx.EmailTotal) emails). $actionClause Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$compWarning$holdWarning"
+            $rec.Savings = $reclaimSavings; $rec.Confidence = $recConfidence; $rec.Tier = 2
             return $rec
         }
 

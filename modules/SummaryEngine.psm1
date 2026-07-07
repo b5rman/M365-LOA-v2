@@ -220,6 +220,20 @@ function Build-ExecutiveSummary {
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
     & $addRow "Tier 2" "TIER 2 SUBTOTAL" "" ([math]::Round($tier2Savings, 2)) "$tier2Pct%"
 
+    # -- Reconciliation --
+    # Savings on rows whose PRIMARY category is neither a Tier 1 category nor counted in the
+    # Tier 2 subtotal (e.g. a 'Compliance Gap'-primary row that also carries a secondary
+    # reclaim) are in $totalSavings -- and therefore in the headline Estimated Optimization
+    # Potential -- but in NEITHER subtotal above. Surface that remainder explicitly so
+    # Tier 1 + Tier 2 + Other + Pool reconciles exactly to Estimated Optimization Potential
+    # (no silent under-sum a customer auditing the columns would catch). Emitted only when
+    # non-zero so a clean tenant shows no spurious line.
+    $otherSavings = [math]::Round($totalSavings - ($tier1Savings + $tier2Savings), 2)
+    if ($otherSavings -gt 0) {
+        $otherPct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($otherSavings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
+        & $addRow "Tier 2" "OTHER SAVINGS (Tier-3-primary rows with secondary reclaim)" "" $otherSavings "$otherPct%"
+    }
+
     # -- Pool Waste --
     foreach ($p in $unassignedPool) {
         $poolPct = if ($totalAnnualSpendWithPool -gt 0) { "$([math]::Round($p.AnnualWaste / $totalAnnualSpendWithPool * 100, 1))%" } else { "" }

@@ -77,7 +77,7 @@ by UPN and generates per-user assessments.
 | 29 | **Dormant account** | User has not signed in within the configurable lookback window (default 30 days) — license is likely wasted |
 | 30 | **No activity** | User signed in but has zero usage across all M365 workloads (Exchange, Teams, OneDrive, SharePoint) — license not being used |
 | 31 | **Background sync only** | Zero interactive activity but OneDrive syncing in background — likely an abandoned device, not a real user |
-| 32 | **Forwarding mailbox waste** | Dormant user whose mailbox only auto-forwards to another address — a license is not needed just for forwarding |
+| 32 | **Forwarding mailbox waste** | Dormant user whose mailbox only auto-forwards to an **external** address — a license is not needed just to forward (a free Mail Contact can replace it). Forwards to another recipient inside the tenant are surfaced for review only, not booked as savings |
 | 33 | **Overlapping assignments** | Same license SKU assigned both directly and via group-based licensing — remove the direct assignment |
 | 34 | **Duplicate suite coverage** | Standalone license already included in the user's suite — paying twice for the same capability |
 | 35 | **Viral/exploratory cleanup** | Self-service free/trial licenses (Power BI Free, Teams Exploratory, etc.) alongside a paid suite — remove to clean up inventory |
@@ -196,7 +196,7 @@ by UPN and generates per-user assessments.
 | 127 | **Dormant admin risk** | Admin account with no sign-in at all (interactive or non-interactive) — security risk and potential license waste |
 | 128 | **Automation account (never signed in)** | Service account pattern detected (Directory Sync role or UPN) with no sign-in on record — verify if the license is still needed |
 | 129 | **Never signed in** | Licensed user has never signed in — license may have been assigned but never used |
-| 130 | **Forwarding mailbox waste (dormant)** | Dormant or never-signed-in user whose mailbox only auto-forwards to another address — license not needed for forwarding |
+| 130 | **Forwarding mailbox waste (dormant)** | Dormant or never-signed-in user whose mailbox only auto-forwards to an **external** address — license not needed to forward externally (replaceable by a Mail Contact); an internal forward is surfaced for review only, not counted as recoverable |
 | 131 | **Forwarding mailbox review** | User has low email activity and mailbox auto-forwards — verify if the forwarding mailbox is still needed |
 
 #### Usage Observations (standalone licenses only)
