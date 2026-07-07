@@ -815,6 +815,16 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
         $flagged.Count | Should -Be 0
     }
 
+    It 'Flags Universal Print next to M365 E5 no-PSTN / calling-minutes variants (completeness across the E5 family)' {
+        foreach ($suite in @('SPE_E5_NOPSTNCONF', 'SPE_E5_CALLINGMINUTES')) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($suite, 'UNIVERSAL_PRINT')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $script:tenant
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') -and $_.Metadata.FlaggedSkus -contains 'UNIVERSAL_PRINT' })
+            $dup.Count | Should -Be 1 -Because "$suite is a Microsoft 365 E5 variant that bundles Universal Print"
+        }
+    }
+
     It 'Does not fire when user has only one SKU' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3')
