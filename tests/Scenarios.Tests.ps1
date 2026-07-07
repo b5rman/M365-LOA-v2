@@ -794,6 +794,27 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
         $hasDup | Should -Not -BeNullOrEmpty
     }
 
+    It 'Flags standalone Universal Print as covered by an M365 suite (E3/E5/F3/BizPrem bundle UNIVERSAL_PRINT_01)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'UNIVERSAL_PRINT')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $script:tenant
+        $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+        $dup.Count | Should -Be 1
+        $dup[0].Metadata.FlaggedSkus | Should -Contain 'UNIVERSAL_PRINT'
+        # UNIVERSAL_PRINT standalone = 22.65/mo * 12 = 271.80/yr (priced off the CSV)
+        $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'UNIVERSAL_PRINT') * 12, 2))
+    }
+
+    It 'Does NOT flag standalone Universal Print next to an Office 365 suite (O365 E3 does not bundle it)' {
+        # Guards the O365-vs-M365 distinction: UNIVERSAL_PRINT_01 was added ONLY to the
+        # Microsoft 365 suites, never ENTERPRISEPACK (O365 E3), so no false duplicate here.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'UNIVERSAL_PRINT')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $script:tenant
+        $flagged = @($results | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') -and $_.Metadata.FlaggedSkus -contains 'UNIVERSAL_PRINT' })
+        $flagged.Count | Should -Be 0
+    }
+
     It 'Does not fire when user has only one SKU' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3')

@@ -506,7 +506,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 20 Pester test files, 1,145 tests
+tests/                                   # 20 Pester test files, 1,163 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -537,7 +537,17 @@ App registration\
 
 ## Version
 
-Current: **v0.9.4**
+Current: **v0.9.5**
+
+### v0.9.5 — Money-accuracy fixes + verified quick wins
+
+Post-audit correctness and coverage work.
+
+- **Forwarding-mailbox savings gated on external target** — `135-ForwardingMailbox` only books the full license as recoverable when the mailbox forwards to an **external** address (a free Mail Contact can replace it). A forward to another recipient **inside the tenant** can't be converted that way, so it now surfaces for review with no savings booked — closing a headline-inflating false positive.
+- **Executive-summary reconciliation** — the summary now emits an explicit "Other savings" line so **Tier 1 + Tier 2 + Other + Pool** reconciles exactly to Estimated Optimization Potential (previously a compliance-primary row carrying a secondary reclaim could sit in the headline total but neither subtotal).
+- **Universal Print duplicate detection** — a standalone Universal Print licence (~€272/yr) held alongside a Microsoft 365 E3/E5/F3 or Business Premium suite (all of which bundle it) is now flagged as redundant by the duplicate-coverage check. Deliberately excludes Office 365 E3/E5, which do **not** bundle Universal Print.
+- **Render drift guard** — a test now enforces that the five shared assessment-rendering helpers stay byte-identical between the heatmap and the remediation dashboard, so a one-sided edit can't silently diverge the two deliverables.
+- **Test coverage**: 1,145 → 1,163 Pester tests.
 
 ### v0.9.4 — PSTN calling-plan right-sizing + July 2026 Microsoft pricing & packaging update
 
