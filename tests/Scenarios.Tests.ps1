@@ -10144,3 +10144,57 @@ Describe 'Packaging 2026 -- scenario behavior after the M365SkuData.json data fl
         }
     }
 }
+
+Describe '135-ForwardingMailbox -- internal vs external forward target gate' {
+    BeforeAll {
+        $script:s135gate = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $script:gateTenant = New-TestTenantContext
+    }
+
+    It 'external target (low-activity branch): books full annual savings, Medium confidence' {
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'outside@othertenant.com'; $ctx.ForwardingIsExternal = $true
+        $ctx.AnnualCost = 200; $ctx.EmailIntensity = 'Low'; $ctx.DeliverAndForward = $false
+        $ctx.EmailTotal = 10; $ctx.LastSignIn = '2026-01-01'; $ctx.IsDormant = $false
+        $rec = (Invoke-Scenarios -Scenarios @($script:s135gate) -Context $ctx -TenantContext $script:gateTenant) | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 200
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Match 'free Mail Contact'
+    }
+
+    It 'internal target (low-activity branch): Savings 0, Review confidence, corrected wording' {
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'colleague@contoso.com'; $ctx.ForwardingIsExternal = $false
+        $ctx.AnnualCost = 200; $ctx.EmailIntensity = 'Low'; $ctx.DeliverAndForward = $false
+        $ctx.EmailTotal = 10; $ctx.LastSignIn = '2026-01-01'; $ctx.IsDormant = $false
+        $rec = (Invoke-Scenarios -Scenarios @($script:s135gate) -Context $ctx -TenantContext $script:gateTenant) | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'inside your tenant'
+        $rec.Text | Should -Not -Match 'Converting to a free Mail Contact'
+    }
+
+    It 'internal target (dormant/no-sign-in branch): Savings 0, Review confidence' {
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'colleague@contoso.com'; $ctx.ForwardingIsExternal = $false
+        $ctx.AnnualCost = 200; $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+        $rec = (Invoke-Scenarios -Scenarios @($script:s135gate) -Context $ctx -TenantContext $script:gateTenant) | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'inside your tenant'
+    }
+
+    It 'internal target on litigation hold: still Savings 0 / Review (internal gate wins the money)' {
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'colleague@contoso.com'; $ctx.ForwardingIsExternal = $false
+        $ctx.AnnualCost = 200; $ctx.EmailIntensity = 'Low'; $ctx.DeliverAndForward = $false
+        $ctx.EmailTotal = 10; $ctx.LastSignIn = '2026-01-01'; $ctx.IsDormant = $false
+        $ctx.IsLitigationHold = $true
+        $rec = (Invoke-Scenarios -Scenarios @($script:s135gate) -Context $ctx -TenantContext $script:gateTenant) | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+    }
+}

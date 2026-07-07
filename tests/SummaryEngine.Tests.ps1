@@ -538,3 +538,39 @@ Describe 'Export-DeltaReport money-cell parsing (culture-invariant, audit crit-g
         (ParseInv $csvOut[0].'Cost Delta (EUR)') | Should -Be 100.00
     }
 }
+
+Describe 'Build-ExecutiveSummary -- headline reconciliation' {
+
+    It 'surfaces an OTHER SAVINGS row so Tier 1 + Tier 2 + Other equals Estimated Optimization Potential' {
+        # A Compliance-Gap-primary row that also carries a secondary reclaim: its savings sit
+        # in the headline total but in NEITHER tier subtotal (Tier 1 by category, Tier 2
+        # excludes 'Compliance Gap'). The reconciliation row must capture that remainder.
+        $rows = @(
+            (New-MockUserRow -UPN 'dormant@c.com'   -AnnualCost 400 -Savings 400 -Category 'Dormant')          # Tier 1
+            (New-MockUserRow -UPN 'rightsize@c.com'  -AnnualCost 300 -Savings 100 -Category 'EXO Right-Sizing')  # Tier 2
+            (New-MockUserRow -UPN 'compgap@c.com'    -AnnualCost 200 -Savings  60 -Category 'Compliance Gap')     # residual
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $optPot = $result | Where-Object { $_.Category -eq 'Estimated Optimization Potential' }
+        $tier1  = $result | Where-Object { $_.Category -eq 'TIER 1 SUBTOTAL' }
+        $tier2  = $result | Where-Object { $_.Category -eq 'TIER 2 SUBTOTAL' }
+        $other  = $result | Where-Object { $_.Category -like 'OTHER SAVINGS*' }
+
+        $tier1.'Annual Amount (EUR)' | Should -Be 400
+        $tier2.'Annual Amount (EUR)' | Should -Be 100
+        $other | Should -Not -BeNullOrEmpty
+        $other.'Annual Amount (EUR)' | Should -Be 60
+        # The flagship number provably adds up (no pool in this fixture).
+        ($tier1.'Annual Amount (EUR)' + $tier2.'Annual Amount (EUR)' + $other.'Annual Amount (EUR)') |
+            Should -Be $optPot.'Annual Amount (EUR)'
+    }
+
+    It 'emits no OTHER SAVINGS row when the tier subtotals already reconcile' {
+        $rows = @(
+            (New-MockUserRow -UPN 'dormant@c.com'  -AnnualCost 400 -Savings 400 -Category 'Dormant')
+            (New-MockUserRow -UPN 'rightsize@c.com' -AnnualCost 300 -Savings 100 -Category 'EXO Right-Sizing')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        ($result | Where-Object { $_.Category -like 'OTHER SAVINGS*' }) | Should -BeNullOrEmpty
+    }
+}

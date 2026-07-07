@@ -397,3 +397,53 @@ Describe 'Build-UserContext' {
         }
     }
 }
+
+Describe 'Build-UserContext -- forwarding target external/internal classification' {
+    It 'defaults ForwardingIsExternal true when there is no forward target' {
+        $ski = New-MockSkuInventoryData
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+            -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        $ctx.ForwardingIsExternal | Should -BeTrue
+    }
+
+    It 'classifies an SMTP target that is not a known tenant mailbox as external' {
+        $ski = New-MockSkuInventoryData
+        $ski.LkpForwardingTarget = @{ 'user@contoso.com' = 'outside@othertenant.com' }
+        $ski.LkpSmtpToUpn = @{ 'user@contoso.com' = 'user@contoso.com' }
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+            -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        $ctx.ForwardingIsExternal | Should -BeTrue
+    }
+
+    It 'classifies a target that resolves to a tenant mailbox (LkpSmtpToUpn hit) as internal' {
+        $ski = New-MockSkuInventoryData
+        $ski.LkpForwardingTarget = @{ 'user@contoso.com' = 'colleague@contoso.com' }
+        $ski.LkpSmtpToUpn = @{ 'colleague@contoso.com' = 'colleague@contoso.com' }
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+            -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        $ctx.ForwardingIsExternal | Should -BeFalse
+    }
+
+    It 'matches the tenant-mailbox SMTP case-insensitively (LkpSmtpToUpn keys are lowercased)' {
+        $ski = New-MockSkuInventoryData
+        $ski.LkpForwardingTarget = @{ 'user@contoso.com' = 'Colleague@Contoso.com' }
+        $ski.LkpSmtpToUpn = @{ 'colleague@contoso.com' = 'colleague@contoso.com' }
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+            -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        $ctx.ForwardingIsExternal | Should -BeFalse
+    }
+
+    It 'classifies an unresolved GUID target (internal directory recipient) as internal' {
+        $ski = New-MockSkuInventoryData
+        $ski.LkpForwardingTarget = @{ 'user@contoso.com' = '12345678-1234-1234-1234-1234567890ab' }
+        $ski.LkpSmtpToUpn = @{}
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+            -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        $ctx.ForwardingIsExternal | Should -BeFalse
+    }
+}

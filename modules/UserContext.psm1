@@ -285,6 +285,19 @@ function Build-UserContext {
     $ctx.AutoExpandingArchive = if ($SkuInventoryData.LkpAutoExpandingArchive.ContainsKey($upn)) { $SkuInventoryData.LkpAutoExpandingArchive[$upn] } else { $false }
     $ctx.ForwardingTarget  = if ($SkuInventoryData.LkpForwardingTarget.ContainsKey($upn)) { $SkuInventoryData.LkpForwardingTarget[$upn] } else { "" }
     $ctx.DeliverAndForward = if ($SkuInventoryData.LkpDeliverAndForward.ContainsKey($upn)) { $SkuInventoryData.LkpDeliverAndForward[$upn] } else { $false }
+    # Classify the forward target as external vs internal so 135-ForwardingMailbox only books
+    # the full license as recoverable savings when the "convert to a free Mail Contact" path
+    # actually applies (external target). Internal when: the target is an unresolved directory
+    # recipient (GUID form of ForwardingAddress -- always an internal object), or its SMTP
+    # resolves to a known tenant mailbox (LkpSmtpToUpn). Anything else stays external (miss =
+    # external), matching the pre-gate reclaim behaviour for genuinely external forwards.
+    $ctx.ForwardingIsExternal = $true
+    if ($ctx.ForwardingTarget -ne "") {
+        $fwdLower = $ctx.ForwardingTarget.Trim().ToLower()
+        $isGuidTarget = $fwdLower -match '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        $resolvesInternal = $SkuInventoryData.LkpSmtpToUpn -and $SkuInventoryData.LkpSmtpToUpn.ContainsKey($fwdLower)
+        if ($isGuidTarget -or $resolvesInternal) { $ctx.ForwardingIsExternal = $false }
+    }
 
     # ── Admin roles ──
     $adminRolesStr = ""; $isAdmin = $false
