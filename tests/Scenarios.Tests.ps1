@@ -10235,7 +10235,26 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         $script:s026    = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
         $script:s070nha = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
         $script:s100nha = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:s095nha = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:s175nha = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        $script:s220nha = $script:allScenarios | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }
+        $script:s240nha = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }
         $script:nhaTenant = New-TestTenantContext
+
+        # New-StubScenario is defined in an earlier Describe's BeforeAll and leaks via
+        # script scope (Pester runs Describes in file order). Define a local fallback so
+        # these tests still run under a -TestName/tag filter that excludes that block.
+        if (-not (Get-Command New-StubScenario -ErrorAction SilentlyContinue)) {
+            function script:New-StubScenario {
+                param([string]$Tag, [int]$Priority = 1)
+                $sb = {
+                    param($ctx, $pr, $tenant)
+                    $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Savings = 100; $r.Tier = 1; $r.Confidence = 'High'
+                    return $r
+                }.GetNewClosure()
+                return @{ Tag = $Tag; Category = "Stub $Tag"; Tier = 1; Confidence = 'High'; Priority = $Priority; DependsOn = @(); Evaluate = $sb }
+            }
+        }
     }
 
     It 'Fires NON_HUMAN_ADDON on a shared mailbox holding Copilot, booking the full add-on cost' {
@@ -10347,5 +10366,72 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         $results = Invoke-Scenarios -Scenarios @($script:s026, $s160) -Context $ctx -TenantContext $script:nhaTenant
         @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }).Count | Should -Be 1
         @($results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }).Count | Should -Be 0 -Because 'the only non-room SKU was already claimed by 026'
+    }
+
+    It '100 COPILOT_PREREQUISITE defers to 026 (no "assign a base or reallocate" that contradicts removal), chained' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('Microsoft_365_Copilot')   # Copilot, no qualifying base
+        $solo = Invoke-Scenarios -Scenarios @($script:s100nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($solo | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }).Count | Should -Be 1 -Because 'the deference test is only meaningful if 100 would otherwise fire the prerequisite'
+        $chained = Invoke-Scenarios -Scenarios @($script:s026, $script:s100nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }).Count | Should -Be 1
+        @($chained | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }).Count | Should -Be 0 -Because '026 owns the Copilot seat; prerequisite advice would contradict its removal rec'
+    }
+
+    It '100 AI_ADDON_OVERLAP defers to 026 (recap-overlap premise is void once Copilot is removed), chained' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_Teams_Premium')
+        $ctx.TeamsMeetingsOrganized = 0
+        $solo = Invoke-Scenarios -Scenarios @($script:s100nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($solo | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }).Count | Should -Be 1 -Because 'the deference test is only meaningful if 100 would otherwise flag the Teams Premium overlap'
+        $chained = Invoke-Scenarios -Scenarios @($script:s026, $script:s100nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' -and $_.Metadata.FlaggedSkus -contains 'Microsoft_365_Copilot' }).Count | Should -Be 1
+        @($chained | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }).Count | Should -Be 0 -Because '026 removes Copilot, so "Copilot covers Recap" no longer justifies removing Teams Premium'
+    }
+
+    It '095-Shelfware defers to 026 on a shared-mailbox Visio add-on (single-claimant), chained' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('EXCHANGESTANDARD', 'VISIOCLIENT')
+        $solo = Invoke-Scenarios -Scenarios @($script:s095nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($solo | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Metadata.FlaggedSkus -contains 'VISIOCLIENT' }).Count | Should -Be 1 -Because 'the deference test is only meaningful if 095 would otherwise claim VISIOCLIENT'
+        $chained = Invoke-Scenarios -Scenarios @($script:s026, $script:s095nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' -and $_.Metadata.FlaggedSkus -contains 'VISIOCLIENT' }).Count | Should -Be 1
+        @($chained | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Metadata.FlaggedSkus -contains 'VISIOCLIENT' }).Count | Should -Be 0 -Because '026 claimed VISIOCLIENT first (Priority 26 < 95)'
+    }
+
+    It '240-PowerBIProWaste defers to 026 on a shared-mailbox Power BI Pro next to E5 (single-claimant), chained' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO')
+        $solo = Invoke-Scenarios -Scenarios @($script:s240nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($solo | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }).Count | Should -Be 1 -Because 'the deference test is only meaningful if 240 would otherwise claim POWER_BI_PRO'
+        $chained = Invoke-Scenarios -Scenarios @($script:s026, $script:s240nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }).Count | Should -Be 1
+        @($chained | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }).Count | Should -Be 0 -Because '026 claimed POWER_BI_PRO first (Priority 26 < 240)'
+    }
+
+    It '220-VisioSeeded defers to 026 on a shared-mailbox Visio Plan 1 next to a seeded suite (single-claimant), chained' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1')
+        $solo = Invoke-Scenarios -Scenarios @($script:s220nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($solo | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }).Count | Should -Be 1 -Because 'the deference test is only meaningful if 220 would otherwise claim VISIOONLINE_PLAN1'
+        $chained = Invoke-Scenarios -Scenarios @($script:s026, $script:s220nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' -and $_.Metadata.FlaggedSkus -contains 'VISIOONLINE_PLAN1' }).Count | Should -Be 1
+        @($chained | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }).Count | Should -Be 0 -Because '026 claimed VISIOONLINE_PLAN1 first (Priority 26 < 220)'
+    }
+
+    It '175-PowerBIReview defers to 026 on a shared-mailbox PPU + Pro overlap (single-claimant), chained' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('EXCHANGESTANDARD', 'PBI_PREMIUM_PER_USER', 'POWER_BI_PRO')
+        $solo = Invoke-Scenarios -Scenarios @($script:s175nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($solo | Where-Object { $_.Tag -eq 'PBI_OVERLAP' -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }).Count | Should -Be 1 -Because '175 Path 3 would otherwise claim the redundant Pro'
+        $chained = Invoke-Scenarios -Scenarios @($script:s026, $script:s175nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }).Count | Should -Be 1
+        @($chained | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 0 -Because '026 claimed the Power BI SKUs first (Priority 26 < 175)'
     }
 }

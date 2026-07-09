@@ -32,6 +32,17 @@
         if ($hasCopilotProd -or $hasCopilotBusiness -or $hasCopilotAny) {
             $copilotVariant = if ($hasCopilotBusiness) { "M365 Copilot (Business)" } else { "M365 Copilot" }
 
+            # Identify the held Copilot SKU up front so BOTH the prerequisite gate and the
+            # 3-tier pipeline can check whether 026-NonHumanAddon (Priority 26) already claimed
+            # this seat on a shared/room/equipment account. A non-human account with Copilot but
+            # no qualifying base must NOT be told to "assign a base or reallocate" (026 already
+            # recommended removing the seat), and the pipeline must not re-book it.
+            $copilotSku = $ctx.SkuList | Where-Object { $_ -in ($copilotProductivitySkus + $copilotBusinessSkus) } | Select-Object -First 1
+            if (-not $copilotSku) {
+                $copilotSku = $ctx.SkuList | Where-Object { $_ -match 'COPILOT' -and $_ -notin $copilotStudioSkus -and $_ -notin $copilotSecuritySkus } | Select-Object -First 1
+            }
+            $copilotClaimedByNonHuman = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON') -Sku $copilotSku
+
             # Prerequisite check: Copilot requires a SKU on Microsoft's documented qualifying-plan
             # list (data-driven via CopilotQualifyingSkus) -- NOT merely "any paid non-Copilot SKU".
             # Paid-but-non-qualifying SKUs (standalone EMS/Intune, standalone Entra P1/P2, Windows,
@@ -47,24 +58,19 @@
             $copilotQualifyingSkus = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('CopilotQualifyingSkus')) { $tenant.SkuData.CopilotQualifyingSkus } else { New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase) }
             $hasValidBase = @($ctx.SkuList | Where-Object { $copilotQualifyingSkus.Contains($_) }).Count -gt 0
             if (-not $hasValidBase) {
-                $rec = [Recommendation]::new()
-                $rec.Tag = 'COPILOT_PREREQUISITE'; $rec.Category = 'Copilot Adoption'
-                $rec.Text = "$copilotVariant assigned but no qualifying base license detected. Copilot requires at least one paid M365/O365 plan (E1-E5, F1/F3, Business Basic/Standard/Premium, Education A1-A5, Apps, or standalone Exchange/SharePoint/Teams). Consider assigning a qualifying base license, or reallocate the Copilot license."
-                $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
-                $results.Add($rec)
-            } else {
-                # -- 3-tier adoption pipeline --
-                $copilotSku = $ctx.SkuList | Where-Object { $_ -in ($copilotProductivitySkus + $copilotBusinessSkus) } | Select-Object -First 1
-                if (-not $copilotSku) {
-                    $copilotSku = $ctx.SkuList | Where-Object { $_ -match 'COPILOT' -and $_ -notin $copilotStudioSkus -and $_ -notin $copilotSecuritySkus } | Select-Object -First 1
+                # Skip the prerequisite advice when 026-NonHumanAddon already owns this seat on a
+                # non-human account -- "assign a base or reallocate" contradicts 026's removal rec.
+                if (-not $copilotClaimedByNonHuman) {
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'COPILOT_PREREQUISITE'; $rec.Category = 'Copilot Adoption'
+                    $rec.Text = "$copilotVariant assigned but no qualifying base license detected. Copilot requires at least one paid M365/O365 plan (E1-E5, F1/F3, Business Basic/Standard/Premium, Education A1-A5, Apps, or standalone Exchange/SharePoint/Teams). Consider assigning a qualifying base license, or reallocate the Copilot license."
+                    $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
+                    $results.Add($rec)
                 }
+            } else {
+                # -- 3-tier adoption pipeline -- ($copilotSku / $copilotClaimedByNonHuman hoisted above)
                 $copilotPrice = Get-SkuMonthlyPrice $copilotSku
                 $copilotAnnual = [math]::Round($copilotPrice * 12, 2)
-
-                # Defer to 026-NonHumanAddon: on a shared/room/equipment account it already
-                # claimed this Copilot seat with recipient-type certainty (Priority 26 < 100).
-                # Re-assessing (RECLAIM/WATCHLIST) here would double-count the same seat.
-                $copilotClaimedByNonHuman = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON') -Sku $copilotSku
 
                 # Check Copilot usage from report
                 $copilotRow = $ctx.CopilotUsage
@@ -154,7 +160,11 @@
             if ($hasTeamsPremium) {
                 $_tpClaimedByShelfware = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON') -Sku $matchedTeamsPremiumSku
             }
-            if ($hasTeamsPremium -and ($hasCopilotProd -or $hasCopilotBusiness)) {
+            # Skip when 026-NonHumanAddon already claimed the Copilot seat: the "Copilot natively
+            # includes Teams Intelligent Recap" premise is void once Copilot itself is recommended
+            # for removal, so this overlap rec would contradict 026. An unused Teams Premium on the
+            # same non-human account is still surfaced by 095-Shelfware (INACTIVE_ADDON).
+            if ($hasTeamsPremium -and ($hasCopilotProd -or $hasCopilotBusiness) -and -not $copilotClaimedByNonHuman) {
                 $tpCost = Get-SkuMonthlyPrice $matchedTeamsPremiumSku
                 $tpAnnual = [math]::Round($tpCost * 12, 2)
                 if ($ctx.TeamsMeetingsOrganized -eq 0) {

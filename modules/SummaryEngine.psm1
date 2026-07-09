@@ -680,6 +680,8 @@ function Export-OptimizationSummaryText {
     $adminReviewCount         = & $catCount   "Admin Review"
     $forwardingSav            = & $catSavings "Forwarding Mailbox"
     $forwardingCount          = & $catCount   "Forwarding Mailbox"
+    $nonHumanAddonSav         = & $catSavings "Non-Human Add-On"
+    $nonHumanAddonCount       = & $catCount   "Non-Human Add-On"
 
     # ── Inactive mailbox count ──
     $inactiveMailboxCount = @($UserRows | Where-Object {
@@ -873,6 +875,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Device account / Stale Intune device reclaim     : $E$($deviceAcctSav.ToString('N2'))  ($deviceAcctCount users)")
     [void]$sb.AppendLine("    Admin review (admin on paid productivity SKU)     : $E$($adminReviewSav.ToString('N2'))  ($adminReviewCount users)")
     [void]$sb.AppendLine("    Forwarding mailbox                                : $E$($forwardingSav.ToString('N2'))  ($forwardingCount users)")
+    [void]$sb.AppendLine("    Non-human add-on (Copilot/Visio/PBI/Project)      : $E$($nonHumanAddonSav.ToString('N2'))  ($nonHumanAddonCount users)")
     $staleSignInSav   = & $catSavings "Stale Sign-In"
     $staleSignInCount = & $catCount   "Stale Sign-In"
     [void]$sb.AppendLine("    Stale Sign-In (workload activity, no recent SI)   : $E$($staleSignInSav.ToString('N2'))  ($staleSignInCount users)")

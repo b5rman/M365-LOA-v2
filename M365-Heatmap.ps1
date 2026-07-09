@@ -284,6 +284,9 @@ $categorySkuPattern = @{
     'Inactive Add-On'        = '(?i)Visio|Project|Planner|Power BI|Teams Premium'
     'Inactive Add-On Review' = '(?i)Visio|Project|Planner|Power BI|Teams Premium'
     'Premium Add-On Review'  = '(?i)Visio|Project|Planner|Power BI|Teams Premium'
+    # 026 flags an interactive add-on (Copilot/Visio/Power BI/Project) on a non-human account;
+    # attribute the reclaim to that specific add-on SKU, not split across the account's licenses.
+    'Non-Human Add-On'       = '(?i)Copilot|Visio|Project|Power BI'
     # Duplicate/overlap savings → M365/O365/standalone product SKUs (not CPC)
     'Duplicate Coverage'     = '(?i)Microsoft 365|Office 365|Business|Exchange|SharePoint|Visio|Project|Power BI|Entra|Intune|Defender|Teams Premium'
     'Duplicate Assignment'   = '(?i)Microsoft 365|Office 365|Business|Exchange|SharePoint|Visio|Project|Power BI|Entra|Intune|Defender|Teams Premium'
