@@ -1717,8 +1717,10 @@ function formatRec(raw, tags) {
   if (parts.length === 0) return escHtml(raw);
   const items = parts.map((p, i) => {
     const tag = (i < tagArr.length) ? tagArr[i] : null;
-    // Skip COPILOT_ACTIVE segments (informational, no card needed)
-    if (tag === 'COPILOT_ACTIVE') return '';
+    // COPILOT_ACTIVE renders like any other segment. It was previously skipped as
+    // "informational, no card needed", but a PURE Copilot-Active user then got a blank
+    // assessment pane (raw text non-empty, so the no-text fallback never fired) and the
+    // one useful sentence ("active in: Teams, Word") was hidden from the per-user view.
 
     const cleaned = cleanBody(p.trim());
     const { body, amount } = extractAmount(cleaned);
