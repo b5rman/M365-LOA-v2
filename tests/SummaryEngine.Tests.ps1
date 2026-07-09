@@ -576,6 +576,115 @@ Describe 'Build-ExecutiveSummary -- headline reconciliation' {
 }
 
 # ════════════════════════════════════════════════════════════════
+# Copilot adoption -- tag-based counting (not primary-category-only)
+# ════════════════════════════════════════════════════════════════
+
+Describe 'Copilot adoption -- tag-based counting (not primary-category-only)' {
+    It 'Counts a Copilot Active user whose primary category is a higher-priority finding (undercounting bug)' {
+        # 100-CopilotAdoption's Priority (100) loses the primary-category slot to a
+        # higher-priority scenario (e.g. 070-DuplicateDetection, Priority 70) whenever both
+        # fire on the same user -- COPILOT_ACTIVE still lands in 'All Tags' as a secondary
+        # tag. $catCount (primary-category-only) makes such a user invisible to the Copilot
+        # adoption rows; $tagCount (structured 'All Tags' union) must not.
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -Category 'Duplicate Coverage' -Savings 50 -Tags 'DUPLICATE;COPILOT_ACTIVE')
+            (New-MockUserRow -UPN 'b@c.com' -Category 'Copilot Active' -Tags 'COPILOT_ACTIVE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $activeRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Active Users (Copilot usage detected)' }
+        $activeRow.Users | Should -Be 2
+    }
+
+    It 'Total Copilot Holders reflects the tag-based union across Active/Watchlist/Reclaim, not just primary-category winners' {
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -Category 'Duplicate Coverage' -Savings 50 -Tags 'DUPLICATE;COPILOT_ACTIVE')
+            (New-MockUserRow -UPN 'b@c.com' -Category 'Admin Review' -Tags 'ADMIN_REVIEW;COPILOT_WATCHLIST')
+            (New-MockUserRow -UPN 'c@c.com' -Category 'Copilot Reclaim' -Savings 300 -Tags 'COPILOT_RECLAIM')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $totalRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Total Copilot Holders' }
+        $totalRow.Users | Should -Be 3
+    }
+
+    It 'Watchlist and Reclaim rows also count secondary-tag holders (regression companion to Active)' {
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -Category 'Admin Review' -Tags 'ADMIN_REVIEW;COPILOT_WATCHLIST')
+            (New-MockUserRow -UPN 'b@c.com' -Category 'Never Signed In' -Savings 100 -Tags 'NEVER_SIGNED_IN;COPILOT_RECLAIM')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $watchRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Watchlist (zero Copilot, active M365)' }
+        $reclaimRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (zero Copilot, zero M365)' }
+        $watchRow.Users | Should -Be 1
+        $reclaimRow.Users | Should -Be 1
+    }
+
+    It 'Export-OptimizationSummaryText COPILOT RECLAIM PIPELINE section counts by tag, not primary category' {
+        # CodeRabbit's follow-up on this same undercount: the .txt narrative's standalone
+        # "COPILOT RECLAIM PIPELINE" section (a pure adoption dashboard, mirroring the CSV's
+        # 'Copilot' tier) reused the same primary-category-only $copilotActive/$copilotAtRisk/
+        # $copilotReclaim variables that also feed reconciled Tier-1/Cost-Analysis subtotals.
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -Category 'Duplicate Coverage' -Savings 50 -Tags 'DUPLICATE;COPILOT_ACTIVE')
+            (New-MockUserRow -UPN 'b@c.com' -Category 'Admin Review' -Tags 'ADMIN_REVIEW;COPILOT_WATCHLIST')
+        )
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'CPPIPE01'
+        $content = Get-Content $outPath -Raw
+        $content | Should -Match 'KEEP \(active usage\)\s*:\s*1\b'
+        $content | Should -Match 'WATCHLIST \(at risk\)\s*:\s*1\b'
+    }
+
+    It 'Tier 1 "Copilot Reclaim" row and its subtotal stay primary-category-based (must NOT double-count a secondary tag)' {
+        # Unlike the standalone Copilot tier/pipeline (pure informational dashboards), Tier 1's
+        # own "Copilot Reclaim" row is a genuine partition member of the reconciled Tier 1
+        # subtotal -- exactly like every sibling category row (Dormant, Disabled Account, etc).
+        # If a user's PRIMARY category is something else (here: Admin Review, Tier 2) but they
+        # also carry a secondary COPILOT_RECLAIM tag, switching this row to tag-based counting
+        # would double-book their savings into BOTH Tier 2 (via their real primary) and Tier 1
+        # (via the secondary tag) -- breaking the Tier1+Tier2+Other+Pool reconciliation.
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -AnnualCost 300 -Category 'Admin Review' -Savings 100 -Tags 'ADMIN_REVIEW;COPILOT_RECLAIM')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $tier1CopilotRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Copilot Reclaim*' }
+        $tier1Sub = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -eq 'TIER 1 SUBTOTAL' }
+        $tier2Sub = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -eq 'TIER 2 SUBTOTAL' }
+        $tier1CopilotRow.Users | Should -Be 0 -Because 'the user''s PRIMARY category is Admin Review, not Copilot Reclaim'
+        $tier1Sub.'Annual Amount (EUR)' | Should -Be 0
+        $tier2Sub.'Annual Amount (EUR)' | Should -Be 100 -Because 'the 100 is already counted once via Admin Review -- must not also land in Tier 1'
+    }
+
+    It 'Standalone Copilot tier Reclaim/Watchlist savings show the tagged user''s full row amount when Copilot is a secondary tag (documented $tagSavings behavior, not inflation)' {
+        # $tagSavings (used elsewhere in this file too, e.g. E1_TO_BASIC) sums each distinct
+        # tagged user's WHOLE row savings once -- it does not attempt to attribute a
+        # per-tag slice of a multi-tag row. For a user whose primary category is already
+        # savings-bearing (e.g. Dormant, Tier 1) and who also carries a secondary
+        # COPILOT_RECLAIM tag, the standalone Copilot tier's informational Reclaim row
+        # shows that SAME full amount -- expected, not a double-count, since this row is
+        # never summed into any reconciled subtotal (unlike Tier 1's own Copilot Reclaim
+        # row, locked down in the previous test).
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'Dormant' -Savings 400 -Tags 'DORMANT;COPILOT_RECLAIM')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $copilotReclaimRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (zero Copilot, zero M365)' }
+        $copilotReclaimRow.'Annual Amount (EUR)' | Should -Be 400
+        $copilotReclaimRow.Users | Should -Be 1
+    }
+
+    It 'Export-OptimizationSummaryText COPILOT RECLAIM PIPELINE reclaim savings match the same tagged-user amount (CSV/txt agree)' {
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'Dormant' -Savings 400 -Tags 'DORMANT;COPILOT_RECLAIM')
+        )
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'CPPIPE02'
+        $content = Get-Content $outPath -Raw
+        $content | Should -Match 'RECLAIM \(no readiness\)\s*:\s*1\b'
+        $content | Should -Match 'Reclaim savings\s*:\s*.400[.,]00'
+    }
+}
+
+# ════════════════════════════════════════════════════════════════
 # Subscription alerts -- no fabricated day counts, no zero-seat noise
 # ════════════════════════════════════════════════════════════════
 

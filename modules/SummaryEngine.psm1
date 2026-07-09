@@ -364,11 +364,16 @@ function Build-ExecutiveSummary {
     & $addRow "Product" "External Sharing Review (DLP gap)" (& $tagCount @('EXTERNAL_SHARING')) "" ""
 
     # -- Copilot --
-    $cpTotal = (& $catCount "Copilot Active") + (& $catCount "Copilot At Risk") + (& $catCount "Copilot Reclaim")
+    # $catCount (primary-category-only) undercounts here: 100-CopilotAdoption (Priority 100)
+    # frequently loses the primary-category slot to a higher-priority scenario on the same
+    # user (e.g. 070-DuplicateDetection), so a genuine Copilot Active/Watchlist/Reclaim tag
+    # sat invisible in the secondary 'All Tags' column. $tagCount (the same structured-tag
+    # union the heatmap uses) counts every holder regardless of which scenario won primary.
+    $cpTotal = & $tagCount @('COPILOT_ACTIVE', 'COPILOT_WATCHLIST', 'COPILOT_RECLAIM')
     & $addRow "Copilot" "Total Copilot Holders" $cpTotal "" ""
-    & $addRow "Copilot" "Active Users (Copilot usage detected)" (& $catCount "Copilot Active") "" ""
-    & $addRow "Copilot" "Watchlist (zero Copilot, active M365)" (& $catCount "Copilot At Risk") (& $catSavings "Copilot At Risk") ""
-    & $addRow "Copilot" "Reclaim (zero Copilot, zero M365)" (& $catCount "Copilot Reclaim") (& $catSavings "Copilot Reclaim") ""
+    & $addRow "Copilot" "Active Users (Copilot usage detected)" (& $tagCount @('COPILOT_ACTIVE')) "" ""
+    & $addRow "Copilot" "Watchlist (zero Copilot, active M365)" (& $tagCount @('COPILOT_WATCHLIST')) (& $tagSavings @('COPILOT_WATCHLIST')) ""
+    & $addRow "Copilot" "Reclaim (zero Copilot, zero M365)" (& $tagCount @('COPILOT_RECLAIM')) (& $tagSavings @('COPILOT_RECLAIM')) ""
 
     # -- Cloud PC --
     & $addRow "Cloud PC" "Dormant Cloud PC (0 hours in 90 days)" (& $tagCount @('CPC_DORMANT','CPC_NEVER_SIGNED_IN')) "" ""
@@ -557,6 +562,20 @@ function Export-OptimizationSummaryText {
     $copilotAtRiskSav = & $catSavings "Copilot At Risk"
     $sharedMbxSav    = & $catSavings "Shared Mailbox"
     $duplicateSav    = (& $catSavings "Duplicate Coverage") + (& $catSavings "Overlapping License")
+
+    # $copilotReclaim/$copilotAtRisk/$copilotActive/$copilotReclaimSav/$copilotAtRiskSav above
+    # are primary-category-only BY DESIGN -- they are genuine partition members of the
+    # reconciled Tier 1 "Quick Wins" row and the "COST ANALYSIS" total (both sum by primary
+    # category; switching them to tag-based counting would double-book a user whose primary
+    # category is something else but who also carries a secondary Copilot tag). The standalone
+    # "COPILOT RECLAIM PIPELINE" section below is a pure adoption dashboard (mirrors the CSV's
+    # non-reconciled 'Copilot' tier) and gets its OWN tag-based counters so it agrees with that
+    # CSV section, without touching anything that feeds a reconciled subtotal.
+    $copilotActiveTag      = & $tagCount @('COPILOT_ACTIVE')
+    $copilotAtRiskTag      = & $tagCount @('COPILOT_WATCHLIST')
+    $copilotReclaimTag     = & $tagCount @('COPILOT_RECLAIM')
+    $copilotReclaimSavTag  = & $tagSavings @('COPILOT_RECLAIM')
+    $copilotAtRiskSavTag   = & $tagSavings @('COPILOT_WATCHLIST')
 
     # -- Tag-level counters (from the structured 'All Tags' column) --
     # Patterns that have no corresponding structured tag (pure rec-text sub-classifications
@@ -1053,19 +1072,22 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Entra Suite overlap          : $entraSuiteOverlap <- standalone P2/Governance redundant under Entra Suite")
     [void]$sb.AppendLine("")
 
-    # ── COPILOT RECLAIM PIPELINE ──
-    $copilotTotal = $copilotActive + $copilotAtRisk + $copilotReclaim + $copilotPrereq
-    $copilotProperly = $copilotActive + $copilotAtRisk + $copilotReclaim
+    # ── COPILOT RECLAIM PIPELINE ── (pure adoption dashboard -- uses the tag-based counters,
+    # NOT the primary-category $copilotActive/$copilotAtRisk/$copilotReclaim above, so this
+    # section agrees with the CSV's 'Copilot' tier for the same tenant. $copilotPrereq/
+    # $copilotStudioUsers are already tag-based.)
+    $copilotTotal = $copilotActiveTag + $copilotAtRiskTag + $copilotReclaimTag + $copilotPrereq
+    $copilotProperly = $copilotActiveTag + $copilotAtRiskTag + $copilotReclaimTag
     [void]$sb.AppendLine("COPILOT RECLAIM PIPELINE:")
     [void]$sb.AppendLine("  Total Copilot license holders  : $copilotTotal")
     [void]$sb.AppendLine("  +-- Properly licensed           : $copilotProperly")
-    [void]$sb.AppendLine("  +-- KEEP (active usage)         : $copilotActive <- Copilot activity detected across M365 apps")
-    [void]$sb.AppendLine("  +-- WATCHLIST (at risk)         : $copilotAtRisk <- zero Copilot activity but active in M365 workloads (enablement candidate)")
-    [void]$sb.AppendLine("  +-- RECLAIM (no readiness)      : $copilotReclaim <- zero Copilot AND zero workload activity; candidate for reassignment")
+    [void]$sb.AppendLine("  +-- KEEP (active usage)         : $copilotActiveTag <- Copilot activity detected across M365 apps")
+    [void]$sb.AppendLine("  +-- WATCHLIST (at risk)         : $copilotAtRiskTag <- zero Copilot activity but active in M365 workloads (enablement candidate)")
+    [void]$sb.AppendLine("  +-- RECLAIM (no readiness)      : $copilotReclaimTag <- zero Copilot AND zero workload activity; candidate for reassignment")
     [void]$sb.AppendLine("  +-- Prerequisite missing        : $copilotPrereq <- Copilot assigned without qualifying base license")
     [void]$sb.AppendLine("  +-- Copilot Studio              : $copilotStudioUsers <- admin/developer tool, separate from productivity Copilot")
-    [void]$sb.AppendLine("  Reclaim savings                : $E$($copilotReclaimSav.ToString('N2'))/yr  (immediate -- no usage, no readiness)")
-    [void]$sb.AppendLine("  Watchlist at-risk spend        : $E$($copilotAtRiskSav.ToString('N2'))/yr  (at-risk -- needs enablement or reclaim)")
+    [void]$sb.AppendLine("  Reclaim savings                : $E$($copilotReclaimSavTag.ToString('N2'))/yr  (immediate -- no usage, no readiness)")
+    [void]$sb.AppendLine("  Watchlist at-risk spend        : $E$($copilotAtRiskSavTag.ToString('N2'))/yr  (at-risk -- needs enablement or reclaim)")
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("  Power BI Pro (Premium Cap.)  : $pbiProReview <- consumers may use Free; creators/publishers still need Pro")
     [void]$sb.AppendLine("  Mailbox storage warnings     : $mailboxStorageWarn <- Plan 1/Plan 2 mailbox approaching storage limit")
