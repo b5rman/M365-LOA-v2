@@ -3,6 +3,59 @@
 
 using module .\Classes.psm1
 
+function Get-LoaSubscriptionAlertRows {
+    <#
+    .SYNOPSIS
+        Single source of truth for the subscription-lifecycle alert filter and its
+        no-fabricated-day-count / zero-seat-noise rules, shared by Build-ExecutiveSummary
+        and Export-OptimizationSummaryText (previously duplicated verbatim in both --
+        the exact drift risk that let the original 999-day-sentinel bug hide in two places).
+    .OUTPUTS
+        Array of PSCustomObject: PartNumber, Friendly, Status, IsTrial, HasKnownDate
+        (bool), DaysLeft (nullable int), Consumed, Prepaid. Each caller formats its own
+        display text from these fields.
+    #>
+    param(
+        [Parameter(Mandatory)][hashtable]$SkuInventoryData,
+        [Parameter()][array]$SubscribedSkus = @()
+    )
+    $rows = [System.Collections.Generic.List[PSCustomObject]]::new()
+    if (-not $SkuInventoryData.ContainsKey('LkpSubscription') -or -not $SkuInventoryData.LkpSubscription) { return $rows }
+
+    $_knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL)'
+    foreach ($partNum in $SkuInventoryData.LkpSubscription.Keys) {
+        # Skip tenant-level capacity SKUs (Dataverse, etc.) and free/trial SKUs
+        $skuObj = $SubscribedSkus | Where-Object { $_.SkuPartNumber -eq $partNum } | Select-Object -First 1
+        if ($skuObj -and $skuObj.AppliesTo -eq 'Company') { continue }
+        if ($_knownFreeRx.IsMatch($partNum)) { continue }
+        $sub = $SkuInventoryData.LkpSubscription[$partNum]
+        # Suspended/LockedOut/Expired subs never carry a NextLifecycle date (SkuInventory.psm1's
+        # Add-SubscriptionToLifecycleMap only aggregates it for active-status subs), so there is
+        # no real countdown to report. DaysLeft stays $null rather than a fabricated 999 --
+        # a downstream renderer must never invent a day count that doesn't exist.
+        $hasKnownDate = [bool]$sub.NextLifecycle
+        $daysLeft = if ($hasKnownDate) { try { [int]((Get-Date $sub.NextLifecycle) - (Get-Date)).TotalDays } catch { $hasKnownDate = $false; $null } } else { $null }
+        if (-not (($hasKnownDate -and $daysLeft -le 90) -or $sub.Status -ne 'Enabled')) { continue }
+        $consumed = if ($skuObj) { [int]$skuObj.ConsumedUnits } else { 0 }
+        # No known date AND nobody assigned = nothing actionable -- pure noise (e.g. a
+        # Suspended department add-on with zero consumed seats). A row with assigned
+        # seats stays even without a date (users are about to lose access, still real).
+        if (-not $hasKnownDate -and $consumed -le 0) { continue }
+        $prepaid = if ($skuObj) { $skuObj.PrepaidUnits.Enabled + $skuObj.PrepaidUnits.Warning } else { 0 }
+        $rows.Add([PSCustomObject]@{
+            PartNumber   = $partNum
+            Friendly     = Resolve-SkuFriendlyName $partNum
+            Status       = $sub.Status
+            IsTrial      = [bool]$sub.IsTrial
+            HasKnownDate = $hasKnownDate
+            DaysLeft     = $daysLeft
+            Consumed     = $consumed
+            Prepaid      = $prepaid
+        })
+    }
+    return $rows
+}
+
 function Build-ExecutiveSummary {
     <#
     .SYNOPSIS
@@ -355,36 +408,13 @@ function Build-ExecutiveSummary {
     & $addRow "Posture" "Compliance: E5-equivalent" $compE5 "" ""
 
     # -- Subscription Alerts --
-    if ($SkuInventoryData.LkpSubscription) {
-        $_knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL)'
-        foreach ($partNum in $SkuInventoryData.LkpSubscription.Keys) {
-            # Skip tenant-level capacity SKUs (Dataverse, etc.) and free/trial SKUs
-            $skuObj = $SubscribedSkus | Where-Object { $_.SkuPartNumber -eq $partNum } | Select-Object -First 1
-            if ($skuObj -and $skuObj.AppliesTo -eq 'Company') { continue }
-            if ($_knownFreeRx.IsMatch($partNum)) { continue }
-            $sub = $SkuInventoryData.LkpSubscription[$partNum]
-            # Suspended/LockedOut/Expired subs never carry a NextLifecycle date (SkuInventory.psm1's
-            # Add-SubscriptionToLifecycleMap only aggregates it for active-status subs), so there is
-            # no real countdown to report. $daysLeft stays $null rather than a fabricated 999 --
-            # a downstream renderer must never invent a day count that doesn't exist.
-            $hasKnownDate = [bool]$sub.NextLifecycle
-            $daysLeft = if ($hasKnownDate) { try { [int]((Get-Date $sub.NextLifecycle) - (Get-Date)).TotalDays } catch { $hasKnownDate = $false; $null } } else { $null }
-            if (($hasKnownDate -and $daysLeft -le 90) -or $sub.Status -ne 'Enabled') {
-                $consumed = if ($skuObj) { [int]$skuObj.ConsumedUnits } else { 0 }
-                # No known date AND nobody assigned = nothing actionable -- pure noise (e.g. a
-                # Suspended department add-on with zero consumed seats). A row with assigned
-                # seats stays even without a date (users are about to lose access, still real).
-                if (-not $hasKnownDate -and $consumed -le 0) { continue }
-                $friendly = Resolve-SkuFriendlyName $partNum
-                $prepaid = if ($skuObj) { $skuObj.PrepaidUnits.Enabled + $skuObj.PrepaidUnits.Warning } else { 0 }
-                $seats = "$consumed/$prepaid"
-                # '(Trial)' marker lets the heatmap split warning-tier (trial/suspended)
-                # from informational-tier (healthy auto-renewal) without a schema change
-                $statusDisplay = if ($sub.IsTrial) { "$($sub.Status) (Trial)" } else { $sub.Status }
-                $daysDisplay = if ($hasKnownDate) { "${daysLeft}d" } else { 'N/A' }
-                & $addRow "Sub" $friendly $seats $statusDisplay $daysDisplay
-            }
-        }
+    foreach ($alert in (Get-LoaSubscriptionAlertRows -SkuInventoryData $SkuInventoryData -SubscribedSkus $SubscribedSkus)) {
+        $seats = "$($alert.Consumed)/$($alert.Prepaid)"
+        # '(Trial)' marker lets the heatmap split warning-tier (trial/suspended)
+        # from informational-tier (healthy auto-renewal) without a schema change
+        $statusDisplay = if ($alert.IsTrial) { "$($alert.Status) (Trial)" } else { $alert.Status }
+        $daysDisplay = if ($alert.HasKnownDate) { "$($alert.DaysLeft)d" } else { 'N/A' }
+        & $addRow "Sub" $alert.Friendly $seats $statusDisplay $daysDisplay
     }
 
     # -- Disclaimer --
@@ -711,31 +741,12 @@ function Export-OptimizationSummaryText {
 
     # ── Subscription warnings ──
     $subWarnings = [System.Collections.Generic.List[string]]::new()
-    $_knownFreeRxTxt = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL)'
-    if ($SkuInventoryData.ContainsKey('LkpSubscription') -and $SkuInventoryData.LkpSubscription) {
-        foreach ($partNum in $SkuInventoryData.LkpSubscription.Keys) {
-            # Skip tenant-level capacity SKUs and free/trial SKUs
-            $skuObj = $SubscribedSkus | Where-Object { $_.SkuPartNumber -eq $partNum } | Select-Object -First 1
-            if ($skuObj -and $skuObj.AppliesTo -eq 'Company') { continue }
-            if ($_knownFreeRxTxt.IsMatch($partNum)) { continue }
-            $sub = $SkuInventoryData.LkpSubscription[$partNum]
-            # KEEP-IN-SYNC with the identical noise-reduction logic in Build-ExecutiveSummary
-            # above -- Suspended/LockedOut/Expired subs never carry a NextLifecycle date, so
-            # $daysLeft stays $null instead of a fabricated 999.
-            $hasKnownDate = [bool]$sub.NextLifecycle
-            $daysLeft = if ($hasKnownDate) { try { [int]((Get-Date $sub.NextLifecycle) - (Get-Date)).TotalDays } catch { $hasKnownDate = $false; $null } } else { $null }
-            if (($hasKnownDate -and $daysLeft -le 90) -or $sub.Status -ne 'Enabled') {
-                $consumed = if ($skuObj) { [int]$skuObj.ConsumedUnits } else { 0 }
-                # No known date AND nobody assigned = nothing actionable -- pure noise.
-                if (-not $hasKnownDate -and $consumed -le 0) { continue }
-                $friendly = Resolve-SkuFriendlyName $partNum
-                if ($hasKnownDate) {
-                    $subWarnings.Add("  $friendly`: $($sub.Status), ${daysLeft}d remaining")
-                } else {
-                    $userWord = if ($consumed -eq 1) { 'user' } else { 'users' }
-                    $subWarnings.Add("  $friendly`: $($sub.Status), no renewal date ($consumed $userWord assigned)")
-                }
-            }
+    foreach ($alert in (Get-LoaSubscriptionAlertRows -SkuInventoryData $SkuInventoryData -SubscribedSkus $SubscribedSkus)) {
+        if ($alert.HasKnownDate) {
+            $subWarnings.Add("  $($alert.Friendly)`: $($alert.Status), $($alert.DaysLeft)d remaining")
+        } else {
+            $userWord = if ($alert.Consumed -eq 1) { 'user' } else { 'users' }
+            $subWarnings.Add("  $($alert.Friendly)`: $($alert.Status), no renewal date ($($alert.Consumed) $userWord assigned)")
         }
     }
 

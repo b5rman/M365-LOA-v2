@@ -778,7 +778,11 @@ $subAlerts = @($summaryRows | Where-Object { $_.'Tier' -eq 'Sub' } | ForEach-Obj
     }
     # Rows with no known date are the most urgent (LockedOut/Suspended with users still
     # assigned -- access is already gone or going), so sort them ahead of any dated row.
-} | Sort-Object { if ($null -eq $_.days) { -1 } else { $_.days } })
+    # Two-part key (group flag, then real days): a single "-1 sentinel" key would put a
+    # genuinely-expired dated row (days e.g. -5) ahead of an unknown-date row, since
+    # -5 < -1 -- the group flag guarantees unknown-date rows sort first regardless of how
+    # negative a real day value goes.
+} | Sort-Object { if ($null -eq $_.days) { 0 } else { 1 } }, { if ($null -eq $_.days) { 0 } else { $_.days } })
 
 # ── Department list for filter ───────────────────────────────────────────────
 $allDepts = @($userData | Where-Object { $_.Dept -and $_.Dept -ne '(No Department)' } | ForEach-Object { $_.Dept } | Sort-Object -Unique)

@@ -254,4 +254,20 @@ Describe 'M365-Heatmap.ps1 -- subscription alerts (no fabricated day counts, Loc
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'sub-badge') -SummaryRows $summaryRows
         $html | Should -BeLike "*isLocked ? 'Locked Out'*"
     }
+
+    It 'Sorts an unknown-date row ahead of a genuinely-expired dated row (a -1 sentinel would get this backwards)' {
+        # A -1 sentinel for "unknown date" breaks once a real dated row goes more negative
+        # than -1 (e.g. a Warning-status sub whose date lapsed 5 days ago) -- it would sort
+        # BEFORE the unknown-date row despite the unknown-date row being equally/more urgent.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '0')
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Sub'; Category = 'Expired Warning Sub'; Users = '3/10'; 'Annual Amount (EUR)' = 'Warning'; 'Pct of Spend' = '-5d' }
+            [PSCustomObject]@{ Tier = 'Sub'; Category = 'Locked Out Sub'; Users = '22/0'; 'Annual Amount (EUR)' = 'LockedOut'; 'Pct of Spend' = 'N/A' }
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'sub-sort') -SummaryRows $summaryRows
+        $m = [regex]::Match($html, 'const SUB_ALERTS\s*=\s*(\[.*?\]);')
+        $m.Success | Should -BeTrue
+        $alerts = $m.Groups[1].Value | ConvertFrom-Json
+        $alerts[0].sku | Should -Be 'Locked Out Sub' -Because 'the unknown-date row must sort first regardless of how negative a real day value goes'
+    }
 }

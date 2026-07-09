@@ -494,10 +494,21 @@ if ($heatmapHtml) {
             if ($subAlerts.Count -gt 0) {
                 $alertItems = @()
                 foreach ($a in $subAlerts) {
+                    # $a.days is JSON null for a sub with no known lifecycle date (LockedOut/
+                    # Suspended never carry one) -- [string]$null + 'd' would silently produce
+                    # a bare "d", discarding the actionable "no renewal date (N users assigned)"
+                    # fact. Reconstruct the same wording SummaryEngine's .txt narrative uses.
+                    $daysText = if ($null -ne $a.days) {
+                        "$($a.days)d"
+                    } else {
+                        $consumed = if ($null -ne $a.consumed) { [int]$a.consumed } else { 0 }
+                        $userWord = if ($consumed -eq 1) { 'user' } else { 'users' }
+                        "no renewal date ($consumed $userWord assigned)"
+                    }
                     $alertItems += @{
                         sku    = $a.sku
                         status = $a.status
-                        days   = [string]$a.days + 'd'
+                        days   = $daysText
                     }
                 }
                 $result.subscriptionAlerts = $alertItems
