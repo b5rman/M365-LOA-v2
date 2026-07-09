@@ -42,15 +42,19 @@ function Get-LoaSubscriptionAlertRows {
         # seats stays even without a date (users are about to lose access, still real).
         if (-not $hasKnownDate -and $consumed -le 0) { continue }
         $prepaid = if ($skuObj) { $skuObj.PrepaidUnits.Enabled + $skuObj.PrepaidUnits.Warning } else { 0 }
+        $isTrial = [bool]$sub.IsTrial
         $rows.Add([PSCustomObject]@{
-            PartNumber   = $partNum
-            Friendly     = Resolve-SkuFriendlyName $partNum
-            Status       = $sub.Status
-            IsTrial      = [bool]$sub.IsTrial
-            HasKnownDate = $hasKnownDate
-            DaysLeft     = $daysLeft
-            Consumed     = $consumed
-            Prepaid      = $prepaid
+            PartNumber    = $partNum
+            Friendly      = Resolve-SkuFriendlyName $partNum
+            Status        = $sub.Status
+            # '(Trial)' marker lets callers show it without recomputing IsTrial-based
+            # formatting themselves -- both previously duplicated this exact ternary.
+            StatusDisplay = if ($isTrial) { "$($sub.Status) (Trial)" } else { $sub.Status }
+            IsTrial       = $isTrial
+            HasKnownDate  = $hasKnownDate
+            DaysLeft      = $daysLeft
+            Consumed      = $consumed
+            Prepaid       = $prepaid
         })
     }
     return $rows
@@ -410,11 +414,10 @@ function Build-ExecutiveSummary {
     # -- Subscription Alerts --
     foreach ($alert in (Get-LoaSubscriptionAlertRows -SkuInventoryData $SkuInventoryData -SubscribedSkus $SubscribedSkus)) {
         $seats = "$($alert.Consumed)/$($alert.Prepaid)"
-        # '(Trial)' marker lets the heatmap split warning-tier (trial/suspended)
-        # from informational-tier (healthy auto-renewal) without a schema change
-        $statusDisplay = if ($alert.IsTrial) { "$($alert.Status) (Trial)" } else { $alert.Status }
+        # StatusDisplay's '(Trial)' marker lets the heatmap split warning-tier
+        # (trial/suspended) from informational-tier (healthy auto-renewal) without a schema change
         $daysDisplay = if ($alert.HasKnownDate) { "$($alert.DaysLeft)d" } else { 'N/A' }
-        & $addRow "Sub" $alert.Friendly $seats $statusDisplay $daysDisplay
+        & $addRow "Sub" $alert.Friendly $seats $alert.StatusDisplay $daysDisplay
     }
 
     # -- Disclaimer --
@@ -742,14 +745,13 @@ function Export-OptimizationSummaryText {
     # ── Subscription warnings ──
     $subWarnings = [System.Collections.Generic.List[string]]::new()
     foreach ($alert in (Get-LoaSubscriptionAlertRows -SkuInventoryData $SkuInventoryData -SubscribedSkus $SubscribedSkus)) {
-        # Match Build-ExecutiveSummary's '(Trial)' marker so the same subscription reads
-        # identically across the CSV and the .txt/Word report (CodeRabbit caught the drift).
-        $statusDisplay = if ($alert.IsTrial) { "$($alert.Status) (Trial)" } else { $alert.Status }
+        # StatusDisplay's '(Trial)' marker matches Build-ExecutiveSummary's CSV output, so the
+        # same subscription reads identically across the CSV and the .txt/Word report.
         if ($alert.HasKnownDate) {
-            $subWarnings.Add("  $($alert.Friendly)`: $statusDisplay, $($alert.DaysLeft)d remaining")
+            $subWarnings.Add("  $($alert.Friendly)`: $($alert.StatusDisplay), $($alert.DaysLeft)d remaining")
         } else {
             $userWord = if ($alert.Consumed -eq 1) { 'user' } else { 'users' }
-            $subWarnings.Add("  $($alert.Friendly)`: $statusDisplay, no renewal date ($($alert.Consumed) $userWord assigned)")
+            $subWarnings.Add("  $($alert.Friendly)`: $($alert.StatusDisplay), no renewal date ($($alert.Consumed) $userWord assigned)")
         }
     }
 
