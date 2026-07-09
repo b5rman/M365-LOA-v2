@@ -363,14 +363,26 @@ function Build-ExecutiveSummary {
             if ($skuObj -and $skuObj.AppliesTo -eq 'Company') { continue }
             if ($_knownFreeRx.IsMatch($partNum)) { continue }
             $sub = $SkuInventoryData.LkpSubscription[$partNum]
-            $daysLeft = if ($sub.NextLifecycle) { try { [int]((Get-Date $sub.NextLifecycle) - (Get-Date)).TotalDays } catch { 999 } } else { 999 }
-            if ($daysLeft -le 90 -or $sub.Status -ne 'Enabled') {
+            # Suspended/LockedOut/Expired subs never carry a NextLifecycle date (SkuInventory.psm1's
+            # Add-SubscriptionToLifecycleMap only aggregates it for active-status subs), so there is
+            # no real countdown to report. $daysLeft stays $null rather than a fabricated 999 --
+            # a downstream renderer must never invent a day count that doesn't exist.
+            $hasKnownDate = [bool]$sub.NextLifecycle
+            $daysLeft = if ($hasKnownDate) { try { [int]((Get-Date $sub.NextLifecycle) - (Get-Date)).TotalDays } catch { $hasKnownDate = $false; $null } } else { $null }
+            if (($hasKnownDate -and $daysLeft -le 90) -or $sub.Status -ne 'Enabled') {
+                $consumed = if ($skuObj) { [int]$skuObj.ConsumedUnits } else { 0 }
+                # No known date AND nobody assigned = nothing actionable -- pure noise (e.g. a
+                # Suspended department add-on with zero consumed seats). A row with assigned
+                # seats stays even without a date (users are about to lose access, still real).
+                if (-not $hasKnownDate -and $consumed -le 0) { continue }
                 $friendly = Resolve-SkuFriendlyName $partNum
-                $seats = if ($skuObj) { "$($skuObj.ConsumedUnits)/$($skuObj.PrepaidUnits.Enabled + $skuObj.PrepaidUnits.Warning)" } else { "" }
+                $prepaid = if ($skuObj) { $skuObj.PrepaidUnits.Enabled + $skuObj.PrepaidUnits.Warning } else { 0 }
+                $seats = "$consumed/$prepaid"
                 # '(Trial)' marker lets the heatmap split warning-tier (trial/suspended)
                 # from informational-tier (healthy auto-renewal) without a schema change
                 $statusDisplay = if ($sub.IsTrial) { "$($sub.Status) (Trial)" } else { $sub.Status }
-                & $addRow "Sub" $friendly $seats $statusDisplay "${daysLeft}d"
+                $daysDisplay = if ($hasKnownDate) { "${daysLeft}d" } else { 'N/A' }
+                & $addRow "Sub" $friendly $seats $statusDisplay $daysDisplay
             }
         }
     }
@@ -707,10 +719,22 @@ function Export-OptimizationSummaryText {
             if ($skuObj -and $skuObj.AppliesTo -eq 'Company') { continue }
             if ($_knownFreeRxTxt.IsMatch($partNum)) { continue }
             $sub = $SkuInventoryData.LkpSubscription[$partNum]
-            $daysLeft = if ($sub.NextLifecycle) { try { [int]((Get-Date $sub.NextLifecycle) - (Get-Date)).TotalDays } catch { 999 } } else { 999 }
-            if ($daysLeft -le 90 -or $sub.Status -ne 'Enabled') {
+            # KEEP-IN-SYNC with the identical noise-reduction logic in Build-ExecutiveSummary
+            # above -- Suspended/LockedOut/Expired subs never carry a NextLifecycle date, so
+            # $daysLeft stays $null instead of a fabricated 999.
+            $hasKnownDate = [bool]$sub.NextLifecycle
+            $daysLeft = if ($hasKnownDate) { try { [int]((Get-Date $sub.NextLifecycle) - (Get-Date)).TotalDays } catch { $hasKnownDate = $false; $null } } else { $null }
+            if (($hasKnownDate -and $daysLeft -le 90) -or $sub.Status -ne 'Enabled') {
+                $consumed = if ($skuObj) { [int]$skuObj.ConsumedUnits } else { 0 }
+                # No known date AND nobody assigned = nothing actionable -- pure noise.
+                if (-not $hasKnownDate -and $consumed -le 0) { continue }
                 $friendly = Resolve-SkuFriendlyName $partNum
-                $subWarnings.Add("  $friendly`: $($sub.Status), ${daysLeft}d remaining")
+                if ($hasKnownDate) {
+                    $subWarnings.Add("  $friendly`: $($sub.Status), ${daysLeft}d remaining")
+                } else {
+                    $userWord = if ($consumed -eq 1) { 'user' } else { 'users' }
+                    $subWarnings.Add("  $friendly`: $($sub.Status), no renewal date ($consumed $userWord assigned)")
+                }
             }
         }
     }

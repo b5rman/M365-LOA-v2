@@ -45,10 +45,14 @@ BeforeAll {
     }
 
     function script:Invoke-Heatmap {
-        param([array]$Rows, [string]$Folder, [string]$Ts = '20990101_000000')
+        param([array]$Rows, [string]$Folder, [string]$Ts = '20990101_000000', [array]$SummaryRows)
         New-Item -ItemType Directory -Path $Folder -Force | Out-Null
         $csv = Join-Path $Folder "M365_LicenseOptimization_$Ts.csv"
         $Rows | Export-Csv -Path $csv -NoTypeInformation -Encoding UTF8
+        if ($SummaryRows) {
+            $sumCsv = Join-Path $Folder "M365_ExecutiveSummary_$Ts.csv"
+            $SummaryRows | Export-Csv -Path $sumCsv -NoTypeInformation -Encoding UTF8
+        }
         & $script:scriptPath -OutputFolder $Folder *> $null
         $html = Get-ChildItem $Folder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1
         if (-not $html) { throw 'heatmap produced no HTML file' }
@@ -217,5 +221,37 @@ Describe 'M365-Heatmap.ps1 -- License Groups table skuSeats escHtml defense-in-d
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'skuseats-esc')
         $html | Should -BeLike '*escHtml(g.skuSeats*'
         $html | Should -Not -BeLike "*+(g.skuSeats||'')+'</td>'*"
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- subscription alerts (no fabricated day counts, LockedOut handling)' {
+    It 'Encodes a LockedOut sub with assigned seats as days:null and carries the consumed count -- no fabricated 999' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '0')
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Sub'; Category = 'Microsoft 365 E3'; Users = '22/0'; 'Annual Amount (EUR)' = 'LockedOut'; 'Pct of Spend' = 'N/A' }
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'sub-locked') -SummaryRows $summaryRows
+        $html | Should -BeLike '*"status":"LockedOut"*'
+        $html | Should -BeLike '*"consumed":22*'
+        $html | Should -BeLike '*"days":null*'
+        $html | Should -Not -BeLike '*"days":999*'
+    }
+
+    It 'Still renders a real day count for a known-date Enabled sub (regression: known-date path unaffected)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '0')
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Sub'; Category = 'Microsoft 365 Business Standard'; Users = '207/228'; 'Annual Amount (EUR)' = 'Enabled'; 'Pct of Spend' = '18d' }
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'sub-known') -SummaryRows $summaryRows
+        $html | Should -BeLike '*"days":18*'
+    }
+
+    It 'Renders a "Locked Out" badge (not the "Expiring" fallback) for a LockedOut subscription' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '0')
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Sub'; Category = 'Microsoft 365 E3'; Users = '22/0'; 'Annual Amount (EUR)' = 'LockedOut'; 'Pct of Spend' = 'N/A' }
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'sub-badge') -SummaryRows $summaryRows
+        $html | Should -BeLike "*isLocked ? 'Locked Out'*"
     }
 }

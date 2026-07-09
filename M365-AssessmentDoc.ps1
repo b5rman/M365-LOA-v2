@@ -365,11 +365,23 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             }
         }
         'SUBALERTS' {
-            if ($trimmed -match '^(.+?):\s*(Enabled|Warning|Suspended),\s*(\d+)d\s+remaining') {
+            # LockedOut added alongside the existing statuses -- it was previously silently
+            # dropped here (regex only matched Enabled|Warning|Suspended), which meant a
+            # customer with a locked-out subscription and users still assigned never saw
+            # that alert in the Word report at all.
+            if ($trimmed -match '^(.+?):\s*(Enabled|Warning|Suspended|LockedOut),\s*(\d+)d\s+remaining') {
                 $result.subscriptionAlerts += @{
                     sku    = $Matches[1].Trim()
                     status = $Matches[2]
                     days   = $Matches[3] + 'd'
+                }
+            } elseif ($trimmed -match '^(.+?):\s*(Enabled|Warning|Suspended|LockedOut),\s*no renewal date \((\d+) users? assigned\)') {
+                # No known lifecycle date (Suspended/LockedOut never carry one) but users are
+                # still assigned -- surface the actionable fact instead of a fabricated countdown.
+                $result.subscriptionAlerts += @{
+                    sku    = $Matches[1].Trim()
+                    status = $Matches[2]
+                    days   = "$($Matches[3]) user$(if ($Matches[3] -ne '1') { 's' }) assigned"
                 }
             }
         }
