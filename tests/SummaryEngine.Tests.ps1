@@ -617,4 +617,40 @@ Describe 'Copilot adoption -- tag-based counting (not primary-category-only)' {
         $watchRow.Users | Should -Be 1
         $reclaimRow.Users | Should -Be 1
     }
+
+    It 'Export-OptimizationSummaryText COPILOT RECLAIM PIPELINE section counts by tag, not primary category' {
+        # CodeRabbit's follow-up on this same undercount: the .txt narrative's standalone
+        # "COPILOT RECLAIM PIPELINE" section (a pure adoption dashboard, mirroring the CSV's
+        # 'Copilot' tier) reused the same primary-category-only $copilotActive/$copilotAtRisk/
+        # $copilotReclaim variables that also feed reconciled Tier-1/Cost-Analysis subtotals.
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -Category 'Duplicate Coverage' -Savings 50 -Tags 'DUPLICATE;COPILOT_ACTIVE')
+            (New-MockUserRow -UPN 'b@c.com' -Category 'Admin Review' -Tags 'ADMIN_REVIEW;COPILOT_WATCHLIST')
+        )
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'CPPIPE01'
+        $content = Get-Content $outPath -Raw
+        $content | Should -Match 'KEEP \(active usage\)\s*:\s*1\b'
+        $content | Should -Match 'WATCHLIST \(at risk\)\s*:\s*1\b'
+    }
+
+    It 'Tier 1 "Copilot Reclaim" row and its subtotal stay primary-category-based (must NOT double-count a secondary tag)' {
+        # Unlike the standalone Copilot tier/pipeline (pure informational dashboards), Tier 1's
+        # own "Copilot Reclaim" row is a genuine partition member of the reconciled Tier 1
+        # subtotal -- exactly like every sibling category row (Dormant, Disabled Account, etc).
+        # If a user's PRIMARY category is something else (here: Admin Review, Tier 2) but they
+        # also carry a secondary COPILOT_RECLAIM tag, switching this row to tag-based counting
+        # would double-book their savings into BOTH Tier 2 (via their real primary) and Tier 1
+        # (via the secondary tag) -- breaking the Tier1+Tier2+Other+Pool reconciliation.
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -AnnualCost 300 -Category 'Admin Review' -Savings 100 -Tags 'ADMIN_REVIEW;COPILOT_RECLAIM')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $tier1CopilotRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Copilot Reclaim*' }
+        $tier1Sub = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -eq 'TIER 1 SUBTOTAL' }
+        $tier2Sub = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -eq 'TIER 2 SUBTOTAL' }
+        $tier1CopilotRow.Users | Should -Be 0 -Because 'the user''s PRIMARY category is Admin Review, not Copilot Reclaim'
+        $tier1Sub.'Annual Amount (EUR)' | Should -Be 0
+        $tier2Sub.'Annual Amount (EUR)' | Should -Be 100 -Because 'the 100 is already counted once via Admin Review -- must not also land in Tier 1'
+    }
 }
