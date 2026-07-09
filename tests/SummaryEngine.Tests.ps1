@@ -660,4 +660,20 @@ Describe 'Subscription alerts -- no fabricated day counts, no zero-seat noise' {
         $content | Should -Match 'LockedOut, no renewal date \(22 users? assigned\)'
         $content | Should -Not -Match '999d remaining'
     }
+
+    It 'Export-OptimizationSummaryText marks a trial subscription with "(Trial)", matching the CSV wording' {
+        # Build-ExecutiveSummary already appends '(Trial)' to Status; the .txt narrative must
+        # show the same fact for the same subscription -- CodeRabbit caught this diverging.
+        $skuData = @{
+            LkpSubscription = @{
+                'FLOW_PER_USER' = @{ Status = 'Enabled'; NextLifecycle = (Get-Date).AddDays(11).ToString('o'); IsTrial = $true }
+            }
+        }
+        $subscribedSkus = @(New-MockSubscribedSku -SkuPartNumber 'FLOW_PER_USER' -Enabled 4 -Warning 0 -Consumed 4)
+        $summary = Build-ExecutiveSummary -UserRows $script:emptyUserRows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $script:emptyUserRows -SummaryRows $summary `
+            -OutputFolder $TestDrive -Timestamp 'SUBTEST03' -SkuInventoryData $skuData -SubscribedSkus $subscribedSkus
+        $content = Get-Content $outPath -Raw
+        $content | Should -Match 'Enabled \(Trial\),\s*\d+d remaining'
+    }
 }

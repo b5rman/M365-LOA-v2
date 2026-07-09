@@ -368,14 +368,15 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             # LockedOut added alongside the existing statuses -- it was previously silently
             # dropped here (regex only matched Enabled|Warning|Suspended), which meant a
             # customer with a locked-out subscription and users still assigned never saw
-            # that alert in the Word report at all.
-            if ($trimmed -match '^(.+?):\s*(Enabled|Warning|Suspended|LockedOut),\s*(\d+)d\s+remaining') {
+            # that alert in the Word report at all. Optional '(Trial)' suffix so a trial sub's
+            # line still matches (SummaryEngine now appends it to the .txt narrative too).
+            if ($trimmed -match '^(.+?):\s*((?:Enabled|Warning|Suspended|LockedOut)(?:\s*\(Trial\))?),\s*(\d+)d\s+remaining') {
                 $result.subscriptionAlerts += @{
                     sku    = $Matches[1].Trim()
                     status = $Matches[2]
                     days   = $Matches[3] + 'd'
                 }
-            } elseif ($trimmed -match '^(.+?):\s*(Enabled|Warning|Suspended|LockedOut),\s*no renewal date \((\d+) users? assigned\)') {
+            } elseif ($trimmed -match '^(.+?):\s*((?:Enabled|Warning|Suspended|LockedOut)(?:\s*\(Trial\))?),\s*no renewal date \((\d+) users? assigned\)') {
                 # No known lifecycle date (Suspended/LockedOut never carry one) but users are
                 # still assigned -- surface the actionable fact instead of a fabricated countdown.
                 $result.subscriptionAlerts += @{

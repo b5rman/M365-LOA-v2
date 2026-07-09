@@ -742,11 +742,14 @@ function Export-OptimizationSummaryText {
     # ── Subscription warnings ──
     $subWarnings = [System.Collections.Generic.List[string]]::new()
     foreach ($alert in (Get-LoaSubscriptionAlertRows -SkuInventoryData $SkuInventoryData -SubscribedSkus $SubscribedSkus)) {
+        # Match Build-ExecutiveSummary's '(Trial)' marker so the same subscription reads
+        # identically across the CSV and the .txt/Word report (CodeRabbit caught the drift).
+        $statusDisplay = if ($alert.IsTrial) { "$($alert.Status) (Trial)" } else { $alert.Status }
         if ($alert.HasKnownDate) {
-            $subWarnings.Add("  $($alert.Friendly)`: $($alert.Status), $($alert.DaysLeft)d remaining")
+            $subWarnings.Add("  $($alert.Friendly)`: $statusDisplay, $($alert.DaysLeft)d remaining")
         } else {
             $userWord = if ($alert.Consumed -eq 1) { 'user' } else { 'users' }
-            $subWarnings.Add("  $($alert.Friendly)`: $($alert.Status), no renewal date ($($alert.Consumed) $userWord assigned)")
+            $subWarnings.Add("  $($alert.Friendly)`: $statusDisplay, no renewal date ($($alert.Consumed) $userWord assigned)")
         }
     }
 
