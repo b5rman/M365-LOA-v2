@@ -653,4 +653,33 @@ Describe 'Copilot adoption -- tag-based counting (not primary-category-only)' {
         $tier1Sub.'Annual Amount (EUR)' | Should -Be 0
         $tier2Sub.'Annual Amount (EUR)' | Should -Be 100 -Because 'the 100 is already counted once via Admin Review -- must not also land in Tier 1'
     }
+
+    It 'Standalone Copilot tier Reclaim/Watchlist savings show the tagged user''s full row amount when Copilot is a secondary tag (documented $tagSavings behavior, not inflation)' {
+        # $tagSavings (used elsewhere in this file too, e.g. E1_TO_BASIC) sums each distinct
+        # tagged user's WHOLE row savings once -- it does not attempt to attribute a
+        # per-tag slice of a multi-tag row. For a user whose primary category is already
+        # savings-bearing (e.g. Dormant, Tier 1) and who also carries a secondary
+        # COPILOT_RECLAIM tag, the standalone Copilot tier's informational Reclaim row
+        # shows that SAME full amount -- expected, not a double-count, since this row is
+        # never summed into any reconciled subtotal (unlike Tier 1's own Copilot Reclaim
+        # row, locked down in the previous test).
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'Dormant' -Savings 400 -Tags 'DORMANT;COPILOT_RECLAIM')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $copilotReclaimRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (zero Copilot, zero M365)' }
+        $copilotReclaimRow.'Annual Amount (EUR)' | Should -Be 400
+        $copilotReclaimRow.Users | Should -Be 1
+    }
+
+    It 'Export-OptimizationSummaryText COPILOT RECLAIM PIPELINE reclaim savings match the same tagged-user amount (CSV/txt agree)' {
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'Dormant' -Savings 400 -Tags 'DORMANT;COPILOT_RECLAIM')
+        )
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'CPPIPE02'
+        $content = Get-Content $outPath -Raw
+        $content | Should -Match 'RECLAIM \(no readiness\)\s*:\s*1\b'
+        $content | Should -Match 'Reclaim savings\s*:\s*.400[.,]00'
+    }
 }

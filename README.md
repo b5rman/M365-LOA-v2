@@ -512,7 +512,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 20 Pester test files, 1,188 tests
+tests/                                   # 20 Pester test files, 1,190 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -570,7 +570,7 @@ slot on the same user.
   genuine partition members of the reconciled money totals, and switching them to tag-based
   counting would double-book a user's savings when their primary finding is something else but
   they also carry a secondary Copilot tag.
-- **Test coverage**: 1,183 → 1,188 Pester tests.
+- **Test coverage**: 1,183 → 1,190 Pester tests.
 
 ### v0.9.6 — Non-human account add-on reclaim (new scenario 026)
 
