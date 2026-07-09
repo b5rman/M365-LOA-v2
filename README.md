@@ -37,7 +37,7 @@ by UPN and generates per-user assessments.
 | Assigned Licenses | Graph v1.0 | SKU IDs and disabled plans per user |
 | Subscribed SKUs | Graph v1.0 | Tenant license inventory |
 
-### Optimization Checks (163 Scenarios across 65 files + Compliance Cost Tracking)
+### Optimization Checks (164 Scenarios across 66 files + Compliance Cost Tracking)
 
 #### Tier 0 — Unlicensed & Non-Human Accounts
 | # | Check | Description |
@@ -259,6 +259,12 @@ here alongside the two genuinely new scenarios (256, and 091/273 from the July e
 | # | Check | Description |
 |---|-------|-------------|
 | 163 | **PSTN calling-plan right-size** | Holder of the combined Domestic + International Calling Plan (MCOPSTN2) who placed PSTN calls but zero international calls over the reporting window — a downgrade to the Domestic-only Calling Plan (MCOPSTN1) may be worth reviewing. Uses the authoritative `getPstnCalls` call log; partitions cleanly with the calling-plan shelfware check (zero PSTN calls → remove, domestic-only → downgrade, any international → neither) and degrades gracefully when the `CallRecords.Read.All` permission is absent |
+
+#### Non-Human Account Add-Ons
+
+| # | Check | Description |
+|---|-------|-------------|
+| 164 | **Interactive add-on on a non-human account** | Shared mailbox, room, or equipment account holding a user-interactive add-on (Copilot, Visio, Power BI Pro/Premium-Per-User, or Project) that such an account can never launch — a near-certain clean reclaim of the full add-on cost. Complements the non-human premium-suite check (which is suite-only) and claims the add-on first (Priority 26) so the workload right-sizers defer to it and a single add-on SKU is never double-counted; defers in turn to any prior removal/hold claim or premium-suite downgrade so the base license and its add-on are never claimed twice |
 
 ## Requirements
 
@@ -502,11 +508,11 @@ modules/
   SummaryEngine.psm1                     # Executive summary CSV + .txt report
   TagDisplay.psm1                        # Shared tag label/colour maps (heatmap + remediation dashboard)
   RemediationEngine.psm1                 # Phased remediation-plan engine (pure CSV transform, no Graph)
-scenarios/                               # 65 per-scenario .ps1 files, each returns a hashtable
+scenarios/                               # 66 per-scenario .ps1 files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 20 Pester test files, 1,164 tests
+tests/                                   # 20 Pester test files, 1,183 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -537,7 +543,29 @@ App registration\
 
 ## Version
 
-Current: **v0.9.5**
+Current: **v0.9.6**
+
+### v0.9.6 — Non-human account add-on reclaim (new scenario 026)
+
+A new scenario that catches wasted interactive add-ons on accounts that can never use them,
+with the single-claimant guards needed so it never double-books another scenario's savings.
+
+- **New scenario — interactive add-on on a non-human account (026)**: a shared mailbox, room,
+  or equipment account holding a user-interactive add-on (Copilot, Visio, Power BI Pro/Premium-
+  Per-User, or Project) is flagged as a near-certain clean reclaim — a non-human account has no
+  interactive sign-in and cannot launch any of these apps. Fills the gap where the non-human
+  premium-suite check (025) is suite-only and the workload right-sizers (070/095/100/175/220/240)
+  have no recipient-type awareness. It runs first (Priority 26) and claims the add-on, so those
+  scenarios defer to it and a single add-on SKU is never double-counted.
+- **Single-claimant integrity** — 026 defers to any prior removal/hold claim on the account, and
+  to the premium-suite downgrade (025), whose whole-account-minus-Exchange-Plan-2 reclaim already
+  absorbs the add-on cost; the room/equipment right-sizing check (160) excludes any SKU 026 has
+  already claimed from its own cost sum. Together these close every path where the base licence
+  and its add-on could be claimed twice on the same non-human account.
+- **False-positive guard** — the Microsoft 365 E3 *Unattended* suite (an RPA-bot licence that is
+  carried in the same reference map as the interactive Copilot SKUs) is explicitly excluded, so a
+  legitimate unattended-automation licence is never mislabelled as a reclaimable add-on.
+- **Test coverage**: 1,164 → 1,183 Pester tests.
 
 ### v0.9.5 — Money-accuracy fixes + verified quick wins
 

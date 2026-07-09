@@ -23,7 +23,7 @@
         # Plan-1's full annual cost as zero-activity INACTIVE_ADDON, and 070 may have
         # claimed it as DUPLICATE (FlaggedSkus names it in both cases). Firing the
         # seeded-overlap rec on top would claim the same euros a second time.
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'VISIOONLINE_PLAN1') { return $null }
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON') -Sku 'VISIOONLINE_PLAN1') { return $null }
 
         # Broader canonical set: any Microsoft 365 commercial subscription ships the seeded
         # "Visio in Microsoft 365" web app (learn.microsoft.com/microsoft-365/admin/activity-reports/visio-activity),

@@ -45,7 +45,16 @@
             if ($mailboxOver50GbOrUnknown -and $exoPlan2Skus -contains $sku) { return $true }
             return $false
         }
-        $userNonRoomSkus = @($ctx.SkuList | Where-Object { -not (& $isRoomOrSizeJustifiedSku $_) })
+        # 026-NonHumanAddon (Priority 26, runs first) already claims interactive add-ons
+        # (Copilot/Visio/Power BI/Project) on resource accounts and carries Metadata.FlaggedSkus.
+        # Those SKUs are non-room, so without this exclusion 160's cost sum below would book the
+        # same add-on euros a second time on a room that has NO premium suite (025 absent, so its
+        # NON_HUMAN_PREMIUM defer above does not suppress 160). Only remove the flagged add-on
+        # from the sum -- 160 must still flag any other non-room SKU on the account.
+        $userNonRoomSkus = @($ctx.SkuList | Where-Object {
+            (-not (& $isRoomOrSizeJustifiedSku $_)) -and
+            (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON') -Sku $_))
+        })
 
         if ($userNonRoomSkus.Count -gt 0 -and $userRoomSkus.Count -gt 0) {
             $nonRoomFriendly = ($userNonRoomSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "

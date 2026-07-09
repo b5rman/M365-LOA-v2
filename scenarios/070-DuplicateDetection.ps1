@@ -47,6 +47,11 @@
                 if ($otherSku -eq $sku) { continue }
                 if ($alreadyFlagged.Contains($otherSku)) { continue }
                 if ((Get-SkuMonthlyPrice $otherSku) -le 0) { continue }
+                # Defer to 026-NonHumanAddon (Priority 26 < 70): it claims interactive add-ons
+                # (Copilot/Visio/Power BI Pro/Project) on non-human accounts first, so e.g. a
+                # standalone POWER_BI_PRO next to an E5 shared mailbox isn't also counted here
+                # as suite-covered.
+                if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON') -Sku $otherSku) { continue }
 
                 # Pass 1: Direct standalone match (with chained alias resolution)
                 $canonical = if ($skuCoverageAliases.ContainsKey($otherSku)) { $skuCoverageAliases[$otherSku] } else { $otherSku }

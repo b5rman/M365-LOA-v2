@@ -31,7 +31,7 @@
         # right-size paths below would double-claim the same euros.
         $_ppuClaimedByShelfware = $false
         if ($hasPbiPPU) {
-            $_ppuClaimedByShelfware = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON') -Sku $matchedPpuSku
+            $_ppuClaimedByShelfware = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON', 'NON_HUMAN_ADDON') -Sku $matchedPpuSku
         }
 
         # Path 1: Pro + tenant has Premium Capacity - consumers can use Free
@@ -79,7 +79,7 @@
         # gate that covers the PPU ($_ppuClaimedByShelfware above), but the euros
         # claimed here are the Pro's, not the PPU's, so guard the Pro SKU explicitly
         # in case that data relationship ever drifts.
-        $_proClaimedByDup = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON') -Sku 'POWER_BI_PRO'
+        $_proClaimedByDup = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'NON_HUMAN_ADDON') -Sku 'POWER_BI_PRO'
         if ($hasPbiPPU -and $hasPbiPro -and -not $_proClaimedByDup -and -not $_ppuClaimedByShelfware) {
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()

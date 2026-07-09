@@ -207,6 +207,7 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "Device Account / Stale Intune device reclaim" (& $catCount "Device Account Review") (& $catSavings "Device Account Review") ""
     & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $catCount "Admin Review") (& $catSavings "Admin Review") ""
     & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $tagCount @('FORWARDING_MAILBOX')) (& $catSavings "Forwarding Mailbox") ""
+    & $addRow "Tier 2" "Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)" (& $catCount "Non-Human Add-On") (& $catSavings "Non-Human Add-On") ""
     & $addRow "Tier 2" "Stale Sign-In (workload activity but no recent sign-in)" (& $catCount "Stale Sign-In") (& $catSavings "Stale Sign-In") ""
 
     # 'Compliance Gap' is excluded from the Tier 2 subtotal: it is a Tier 3 category
@@ -679,6 +680,8 @@ function Export-OptimizationSummaryText {
     $adminReviewCount         = & $catCount   "Admin Review"
     $forwardingSav            = & $catSavings "Forwarding Mailbox"
     $forwardingCount          = & $catCount   "Forwarding Mailbox"
+    $nonHumanAddonSav         = & $catSavings "Non-Human Add-On"
+    $nonHumanAddonCount       = & $catCount   "Non-Human Add-On"
 
     # ── Inactive mailbox count ──
     $inactiveMailboxCount = @($UserRows | Where-Object {
@@ -872,6 +875,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Device account / Stale Intune device reclaim     : $E$($deviceAcctSav.ToString('N2'))  ($deviceAcctCount users)")
     [void]$sb.AppendLine("    Admin review (admin on paid productivity SKU)     : $E$($adminReviewSav.ToString('N2'))  ($adminReviewCount users)")
     [void]$sb.AppendLine("    Forwarding mailbox                                : $E$($forwardingSav.ToString('N2'))  ($forwardingCount users)")
+    [void]$sb.AppendLine("    Non-human add-on (Copilot/Visio/PBI/Project)      : $E$($nonHumanAddonSav.ToString('N2'))  ($nonHumanAddonCount users)")
     $staleSignInSav   = & $catSavings "Stale Sign-In"
     $staleSignInCount = & $catCount   "Stale Sign-In"
     [void]$sb.AppendLine("    Stale Sign-In (workload activity, no recent SI)   : $E$($staleSignInSav.ToString('N2'))  ($staleSignInCount users)")

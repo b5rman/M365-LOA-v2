@@ -284,6 +284,9 @@ $categorySkuPattern = @{
     'Inactive Add-On'        = '(?i)Visio|Project|Planner|Power BI|Teams Premium'
     'Inactive Add-On Review' = '(?i)Visio|Project|Planner|Power BI|Teams Premium'
     'Premium Add-On Review'  = '(?i)Visio|Project|Planner|Power BI|Teams Premium'
+    # 026 flags an interactive add-on (Copilot/Visio/Power BI/Project) on a non-human account;
+    # attribute the reclaim to that specific add-on SKU, not split across the account's licenses.
+    'Non-Human Add-On'       = '(?i)Copilot|Visio|Project|Power BI'
     # Duplicate/overlap savings → M365/O365/standalone product SKUs (not CPC)
     'Duplicate Coverage'     = '(?i)Microsoft 365|Office 365|Business|Exchange|SharePoint|Visio|Project|Power BI|Entra|Intune|Defender|Teams Premium'
     'Duplicate Assignment'   = '(?i)Microsoft 365|Office 365|Business|Exchange|SharePoint|Visio|Project|Power BI|Entra|Intune|Defender|Teams Premium'
@@ -414,6 +417,7 @@ $_autoTileDesc = @{
     'Litigation Hold'                  = 'Active hold on mailbox'
     'Room/Equipment'                   = 'Room or equipment mailbox'
     'Non-Human Account Review'         = 'Shared/room with premium suite'
+    'Non-Human Add-On'                 = 'Interactive add-on on shared/room account'
     'Device Account Review'            = 'Only device-class SKUs assigned'
     'Legacy Service Account'           = 'Legacy service account pattern'
     'Teams Unbundling'                 = 'Zero Teams usage on suite'
@@ -2403,6 +2407,7 @@ function showTileGuide() {
     'Windows License Review':'Windows subscription with no sign-in detected. Review whether it is still needed.',
     'Stale Sign-In':'Sign-in logs may have expired but workload activity was detected. Verify before taking action.',
     'Non-Human Account Review':'Shared or room mailbox holding a premium suite. A lighter SKU (e.g., Exchange Plan 2) may suffice.',
+    'Non-Human Add-On':'A shared, room, or equipment account is holding a user-interactive add-on (Copilot, Visio, Power BI, or Project) it cannot launch. Removing the add-on is a near-certain clean reclaim.',
     'Frontline Rescue':'Qualifies for a lighter license but an active archive mailbox limits the options to E1 or Business Basic.',
     'Frontline Candidate':'E3/E5 user with web and mobile activity only. A Frontline license may provide equivalent access.',
     'AI Overlap Review':'AI add-on detected alongside a suite that may already include the same capability.',
