@@ -543,7 +543,18 @@ App registration\
 
 ## Version
 
-Current: **v0.9.8**
+Current: **v0.9.11**
+
+### v0.9.11 — "Never Signed In" evidence sentence no longer reads as its own contradiction
+
+The post-April-2020 confidence qualifier read *"Entra has recorded sign-in activity for this
+account's entire lifetime, so the absence of any recorded sign-in is a definitive signal"* —
+which parses as "there IS sign-in activity on record", directly contradicting the Never
+Signed In finding it qualifies. The intended point was about the tracking **window**: the
+account was created after Entra began recording sign-ins (April 2020), so a blank
+last-sign-in is trustworthy. Reworded to *"created after Entra began tracking sign-ins
+(April 2020), so its sign-in history is complete: this account has genuinely never signed
+in."* Logic, confidence tiers, and the pre-2020/unknown-date branches are unchanged.
 
 ### v0.9.8 — Copilot adoption undercount fixed (exec summary + heatmap ROI)
 

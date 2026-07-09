@@ -6093,7 +6093,13 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn (audit-fix regression)' {
         $rec = $results | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'High'
-        $rec.Text | Should -Match 'definitive signal'
+        # Reworded 2026-07-09: "Entra has recorded sign-in activity for this account's
+        # entire lifetime" parsed as "there IS sign-in activity on record" -- contradicting
+        # the Never Signed In finding it qualifies. The text must state the tracking-window
+        # point without that ambiguity.
+        $rec.Text | Should -Match 'sign-in history is complete'
+        $rec.Text | Should -Match 'genuinely never signed in'
+        $rec.Text | Should -Not -Match 'definitive signal'
         $rec.Text | Should -Not -Match 'ambiguous'
     }
 
