@@ -512,7 +512,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 20 Pester test files, 1,202 tests
+tests/                                   # 20 Pester test files, 1,205 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -543,7 +543,26 @@ App registration\
 
 ## Version
 
-Current: **v0.9.8**
+Current: **v0.9.9**
+
+### v0.9.9 — Copilot Active users get their assessment text back in the dashboards
+
+A pure Copilot-Active user (Copilot license + measured Copilot usage, no other finding)
+showed a **blank assessment pane** in the heatmap per-user view: the scenario writes real
+assessment text ("license assigned, active in: Teams, Word -- monitor adoption depth for
+ROI") and the CSV carries it, but the dashboard render layer deliberately skipped
+COPILOT_ACTIVE segments as "informational, no card needed". Because the raw text is
+non-empty, the "No assessment text available" fallback never fired either — the pane just
+rendered empty, which reads as broken and hides the one sentence a consultant wants to see
+on that user. The same skip existed in the remediation dashboard's shared formatRec copy,
+where a packaged user who also carries the Copilot Active tag lost that segment from their
+detail view.
+
+- **Fix**: both renderers now render COPILOT_ACTIVE like any other segment — a lightweight
+  informational card using the existing Copilot Active tag label and style. No pipeline,
+  CSV, or counting changes; the category-level exclusions (findings KPI, Word doc tables,
+  Summary XLSX assessments tab) are intentional and remain.
+- **Test coverage**: 1,202 → 1,205 Pester tests (render regression locks in both dashboards).
 
 ### v0.9.8 — Copilot adoption undercount fixed (exec summary + heatmap ROI)
 
