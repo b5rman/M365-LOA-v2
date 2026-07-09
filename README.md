@@ -512,7 +512,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 20 Pester test files, 1,202 tests
+tests/                                   # 20 Pester test files, 1,205 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -543,7 +543,25 @@ App registration\
 
 ## Version
 
-Current: **v0.9.8**
+Current: **v0.9.10**
+
+### v0.9.10 — Identity-only license holders no longer get a meaningless "No Activity" finding
+
+A real-tenant audit flagged a user holding **only Microsoft Entra ID P1** with *"No M365
+workload activity detected … may warrant further review"*. An identity-class license grants
+no mailbox, Teams, OneDrive, or Office — zero workload activity is the expected state, not
+a waste signal, and the branch's implicit Office 365 E1 comparison is a productivity-license
+answer to an identity-license question. Standalone identity licensing on ordinary users is
+a common, legitimate pattern (hybrid users on on-prem Exchange, third-party app SSO, MFA/
+Conditional Access-only coverage).
+
+- **Fix**: the No-Activity scenario's identity-only guard (Entra P1/P2, EMS, ITP stacks) was
+  gated on the user being an admin or holding PIM roles; it now applies to every user whose
+  paid SKUs are all identity-class. No reclaim signal is lost — a genuinely unused identity
+  license is still caught by the sign-in-based scenarios (Never Signed In / Dormant), which
+  measure the only layer an identity license operates on.
+- **Test coverage**: 3 new Pester tests (non-admin skip, admin-skip regression pin,
+  identity-SKU-alongside-productivity-suite still assessed).
 
 ### v0.9.8 — Copilot adoption undercount fixed (exec summary + heatmap ROI)
 

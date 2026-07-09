@@ -2030,6 +2030,53 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
         ($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }) | Should -Not -BeNullOrEmpty
         Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' } -Because 'the fallback must not silently error the whole scenario out'
     }
+
+    Context 'Identity-only license guard applies to ALL users, not just admin/PIM (real-tenant false positive)' {
+        # A non-admin user holding ONLY Entra ID P1 (a common pattern: hybrid/on-prem mailbox
+        # users, third-party SSO, MFA/CA-only coverage) was assessed as "No M365 workload
+        # activity detected ... may warrant further review" -- but an identity-class license
+        # grants no mailbox/Teams/OneDrive, so zero workload activity is the EXPECTED state.
+        # The guard was admin/PIM-gated; it must key on the license stack alone. A genuinely
+        # unused identity license is still caught by the sign-in-based scenarios (030/040).
+        It 'Skips a non-admin user whose only paid SKU is identity-class (Entra P1, recent sign-in)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAdmin = $false
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.DaysSinceSignIn = 7; $ctx.LastSignIn = '2025-03-24'
+            $ctx.SkuList = @('AAD_PREMIUM'); $ctx.AnnualCost = 72.36; $ctx.MonthlyCost = 6.03
+            $ctx.HasCpcEnterprise = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $results.Count | Should -Be 0 -Because 'an identity-only license grants no M365 workloads to measure'
+        }
+
+        It 'Still skips an admin with only identity-class SKUs (pre-existing behavior preserved)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAdmin = $true
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.DaysSinceSignIn = 7; $ctx.LastSignIn = '2025-03-24'
+            $ctx.SkuList = @('AAD_PREMIUM'); $ctx.AnnualCost = 72.36; $ctx.MonthlyCost = 6.03
+            $ctx.HasCpcEnterprise = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $results.Count | Should -Be 0
+        }
+
+        It 'Still assesses a non-admin holding an identity SKU ALONGSIDE a productivity suite' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAdmin = $false
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.DaysSinceSignIn = 7; $ctx.LastSignIn = '2025-03-24'
+            $ctx.SkuList = @('AAD_PREMIUM', 'SPE_E3'); $ctx.AnnualCost = 524.64; $ctx.MonthlyCost = 43.72
+            $ctx.HasCpcEnterprise = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            ($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }) | Should -Not -BeNullOrEmpty -Because 'the paid productivity SKU is a real workload entitlement with zero measured use'
+        }
+    }
 }
 
 # ============================================================
