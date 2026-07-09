@@ -109,7 +109,10 @@
             } else {
                 $createdDt = [datetime]::ParseExact($ctx.AccountCreatedDate, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
                 if ($createdDt -ge $april2020) {
-                    " Account is $createdAge days old (created $($ctx.AccountCreatedDate)) -- Entra has recorded sign-in activity for this account's entire lifetime, so the absence of any recorded sign-in is a definitive signal."
+                    # Wording note: must not read as "there IS sign-in activity on record" --
+                    # the point is that the TRACKING WINDOW (since April 2020) covers the
+                    # account's whole life, so the blank last-sign-in is trustworthy.
+                    " Account is $createdAge days old (created $($ctx.AccountCreatedDate)) -- created after Entra began tracking sign-ins (April 2020), so its sign-in history is complete: this account has genuinely never signed in."
                 } else {
                     $_signInConfidence = 'Review'
                     " Account is $createdAge days old (created $($ctx.AccountCreatedDate), before Entra began recording interactive sign-ins in April 2020) -- a sign-in prior to April 2020 would not have been captured, so the absence is genuinely ambiguous."
