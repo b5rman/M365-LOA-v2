@@ -271,3 +271,32 @@ Describe 'M365-Heatmap.ps1 -- subscription alerts (no fabricated day counts, Loc
         $alerts[0].sku | Should -Be 'Locked Out Sub' -Because 'the unknown-date row must sort first regardless of how negative a real day value goes'
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- Copilot Active assessment card (rendered, not skipped)' {
+    # The render layer used to special-case COPILOT_ACTIVE segments away in formatRec
+    # ("informational, no card needed"), which left a PURE Copilot-Active user with a
+    # blank assessment pane: the raw rec text is non-empty, so the 'No assessment text
+    # available' fallback never fired either -- the pane just rendered an empty list.
+    # The scenario text ("active in: Teams, Word") is exactly what a consultant wants
+    # visible on that user, so the segment must render as a normal tag card.
+    It 'formatRec must not skip COPILOT_ACTIVE segments' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' `
+                -Recommendation 'Microsoft 365 Copilot license assigned, active in: Teams, Word. Monitor adoption depth for ROI.' `
+                -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-card')
+        $html | Should -Not -BeLike "*if (tag === 'COPILOT_ACTIVE') return*"
+    }
+
+    It 'Carries the Copilot Active rec text and tag label so the rendered card has content' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' `
+                -Recommendation 'Microsoft 365 Copilot license assigned, active in: Teams, Word. Monitor adoption depth for ROI.' `
+                -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-card-body')
+        $html | Should -BeLike '*Monitor adoption depth for ROI*'
+        $html | Should -BeLike '*COPILOT_ACTIVE*'
+    }
+}

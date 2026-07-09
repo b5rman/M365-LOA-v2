@@ -131,6 +131,13 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
     It 'Renders the unplanned appendix section markup' {
         $script:html | Should -BeLike '*unplanned*'
     }
+    It 'formatRec must not skip COPILOT_ACTIVE segments (parity with the heatmap card fix)' {
+        # Same render-layer suppression existed in this KEEP-IN-SYNC formatRec copy: a
+        # packaged user who also carries COPILOT_ACTIVE lost that segment from the
+        # per-user assessment view. The compliance-modal onlyTags filter is the only
+        # legitimate segment filter left in this copy.
+        $script:html | Should -Not -BeLike "*if (tag === 'COPILOT_ACTIVE') return*"
+    }
     It 'Renders empty phases as already-optimized rather than hiding them' {
         $script:html | Should -BeLike '*already optimized*'
     }

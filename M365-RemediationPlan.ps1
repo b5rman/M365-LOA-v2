@@ -871,8 +871,8 @@ function formatRec(raw, tags, onlyTags) {
   }
   const items = parts.map((p, i) => {
     const tag = (i < tagArr.length) ? tagArr[i] : null;
-    // Skip COPILOT_ACTIVE segments (informational, no card needed)
-    if (tag === 'COPILOT_ACTIVE') return '';
+    // COPILOT_ACTIVE renders like any other segment (KEEP-IN-SYNC with the heatmap's
+    // formatRec: the old skip blanked the segment from the per-user assessment view).
     // Compliance modal: keep only the segments matching the package's tags
     if (filter && filter.indexOf(tag) < 0) return '';
 
