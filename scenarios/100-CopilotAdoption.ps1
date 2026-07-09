@@ -61,6 +61,11 @@
                 $copilotPrice = Get-SkuMonthlyPrice $copilotSku
                 $copilotAnnual = [math]::Round($copilotPrice * 12, 2)
 
+                # Defer to 026-NonHumanAddon: on a shared/room/equipment account it already
+                # claimed this Copilot seat with recipient-type certainty (Priority 26 < 100).
+                # Re-assessing (RECLAIM/WATCHLIST) here would double-count the same seat.
+                $copilotClaimedByNonHuman = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON') -Sku $copilotSku
+
                 # Check Copilot usage from report
                 $copilotRow = $ctx.CopilotUsage
                 $copilotActiveApps = [System.Collections.Generic.List[string]]::new()
@@ -94,7 +99,10 @@
                 # and book full savings on unmeasured data. (audit #8)
                 $copilotMeasured = ($tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'CopilotData')
 
-                if ($copilotActive) {
+                if ($copilotClaimedByNonHuman) {
+                    # 026-NonHumanAddon (Priority 26) already claimed this Copilot seat on a
+                    # non-human account -- do not re-assess or re-book it here.
+                } elseif ($copilotActive) {
                     # ACTIVE - informational trail
                     $ctx.CopilotActiveApps = ($copilotActiveApps | Sort-Object) -join ", "
                     $rec = [Recommendation]::new()

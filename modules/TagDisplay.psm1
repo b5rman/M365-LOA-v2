@@ -20,6 +20,7 @@ function Get-LoaTagDisplay {
         'SHARED_MAILBOX'       = 'Shared Mailbox'
         'SHARED_MAILBOX_HOLD'  = 'Shared Mailbox'
         'NON_HUMAN_PREMIUM'    = 'Non-Human Account Review'
+        'NON_HUMAN_ADDON'      = 'Non-Human Add-On'
         'NEVER_SIGNED_IN'      = 'Never Signed In'
         'AUTOMATION_ACCOUNT'   = 'Automation Account'
         'DORMANT'              = 'Dormant'
@@ -177,7 +178,7 @@ function Get-LoaTagDisplay {
         'UNLICENSED_DATA'='teal'; 'INACTIVE_MAILBOX_FREE'='teal'; 'UNLICENSED_OD_DATA'='teal'
         'EXO_SHELFWARE'='teal'; 'COPILOT_RECLAIM'='dteal'
         # Tier 1 — steel (admin/automation/shared)
-        'ADMIN_REVIEW'='steel'; 'AUTOMATION_ACCOUNT'='steel'; 'NON_HUMAN_PREMIUM'='steel'
+        'ADMIN_REVIEW'='steel'; 'AUTOMATION_ACCOUNT'='steel'; 'NON_HUMAN_PREMIUM'='steel'; 'NON_HUMAN_ADDON'='steel'
         'SHARED_MAILBOX'='steel'; 'SHARED_MAILBOX_HOLD'='steel'
         'LEGACY_SERVICE'='steel'; 'FORWARDING_MAILBOX'='steel'
         # Tier 2 — purple (right-sizing / frontline / downgrades)

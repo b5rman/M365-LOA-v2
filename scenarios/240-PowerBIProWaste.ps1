@@ -41,7 +41,7 @@
         # check was tag-level before 175 carried FlaggedSkus -- now SKU-precise like
         # the rest, so a hypothetical future PBI_OVERLAP claiming a different SKU
         # cannot over-suppress this scenario.
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'PBI_OVERLAP') -Sku 'POWER_BI_PRO') { return $null }
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'PBI_OVERLAP', 'NON_HUMAN_ADDON') -Sku 'POWER_BI_PRO') { return $null }
 
         $pbiPrice = Get-SkuMonthlyPrice 'POWER_BI_PRO'
         $pbiAnnual = [math]::Round($pbiPrice * 12, 2)

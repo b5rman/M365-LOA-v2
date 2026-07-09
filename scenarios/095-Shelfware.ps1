@@ -48,7 +48,7 @@
             # claimed this SKU's full annual cost as DUPLICATE/DUPLICATE_REVIEW
             # (FlaggedSkus names it, e.g. a suite that already includes Power BI Pro).
             # Firing shelfware on top would double-claim the same euros.
-            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $sku) { continue }
+            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON') -Sku $sku) { continue }
 
             # Teams Premium: organizer-driven. TP also carries genuine attendee-level
             # features (AI-generated chapters, personalized timeline markers, live-

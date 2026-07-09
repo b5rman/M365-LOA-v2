@@ -207,6 +207,7 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "Device Account / Stale Intune device reclaim" (& $catCount "Device Account Review") (& $catSavings "Device Account Review") ""
     & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $catCount "Admin Review") (& $catSavings "Admin Review") ""
     & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $tagCount @('FORWARDING_MAILBOX')) (& $catSavings "Forwarding Mailbox") ""
+    & $addRow "Tier 2" "Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)" (& $catCount "Non-Human Add-On") (& $catSavings "Non-Human Add-On") ""
     & $addRow "Tier 2" "Stale Sign-In (workload activity but no recent sign-in)" (& $catCount "Stale Sign-In") (& $catSavings "Stale Sign-In") ""
 
     # 'Compliance Gap' is excluded from the Tier 2 subtotal: it is a Tier 3 category

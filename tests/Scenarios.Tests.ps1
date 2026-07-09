@@ -40,8 +40,8 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 65 scenario files load successfully' {
-        $script:allScenarios.Count | Should -Be 65
+    It 'All 66 scenario files load successfully' {
+        $script:allScenarios.Count | Should -Be 66
     }
 
     It 'All scenarios have required keys' {
@@ -10227,5 +10227,125 @@ Describe '135-ForwardingMailbox -- internal vs external forward target gate' {
         $rec = (Invoke-Scenarios -Scenarios @($script:s135gate) -Context $ctx -TenantContext $script:gateTenant) | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
+    }
+}
+
+Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-human accounts)' {
+    BeforeAll {
+        $script:s026    = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+        $script:s070nha = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:s100nha = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:nhaTenant = New-TestTenantContext
+    }
+
+    It 'Fires NON_HUMAN_ADDON on a shared mailbox holding Copilot, booking the full add-on cost' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('EXCHANGESTANDARD', 'Microsoft_365_Copilot')
+        $rec = (Invoke-Scenarios -Scenarios @($script:s026) -Context $ctx -TenantContext $script:nhaTenant) | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Metadata.FlaggedSkus | Should -Contain 'Microsoft_365_Copilot'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2))
+        $rec.Confidence | Should -Be 'High'
+        $rec.Category | Should -Be 'Non-Human Add-On'
+    }
+
+    It 'Fires on a room mailbox holding Visio Plan 2' {
+        $ctx = New-BaseUserContext
+        $ctx.IsRoomOrEquipment = $true; $ctx.MailboxType = 'RoomMailbox'
+        $ctx.SkuList = @('MEETING_ROOM', 'VISIOCLIENT')
+        $rec = (Invoke-Scenarios -Scenarios @($script:s026) -Context $ctx -TenantContext $script:nhaTenant) | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Metadata.FlaggedSkus | Should -Contain 'VISIOCLIENT'
+    }
+
+    It 'Sums multiple interactive add-ons held by one non-human account' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('EXCHANGESTANDARD', 'Microsoft_365_Copilot', 'VISIOCLIENT')
+        $rec = (Invoke-Scenarios -Scenarios @($script:s026) -Context $ctx -TenantContext $script:nhaTenant) | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') + (Get-SkuMonthlyPrice 'VISIOCLIENT')) * 12, 2)
+        $rec.Savings | Should -Be $expected
+        @($rec.Metadata.FlaggedSkus).Count | Should -Be 2
+    }
+
+    It 'Does NOT fire on a human (non-shared, non-room) account' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        (Invoke-Scenarios -Scenarios @($script:s026) -Context $ctx -TenantContext $script:nhaTenant | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Does NOT fire on a phone resource (auto-attendant / call queue)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsRoomOrEquipment = $true; $ctx.IsPhoneResource = $true
+        $ctx.SkuList = @('MCOEV', 'Microsoft_365_Copilot')
+        (Invoke-Scenarios -Scenarios @($script:s026) -Context $ctx -TenantContext $script:nhaTenant | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Defers when the shared-mailbox license must be retained for a hold (SHARED_MAILBOX_HOLD)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('EXCHANGEENTERPRISE', 'Microsoft_365_Copilot')
+        $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'SHARED_MAILBOX_HOLD'), $script:s026) -Context $ctx -TenantContext $script:nhaTenant
+        ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
+    }
+
+    It '100-CopilotAdoption defers its Copilot reclaim to NON_HUMAN_ADDON on a shared mailbox (single-claimant), chained' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.HasAnyActivity = $false; $ctx.ActiveUser = 'row'
+        # sanity: 100 WOULD reclaim Copilot on this ctx without a prior 026 claim
+        $solo = Invoke-Scenarios -Scenarios @($script:s100nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($solo | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }).Count | Should -Be 1 -Because 'the deference test is only meaningful if 100 would otherwise claim the seat'
+        # with 026 first, 100 must NOT also reclaim
+        $chained = Invoke-Scenarios -Scenarios @($script:s026, $script:s100nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }).Count | Should -Be 1
+        @($chained | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }).Count | Should -Be 0 -Because '026 owns the Copilot seat on a non-human account'
+    }
+
+    It '070-DuplicateDetection does not double-claim POWER_BI_PRO on an E5 shared mailbox (defers to 026), chained' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('SPE_E5', 'POWER_BI_PRO')
+        $results = Invoke-Scenarios -Scenarios @($script:s026, $script:s070nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }).Count | Should -Be 0 -Because '026 claimed POWER_BI_PRO first (Priority 26 < 70)'
+    }
+
+    It 'Does NOT flag SPE_E3_RPA1 (E3 Unattended suite is a full suite, not an interactive add-on -- 025 owns it)' {
+        # SPE_E3_RPA1 pollutes tenant.SkuData.CopilotProductivitySkus (Helpers) but is a full
+        # E3 suite licensed for unattended RPA bots -- flagging it as a "Copilot add-on" is a
+        # false positive that would book its 84.00/mo suite price as reclaimable savings.
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('EXCHANGESTANDARD', 'SPE_E3_RPA1')
+        (Invoke-Scenarios -Scenarios @($script:s026) -Context $ctx -TenantContext $script:nhaTenant | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Defers to NON_HUMAN_PREMIUM (025) so a room/equipment add-on is not double-claimed, chained' {
+        # On a room holding a premium suite + Copilot, 025 (Priority 25) downgrades the whole
+        # account to Exchange Online Plan 2 -- that reclaim already absorbs the add-on cost, so
+        # 026 must stand down. Rooms are NOT covered by the SHARED_MAILBOX defer (020 is shared-
+        # mailbox-only), so without a NON_HUMAN_PREMIUM defer both scenarios claim the add-on.
+        $ctx = New-BaseUserContext
+        $ctx.IsRoomOrEquipment = $true; $ctx.MailboxType = 'RoomMailbox'
+        $ctx.SkuList = @('SPE_E5', 'Microsoft_365_Copilot')
+        $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'NON_HUMAN_PREMIUM'), $script:s026) -Context $ctx -TenantContext $script:nhaTenant
+        ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
+    }
+
+    It '160-RoomEquipment does not double-claim an add-on already claimed by 026 (NON_HUMAN_ADDON), chained' {
+        # A Teams Rooms account with standalone POWER_BI_PRO and no premium suite: 025 does not
+        # fire (no suite), so 160 is not suppressed via its NON_HUMAN_PREMIUM defer. 026 claims
+        # POWER_BI_PRO first (Priority 26 < 160); 160 must exclude it from its non-room cost sum.
+        $ctx = New-BaseUserContext
+        $ctx.IsRoomOrEquipment = $true; $ctx.MailboxType = 'RoomMailbox'; $ctx.IsLicensed = $true
+        $ctx.SkuList = @('Microsoft_Teams_Rooms', 'POWER_BI_PRO')
+        $s160 = $script:allScenarios | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $results = Invoke-Scenarios -Scenarios @($script:s026, $s160) -Context $ctx -TenantContext $script:nhaTenant
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }).Count | Should -Be 0 -Because 'the only non-room SKU was already claimed by 026'
     }
 }
