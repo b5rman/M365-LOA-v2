@@ -365,11 +365,33 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             }
         }
         'SUBALERTS' {
-            if ($trimmed -match '^(.+?):\s*(Enabled|Warning|Suspended),\s*(\d+)d\s+remaining') {
+            # LockedOut added alongside the existing statuses -- it was previously silently
+            # dropped here (regex only matched Enabled|Warning|Suspended), which meant a
+            # customer with a locked-out subscription and users still assigned never saw
+            # that alert in the Word report at all. Optional '(Trial)' suffix so a trial sub's
+            # line still matches (SummaryEngine now appends it to the .txt narrative too).
+            if ($trimmed -match '^(.+?):\s*((?:Enabled|Warning|Suspended|LockedOut)(?:\s*\(Trial\))?),\s*(\d+)d\s+remaining') {
                 $result.subscriptionAlerts += @{
                     sku    = $Matches[1].Trim()
                     status = $Matches[2]
                     days   = $Matches[3] + 'd'
+                }
+            } elseif ($trimmed -match '^(.+?):\s*((?:Enabled|Warning|Suspended|LockedOut)(?:\s*\(Trial\))?),\s*no renewal date \((\d+) users? assigned\)') {
+                # No known lifecycle date (Suspended/LockedOut never carry one) but users are
+                # still assigned -- surface the actionable fact instead of a fabricated countdown.
+                $result.subscriptionAlerts += @{
+                    sku    = $Matches[1].Trim()
+                    status = $Matches[2]
+                    days   = "$($Matches[3]) user$(if ($Matches[3] -ne '1') { 's' }) assigned"
+                }
+            } elseif ($trimmed -match '^(.+?):\s*((?:Enabled|Warning|Suspended|LockedOut)(?:\s*\(Trial\))?),\s*expired (\d+)d ago') {
+                # A still-Enabled sub with a NextLifecycle already in the past (renewal
+                # processing lag) -- without this branch the line matches neither of the two
+                # above and is silently dropped from the Word report.
+                $result.subscriptionAlerts += @{
+                    sku    = $Matches[1].Trim()
+                    status = $Matches[2]
+                    days   = "expired $($Matches[3])d ago"
                 }
             }
         }
@@ -482,10 +504,21 @@ if ($heatmapHtml) {
             if ($subAlerts.Count -gt 0) {
                 $alertItems = @()
                 foreach ($a in $subAlerts) {
+                    # $a.days is JSON null for a sub with no known lifecycle date (LockedOut/
+                    # Suspended never carry one) -- [string]$null + 'd' would silently produce
+                    # a bare "d", discarding the actionable "no renewal date (N users assigned)"
+                    # fact. Reconstruct the same wording SummaryEngine's .txt narrative uses.
+                    $daysText = if ($null -ne $a.days) {
+                        "$($a.days)d"
+                    } else {
+                        $consumed = if ($null -ne $a.consumed) { [int]$a.consumed } else { 0 }
+                        $userWord = if ($consumed -eq 1) { 'user' } else { 'users' }
+                        "no renewal date ($consumed $userWord assigned)"
+                    }
                     $alertItems += @{
                         sku    = $a.sku
                         status = $a.status
-                        days   = [string]$a.days + 'd'
+                        days   = $daysText
                     }
                 }
                 $result.subscriptionAlerts = $alertItems

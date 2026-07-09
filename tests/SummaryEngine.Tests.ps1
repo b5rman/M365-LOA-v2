@@ -683,3 +683,140 @@ Describe 'Copilot adoption -- tag-based counting (not primary-category-only)' {
         $content | Should -Match 'Reclaim savings\s*:\s*.400[.,]00'
     }
 }
+
+# ════════════════════════════════════════════════════════════════
+# Subscription alerts -- no fabricated day counts, no zero-seat noise
+# ════════════════════════════════════════════════════════════════
+
+Describe 'Subscription alerts -- no fabricated day counts, no zero-seat noise' {
+    BeforeAll {
+        # A single 'No Findings' row -- these tests only exercise the Sub-tier rows, which
+        # are independent of per-user data, but UserRows is a mandatory non-empty array.
+        $script:emptyUserRows = @(New-MockUserRow -Category 'No Findings')
+    }
+
+    It 'Build-ExecutiveSummary suppresses a non-Enabled sub with zero assigned seats (nothing actionable)' {
+        # Suspended/LockedOut subs never carry a NextLifecycle date (SkuInventory.psm1's
+        # Add-SubscriptionToLifecycleMap only aggregates it for active-status subs). With
+        # zero users assigned there is nothing to act on -- this must not surface at all.
+        $skuData = @{
+            LkpSubscription = @{
+                'TEAMS_PREMIUM_DEPT' = @{ Status = 'Suspended'; NextLifecycle = $null; IsTrial = $false }
+            }
+        }
+        $subscribedSkus = @(New-MockSubscribedSku -SkuPartNumber 'TEAMS_PREMIUM_DEPT' -Enabled 0 -Warning 0 -Consumed 0)
+        $result = Build-ExecutiveSummary -UserRows $script:emptyUserRows -SkuInventoryData $skuData -SubscribedSkus $subscribedSkus
+        ($result | Where-Object { $_.Tier -eq 'Sub' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Build-ExecutiveSummary keeps a LockedOut sub WITH assigned seats, without a fabricated day count' {
+        $skuData = @{
+            LkpSubscription = @{
+                'SPE_E3' = @{ Status = 'LockedOut'; NextLifecycle = $null; IsTrial = $false }
+            }
+        }
+        $subscribedSkus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 0 -Warning 0 -Consumed 22)
+        $result = Build-ExecutiveSummary -UserRows $script:emptyUserRows -SkuInventoryData $skuData -SubscribedSkus $subscribedSkus
+        $subRow = $result | Where-Object { $_.Tier -eq 'Sub' }
+        $subRow | Should -Not -BeNullOrEmpty
+        $subRow.'Annual Amount (EUR)' | Should -Be 'LockedOut'
+        $subRow.'Pct of Spend' | Should -Be 'N/A'
+        $subRow.Users | Should -Be '22/0'
+    }
+
+    It 'Build-ExecutiveSummary still shows a real day count for an Enabled sub renewing soon (regression: known-date path unaffected)' {
+        $skuData = @{
+            LkpSubscription = @{
+                'O365_BUSINESS_PREMIUM' = @{ Status = 'Enabled'; NextLifecycle = (Get-Date).AddDays(18).ToString('o'); IsTrial = $false }
+            }
+        }
+        $subscribedSkus = @(New-MockSubscribedSku -SkuPartNumber 'O365_BUSINESS_PREMIUM' -Enabled 228 -Warning 0 -Consumed 207)
+        $result = Build-ExecutiveSummary -UserRows $script:emptyUserRows -SkuInventoryData $skuData -SubscribedSkus $subscribedSkus
+        $subRow = $result | Where-Object { $_.Tier -eq 'Sub' }
+        $subRow.'Pct of Spend' | Should -Match '^\d+d$'
+        $subRow.'Pct of Spend' | Should -Not -Be 'N/A'
+    }
+
+    It 'Export-OptimizationSummaryText suppresses a non-Enabled sub with zero assigned seats' {
+        $skuData = @{
+            LkpSubscription = @{
+                'PROJECT_PLAN3_DEPT' = @{ Status = 'Suspended'; NextLifecycle = $null; IsTrial = $false }
+            }
+        }
+        $subscribedSkus = @(New-MockSubscribedSku -SkuPartNumber 'PROJECT_PLAN3_DEPT' -Enabled 0 -Warning 0 -Consumed 0)
+        $summary = Build-ExecutiveSummary -UserRows $script:emptyUserRows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $script:emptyUserRows -SummaryRows $summary `
+            -OutputFolder $TestDrive -Timestamp 'SUBTEST01' -SkuInventoryData $skuData -SubscribedSkus $subscribedSkus
+        $content = Get-Content $outPath -Raw
+        # The static legend line ("SKUs in Warning/Suspended/LockedOut status are flagged...")
+        # always mentions the word 'Suspended' -- assert on the actual per-SKU alert line
+        # instead, which must not appear at all for a zero-seat suppressed subscription.
+        $friendly = Resolve-SkuFriendlyName 'PROJECT_PLAN3_DEPT'
+        $content | Should -Not -Match ([regex]::Escape("$friendly`: Suspended"))
+    }
+
+    It 'Export-OptimizationSummaryText surfaces a LockedOut sub WITH assigned seats using "no renewal date" wording, not a fabricated day count' {
+        $skuData = @{
+            LkpSubscription = @{
+                'SPE_E3' = @{ Status = 'LockedOut'; NextLifecycle = $null; IsTrial = $false }
+            }
+        }
+        $subscribedSkus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 0 -Warning 0 -Consumed 22)
+        $summary = Build-ExecutiveSummary -UserRows $script:emptyUserRows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $script:emptyUserRows -SummaryRows $summary `
+            -OutputFolder $TestDrive -Timestamp 'SUBTEST02' -SkuInventoryData $skuData -SubscribedSkus $subscribedSkus
+        $content = Get-Content $outPath -Raw
+        $content | Should -Match 'LockedOut, no renewal date \(22 users? assigned\)'
+        $content | Should -Not -Match '999d remaining'
+    }
+
+    It 'Export-OptimizationSummaryText marks a trial subscription with "(Trial)", matching the CSV wording' {
+        # Build-ExecutiveSummary already appends '(Trial)' to Status; the .txt narrative must
+        # show the same fact for the same subscription -- CodeRabbit caught this diverging.
+        $skuData = @{
+            LkpSubscription = @{
+                'FLOW_PER_USER' = @{ Status = 'Enabled'; NextLifecycle = (Get-Date).AddDays(11).ToString('o'); IsTrial = $true }
+            }
+        }
+        $subscribedSkus = @(New-MockSubscribedSku -SkuPartNumber 'FLOW_PER_USER' -Enabled 4 -Warning 0 -Consumed 4)
+        $summary = Build-ExecutiveSummary -UserRows $script:emptyUserRows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $script:emptyUserRows -SummaryRows $summary `
+            -OutputFolder $TestDrive -Timestamp 'SUBTEST03' -SkuInventoryData $skuData -SubscribedSkus $subscribedSkus
+        $content = Get-Content $outPath -Raw
+        $content | Should -Match 'Enabled \(Trial\),\s*\d+d remaining'
+    }
+
+    It 'Export-OptimizationSummaryText words an overdue-but-Enabled subscription as "expired Nd ago", not "-Nd remaining"' {
+        # A subscription can show Status='Enabled' with a NextLifecycle already in the past
+        # (e.g. renewal processing lag) -- $daysLeft goes negative and still passes the <=90
+        # filter. "-3d remaining" reads as nonsense; word it like the heatmap already does
+        # for the same case ("expired Nd ago").
+        $skuData = @{
+            LkpSubscription = @{
+                'SPE_E3' = @{ Status = 'Enabled'; NextLifecycle = (Get-Date).AddDays(-3).ToString('o'); IsTrial = $false }
+            }
+        }
+        $subscribedSkus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 35 -Warning 0 -Consumed 35)
+        $summary = Build-ExecutiveSummary -UserRows $script:emptyUserRows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $script:emptyUserRows -SummaryRows $summary `
+            -OutputFolder $TestDrive -Timestamp 'SUBTEST04' -SkuInventoryData $skuData -SubscribedSkus $subscribedSkus
+        $content = Get-Content $outPath -Raw
+        $content | Should -Match 'Enabled, expired \d+d ago'
+        $content | Should -Not -Match '-\d+d remaining'
+    }
+
+    It 'Build-ExecutiveSummary keeps the raw signed day count in the CSV (heatmap regex-parses this field -- do not reword it)' {
+        # The CSV's 'Pct of Spend' column is a machine-readable field the heatmap re-derives
+        # $days from via a strip-non-digit regex. Rewording it (e.g. "expired 3d") would drop
+        # the leading '-' and silently flip the heatmap's sign interpretation.
+        $skuData = @{
+            LkpSubscription = @{
+                'SPE_E3' = @{ Status = 'Enabled'; NextLifecycle = (Get-Date).AddDays(-3).ToString('o'); IsTrial = $false }
+            }
+        }
+        $subscribedSkus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 35 -Warning 0 -Consumed 35)
+        $result = Build-ExecutiveSummary -UserRows $script:emptyUserRows -SkuInventoryData $skuData -SubscribedSkus $subscribedSkus
+        $subRow = $result | Where-Object { $_.Tier -eq 'Sub' }
+        $subRow.'Pct of Spend' | Should -Match '^-\d+d$'
+    }
+}

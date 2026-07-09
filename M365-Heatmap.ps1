@@ -755,20 +755,34 @@ $groupJs = @($groupRows | ForEach-Object {
 # ── Subscription lifecycle alerts from exec CSV ──────────────────────────────
 $subAlerts = @($summaryRows | Where-Object { $_.'Tier' -eq 'Sub' } | ForEach-Object {
     $daysStr = $_.'Pct of Spend' -replace '[^-\d]',''
-    $statusRaw = [string]$_.'Annual Amount (EUR)'    # "Suspended", "Warning", "Enabled", "Enabled (Trial)"
-    $days = if ($daysStr -ne '') { [int]$daysStr } else { 0 }  # guard empty-string coercion
+    $statusRaw = [string]$_.'Annual Amount (EUR)'    # "Suspended", "Warning", "Enabled", "Enabled (Trial)", "LockedOut"
+    # $daysStr is empty when SummaryEngine emitted 'N/A' (no real lifecycle date -- e.g. a
+    # Suspended/LockedOut sub never carries one). $days stays $null rather than defaulting
+    # to 0, which would render as a fabricated "0d remaining" -- the same false-urgency bug
+    # class as the 999-day sentinel this replaced.
+    $days = if ($daysStr -ne '') { [int]$daysStr } else { $null }
+    $seatsRaw = [string]$_.'Users'          # e.g. "22/0" (consumed/prepaid)
+    $consumed = 0
+    if ($seatsRaw -match '^(\d+)/') { $consumed = [int]$Matches[1] }
     [PSCustomObject]@{
-        sku    = $_.'Category'
-        seats  = $_.'Users'          # e.g. "487/497"
-        status = ($statusRaw -replace '\s*\(Trial\)','')
-        trial  = ($statusRaw -match '\(Trial\)')
-        days   = $days
+        sku      = $_.'Category'
+        seats    = $seatsRaw
+        consumed = $consumed
+        status   = ($statusRaw -replace '\s*\(Trial\)','')
+        trial    = ($statusRaw -match '\(Trial\)')
+        days     = $days
         # Renewal date as a planning cue for healthy auto-renewing subs (seat
         # reductions must land before this date) -- computed at report time;
-        # $null for already-expired rows where a past date would mislead
-        renewDate = if ($days -ge 0) { (Get-Date).AddDays($days).ToString('dd/MM/yyyy') } else { $null }
+        # $null when there is no known date (already-expired or unknown)
+        renewDate = if ($null -ne $days -and $days -ge 0) { (Get-Date).AddDays($days).ToString('dd/MM/yyyy') } else { $null }
     }
-} | Sort-Object days)
+    # Rows with no known date are the most urgent (LockedOut/Suspended with users still
+    # assigned -- access is already gone or going), so sort them ahead of any dated row.
+    # Two-part key (group flag, then real days): a single "-1 sentinel" key would put a
+    # genuinely-expired dated row (days e.g. -5) ahead of an unknown-date row, since
+    # -5 < -1 -- the group flag guarantees unknown-date rows sort first regardless of how
+    # negative a real day value goes.
+} | Sort-Object { if ($null -eq $_.days) { 0 } else { 1 } }, { if ($null -eq $_.days) { 0 } else { $_.days } })
 
 # ── Department list for filter ───────────────────────────────────────────────
 $allDepts = @($userData | Where-Object { $_.Dept -and $_.Dept -ne '(No Department)' } | ForEach-Object { $_.Dept } | Sort-Object -Unique)
@@ -1413,24 +1427,30 @@ function renderSubAlerts() {
   // Show the Subscription Alerts tab button
   const tabBtn = document.getElementById('sub-alerts-tab-btn');
   if (tabBtn) tabBtn.style.display = '';
-  // Two tiers: warning (trials, suspended/warning/expired -- needs action) vs
+  // Two tiers: warning (trials, suspended/locked-out/warning/expired -- needs action) vs
   // informational (healthy Enabled auto-renewal -- a planning cue, not an alert).
   // Never hide data: every row still renders, only the urgency styling differs.
-  const isInfoRow = s => s.status === 'Enabled' && !s.trial && s.days >= 0;
+  const isInfoRow = s => s.status === 'Enabled' && !s.trial && s.days !== null && s.days >= 0;
   const warnAlerts = SUB_ALERTS.filter(s => !isInfoRow(s));
   const infoAlerts = SUB_ALERTS.filter(isInfoRow);
   const renderRow = s => {
-    const isExp   = s.status === 'Suspended' || s.days < 0;
-    const isWarn  = s.status === 'Warning';
-    const isTrial = !!s.trial;
-    const isInfo  = isInfoRow(s);
-    const color   = isInfo ? '#6a6a8e' : isExp ? '#ef6ea7' : isWarn ? '#ff9f80' : '#3ddad7';
-    const bgColor = isInfo ? 'rgba(106,106,142,.08)' : isExp ? 'rgba(239,110,167,.10)' : isWarn ? 'rgba(255,159,128,.10)' : 'rgba(61,218,215,.08)';
-    const badge   = isInfo ? 'Renewal' : isExp ? (s.days < 0 ? 'Expired' : 'Suspended') : isWarn ? 'Warning' : isTrial ? 'Trial' : 'Expiring';
-    const daysAbs = Math.abs(s.days);
+    const hasDate  = s.days !== null && s.days !== undefined;
+    const isLocked = s.status === 'LockedOut';
+    const isExp    = s.status === 'Suspended' || (hasDate && s.days < 0);
+    const isWarn   = s.status === 'Warning';
+    const isTrial  = !!s.trial;
+    const isInfo   = isInfoRow(s);
+    const color    = isInfo ? '#6a6a8e' : isLocked ? '#e63946' : isExp ? '#ef6ea7' : isWarn ? '#ff9f80' : '#3ddad7';
+    const bgColor  = isInfo ? 'rgba(106,106,142,.08)' : isLocked ? 'rgba(230,57,70,.10)' : isExp ? 'rgba(239,110,167,.10)' : isWarn ? 'rgba(255,159,128,.10)' : 'rgba(61,218,215,.08)';
+    const badge    = isInfo ? 'Renewal' : isLocked ? 'Locked Out' : isExp ? (hasDate && s.days < 0 ? 'Expired' : 'Suspended') : isWarn ? 'Warning' : isTrial ? 'Trial' : 'Expiring';
+    const daysAbs  = Math.abs(s.days || 0);
+    // No known lifecycle date (LockedOut/Suspended never carry one): show the actionable
+    // fact instead of a countdown -- how many users are still on this dead subscription.
     const daysText = isInfo
       ? (s.renewDate ? `renews ${escHtml(s.renewDate)}` : `renews in ${daysAbs}d`)
-      : (s.days < 0 ? `expired ${daysAbs}d ago` : `${daysAbs}d remaining`);
+      : !hasDate
+        ? `${s.consumed || 0} user${s.consumed === 1 ? '' : 's'} still assigned`
+        : (s.days < 0 ? `expired ${daysAbs}d ago` : `${daysAbs}d remaining`);
     return `<div style="display:flex;align-items:center;gap:12px;padding:8px 14px;background:${bgColor};border-left:3px solid ${color};border-radius:6px;margin-bottom:6px">
       <span style="font-weight:600;color:${color};font-size:11px;min-width:70px;text-transform:uppercase">${badge}</span>
       <span style="flex:1;font-size:13px">${escHtml(s.sku)}</span>

@@ -512,7 +512,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 20 Pester test files, 1,190 tests
+tests/                                   # 20 Pester test files, 1,202 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -543,9 +543,9 @@ App registration\
 
 ## Version
 
-Current: **v0.9.7**
+Current: **v0.9.8**
 
-### v0.9.7 — Copilot adoption undercount fixed (exec summary + heatmap ROI)
+### v0.9.8 — Copilot adoption undercount fixed (exec summary + heatmap ROI)
 
 A real-tenant audit run showed the exec summary and heatmap Copilot ROI section reporting
 78% adoption when the true figure was 96% — the Copilot adoption/reclaim counts were
@@ -570,7 +570,37 @@ slot on the same user.
   genuine partition members of the reconciled money totals, and switching them to tag-based
   counting would double-book a user's savings when their primary finding is something else but
   they also carry a secondary Copilot tag.
-- **Test coverage**: 1,183 → 1,190 Pester tests.
+- **Test coverage**: 1,195 → 1,202 Pester tests.
+
+### v0.9.7 — Subscription alerts no longer fabricate a day count
+
+A real-tenant audit run flagged four subscription alerts all showing "999 days remaining" —
+a fabricated placeholder, not a real countdown. Fixed at the source across all three
+deliverables that surface subscription alerts (dashboard, executive summary text, and the
+customer-facing Word report).
+
+- **No more fabricated day counts** — Suspended and Locked Out subscriptions never carry a
+  real renewal date (Microsoft doesn't report one for those states), so the tool previously
+  substituted a placeholder "999" that rendered as "999d remaining" everywhere. It's now
+  replaced with the honest, actionable fact instead: how many users are still assigned to
+  that subscription.
+- **Noise reduction** — a non-Enabled subscription with zero users assigned (nothing to act
+  on) no longer appears in any deliverable at all.
+- **Locked Out subscriptions now get their own badge** — previously the dashboard mislabeled
+  them as "Expiring" (a status they don't actually match), alongside the fake day count.
+- **Word report gap closed** — Locked Out subscriptions were being silently dropped from the
+  customer-facing report entirely; they now appear correctly alongside Suspended and Warning
+  alerts.
+- **Trial subscriptions read identically across all three deliverables** — the CSV already
+  marked a trial subscription's status with "(Trial)"; the text/Word report now does too.
+- **Sort order hardened** — an unknown-date alert now always sorts ahead of a dated one,
+  regardless of how far in the past that date falls (previously a rare edge case could invert
+  the ordering).
+- **Overdue-but-still-Enabled subscriptions worded correctly** — a subscription can show a
+  renewal date already in the past while still marked active (a brief processing-lag state);
+  this no longer renders as nonsensical text ("-3 days remaining") — it now reads "expired
+  3 days ago", consistent with how the dashboard already handled this case.
+- **Test coverage**: 1,183 → 1,195 Pester tests.
 
 ### v0.9.6 — Non-human account add-on reclaim (new scenario 026)
 
