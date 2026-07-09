@@ -384,6 +384,15 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
                     status = $Matches[2]
                     days   = "$($Matches[3]) user$(if ($Matches[3] -ne '1') { 's' }) assigned"
                 }
+            } elseif ($trimmed -match '^(.+?):\s*((?:Enabled|Warning|Suspended|LockedOut)(?:\s*\(Trial\))?),\s*expired (\d+)d ago') {
+                # A still-Enabled sub with a NextLifecycle already in the past (renewal
+                # processing lag) -- without this branch the line matches neither of the two
+                # above and is silently dropped from the Word report.
+                $result.subscriptionAlerts += @{
+                    sku    = $Matches[1].Trim()
+                    status = $Matches[2]
+                    days   = "expired $($Matches[3])d ago"
+                }
             }
         }
         'RECDIST' {

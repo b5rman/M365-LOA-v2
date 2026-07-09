@@ -747,7 +747,12 @@ function Export-OptimizationSummaryText {
     foreach ($alert in (Get-LoaSubscriptionAlertRows -SkuInventoryData $SkuInventoryData -SubscribedSkus $SubscribedSkus)) {
         # StatusDisplay's '(Trial)' marker matches Build-ExecutiveSummary's CSV output, so the
         # same subscription reads identically across the CSV and the .txt/Word report.
-        if ($alert.HasKnownDate) {
+        if ($alert.HasKnownDate -and $alert.DaysLeft -lt 0) {
+            # A still-Enabled sub can have a NextLifecycle already in the past (e.g. renewal
+            # processing lag) -- "-3d remaining" reads as nonsense; match the heatmap's
+            # existing "expired Nd ago" wording for the same case.
+            $subWarnings.Add("  $($alert.Friendly)`: $($alert.StatusDisplay), expired $([Math]::Abs($alert.DaysLeft))d ago")
+        } elseif ($alert.HasKnownDate) {
             $subWarnings.Add("  $($alert.Friendly)`: $($alert.StatusDisplay), $($alert.DaysLeft)d remaining")
         } else {
             $userWord = if ($alert.Consumed -eq 1) { 'user' } else { 'users' }

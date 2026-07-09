@@ -676,4 +676,38 @@ Describe 'Subscription alerts -- no fabricated day counts, no zero-seat noise' {
         $content = Get-Content $outPath -Raw
         $content | Should -Match 'Enabled \(Trial\),\s*\d+d remaining'
     }
+
+    It 'Export-OptimizationSummaryText words an overdue-but-Enabled subscription as "expired Nd ago", not "-Nd remaining"' {
+        # A subscription can show Status='Enabled' with a NextLifecycle already in the past
+        # (e.g. renewal processing lag) -- $daysLeft goes negative and still passes the <=90
+        # filter. "-3d remaining" reads as nonsense; word it like the heatmap already does
+        # for the same case ("expired Nd ago").
+        $skuData = @{
+            LkpSubscription = @{
+                'SPE_E3' = @{ Status = 'Enabled'; NextLifecycle = (Get-Date).AddDays(-3).ToString('o'); IsTrial = $false }
+            }
+        }
+        $subscribedSkus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 35 -Warning 0 -Consumed 35)
+        $summary = Build-ExecutiveSummary -UserRows $script:emptyUserRows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $script:emptyUserRows -SummaryRows $summary `
+            -OutputFolder $TestDrive -Timestamp 'SUBTEST04' -SkuInventoryData $skuData -SubscribedSkus $subscribedSkus
+        $content = Get-Content $outPath -Raw
+        $content | Should -Match 'Enabled, expired \d+d ago'
+        $content | Should -Not -Match '-\d+d remaining'
+    }
+
+    It 'Build-ExecutiveSummary keeps the raw signed day count in the CSV (heatmap regex-parses this field -- do not reword it)' {
+        # The CSV's 'Pct of Spend' column is a machine-readable field the heatmap re-derives
+        # $days from via a strip-non-digit regex. Rewording it (e.g. "expired 3d") would drop
+        # the leading '-' and silently flip the heatmap's sign interpretation.
+        $skuData = @{
+            LkpSubscription = @{
+                'SPE_E3' = @{ Status = 'Enabled'; NextLifecycle = (Get-Date).AddDays(-3).ToString('o'); IsTrial = $false }
+            }
+        }
+        $subscribedSkus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 35 -Warning 0 -Consumed 35)
+        $result = Build-ExecutiveSummary -UserRows $script:emptyUserRows -SkuInventoryData $skuData -SubscribedSkus $subscribedSkus
+        $subRow = $result | Where-Object { $_.Tier -eq 'Sub' }
+        $subRow.'Pct of Spend' | Should -Match '^-\d+d$'
+    }
 }

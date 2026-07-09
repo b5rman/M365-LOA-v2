@@ -512,7 +512,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 20 Pester test files, 1,191 tests
+tests/                                   # 20 Pester test files, 1,195 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -564,7 +564,16 @@ customer-facing Word report).
 - **Word report gap closed** — Locked Out subscriptions were being silently dropped from the
   customer-facing report entirely; they now appear correctly alongside Suspended and Warning
   alerts.
-- **Test coverage**: 1,183 → 1,191 Pester tests.
+- **Trial subscriptions read identically across all three deliverables** — the CSV already
+  marked a trial subscription's status with "(Trial)"; the text/Word report now does too.
+- **Sort order hardened** — an unknown-date alert now always sorts ahead of a dated one,
+  regardless of how far in the past that date falls (previously a rare edge case could invert
+  the ordering).
+- **Overdue-but-still-Enabled subscriptions worded correctly** — a subscription can show a
+  renewal date already in the past while still marked active (a brief processing-lag state);
+  this no longer renders as nonsensical text ("-3 days remaining") — it now reads "expired
+  3 days ago", consistent with how the dashboard already handled this case.
+- **Test coverage**: 1,183 → 1,195 Pester tests.
 
 ### v0.9.6 — Non-human account add-on reclaim (new scenario 026)
 
