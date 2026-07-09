@@ -512,7 +512,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 20 Pester test files, 1,181 tests
+tests/                                   # 20 Pester test files, 1,183 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -565,7 +565,7 @@ with the single-claimant guards needed so it never double-books another scenario
 - **False-positive guard** — the Microsoft 365 E3 *Unattended* suite (an RPA-bot licence that is
   carried in the same reference map as the interactive Copilot SKUs) is explicitly excluded, so a
   legitimate unattended-automation licence is never mislabelled as a reclaimable add-on.
-- **Test coverage**: 1,164 → 1,181 Pester tests.
+- **Test coverage**: 1,164 → 1,183 Pester tests.
 
 ### v0.9.5 — Money-accuracy fixes + verified quick wins
 

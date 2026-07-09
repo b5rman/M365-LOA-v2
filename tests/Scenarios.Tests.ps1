@@ -10434,4 +10434,26 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         @($chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }).Count | Should -Be 1
         @($chained | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 0 -Because '026 claimed the Power BI SKUs first (Priority 26 < 175)'
     }
+
+    It '100 AI_OVERLAP_REVIEW (meetings organized) also defers to 026 on the Copilot claim, chained' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_Teams_Premium')
+        $ctx.TeamsMeetingsOrganized = 2   # >0 drives 100 into AI_OVERLAP_REVIEW, not AI_ADDON_OVERLAP
+        $solo = Invoke-Scenarios -Scenarios @($script:s100nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($solo | Where-Object { $_.Tag -eq 'AI_OVERLAP_REVIEW' }).Count | Should -Be 1 -Because 'the deference test is only meaningful if 100 would otherwise emit the review variant'
+        $chained = Invoke-Scenarios -Scenarios @($script:s026, $script:s100nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($chained | Where-Object { $_.Tag -eq 'AI_OVERLAP_REVIEW' }).Count | Should -Be 0 -Because '026 claimed the Copilot seat, so the whole Teams Premium overlap block is skipped'
+    }
+
+    It '026 claims Copilot but 095 still surfaces an idle Teams Premium on the same account (SKU-precise, no reclaim lost), chained' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('EXCHANGESTANDARD', 'Microsoft_365_Copilot', 'Microsoft_Teams_Premium')
+        $ctx.TeamsMeetingsOrganized = 0
+        # 026 covers Copilot but NOT Teams Premium, so 095 must still reclaim the idle Teams Premium.
+        $chained = Invoke-Scenarios -Scenarios @($script:s026, $script:s095nha) -Context $ctx -TenantContext $script:nhaTenant
+        @($chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' -and $_.Metadata.FlaggedSkus -contains 'Microsoft_365_Copilot' }).Count | Should -Be 1
+        @($chained | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Metadata.FlaggedSkus -contains 'Microsoft_Teams_Premium' }).Count | Should -Be 1 -Because '026 does not cover Teams Premium, so 095 still reclaims it (SKU-precise deference)'
+    }
 }
