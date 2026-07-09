@@ -512,7 +512,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 20 Pester test files, 1,183 tests
+tests/                                   # 20 Pester test files, 1,186 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -543,7 +543,26 @@ App registration\
 
 ## Version
 
-Current: **v0.9.6**
+Current: **v0.9.7**
+
+### v0.9.7 — Copilot adoption undercount fixed (exec summary + heatmap ROI)
+
+A real-tenant audit run showed the exec summary and heatmap Copilot ROI section reporting
+78% adoption when the true figure was 96% — the Copilot adoption/reclaim counts were
+undercounting because they only counted each user's *primary* recommendation category,
+missing anyone where a higher-priority scenario (e.g. duplicate-license detection) won that
+slot on the same user.
+
+- **Copilot Active/Watchlist/Reclaim/Total now count every holder, not just primary-category
+  winners** — switched from the primary-category-only counter to the same structured tag-based
+  counter the heatmap's tile system already uses, so a Copilot-active user whose primary finding
+  is something else (duplicate license, admin review, etc.) is no longer invisible to the Copilot
+  adoption figures.
+- **Fixes an internal inconsistency** — the heatmap's Copilot ROI panel computes its holder total
+  independently from license data (always correct) but sourced Active/Watchlist/Reclaim from the
+  exec summary (previously undercounted), so the three counts didn't sum to the total. They now
+  do automatically, since the heatmap panel reads directly from the corrected exec summary data.
+- **Test coverage**: 1,183 → 1,186 Pester tests.
 
 ### v0.9.6 — Non-human account add-on reclaim (new scenario 026)
 

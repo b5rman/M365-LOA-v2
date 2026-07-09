@@ -574,3 +574,47 @@ Describe 'Build-ExecutiveSummary -- headline reconciliation' {
         ($result | Where-Object { $_.Category -like 'OTHER SAVINGS*' }) | Should -BeNullOrEmpty
     }
 }
+
+# ════════════════════════════════════════════════════════════════
+# Copilot adoption -- tag-based counting (not primary-category-only)
+# ════════════════════════════════════════════════════════════════
+
+Describe 'Copilot adoption -- tag-based counting (not primary-category-only)' {
+    It 'Counts a Copilot Active user whose primary category is a higher-priority finding (undercounting bug)' {
+        # 100-CopilotAdoption's Priority (100) loses the primary-category slot to a
+        # higher-priority scenario (e.g. 070-DuplicateDetection, Priority 70) whenever both
+        # fire on the same user -- COPILOT_ACTIVE still lands in 'All Tags' as a secondary
+        # tag. $catCount (primary-category-only) makes such a user invisible to the Copilot
+        # adoption rows; $tagCount (structured 'All Tags' union) must not.
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -Category 'Duplicate Coverage' -Savings 50 -Tags 'DUPLICATE;COPILOT_ACTIVE')
+            (New-MockUserRow -UPN 'b@c.com' -Category 'Copilot Active' -Tags 'COPILOT_ACTIVE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $activeRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Active Users (Copilot usage detected)' }
+        $activeRow.Users | Should -Be 2
+    }
+
+    It 'Total Copilot Holders reflects the tag-based union across Active/Watchlist/Reclaim, not just primary-category winners' {
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -Category 'Duplicate Coverage' -Savings 50 -Tags 'DUPLICATE;COPILOT_ACTIVE')
+            (New-MockUserRow -UPN 'b@c.com' -Category 'Admin Review' -Tags 'ADMIN_REVIEW;COPILOT_WATCHLIST')
+            (New-MockUserRow -UPN 'c@c.com' -Category 'Copilot Reclaim' -Savings 300 -Tags 'COPILOT_RECLAIM')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $totalRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Total Copilot Holders' }
+        $totalRow.Users | Should -Be 3
+    }
+
+    It 'Watchlist and Reclaim rows also count secondary-tag holders (regression companion to Active)' {
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -Category 'Admin Review' -Tags 'ADMIN_REVIEW;COPILOT_WATCHLIST')
+            (New-MockUserRow -UPN 'b@c.com' -Category 'Never Signed In' -Savings 100 -Tags 'NEVER_SIGNED_IN;COPILOT_RECLAIM')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $watchRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Watchlist (zero Copilot, active M365)' }
+        $reclaimRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (zero Copilot, zero M365)' }
+        $watchRow.Users | Should -Be 1
+        $reclaimRow.Users | Should -Be 1
+    }
+}

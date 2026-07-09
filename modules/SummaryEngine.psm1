@@ -307,11 +307,16 @@ function Build-ExecutiveSummary {
     & $addRow "Product" "External Sharing Review (DLP gap)" (& $tagCount @('EXTERNAL_SHARING')) "" ""
 
     # -- Copilot --
-    $cpTotal = (& $catCount "Copilot Active") + (& $catCount "Copilot At Risk") + (& $catCount "Copilot Reclaim")
+    # $catCount (primary-category-only) undercounts here: 100-CopilotAdoption (Priority 100)
+    # frequently loses the primary-category slot to a higher-priority scenario on the same
+    # user (e.g. 070-DuplicateDetection), so a genuine Copilot Active/Watchlist/Reclaim tag
+    # sat invisible in the secondary 'All Tags' column. $tagCount (the same structured-tag
+    # union the heatmap uses) counts every holder regardless of which scenario won primary.
+    $cpTotal = & $tagCount @('COPILOT_ACTIVE', 'COPILOT_WATCHLIST', 'COPILOT_RECLAIM')
     & $addRow "Copilot" "Total Copilot Holders" $cpTotal "" ""
-    & $addRow "Copilot" "Active Users (Copilot usage detected)" (& $catCount "Copilot Active") "" ""
-    & $addRow "Copilot" "Watchlist (zero Copilot, active M365)" (& $catCount "Copilot At Risk") (& $catSavings "Copilot At Risk") ""
-    & $addRow "Copilot" "Reclaim (zero Copilot, zero M365)" (& $catCount "Copilot Reclaim") (& $catSavings "Copilot Reclaim") ""
+    & $addRow "Copilot" "Active Users (Copilot usage detected)" (& $tagCount @('COPILOT_ACTIVE')) "" ""
+    & $addRow "Copilot" "Watchlist (zero Copilot, active M365)" (& $tagCount @('COPILOT_WATCHLIST')) (& $tagSavings @('COPILOT_WATCHLIST')) ""
+    & $addRow "Copilot" "Reclaim (zero Copilot, zero M365)" (& $tagCount @('COPILOT_RECLAIM')) (& $tagSavings @('COPILOT_RECLAIM')) ""
 
     # -- Cloud PC --
     & $addRow "Cloud PC" "Dormant Cloud PC (0 hours in 90 days)" (& $tagCount @('CPC_DORMANT','CPC_NEVER_SIGNED_IN')) "" ""
