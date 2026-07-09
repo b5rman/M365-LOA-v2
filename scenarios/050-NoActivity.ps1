@@ -31,8 +31,14 @@
             $priorResults.ContainsKey('STALE_SIGNIN') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
 
-        # Identity-only license suppression: admin/PIM accounts with only identity SKUs
-        # (Entra P1/P2, EMS, ITP) have no M365 workloads to measure - license justified by role
+        # Identity-only license suppression: a license stack that is entirely identity-class
+        # (Entra P1/P2, EMS, ITP) grants NO M365 workloads -- zero workload activity is the
+        # expected state, not a waste signal. This applies to every user, not just admin/PIM
+        # (the guard was admin-gated until 2026-07-09; a non-admin holding standalone Entra P1
+        # -- hybrid/on-prem mailbox users, third-party SSO, MFA/CA-only coverage -- got a
+        # meaningless "no workload activity" review with an implicit E1 comparison). A
+        # genuinely unused identity license is still caught by the sign-in-based scenarios:
+        # 030 (never signed in) and 040 (dormant) stay live for these users.
         $identityOnlySkus = [System.Collections.Generic.HashSet[string]]::new(
             [string[]]@('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
                         'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5'),
@@ -41,8 +47,7 @@
         # CopilotQualifyingSkus fallback for the PowerShell 7.6.2 quirk this avoids.
         $freeSkuSet = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase) }
         $paidNonIdentitySkus = @($ctx.SkuList | Where-Object { -not $identityOnlySkus.Contains($_) -and -not $freeSkuSet.Contains($_) })
-        $isIdentityOnlyLicense = ($paidNonIdentitySkus.Count -eq 0 -and ($ctx.IsAdmin -or $ctx.PimEligibleRoles -or $ctx.PimActiveRoles))
-        if ($isIdentityOnlyLicense) { return $null }
+        if ($paidNonIdentitySkus.Count -eq 0) { return $null }
 
         # Check for any workload activity
         if ($ctx.HasAnyActivity) {

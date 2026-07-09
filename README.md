@@ -512,7 +512,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 20 Pester test files, 1,202 tests
+tests/                                   # 20 Pester test files, 1,208 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -555,6 +555,43 @@ account was created after Entra began recording sign-ins (April 2020), so a blan
 last-sign-in is trustworthy. Reworded to *"created after Entra began tracking sign-ins
 (April 2020), so its sign-in history is complete: this account has genuinely never signed
 in."* Logic, confidence tiers, and the pre-2020/unknown-date branches are unchanged.
+
+### v0.9.10 — Identity-only license holders no longer get a meaningless "No Activity" finding
+
+A real-tenant audit flagged a user holding **only Microsoft Entra ID P1** with *"No M365
+workload activity detected … may warrant further review"*. An identity-class license grants
+no mailbox, Teams, OneDrive, or Office — zero workload activity is the expected state, not
+a waste signal, and the branch's implicit Office 365 E1 comparison is a productivity-license
+answer to an identity-license question. Standalone identity licensing on ordinary users is
+a common, legitimate pattern (hybrid users on on-prem Exchange, third-party app SSO, MFA/
+Conditional Access-only coverage).
+
+- **Fix**: the No-Activity scenario's identity-only guard (Entra P1/P2, EMS, ITP stacks) was
+  gated on the user being an admin or holding PIM roles; it now applies to every user whose
+  paid SKUs are all identity-class. No reclaim signal is lost — a genuinely unused identity
+  license is still caught by the sign-in-based scenarios (Never Signed In / Dormant), which
+  measure the only layer an identity license operates on.
+- **Test coverage**: 1,205 → 1,208 Pester tests (non-admin skip, admin-skip regression pin,
+  identity-SKU-alongside-productivity-suite still assessed).
+
+### v0.9.9 — Copilot Active users get their assessment text back in the dashboards
+
+A pure Copilot-Active user (Copilot license + measured Copilot usage, no other finding)
+showed a **blank assessment pane** in the heatmap per-user view: the scenario writes real
+assessment text ("license assigned, active in: Teams, Word -- monitor adoption depth for
+ROI") and the CSV carries it, but the dashboard render layer deliberately skipped
+COPILOT_ACTIVE segments as "informational, no card needed". Because the raw text is
+non-empty, the "No assessment text available" fallback never fired either — the pane just
+rendered empty, which reads as broken and hides the one sentence a consultant wants to see
+on that user. The same skip existed in the remediation dashboard's shared formatRec copy,
+where a packaged user who also carries the Copilot Active tag lost that segment from their
+detail view.
+
+- **Fix**: both renderers now render COPILOT_ACTIVE like any other segment — a lightweight
+  informational card using the existing Copilot Active tag label and style. No pipeline,
+  CSV, or counting changes; the category-level exclusions (findings KPI, Word doc tables,
+  Summary XLSX assessments tab) are intentional and remain.
+- **Test coverage**: 1,202 → 1,205 Pester tests (render regression locks in both dashboards).
 
 ### v0.9.8 — Copilot adoption undercount fixed (exec summary + heatmap ROI)
 
