@@ -11253,3 +11253,42 @@ Describe 'RC1 -- 135-ForwardingMailbox money-column consistency' {
         $results[0].Text | Should -Match 'no interactive sign-in'
     }
 }
+
+Describe 'RC1 -- 265-F3ToF1Downgrade money-column consistency' {
+    BeforeAll {
+        $script:s265rc1 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:rc1Tenant265 = New-TestTenantContext
+    }
+
+    It 'Hedged SPTotal>0 branch books Savings=0 and explains the blocking evidence (ord 87)' {
+        # The branch the code's own comment declares unsafe still booked the FULL downgrade
+        # delta -- money contradicted the hedge. The delta stays visible in prose only.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK')
+        $ctx.EmailTotal = 0; $ctx.ODTotal = 0
+        $ctx.SPTotal = 5
+        $results = Invoke-Scenarios -Scenarios @($script:s265rc1) -Context $ctx -TenantContext $script:rc1Tenant265
+        $rec = $results | Where-Object { $_.Tag -eq 'F3_TO_F1' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0 -Because 'the blocking SharePoint evidence makes the downgrade unconfirmed'
+        $rec.Text | Should -Match '5 SharePoint actions'
+        $rec.Text | Should -Match 'review what that activity'
+        $rec.Text | Should -Match 'reduce spend' -Because 'the would-be delta stays visible as advisory context'
+        $rec.Text | Should -Not -Match 'Potential annual savings:'
+        $rec.Text | Should -Not -Match 'Other activity:' -Because 'the blocking evidence must not double-present as benign context'
+    }
+
+    It 'Medium branch (SPTotal=0) keeps the full delta and the savings sentence (regression pin)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK')
+        $ctx.EmailTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $results = Invoke-Scenarios -Scenarios @($script:s265rc1) -Context $ctx -TenantContext $script:rc1Tenant265
+        $rec = $results | Where-Object { $_.Tag -eq 'F3_TO_F1' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'DESKLESSPACK') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2)
+        $rec.Savings | Should -Be $expected
+        $rec.Text | Should -Match 'Potential annual savings:'
+    }
+}
