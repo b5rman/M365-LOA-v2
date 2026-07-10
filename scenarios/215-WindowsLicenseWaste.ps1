@@ -25,20 +25,23 @@
         # removal call to Review AND books Savings=0 (RC1 ord 72) -- an unconfirmed removal
         # premise must not be booked as money (080/095/100 house pattern); the conditional
         # reclaim figure stays visible in the rec text so no information is lost.
-        $hasCpcSku = @($ctx.SkuList | ForEach-Object { $_ -replace '[​﻿]', '' } | Where-Object { $_ -match '^(CPC_|Windows_365_)' }).Count -gt 0
+        $hasCpcSku = @($ctx.SkuList | ForEach-Object { $_ -replace "[$([char]0x200B)$([char]0xFEFF)]", '' } | Where-Object { $_ -match '^(CPC_|Windows_365_)' }).Count -gt 0
         $cpcActivelyUsed = $false
         $cpcUnverifiedGap = $false
         if ($hasCpcSku -and -not $ctx.CpcNeverSignedIn) {
-            $cpcRecentConnection = ($ctx.CpcDaysSinceSignIn -ne $null -and $ctx.CpcDaysSinceSignIn -ne '' -and [int]$ctx.CpcDaysSinceSignIn -lt 14)
-            $cpcHasUsageHours = ($ctx.CpcUsageHours -ne $null -and $ctx.CpcUsageHours -ne '' -and [double]$ctx.CpcUsageHours -gt 0)
+            # Missing-value semantics (CodeRabbit, PR #39): $null, '' and whitespace-only all
+            # count as ABSENT data -- [int]'   ' casts to 0 in PowerShell, so an unguarded
+            # cast would read a whitespace CpcDaysSinceSignIn as "0 days ago" and wrongly
+            # classify the Cloud PC as actively used. Normalize once, use everywhere.
+            $cpcDaysMissing  = [string]::IsNullOrWhiteSpace([string]$ctx.CpcDaysSinceSignIn)
+            $cpcHoursMissing = [string]::IsNullOrWhiteSpace([string]$ctx.CpcUsageHours)
+            $cpcRecentConnection = (-not $cpcDaysMissing -and [int]$ctx.CpcDaysSinceSignIn -lt 14)
+            $cpcHasUsageHours = (-not $cpcHoursMissing -and [double]$ctx.CpcUsageHours -gt 0)
             if ($cpcRecentConnection -or $cpcHasUsageHours) {
                 $cpcActivelyUsed = $true
-            } elseif ([string]::IsNullOrWhiteSpace([string]$ctx.CpcDaysSinceSignIn) -and [string]::IsNullOrWhiteSpace([string]$ctx.CpcUsageHours)) {
+            } elseif ($cpcDaysMissing -and $cpcHoursMissing) {
                 # CPC SKU is provisioned but no usage/connection data came back for this user --
                 # unverifiable, not confirmed-idle (mirrors 150-CloudPcUtilization's DATA GAP path).
-                # Empty string counts as missing exactly like $null (CodeRabbit, PR #39): the
-                # recency checks above already treat '' as absent, so the gap detection must
-                # too -- otherwise ''/'' fell through to the confident full-cost branch.
                 $cpcUnverifiedGap = $true
             }
         }

@@ -6490,6 +6490,24 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         $rec.Text | Should -Match 'could not be verified'
     }
 
+    It 'Whitespace-only CPC fields count as missing, not as a recent connection (CodeRabbit R2)' {
+        # [int]'   ' casts to 0 in PowerShell, so a whitespace CpcDaysSinceSignIn would
+        # read as "0 days ago" and wrongly classify the Cloud PC as actively used.
+        $ctx = New-Windows215Ctx
+        $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
+        $ctx.CpcNeverSignedIn = $false
+        $ctx.CpcDaysSinceSignIn = '   '
+        $ctx.CpcUsageHours = $null
+        $tenant = New-TestTenantContext
+        Set-MacOnlyActivations $ctx $tenant
+        $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match 'could not be verified' -Because 'whitespace is missing data, not evidence of a recent connection'
+    }
+
     It 'Dormant/never-signed-in Cloud PC does NOT trigger the guard (stays Medium, full savings, verbatim verify text)' {
         $ctx = New-Windows215Ctx
         $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')

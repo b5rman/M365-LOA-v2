@@ -512,7 +512,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 20 Pester test files, 1,272 tests
+tests/                                   # 20 Pester test files, 1,273 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -573,7 +573,7 @@ change was needed — each fix corrects the scenario that produced the mismatch:
 - **F3 to F1 (265)** — the SharePoint-activity hedge books no savings and now explains the
   blocking evidence instead of listing it as benign context.
 
-+29 tests (1,243 → 1,272). No pricing changes; the tenant-wide savings headline is expected to
++30 tests (1,243 → 1,273). No pricing changes; the tenant-wide savings headline is expected to
 DROP on the next audit run on tenants with these profiles — that is the correction, not a
 regression.
 
