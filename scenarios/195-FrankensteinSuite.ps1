@@ -140,16 +140,41 @@
             if ($userBizAddons.Count -gt 0) {
                 $stdSku = ($ctx.SkuList | Where-Object { $_ -in $bizStdSkus } | Select-Object -First 1)
                 $stdPrice = Get-SkuMonthlyPrice $stdSku
+
+                # RC4: Business Premium (SPB) does NOT bundle every "security add-on" -- the
+                # Defender Suite for Business and Purview Suite for Business are E5-grade bundles
+                # that sit ON TOP of SPB, so their cost is NOT absorbed by a Standard->Premium
+                # consolidation. Count only the add-ons SPB actually covers (its SuiteIncludes,
+                # with coverage-alias resolution -- same idiom as the FRANKENSTEIN_FRONTLINE branch
+                # above); name any uncovered bundle as cost that remains separate on top of SPB.
+                $suiteIncludesB = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { @{} }
+                $spbComponentsB = if ($suiteIncludesB.ContainsKey('SPB')) { $suiteIncludesB['SPB'] } else { , @() }
+                $aliasesB = if ($tenant.SkuData -and $tenant.SkuData.SkuCoverageAliases) { $tenant.SkuData.SkuCoverageAliases } else { @{} }
+                $uncoveredBizAddons = @($userBizAddons | Where-Object {
+                    $sku = $_
+                    $canonical = if ($aliasesB.ContainsKey($sku)) { $aliasesB[$sku] } else { $null }
+                    -not ($spbComponentsB -contains $sku) -and -not ($canonical -and $spbComponentsB -contains $canonical)
+                })
+                $coveredBizAddons = @($userBizAddons | Where-Object { $uncoveredBizAddons -notcontains $_ })
+
                 [decimal]$addonTotal = 0
-                foreach ($addon in $userBizAddons) { $addonTotal += Get-SkuMonthlyPrice $addon }
-                $totalAlaCartePrice = $stdPrice + $addonTotal
+                foreach ($addon in $coveredBizAddons) { $addonTotal += Get-SkuMonthlyPrice $addon }
+                $totalAlaCartePrice = [math]::Round($stdPrice + $addonTotal, 2)
                 $bpInvPrice = Get-SkuMonthlyPrice "SPB"
                 if ($totalAlaCartePrice -gt $bpInvPrice -and $bpInvPrice -gt 0) {
                     $bpInvSavings = [math]::Round(($totalAlaCartePrice - $bpInvPrice) * 12, 2)
-                    $addonNames = ($userBizAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
+                    $addonNames = ($coveredBizAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BIZ_PREMIUM_INVERSION'
-                    $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo. M365 Business Premium ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune, Entra ID P1 and Defender for Business -- consolidating may be worth considering. Potential savings: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
+                    if ($uncoveredBizAddons.Count -gt 0) {
+                        [decimal]$uncoveredTotal = 0
+                        foreach ($u in $uncoveredBizAddons) { $uncoveredTotal += Get-SkuMonthlyPrice $u }
+                        $uncoveredTotal = [math]::Round($uncoveredTotal, 2)
+                        $uncoveredNames = ($uncoveredBizAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
+                        $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo of Business-Premium-covered licensing. M365 Business Premium ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune and Entra ID P1 -- consolidating those may be worth considering. Note: the higher-tier E5-grade $uncoveredNames ($([char]0x20AC)$($uncoveredTotal.ToString('N2'))/mo) is a separate product NOT included in Business Premium and would remain as an add-on cost on top of it. Potential savings on the covered portion: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
+                    } else {
+                        $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo. M365 Business Premium ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune, Entra ID P1 and Defender for Business -- consolidating may be worth considering. Potential savings: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
+                    }
                     $rec.Savings = $bpInvSavings; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 }

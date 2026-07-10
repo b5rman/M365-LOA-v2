@@ -34,8 +34,22 @@
 
         if (-not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile)) {
             $stdSku   = ($ctx.SkuList | Where-Object { $_ -in $businessStandardSkus } | Select-Object -First 1)
+            # RC4: a no-Teams (EEA-unbundled) Business Standard holder must be downgraded to
+            # no-Teams Business Basic, not the with-Teams O365_BUSINESS_ESSENTIALS.
+            $noTeamsStd = $tenant.SkuData.BusinessStandardNoTeamsSkus
+            $isNoTeams = $noTeamsStd -and ($stdSku -in $noTeamsStd)
+            $basicSku = if ($isNoTeams) { 'Microsoft_365_Business_Basic_EEA_(no_Teams)' } else { 'O365_BUSINESS_ESSENTIALS' }
             $stdPrice = Get-SkuMonthlyPrice $stdSku
-            $basicPrice = Get-SkuMonthlyPrice "O365_BUSINESS_ESSENTIALS"
+            $basicPrice = Get-SkuMonthlyPrice $basicSku
+            # Price-guard (repo convention 106/232/026): the EEA no-Teams Standard variants have
+            # no price row -- surface a Review note rather than a garbage delta off a 0 price.
+            if ($stdPrice -le 0 -or $basicPrice -le 0) {
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'BIZ_BASIC_REVIEW'
+                $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) and uses only web/mobile apps (no desktop). A downgrade to $(Resolve-SkuFriendlyName $basicSku) may be worth considering, but this suite is not in the price catalogue -- review the price delta once current pricing is confirmed."
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                return $rec
+            }
             $savings = [math]::Round($stdPrice - $basicPrice, 2)
             if ($savings -le 0) { return $null }
             $annSavings = [math]::Round($savings * 12, 2)
@@ -48,7 +62,7 @@
             $bdActNote = if ($bdActParts.Count -gt 0) { " Activity: $($bdActParts -join ', ')." } else { "" }
 
             $rec = [Recommendation]::new()
-            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but uses only web/mobile apps (no desktop).$bdActNote A downgrade to Business Basic ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but uses only web/mobile apps (no desktop).$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
             $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
             return $rec
         }

@@ -1593,6 +1593,45 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario145) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
+
+    It 'RC4: no-Teams Business Standard downgrades to no-Teams Business Basic (not the with-Teams Basic)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario145) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $std = $script:minimalSkuData.MonthlyPrices['MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS']
+        $basic = $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)']
+        $rec.Savings | Should -Be ([math]::Round(($std - $basic) * 12, 2))
+        $rec.Text | Should -Match 'Business Basic EEA \(no Teams\)'
+    }
+
+    It 'RC4: an unpriced no-Teams Business Standard variant surfaces BIZ_BASIC_REVIEW (Review/0), not a garbage delta' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_Business_Standard_EEA_(no_Teams)')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario145) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'RC4 byte-stability: with-Teams M365 Business Standard still targets with-Teams Business Basic' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario145) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $std = $script:minimalSkuData.MonthlyPrices['M365_BUSINESS_STANDARD']
+        $basic = $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS']
+        $rec.Savings | Should -Be ([math]::Round(($std - $basic) * 12, 2))
+    }
 }
 
 # ============================================================
@@ -2222,6 +2261,55 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $f3 = Get-SkuMonthlyPrice 'SPE_F1'
         $rec.Savings | Should -Be ([math]::Round(($e3 - $f3) * 12, 2))
         $rec.Text | Should -Not -Match 'netted out'
+    }
+
+    It 'RC4 RESCUE: does NOT net the CA leg for an ENTERPRISEPACK+EMS holder -- Entra P1 comes from EMS, which survives the E3->E1 downgrade' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'EMS')          # ENTERPRISEPACK is the downgraded suite; EMS supplies P1
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.CaPolicies = 'Require MFA'; $ctx.MdoCoverageNonBuiltIn = $false
+        [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')      # EMS expands Entra P1 into EffectiveSkuSet (production reality)
+        $entTenant = New-TestTenantContext; $entTenant.TenantFamily = 'Enterprise'  # rescue -> STANDARDPACK
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $entTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $cur = Get-SkuMonthlyPrice 'ENTERPRISEPACK'; $rescue = Get-SkuMonthlyPrice 'STANDARDPACK'
+        # ENTERPRISEPACK's OWN SuiteIncludes carries no AAD_PREMIUM, so the CA leg must NOT be netted
+        # even though EffectiveSkuSet contains it (via EMS). Full delta, no compliance note.
+        $rec.Savings | Should -Be ([math]::Round(($cur - $rescue) * 12, 2))
+        $rec.Text | Should -Not -Match 'compliance add-ons'
+    }
+
+    # NOTE (RC4): the finding also cited a false-BLOCKED case for a Business Standard
+    # (O365_BUSINESS_PREMIUM) holder, but that suite is NOT in the live SkuData.PremiumSuites 080
+    # fires on (only 080's unused hardcoded fallback list contains it) -- Business Standard web-only
+    # users are handled by 145-BusinessDowngrade, not the frontline path. The reachable defect is the
+    # O365-enterprise-family (ENTERPRISEPACK) CA over-net above.
+
+    It 'RC4 RESCUE byte-stability: M365 E3 (SPE_E3) in CA+MDO scope still nets both legs' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.CaPolicies = 'Require MFA'; $ctx.MdoCoverageNonBuiltIn = $true
+        [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM'); [void]$ctx.EffectiveSkuSet.Add('ATP_ENTERPRISE')
+        $entTenant = New-TestTenantContext; $entTenant.TenantFamily = 'Enterprise'
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $entTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $cur = Get-SkuMonthlyPrice 'SPE_E3'; $rescue = Get-SkuMonthlyPrice 'STANDARDPACK'
+        $comp = (Get-SkuMonthlyPrice 'AAD_PREMIUM') + (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+        $rec.Savings | Should -Be ([math]::Round(($cur - $rescue - $comp) * 12, 2))
+        $rec.Text | Should -Match 'compliance add-ons'
     }
 }
 
@@ -4629,6 +4717,60 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
         $results[0].Savings | Should -Be 0
     }
 
+    It 'RC4: Office 365 E3 (ENTERPRISEPACK) holder is compared to Office 365 E5, not the pricier M365 E5, and fires SUITE_INVERSION' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'MCOEV', 'POWER_BI_PRO')   # 26.22 + 8.70 + 12.10 = 47.02
+        $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        # Office 365 E5 (ENTERPRISEPREMIUM 41.47) bundles both add-ons -> (47.02-41.47)*12 = 66.60
+        $rec.Savings | Should -Be 66.60
+        ($results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }) | Should -BeNullOrEmpty
+        $rec.Text | Should -Match 'Office 365 E5'
+        $rec.Text | Should -Not -Match 'not cheaper'
+    }
+
+    It 'RC4: does NOT count an add-on the Office 365 E5 target does not bundle (Entra P2) -- no false consolidation' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'AAD_PREMIUM_P2')   # O365 E5 bundles neither -> nothing absorbed
+        $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        @($results | Where-Object { $_.Tag -in @('SUITE_INVERSION','E5_CONSOLIDATION') }).Count | Should -Be 0
+    }
+
+    It 'RC4: no-Teams M365 E3 holder is compared to the no-Teams M365 E5 counterpart' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E3_(no_Teams)', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE')  # 33.70+12.10+10.40=56.20
+        $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        # Microsoft 365 E5 (no Teams) 53.75 -> (56.20-53.75)*12 = 29.40
+        $rec.Savings | Should -Be 29.40
+        $rec.Text | Should -Match 'Microsoft 365 E5 \(no Teams\)'
+    }
+
+    It 'RC4 byte-stability: M365 E3 (SPE_E3) still compares to full M365 E5 (57.96)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE')   # 37.69+12.10+10.40=60.19
+        $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 26.76   # (60.19-57.96)*12 -- locks the target to full M365 E5, not a no-Teams basis
+        $rec.Text | Should -Match 'Microsoft 365 E5'
+        $rec.Text | Should -Not -Match 'no Teams'
+    }
+
+    It 'RC4: an EEA no-Teams Office 365 E3 holder gets a Review price-guard naming the no-Teams E5 target (never advises reintroducing Teams)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_w/o_Teams_Bundle_E3', 'POWER_BI_PRO')   # priced base, but the no-Teams O365 E5 target is unpriced
+        $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        $rec = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'not in the price catalogue'
+        $rec.Text | Should -Match 'Office 365 E5 EEA \(no Teams\)'   # correct no-Teams variant named
+    }
+
     It 'Does not fire when E3 user has no qualifying E5 add-ons' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3')
@@ -4865,6 +5007,37 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite extended' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -BeGreaterThan 0
         $rec.Confidence | Should -Be 'High'
+    }
+
+    It 'RC4: does NOT fire BIZ_PREMIUM_INVERSION when the only add-ons are Business bundles SPB does not cover (Defender Suite + Purview Suite)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'M365_DEFENDER_SUITE_BUSINESS', 'M365_PURVIEW_SUITE_BUSINESS')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $script:tenant195ext
+        # Standard alone (12.10) is not > SPB (19.10); the two Business bundles are NOT absorbed
+        # by Business Premium, so there is no honest consolidation -- must not fire.
+        ($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' }) | Should -BeNullOrEmpty
+    }
+
+    It 'RC4: counts only SPB-covered add-ons and names the uncovered bundle as separate cost' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'AAD_PREMIUM', 'INTUNE_A', 'M365_DEFENDER_SUITE_BUSINESS')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $script:tenant195ext
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $std = $script:minimalSkuData.MonthlyPrices['M365_BUSINESS_STANDARD']
+        $intuneA = $script:minimalSkuData.MonthlyPrices['INTUNE_A']
+        $aad = $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM']
+        $spb = $script:minimalSkuData.MonthlyPrices['SPB']
+        # Only INTUNE_A + AAD_PREMIUM are SPB-covered; the Defender Suite for Business is NOT
+        # (it sits on top of SPB), so it must be excluded from the consolidatable total.
+        $rec.Savings | Should -Be ([math]::Round((($std + $intuneA + $aad) - $spb) * 12, 2))
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match 'Defender Suite for Business'
+        $rec.Text | Should -Match 'separate product'
+        $rec.Text | Should -Match 'add-on cost on top'
+        # disambiguation: the static clause must NOT re-list "Defender for Business" (which SPB DOES
+        # bundle) alongside the uncovered Defender Suite, to avoid a self-contradiction
+        $rec.Text | Should -Not -Match 'natively includes Intune, Entra ID P1 and Defender for Business'
     }
 
     It 'BIZ_PREMIUM_INVERSION savings formula yields correct annual value' {
@@ -6937,8 +7110,12 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
         $alaCarte = $script:minimalSkuData.MonthlyPrices['O365_w/o_Teams_Bundle_E3'] +
                     $script:minimalSkuData.MonthlyPrices['EMS'] +
                     $script:minimalSkuData.MonthlyPrices['WIN10_PRO_ENT_SUB']
-        $expected = [math]::Round([math]::Round($alaCarte - $script:minimalSkuData.MonthlyPrices['SPE_E3'], 2) * 12, 2)
+        # RC4: a no-Teams O365 E3 stack consolidates to the no-Teams M365 E3 (33.70), NOT the
+        # pricier with-Teams SPE_E3 (37.69) -- so the real delta is (38.91-33.70)*12 = 62.52.
+        $expected = [math]::Round([math]::Round($alaCarte - $script:minimalSkuData.MonthlyPrices['Microsoft_365_E3_(no_Teams)'], 2) * 12, 2)
         $results[0].Savings | Should -Be $expected
+        $results[0].Text | Should -Match 'Microsoft 365 E3 \(no Teams\)'
+        $results[0].Text | Should -Match 'keeps the current Teams position'
     }
 
     It 'Does not fire when the a-la-carte combo prices below the bundle (delta <= 0 guard, EEA path)' {
@@ -6949,7 +7126,9 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
         Mock Write-Log { } -ModuleName ScenarioEngine
         $originalEeaE3 = $script:minimalSkuData.MonthlyPrices['O365_w/o_Teams_Bundle_E3']
         try {
-            $script:minimalSkuData.MonthlyPrices['O365_w/o_Teams_Bundle_E3'] = [decimal]18.85
+            # RC4: boundary is now the no-Teams M365 E3 (33.70), not with-Teams SPE_E3 (37.69):
+            # 15.00 + EMS 10.40 + Windows 7.02 = 32.42 < 33.70, so the delta guard still suppresses.
+            $script:minimalSkuData.MonthlyPrices['O365_w/o_Teams_Bundle_E3'] = [decimal]15.00
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('O365_w/o_Teams_Bundle_E3', 'EMS', 'WIN10_PRO_ENT_SUB')
             $results = Invoke-Scenarios -Scenarios @($script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
@@ -7738,6 +7917,35 @@ Describe 'Batch 4a -- 105-TeamsPhone CALLING_PLAN_SHELFWARE dormancy suppression
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Teams Shared Space'
         $rec.Text | Should -Not -Match 'Teams Shared Devices'
+    }
+
+    It 'RC4: a room/equipment MCOEV holder is NOT told to move to Shared Devices -- Savings=0 Review pointing at Teams Rooms plans' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $ctx.IsRoomOrEquipment = $true; $ctx.IsSharedMailbox = $false
+        $ctx.MailboxType = 'RoomMailbox'
+        $results = Invoke-Scenarios -Scenarios @($script:b4s105) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'not supported on Teams Rooms hardware'
+        $rec.Text | Should -Match 'Teams Rooms Basic'
+        $rec.Text | Should -Not -Match 'only need'
+    }
+
+    It 'RC4 byte-stability: a shared-mailbox MCOEV holder still gets the Shared Space downgrade (High, 74.40)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $ctx.IsSharedMailbox = $true; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxType = 'SharedMailbox'
+        $results = Invoke-Scenarios -Scenarios @($script:b4s105) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Savings | Should -Be 74.40
+        $rec.Text | Should -Match 'Teams Shared Space'
+        $rec.Text | Should -Not -Match 'Teams Rooms'
     }
 }
 
