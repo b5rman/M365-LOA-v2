@@ -2673,6 +2673,127 @@ Describe 'Scenario evaluation -- 285-PurviewUnderutilized' {
     }
 }
 
+Describe 'RC6 -- 285-PurviewUnderutilized entitlement-vs-usage split + PSTN evidence (ord 92/93)' {
+    BeforeAll {
+        $script:rc6s285 = $script:allScenarios | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' }
+
+        function script:New-Rc6E5ComplianceContext {
+            $ctx = New-BaseUserContext
+            $ctx.IsGuest = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false; $ctx.IsPhoneResource = $false
+            $ctx.Capabilities = @{
+                eDiscoveryPremium = $true
+                AuditPremium      = $true
+                InsiderRisk       = $true
+            }
+            return $ctx
+        }
+
+        function script:New-Rc6ComplianceData {
+            param([hashtable]$Overrides = @{})
+            $base = @{
+                Loaded               = $true
+                HasAnyPurviewConfig  = $true
+                DlpPolicyCount       = 2
+                DlpHasE5Coverage     = $false
+                DlpHasE3Coverage     = $false
+                DlpHasE5Any          = $false
+                DlpHasE3Any          = $false
+                DlpE3Workloads       = ''
+                DlpE5ScopedWorkloads = ''
+                DlpE3ScopedWorkloads = ''
+                DlpGroupScopeCount   = 0
+                DlpUserScope         = @{}
+            }
+            foreach ($k in $Overrides.Keys) { $base[$k] = $Overrides[$k] }
+            return $base
+        }
+    }
+
+    It 'ord 92: PURVIEW_DLP_EXCLUDED fires for an E5 holder whose only e5Workload signal was pure Defender ENTITLEMENT (no real usage)' {
+        # Pre-fix this was structurally unreachable: MdeP2OrBusiness/CloudAppSecurity are true
+        # for ~every E5 holder regardless of actual usage, so the old e5Workloads.Count -gt 0
+        # suppression fired on nearly every E5 user in this DLP path, even with zero real
+        # per-user usage evidence (no PSTN, no meetings organized, no PIM, no Risk CA, no MDO).
+        $ctx = New-Rc6E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.Capabilities['MdeP2OrBusiness']  = $true
+        $ctx.Capabilities['CloudAppSecurity'] = $true
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-Rc6ComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+    }
+
+    It 'ord 92: PURVIEW_DLP_EXCLUDED text surfaces the entitlement as a non-usage caveat, not silently dropped' {
+        $ctx = New-Rc6E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.Capabilities['MdeP2OrBusiness'] = $true
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-Rc6ComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Defender for Endpoint P2'
+        $rec.Text | Should -Match 'entitle'
+    }
+
+    It 'ord 92: PURVIEW_DLP_EXCLUDED still suppresses when real per-user usage evidence exists (PIM roles)' {
+        $ctx = New-Rc6E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.PimEligibleRoles = 'Global Reader'
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-Rc6ComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }).Count | Should -Be 0
+    }
+
+    It 'ord 93: labels confirmed PSTN usage as PSTN calling, not a VoIP-derived "Teams Phone" claim' {
+        $ctx = New-Rc6E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 6 } }
+        $tenant.ComplianceData = New-Rc6ComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }).Count | Should -Be 0 -Because 'confirmed real PSTN usage is a genuine E5 justification'
+    }
+
+    It 'ord 93: does not claim Teams Phone usage from a VoIP-only proxy count when PSTN is confirmed zero' {
+        # ctx.TeamsCalls (VoIP/video) is nonzero, but the authoritative PSTN log confirms
+        # zero real telephony/conferencing usage -- the rendered evidence must follow the
+        # authoritative source, not the VoIP proxy.
+        $ctx = New-Rc6E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 9
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.ComplianceData = New-Rc6ComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'no real PSTN usage means no other E5 justification from telephony'
+        $rec.Text | Should -Not -Match 'Teams Phone \(\d'
+    }
+
+    It 'ord 93: relabels a VoIP-only proxy count as calling activity with a verify caveat, not confirmed Teams Phone usage' {
+        $ctx = New-Rc6E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.IsAdmin = $true
+        $ctx.TeamsCalls = 7
+        $tenant = New-TestTenantContext   # no PstnData -> proxy-only
+        $tenant.ComplianceData = New-Rc6ComplianceData @{ HasAnyPurviewConfig = $false }
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'VoIP'
+        $rec.Text | Should -Match 'verify actual PSTN usage'
+        $rec.Text | Should -Not -Match 'Teams Phone \(7 calls\)'
+    }
+}
+
 # ============================================================
 # 116-CloudLicensingHealth
 # ============================================================
