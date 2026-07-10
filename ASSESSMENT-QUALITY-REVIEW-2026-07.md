@@ -44,7 +44,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 3. [CRITICAL] 125-GuestReview -- GUEST_REVIEW (metrics)
 
-- [ ] **The swap-to-cheaper-stack branch books a right-sizing DELTA in rec.Text ('Potential savings: EUR<delta>/yr') but is emitted as Tier 1, and the output layer overrides any Tier-1 user's Estimated Savings to FULL AnnualCost - so the deliverable's savings column contradicts the rec's own netted figure and overstates savings by the entire alt-stack cost.**
+- [x] **The swap-to-cheaper-stack branch books a right-sizing DELTA in rec.Text ('Potential savings: EUR<delta>/yr') but is emitted as Tier 1, and the output layer overrides any Tier-1 user's Estimated Savings to FULL AnnualCost - so the deliverable's savings column contradicts the rec's own netted figure and overstates savings by the entire alt-stack cost.**
   - **Batch: RC1** -- Money column contradicts prose (Tier-1 override / hedged branch books full cost)
   - Branch: cheaper-alternative-stack branch (guest has CA/MDO/mailbox dependencies, savings > 0)
   - Code: `scenarios/125-GuestReview.ps1:90-100,129 (+ modules/OutputWriter.psm1:105-115)`
@@ -91,7 +91,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 8. [HIGH] 010-DisabledAccount -- DISABLED_SHARED_MAILBOX (license-logic)
 
-- [ ] **The MDO-replacement rec is Tier 1 with carefully netted Savings (AnnualCost - MDO P1 annual), but OutputWriter's Tier-1 override replaces the row's Estimated Savings with FULL AnnualCost, so the customer-visible savings figure contradicts the rec's own prose that a replacement MDO P1 add-on must be purchased.**
+- [x] **The MDO-replacement rec is Tier 1 with carefully netted Savings (AnnualCost - MDO P1 annual), but OutputWriter's Tier-1 override replaces the row's Estimated Savings with FULL AnnualCost, so the customer-visible savings figure contradicts the rec's own prose that a replacement MDO P1 add-on must be purchased.**
   - **Batch: RC1** -- Money column contradicts prose (Tier-1 override / hedged branch books full cost)
   - Branch: disabled shared mailbox with MDO coverage -- replace-with-standalone-MDO-P1 sub-case
   - Code: `scenarios/010-DisabledAccount.ps1:145-157`
@@ -100,7 +100,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 9. [HIGH] 010-DisabledAccount -- INACTIVE_HOLD (license-logic)
 
-- [ ] **The F-series sub-branch books Savings = full annual cost at Confidence='High' even though its own text states no reclaim path exists on the current SKU (options are: buy MORE licensing to enable conversion, or remove the hold), and it labels the figure 'Annual cost' -- contradicting both the Savings field's meaning and the file's own design note that no-reclaim-today hold cases are demoted to Confidence='Review'.**
+- [x] **The F-series sub-branch books Savings = full annual cost at Confidence='High' even though its own text states no reclaim path exists on the current SKU (options are: buy MORE licensing to enable conversion, or remove the hold), and it labels the figure 'Annual cost' -- contradicting both the Savings field's meaning and the file's own design note that no-reclaim-today hold cases are demoted to Confidence='Review'.**
   - **Batch: RC1** -- Money column contradicts prose (Tier-1 override / hedged branch books full cost)
   - Branch: litigation hold, non-shared, F-series-only sub-case
   - Code: `scenarios/010-DisabledAccount.ps1:85-91`
@@ -424,7 +424,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 44. [HIGH] 125-GuestReview -- GUEST_REVIEW (relevance)
 
-- [ ] **The full-removal branch keeps Confidence='High' and full-AnnualCost savings even when its own context note states the guest 'shows recent M365 workload activity', and it never names the held SKU or the active workloads - so the reader cannot verify that the Teams/SharePoint guest-access premise actually covers what the guest is doing.**
+- [x] **The full-removal branch keeps Confidence='High' and full-AnnualCost savings even when its own context note states the guest 'shows recent M365 workload activity', and it never names the held SKU or the active workloads - so the reader cannot verify that the Teams/SharePoint guest-access premise actually covers what the guest is doing.**
   - **Batch: SINGLETON** -- logic/relevance/arithmetic bug; attach to `scenarios/125-GuestReview.ps1`
   - Branch: no-dependency full-removal branch, guest with recent activity
   - Code: `scenarios/125-GuestReview.ps1:60,120-127`
@@ -452,7 +452,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 47. [HIGH] 135-ForwardingMailbox -- FORWARDING_MAILBOX (license-logic)
 
-- [ ] **When the forward target is internal, the rendered rec first states the Mail Contact conversion 'does not apply', then unconditionally appends compWarning/holdWarning sentences that warn about the consequences of 'Converting to a Mail Contact' -- a self-contradiction inside one customer-facing text.**
+- [x] **When the forward target is internal, the rendered rec first states the Mail Contact conversion 'does not apply', then unconditionally appends compWarning/holdWarning sentences that warn about the consequences of 'Converting to a Mail Contact' -- a self-contradiction inside one customer-facing text.**
   - **Batch: SINGLETON** -- logic/relevance/arithmetic bug; attach to `scenarios/135-ForwardingMailbox.ps1`
   - Branch: internal-forward variant of both branches (compliance + litigation-hold notes appended)
   - Code: `scenarios/135-ForwardingMailbox.ps1:42,56,68,75,83`
@@ -461,7 +461,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 48. [HIGH] 135-ForwardingMailbox -- FORWARDING_MAILBOX (license-logic)
 
-- [ ] **The low-email branch books the user's FULL AnnualCost (entire license stack, including suite workloads like Teams/OneDrive/SharePoint) as reclaimable on an email-only signal, with no check or mention of non-email workload activity or sign-in recency -- an actively-working suite user with a forward-only mailbox gets 'convert to a free Mail Contact' at Medium confidence with their whole E3 cost in the savings column.**
+- [x] **The low-email branch books the user's FULL AnnualCost (entire license stack, including suite workloads like Teams/OneDrive/SharePoint) as reclaimable on an email-only signal, with no check or mention of non-email workload activity or sign-in recency -- an actively-working suite user with a forward-only mailbox gets 'convert to a free Mail Contact' at Medium confidence with their whole E3 cost in the savings column.**
   - **Batch: RC1** -- Money column contradicts prose (Tier-1 override / hedged branch books full cost)
   - Branch: low-email forward-only branch, external target (Savings = full AnnualCost)
   - Code: `scenarios/135-ForwardingMailbox.ps1:66,80-86`
@@ -517,7 +517,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 54. [HIGH] 150-CloudPcUtilization -- CPC_LOW_USAGE (license-logic)
 
-- [ ] **A hedged 'downsizing or reclaiming may be worth exploring' rec on a Cloud PC with REAL measured usage books the FULL annual SKU cost as Savings, overstating the deliverable's money figure when the presented primary option (downsize to a smaller CPC size) would only yield a delta.**
+- [x] **A hedged 'downsizing or reclaiming may be worth exploring' rec on a Cloud PC with REAL measured usage books the FULL annual SKU cost as Savings, overstating the deliverable's money figure when the presented primary option (downsize to a smaller CPC size) would only yield a delta.**
   - **Batch: RC1** -- Money column contradicts prose (Tier-1 override / hedged branch books full cost)
   - Branch: measured 1-9.9 connected hours ('elseif ($cpcHours -lt 10)')
   - Code: `scenarios/150-CloudPcUtilization.ps1:118-124`
@@ -683,7 +683,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 72. [HIGH] 215-WindowsLicenseWaste -- WINDOWS_WASTE (license-logic)
 
-- [ ] **When a Cloud PC dependency is detected the rec demotes to Confidence='Review' but keeps FULL annual cost in Savings, violating the house rule that a hedged/unverifiable branch carries Savings=0 + Review -- and for the actively-used-CPC case the license is near-certainly the required Windows 365 Enterprise prerequisite, so the booked savings are for a removal that is probably invalid.**
+- [x] **When a Cloud PC dependency is detected the rec demotes to Confidence='Review' but keeps FULL annual cost in Savings, violating the house rule that a hedged/unverifiable branch carries Savings=0 + Review -- and for the actively-used-CPC case the license is near-certainly the required Windows 365 Enterprise prerequisite, so the booked savings are for a removal that is probably invalid.**
   - **Batch: RC1** -- Money column contradicts prose (Tier-1 override / hedged branch books full cost)
   - Branch: cpcDependencyRisk=true path (Cloud PC actively used, or CPC SKU with unverifiable usage data)
   - Code: `scenarios/215-WindowsLicenseWaste.ps1:24-26,67,70`
@@ -825,7 +825,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 87. [HIGH] 265-F3ToF1Downgrade -- F3_TO_F1 (license-logic)
 
-- [ ] **The branch the code itself calls unsafe (SharePoint editing that F1's view-only web apps cannot cover) is demoted to Confidence='Review' but still books the full annual downgrade savings, and the rec text never tells the reader WHY the finding is hedged.**
+- [x] **The branch the code itself calls unsafe (SharePoint editing that F1's view-only web apps cannot cover) is demoted to Confidence='Review' but still books the full annual downgrade savings, and the rec text never tells the reader WHY the finding is hedged.**
   - **Batch: RC1** -- Money column contradicts prose (Tier-1 override / hedged branch books full cost)
   - Branch: SPTotal>0 collaboration-activity demotion (Confidence='Review' path)
   - Code: `scenarios/265-F3ToF1Downgrade.ps1:50-52,59-63,68-69`
