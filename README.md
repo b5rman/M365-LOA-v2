@@ -543,7 +543,51 @@ App registration\
 
 ## Version
 
-Current: **v0.9.16**
+Current: **v0.9.17**
+
+### v0.9.17 — Metric semantics corrected in recommendation text (assessment-quality RC6 batch)
+
+Fourth fix batch from the assessment-quality review. 21 findings (one critical) shared one
+defect class: a recommendation's text cited a metric that didn't actually measure the claim
+being made — a report-period window overstated as the real evidence window, an activity count
+from the wrong data source standing in for the one that matters, or an entitlement flag
+presented as if it were usage:
+
+- **Power BI Review (175, critical)** — Path 4's "if the tenant also has Fabric F64+ capacity"
+  clause had asserted Fabric capacity was detected; Fabric is an Azure resource never visible in
+  M365 license data, so no code path here could legitimately claim to have found it. Reworded to
+  state only what was verified (a genuine Power BI Premium capacity SKU), with Fabric named as a
+  possible additional signal the reader should check elsewhere, not a confirmed fact.
+- **PSTN evidence (090, 180, 285)** — a new shared `Test-HasPstnEvidence` helper (the
+  authority-with-fallback pattern already correct in 250-AudioConfShelfware) now backs every
+  scenario that reasons about telephony: `ctx.TeamsCalls` is a VoIP/video count available on any
+  Teams license and was three separate times read as confirmed PSTN calling evidence. Teams
+  Unbundling (090) now suppresses on confirmed real PSTN usage on Teams-Phone-bearing suites and
+  adds a verify-telephony caveat when the real call log isn't available; E5 Voice Shelfware (180)
+  gates on the same authoritative evidence and demotes to Review with a verify note when it isn't
+  available, instead of booking Medium-confidence savings off an orthogonal VoIP counter; Purview
+  Underutilized (285) relabels a VoIP-only proxy count instead of calling it "Teams Phone".
+- **Purview Underutilized (285)** — the E5-workload-usage list mixed genuine per-user usage
+  (PSTN calling, meetings organized, PIM roles, Risk-CA, MDO coverage) with pure license
+  entitlement flags (Defender for Endpoint P2 / Cloud Apps / Identity) that are true for nearly
+  every E5 holder regardless of behavior. The suppression gate this list drove had become a
+  near-tautology — "your E5 is justified because you hold E5" — making the DLP-exclusion finding
+  structurally unreachable for most E5 users. Usage and entitlement are now tracked separately;
+  entitlements are still surfaced in the text, but only as a caveat, never as suppression grounds.
+- **PSTN call window (106, 250)** — the real, capped call-log window (`PstnWindowDays`, now
+  threaded from `PstnCollection.psm1` through the tenant context) replaces two independent, and
+  occasionally wrong, local re-derivations of the same figure from the raw report-period token.
+- **Wording and evidence-window fixes (012/014/019/040/052/053/055/060/066/080/088/089)** —
+  storage-warning and workload-usage text across NonHumanPremium, DeviceAccount, Dormant,
+  BusinessDowngrade, CloudPcUtilization, StorageWarnings, Arbitrage, OneDriveKioskWaste,
+  StandaloneExoShelfware and StandaloneAppsReview now cite the metric that was actually measured
+  instead of one that reads similarly but isn't (e.g. "no desktop app usage" no longer silently
+  covers the Teams desktop client, which is a separate signal; "no email activity" now also checks
+  the read count, not only sends/receives; an EffectiveSkuSet co-hold with a real SharePoint Plan
+  1/2 entitlement no longer reads as a 2 GB OneDrive Kiosk risk).
+
++58 tests (1,273 → 1,331). New `Test-PbiPremiumCapacitySku` and `Test-HasPstnEvidence` helpers in
+`Helpers.psm1`; no pricing changes.
 
 ### v0.9.16 — Savings column matches the recommendation text (assessment-quality RC1 batch)
 
