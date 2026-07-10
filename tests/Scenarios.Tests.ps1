@@ -11654,3 +11654,36 @@ Describe 'RC6 -- 025-NonHumanPremium whole-account savings disclosure (ord 12)' 
         $rec.Text | Should -Not -Match 'assumes the account'
     }
 }
+
+Describe 'RC6 -- 190-Arbitrage / 279-StandaloneAppsReview usage-not-activations wording (ord 66/89)' {
+    It '190 E3_TO_E1: text describes usage detection, not an unverified activations-report claim' {
+        # ctx.UsesDesktop is populated purely from the M365 Apps USAGE report -- the
+        # scenario never reads Activations data, so "(no desktop activations)" overclaimed.
+        $scenario190rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.MailboxSizeMB = 5000; $ctx.IsAdmin = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($scenario190rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'no desktop activations'
+        $rec.Text | Should -Match 'no desktop app usage detected in the last 90 days'
+    }
+
+    It '279 STANDALONE_APPS: text describes usage detection, not an unverified activations-report claim' {
+        $scenario279rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('OFFICESUBSCRIPTION')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($scenario279rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'no desktop activations'
+        $rec.Text | Should -Match 'no desktop app usage detected in the last 90 days'
+    }
+}
