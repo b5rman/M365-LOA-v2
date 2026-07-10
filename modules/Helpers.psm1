@@ -314,6 +314,40 @@ function Get-SkuMonthlyPrice {
     return [decimal]0.00
 }
 
+function Get-ComplianceNettingAddon {
+    <#
+    .SYNOPSIS
+        RC5 single source of truth for the monthly price + dependency label of the
+        compliance/security legs that a suite downgrade or license removal would strip:
+        Conditional Access == Microsoft Entra ID P1 (AAD_PREMIUM) and Defender for
+        Office 365 Plan 1 (ATP_ENTERPRISE / MDO P1). Callers own the GATING (which legs
+        apply for this user/branch); this centralizes only the price literal and the
+        wording, so no caller re-introduces the historical wrong-product drift
+        (255 previously priced MDE_LITE / Defender for Endpoint instead of ATP_ENTERPRISE).
+        The MDO leg is priced as ATP_ENTERPRISE consistently with 080/110/130/205/271/
+        030/040/050/125/135/275/285/255/260.
+    .OUTPUTS
+        Hashtable @{ MonthlyAddon = [decimal]; DepParts = [string[]] } -- DepParts in
+        CA-then-MDO order. MonthlyAddon is always a typed [decimal] (including 0) so a
+        caller's [math]::Max([decimal]0, ...) keeps the decimal overload.
+    #>
+    param(
+        [bool]$AddCaLeg,
+        [bool]$AddMdoLeg
+    )
+    [decimal]$monthly = 0
+    $parts = [System.Collections.Generic.List[string]]::new()
+    if ($AddCaLeg) {
+        $monthly += Get-SkuMonthlyPrice 'AAD_PREMIUM'
+        [void]$parts.Add('Conditional Access (Entra ID P1)')
+    }
+    if ($AddMdoLeg) {
+        $monthly += Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        [void]$parts.Add('Defender for Office 365 coverage (MDO P1)')
+    }
+    return @{ MonthlyAddon = $monthly; DepParts = $parts.ToArray() }
+}
+
 function Get-MailboxQuotaGB {
     <#
     .SYNOPSIS
@@ -1228,6 +1262,7 @@ Export-ModuleMember -Function @(
     'Download-GraphReportNoPeriod',
     'Resolve-SkuFriendlyName',
     'Get-SkuMonthlyPrice',
+    'Get-ComplianceNettingAddon',
     'Get-MailboxQuotaGB',
     'Test-SkuKnown',
     'Get-PlanCapabilities',

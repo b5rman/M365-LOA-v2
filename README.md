@@ -543,7 +543,29 @@ App registration\
 
 ## Version
 
-Current: **v0.9.13**
+Current: **v0.9.14**
+
+### v0.9.14 — Entitlement-aware removal guards (assessment-quality RC5 batch)
+
+First fix batch from the assessment-quality review. Six recommendations that advised removing
+or downgrading a license without accounting for the Defender for Office 365 (MDO P1) or
+Microsoft Entra ID P1 coverage the change would strip now net the replacement add-on out of the
+savings figure (or surface the coverage loss), so the reported reclaim is honest:
+
+- **Shared mailbox (020)** — a shared mailbox that is in Defender for Office 365 scope **and**
+  already carries the entitlement (via an E3/E5 suite) is now right-sized to a standalone MDO P1
+  add-on (both options shown) instead of being booked as a full-cost "safe to remove". This was
+  the batch's CRITICAL finding.
+- **Frontline → F3 (080), Office 365 E3 → E1 (190 and 255), Business Premium → Business
+  Standard (260)** — each now nets the MDO P1 (and, where applicable, Entra ID P1) cost the
+  downgrade would strip, and names the coverage in the assessment.
+- **Intune/EMS shelfware (225)** — an EMS / EMS E5 suite holder with no enrolled devices is no
+  longer told to "remove the standalone license"; the text now explains the suite bundles
+  identity and information-protection workloads beyond Intune, and demotes to a Review.
+
+A shared `Get-ComplianceNettingAddon` helper is now the single source of truth for the MDO-P1
+and Entra-ID-P1 netting legs, so the price and wording can no longer drift per scenario. +20
+tests (1,228 total). No pricing or SKU-data changes.
 
 ### v0.9.13 — Assessment-quality review: root-cause batch tagging (docs only)
 

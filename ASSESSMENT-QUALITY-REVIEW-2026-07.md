@@ -25,7 +25,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 1. [CRITICAL] 020-SharedMailbox -- SHARED_MAILBOX (license-logic)
 
-- [ ] **An MDO-policy-covered shared mailbox that already holds a Defender for Office 365 entitlement is routed past the MDO-retain branch by the '-not $hasDefenderForO365' guard and lands in the Tier-1 'safe to remove' rec with full AnnualCost savings and zero MDO caveat.**
+- [x] **An MDO-policy-covered shared mailbox that already holds a Defender for Office 365 entitlement is routed past the MDO-retain branch by the '-not $hasDefenderForO365' guard and lands in the Tier-1 'safe to remove' rec with full AnnualCost savings and zero MDO caveat.** _(fixed: RC5, PR #37)_
   - **Batch: RC5** -- Entitlement-aware guard routes covered user to unqualified removal
   - Branch: safe-removal fall-through for MDO-covered mailboxes that already hold a Defender for O365 entitlement
   - Code: `scenarios/020-SharedMailbox.ps1:83-99,116-130`
@@ -265,7 +265,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 27. [HIGH] 080-FrontlinePipeline -- FRONTLINE (license-logic)
 
-- [ ] **The standard E3/E5-to-F3 rec books gross savings and surfaces no MDO loss even when the user is in MDO policy scope, although every source suite now bundles MDO P1 and M365 F3 does not -- inconsistent with this same file's RESCUE branch, which nets MDO cost off the identical ctx.MdoCoverageNonBuiltIn signal.**
+- [x] **The standard E3/E5-to-F3 rec books gross savings and surfaces no MDO loss even when the user is in MDO policy scope, although every source suite now bundles MDO P1 and M365 F3 does not -- inconsistent with this same file's RESCUE branch, which nets MDO cost off the identical ctx.MdoCoverageNonBuiltIn signal.** _(fixed: RC5, PR #37)_
   - **Batch: RC5** -- Entitlement-aware guard routes covered user to unqualified removal
   - Branch: standard F3/F1 recommendation (final branch, clean web/mobile-only path)
   - Code: `scenarios/080-FrontlinePipeline.ps1:215-224 (note builder :169-206; contrast RESCUE netting :75-80)`
@@ -618,7 +618,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 65. [HIGH] 190-Arbitrage -- E3_TO_E1 (license-logic)
 
-- [ ] **The E3-to-E1 downgrade rec never surfaces or nets the Defender for Office 365 P1 coverage that Office 365 E3 now bundles (July 2026 packaging) and E1 lacks, so in-MDO-scope users get an unqualified downgrade rec with overstated savings.**
+- [x] **The E3-to-E1 downgrade rec never surfaces or nets the Defender for Office 365 P1 coverage that Office 365 E3 now bundles (July 2026 packaging) and E1 lacks, so in-MDO-scope users get an unqualified downgrade rec with overstated savings.** _(fixed: RC5, PR #37)_
   - **Batch: RC5** -- Entitlement-aware guard routes covered user to unqualified removal
   - Branch: O365 E3 to E1 downgrade branch
   - Code: `scenarios/190-Arbitrage.ps1:69-77`
@@ -712,7 +712,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 75. [HIGH] 225-IntuneShelfware -- INTUNE_SHELFWARE (license-logic)
 
-- [ ] **The one-size text tells EMS / EMS E5 suite holders that 'The MDM/MAM capability is entirely unused -- removing the standalone license ... may be worth considering', but Intune is only one of 3-6 workloads in those suites, and removal would silently strip Entra ID P1/P2 (Conditional Access, PIM), AIP, and (E5) Defender for Identity / MDCA.**
+- [x] **The one-size text tells EMS / EMS E5 suite holders that 'The MDM/MAM capability is entirely unused -- removing the standalone license ... may be worth considering', but Intune is only one of 3-6 workloads in those suites, and removal would silently strip Entra ID P1/P2 (Conditional Access, PIM), AIP, and (E5) Defender for Identity / MDCA.** _(fixed: RC5, PR #37)_
   - **Batch: RC5** -- Entitlement-aware guard routes covered user to unqualified removal
   - Branch: Branch 1 base text (zero enrolled devices, non-device-only SKU) applied to EMS/EMSPREMIUM suite holders
   - Code: `scenarios/225-IntuneShelfware.ps1:19-21,39`
@@ -788,7 +788,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 83. [HIGH] 255-E3ToE1Downgrade -- E3_TO_E1 (license-logic)
 
-- [ ] **ENTERPRISEPACK (Office 365 E3) is excluded from the MDO P1 netting/warning branch, but the repo's own SKU data now says ENTERPRISEPACK bundles ATP_ENTERPRISE (July 2026 packaging) while STANDARDPACK does not -- so an MDO-scoped Office 365 E3 user gets an overstated savings figure and zero warning that the E1 downgrade strips their Defender for Office 365 coverage.**
+- [x] **ENTERPRISEPACK (Office 365 E3) is excluded from the MDO P1 netting/warning branch, but the repo's own SKU data now says ENTERPRISEPACK bundles ATP_ENTERPRISE (July 2026 packaging) while STANDARDPACK does not -- so an MDO-scoped Office 365 E3 user gets an overstated savings figure and zero warning that the E1 downgrade strips their Defender for Office 365 coverage.** _(fixed: RC5, PR #37)_
   - **Batch: RC5** -- Entitlement-aware guard routes covered user to unqualified removal
   - Branch: compliance/add-on netting gate (restricted to SPE_E3 and MICROSOFT365_E3)
   - Code: `scenarios/255-E3ToE1Downgrade.ps1:56-57,64,70-73`
@@ -816,7 +816,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 86. [HIGH] 260-BizPremiumSecurityWaste -- BIZ_PREMIUM_WASTE (license-logic)
 
-- [ ] **The full SPB->Business Standard delta is booked as savings with no netting or even mention of the Entra ID P1 (tenant-wide CA) and MDO P1 coverage the downgrade strips; MDO is never mentioned anywhere in the base rec despite rec2 confirming SPB bundles MDO P1 natively.**
+- [x] **The full SPB->Business Standard delta is booked as savings with no netting or even mention of the Entra ID P1 (tenant-wide CA) and MDO P1 coverage the downgrade strips; MDO is never mentioned anywhere in the base rec despite rec2 confirming SPB bundles MDO P1 natively.** _(fixed: RC5, PR #37)_
   - **Batch: RC5** -- Entitlement-aware guard routes covered user to unqualified removal
   - Branch: Base downgrade rec (SPB -> Business Standard)
   - Code: `scenarios/260-BizPremiumSecurityWaste.ps1:25,52-64`

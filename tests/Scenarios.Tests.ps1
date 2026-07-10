@@ -2169,6 +2169,60 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $rec.Text | Should -Match 'technically meets'
         $rec.Text | Should -Match '2 GB storage cap'
     }
+
+    It 'Nets MDO P1 out of the E3->F3 delta when in Defender for Office 365 scope and holding the ATP_ENTERPRISE entitlement' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $false; $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.MdoCoverageNonBuiltIn = $true
+        [void]$ctx.EffectiveSkuSet.Add('ATP_ENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $f3 = Get-SkuMonthlyPrice 'SPE_F1'; $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $rec.Savings | Should -Be ([math]::Round(($e3 - $f3 - $mdo) * 12, 2))
+        $rec.Savings | Should -BeLessThan ([math]::Round(($e3 - $f3) * 12, 2))
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Match 'Defender for Office 365'
+        $rec.Text | Should -Match 'netted out'
+    }
+
+    It 'Does NOT net MDO for the standard E3->F3 rec when NOT in MDO scope (byte-stability of the gross path)' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $false; $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $f3 = Get-SkuMonthlyPrice 'SPE_F1'
+        $rec.Savings | Should -Be ([math]::Round(($e3 - $f3) * 12, 2))
+        $rec.Text | Should -Not -Match 'Defender for Office 365'
+    }
+
+    It 'Does NOT net MDO when in scope but the source suite lacks the ATP_ENTERPRISE entitlement (tight entitlement gate)' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $false; $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.MdoCoverageNonBuiltIn = $true   # in scope, but EffectiveSkuSet stays empty (no ATP_ENTERPRISE)
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $f3 = Get-SkuMonthlyPrice 'SPE_F1'
+        $rec.Savings | Should -Be ([math]::Round(($e3 - $f3) * 12, 2))
+        $rec.Text | Should -Not -Match 'netted out'
+    }
 }
 
 # ============================================================
@@ -2928,6 +2982,74 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $results.Count | Should -Be 0
     }
 
+    It 'Nets Entra ID P1 out of the SPB->Business Standard delta when the user is in Conditional Access scope' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB')
+        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+        $ctx.CaPolicies = 'CA: Require MFA (all users)'   # tenant-wide CA -> Entra P1 dependency
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' }
+        $rec | Should -Not -BeNullOrEmpty
+        $prem = Get-SkuMonthlyPrice 'SPB'; $std = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'; $ca = Get-SkuMonthlyPrice 'AAD_PREMIUM'
+        $rec.Savings | Should -Be ([math]::Max([decimal]0, [math]::Round(($prem - $std - $ca) * 12, 2)))
+        $rec.Savings | Should -BeLessThan ([math]::Round(($prem - $std) * 12, 2))
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'netted out'
+        $rec.Text | Should -Match 'Entra ID P1'
+        # Non-contradiction (CodeRabbit): when the CA leg is netted, the static "no CA scoped"
+        # sentence must not also appear -- the tenant-wide-CA wording replaces it.
+        $rec.Text | Should -Not -Match 'No Conditional Access policy scoped to this user was detected'
+        $rec.Text | Should -Match 'tenant-wide Conditional Access policy applies'
+    }
+
+    It 'Nets and surfaces MDO P1 when the user is in Defender for Office 365 scope (SPB bundles MDO P1, Business Standard does not)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB')
+        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' }
+        $rec | Should -Not -BeNullOrEmpty
+        $prem = Get-SkuMonthlyPrice 'SPB'; $std = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'; $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $rec.Savings | Should -Be ([math]::Max([decimal]0, [math]::Round(($prem - $std - $mdo) * 12, 2)))
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'Defender for Office 365'
+        $rec.Text | Should -Match 'MDO P1'
+    }
+
+    It 'Floors savings at 0 (Review) when both CA and MDO coverage exceed the SPB->Standard delta' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB')
+        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+        $ctx.CaPolicies = 'CA: Require MFA (all users)'; $ctx.MdoCoverageNonBuiltIn = $true
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterOrEqual 0
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'Byte-stability: no CA and no MDO coverage keeps the full delta at Medium (netting no-ops)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB')
+        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' }
+        $rec | Should -Not -BeNullOrEmpty
+        $prem = Get-SkuMonthlyPrice 'SPB'; $std = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'
+        $rec.Savings | Should -Be ([math]::Round(($prem - $std) * 12, 2))
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Not -Match 'netted out'
+    }
+
     It 'Fires Defender suite review rec when M365_DEFENDER_SUITE_BUSINESS is also assigned' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPB', 'M365_DEFENDER_SUITE_BUSINESS')
@@ -3003,6 +3125,43 @@ Describe 'Scenario evaluation -- 190-Arbitrage' {
         $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Nets MDO P1 out of the O365 E3->E1 delta when in Defender for Office 365 scope (ENTERPRISEPACK bundles MDO P1, E1 does not)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.MailboxSizeMB = 5000; $ctx.IsAdmin = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $rec | Should -Not -BeNullOrEmpty
+        $e3 = Get-SkuMonthlyPrice 'ENTERPRISEPACK'; $e1 = Get-SkuMonthlyPrice 'STANDARDPACK'; $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $rec.Savings | Should -Be ([math]::Max([decimal]0, [math]::Round(($e3 - $e1 - $mdo) * 12, 2)))
+        $rec.Savings | Should -BeLessThan ([math]::Round(($e3 - $e1) * 12, 2))
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'Defender for Office 365'
+        $rec.Text | Should -Match 'netted out'
+        $rec.Text | Should -Match 'Review whether'
+    }
+
+    It 'Keeps the full O365 E3->E1 delta (Medium) but adds an MDO awareness note when NOT in MDO scope' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.MailboxSizeMB = 5000; $ctx.IsAdmin = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $rec | Should -Not -BeNullOrEmpty
+        $e3 = Get-SkuMonthlyPrice 'ENTERPRISEPACK'; $e1 = Get-SkuMonthlyPrice 'STANDARDPACK'
+        $rec.Savings | Should -Be ([math]::Round(($e3 - $e1) * 12, 2))
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Match 'Defender for Office 365'
+        $rec.Text | Should -Not -Match 'netted out'
     }
 
     It 'Does not fire when a prior Tier 1 scenario (DORMANT) has already fired' {
@@ -3112,7 +3271,10 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
         $rec.Confidence | Should -Be 'Review'
     }
 
-    It 'Does NOT net compliance add-ons for the legacy ENTERPRISEPACK SKU (full undiscounted delta)' {
+    It 'Does NOT net the CA/Entra-P1 leg for ENTERPRISEPACK (only M365 E3 bundles Entra P1); a CA-scoped ENTERPRISEPACK with no MDO keeps the full delta' {
+        # ENTERPRISEPACK (Office 365 E3) does NOT bundle Entra ID P1, so a Conditional Access
+        # dependency does not add a netting leg here (unlike SPE_E3/MICROSOFT365_E3). With no
+        # MDO scope either, the delta is undiscounted.
         $ctxLegacy = New-E3E1Ctx
         $ctxLegacy.SkuList = @('ENTERPRISEPACK')
         $ctxLegacy.CaPolicies = 'Require MFA for all users'
@@ -3126,6 +3288,37 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
         $baseline | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be $baseline.Savings
         $rec.Confidence | Should -Be 'Medium'
+    }
+
+    It 'Nets MDO P1 out of the ENTERPRISEPACK->E1 delta when in Defender for Office 365 scope (July 2026: O365 E3 bundles MDO P1, E1 does not)' {
+        $ctx = New-E3E1Ctx
+        $ctx.SkuList = @('ENTERPRISEPACK')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $e3 = Get-SkuMonthlyPrice 'ENTERPRISEPACK'; $e1 = Get-SkuMonthlyPrice 'STANDARDPACK'; $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $expectedNet  = [math]::Max([decimal]0, [math]::Round(($e3 - $e1 - $mdo) * 12, 2))
+        $expectedFull = [math]::Round(($e3 - $e1) * 12, 2)
+        $rec.Savings | Should -Be $expectedNet
+        $rec.Savings | Should -BeLessThan $expectedFull
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'Defender for Office 365'
+        $rec.Text | Should -Match 'netted out'
+        $rec.Text | Should -Match 'Review whether'
+    }
+
+    It 'Adds a Defender for Office 365 awareness note (no netting) for an ENTERPRISEPACK holder NOT in MDO scope' {
+        $ctx = New-E3E1Ctx
+        $ctx.SkuList = @('ENTERPRISEPACK')   # MdoCoverageNonBuiltIn stays $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $e3 = Get-SkuMonthlyPrice 'ENTERPRISEPACK'; $e1 = Get-SkuMonthlyPrice 'STANDARDPACK'
+        $rec.Savings | Should -Be ([math]::Round(($e3 - $e1) * 12, 2))
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Match 'Defender for Office 365'
+        $rec.Text | Should -Not -Match 'netted out'
     }
 
     It 'Floors savings at 0 (never negative) when compAddon exceeds the raw delta' {
@@ -3730,6 +3923,58 @@ Describe 'Scenario evaluation -- 225-IntuneShelfware' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 1
         $results[0].Text | Should -Match 'per-device'
+    }
+
+    It 'EMS E5 (EMSPREMIUM) 0-device text is suite-aware, names the bundled workloads, and demotes to Review' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMSPREMIUM')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMSPREMIUM') | Out-Null
+        $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Match 'Enterprise Mobility \+ Security E5'
+        $rec.Text | Should -Match 'Entra ID P1 and P2'
+        $rec.Text | Should -Match 'candidate for reclaim'
+        $rec.Text | Should -Match 'strip'
+        $rec.Text | Should -Not -Match 'removing the standalone license or enrolling devices'
+        $rec.Text | Should -Not -Match 'Defender for Office 365'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+    }
+
+    It 'EMS E3 (EMS) 0-device text names only the E3 workloads (no P2, no Defender for Identity)' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMS')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMS') | Out-Null
+        $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Match 'Enterprise Mobility \+ Security E3'
+        $rec.Text | Should -Match 'Entra ID P1 \(Conditional Access\)'
+        $rec.Text | Should -Not -Match 'P2'
+        $rec.Text | Should -Not -Match 'Defender for Identity'
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'Byte-stability: plain standalone Intune (INTUNE_A) 0-device text stays Medium and drops the misleading /EMS wording' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('INTUNE_A')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('INTUNE_A') | Out-Null
+        $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Match 'standalone Intune license but has 0 enrolled devices'
+        $rec.Text | Should -Match 'removing the standalone license or enrolling devices'
+        $rec.Text | Should -Not -Match 'Intune/EMS'
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Savings | Should -Be 0
     }
 
     It 'Suppresses INTUNE_SHELFWARE when DEVICE_ACCOUNT already fired (dedupe)' {
@@ -6529,13 +6774,26 @@ Describe 'Batch 2 -- 260-BizPremiumSecurityWaste canonical BusinessPremiumSkus r
         $rec | Should -Not -BeNullOrEmpty
     }
 
-    It 'Rec text clarifies tenant-wide (include-all) CA policies were not evaluated' {
-        $ctx = New-BaseUserContext
-        $ctx.SkuList = @('SPB')
-        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
-        $results = Invoke-Scenarios -Scenarios @($script:b2s260) -Context $ctx -TenantContext $script:b2Tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
-        $rec.Text | Should -Match 'tenant-wide \(include-all\) CA policies'
+    It 'Rec text no longer caveats tenant-wide CA as unevaluated -- CA scope is now netted when present (RC5)' {
+        # The base rec used to disclaim "tenant-wide (include-all) CA policies were not
+        # evaluated". RC5 makes 260 actually evaluate ctx.CaPolicies (which includes tenant-wide
+        # include-all policies) and net the Entra ID P1 replacement, so the disclaimer is gone.
+        $noCa = New-BaseUserContext
+        $noCa.SkuList = @('SPB')
+        $noCa.MatchedScopedCaPolicy = $false; $noCa.ManagedDeviceCount = 0
+        $resNoCa = Invoke-Scenarios -Scenarios @($script:b2s260) -Context $noCa -TenantContext $script:b2Tenant
+        $recNoCa = $resNoCa | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+        $recNoCa.Text | Should -Not -Match 'tenant-wide \(include-all\) CA policies'
+        $recNoCa.Confidence | Should -Be 'Medium'
+
+        $inCa = New-BaseUserContext
+        $inCa.SkuList = @('SPB')
+        $inCa.MatchedScopedCaPolicy = $false; $inCa.ManagedDeviceCount = 0
+        $inCa.CaPolicies = 'CA: Require MFA (all users)'
+        $resInCa = Invoke-Scenarios -Scenarios @($script:b2s260) -Context $inCa -TenantContext $script:b2Tenant
+        $recInCa = $resInCa | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+        $recInCa.Text | Should -Match 'netted out'
+        $recInCa.Savings | Should -BeLessThan $recNoCa.Savings
     }
 }
 
@@ -7341,6 +7599,37 @@ Describe 'Batch 4a -- 020-SharedMailbox active-archive precedence over MDO-swap'
         $rec.Text | Should -Match 'Defender for Office 365 P1 add-on'
         $mdoP1Annual = [math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2)
         $rec.Savings | Should -Be ([math]::Max([decimal]0, $ctx.AnnualCost - $mdoP1Annual))
+    }
+
+    It 'CRITICAL RC5: an MDO-covered shared mailbox that ALSO holds the ATP_ENTERPRISE entitlement (E3/E5 suite expands into EffectiveSkuSet) is right-sized (netted Tier 2), NOT booked as a full-savings Tier-1 removal' {
+        # The production reality the earlier tests omitted: a real SPE_E3 shared mailbox
+        # expands ATP_ENTERPRISE into EffectiveSkuSet. The old -not $hasDefenderForO365 clause
+        # routed exactly this mailbox PAST the MDO branch into the Tier-1 "safe to remove" rec
+        # with full-cost savings and no MDO caveat.
+        $ctx = New-B4SharedMbxContext
+        $ctx.ArchiveStatus = 'None'
+        [void]$ctx.EffectiveSkuSet.Add('ATP_ENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($script:b4s020) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 2
+        $mdoP1Annual = [math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2)
+        $rec.Savings | Should -Be ([math]::Max([decimal]0, $ctx.AnnualCost - $mdoP1Annual))
+        $rec.Savings | Should -Not -Be $ctx.AnnualCost
+        $rec.Text | Should -Match 'Defender for Office 365 P1 add-on'
+        $rec.Text | Should -Not -Match 'typically does not require a user license'
+    }
+
+    It 'Byte-stability: a shared mailbox NOT in MDO scope (no coverage, no entitlement) still takes the true Tier-1 safe-remove path at full AnnualCost' {
+        $ctx = New-B4SharedMbxContext
+        $ctx.ArchiveStatus = 'None'
+        $ctx.MdoCoverageNonBuiltIn = $false   # not in MDO scope
+        $results = Invoke-Scenarios -Scenarios @($script:b4s020) -Context $ctx -TenantContext $script:b4Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 1
+        $rec.Savings | Should -Be $ctx.AnnualCost
+        $rec.Text | Should -Match 'typically does not require a user license'
     }
 }
 
