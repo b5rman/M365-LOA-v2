@@ -104,6 +104,11 @@ function Build-UserRow {
         }
         # Tier 1 override: use right-sizing amount when NO ACTIVITY used E1/E3 path, else full cost
         # When NoActRightsizeSave is explicitly 0, the scenario evaluated right-sizing and found no savings
+        # CONVENTION (RC1, 2026-07-10): a Tier-1 rec whose prose promises a NETTED or partial
+        # figure must be emitted as Tier 2 by the scenario (see 125-GuestReview's swap branch
+        # and 010-DisabledAccount's MDO-swap branch, both reclassified for exactly this reason)
+        # -- this override books FULL AnnualCost for Tier 1 and will contradict the rec's own
+        # text. NoActRightsizeSave is 050-NoActivity's only sanctioned Tier-1 escape.
         if ($userTier1Savings) {
             if ($userNoActRightsizeSave -gt 0) {
                 $userEstimatedSavings = $userNoActRightsizeSave

@@ -2784,9 +2784,11 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         $low.Confidence | Should -Be 'Medium'
     }
 
-    It 'Fires CPC_LOW_USAGE for fewer than 10 connected hours' {
+    It 'Fires CPC_LOW_USAGE for fewer than 10 connected hours, booking the family downsize delta (RC1 ord 54)' {
+        # Fixture uses the canonical priced partnumber CPC_E_2C_8GB_128GB (37.70/mo); the
+        # family floor is CPC_E_1C_2GB_64GB (23.00/mo) -> conservative delta 176.40/yr.
         $ctx = New-BaseUserContext
-        $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+        $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
         [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
         [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
         $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 30
@@ -2798,6 +2800,11 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
         $low | Should -Not -BeNullOrEmpty
         $low.Text | Should -Match '6.5 connected hours'
+        $expectedDelta = [math]::Round(((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') - (Get-CpcFamilyFloorPrice -Sku 'CPC_E_2C_8GB_128GB')) * 12, 2)
+        $low.Savings | Should -Be $expectedDelta -Because 'measured low usage supports a downsize delta, not a full-reclaim booking'
+        $low.Confidence | Should -Be 'Medium'
+        $low.Text | Should -Match 'Downsizing to the smallest'
+        $low.Text | Should -Match 'reclaiming the Cloud PC entirely' -Because 'the full-reclaim option stays visible in prose (both-options)'
     }
 
     # -- Batch 3 fix: ($ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq ''))
@@ -11298,5 +11305,68 @@ Describe 'RC1 -- 265-F3ToF1Downgrade money-column consistency' {
         $expected = [math]::Round(((Get-SkuMonthlyPrice 'DESKLESSPACK') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2)
         $rec.Savings | Should -Be $expected
         $rec.Text | Should -Match 'Potential annual savings:'
+    }
+}
+
+Describe 'RC1 -- 150-CloudPcUtilization downsize delta (ord 54)' {
+    BeforeAll {
+        $script:s150rc1 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        function script:New-Cpc150Ctx([string]$CpcSku) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', $CpcSku)
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 30
+            return $ctx
+        }
+        function script:New-Cpc150Tenant($ctx, [decimal]$Hours) {
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = $Hours }
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+            return $tenant
+        }
+    }
+
+    It 'Already-smallest family configuration books Savings=0/Review with a truthful note' {
+        $ctx = New-Cpc150Ctx 'CPC_E_1C_2GB_64GB'
+        $tenant = New-Cpc150Tenant $ctx 6.5
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc1) -Context $ctx -TenantContext $tenant
+        $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $low | Should -Not -BeNullOrEmpty
+        $low.Savings | Should -Be 0
+        $low.Confidence | Should -Be 'Review'
+        $low.Text | Should -Match 'already the smallest'
+        $low.Text | Should -Match 'full reclaim would free' -Because 'the reclaim option stays visible in prose'
+    }
+
+    It 'Unpriced Cloud PC partnumber books Savings=0/Review instead of an invented delta' {
+        # The non-canonical form matches no pricing row -> price-guard path.
+        $ctx = New-Cpc150Ctx 'CPC_E_2C8GB128GB'
+        $tenant = New-Cpc150Tenant $ctx 6.5
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc1) -Context $ctx -TenantContext $tenant
+        $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $low | Should -Not -BeNullOrEmpty
+        $low.Savings | Should -Be 0
+        $low.Confidence | Should -Be 'Review'
+        $low.Text | Should -Match 'not in the price catalogue'
+    }
+
+    It 'Zero-hours branch still books the full Cloud PC cost (untouched by the downsize gate)' {
+        $ctx = New-Cpc150Ctx 'CPC_E_2C_8GB_128GB'
+        $tenant = New-Cpc150Tenant $ctx 0
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc1) -Context $ctx -TenantContext $tenant
+        $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $low | Should -Not -BeNullOrEmpty
+        $low.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') * 12, 2)) -Because 'zero measured hours is a reclaim signal, not a downsize signal'
+    }
+
+    It 'Window token in the low-usage sentence derives from ReportPeriod, not a hardcoded 90' {
+        $ctx = New-Cpc150Ctx 'CPC_E_2C_8GB_128GB'
+        $tenant = New-Cpc150Tenant $ctx 6.5
+        $tenant.ReportPeriod = 'D30'
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc1) -Context $ctx -TenantContext $tenant
+        $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $low.Text | Should -Match 'in the last 30 days'
     }
 }
