@@ -53,7 +53,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 4. [CRITICAL] 175-PowerBIReview -- PBI_REVIEW (metrics)
 
-- [ ] **Both capacity-premised branches assert 'Tenant has Power BI Premium Capacity' / 'Premium/Fabric capacity' as fact, but the tenant flag they read is set by a partnumber regex that also matches the per-user PPU SKUs themselves, so in a PPU-only tenant (no capacity at all) the prose tells customers viewers can go Free -- which is false without capacity.**
+- [x] **Both capacity-premised branches assert 'Tenant has Power BI Premium Capacity' / 'Premium/Fabric capacity' as fact, but the tenant flag they read is set by a partnumber regex that also matches the per-user PPU SKUs themselves, so in a PPU-only tenant (no capacity at all) the prose tells customers viewers can go Free -- which is false without capacity.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: Path 1 (Pro + tenant capacity) and Path 4 (PPU + tenant capacity) -- the 'Tenant has Power BI Premium Capacity' premise
   - Code: `scenarios/175-PowerBIReview.ps1:38-43, 107-112`
@@ -128,7 +128,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 12. [HIGH] 025-NonHumanPremium -- NON_HUMAN_PREMIUM (metrics)
 
-- [ ] **The quoted 'Potential savings' is computed from the account's TOTAL monthly cost (all SKUs) minus EXO Plan 2, but the sentence only names the premium suite(s) and says to switch that suite 'instead' -- on an account also holding other paid SKUs (e.g. Teams Rooms Pro, Copilot, Visio) the number over-states what the literally-described action yields.**
+- [x] **The quoted 'Potential savings' is computed from the account's TOTAL monthly cost (all SKUs) minus EXO Plan 2, but the sentence only names the premium suite(s) and says to switch that suite 'instead' -- on an account also holding other paid SKUs (e.g. Teams Rooms Pro, Copilot, Visio) the number over-states what the literally-described action yields.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: priced, savings > 0 branch
   - Code: `scenarios/025-NonHumanPremium.ps1:47-50`
@@ -146,7 +146,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 14. [HIGH] 028-DeviceAccount -- DEVICE_ACCOUNT (metrics)
 
-- [ ] **The date labelled 'last sync' is ManagedDeviceOldestSync, which for a multi-device account is the OLDEST device's sync (reads as the fleet's most recent), and for a never-synced device holds the ENROLLMENT date -- so the text asserts a sync that either understates fleet activity or never happened at all.**
+- [x] **The date labelled 'last sync' is ManagedDeviceOldestSync, which for a multi-device account is the OLDEST device's sync (reads as the fleet's most recent), and for a never-synced device holds the ENROLLMENT date -- so the text asserts a sync that either understates fleet activity or never happened at all.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: deviceFragment, enrolled-devices path (ManagedDeviceCount > 0 with OldestSync present)
   - Code: `scenarios/028-DeviceAccount.ps1:59-63`
@@ -192,7 +192,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 19. [HIGH] 040-Dormant -- DORMANT_ADMIN (metrics)
 
-- [ ] **The rec text asserts 'has not signed in for N days (interactive or non-interactive)' where N is the INTERACTIVE dormancy count, but the guard only requires -not HasRecentNonInteractive (a recency-threshold check), so an admin whose last non-interactive sign-in is e.g. 33-60 days old still gets a claim of N=237+ days of total sign-in silence -- a factually wrong customer-facing number.**
+- [x] **The rec text asserts 'has not signed in for N days (interactive or non-interactive)' where N is the INTERACTIVE dormancy count, but the guard only requires -not HasRecentNonInteractive (a recency-threshold check), so an admin whose last non-interactive sign-in is e.g. 33-60 days old still gets a claim of N=237+ days of total sign-in silence -- a factually wrong customer-facing number.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: dormant admin sub-tag
   - Code: `scenarios/040-Dormant.ps1:166,172`
@@ -293,7 +293,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 30. [HIGH] 090-TeamsUnbundling -- TEAMS_UNBUNDLING (metrics)
 
-- [ ] **"Shows 0 Teams activity" is asserted from TeamsTotal (chat + private chat + 1:1 VoIP/video calls + meetings), which structurally excludes PSTN calling -- so on Teams-Phone-bearing suites (SPE_E5, ENTERPRISEPREMIUM, ENTERPRISEPREMIUM_NOPSTNCONF are all in the trigger list) a user whose only Teams usage is PSTN telephony reads a false zero-activity statement and is offered a no-Teams switch that would strip their working phone line.**
+- [x] **"Shows 0 Teams activity" is asserted from TeamsTotal (chat + private chat + 1:1 VoIP/video calls + meetings), which structurally excludes PSTN calling -- so on Teams-Phone-bearing suites (SPE_E5, ENTERPRISEPREMIUM, ENTERPRISEPREMIUM_NOPSTNCONF are all in the trigger list) a user whose only Teams usage is PSTN telephony reads a false zero-activity statement and is offered a no-Teams switch that would strip their working phone line.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: savings branch (priced no-Teams target) -- the "shows 0 Teams activity" claim
   - Code: `scenarios/090-TeamsUnbundling.ps1:10,26-34,63-64`
@@ -369,7 +369,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 38. [HIGH] 106-PstnCallingPlanRightsize -- PSTN_RIGHTSIZE (metrics)
 
-- [ ] **On a -ReportPeriod D180 run the text claims '0 international in D180' while the underlying getPstnCalls query is hard-capped at 90 days, overstating the observation window in the anti-conservative direction (a user whose international call was 4 months ago reads as confirmed domestic-only for 180 days).**
+- [x] **On a -ReportPeriod D180 run the text claims '0 international in D180' while the underlying getPstnCalls query is hard-capped at 90 days, overstating the observation window in the anti-conservative direction (a user whose international call was 4 months ago reads as confirmed domestic-only for 180 days).**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: both rec branches — the 'in $reportPeriod' window claim inside $callCtx
   - Code: `scenarios/106-PstnCallingPlanRightsize.ps1:77,79`
@@ -378,7 +378,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 39. [HIGH] 106-PstnCallingPlanRightsize -- PSTN_RIGHTSIZE (metrics)
 
-- [ ] **The text asserts the user 'placed N domestic PSTN call(s)' but the count includes calls the user RECEIVED: ConvertTo-PstnUserProfile buckets every non-bot getPstnCalls row (user_in, user_out, conf_*, fmc_*) into Domestic/International without filtering by callType, so 'placed' misstates the metric.**
+- [x] **The text asserts the user 'placed N domestic PSTN call(s)' but the count includes calls the user RECEIVED: ConvertTo-PstnUserProfile buckets every non-bot getPstnCalls row (user_in, user_out, conf_*, fmc_*) into Domestic/International without filtering by callType, so 'placed' misstates the metric.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: both rec branches (priced downgrade and unpriced GCC Review) via the shared $callCtx string
   - Code: `scenarios/106-PstnCallingPlanRightsize.ps1:79,89,94`
@@ -388,7 +388,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 40. [HIGH] 110-ComplianceGaps -- CA_MDO_COMBINED / MDO_COMPLIANCE (metrics)
 
-- [ ] **The customer-visible policy count ('covered by N Defender for Office 365 policies ... MDO P1 is required') counts every entry of ctx.MdoPolicyCoverage including 'BuiltInProtection', Microsoft's free built-in preset that applies to all mailboxes and creates no MDO P1 licensing requirement -- inflating the metric that justifies the compliance charge.**
+- [x] **The customer-visible policy count ('covered by N Defender for Office 365 policies ... MDO P1 is required') counts every entry of ctx.MdoPolicyCoverage including 'BuiltInProtection', Microsoft's free built-in preset that applies to all mailboxes and creates no MDO P1 licensing requirement -- inflating the metric that justifies the compliance charge.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: licensed-user MDO gap branches -- the $mdoCount figure quoted in both rec texts
   - Code: `scenarios/110-ComplianceGaps.ps1:96, 112 (vs. the filter at 133-135)`
@@ -498,7 +498,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 52. [HIGH] 145-BusinessDowngrade -- BIZ_DOWNGRADE (metrics)
 
-- [ ] **The flagship claim 'uses only web/mobile apps (no desktop)' is over-broad: ctx.UsesDesktop only reflects Outlook/Word/Excel/PowerPoint/OneNote, so a user who lives in the Teams DESKTOP client is still told they use 'no desktop' apps.**
+- [x] **The flagship claim 'uses only web/mobile apps (no desktop)' is over-broad: ctx.UsesDesktop only reflects Outlook/Word/Excel/PowerPoint/OneNote, so a user who lives in the Teams DESKTOP client is still told they use 'no desktop' apps.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: main downgrade rec (web/mobile-only path)
   - Code: `scenarios/145-BusinessDowngrade.ps1:35,51`
@@ -508,7 +508,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 53. [HIGH] 150-CloudPcUtilization -- CPC_LOW_USAGE (metrics)
 
-- [ ] **The sentence 'the user is active in other M365 services' is asserted from sign-in recency, not workload activity, and can render with an empty supporting parenthetical while the tool's own counters show zero activity everywhere.**
+- [x] **The sentence 'the user is active in other M365 services' is asserted from sign-in recency, not workload activity, and can render with an empty supporting parenthetical while the tool's own counters show zero activity everywhere.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: zero connected hours / absent-from-report on a non-dormant user (the 'else' of the dormancy test)
   - Code: `scenarios/150-CloudPcUtilization.ps1:93-96,113-116,134-137`
@@ -526,7 +526,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 55. [HIGH] 150-CloudPcUtilization -- CPC_DORMANT (metrics)
 
-- [ ] **'0/only X connected hours in the last 90 days' hardcodes a 90-day window that (a) does not follow the run's -ReportPeriod and (b) may not match the actual window of the Cloud PC usage source, and it can render self-contradictory prose next to 'last Cloud PC connection N days ago' when N < 90.**
+- [x] **'0/only X connected hours in the last 90 days' hardcodes a 90-day window that (a) does not follow the run's -ReportPeriod and (b) may not match the actual window of the Cloud PC usage source, and it can render self-contradictory prose next to 'last Cloud PC connection N days ago' when N < 90.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: all measured-hours branches (also CPC_NEVER_SIGNED_IN and both CPC_LOW_USAGE texts)
   - Code: `scenarios/150-CloudPcUtilization.ps1:81-83,112,115,122`
@@ -573,7 +573,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 60. [HIGH] 170-StorageWarnings -- ONEDRIVE_STORAGE (metrics)
 
-- [ ] **pctUsed is computed against a hardcoded 1 TB (1048576 MB) but the sentence labels the number '% of the tenant's configured OneDrive limit' -- in any tenant that actually raised the limit (the exact possibility the same sentence acknowledges), the printed percentage is false relative to its own label.**
+- [x] **pctUsed is computed against a hardcoded 1 TB (1048576 MB) but the sentence labels the number '% of the tenant's configured OneDrive limit' -- in any tenant that actually raised the limit (the exact possibility the same sentence acknowledges), the printed percentage is false relative to its own label.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: OneDrive 1 TB ceiling branch
   - Code: `scenarios/170-StorageWarnings.ps1:78,99`
@@ -591,7 +591,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 62. [HIGH] 180-E5VoiceShelfware -- E5_VOICE (license-logic)
 
-- [ ] **The context sentence 'Other Teams activity: N meetings... -- voice specifically is unused.' asserts as fact something the data cannot show, and presents the strongest counter-evidence (active meeting organizing) as reassurance for removing a meetings feature.**
+- [x] **The context sentence 'Other Teams activity: N meetings... -- voice specifically is unused.' asserts as fact something the data cannot show, and presents the strongest counter-evidence (active meeting organizing) as reassurance for removing a meetings feature.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: voiceCtx sub-branch: TeamsMeetings>0 or TeamsChatMsg>0 context sentence
   - Code: `scenarios/180-E5VoiceShelfware.ps1:46-49`
@@ -600,7 +600,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 63. [HIGH] 180-E5VoiceShelfware -- E5_VOICE (metrics)
 
-- [ ] **The rec's premise '0 Teams calls, therefore the without-Audio-Conferencing variant may fit' is built on a metric (Teams 1:1 VoIP/video call count) that does not measure the capability the downgrade removes (Audio Conferencing dial-in for meetings).**
+- [x] **The rec's premise '0 Teams calls, therefore the without-Audio-Conferencing variant may fit' is built on a metric (Teams 1:1 VoIP/video call count) that does not measure the capability the downgrade removes (Audio Conferencing dial-in for meetings).**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: base rec - the single TeamsCalls==0 gate that admits every finding
   - Code: `scenarios/180-E5VoiceShelfware.ps1:32,55`
@@ -628,7 +628,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 66. [HIGH] 190-Arbitrage -- E3_TO_E1 (metrics)
 
-- [ ] **The rendered text asserts '(no desktop activations)' as fact, but the gate is ctx.UsesDesktop from the M365 Apps USAGE report (90-day usage booleans), not the activations report -- a user with desktop Office installed and activated but idle in the window is told, wrongly, that no activations exist.**
+- [x] **The rendered text asserts '(no desktop activations)' as fact, but the gate is ctx.UsesDesktop from the M365 Apps USAGE report (90-day usage booleans), not the activations report -- a user with desktop Office installed and activated but idle in the window is told, wrongly, that no activations exist.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: O365 E3 to E1 downgrade branch
   - Code: `scenarios/190-Arbitrage.ps1:69,77`
@@ -760,7 +760,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 80. [HIGH] 235-OneDriveKioskWaste -- OD_KIOSK_WASTE (license-logic)
 
-- [ ] **The scenario asserts a 2 GB OneDrive quota (and, in the over-quota branch, that 'new uploads and local sync changes will be rejected by the server') for any user whose EffectiveSkuSet contains SHAREPOINTDESKLESS, but that set is a UNION across all held SKUs -- a user co-holding F3 plus any higher SharePoint/OneDrive entitlement (E1/E3/E5, Business Basic/Standard/Premium, standalone SharePoint or OneDrive plan) still matches, while their real quota is 1 TB+, making both the quota statement and the upgrade advice factually wrong for that population.**
+- [x] **The scenario asserts a 2 GB OneDrive quota (and, in the over-quota branch, that 'new uploads and local sync changes will be rejected by the server') for any user whose EffectiveSkuSet contains SHAREPOINTDESKLESS, but that set is a UNION across all held SKUs -- a user co-holding F3 plus any higher SharePoint/OneDrive entitlement (E1/E3/E5, Business Basic/Standard/Premium, standalone SharePoint or OneDrive plan) still matches, while their real quota is 1 TB+, making both the quota statement and the upgrade advice factually wrong for that population.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: both branches -- the SHAREPOINTDESKLESS gate feeds the asserted '2 GB limit' in the over-quota and approaching-ceiling texts
   - Code: `scenarios/235-OneDriveKioskWaste.ps1:28,46,48`
@@ -769,7 +769,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 81. [HIGH] 250-AudioConfShelfware -- AUDIO_CONF_SHELFWARE (metrics)
 
-- [ ] **On a D180 run the PSTN-basis text asserts 'no PSTN usage ... was recorded in the last 180 days' while the getPstnCalls collection window is hard-capped at 90 days, overstating the zero-usage observation window by 2x.**
+- [x] **On a D180 run the PSTN-basis text asserts 'no PSTN usage ... was recorded in the last 180 days' while the getPstnCalls collection window is hard-capped at 90 days, overstating the zero-usage observation window by 2x.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: PSTN-data-available usage context (feeds both the savings-bearing and informational text variants)
   - Code: `scenarios/250-AudioConfShelfware.ps1:57,61`
@@ -834,7 +834,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 88. [HIGH] 275-StandaloneExoShelfware -- EXO_SHELFWARE (metrics)
 
-- [ ] **Rec text asserts zero email activity including 'no ... reads', but the firing gate only checks EmailTotal, which is Send+Receive and deliberately excludes Read Count, so a mailbox that was actively READ during the window (Read Count > 0, sends/receives = 0) is told 'no reads' and flagged Tier 1 / High / full-cost removal.**
+- [x] **Rec text asserts zero email activity including 'no ... reads', but the firing gate only checks EmailTotal, which is Send+Receive and deliberately excludes Read Count, so a mailbox that was actively READ during the window (Read Count > 0, sends/receives = 0) is told 'no reads' and flagged Tier 1 / High / full-cost removal.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: base rec (only branch)
   - Code: `scenarios/275-StandaloneExoShelfware.ps1:36,70`
@@ -843,7 +843,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 89. [HIGH] 279-StandaloneAppsReview -- STANDALONE_APPS (metrics)
 
-- [ ] **The rec text asserts '(no desktop activations)' but the code never reads activation data -- the gate is the activity-report usage flag $ctx.UsesDesktop, so a user who HAS activated Office on a PC but was idle in the report window is told, as fact, that they have no desktop activations.**
+- [x] **The rec text asserts '(no desktop activations)' but the code never reads activation data -- the gate is the activity-report usage flag $ctx.UsesDesktop, so a user who HAS activated Office on a PC but was idle in the report window is told, as fact, that they have no desktop activations.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: single base rec (web/mobile-only holder of standalone Apps SKU)
   - Code: `scenarios/279-StandaloneAppsReview.ps1:11,42,52`
@@ -870,7 +870,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 92. [HIGH] 285-PurviewUnderutilized -- PURVIEW_DLP_EXCLUDED (license-logic)
 
-- [ ] **Lines 83-85 test license-derived Capabilities flags (MdeP2OrBusiness, CloudAppSecurity, DefenderForIdentity) but the rec text calls the result 'E5 workloads detected' / 'workload usage' -- entitlement is being reported as usage, and since every M365 E5 holder is entitled to MDE P2, the justification is circular ('your E5 is justified because you hold E5') and the line 213 suppression makes PURVIEW_DLP_EXCLUDED structurally unreachable for M365 E5 suite users.**
+- [x] **Lines 83-85 test license-derived Capabilities flags (MdeP2OrBusiness, CloudAppSecurity, DefenderForIdentity) but the rec text calls the result 'E5 workloads detected' / 'workload usage' -- entitlement is being reported as usage, and since every M365 E5 holder is entitled to MDE P2, the justification is circular ('your E5 is justified because you hold E5') and the line 213 suppression makes PURVIEW_DLP_EXCLUDED structurally unreachable for M365 E5 suite users.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: shared $e5Workloads builder (Defender capability legs) and the FIX A suppression it drives
   - Code: `scenarios/285-PurviewUnderutilized.ps1:83-88,90,213,230-257`
@@ -879,7 +879,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 93. [HIGH] 285-PurviewUnderutilized -- PURVIEW_UNDERUTILIZED (metrics)
 
-- [ ] **ctx.TeamsCalls (Teams activity '1:1 Call Count' = VoIP/video, available on ANY Teams license) is rendered as 'Teams Phone (N calls)' -- presenting non-PSTN calls as evidence of the E5-exclusive Teams Phone workload.**
+- [x] **ctx.TeamsCalls (Teams activity '1:1 Call Count' = VoIP/video, available on ANY Teams license) is rendered as 'Teams Phone (N calls)' -- presenting non-PSTN calls as evidence of the E5-exclusive Teams Phone workload.**
   - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: shared $e5Workloads builder feeding all paths' e5WorkloadNote, plus PATH 1 usageWarning and PURVIEW_DLP_EXCLUDED negative list
   - Code: `scenarios/285-PurviewUnderutilized.ps1:67,103,213,263`

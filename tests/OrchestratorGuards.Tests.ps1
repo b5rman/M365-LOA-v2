@@ -193,3 +193,13 @@ Describe 'Catastrophic-failure guard logic (inline-replicated, since the orchest
         { Invoke-CatastrophicFailureGuardLogic -UserFailCount 0 -UserRowsCount 0 } | Should -Not -Throw
     }
 }
+
+Describe 'M365-LOA-v08.ps1 Power BI Premium Capacity detection (RC6 ord 4, source-shape assertion)' {
+    It 'Computes _hasPbiPremiumCapacity via the exported Test-PbiPremiumCapacitySku helper, not an inline regex' {
+        # Regression guard: the CRITICAL fix moved the PER_USER-exclusion logic into a
+        # tested, exported Helpers.psm1 function -- a future edit reverting to an inline
+        # '-match' check here would silently drop that exclusion again.
+        $script:orchestratorSource | Should -Match 'Test-PbiPremiumCapacitySku\s+-SkuPartNumber\s+\$sku\.SkuPartNumber'
+        $script:orchestratorSource | Should -Not -Match "SkuPartNumber -match '\^\(PBI_PREMIUM"
+    }
+}

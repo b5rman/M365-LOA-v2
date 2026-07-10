@@ -340,6 +340,68 @@ function Get-CpcFamilyFloorPrice {
     return $floor
 }
 
+function Test-PbiPremiumCapacitySku {
+    <#
+    .SYNOPSIS
+        RC6 (ord 4, CRITICAL): does this SubscribedSkus partnumber represent real Power BI
+        Premium/Fabric CAPACITY (a shared tenant resource), as opposed to a PER-USER Power
+        BI license?
+    .DESCRIPTION
+        The tenant-wide "has Power BI Premium Capacity" detection previously matched any
+        partnumber against '^(PBI_PREMIUM|BI_AZURE_P|POWER_BI_PREMIUM)' with no exclusion
+        for the PER_USER suffix -- so a tenant holding ONLY Premium Per User (PPU) seats,
+        with zero real capacity, was read as having capacity. PPU literals
+        (PBI_PREMIUM_PER_USER, PBI_PREMIUM_PER_USER_ADDON, POWER_BI_PREMIUM_PER_USER) all
+        match the same three prefixes as genuine capacity SKUs (PBI_PREMIUM_P1_ADDON,
+        PBI_PREMIUM_EM1_ADDON/EM2_ADDON, POWER_BI_PREMIUM_P) -- exclude any partnumber
+        containing PER_USER before applying the prefix match.
+    #>
+    param([Parameter(Mandatory)][string]$SkuPartNumber)
+    if ($SkuPartNumber -match 'PER_USER') { return $false }
+    return [bool]($SkuPartNumber -match '^(PBI_PREMIUM|BI_AZURE_P|POWER_BI_PREMIUM)')
+}
+
+function Test-HasPstnEvidence {
+    <#
+    .SYNOPSIS
+        RC6 (ords 30/62/63/92/93): single source of truth for the PSTN-authority-with-fallback
+        pattern, extracted from 250-AudioConfShelfware.ps1's original correct implementation.
+    .DESCRIPTION
+        When CallRecords.Read.All is granted, modules/PstnCollection.psm1 exposes
+        $tenant.PstnCallProfile (getPstnCalls) and the orchestrator advertises the 'PstnData'
+        AvailableData token -- the same source 105/106/250 key on. getPstnCalls includes
+        Audio Conferencing dial-in/dial-out rows (callType conf_in/conf_out) alongside
+        calling-plan calls, so a per-user profile total is authoritative for "did this user
+        touch PSTN telephony in any form" (calling AND conferencing dial-in).
+
+        Without that grant, ctx.TeamsCalls (the Teams activity report's "1:1 Call Count") is
+        the only available proxy -- but it measures VoIP/video calls on ANY Teams license and
+        says nothing about PSTN telephony specifically. Three scenarios (090-TeamsUnbundling,
+        180-E5VoiceShelfware, 285-PurviewUnderutilized) previously read TeamsCalls/TeamsTotal
+        as if it were confirmed-zero PSTN/telephony evidence; callers must label a
+        non-authoritative result as a proxy, never as a confirmed PSTN finding.
+    .OUTPUTS
+        Hashtable: Authoritative (bool, true when PstnCallProfile data was used), HasUsage
+        (bool, true when real PSTN activity -- or the VoIP proxy -- is non-zero), CallCount
+        (int, the real PSTN total or the VoIP proxy count, whichever was used).
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [Parameter(Mandatory)][hashtable]$Tenant
+    )
+    $pstnAvailable = ($Tenant -and $Tenant.ContainsKey('AvailableData') -and
+                      @($Tenant.AvailableData) -contains 'PstnData' -and
+                      $Tenant.ContainsKey('PstnCallProfile'))
+    if ($pstnAvailable) {
+        $pstnProfile = $null
+        if ($Tenant.PstnCallProfile.ContainsKey($Ctx.UPN)) { $pstnProfile = $Tenant.PstnCallProfile[$Ctx.UPN] }
+        $callCount = if ($pstnProfile) { [int]$pstnProfile.Total } else { 0 }
+        return @{ Authoritative = $true; HasUsage = ($callCount -gt 0); CallCount = $callCount }
+    }
+    $proxyCount = [int]$Ctx.TeamsCalls
+    return @{ Authoritative = $false; HasUsage = ($proxyCount -gt 0); CallCount = $proxyCount }
+}
+
 function Get-ComplianceNettingAddon {
     <#
     .SYNOPSIS
@@ -1297,6 +1359,8 @@ Export-ModuleMember -Function @(
     'Resolve-SkuFriendlyName',
     'Get-SkuMonthlyPrice',
     'Get-CpcFamilyFloorPrice',
+    'Test-PbiPremiumCapacitySku',
+    'Test-HasPstnEvidence',
     'Get-ComplianceNettingAddon',
     'Get-MailboxQuotaGB',
     'Test-SkuKnown',

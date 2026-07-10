@@ -1635,6 +1635,65 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
 }
 
 # ============================================================
+# RC6 -- 145-BusinessDowngrade "(no desktop)" scoped to Office apps only (ord 52)
+# ============================================================
+Describe 'RC6 -- 145-BusinessDowngrade "(no desktop)" scoped to Office apps only (ord 52)' {
+    BeforeAll {
+        $script:scenario145b = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $script:tenant145b = New-TestTenantContext
+    }
+
+    It 'Priced path: names the Office apps explicitly and does not claim "no desktop" when Teams desktop is used' {
+        $ctx = New-BaseUserContext
+        $bizStdSkus = $script:minimalSkuData.BusinessStandardSkus
+        $stdSku = if ($bizStdSkus.Count -gt 0) { $bizStdSkus[0] } else { 'O365_BUSINESS_PREMIUM' }
+        $ctx.SkuList = @($stdSku)
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $true
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario145b) -Context $ctx -TenantContext $script:tenant145b
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'no desktop Office app usage'
+        $rec.Text | Should -Match 'Outlook'
+        $rec.Text | Should -Match 'Teams desktop'
+    }
+
+    It 'Priced path: no Teams-desktop note when the user does not use Teams desktop either' {
+        $ctx = New-BaseUserContext
+        $bizStdSkus = $script:minimalSkuData.BusinessStandardSkus
+        $stdSku = if ($bizStdSkus.Count -gt 0) { $bizStdSkus[0] } else { 'O365_BUSINESS_PREMIUM' }
+        $ctx.SkuList = @($stdSku)
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario145b) -Context $ctx -TenantContext $script:tenant145b
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'no desktop Office app usage'
+        $rec.Text | Should -Not -Match 'Teams desktop'
+    }
+
+    It 'ord 52 CodeRabbit fix: no-Teams target SKU never claims Teams desktop is unaffected -- warns it is NOT included instead' {
+        # A no-Teams Business Standard holder downgrades to the no-Teams Business Basic
+        # variant, which does NOT bundle Teams. Claiming "Teams desktop is unaffected --
+        # Business Basic still includes it" here would mislead an admin into removing a
+        # Teams-desktop user's Teams entitlement without realizing it.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_Business_Standard_EEA_(no_Teams)')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $true
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario145b) -Context $ctx -TenantContext $script:tenant145b
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'no desktop Office app usage'
+        $rec.Text | Should -Not -Match 'unaffected'
+        $rec.Text | Should -Match 'verify'
+    }
+}
+
+# ============================================================
 # 155-UnlicensedData
 # ============================================================
 Describe 'Scenario evaluation -- 155-UnlicensedData' {
@@ -2619,6 +2678,145 @@ Describe 'Scenario evaluation -- 285-PurviewUnderutilized' {
     }
 }
 
+Describe 'RC6 -- 285-PurviewUnderutilized entitlement-vs-usage split + PSTN evidence (ord 92/93)' {
+    BeforeAll {
+        $script:rc6s285 = $script:allScenarios | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' }
+
+        function script:New-Rc6E5ComplianceContext {
+            $ctx = New-BaseUserContext
+            $ctx.IsGuest = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false; $ctx.IsPhoneResource = $false
+            $ctx.Capabilities = @{
+                eDiscoveryPremium = $true
+                AuditPremium      = $true
+                InsiderRisk       = $true
+            }
+            return $ctx
+        }
+
+        function script:New-Rc6ComplianceData {
+            param([hashtable]$Overrides = @{})
+            $base = @{
+                Loaded               = $true
+                HasAnyPurviewConfig  = $true
+                DlpPolicyCount       = 2
+                DlpHasE5Coverage     = $false
+                DlpHasE3Coverage     = $false
+                DlpHasE5Any          = $false
+                DlpHasE3Any          = $false
+                DlpE3Workloads       = ''
+                DlpE5ScopedWorkloads = ''
+                DlpE3ScopedWorkloads = ''
+                DlpGroupScopeCount   = 0
+                DlpUserScope         = @{}
+            }
+            foreach ($k in $Overrides.Keys) { $base[$k] = $Overrides[$k] }
+            return $base
+        }
+    }
+
+    It 'ord 92: PURVIEW_DLP_EXCLUDED fires for an E5 holder whose only e5Workload signal was pure Defender ENTITLEMENT (no real usage)' {
+        # Pre-fix this was structurally unreachable: MdeP2OrBusiness/CloudAppSecurity are true
+        # for ~every E5 holder regardless of actual usage, so the old e5Workloads.Count -gt 0
+        # suppression fired on nearly every E5 user in this DLP path, even with zero real
+        # per-user usage evidence (no PSTN, no meetings organized, no PIM, no Risk CA, no MDO).
+        $ctx = New-Rc6E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.Capabilities['MdeP2OrBusiness']  = $true
+        $ctx.Capabilities['CloudAppSecurity'] = $true
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-Rc6ComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+    }
+
+    It 'ord 92: PURVIEW_DLP_EXCLUDED text surfaces the entitlement as a non-usage caveat, not silently dropped' {
+        $ctx = New-Rc6E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.Capabilities['MdeP2OrBusiness'] = $true
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-Rc6ComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Defender for Endpoint P2'
+        $rec.Text | Should -Match 'entitle'
+    }
+
+    It 'ord 92: PURVIEW_DLP_EXCLUDED still suppresses when real per-user usage evidence exists (PIM roles)' {
+        $ctx = New-Rc6E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.PimEligibleRoles = 'Global Reader'
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-Rc6ComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }).Count | Should -Be 0
+    }
+
+    It 'CodeRabbit fix: organizing Teams meetings alone does not count as Audio Conferencing usage evidence' {
+        # Organizing a meeting says nothing about whether any participant dialed in via
+        # PSTN (Audio Conferencing) -- it could be an all-VoIP Teams-client meeting. Real
+        # Audio Conferencing dial-in usage is already captured via Test-HasPstnEvidence
+        # (getPstnCalls includes conf_in/conf_out rows), so a bare TeamsMeetingsOrganized
+        # count must not, on its own, suppress PURVIEW_DLP_EXCLUDED as if it were confirmed
+        # E5 usage evidence.
+        $ctx = New-Rc6E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsMeetingsOrganized = 12
+        $tenant = New-TestTenantContext   # no PstnData -> no authoritative evidence either
+        $tenant.ComplianceData = New-Rc6ComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'Audio Conferencing \('
+    }
+
+    It 'ord 93: labels confirmed PSTN usage as PSTN calling, not a VoIP-derived "Teams Phone" claim' {
+        $ctx = New-Rc6E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 6 } }
+        $tenant.ComplianceData = New-Rc6ComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }).Count | Should -Be 0 -Because 'confirmed real PSTN usage is a genuine E5 justification'
+    }
+
+    It 'ord 93: does not claim Teams Phone usage from a VoIP-only proxy count when PSTN is confirmed zero' {
+        # ctx.TeamsCalls (VoIP/video) is nonzero, but the authoritative PSTN log confirms
+        # zero real telephony/conferencing usage -- the rendered evidence must follow the
+        # authoritative source, not the VoIP proxy.
+        $ctx = New-Rc6E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 9
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.ComplianceData = New-Rc6ComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'no real PSTN usage means no other E5 justification from telephony'
+        $rec.Text | Should -Not -Match 'Teams Phone \(\d'
+    }
+
+    It 'ord 93: relabels a VoIP-only proxy count as calling activity with a verify caveat, not confirmed Teams Phone usage' {
+        $ctx = New-Rc6E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.IsAdmin = $true
+        $ctx.TeamsCalls = 7
+        $tenant = New-TestTenantContext   # no PstnData -> proxy-only
+        $tenant.ComplianceData = New-Rc6ComplianceData @{ HasAnyPurviewConfig = $false }
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'VoIP'
+        $rec.Text | Should -Match 'verify actual PSTN usage'
+        $rec.Text | Should -Not -Match 'Teams Phone \(7 calls\)'
+    }
+}
+
 # ============================================================
 # 116-CloudLicensingHealth
 # ============================================================
@@ -2774,6 +2972,10 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
         [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
         $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-20'; $ctx.DaysSinceSignIn = 11
+        # Explicit workload evidence (RC6 hardening): the test name claims "otherwise
+        # active user" but previously relied on fixture defaults (zero counters) rather
+        # than real activity -- set it explicitly so the test means what it says.
+        $ctx.EmailTotal = 14; $ctx.TeamsTotal = 22; $ctx.ODTotal = 3
         $tenant = New-TestTenantContext
         $tenant.CloudPcUsageLoaded = $true
         $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
@@ -2782,6 +2984,7 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
         $low | Should -Not -BeNullOrEmpty
         $low.Confidence | Should -Be 'Medium'
+        $low.Text | Should -Match 'the user is active in other M365 services'
     }
 
     It 'Fires CPC_LOW_USAGE for fewer than 10 connected hours, booking the family downsize delta (RC1 ord 54)' {
@@ -3724,8 +3927,13 @@ Describe 'Scenario evaluation -- 170-StorageWarnings' {
             $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'ONEDRIVE_STORAGE' }
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match 'configured OneDrive limit'
-            $rec.Text | Should -Match 'may be raised up to 5 TB'
+            # RC6 ord 60: the percentage is always computed against a hardcoded 1 TB, so it
+            # must be labelled against that default, never against "the tenant's configured
+            # limit" (which may genuinely differ if the tenant raised it -- the same
+            # sentence's own hedge acknowledges that possibility, contradicting the label).
+            $rec.Text | Should -Match '% of the 1 TB default'
+            $rec.Text | Should -Not -Match "% of the tenant's configured"
+            $rec.Text | Should -Match 'raise this default up to 5 TB'
         }
 
         It 'E3/E5 holder gets the admin-setting remedy, not the retired OneDrive Plan 2 SKU name' {
@@ -3798,6 +4006,60 @@ Describe 'Scenario evaluation -- 180-E5VoiceShelfware' {
         $ctx.TeamsCalls = 0
         $results = Invoke-Scenarios -Scenarios @($script:scenario180) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
+    }
+}
+
+Describe 'RC6 -- 180-E5VoiceShelfware PSTN evidence + confidence demotion (ord 62/63)' {
+    BeforeAll {
+        $script:rc6s180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+    }
+
+    It 'Suppresses when PstnData is authoritative and shows real usage, even though TeamsCalls is 0' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3 } }
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Fires at Medium confidence with confirmed-zero wording when PstnData is authoritative and shows zero usage' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Medium'
+        $results[0].Text | Should -Match 'no PSTN calls or Audio Conferencing dial-in'
+        $results[0].Text | Should -Not -Match 'proxy'
+    }
+
+    It 'Demotes to Review with a verify note when PstnData is unavailable (proxy-only evidence)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Text | Should -Match 'verify'
+    }
+
+    It 'Never claims "voice specifically is unused" from meeting/chat counts alone (ord 62)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $ctx.TeamsMeetings = 8
+        $ctx.TeamsChatMsg = 20
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Not -Match 'voice specifically is unused'
     }
 }
 
@@ -7360,6 +7622,60 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
     It 'File header comment no longer scopes the finding to "EEA" as a tenant qualifier' {
         $headerLine = (Get-Content "$script:scenarioDir\090-TeamsUnbundling.ps1" -TotalCount 1)
         $headerLine | Should -Not -Match 'Zero Teams activity on bundled suite \(EEA\)'
+    }
+}
+
+Describe 'RC6 -- 090-TeamsUnbundling PSTN evidence on Teams-Phone-bearing suites (ord 30)' {
+    BeforeAll {
+        $script:rc6s090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+    }
+
+    It 'Suppresses when PstnData is authoritative and shows real PSTN usage, even though TeamsTotal is 0' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4 } }
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s090) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Still fires when PstnData is authoritative and confirms zero PSTN usage' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s090) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Not -Match 'verify'
+    }
+
+    It 'Fires with a verify-telephony caveat on a Teams-Phone-bearing suite when PstnData is unavailable' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s090) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Teams Phone'
+        $results[0].Text | Should -Match 'verify'
+    }
+
+    It 'Does NOT add the telephony caveat for a non-Teams-Phone-bearing suite (STANDARDPACK)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s090) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Not -Match 'verify'
     }
 }
 
@@ -11449,5 +11765,492 @@ Describe 'RC1 -- 150-CloudPcUtilization downsize delta (ord 54)' {
         $low.Savings | Should -Be $expectedDelta -Because 'the unpriced SKU contributes 0 (conservative), never an invented figure'
         $low.Confidence | Should -Be 'Medium'
         $low.Text | Should -Match 'not in the price catalogue and is not included in this delta' -Because 'a partial delta must not silently narrate away the unquantified configuration'
+    }
+}
+
+# ============================================================
+# RC6 2026-07 -- metric semantics / window mismatch in prose
+# ============================================================
+Describe 'RC6 -- 110-ComplianceGaps BuiltInProtection count (ord 40)' {
+    BeforeAll {
+        $script:s110rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
+        $script:rc6Tenant110 = New-TestTenantContext
+    }
+
+    It 'MDO_COMPLIANCE excludes BuiltInProtection from the quoted policy count' {
+        # BuiltInProtection is Microsoft's free, automatic preset that applies to every
+        # mailbox -- it creates no MDO P1 licensing requirement. Counting it inflates the
+        # number used to justify the add-on purchase.
+        $ctx = New-BaseUserContext
+        $ctx.MdoPolicyCoverage = 'BuiltInProtection; SafeLinks:Default; AntiPhish:Default'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s110rc6) -Context $ctx -TenantContext $script:rc6Tenant110
+        $mdo = $results | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' }
+        $mdo | Should -Not -BeNullOrEmpty
+        $mdo.Text | Should -Match 'covered by 2 Defender' -Because 'BuiltInProtection is not a licensable policy'
+        $mdo.Text | Should -Not -Match 'covered by 3 Defender'
+    }
+
+    It 'CA_MDO_COMBINED excludes BuiltInProtection from the quoted policy count' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $ctx.CaPolicies = 'Require MFA'
+        $ctx.MatchedScopedCaPolicy = $true
+        $ctx.MdoPolicyCoverage = 'BuiltInProtection; SafeLinks:Default'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s110rc6) -Context $ctx -TenantContext $script:rc6Tenant110
+        $combined = $results | Where-Object { $_.Tag -eq 'CA_MDO_COMBINED' }
+        $combined | Should -Not -BeNullOrEmpty
+        $combined.Text | Should -Match '1 Defender for Office 365 pol' -Because 'BuiltInProtection is not a licensable policy'
+    }
+}
+
+Describe 'RC6 -- 170-StorageWarnings 1TB percentage relabel (ord 60)' {
+    BeforeAll {
+        $script:s170rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }
+        $script:rc6Tenant170 = New-TestTenantContext
+    }
+
+    It 'Percentage is labelled against the 1 TB default, with the raise-possibility as a separate hedge' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB')
+        $ctx.ODStorageMB = 1000000
+        $results = Invoke-Scenarios -Scenarios @($script:s170rc6) -Context $ctx -TenantContext $script:rc6Tenant170
+        $rec = $results | Where-Object { $_.Tag -eq 'ONEDRIVE_STORAGE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $expectedPct = [math]::Round(1000000 / 1048576 * 100, 0)
+        $rec.Text | Should -Match "$expectedPct% of the 1 TB default"
+        $rec.Text | Should -Not -Match "the tenant's configured OneDrive limit"
+        $rec.Text | Should -Match 'does not reflect' -Because 'the sentence must acknowledge the percentage may not represent this tenant''s real margin if the default was raised'
+    }
+}
+
+Describe 'RC6 -- 040-Dormant DORMANT_ADMIN channel conflation (ord 19)' {
+    BeforeAll {
+        $script:s040rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:rc6Tenant040 = New-TestTenantContext
+    }
+
+    It 'Does not claim non-interactive silence when only interactive dormancy is confirmed' {
+        # HasRecentNonInteractive=false is a THRESHOLD check, not proof the non-interactive
+        # channel has been silent for the SAME N days as the interactive one.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+        $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+        $ctx.HasAnyActivity = $false; $ctx.HasRecentNonInteractive = $false
+        $ctx.DaysSinceNonInteractive = 45; $ctx.LastNonInteractiveSignIn = '2026-05-27'
+        $results = Invoke-Scenarios -Scenarios @($script:s040rc6) -Context $ctx -TenantContext $script:rc6Tenant040
+        $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match '\(interactive or non-interactive\)'
+        $rec.Text | Should -Match 'signed in interactively for 120 days'
+        $rec.Text | Should -Match 'Last non-interactive sign-in: 2026-05-27 \(45 days ago\)'
+    }
+
+    It 'States no non-interactive record exists when the field is absent' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+        $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+        $ctx.HasAnyActivity = $false; $ctx.HasRecentNonInteractive = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s040rc6) -Context $ctx -TenantContext $script:rc6Tenant040
+        $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'No non-interactive sign-in record found'
+    }
+}
+
+Describe 'RC6 -- 028-DeviceAccount last-sync field selection (ord 14)' {
+    BeforeAll {
+        $script:s028rc6 = $script:allScenarios | Where-Object { $_.Priority -eq 28 -and $_.Tag -eq 'DEVICE_ACCOUNT' }
+        function script:New-Rc6DeviceTenant {
+            $t = New-TestTenantContext
+            $t['ManagedDevicesLoaded'] = $true
+            return $t
+        }
+    }
+
+    It 'Multi-device fleet shows the NEWEST sync, not the oldest/stalest device date' {
+        # A mixed fleet where one device is stale (200d ago) and another synced
+        # yesterday must not report "last sync 200 days ago" -- that understates the
+        # fleet's real freshness by picking the wrong extreme.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('INTUNE_A_D')
+        $ctx.IsAdmin = $false
+        $ctx.ManagedDeviceCount = 2
+        $ctx.ManagedDeviceOldestSync = (Get-Date).AddDays(-200)
+        $ctx.ManagedDeviceNewestSync = (Get-Date).AddDays(-1)
+        $ctx.ManagedDeviceStaleCount = 1
+        $ctx.ManagedDeviceNeverSyncedCount = 0
+        $ctx.IsDormant = $false
+        $tenant = New-Rc6DeviceTenant
+        $results = Invoke-Scenarios -Scenarios @($script:s028rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'most recent sync'
+        $rec.Text | Should -Match '\(1d ago\)' -Because 'the fleet''s newest device synced yesterday, not 200 days ago'
+        $rec.Text | Should -Not -Match '\(200d ago\)'
+    }
+
+    It 'All-never-synced fleet is phrased as enrollment, not "last sync"' {
+        # Per EntraCollection's contract, OldestSync on a never-synced device is the
+        # ENROLLMENT date -- calling that "last sync" implies a connection that never
+        # happened.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('INTUNE_A_D')
+        $ctx.IsAdmin = $false
+        $ctx.ManagedDeviceCount = 1
+        $ctx.ManagedDeviceOldestSync = (Get-Date).AddDays(-30)
+        $ctx.ManagedDeviceNewestSync = $null
+        $ctx.ManagedDeviceStaleCount = 0
+        $ctx.ManagedDeviceNeverSyncedCount = 1
+        $ctx.IsDormant = $false
+        $tenant = New-Rc6DeviceTenant
+        $results = Invoke-Scenarios -Scenarios @($script:s028rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'enrolled 30d ago, never connected'
+        $rec.Text | Should -Not -Match 'last sync'
+    }
+
+    It 'Single actively-synced device keeps reporting its real sync date (regression pin)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('INTUNE_A_D')
+        $ctx.IsAdmin = $false
+        $ctx.ManagedDeviceCount = 1
+        $ctx.ManagedDeviceOldestSync = (Get-Date).AddDays(-5)
+        $ctx.ManagedDeviceNewestSync = (Get-Date).AddDays(-5)
+        $ctx.ManagedDeviceStaleCount = 0
+        $ctx.ManagedDeviceNeverSyncedCount = 0
+        $ctx.IsDormant = $false
+        $tenant = New-Rc6DeviceTenant
+        $results = Invoke-Scenarios -Scenarios @($script:s028rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'most recent sync'
+        $rec.Text | Should -Match '\(5d ago\)'
+    }
+}
+
+Describe 'RC6 -- 025-NonHumanPremium whole-account savings disclosure (ord 12)' {
+    BeforeAll {
+        $script:s025rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $script:rc6Tenant025 = New-TestTenantContext
+    }
+
+    It 'Discloses that the savings figure assumes other priced SKUs are also removed' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.MonthlyCost = (Get-SkuMonthlyPrice 'SPE_E3') + (Get-SkuMonthlyPrice 'Microsoft_365_Copilot')
+        $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+        $results = Invoke-Scenarios -Scenarios @($script:s025rc6) -Context $ctx -TenantContext $script:rc6Tenant025
+        $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'assumes' -Because 'the savings figure covers the WHOLE account, not just the named premium suite'
+        $rec.Text | Should -Match 'Copilot'
+    }
+
+    It 'No disclosure clause when the premium suite is the only priced SKU (byte-identical common case)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.MonthlyCost = Get-SkuMonthlyPrice 'SPE_E3'
+        $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+        $results = Invoke-Scenarios -Scenarios @($script:s025rc6) -Context $ctx -TenantContext $script:rc6Tenant025
+        $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'assumes the account'
+    }
+}
+
+Describe 'RC6 -- 190-Arbitrage / 279-StandaloneAppsReview usage-not-activations wording (ord 66/89)' {
+    It '190 E3_TO_E1: text describes usage detection, not an unverified activations-report claim' {
+        # ctx.UsesDesktop is populated purely from the M365 Apps USAGE report -- the
+        # scenario never reads Activations data, so "(no desktop activations)" overclaimed.
+        $scenario190rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.MailboxSizeMB = 5000; $ctx.IsAdmin = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($scenario190rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'no desktop activations'
+        $rec.Text | Should -Match 'no desktop app usage detected in the last 90 days'
+    }
+
+    It '279 STANDALONE_APPS: text describes usage detection, not an unverified activations-report claim' {
+        $scenario279rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('OFFICESUBSCRIPTION')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($scenario279rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'no desktop activations'
+        $rec.Text | Should -Match 'no desktop app usage detected in the last 90 days'
+    }
+}
+
+Describe 'RC6 -- 150-CloudPcUtilization zero-hours branches (ord 53+55)' {
+    BeforeAll {
+        $script:s150rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        function script:New-Rc6ZeroHoursCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            return $ctx
+        }
+        function script:New-Rc6ZeroHoursTenant($ctx) {
+            $t = New-TestTenantContext
+            $t.CloudPcUsageLoaded = $true
+            $t.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+            $t.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 45 }
+            return $t
+        }
+    }
+
+    It 'ord 55: CPC_DORMANT does not claim a specific day-count window (API is not ReportPeriod-scoped)' {
+        $ctx = New-Rc6ZeroHoursCtx
+        $ctx.IsDormant = $true; $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = 60
+        $tenant = New-Rc6ZeroHoursTenant $ctx
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CPC_DORMANT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match "connection report's recent window"
+        $rec.Text | Should -Not -Match '0 connected hours in the last \d+ days'
+    }
+
+    It 'ord 55: CPC_LOW_USAGE (0 hours, active elsewhere) does not claim a specific day-count window' {
+        $ctx = New-Rc6ZeroHoursCtx
+        $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-20'; $ctx.DaysSinceSignIn = 11
+        $ctx.EmailTotal = 14; $ctx.TeamsTotal = 22
+        $tenant = New-Rc6ZeroHoursTenant $ctx
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match "connection report's recent window"
+        $rec.Text | Should -Not -Match '0 connected hours in the last \d+ days'
+    }
+
+    It 'ord 53: CPC_LOW_USAGE (0 hours) does not claim other-service activity when no workload evidence exists' {
+        # cpcWlParts is empty here -- the old code unconditionally asserted "the user is
+        # active in other M365 services" regardless of whether any counter was nonzero.
+        $ctx = New-Rc6ZeroHoursCtx
+        $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-20'; $ctx.DaysSinceSignIn = 11
+        $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.ODTotal = 0
+        $tenant = New-Rc6ZeroHoursTenant $ctx
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'the user is active in other M365 services'
+        $rec.Text | Should -Match 'no measured Exchange, Teams, or OneDrive activity'
+    }
+
+    It 'ord 53: absent-from-usage-report CPC_LOW_USAGE does not claim other-service activity without evidence' {
+        $ctx = New-Rc6ZeroHoursCtx
+        $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-20'; $ctx.DaysSinceSignIn = 11
+        $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.ODTotal = 0
+        $tenant = New-TestTenantContext
+        $tenant.CloudPcUsageLoaded = $true
+        $tenant.LkpCloudPcUsageHours = @{}   # UPN absent from the usage report
+        $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 45 }
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'the user is active in other M365 services'
+        $rec.Text | Should -Match 'no measured Exchange, Teams, or OneDrive activity'
+    }
+
+    It 'ord 53: absent-from-usage-report CPC_LOW_USAGE still names real workload evidence when present (regression)' {
+        $ctx = New-Rc6ZeroHoursCtx
+        $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-20'; $ctx.DaysSinceSignIn = 11
+        $ctx.EmailTotal = 9
+        $tenant = New-TestTenantContext
+        $tenant.CloudPcUsageLoaded = $true
+        $tenant.LkpCloudPcUsageHours = @{}
+        $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 45 }
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'the user is active in other M365 services \(9 emails\)'
+    }
+}
+
+Describe 'RC6 -- 106-PstnCallingPlanRightsize window + direction wording (ord 38/39)' {
+    BeforeAll {
+        $script:s106rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' }
+        function script:New-Rc6Pstn106Tenant {
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+            $t.PstnCallProfile = @{ ('phoneuser@contoso.com') = @{ Domestic = 12; International = 0; Unknown = 0; Total = 12 } }
+            return $t
+        }
+    }
+
+    It 'ord 38: quotes the REAL queried PSTN window, not the raw ReportPeriod, on a D180 run' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN2')
+        $tenant = New-Rc6Pstn106Tenant
+        $tenant.ReportPeriod = 'D180'
+        $tenant.PstnWindowDays = 90   # getPstnCalls hard cap -- the real window regardless of D180
+        $rec = & $script:s106rc6.Evaluate $ctx @{} $tenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'in the last 90 days'
+        $rec.Text | Should -Not -Match 'D180'
+    }
+
+    It 'ord 38: D90 run renders the same 90-day window (regression, byte-stable common case)' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN2')
+        $tenant = New-Rc6Pstn106Tenant
+        $tenant.ReportPeriod = 'D90'
+        $tenant.PstnWindowDays = 90
+        $rec = & $script:s106rc6.Evaluate $ctx @{} $tenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'in the last 90 days'
+    }
+
+    It 'ord 39: describes calls as recorded (placed or received), not asserting direction' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN2')
+        $tenant = New-Rc6Pstn106Tenant
+        $rec = & $script:s106rc6.Evaluate $ctx @{} $tenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'recorded \(placed or received\)'
+        $rec.Text | Should -Not -Match 'but placed'
+    }
+}
+
+Describe 'RC6 -- 250-AudioConfShelfware PSTN window truthfulness (ord 81)' {
+    BeforeAll {
+        $script:s250rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+    }
+
+    It 'PSTN-basis text quotes the REAL queried window, not the raw ReportPeriod, on a D180 run' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'confuser@contoso.com'
+        $ctx.SkuList = @('SPE_E5')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.ReportPeriod = 'D180'
+        $tenant.PstnWindowDays = 90
+        $results = Invoke-Scenarios -Scenarios @($script:s250rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'in the last 90 days'
+        $rec.Text | Should -Not -Match 'in the last 180 days'
+    }
+
+    It 'Fallback (no PstnData) basis still quotes the full ReportPeriod window (regression -- genuinely tracks it)' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'confuser@contoso.com'
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
+        $tenant = New-TestTenantContext   # no PstnData token -> fallback proxy path
+        $tenant.ReportPeriod = 'D180'
+        $results = Invoke-Scenarios -Scenarios @($script:s250rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'in the last 180 days'
+    }
+}
+
+Describe 'RC6 -- 175-PowerBIReview Fabric-claim wording (ord 4, CRITICAL)' {
+    BeforeAll {
+        $script:s175rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+    }
+
+    It 'Path 4 no longer claims Fabric was detected -- Fabric is named only as a possible additional signal' {
+        $t = New-TestTenantContext
+        $t['HasPbiPremiumCapacity'] = $true
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
+        $results = Invoke-Scenarios -Scenarios @($script:s175rc6) -Context $ctx -TenantContext $t
+        $r = $results | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Not -Match 'Tenant has Power BI Premium/Fabric capacity'
+        $r.Text | Should -Match 'Power BI Premium capacity'
+        $r.Text | Should -Match 'verify in the Fabric admin portal'
+    }
+}
+
+Describe 'RC6 -- 235-OneDriveKioskWaste higher-entitlement co-hold guard (ord 80)' {
+    BeforeAll {
+        $script:s235rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'OD_KIOSK_WASTE' }
+        $script:rc6Tenant235 = New-TestTenantContext
+    }
+
+    It 'Does not fire when the account also carries SHAREPOINTSTANDARD (real 1TB OneDrive, not 2GB Kiosk)' {
+        # EffectiveSkuSet is a pure additive union -- an F3 + E1/Business Standard co-hold
+        # still carries SHAREPOINTDESKLESS from the F-series expansion while the real
+        # OneDrive quota is 1TB+, not the 2GB Kiosk ceiling this scenario assumes.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK', 'STANDARDPACK')
+        [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTDESKLESS')
+        [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTSTANDARD')
+        $ctx.ODStorageMB = 1800
+        $results = Invoke-Scenarios -Scenarios @($script:s235rc6) -Context $ctx -TenantContext $script:rc6Tenant235
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire when the account also carries SHAREPOINTENTERPRISE (real 1TB+ OneDrive via Plan 2)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK', 'SPE_E3')
+        [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTDESKLESS')
+        [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTENTERPRISE')
+        $ctx.ODStorageMB = 1800
+        $results = Invoke-Scenarios -Scenarios @($script:s235rc6) -Context $ctx -TenantContext $script:rc6Tenant235
+        $results.Count | Should -Be 0
+    }
+
+    It 'Still fires for a plain F3-only holder (no co-held higher SKU) -- regression pin' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK')
+        [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTDESKLESS')
+        $ctx.ODStorageMB = 1800
+        $results = Invoke-Scenarios -Scenarios @($script:s235rc6) -Context $ctx -TenantContext $script:rc6Tenant235
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'OD_KIOSK_WASTE'
+    }
+}
+
+Describe 'RC6 -- 275-StandaloneExoShelfware read-activity gate (ord 88)' {
+    BeforeAll {
+        $script:s275rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $script:rc6Tenant275 = New-TestTenantContext
+    }
+
+    It 'Does not fire when EmailTotal is 0 but EmailRead is nonzero (mailbox is actively read)' {
+        # EmailTotal is Send+Receive only -- a mailbox with zero sends/receives but real
+        # Read Count activity was told "no reads" and flagged for Tier-1 full-cost removal.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $ctx.EmailRead = 15
+        $results = Invoke-Scenarios -Scenarios @($script:s275rc6) -Context $ctx -TenantContext $script:rc6Tenant275
+        $results.Count | Should -Be 0
+    }
+
+    It 'Still fires when both EmailTotal and EmailRead are 0 (regression pin -- genuine zero activity)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $ctx.EmailRead = 0
+        $results = Invoke-Scenarios -Scenarios @($script:s275rc6) -Context $ctx -TenantContext $script:rc6Tenant275
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'EXO_SHELFWARE'
     }
 }

@@ -246,10 +246,12 @@ $_appsEntConsumed = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPa
 # Combined arbitrage cap: all cross-family paths share the 300-seat Business limit
 $_combinedArbitrageSeats = $_bizFamilyConsumed + $_stdpackConsumed + $_speE3Consumed + $_appsEntConsumed
 
-# Power BI Premium Capacity detection
+# Power BI Premium Capacity detection (RC6 ord 4, CRITICAL: Test-PbiPremiumCapacitySku
+# excludes PER_USER partnumbers, so a PPU-only tenant with zero real capacity no longer
+# reads as having capacity)
 $_hasPbiPremiumCapacity = $false
 foreach ($sku in $SkuInventoryData.SubscribedSkus) {
-    if ($sku.SkuPartNumber -match '^(PBI_PREMIUM|BI_AZURE_P|POWER_BI_PREMIUM)' -and $sku.CapabilityStatus -eq 'Enabled') {
+    if ((Test-PbiPremiumCapacitySku -SkuPartNumber $sku.SkuPartNumber) -and $sku.CapabilityStatus -eq 'Enabled') {
         $_hasPbiPremiumCapacity = $true; break
     }
 }
@@ -275,6 +277,9 @@ $TenantContext = @{
     # Empty @{} when PstnData was withheld -- 106 is DependsOn-gated on 'PstnData' so it
     # never reads this on a failed collection.
     PstnCallProfile = $PstnData.UserPstnProfile
+    # Real queried PSTN window (RC6 ord 38/39/81) -- min(requested, 90), never the raw
+    # unclamped -ReportPeriod day count. Consumed by 106 and 250 for window wording.
+    PstnWindowDays  = $PstnData.PstnWindowDays
     # Tenant family & cross-family gates
     TenantFamily    = $_tenantFamily
     E1ToBasicEligible    = ($_stdpackConsumed -gt 0 -and $_combinedArbitrageSeats -le 250)

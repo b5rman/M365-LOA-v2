@@ -109,7 +109,12 @@
             $ppuAnnual = [math]::Round($ppuMonthly * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_REVIEW'
-            $rec.Text = "Tenant has Power BI Premium/Fabric capacity, and this user holds Premium Per User ($([char]0x20AC)$($ppuMonthly.ToString('N2'))/mo). On capacity-backed workspaces, viewers can consume with the Free license and authors need only Pro -- per-user PPU is required only for PPU-type workspaces and PPU-only features. Consider whether this user's workspaces justify PPU. Caution: content in PPU workspaces requires PPU for ALL its consumers and must be migrated to capacity before mixing license types, and free viewers need both the report and its semantic model hosted on capacity. Annual cost: $([char]0x20AC)$($ppuAnnual.ToString('N2'))"
+            # RC6 ord 4: "Fabric" was previously unsubstantiable -- Fabric F-SKU capacity is
+            # an Azure resource and never appears in subscribedSkus, so no code path here can
+            # legitimately claim to have detected it. Reworded to what was actually verified
+            # (a genuine Power BI Premium capacity SKU) with Fabric named only as a possible
+            # additional signal the reader should check elsewhere.
+            $rec.Text = "Tenant subscriptions include Power BI Premium capacity, and this user holds Premium Per User ($([char]0x20AC)$($ppuMonthly.ToString('N2'))/mo). On capacity-backed workspaces, viewers can consume with the Free license and authors need only Pro -- per-user PPU is required only for PPU-type workspaces and PPU-only features. If the tenant also has Fabric F64+ capacity (an Azure resource not visible in M365 license data), the same principle likely applies -- verify in the Fabric admin portal. Consider whether this user's workspaces justify PPU. Caution: content in PPU workspaces requires PPU for ALL its consumers and must be migrated to capacity before mixing license types, and free viewers need both the report and its semantic model hosted on capacity. Annual cost: $([char]0x20AC)$($ppuAnnual.ToString('N2'))"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }

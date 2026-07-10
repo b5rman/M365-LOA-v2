@@ -90,9 +90,14 @@
                         " Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which E1 does not. Review whether any Safe Links / Safe Attachments / anti-phishing dependency exists before downgrading."
                     }
                     $o365MonthlyShown = [math]::Round($o365Delta - $o365MdoAddon, 2)
+                    # RC6 ord 66: ctx.UsesDesktop is populated purely from the M365 Apps USAGE
+                    # report (genuinely ReportPeriod-scoped) -- this scenario never reads the
+                    # separate Activations report/lookup, so "(no desktop activations)" claimed
+                    # a stronger, unverified signal. Reworded to describe usage detection.
+                    $rpDays190 = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'E3_TO_E1'
-                    $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop activations). Mailbox ($($ctx.MailboxSizeMB) MB) is under E1's 50 GB limit. A downgrade to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) may be worth considering.$mdoNote Potential savings: $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
+                    $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days). Mailbox ($($ctx.MailboxSizeMB) MB) is under E1's 50 GB limit. A downgrade to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) may be worth considering.$mdoNote Potential savings: $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
                     $rec.Savings = $o365E3Save
                     $rec.Confidence = if ($o365MdoAddon -gt 0) { 'Review' } else { 'Medium' }
                     $rec.Tier = 2

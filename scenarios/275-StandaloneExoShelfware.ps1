@@ -32,8 +32,11 @@
         }).Count -gt 0
         if ($hasSuiteWithExo) { return $null }
 
-        # Zero email activity
-        if ($ctx.EmailTotal -gt 0) { return $null }
+        # Zero email activity. RC6 ord 88: EmailTotal is Send+Receive only -- the rec text
+        # below asserts "zero email activity (no sends, receives, or reads)", so a mailbox
+        # actively READ during the window (Read Count > 0, sends/receives = 0) must not be
+        # told it has "no reads" and flagged for full-cost removal.
+        if ($ctx.EmailTotal -gt 0 -or $ctx.EmailRead -gt 0) { return $null }
 
         # Suppress if already flagged for Tier 1
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or

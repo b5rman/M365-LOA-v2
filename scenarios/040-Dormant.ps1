@@ -166,10 +166,17 @@
         } elseif (-not $hasSubTag -and $ctx.IsAdmin -and -not $ctx.HasAnyActivity -and -not $ctx.HasRecentNonInteractive) {
             $hasSubTag = $true
             $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
+            # RC6 ord 19: DaysSinceSignIn is INTERACTIVE-only, and HasRecentNonInteractive is
+            # a threshold check (not proof the non-interactive channel has been silent for the
+            # SAME N days) -- the blanket "(interactive or non-interactive)" claim overstated
+            # the evidence. Mirror the base DORMANT branch's $niNote pattern with the real figure.
+            $adminNiNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
+                " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
+            } else { " No non-interactive sign-in record found." }
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'DORMANT_ADMIN'
             $rec2.Category   = 'Dormant Admin Review'
-            $rec2.Text       = "Admin account$adminDisplay has not signed in for $daysSinceSignIn days (interactive or non-interactive). This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Consider removing the admin role or reassigning the license."
+            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Consider removing the admin role or reassigning the license."
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = 'High'
             $rec2.Tier       = 1

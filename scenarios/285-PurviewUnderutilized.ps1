@@ -63,9 +63,37 @@
         $isLowActivity = ($ctx.EmailTotal -lt 30 -and $totalExtShared -eq 0 -and $ctx.TeamsChatMsg -lt 10 -and -not $ctx.IsAdmin)
 
         # -- E5 workload usage detection (beyond Purview) --
+        # RC6 ord 92/93: split genuine PER-USER USAGE evidence ($e5Workloads, which feeds the
+        # PURVIEW_DLP_EXCLUDED suppression gate below -- a real reason THIS user's E5 is
+        # justified) from pure Capabilities ENTITLEMENT flags ($e5Entitlements). The Defender
+        # flags (MdeP2OrBusiness/CloudAppSecurity/DefenderForIdentity) are true for ~every E5
+        # holder regardless of actual usage -- rendering them as "detected"/"in use" and
+        # feeding the suppression gate was circular ("your E5 is justified because you hold
+        # E5") and made PURVIEW_DLP_EXCLUDED structurally unreachable for most E5 holders.
+        # Entitlements are still surfaced as informational context, never as justification.
         $e5Workloads = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.TeamsCalls -gt 0) { [void]$e5Workloads.Add("Teams Phone ($($ctx.TeamsCalls) calls)") }
-        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$e5Workloads.Add("Audio Conferencing ($($ctx.TeamsMeetingsOrganized) meetings organized)") }
+        $e5Entitlements = [System.Collections.Generic.List[string]]::new()
+
+        # ord 93: ctx.TeamsCalls (1:1 VoIP/video call count, available on ANY Teams license)
+        # is not PSTN evidence -- use the shared PSTN-authority-with-fallback helper so a
+        # confirmed-zero PSTN log is never overridden by a nonzero VoIP proxy, and a proxy
+        # count is always labeled as unverified.
+        $pstnEvidence = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        if ($pstnEvidence.HasUsage) {
+            if ($pstnEvidence.Authoritative) {
+                [void]$e5Workloads.Add("Teams Phone / PSTN calling ($($pstnEvidence.CallCount) calls)")
+            } else {
+                [void]$e5Workloads.Add("Teams calling activity ($($pstnEvidence.CallCount) VoIP/video calls -- verify actual PSTN usage)")
+            }
+        }
+        # CodeRabbit (pre-merge): organizing a Teams meeting says nothing about whether any
+        # participant used Audio Conferencing (PSTN dial-in) -- it could be an all-VoIP
+        # Teams-client meeting. Real dial-in usage is already captured above via
+        # Test-HasPstnEvidence (getPstnCalls includes conf_in/conf_out rows), so a bare
+        # TeamsMeetingsOrganized count is deliberately NOT added here as a second, weaker
+        # "Audio Conferencing" signal -- doing so would reintroduce the exact category
+        # error ord 92/93 fixed elsewhere in this file (an unverified proxy standing in for
+        # confirmed per-user usage evidence).
         if ($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) {
             $pimDetail = if ($ctx.PimActiveRoles) { $ctx.PimActiveRoles } elseif ($ctx.PimEligibleRoles) { $ctx.PimEligibleRoles } else { "" }
             [void]$e5Workloads.Add("PIM roles ($pimDetail)")
@@ -80,12 +108,14 @@
             # Prior code referenced 'MdeP2'/'MCAS'/'DefenderIdentity' which never exist on
             # the merged capability map, so these checks were silently dead for E5 / F5_SEC /
             # IDENTITY_THREAT_PROTECTION users since the day the code was written.
-            if ($ctx.Capabilities['MdeP2OrBusiness'] -eq $true) { [void]$e5Workloads.Add("Defender for Endpoint P2") }
-            if ($ctx.Capabilities['CloudAppSecurity'] -eq $true) { [void]$e5Workloads.Add("Defender for Cloud Apps") }
-            if ($ctx.Capabilities['DefenderForIdentity'] -eq $true -and $ctx.IsAdmin) { [void]$e5Workloads.Add("Defender for Identity (admin)") }
+            if ($ctx.Capabilities['MdeP2OrBusiness'] -eq $true) { [void]$e5Entitlements.Add("Defender for Endpoint P2") }
+            if ($ctx.Capabilities['CloudAppSecurity'] -eq $true) { [void]$e5Entitlements.Add("Defender for Cloud Apps") }
+            if ($ctx.Capabilities['DefenderForIdentity'] -eq $true -and $ctx.IsAdmin) { [void]$e5Entitlements.Add("Defender for Identity (admin)") }
         }
-        $e5WorkloadNote = if ($e5Workloads.Count -gt 0) {
-            " E5 workloads detected for this user: $($e5Workloads -join '; '). Downgrading to E3 would remove these capabilities."
+        $e5WorkloadNote = if ($e5Workloads.Count -gt 0 -or $e5Entitlements.Count -gt 0) {
+            $usageText = if ($e5Workloads.Count -gt 0) { " E5 workloads in use for this user: $($e5Workloads -join '; ')." } else { "" }
+            $entText = if ($e5Entitlements.Count -gt 0) { " Also entitled to (license-based, not usage-verified): $($e5Entitlements -join '; ')." } else { "" }
+            "$usageText$entText Downgrading to E3 would remove these capabilities."
         } else {
             " No E5-exclusive workload usage detected beyond compliance -- verify Power BI Pro and Security Copilot SCU usage before considering E3."
         }
@@ -98,9 +128,17 @@
 
         # PATH 1: Zero Purview deployment -- no DLP, no labels, no retention
         if (-not $compData.HasAnyPurviewConfig) {
-            # E5 workload disruption warnings (downgrade blockers)
+            # E5 workload disruption warnings (downgrade blockers). RC6 ord 93: reuse the
+            # same PSTN-authority evidence computed above instead of a second TeamsCalls
+            # (VoIP-only) read.
             $e5UsageNotes = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.TeamsCalls -gt 0) { [void]$e5UsageNotes.Add("Teams Phone ($($ctx.TeamsCalls) calls)") }
+            if ($pstnEvidence.HasUsage) {
+                if ($pstnEvidence.Authoritative) {
+                    [void]$e5UsageNotes.Add("Teams Phone / PSTN calling ($($pstnEvidence.CallCount) calls)")
+                } else {
+                    [void]$e5UsageNotes.Add("Teams calling activity ($($pstnEvidence.CallCount) VoIP/video calls -- verify actual PSTN usage)")
+                }
+            }
             $usageWarning = if ($e5UsageNotes.Count -gt 0) {
                 " In use: $($e5UsageNotes -join '; ')."
             } else { "" }
@@ -204,12 +242,19 @@
                     return $rec
                 }
 
-                # FIX A: Suppress when the user has any non-Purview E5 justification
-                # (Teams Phone calls, Audio Conferencing, Risk-CA, MDO non-builtin, MDE P2,
-                # Cloud Apps, Defender for Identity, PIM). The DLP-exclusion observation is
-                # accurate but inert in that case -- the user's E5 is justified for other
-                # reasons, and emitting "you're excluded from DLP scope...but here's why
-                # you can't act on it" is non-actionable noise.
+                # FIX A: Suppress when the user has any non-Purview E5 justification, based
+                # on genuine PER-USER USAGE evidence only (PSTN/Teams Phone calling -- which
+                # folds in Audio Conferencing dial-in per Test-HasPstnEvidence's authoritative
+                # source -- Risk-CA, MDO non-builtin coverage, PIM). The DLP-exclusion
+                # observation is accurate but inert in that case -- the user's E5 is justified
+                # for other reasons, and emitting "you're excluded from DLP scope...but here's
+                # why you can't act on it" is non-actionable noise.
+                # RC6 ord 92: pure Capabilities ENTITLEMENT flags (Defender for Endpoint P2 /
+                # Cloud Apps / Identity -- $e5Entitlements) are deliberately NOT part of this
+                # gate. They are true for ~every E5 holder regardless of actual usage, so
+                # including them made this suppression fire on a near-tautology ("your E5 is
+                # justified because you hold E5") and made this branch structurally
+                # unreachable for most E5 suite users.
                 if ($e5Workloads.Count -gt 0) { return $null }
 
                 # User NOT in any detected DLP scope AND no other E5 justification --
@@ -257,10 +302,19 @@
                     }
                 }
 
+                # RC6 ord 92: the negative list must only claim absence of USAGE evidence --
+                # entitlement flags (Defender for Endpoint P2 / Cloud Apps / Identity) were
+                # never checked as usage here and must not be claimed absent as if they were.
+                # When present, surface them as a non-usage caveat instead of silently
+                # dropping them.
+                $entitlementCaveat = if ($e5Entitlements.Count -gt 0) {
+                    " Note: this user's license also entitles $($e5Entitlements -join '; '), but license entitlement alone does not establish per-user usage and is not counted as justification here."
+                } else { "" }
+
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'PURVIEW_DLP_EXCLUDED'
                 $rec.Category   = 'Compliance Posture Review'
-                $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.$groupNote$actContext$lowNote No E5-exclusive workload usage detected (no Teams Phone calls, no Audio Conferencing meetings organized, no Risk-based CA, no MDO non-built-in protection, no Defender for Endpoint P2 / Cloud Apps / Identity).$savingsNote"
+                $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.$groupNote$actContext$lowNote No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in, no Risk-based CA, no MDO non-built-in protection).$entitlementCaveat$savingsNote"
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 3

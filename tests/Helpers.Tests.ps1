@@ -1238,3 +1238,79 @@ Describe 'Get-CpcFamilyFloorPrice (RC1 ord 54)' {
         Get-CpcFamilyFloorPrice -Sku 'CPC_E_1C_2GB_64GB' | Should -Be (Get-SkuMonthlyPrice 'CPC_E_1C_2GB_64GB')
     }
 }
+
+Describe 'Test-PbiPremiumCapacitySku (RC6 ord 4, CRITICAL)' {
+    It 'Returns false for PBI_PREMIUM_PER_USER (matches the capacity prefix but is per-user)' {
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'PBI_PREMIUM_PER_USER' | Should -BeFalse
+    }
+
+    It 'Returns false for PBI_PREMIUM_PER_USER_ADDON and the legacy POWER_BI_PREMIUM_PER_USER literal' {
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'PBI_PREMIUM_PER_USER_ADDON' | Should -BeFalse
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'POWER_BI_PREMIUM_PER_USER' | Should -BeFalse
+    }
+
+    It 'Returns true for genuine Power BI Premium/Fabric capacity SKUs' {
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'PBI_PREMIUM_P1_ADDON' | Should -BeTrue
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'PBI_PREMIUM_EM1_ADDON' | Should -BeTrue
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'PBI_PREMIUM_EM2_ADDON' | Should -BeTrue
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'POWER_BI_PREMIUM_P' | Should -BeTrue
+    }
+
+    It 'Returns false for an unrelated SKU' {
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'SPE_E3' | Should -BeFalse
+    }
+}
+
+Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
+    It 'Uses the authoritative PstnCallProfile when PstnData is available and the profile shows usage' {
+        $ctx = [PSCustomObject]@{ UPN = 'alice@contoso.com'; TeamsCalls = 0 }
+        $tenant = @{
+            AvailableData   = @('PstnData')
+            PstnCallProfile = @{ 'alice@contoso.com' = @{ Total = 5 } }
+        }
+        $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        $result.Authoritative | Should -BeTrue
+        $result.HasUsage | Should -BeTrue
+        $result.CallCount | Should -Be 5
+    }
+
+    It 'Uses the authoritative PstnCallProfile when PstnData is available and shows confirmed zero usage, even if TeamsCalls (VoIP) is nonzero' {
+        $ctx = [PSCustomObject]@{ UPN = 'bob@contoso.com'; TeamsCalls = 12 }
+        $tenant = @{
+            AvailableData   = @('PstnData')
+            PstnCallProfile = @{ 'bob@contoso.com' = @{ Total = 0 } }
+        }
+        $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        $result.Authoritative | Should -BeTrue
+        $result.HasUsage | Should -BeFalse
+        $result.CallCount | Should -Be 0
+    }
+
+    It 'Treats a user absent from PstnCallProfile as confirmed zero when PstnData is available' {
+        $ctx = [PSCustomObject]@{ UPN = 'nobody@contoso.com'; TeamsCalls = 3 }
+        $tenant = @{
+            AvailableData   = @('PstnData')
+            PstnCallProfile = @{}
+        }
+        $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        $result.Authoritative | Should -BeTrue
+        $result.HasUsage | Should -BeFalse
+    }
+
+    It 'Falls back to the TeamsCalls (VoIP) proxy when PstnData is unavailable' {
+        $ctx = [PSCustomObject]@{ UPN = 'carol@contoso.com'; TeamsCalls = 4 }
+        $tenant = @{ AvailableData = @('ActivityData') }
+        $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        $result.Authoritative | Should -BeFalse
+        $result.HasUsage | Should -BeTrue
+        $result.CallCount | Should -Be 4
+    }
+
+    It 'Falls back to a zero proxy result when PstnData is unavailable and TeamsCalls is 0' {
+        $ctx = [PSCustomObject]@{ UPN = 'dave@contoso.com'; TeamsCalls = 0 }
+        $tenant = @{ AvailableData = @('ActivityData') }
+        $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        $result.Authoritative | Should -BeFalse
+        $result.HasUsage | Should -BeFalse
+    }
+}

@@ -29,7 +29,16 @@
         $e5NoVoiceSkus = @("SPE_E5_NOPSTNCONF","ENTERPRISEPREMIUM_NOPSTNCONF")
         $hasE5Voice = @($ctx.SkuList | Where-Object { $_ -in $e5VoiceSkus }).Count -gt 0
         if (-not $hasE5Voice) { return $null }
-        if ($ctx.TeamsCalls -gt 0) { return $null }  # Using voice features
+
+        # RC6 ord 63: ctx.TeamsCalls (Teams activity "1:1 Call Count" = VoIP/video, available
+        # on ANY Teams license) does not measure the capability this SKU swap removes --
+        # Audio Conferencing dial-in for meetings. Use the same PSTN-authority-with-fallback
+        # pattern as 250-AudioConfShelfware (the SKU swap's sibling scenario, targeting the
+        # identical no-PSTN variant): when the real call log is available, gate on it;
+        # otherwise keep the VoIP proxy but demote confidence, since it is an orthogonal
+        # metric, not confirmed evidence of Audio Conferencing idleness.
+        $pstnEvidence = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        if ($pstnEvidence.HasUsage) { return $null }  # Using voice features (confirmed or proxy)
 
         $e5Sku = $ctx.SkuList | Where-Object { $_ -in $e5VoiceSkus } | Select-Object -First 1
         $e5Price = Get-SkuMonthlyPrice $e5Sku
@@ -40,20 +49,40 @@
 
         $annSavings = [math]::Round($savings * 12, 2)
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+        $pstnWindowDays = if ($tenant -and $tenant.ContainsKey('PstnWindowDays')) { $tenant.PstnWindowDays } else { 90 }
 
-        # Teams activity context: distinguish "Teams user who doesn't call" from "not a Teams user"
+        # Headline usage claim: state only what was actually measured. Authoritative PSTN
+        # data can confirm zero PSTN/conferencing usage even when TeamsCalls (VoIP) is
+        # nonzero, so the old blanket "0 Teams calls" framing no longer applies there.
+        $usageClaim = if ($pstnEvidence.Authoritative) {
+            "no PSTN calls or Audio Conferencing dial-in were recorded in the last $pstnWindowDays days"
+        } else {
+            "0 Teams calls in the last $rpDays days"
+        }
+
+        # RC6 ord 62: meeting/chat counts are informational Teams activity context, not
+        # evidence about Audio Conferencing dial-in usage -- never frame them as proof that
+        # "voice specifically is unused".
         $voiceCtxParts = [System.Collections.Generic.List[string]]::new()
         if ($ctx.TeamsMeetings -gt 0) { [void]$voiceCtxParts.Add("$($ctx.TeamsMeetings) meetings") }
         if ($ctx.TeamsChatMsg -gt 0) { [void]$voiceCtxParts.Add("$($ctx.TeamsChatMsg) chat messages") }
-        $voiceCtx = if ($voiceCtxParts.Count -gt 0) {
-            " Other Teams activity: $($voiceCtxParts -join ', ') -- voice specifically is unused."
-        } elseif ($ctx.TeamsTotal -eq 0) {
-            " No Teams activity at all in the report period."
-        } else { "" }
+        if ($pstnEvidence.Authoritative) {
+            $voiceCtx = if ($voiceCtxParts.Count -gt 0) { " Other Teams activity: $($voiceCtxParts -join ', ')." } else { "" }
+            $verifyNote = ""
+            $confidence = 'Medium'
+        } else {
+            $voiceCtx = if ($voiceCtxParts.Count -gt 0) {
+                " Other Teams activity: $($voiceCtxParts -join ', ') -- this does not confirm whether Audio Conferencing dial-in was used."
+            } elseif ($ctx.TeamsTotal -eq 0) {
+                " No Teams activity at all in the report period."
+            } else { "" }
+            $verifyNote = " PSTN call records were not available; this finding is based on the Teams VoIP/video call count as a proxy for Audio Conferencing usage -- verify actual dial-in conferencing usage before switching."
+            $confidence = 'Review'
+        }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Has $(Resolve-SkuFriendlyName $e5Sku) ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but 0 Teams calls in the last $rpDays days.$voiceCtx The No-PSTN variant ($([char]0x20AC)$($noVoicePrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
-        $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        $rec.Text = "Has $(Resolve-SkuFriendlyName $e5Sku) ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but $usageClaim.$voiceCtx The No-PSTN variant ($([char]0x20AC)$($noVoicePrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$verifyNote"
+        $rec.Savings = $annSavings; $rec.Confidence = $confidence; $rec.Tier = 2
         return $rec
     }
 }
