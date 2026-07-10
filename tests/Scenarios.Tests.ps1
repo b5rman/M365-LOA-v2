@@ -2998,6 +2998,10 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -Match 'netted out'
         $rec.Text | Should -Match 'Entra ID P1'
+        # Non-contradiction (CodeRabbit): when the CA leg is netted, the static "no CA scoped"
+        # sentence must not also appear -- the tenant-wide-CA wording replaces it.
+        $rec.Text | Should -Not -Match 'No Conditional Access policy scoped to this user was detected'
+        $rec.Text | Should -Match 'tenant-wide Conditional Access policy applies'
     }
 
     It 'Nets and surfaces MDO P1 when the user is in Defender for Office 365 scope (SPB bundles MDO P1, Business Standard does not)' {

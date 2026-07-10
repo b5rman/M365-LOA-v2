@@ -76,8 +76,18 @@
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
+        # The scenario only guards on MatchedScopedCaPolicy (line 25), so a tenant-wide
+        # (include-all) CA policy can still apply -- and when it does ($addCa) the netting note
+        # below says the user depends on Conditional Access. Keep the static CA sentence honest
+        # so the rec does not contradict itself (CodeRabbit RC5 fix).
+        $caStatusNote = if ($addCa) {
+            " A tenant-wide Conditional Access policy applies to this user, though none is individually scoped."
+        } else {
+            " No Conditional Access policy scoped to this user was detected."
+        }
+
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found and no Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Business Standard may provide sufficient functionality.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, Business Standard may provide sufficient functionality.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
         $rec.Savings = $netAnnualSave; $rec.Confidence = if ($compAddon -gt 0) { 'Review' } else { 'Medium' }; $rec.Tier = 2
         $results.Add($rec)
 
