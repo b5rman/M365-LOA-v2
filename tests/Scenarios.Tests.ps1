@@ -3865,6 +3865,60 @@ Describe 'Scenario evaluation -- 180-E5VoiceShelfware' {
     }
 }
 
+Describe 'RC6 -- 180-E5VoiceShelfware PSTN evidence + confidence demotion (ord 62/63)' {
+    BeforeAll {
+        $script:rc6s180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+    }
+
+    It 'Suppresses when PstnData is authoritative and shows real usage, even though TeamsCalls is 0' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3 } }
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Fires at Medium confidence with confirmed-zero wording when PstnData is authoritative and shows zero usage' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Medium'
+        $results[0].Text | Should -Match 'no PSTN calls or Audio Conferencing dial-in'
+        $results[0].Text | Should -Not -Match 'proxy'
+    }
+
+    It 'Demotes to Review with a verify note when PstnData is unavailable (proxy-only evidence)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Text | Should -Match 'verify'
+    }
+
+    It 'Never claims "voice specifically is unused" from meeting/chat counts alone (ord 62)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $ctx.TeamsMeetings = 8
+        $ctx.TeamsChatMsg = 20
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Not -Match 'voice specifically is unused'
+    }
+}
+
 # ============================================================
 # 200-EntraP2Downgrade
 # ============================================================
