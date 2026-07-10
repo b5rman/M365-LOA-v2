@@ -512,7 +512,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 20 Pester test files, 1,208 tests
+tests/                                   # 20 Pester test files, 1,273 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -543,7 +543,39 @@ App registration\
 
 ## Version
 
-Current: **v0.9.15**
+Current: **v0.9.16**
+
+### v0.9.16 — Savings column matches the recommendation text (assessment-quality RC1 batch)
+
+Third fix batch from the assessment-quality review. Seven findings (one critical) shared one
+defect: the Estimated Savings column booked the full license cost while the recommendation's own
+text promised a smaller netted figure, a "verify first" hedge, or no figure at all. No engine
+change was needed — each fix corrects the scenario that produced the mismatch:
+
+- **Guest review (125, critical)** — a guest whose policy dependencies can be covered by a
+  cheaper replacement stack now books exactly the delta its text advertises (not the guest's
+  full license cost), and a replacement stack with a missing price row demotes to Review instead
+  of overstating the delta. An active guest is no longer flagged as a High-confidence removal
+  without naming the held license and the workloads in use.
+- **Disabled accounts (010)** — the "replace with a standalone Defender for Office 365 P1"
+  option books the netted figure it describes, and the F-series litigation-hold finding (no
+  reclaim path exists on the current SKU) is demoted to Review with the figure relabelled as
+  conditional savings.
+- **Forwarding mailbox (135)** — a low-email forward on a user with real Teams/OneDrive/
+  SharePoint activity no longer books the user's entire license stack as reclaimable on an
+  email-only signal; the internal-forward wording no longer promises the inapplicable Mail
+  Contact conversion.
+- **Cloud PC (150)** — a Cloud PC with real but low usage books the conservative same-family
+  downsize delta (new family floor-price helper, ladders never crossed) instead of the full
+  license; the full-reclaim figure stays visible in the text.
+- **Windows license waste (215)** — the "verify the Cloud PC/AVD dependency first" hedges book
+  no savings; the conditional reclaim figure moves into the text.
+- **F3 to F1 (265)** — the SharePoint-activity hedge books no savings and now explains the
+  blocking evidence instead of listing it as benign context.
+
++30 tests (1,243 → 1,273). No pricing changes; the tenant-wide savings headline is expected to
+DROP on the next audit run on tenants with these profiles — that is the correction, not a
+regression.
 
 ### v0.9.15 — Family/variant-correct consolidation targets (assessment-quality RC4 batch)
 

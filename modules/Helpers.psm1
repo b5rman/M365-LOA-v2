@@ -314,6 +314,32 @@ function Get-SkuMonthlyPrice {
     return [decimal]0.00
 }
 
+function Get-CpcFamilyFloorPrice {
+    <#
+    .SYNOPSIS
+        RC1 (ord 54): lowest catalogue monthly price in a Cloud PC SKU's OWN family ladder,
+        for conservative downsize-delta math in 150-CloudPcUtilization.
+    .DESCRIPTION
+        Family token = the leading CPC_E_ / CPC_B_ / Windows_365_S_ prefix. Ladders are
+        never crossed -- an Enterprise Cloud PC must not be compared against a Business or
+        Frontline/Shared floor (different prerequisites and management models). Returns
+        $null when the SKU matches no known family or no PRICED catalogue entry shares its
+        prefix; callers must price-guard on $null (never invent a delta).
+    #>
+    param([Parameter(Mandatory)][string]$Sku)
+    $clean = $Sku -replace '[\u200B\uFEFF]', ''
+    if ($clean -notmatch '^(CPC_E_|CPC_B_|Windows_365_S_)') { return $null }
+    $prefix = $Matches[1]
+    $floor = $null
+    foreach ($key in $script:SkuData.MonthlyPrices.Keys) {
+        if ($key -like "$prefix*") {
+            $p = [decimal]$script:SkuData.MonthlyPrices[$key]
+            if ($p -gt 0 -and ($null -eq $floor -or $p -lt $floor)) { $floor = $p }
+        }
+    }
+    return $floor
+}
+
 function Get-ComplianceNettingAddon {
     <#
     .SYNOPSIS
@@ -1270,6 +1296,7 @@ Export-ModuleMember -Function @(
     'Download-GraphReportNoPeriod',
     'Resolve-SkuFriendlyName',
     'Get-SkuMonthlyPrice',
+    'Get-CpcFamilyFloorPrice',
     'Get-ComplianceNettingAddon',
     'Get-MailboxQuotaGB',
     'Test-SkuKnown',

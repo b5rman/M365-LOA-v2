@@ -57,7 +57,10 @@
             $mbSize = if ($ctx.MailboxSizeMB -gt 0) { " ($($ctx.MailboxSizeMB) MB)" } else { "" }
             [void]$notes.Add("has a $($ctx.MailboxType) mailbox$mbSize")
         }
-        if ($ctx.HasAnyActivity) { [void]$notes.Add("shows recent M365 workload activity") }
+        # The generic activity note only accompanies the DEPENDENCY branches -- the
+        # no-dependency branch renders its own richer clause (held SKU + per-workload
+        # counters, ord 44) and must not state the same fact twice (self-review 2026-07-10).
+        if ($ctx.HasAnyActivity -and ($hasCA -or $hasMDO -or $hasMailbox)) { [void]$notes.Add("shows recent M365 workload activity") }
         $contextStr = if ($notes.Count -gt 0) { " Note: this guest $($notes -join '; '). " } else { " " }
 
         $rec = [Recommendation]::new()
@@ -68,28 +71,49 @@
             # otherwise the "swap to" total is fictitious and overstates savings.
             [decimal]$altMonthly = 0
             $altParts = [System.Collections.Generic.List[string]]::new()
+            # Price-guard bookkeeping: a dependency leg whose price row is missing (returns 0)
+            # would UNDERSTATE the alternative stack and OVERSTATE the booked delta -- track it
+            # and demote instead of inventing a figure (never-invent-prices house rule).
+            $unpricedLegs = [System.Collections.Generic.List[string]]::new()
 
             if ($hasCA -and -not $b2bGuestsCovered -and -not $_hasEntraP1Plus) {
                 $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
                 $altMonthly += $p1Price
                 [void]$altParts.Add("Entra ID P1 ($E$($p1Price.ToString('N2'))/mo)")
+                if ($p1Price -le 0) { [void]$unpricedLegs.Add('Entra ID P1') }
             }
             if ($hasMDO -and -not $_hasMdoP1Plus) {
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
                 $altMonthly += $mdoPrice
                 [void]$altParts.Add("MDO P1 ($E$($mdoPrice.ToString('N2'))/mo)")
+                if ($mdoPrice -le 0) { [void]$unpricedLegs.Add('MDO P1') }
             }
             if ($hasMailbox) {
                 $exoPrice = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
                 $altMonthly += $exoPrice
                 [void]$altParts.Add("Exchange Online Plan 1 ($E$($exoPrice.ToString('N2'))/mo)")
+                if ($exoPrice -le 0) { [void]$unpricedLegs.Add('Exchange Online Plan 1') }
             }
 
             $altAnnual = [math]::Round($altMonthly * 12, 2)
             $currentMonthly = [math]::Round($ctx.AnnualCost / 12, 2)
             $savings = [math]::Round($ctx.AnnualCost - $altAnnual, 2)
 
-            if ($savings -gt 0 -and $altParts.Count -gt 0) {
+            # RC1: every branch below is a replace/right-size assessment, which is the repo's
+            # Tier-2 definition -- Tier 1 would trigger OutputWriter's full-AnnualCost override
+            # and contradict the netted "Potential savings" figure (or the Savings=0) the prose
+            # states (ord 3 CRITICAL; RC5 020-SharedMailbox precedent). Only the covered-outright
+            # sub-branch stays Tier 1: its alt stack is free, so savings == AnnualCost and the
+            # removal semantics are genuinely Tier 1.
+            if ($unpricedLegs.Count -gt 0) {
+                $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                    "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
+                    "A lower-cost alternative stack may provide the required policy coverage, but no pricing data is available for: $($unpricedLegs -join ', ') -- the delta could not be quantified. " +
+                    "Review the replacement option once current pricing is confirmed."
+                $rec.Savings = 0
+                $rec.Confidence = 'Review'
+                $rec.Tier = 2
+            } elseif ($savings -gt 0 -and $altParts.Count -gt 0) {
                 $altStack = $altParts -join ' + '
                 $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
@@ -98,6 +122,7 @@
                     "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license."
                 $rec.Savings = $savings
                 $rec.Confidence = 'Review'
+                $rec.Tier = 2
             } elseif ($altParts.Count -eq 0 -and $savings -gt 0) {
                 # All detected dependencies are already covered at no extra per-guest cost
                 # (B2B tenant coverage / entitlements already in place, no mailbox) -- the
@@ -109,6 +134,7 @@
                     "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license."
                 $rec.Savings = $savings
                 $rec.Confidence = 'Review'
+                $rec.Tier = 1
             } else {
                 # Alternative stack is not cheaper (unlikely but handle gracefully)
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
@@ -116,17 +142,30 @@
                     "A lower-cost alternative may exist for the required policy coverage."
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
+                $rec.Tier = 2
             }
         } else {
-            # No dependencies — full removal candidate
+            # No dependencies -- full removal candidate. Ord 44 (RC1 fold-in): when the guest
+            # shows measured activity, a High-confidence removal claim is not proportionate to
+            # the evidence -- demote to Review and name the held SKU + active workloads so the
+            # reader can verify the B2B-guest-access premise covers what the guest actually does.
+            $activityParts = [System.Collections.Generic.List[string]]::new()
+            if ($ctx.EmailTotal -gt 0) { [void]$activityParts.Add("$($ctx.EmailTotal) email actions") }
+            if ($ctx.TeamsTotal -gt 0) { [void]$activityParts.Add("$($ctx.TeamsTotal) Teams actions") }
+            if ($ctx.ODTotal -gt 0)    { [void]$activityParts.Add("$($ctx.ODTotal) OneDrive actions") }
+            if ($ctx.SPTotal -gt 0)    { [void]$activityParts.Add("$($ctx.SPTotal) SharePoint actions") }
+            $activityClause = if ($ctx.HasAnyActivity) {
+                $partsStr = if ($activityParts.Count -gt 0) { " ($($activityParts -join ', '))" } else { "" }
+                "This guest holds $($ctx.LicenseFriendly) and shows activity in the period$partsStr -- review what that access is used for before treating the license as removable. "
+            } else { "" }
             $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                 "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected. The license may be a candidate for removal. " +
+                "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected. The license may be a candidate for removal. $activityClause" +
                 "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license."
             $rec.Savings = $ctx.AnnualCost
-            $rec.Confidence = 'High'
+            $rec.Confidence = if ($ctx.HasAnyActivity) { 'Review' } else { 'High' }
+            $rec.Tier = 1
         }
-        $rec.Tier = 1
         return $rec
     }
 }

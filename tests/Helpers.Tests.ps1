@@ -1210,3 +1210,31 @@ Describe 'Initialize-SkuData exports BusinessStandardNoTeamsSkus (RC4)' {
         $sku.BusinessStandardNoTeamsSkus | Should -Not -Contain 'O365_BUSINESS_PREMIUM'
     }
 }
+
+Describe 'Get-CpcFamilyFloorPrice (RC1 ord 54)' {
+    BeforeAll {
+        # Prime the module-scoped price table -- this Describe runs standalone.
+        $null = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+    }
+
+    It 'Returns the Enterprise family floor for a CPC_E SKU' {
+        Get-CpcFamilyFloorPrice -Sku 'CPC_E_2C_8GB_128GB' | Should -Be ([decimal]23.00)
+    }
+
+    It 'Returns the Business family floor for a CPC_B SKU (never crosses into the Enterprise ladder)' {
+        Get-CpcFamilyFloorPrice -Sku 'CPC_B_4C_16RAM_128GB' | Should -Be ([decimal]29.90)
+    }
+
+    It 'Returns the Frontline/Shared family floor for a Windows_365_S SKU' {
+        Get-CpcFamilyFloorPrice -Sku 'Windows_365_S_4vCPU_16GB_256GB' | Should -Be ([decimal]49.80)
+    }
+
+    It 'Returns $null for a SKU outside the known Cloud PC families' {
+        Get-CpcFamilyFloorPrice -Sku 'SPE_E3' | Should -BeNullOrEmpty
+        Get-CpcFamilyFloorPrice -Sku 'CPC_E_2C8GB128GB' | Should -Not -BeNullOrEmpty -Because 'the zero-width-safe clean still leaves a valid CPC_E_ prefix here'
+    }
+
+    It 'Floor equals the held price for the smallest configuration in a family (delta 0 at the caller)' {
+        Get-CpcFamilyFloorPrice -Sku 'CPC_E_1C_2GB_64GB' | Should -Be (Get-SkuMonthlyPrice 'CPC_E_1C_2GB_64GB')
+    }
+}

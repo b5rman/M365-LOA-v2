@@ -43,14 +43,19 @@
         $f3Name = Resolve-SkuFriendlyName $userF3
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
 
-        # Activity contrast: show what the user does use (if anything)
+        # Activity contrast: show what the user does use (if anything). SPTotal is
+        # deliberately NOT listed here -- when >0 it is the BLOCKING evidence for the hedged
+        # branch below and must not double-present as benign "Other activity" context
+        # (RC1 ord 87); the hedge sentence names it with the correct framing instead.
         $f3ActivityParts = [System.Collections.Generic.List[string]]::new()
         if ($ctx.TeamsChatMsg -gt 0) { [void]$f3ActivityParts.Add("$($ctx.TeamsChatMsg) Teams chat messages") }
         if ($ctx.TeamsMeetings -gt 0) { [void]$f3ActivityParts.Add("$($ctx.TeamsMeetings) Teams meetings") }
-        if ($ctx.SPTotal -gt 0) { [void]$f3ActivityParts.Add("$($ctx.SPTotal) SharePoint actions") }
         $f3ActivityNote = if ($f3ActivityParts.Count -gt 0) {
             " Other activity: $($f3ActivityParts -join ', ')."
-        } elseif (-not $ctx.HasAnyActivity) {
+        } elseif (-not $ctx.HasAnyActivity -and $ctx.SPTotal -eq 0) {
+            # SPTotal guard: HasAnyActivity derives from the counters in production, but a
+            # stale/inconsistent context must never render "No activity detected" next to
+            # the SharePoint hedge sentence below (self-review 2026-07-10).
             " No activity detected across any workload in the report period."
         } else { "" }
 
@@ -59,14 +64,24 @@
         # included at all. Real SharePoint/collaboration activity (SPTotal>0) is a signal
         # the user is editing content -- something F1's view-only web apps cannot do --
         # so demote to Review instead of asserting a clean downgrade.
+        # RC1 ord 87: the hedged branch also books Savings=0 -- the money column must not
+        # carry a delta the prose itself says is unconfirmed; the figure stays visible in
+        # the hedge sentence as advisory context (both-options).
         $hasCollabActivity = $ctx.SPTotal -gt 0
         $confidence = if ($hasCollabActivity) { 'Review' } else { 'Medium' }
+        $bookedSavings = if ($hasCollabActivity) { [decimal]0 } else { $annualSave }
 
         $downgradeImpactNote = " Note: F1's Office web and mobile apps are view-only (not full edit like F3), and Power Apps/Power Automate for Microsoft 365, Forms, and To Do are not included in F1 -- confirm the user does not rely on these before downgrading."
 
+        $closingSentence = if ($hasCollabActivity) {
+            "The $($ctx.SPTotal) SharePoint actions in the period suggest the user is working with content -- F1's view-only web apps cannot edit files, so review what that activity is before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
+        } else {
+            "Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+        }
+
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote Microsoft 365 F1 provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering if email is not needed.$downgradeImpactNote Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
-        $rec.Savings = $annualSave; $rec.Confidence = $confidence; $rec.Tier = 2
+        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote Microsoft 365 F1 provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering if email is not needed.$downgradeImpactNote $closingSentence"
+        $rec.Savings = $bookedSavings; $rec.Confidence = $confidence; $rec.Tier = 2
         return $rec
     }
 }

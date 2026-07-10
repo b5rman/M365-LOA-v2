@@ -2784,9 +2784,11 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         $low.Confidence | Should -Be 'Medium'
     }
 
-    It 'Fires CPC_LOW_USAGE for fewer than 10 connected hours' {
+    It 'Fires CPC_LOW_USAGE for fewer than 10 connected hours, booking the family downsize delta (RC1 ord 54)' {
+        # Fixture uses the canonical priced partnumber CPC_E_2C_8GB_128GB (37.70/mo); the
+        # family floor is CPC_E_1C_2GB_64GB (23.00/mo) -> conservative delta 176.40/yr.
         $ctx = New-BaseUserContext
-        $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+        $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
         [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
         [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
         $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 30
@@ -2798,6 +2800,11 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
         $low | Should -Not -BeNullOrEmpty
         $low.Text | Should -Match '6.5 connected hours'
+        $expectedDelta = [math]::Round(((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') - (Get-CpcFamilyFloorPrice -Sku 'CPC_E_2C_8GB_128GB')) * 12, 2)
+        $low.Savings | Should -Be $expectedDelta -Because 'measured low usage supports a downsize delta, not a full-reclaim booking'
+        $low.Confidence | Should -Be 'Medium'
+        $low.Text | Should -Match 'Downsizing to the smallest'
+        $low.Text | Should -Match 'reclaiming the Cloud PC entirely' -Because 'the full-reclaim option stays visible in prose (both-options)'
     }
 
     # -- Batch 3 fix: ($ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq ''))
@@ -6427,7 +6434,10 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_VDA_E3') * 12, 2))
     }
 
-    It 'Active Cloud PC guard: demotes to Review but preserves full savings (does not suppress)' {
+    It 'Active Cloud PC guard: demotes to Review AND books Savings=0, keeping the figure in prose only (RC1 ord 72)' {
+        # An actively-used Cloud PC makes this license the LIKELY VDA/Windows 365
+        # prerequisite -- booking the removal as money while the prose says "verify first"
+        # put probably-wrong euros in the XLSX. The reclaim figure stays as a conditional.
         $ctx = New-Windows215Ctx
         $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
         $ctx.CpcNeverSignedIn = $false
@@ -6439,11 +6449,12 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
-        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_VDA_E3') * 12, 2))
-        $rec.Text | Should -Match 'Cloud PC or AVD deployment before removing it'
+        $rec.Savings | Should -Be 0 -Because 'an unconfirmed removal premise must not be booked as money'
+        $rec.Text | Should -Match 'shows recent use'
+        $rec.Text | Should -Match 'would free approximately' -Because 'the conditional reclaim figure stays visible in prose'
     }
 
-    It 'Unverified-gap guard: demotes to Review when CPC SKU present but no usage data returned' {
+    It 'Unverified-gap guard: demotes to Review AND books Savings=0 with a data-gap note (RC1 ord 72)' {
         $ctx = New-Windows215Ctx
         $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
         $ctx.CpcNeverSignedIn = $false
@@ -6455,10 +6466,49 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'Cloud PC or AVD deployment before removing it'
+        $rec.Savings | Should -Be 0 -Because 'unmeasured usage data is not evidence the license is removable (080/095/100 house pattern)'
+        $rec.Text | Should -Match 'could not be verified'
+        $rec.Text | Should -Match 'would free approximately'
     }
 
-    It 'Dormant/never-signed-in Cloud PC does NOT trigger the guard (stays Medium) but verify text still appended' {
+    It 'Empty-string CPC usage fields count as missing data: Review + Savings=0 (CodeRabbit)' {
+        # The report lookups can surface '' rather than $null for unavailable values --
+        # the preceding recency checks already treat '' as missing, so the unverified-gap
+        # detection must too, or unverifiable data books full cost at Medium.
+        $ctx = New-Windows215Ctx
+        $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
+        $ctx.CpcNeverSignedIn = $false
+        $ctx.CpcDaysSinceSignIn = ''
+        $ctx.CpcUsageHours = ''
+        $tenant = New-TestTenantContext
+        Set-MacOnlyActivations $ctx $tenant
+        $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match 'could not be verified'
+    }
+
+    It 'Whitespace-only CPC fields count as missing, not as a recent connection (CodeRabbit R2)' {
+        # [int]'   ' casts to 0 in PowerShell, so a whitespace CpcDaysSinceSignIn would
+        # read as "0 days ago" and wrongly classify the Cloud PC as actively used.
+        $ctx = New-Windows215Ctx
+        $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
+        $ctx.CpcNeverSignedIn = $false
+        $ctx.CpcDaysSinceSignIn = '   '
+        $ctx.CpcUsageHours = $null
+        $tenant = New-TestTenantContext
+        Set-MacOnlyActivations $ctx $tenant
+        $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match 'could not be verified' -Because 'whitespace is missing data, not evidence of a recent connection'
+    }
+
+    It 'Dormant/never-signed-in Cloud PC does NOT trigger the guard (stays Medium, full savings, verbatim verify text)' {
         $ctx = New-Windows215Ctx
         $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
         $ctx.CpcNeverSignedIn = $true
@@ -6468,10 +6518,11 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Medium'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_VDA_E3') * 12, 2)) -Because 'the guard boundary must stay pinned on the money side too'
         $rec.Text | Should -Match 'Cloud PC or AVD deployment before removing it'
     }
 
-    It 'No-CPC baseline: Confidence stays Medium and verify text is still unconditionally appended' {
+    It 'No-CPC baseline: Confidence stays Medium, full savings, and verify text is still appended' {
         $ctx = New-Windows215Ctx
         $ctx.SkuList = @('WIN10_VDA_E5')
         $tenant = New-TestTenantContext
@@ -6480,6 +6531,7 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Medium'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_VDA_E5') * 12, 2))
         $rec.Text | Should -Match 'Cloud PC or AVD deployment before removing it'
     }
 
@@ -7594,6 +7646,9 @@ Describe 'Batch 4a -- 135-ForwardingMailbox litigation-hold guard (both branches
         $ctx.IsDormant = $false
         $ctx.EmailIntensity = 'Low'
         $ctx.DeliverAndForward = $false
+        # Explicit zeros (RC1 hardening): this pin must deliberately exercise the
+        # zero-workload path, not rely on New-BaseUserContext fixture defaults.
+        $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
         $ctx.IsLitigationHold = $true
         $results = Invoke-Scenarios -Scenarios @($script:b4s135) -Context $ctx -TenantContext $script:b4Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
@@ -7607,6 +7662,8 @@ Describe 'Batch 4a -- 135-ForwardingMailbox litigation-hold guard (both branches
         $ctx = New-BaseUserContext
         $ctx.ForwardingTarget = 'external@othertenant.com'
         $ctx.AnnualCost = 100
+        # Explicit zeros (RC1 hardening) -- see the hold pin above.
+        $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
         $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
         $ctx.IsDormant = $false
         $ctx.EmailIntensity = 'Low'
@@ -10736,6 +10793,8 @@ Describe '135-ForwardingMailbox -- internal vs external forward target gate' {
         $ctx = New-BaseUserContext
         $ctx.ForwardingTarget = 'outside@othertenant.com'; $ctx.ForwardingIsExternal = $true
         $ctx.AnnualCost = 200; $ctx.EmailIntensity = 'Low'; $ctx.DeliverAndForward = $false
+        # Explicit zeros (RC1 hardening): the full-savings path requires zero other workloads.
+        $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
         $ctx.EmailTotal = 10; $ctx.LastSignIn = '2026-01-01'; $ctx.IsDormant = $false
         $rec = (Invoke-Scenarios -Scenarios @($script:s135gate) -Context $ctx -TenantContext $script:gateTenant) | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
         $rec | Should -Not -BeNullOrEmpty
@@ -11005,5 +11064,390 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         $chained = Invoke-Scenarios -Scenarios @($script:s026, $script:s095nha) -Context $ctx -TenantContext $script:nhaTenant
         @($chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' -and $_.Metadata.FlaggedSkus -contains 'Microsoft_365_Copilot' }).Count | Should -Be 1
         @($chained | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Metadata.FlaggedSkus -contains 'Microsoft_Teams_Premium' }).Count | Should -Be 1 -Because '026 does not cover Teams Premium, so 095 still reclaims it (SKU-precise deference)'
+    }
+}
+
+# ============================================================
+# RC1 2026-07 -- money-column consistency (prose vs Estimated Savings)
+# ============================================================
+Describe 'RC1 -- 125-GuestReview money-column consistency' {
+    BeforeAll {
+        $script:s125rc1 = $script:allScenarios | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
+        $script:rc1Tenant = New-TestTenantContext
+    }
+
+    It 'Swap branch emits Tier 2 so the netted delta (not full cost) reaches the money column' {
+        # Guest in CA scope without Entra P1: prose advertises the alt-stack delta, so the
+        # rec must be Tier 2 -- Tier 1 would trigger OutputWriter's full-AnnualCost override
+        # and contradict the rec's own "Potential savings" figure (RC1 ord 3, CRITICAL).
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 400
+        $ctx.CaPolicies = 'CA-Guests-MFA'
+        $results = Invoke-Scenarios -Scenarios @($script:s125rc1) -Context $ctx -TenantContext $script:rc1Tenant
+        $results.Count | Should -Be 1
+        $expectedDelta = [math]::Round(400 - ((Get-SkuMonthlyPrice 'AAD_PREMIUM') * 12), 2)
+        $results[0].Savings | Should -Be $expectedDelta
+        $results[0].Tier | Should -Be 2 -Because 'a replace/right-size action with a netted figure is the Tier-2 definition (RC5 020 precedent)'
+        $results[0].Text | Should -BeLike '*Potential savings:*'
+    }
+
+    It 'Not-cheaper branch emits Tier 2 so Savings=0 survives instead of inflating to full cost' {
+        # Small license, three dependency legs -> alt stack costs more than the license.
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 30
+        $ctx.CaPolicies = 'CA-Guests-MFA'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MailboxType = 'UserMailbox'
+        $results = Invoke-Scenarios -Scenarios @($script:s125rc1) -Context $ctx -TenantContext $script:rc1Tenant
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -Be 0
+        $results[0].Tier | Should -Be 2 -Because 'Tier 1 would book the full 30 against a rec that promises no figure'
+    }
+
+    It 'Covered-outright branch stays Tier 1 (alt stack is free, full cost genuinely recoverable)' {
+        # CA covered by tenant B2B guest entitlement, no MDO/mailbox -> altParts empty,
+        # savings == AnnualCost -> the Tier-1 override is numerically neutral and the
+        # removal semantics are correct.
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 400
+        $ctx.CaPolicies = 'CA-Guests-MFA'
+        $tenantB2b = New-TestTenantContext
+        $tenantB2b.B2bGuestsCovered = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s125rc1) -Context $ctx -TenantContext $tenantB2b
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -Be 400
+        $results[0].Tier | Should -Be 1
+    }
+
+    It 'Unpriced dependency leg demotes to Review/Savings=0 instead of overstating the delta' {
+        # A zero-priced AAD_PREMIUM row would understate the alternative stack and
+        # OVERSTATE the booked delta -- never-invent-prices house rule.
+        $originalPrice = $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM']
+        try {
+            $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = 0
+            $ctx = New-BaseUserContext
+            $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+            $ctx.AnnualCost = 400
+            $ctx.CaPolicies = 'CA-Guests-MFA'
+            $results = Invoke-Scenarios -Scenarios @($script:s125rc1) -Context $ctx -TenantContext $script:rc1Tenant
+            $results.Count | Should -Be 1
+            $results[0].Savings | Should -Be 0
+            $results[0].Confidence | Should -Be 'Review'
+            $results[0].Text | Should -Match 'pricing'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = $originalPrice
+        }
+    }
+
+    It 'No-dependency branch demotes to Review and names the active workloads + held SKU when the guest shows activity (ord 44)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 400
+        $ctx.HasAnyActivity = $true
+        $ctx.TeamsTotal = 25; $ctx.SPTotal = 7
+        $results = Invoke-Scenarios -Scenarios @($script:s125rc1) -Context $ctx -TenantContext $script:rc1Tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Review' -Because 'a High-confidence removal claim is not proportionate to a guest with measured activity'
+        $results[0].Savings | Should -Be 400
+        $results[0].Tier | Should -Be 1
+        $results[0].Text | Should -BeLike '*Microsoft 365 E3*'
+        $results[0].Text | Should -Match '25 Teams'
+        $results[0].Text | Should -Match '7 SharePoint'
+    }
+
+    It 'No-dependency branch without activity keeps High confidence (regression pin)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 400
+        $results = Invoke-Scenarios -Scenarios @($script:s125rc1) -Context $ctx -TenantContext $script:rc1Tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'High'
+        $results[0].Savings | Should -Be 400
+        $results[0].Tier | Should -Be 1
+    }
+}
+
+Describe 'RC1 -- 010-DisabledAccount money-column consistency' {
+    BeforeAll {
+        $script:s010rc1 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:rc1Tenant010 = New-TestTenantContext
+    }
+
+    It 'MDO-swap branch emits Tier 2 so the netted replacement delta reaches the money column (ord 8)' {
+        # The prose tells the customer to buy a standalone MDO P1 add-on, and Savings nets
+        # that add-on out -- Tier 1 would let OutputWriter book the FULL AnnualCost and
+        # contradict the branch's own netted figure (RC5 020 MDO-retain precedent).
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsSharedMailbox = $true
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $ctx.MdoPolicyCoverage = 'AntiPhish-Default;SafeLinks-1'
+        $ctx.Capabilities = @{}
+        $ctx.AnnualCost = 400
+        $results = Invoke-Scenarios -Scenarios @($script:s010rc1) -Context $ctx -TenantContext $script:rc1Tenant010
+        $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $expectedNet = [math]::Max([decimal]0, 400 - [math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2))
+        $rec.Savings | Should -Be $expectedNet
+        $rec.Tier | Should -Be 2 -Because 'a replacement action with a netted figure is the Tier-2 definition; Tier 1 books full cost'
+    }
+
+    It 'F-series INACTIVE_HOLD demotes to Review and labels the figure as conditional savings, money unchanged (ord 9)' {
+        # The branch's own prose says no reclaim path exists on the current SKU, so
+        # Confidence=High is not defensible and "Annual cost:" mislabels a Savings-bearing
+        # figure. The full amount stays booked (forward-looking, per the file's design note).
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsLitigationHold = $true
+        $ctx.SkuList = @('SPE_F3')
+        $ctx.AnnualCost = 96
+        $results = Invoke-Scenarios -Scenarios @($script:s010rc1) -Context $ctx -TenantContext $script:rc1Tenant010
+        $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 96
+        $rec.Tier | Should -Be 1
+        $rec.Confidence | Should -Be 'Review' -Because 'no reclaim path exists today on an F-series base'
+        $rec.Text | Should -Match 'Annual savings once a reclaim path'
+        $rec.Text | Should -Not -Match 'Annual cost:'
+    }
+
+    It 'Enterprise-suite INACTIVE_HOLD keeps High confidence and full savings (regression pin)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsLitigationHold = $true
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.AnnualCost = 400
+        $results = Invoke-Scenarios -Scenarios @($script:s010rc1) -Context $ctx -TenantContext $script:rc1Tenant010
+        $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 400
+        $rec.Confidence | Should -Be 'High'
+        $rec.Tier | Should -Be 1
+    }
+
+    It 'F-series demotion does NOT fire when a hold-capable EXO entitlement is co-assigned (CodeRabbit)' {
+        # An F3 user with a standalone Exchange Online Plan 2 DOES have an Inactive
+        # Mailbox path -- the "no reclaim path on the current SKU" demotion rationale
+        # does not apply to them. (The branch's F-series TEXT still mis-describes this
+        # co-hold case -- pre-existing routing, tracked as a follow-up with MEDIUM #97.)
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsLitigationHold = $true
+        $ctx.SkuList = @('SPE_F3', 'EXCHANGEENTERPRISE')
+        $ctx.AnnualCost = 150
+        $results = Invoke-Scenarios -Scenarios @($script:s010rc1) -Context $ctx -TenantContext $script:rc1Tenant010
+        $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+    }
+}
+
+Describe 'RC1 -- 135-ForwardingMailbox money-column consistency' {
+    BeforeAll {
+        $script:s135rc1 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $script:rc1Tenant135 = New-TestTenantContext
+    }
+
+    It 'Low-email branch with active non-email workloads books Savings=0/Review and names the counters (ord 48)' {
+        # An external low-email forward on a user with real Teams/OneDrive activity was
+        # booking the user's ENTIRE license stack (e.g. a whole E3) as reclaimable on an
+        # email-only signal -- the license is serving more than the forwarding mailbox.
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'partner@external.example'
+        $ctx.EmailIntensity = 'Low'; $ctx.EmailTotal = 12
+        $ctx.DeliverAndForward = $false
+        $ctx.TeamsTotal = 19; $ctx.ODTotal = 4
+        $results = Invoke-Scenarios -Scenarios @($script:s135rc1) -Context $ctx -TenantContext $script:rc1Tenant135
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -Be 0 -Because 'the full stack is not reclaimable while other workloads are in active use'
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Text | Should -Match '19 Teams'
+        $results[0].Text | Should -Match '4 OneDrive'
+        $results[0].Text | Should -Match 'Mail Contact'
+    }
+
+    It 'Low-email branch with explicitly zero other workloads keeps full savings at Medium (regression pin)' {
+        # Explicit zeros (not fixture defaults) deliberately pin the zero-workload happy path.
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'partner@external.example'
+        $ctx.EmailIntensity = 'Low'; $ctx.EmailTotal = 12
+        $ctx.DeliverAndForward = $false
+        $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $results = Invoke-Scenarios -Scenarios @($script:s135rc1) -Context $ctx -TenantContext $script:rc1Tenant135
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -Be 400
+        $results[0].Confidence | Should -Be 'Medium'
+    }
+
+    It 'Internal-forward compliance and hold notes no longer promise the inapplicable Mail Contact conversion (ord 47)' {
+        # The internal clause rules the Mail Contact conversion out, but compWarning/holdWarning
+        # still said "Converting to a Mail Contact ..." -- a self-contradiction in one rec.
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'colleague@contoso.com'
+        $ctx.ForwardingIsExternal = $false
+        $ctx.EmailIntensity = 'Low'; $ctx.EmailTotal = 12
+        $ctx.DeliverAndForward = $false
+        $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.CaPolicies = 'CA-All-MFA'
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s135rc1) -Context $ctx -TenantContext $script:rc1Tenant135
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -Be 0
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Text | Should -Not -Match 'Converting to a Mail Contact would remove it from policy scope'
+        $results[0].Text | Should -Not -Match 'converting to a Mail Contact removes the mailbox'
+        $results[0].Text | Should -Match 'Removing the mailbox/license'
+    }
+
+    It 'External-forward compliance and hold notes keep the Mail Contact wording (regression pin)' {
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'partner@external.example'
+        $ctx.EmailIntensity = 'Low'; $ctx.EmailTotal = 12
+        $ctx.DeliverAndForward = $false
+        $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.CaPolicies = 'CA-All-MFA'
+        $results = Invoke-Scenarios -Scenarios @($script:s135rc1) -Context $ctx -TenantContext $script:rc1Tenant135
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Converting to a Mail Contact would remove it from policy scope'
+    }
+
+    It 'Dormant branch is untouched by the workload gate (whole-account absence signal)' {
+        # Dormancy is a whole-account signal (consistent with 030/040) -- other-workload
+        # counters recorded EARLIER in the period must not zero a dormant mailbox's reclaim.
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'partner@external.example'
+        $ctx.IsDormant = $true
+        $ctx.TeamsTotal = 19
+        $results = Invoke-Scenarios -Scenarios @($script:s135rc1) -Context $ctx -TenantContext $script:rc1Tenant135
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -Be 400
+        $results[0].Text | Should -Match 'no interactive sign-in'
+    }
+}
+
+Describe 'RC1 -- 265-F3ToF1Downgrade money-column consistency' {
+    BeforeAll {
+        $script:s265rc1 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:rc1Tenant265 = New-TestTenantContext
+    }
+
+    It 'Hedged SPTotal>0 branch books Savings=0 and explains the blocking evidence (ord 87)' {
+        # The branch the code's own comment declares unsafe still booked the FULL downgrade
+        # delta -- money contradicted the hedge. The delta stays visible in prose only.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK')
+        $ctx.EmailTotal = 0; $ctx.ODTotal = 0
+        $ctx.SPTotal = 5
+        # Fixture consistency: in production HasAnyActivity derives from the counters,
+        # so SPTotal>0 implies HasAnyActivity -- pin the text customers actually see.
+        $ctx.HasAnyActivity = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s265rc1) -Context $ctx -TenantContext $script:rc1Tenant265
+        $rec = $results | Where-Object { $_.Tag -eq 'F3_TO_F1' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0 -Because 'the blocking SharePoint evidence makes the downgrade unconfirmed'
+        $rec.Text | Should -Not -Match 'No activity detected' -Because 'the fallback must never co-render with the SharePoint hedge'
+        $rec.Text | Should -Match '5 SharePoint actions'
+        $rec.Text | Should -Match 'review what that activity'
+        $rec.Text | Should -Match 'reduce spend' -Because 'the would-be delta stays visible as advisory context'
+        $rec.Text | Should -Not -Match 'Potential annual savings:'
+        $rec.Text | Should -Not -Match 'Other activity:' -Because 'the blocking evidence must not double-present as benign context'
+    }
+
+    It 'Medium branch (SPTotal=0) keeps the full delta and the savings sentence (regression pin)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK')
+        $ctx.EmailTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $results = Invoke-Scenarios -Scenarios @($script:s265rc1) -Context $ctx -TenantContext $script:rc1Tenant265
+        $rec = $results | Where-Object { $_.Tag -eq 'F3_TO_F1' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'DESKLESSPACK') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2)
+        $rec.Savings | Should -Be $expected
+        $rec.Text | Should -Match 'Potential annual savings:'
+    }
+}
+
+Describe 'RC1 -- 150-CloudPcUtilization downsize delta (ord 54)' {
+    BeforeAll {
+        $script:s150rc1 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        function script:New-Cpc150Ctx([string]$CpcSku) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', $CpcSku)
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 30
+            return $ctx
+        }
+        function script:New-Cpc150Tenant($ctx, [decimal]$Hours) {
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = $Hours }
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+            return $tenant
+        }
+    }
+
+    It 'Already-smallest family configuration books Savings=0/Review with a truthful note' {
+        $ctx = New-Cpc150Ctx 'CPC_E_1C_2GB_64GB'
+        $tenant = New-Cpc150Tenant $ctx 6.5
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc1) -Context $ctx -TenantContext $tenant
+        $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $low | Should -Not -BeNullOrEmpty
+        $low.Savings | Should -Be 0
+        $low.Confidence | Should -Be 'Review'
+        $low.Text | Should -Match 'already the smallest'
+        $low.Text | Should -Match 'full reclaim would free' -Because 'the reclaim option stays visible in prose'
+    }
+
+    It 'Unpriced Cloud PC partnumber books Savings=0/Review instead of an invented delta' {
+        # The non-canonical form matches no pricing row -> price-guard path.
+        $ctx = New-Cpc150Ctx 'CPC_E_2C8GB128GB'
+        $tenant = New-Cpc150Tenant $ctx 6.5
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc1) -Context $ctx -TenantContext $tenant
+        $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $low | Should -Not -BeNullOrEmpty
+        $low.Savings | Should -Be 0
+        $low.Confidence | Should -Be 'Review'
+        $low.Text | Should -Match 'not in the price catalogue'
+    }
+
+    It 'Zero-hours branch still books the full Cloud PC cost (untouched by the downsize gate)' {
+        $ctx = New-Cpc150Ctx 'CPC_E_2C_8GB_128GB'
+        $tenant = New-Cpc150Tenant $ctx 0
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc1) -Context $ctx -TenantContext $tenant
+        $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $low | Should -Not -BeNullOrEmpty
+        $low.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') * 12, 2)) -Because 'zero measured hours is a reclaim signal, not a downsize signal'
+    }
+
+    It 'Low-usage sentence claims no specific day-count window (the CPC report is not ReportPeriod-scoped)' {
+        # SkuInventory's getTotalAggregatedRemoteConnectionReports call sends only
+        # select/top/skip -- the aggregation window is the API's own, so neither a
+        # hardcoded "90 days" nor a ReportPeriod-derived token would be truthful here.
+        $ctx = New-Cpc150Ctx 'CPC_E_2C_8GB_128GB'
+        $tenant = New-Cpc150Tenant $ctx 6.5
+        $tenant.ReportPeriod = 'D30'
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc1) -Context $ctx -TenantContext $tenant
+        $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $low.Text | Should -Match "connection report's recent window"
+        $low.Text | Should -Not -Match 'connected hours in the last \d+ days'
+    }
+
+    It 'Mixed priced + unpriced Cloud PC holder books the partial delta at Medium AND discloses the unpriced configuration' {
+        $ctx = New-Cpc150Ctx 'CPC_E_2C_8GB_128GB'
+        $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB', 'CPC_E_2C8GB128GB')
+        $tenant = New-Cpc150Tenant $ctx 6.5
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc1) -Context $ctx -TenantContext $tenant
+        $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $low | Should -Not -BeNullOrEmpty
+        $expectedDelta = [math]::Round(((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') - (Get-CpcFamilyFloorPrice -Sku 'CPC_E_2C_8GB_128GB')) * 12, 2)
+        $low.Savings | Should -Be $expectedDelta -Because 'the unpriced SKU contributes 0 (conservative), never an invented figure'
+        $low.Confidence | Should -Be 'Medium'
+        $low.Text | Should -Match 'not in the price catalogue and is not included in this delta' -Because 'a partial delta must not silently narrate away the unquantified configuration'
     }
 }
