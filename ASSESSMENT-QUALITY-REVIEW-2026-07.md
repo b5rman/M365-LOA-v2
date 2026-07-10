@@ -7,7 +7,7 @@ Full-catalog review of all 66 scenarios on three dimensions: **relevance** (does
 Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches land.
 ## Root-cause batches -- Phase 1 (2026-07-10)
 
-The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TDD fix PRs, CRITICAL-bearing classes first. Each confirmed CRITICAL/HIGH finding below carries a `Batch: RCx` tag; MEDIUM/LOW are parked. Classification: three independent classifiers + one adversarial reconciler adjudicating every disputed call against source -- all 7 CRITICAL assignments match the pre-publication hand-verification.
+The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TDD fix PRs, CRITICAL-bearing classes first. Each confirmed CRITICAL/HIGH finding below carries a batch tag (`Batch: RCx` or `Batch: SINGLETON`); MEDIUM/LOW are parked. Classification: three independent classifiers + one adversarial reconciler adjudicating every disputed call against source -- all 7 CRITICAL assignments match the pre-publication hand-verification.
 
 | Order | Class | Root cause | Findings | CRITICALs |
 | --- | --- | --- | --- | --- |
