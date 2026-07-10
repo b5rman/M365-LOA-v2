@@ -1238,3 +1238,25 @@ Describe 'Get-CpcFamilyFloorPrice (RC1 ord 54)' {
         Get-CpcFamilyFloorPrice -Sku 'CPC_E_1C_2GB_64GB' | Should -Be (Get-SkuMonthlyPrice 'CPC_E_1C_2GB_64GB')
     }
 }
+
+Describe 'Test-PbiPremiumCapacitySku (RC6 ord 4, CRITICAL)' {
+    It 'Returns false for PBI_PREMIUM_PER_USER (matches the capacity prefix but is per-user)' {
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'PBI_PREMIUM_PER_USER' | Should -BeFalse
+    }
+
+    It 'Returns false for PBI_PREMIUM_PER_USER_ADDON and the legacy POWER_BI_PREMIUM_PER_USER literal' {
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'PBI_PREMIUM_PER_USER_ADDON' | Should -BeFalse
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'POWER_BI_PREMIUM_PER_USER' | Should -BeFalse
+    }
+
+    It 'Returns true for genuine Power BI Premium/Fabric capacity SKUs' {
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'PBI_PREMIUM_P1_ADDON' | Should -BeTrue
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'PBI_PREMIUM_EM1_ADDON' | Should -BeTrue
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'PBI_PREMIUM_EM2_ADDON' | Should -BeTrue
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'POWER_BI_PREMIUM_P' | Should -BeTrue
+    }
+
+    It 'Returns false for an unrelated SKU' {
+        Test-PbiPremiumCapacitySku -SkuPartNumber 'SPE_E3' | Should -BeFalse
+    }
+}

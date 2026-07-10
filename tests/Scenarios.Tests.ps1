@@ -11861,3 +11861,22 @@ Describe 'RC6 -- 250-AudioConfShelfware PSTN window truthfulness (ord 81)' {
         $rec.Text | Should -Match 'in the last 180 days'
     }
 }
+
+Describe 'RC6 -- 175-PowerBIReview Fabric-claim wording (ord 4, CRITICAL)' {
+    BeforeAll {
+        $script:s175rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+    }
+
+    It 'Path 4 no longer claims Fabric was detected -- Fabric is named only as a possible additional signal' {
+        $t = New-TestTenantContext
+        $t['HasPbiPremiumCapacity'] = $true
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
+        $results = Invoke-Scenarios -Scenarios @($script:s175rc6) -Context $ctx -TenantContext $t
+        $r = $results | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Not -Match 'Tenant has Power BI Premium/Fabric capacity'
+        $r.Text | Should -Match 'Power BI Premium capacity'
+        $r.Text | Should -Match 'verify in the Fabric admin portal'
+    }
+}

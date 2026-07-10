@@ -340,6 +340,27 @@ function Get-CpcFamilyFloorPrice {
     return $floor
 }
 
+function Test-PbiPremiumCapacitySku {
+    <#
+    .SYNOPSIS
+        RC6 (ord 4, CRITICAL): does this SubscribedSkus partnumber represent real Power BI
+        Premium/Fabric CAPACITY (a shared tenant resource), as opposed to a PER-USER Power
+        BI license?
+    .DESCRIPTION
+        The tenant-wide "has Power BI Premium Capacity" detection previously matched any
+        partnumber against '^(PBI_PREMIUM|BI_AZURE_P|POWER_BI_PREMIUM)' with no exclusion
+        for the PER_USER suffix -- so a tenant holding ONLY Premium Per User (PPU) seats,
+        with zero real capacity, was read as having capacity. PPU literals
+        (PBI_PREMIUM_PER_USER, PBI_PREMIUM_PER_USER_ADDON, POWER_BI_PREMIUM_PER_USER) all
+        match the same three prefixes as genuine capacity SKUs (PBI_PREMIUM_P1_ADDON,
+        PBI_PREMIUM_EM1_ADDON/EM2_ADDON, POWER_BI_PREMIUM_P) -- exclude any partnumber
+        containing PER_USER before applying the prefix match.
+    #>
+    param([Parameter(Mandatory)][string]$SkuPartNumber)
+    if ($SkuPartNumber -match 'PER_USER') { return $false }
+    return [bool]($SkuPartNumber -match '^(PBI_PREMIUM|BI_AZURE_P|POWER_BI_PREMIUM)')
+}
+
 function Get-ComplianceNettingAddon {
     <#
     .SYNOPSIS
@@ -1297,6 +1318,7 @@ Export-ModuleMember -Function @(
     'Resolve-SkuFriendlyName',
     'Get-SkuMonthlyPrice',
     'Get-CpcFamilyFloorPrice',
+    'Test-PbiPremiumCapacitySku',
     'Get-ComplianceNettingAddon',
     'Get-MailboxQuotaGB',
     'Test-SkuKnown',
