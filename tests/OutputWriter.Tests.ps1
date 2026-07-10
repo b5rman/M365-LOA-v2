@@ -128,6 +128,23 @@ Describe 'Build-UserRow' {
             $row.'Estimated Annual Savings (EUR)' | Should -Be 432.00
         }
 
+        It 'Tier 2 replace/right-size rec flows its netted delta through, not full AnnualCost (RC1)' {
+            # RC1 contract: a rec whose prose promises a netted figure (e.g. 125's guest
+            # alt-stack swap, 010's MDO-replacement) must be Tier 2 so the scenario-computed
+            # Savings reaches the money column -- Tier 1 here would book 432 and contradict
+            # the rec's own text. NoActRightsizeSave stays 050's only sanctioned Tier-1 escape.
+            $ctx = New-MinimalUserContext -AnnualCost 432.00
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'GUEST_REVIEW'
+            $rec.Text = 'Guest alt-stack swap -- Potential savings: 253.60/yr.'
+            $rec.Savings = 253.60
+            $rec.Tier = 2
+            $rec.Priority = 125
+            $rec.Confidence = 'Review'
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Guest Account Review' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 253.60
+        }
+
         It 'Tier 1 with NoActRightsizeSave uses right-size amount instead of full cost' {
             $ctx = New-MinimalUserContext -AnnualCost 432.00
             $rec = [Recommendation]::new()

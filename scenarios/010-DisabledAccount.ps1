@@ -83,12 +83,19 @@
                 if ($hasExpensiveHoldSku) {
                     $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. One alternative for organizations on a qualifying Enterprise / Education / Government subscription is to convert the mailbox to an Inactive Mailbox (achieved by deleting the user account while the hold is active), which retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 } elseif ($hasFSeries) {
-                    $rec.Text = "Account is disabled and on litigation hold but holds an F-series license. F1/F3 do not include Litigation Hold or the Exchange Online Archiving capability natively, so Inactive Mailbox conversion is not available on the current SKU. Options: (a) upgrade the base SKU to an Enterprise plan (E3/E5) or assign Exchange Online Plan 2 to enable Inactive Mailbox conversion, or (b) remove the hold and reclaim the F-series license. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                    $rec.Text = "Account is disabled and on litigation hold but holds an F-series license. F1/F3 do not include Litigation Hold or the Exchange Online Archiving capability natively, so Inactive Mailbox conversion is not available on the current SKU. Options: (a) upgrade the base SKU to an Enterprise plan (E3/E5) or assign Exchange Online Plan 2 to enable Inactive Mailbox conversion, or (b) remove the hold and reclaim the F-series license. Annual savings once a reclaim path is established (hold removed, or base upgraded to enable Inactive Mailbox conversion): $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 } else {
                     $rec.Text = "Account is disabled and on litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. Inactive-Mailbox conversion is available only on subscriptions that include Litigation Hold + EXO Archiving (Enterprise E3/E5/A3/A5/G3/G5, Exchange Online Plan 2, or Plan 1 + Exchange Online Archiving add-on; Microsoft documentation is inconsistent on Business Premium support -- verify before relying on it). Confirm the entitlement before proceeding. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 }
                 $rec.Savings    = $userAnnualCost
                 $rec.Confidence = 'High'
+                # RC1 ord 9: on an F-series base the branch's own prose says NO reclaim path
+                # exists on the current SKU (it needs a hold removal or a base upgrade first),
+                # so High confidence is not defensible -- demote to Review AFTER the default
+                # High assignment above (225's set-after pattern; a future fourth branch
+                # cannot silently inherit the demotion). Savings stays full annual cost per
+                # the design note's forward-looking treatment.
+                if ($hasFSeries -and -not $hasExpensiveHoldSku) { $rec.Confidence = 'Review' }
                 $results.Add($rec)
             }
             return $results.ToArray()
@@ -153,7 +160,11 @@
             # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
             $rec.Savings    = [math]::Max([decimal]0, $userAnnualCost - $mdoP1Annual)
             $rec.Confidence = 'High'
-            $rec.Tier       = 1
+            # RC1 ord 8: Tier 2, not Tier 1 -- the prose tells the customer to BUY a standalone
+            # MDO P1 replacement and Savings nets that add-on out; Tier 1 would trigger
+            # OutputWriter's full-AnnualCost override and contradict the branch's own figure
+            # (same reclassification RC5/PR #37 applied to 020's byte-analogous MDO-retain branch).
+            $rec.Tier       = 2
             $results.Add($rec)
             return $results.ToArray()
         }

@@ -11007,3 +11007,166 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         @($chained | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Metadata.FlaggedSkus -contains 'Microsoft_Teams_Premium' }).Count | Should -Be 1 -Because '026 does not cover Teams Premium, so 095 still reclaims it (SKU-precise deference)'
     }
 }
+
+# ============================================================
+# RC1 2026-07 -- money-column consistency (prose vs Estimated Savings)
+# ============================================================
+Describe 'RC1 -- 125-GuestReview money-column consistency' {
+    BeforeAll {
+        $script:s125rc1 = $script:allScenarios | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
+        $script:rc1Tenant = New-TestTenantContext
+    }
+
+    It 'Swap branch emits Tier 2 so the netted delta (not full cost) reaches the money column' {
+        # Guest in CA scope without Entra P1: prose advertises the alt-stack delta, so the
+        # rec must be Tier 2 -- Tier 1 would trigger OutputWriter's full-AnnualCost override
+        # and contradict the rec's own "Potential savings" figure (RC1 ord 3, CRITICAL).
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 400
+        $ctx.CaPolicies = 'CA-Guests-MFA'
+        $results = Invoke-Scenarios -Scenarios @($script:s125rc1) -Context $ctx -TenantContext $script:rc1Tenant
+        $results.Count | Should -Be 1
+        $expectedDelta = [math]::Round(400 - ((Get-SkuMonthlyPrice 'AAD_PREMIUM') * 12), 2)
+        $results[0].Savings | Should -Be $expectedDelta
+        $results[0].Tier | Should -Be 2 -Because 'a replace/right-size action with a netted figure is the Tier-2 definition (RC5 020 precedent)'
+        $results[0].Text | Should -BeLike '*Potential savings:*'
+    }
+
+    It 'Not-cheaper branch emits Tier 2 so Savings=0 survives instead of inflating to full cost' {
+        # Small license, three dependency legs -> alt stack costs more than the license.
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 30
+        $ctx.CaPolicies = 'CA-Guests-MFA'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MailboxType = 'UserMailbox'
+        $results = Invoke-Scenarios -Scenarios @($script:s125rc1) -Context $ctx -TenantContext $script:rc1Tenant
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -Be 0
+        $results[0].Tier | Should -Be 2 -Because 'Tier 1 would book the full 30 against a rec that promises no figure'
+    }
+
+    It 'Covered-outright branch stays Tier 1 (alt stack is free, full cost genuinely recoverable)' {
+        # CA covered by tenant B2B guest entitlement, no MDO/mailbox -> altParts empty,
+        # savings == AnnualCost -> the Tier-1 override is numerically neutral and the
+        # removal semantics are correct.
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 400
+        $ctx.CaPolicies = 'CA-Guests-MFA'
+        $tenantB2b = New-TestTenantContext
+        $tenantB2b.B2bGuestsCovered = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s125rc1) -Context $ctx -TenantContext $tenantB2b
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -Be 400
+        $results[0].Tier | Should -Be 1
+    }
+
+    It 'Unpriced dependency leg demotes to Review/Savings=0 instead of overstating the delta' {
+        # A zero-priced AAD_PREMIUM row would understate the alternative stack and
+        # OVERSTATE the booked delta -- never-invent-prices house rule.
+        $originalPrice = $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM']
+        try {
+            $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = 0
+            $ctx = New-BaseUserContext
+            $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+            $ctx.AnnualCost = 400
+            $ctx.CaPolicies = 'CA-Guests-MFA'
+            $results = Invoke-Scenarios -Scenarios @($script:s125rc1) -Context $ctx -TenantContext $script:rc1Tenant
+            $results.Count | Should -Be 1
+            $results[0].Savings | Should -Be 0
+            $results[0].Confidence | Should -Be 'Review'
+            $results[0].Text | Should -Match 'pricing'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = $originalPrice
+        }
+    }
+
+    It 'No-dependency branch demotes to Review and names the active workloads + held SKU when the guest shows activity (ord 44)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 400
+        $ctx.HasAnyActivity = $true
+        $ctx.TeamsTotal = 25; $ctx.SPTotal = 7
+        $results = Invoke-Scenarios -Scenarios @($script:s125rc1) -Context $ctx -TenantContext $script:rc1Tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Review' -Because 'a High-confidence removal claim is not proportionate to a guest with measured activity'
+        $results[0].Savings | Should -Be 400
+        $results[0].Tier | Should -Be 1
+        $results[0].Text | Should -BeLike '*Microsoft 365 E3*'
+        $results[0].Text | Should -Match '25 Teams'
+        $results[0].Text | Should -Match '7 SharePoint'
+    }
+
+    It 'No-dependency branch without activity keeps High confidence (regression pin)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 400
+        $results = Invoke-Scenarios -Scenarios @($script:s125rc1) -Context $ctx -TenantContext $script:rc1Tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'High'
+        $results[0].Savings | Should -Be 400
+        $results[0].Tier | Should -Be 1
+    }
+}
+
+Describe 'RC1 -- 010-DisabledAccount money-column consistency' {
+    BeforeAll {
+        $script:s010rc1 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:rc1Tenant010 = New-TestTenantContext
+    }
+
+    It 'MDO-swap branch emits Tier 2 so the netted replacement delta reaches the money column (ord 8)' {
+        # The prose tells the customer to buy a standalone MDO P1 add-on, and Savings nets
+        # that add-on out -- Tier 1 would let OutputWriter book the FULL AnnualCost and
+        # contradict the branch's own netted figure (RC5 020 MDO-retain precedent).
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsSharedMailbox = $true
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $ctx.MdoPolicyCoverage = 'AntiPhish-Default;SafeLinks-1'
+        $ctx.Capabilities = @{}
+        $ctx.AnnualCost = 400
+        $results = Invoke-Scenarios -Scenarios @($script:s010rc1) -Context $ctx -TenantContext $script:rc1Tenant010
+        $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $expectedNet = [math]::Max([decimal]0, 400 - [math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2))
+        $rec.Savings | Should -Be $expectedNet
+        $rec.Tier | Should -Be 2 -Because 'a replacement action with a netted figure is the Tier-2 definition; Tier 1 books full cost'
+    }
+
+    It 'F-series INACTIVE_HOLD demotes to Review and labels the figure as conditional savings, money unchanged (ord 9)' {
+        # The branch's own prose says no reclaim path exists on the current SKU, so
+        # Confidence=High is not defensible and "Annual cost:" mislabels a Savings-bearing
+        # figure. The full amount stays booked (forward-looking, per the file's design note).
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsLitigationHold = $true
+        $ctx.SkuList = @('SPE_F3')
+        $ctx.AnnualCost = 96
+        $results = Invoke-Scenarios -Scenarios @($script:s010rc1) -Context $ctx -TenantContext $script:rc1Tenant010
+        $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 96
+        $rec.Tier | Should -Be 1
+        $rec.Confidence | Should -Be 'Review' -Because 'no reclaim path exists today on an F-series base'
+        $rec.Text | Should -Match 'Annual savings once a reclaim path'
+        $rec.Text | Should -Not -Match 'Annual cost:'
+    }
+
+    It 'Enterprise-suite INACTIVE_HOLD keeps High confidence and full savings (regression pin)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsLitigationHold = $true
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.AnnualCost = 400
+        $results = Invoke-Scenarios -Scenarios @($script:s010rc1) -Context $ctx -TenantContext $script:rc1Tenant010
+        $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 400
+        $rec.Confidence | Should -Be 'High'
+        $rec.Tier | Should -Be 1
+    }
+}
