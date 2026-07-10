@@ -11880,3 +11880,71 @@ Describe 'RC6 -- 175-PowerBIReview Fabric-claim wording (ord 4, CRITICAL)' {
         $r.Text | Should -Match 'verify in the Fabric admin portal'
     }
 }
+
+Describe 'RC6 -- 235-OneDriveKioskWaste higher-entitlement co-hold guard (ord 80)' {
+    BeforeAll {
+        $script:s235rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'OD_KIOSK_WASTE' }
+        $script:rc6Tenant235 = New-TestTenantContext
+    }
+
+    It 'Does not fire when the account also carries SHAREPOINTSTANDARD (real 1TB OneDrive, not 2GB Kiosk)' {
+        # EffectiveSkuSet is a pure additive union -- an F3 + E1/Business Standard co-hold
+        # still carries SHAREPOINTDESKLESS from the F-series expansion while the real
+        # OneDrive quota is 1TB+, not the 2GB Kiosk ceiling this scenario assumes.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK', 'STANDARDPACK')
+        [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTDESKLESS')
+        [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTSTANDARD')
+        $ctx.ODStorageMB = 1800
+        $results = Invoke-Scenarios -Scenarios @($script:s235rc6) -Context $ctx -TenantContext $script:rc6Tenant235
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire when the account also carries SHAREPOINTENTERPRISE (real 1TB+ OneDrive via Plan 2)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK', 'SPE_E3')
+        [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTDESKLESS')
+        [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTENTERPRISE')
+        $ctx.ODStorageMB = 1800
+        $results = Invoke-Scenarios -Scenarios @($script:s235rc6) -Context $ctx -TenantContext $script:rc6Tenant235
+        $results.Count | Should -Be 0
+    }
+
+    It 'Still fires for a plain F3-only holder (no co-held higher SKU) -- regression pin' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK')
+        [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTDESKLESS')
+        $ctx.ODStorageMB = 1800
+        $results = Invoke-Scenarios -Scenarios @($script:s235rc6) -Context $ctx -TenantContext $script:rc6Tenant235
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'OD_KIOSK_WASTE'
+    }
+}
+
+Describe 'RC6 -- 275-StandaloneExoShelfware read-activity gate (ord 88)' {
+    BeforeAll {
+        $script:s275rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $script:rc6Tenant275 = New-TestTenantContext
+    }
+
+    It 'Does not fire when EmailTotal is 0 but EmailRead is nonzero (mailbox is actively read)' {
+        # EmailTotal is Send+Receive only -- a mailbox with zero sends/receives but real
+        # Read Count activity was told "no reads" and flagged for Tier-1 full-cost removal.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $ctx.EmailRead = 15
+        $results = Invoke-Scenarios -Scenarios @($script:s275rc6) -Context $ctx -TenantContext $script:rc6Tenant275
+        $results.Count | Should -Be 0
+    }
+
+    It 'Still fires when both EmailTotal and EmailRead are 0 (regression pin -- genuine zero activity)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $ctx.EmailRead = 0
+        $results = Invoke-Scenarios -Scenarios @($script:s275rc6) -Context $ctx -TenantContext $script:rc6Tenant275
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'EXO_SHELFWARE'
+    }
+}

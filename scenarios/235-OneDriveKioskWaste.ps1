@@ -26,6 +26,15 @@
         # service-plan token every F1/F3 SKU (incl. EEA/no-Teams variants) expands to
         # via suiteIncludes; OneDrive Kiosk storage rides along with SharePoint Kiosk.
         if (-not $ctx.EffectiveSkuSet.Contains('SHAREPOINTDESKLESS')) { return $null }
+        # RC6 ord 80: EffectiveSkuSet is a pure additive UNION across every held SKU -- an
+        # F1/F3 co-held with any suite that also carries a real SharePoint Plan 1/2
+        # entitlement (E1/E3/E5/Business/standalone SharePoint) still shows
+        # SHAREPOINTDESKLESS from the F-series expansion, but the account's real OneDrive
+        # quota is 1 TB+ (rides with SPO Plan 1/2), not the 2 GB Kiosk ceiling this
+        # scenario assumes. WACONEDRIVESTANDARD/WACONEDRIVEENTERPRISE are NOT checked here
+        # -- verified against M365SkuData.json that no suite's suiteIncludes ever contains
+        # either token, so guarding on them would be dead code.
+        if ($ctx.EffectiveSkuSet.Contains('SHAREPOINTSTANDARD') -or $ctx.EffectiveSkuSet.Contains('SHAREPOINTENTERPRISE')) { return $null }
 
         # Check OneDrive storage
         if ($null -eq $ctx.ODStorageMB -or $ctx.ODStorageMB -lt 1500) { return $null }  # < 1.5 GB = not at risk
