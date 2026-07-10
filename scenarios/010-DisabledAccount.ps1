@@ -95,7 +95,20 @@
                 # High assignment above (225's set-after pattern; a future fourth branch
                 # cannot silently inherit the demotion). Savings stays full annual cost per
                 # the design note's forward-looking treatment.
-                if ($hasFSeries -and -not $hasExpensiveHoldSku) { $rec.Confidence = 'Review' }
+                # CodeRabbit (PR #39): the demotion is gated on the ACTUAL hold-capable
+                # entitlement, not just the suite list -- an F-series user co-holding
+                # Exchange Online Plan 2 (or Plan 1 + Archiving) DOES have an Inactive
+                # Mailbox path, so the "no reclaim path" rationale does not apply to them.
+                # (That co-hold case still ROUTES to the F-series text above -- a
+                # pre-existing elseif-ordering issue tracked alongside parked MEDIUM #97,
+                # deliberately not widened here.)
+                $hasExoP2Hold = @($ctx.SkuList | Where-Object { $_ -eq 'EXCHANGEENTERPRISE' }).Count -gt 0
+                $hasExoP1ArchiveHold = (
+                    @($ctx.SkuList | Where-Object { $_ -eq 'EXCHANGESTANDARD' }).Count -gt 0 -and
+                    @($ctx.SkuList | Where-Object { $_ -eq 'EXCHANGE_ARCHIVE' }).Count -gt 0
+                )
+                $hasInactiveMailboxEntitlement = $hasExpensiveHoldSku -or $hasExoP2Hold -or $hasExoP1ArchiveHold
+                if ($hasFSeries -and -not $hasInactiveMailboxEntitlement) { $rec.Confidence = 'Review' }
                 $results.Add($rec)
             }
             return $results.ToArray()

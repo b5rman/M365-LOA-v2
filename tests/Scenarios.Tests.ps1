@@ -6471,6 +6471,25 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         $rec.Text | Should -Match 'would free approximately'
     }
 
+    It 'Empty-string CPC usage fields count as missing data: Review + Savings=0 (CodeRabbit)' {
+        # The report lookups can surface '' rather than $null for unavailable values --
+        # the preceding recency checks already treat '' as missing, so the unverified-gap
+        # detection must too, or unverifiable data books full cost at Medium.
+        $ctx = New-Windows215Ctx
+        $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
+        $ctx.CpcNeverSignedIn = $false
+        $ctx.CpcDaysSinceSignIn = ''
+        $ctx.CpcUsageHours = ''
+        $tenant = New-TestTenantContext
+        Set-MacOnlyActivations $ctx $tenant
+        $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match 'could not be verified'
+    }
+
     It 'Dormant/never-signed-in Cloud PC does NOT trigger the guard (stays Medium, full savings, verbatim verify text)' {
         $ctx = New-Windows215Ctx
         $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
@@ -11190,6 +11209,22 @@ Describe 'RC1 -- 010-DisabledAccount money-column consistency' {
         $rec.Savings | Should -Be 400
         $rec.Confidence | Should -Be 'High'
         $rec.Tier | Should -Be 1
+    }
+
+    It 'F-series demotion does NOT fire when a hold-capable EXO entitlement is co-assigned (CodeRabbit)' {
+        # An F3 user with a standalone Exchange Online Plan 2 DOES have an Inactive
+        # Mailbox path -- the "no reclaim path on the current SKU" demotion rationale
+        # does not apply to them. (The branch's F-series TEXT still mis-describes this
+        # co-hold case -- pre-existing routing, tracked as a follow-up with MEDIUM #97.)
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsLitigationHold = $true
+        $ctx.SkuList = @('SPE_F3', 'EXCHANGEENTERPRISE')
+        $ctx.AnnualCost = 150
+        $results = Invoke-Scenarios -Scenarios @($script:s010rc1) -Context $ctx -TenantContext $script:rc1Tenant010
+        $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
     }
 }
 

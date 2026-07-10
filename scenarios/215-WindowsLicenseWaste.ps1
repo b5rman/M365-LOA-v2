@@ -33,9 +33,12 @@
             $cpcHasUsageHours = ($ctx.CpcUsageHours -ne $null -and $ctx.CpcUsageHours -ne '' -and [double]$ctx.CpcUsageHours -gt 0)
             if ($cpcRecentConnection -or $cpcHasUsageHours) {
                 $cpcActivelyUsed = $true
-            } elseif ($ctx.CpcDaysSinceSignIn -eq $null -and $ctx.CpcUsageHours -eq $null) {
+            } elseif ([string]::IsNullOrWhiteSpace([string]$ctx.CpcDaysSinceSignIn) -and [string]::IsNullOrWhiteSpace([string]$ctx.CpcUsageHours)) {
                 # CPC SKU is provisioned but no usage/connection data came back for this user --
                 # unverifiable, not confirmed-idle (mirrors 150-CloudPcUtilization's DATA GAP path).
+                # Empty string counts as missing exactly like $null (CodeRabbit, PR #39): the
+                # recency checks above already treat '' as absent, so the gap detection must
+                # too -- otherwise ''/'' fell through to the confident full-cost branch.
                 $cpcUnverifiedGap = $true
             }
         }
