@@ -1,4 +1,4 @@
-# Helpers.Tests.ps1 — Pester tests for Helpers.psm1
+# Helpers.Tests.ps1 -- Pester tests for Helpers.psm1
 BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
 }
