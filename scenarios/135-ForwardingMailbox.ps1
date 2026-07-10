@@ -28,6 +28,12 @@
 
         $fwdMode = if ($ctx.DeliverAndForward) { "copy" } else { "forward-only" }
 
+        # External vs internal forward target -- resolved BEFORE the compliance/hold notes so
+        # their action wording can match the branch (RC1 ord 47: an internal-forward rec must
+        # not promise the Mail Contact conversion its own internal clause rules out).
+        $isExternalFwd = $ctx.ForwardingIsExternal
+        $removalPhrase = if ($isExternalFwd) { 'Converting to a Mail Contact' } else { 'Removing the mailbox/license' }
+
         # Build compliance dependency note
         $compNotes = [System.Collections.Generic.List[string]]::new()
         if ($ctx.CaPolicies) {
@@ -39,7 +45,7 @@
             if ($mdoCount -gt 0) { [void]$compNotes.Add("covered by $mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })") }
         }
         $compWarning = if ($compNotes.Count -gt 0) {
-            " Note: this mailbox is $($compNotes -join ' and '). Converting to a Mail Contact would remove it from policy scope -- verify this is acceptable."
+            " Note: this mailbox is $($compNotes -join ' and '). $removalPhrase would remove it from policy scope -- verify this is acceptable."
         } else { "" }
 
         # Litigation hold: converting to a Mail Contact implies removing the mailbox/license
@@ -53,16 +59,16 @@
         # INACTIVE_HOLD path today -- see the DESIGN NOTE in 010-DisabledAccount.ps1's
         # litigation-hold block for the full rationale across all five hold-handling scenarios.
         $holdWarning = if ($ctx.IsLitigationHold) {
-            " Note: this mailbox is on litigation hold -- converting to a Mail Contact removes the mailbox/license entirely; doing so before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which mailbox content is permanently deleted. Review the hold before proceeding."
+            $holdAction = if ($isExternalFwd) { 'converting to a Mail Contact removes the mailbox/license entirely; doing so' } else { 'removing the mailbox/license' }
+            " Note: this mailbox is on litigation hold -- $holdAction before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which mailbox content is permanently deleted. Review the hold before proceeding."
         } else { "" }
         $recConfidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
 
-        # External vs internal forward target. The savings figure assumes the mailbox can be
-        # replaced by a free Mail Contact -- which only works for an EXTERNAL target. An
-        # INTERNAL forward (to another tenant recipient) cannot be converted that way, so
-        # booking the full license as recoverable there inflates the headline with a rec the
-        # customer will reject. Internal -> Review, Savings 0, corrected action wording.
-        $isExternalFwd = $ctx.ForwardingIsExternal
+        # External vs internal forward target (resolved above). The savings figure assumes the
+        # mailbox can be replaced by a free Mail Contact -- which only works for an EXTERNAL
+        # target. An INTERNAL forward (to another tenant recipient) cannot be converted that
+        # way, so booking the full license as recoverable there inflates the headline with a
+        # rec the customer will reject. Internal -> Review, Savings 0, corrected action wording.
         $reclaimSavings = if ($isExternalFwd) { $ctx.AnnualCost } else { [decimal]0 }
         if (-not $isExternalFwd) { $recConfidence = 'Review' }
         $internalFwdClause = 'The target is another recipient inside your tenant, so the free Mail Contact conversion does not apply -- review whether this mailbox is still needed rather than treating it as a direct reclaim.'
@@ -78,10 +84,37 @@
         }
 
         if ($ctx.EmailIntensity -eq 'Low' -and -not $ctx.DeliverAndForward) {
-            $actionClause = if ($isExternalFwd) { 'Converting to a free Mail Contact is an option.' } else { $internalFwdClause }
+            # RC1 ord 48: the low-email signal is EMAIL-only, but $reclaimSavings books the
+            # user's ENTIRE license stack (e.g. a whole E3). When the account also shows real
+            # non-email workload activity (strict >0, matching 050's zero-activity semantics --
+            # intensity thresholds would keep booking full cost for a 19-Teams-action user),
+            # the license is serving more than the forwarding mailbox: Savings 0, Review, and
+            # the clause names the counters while keeping the Mail Contact option visible.
+            # The dormant branch above is deliberately NOT gated -- dormancy is a whole-account
+            # absence signal (consistent with 030/040). 256-ExoOnlyDowngrade's deference to
+            # 135 is unaffected: a user this gate demotes has non-email activity and could
+            # never reach 256's email-only gate anyway.
+            $workloadParts = [System.Collections.Generic.List[string]]::new()
+            if ($ctx.TeamsTotal -gt 0)   { [void]$workloadParts.Add("$($ctx.TeamsTotal) Teams actions") }
+            if ($ctx.TeamsChatMsg -gt 0) { [void]$workloadParts.Add("$($ctx.TeamsChatMsg) Teams chat messages") }
+            if ($ctx.ODTotal -gt 0)      { [void]$workloadParts.Add("$($ctx.ODTotal) OneDrive actions") }
+            if ($ctx.SPTotal -gt 0)      { [void]$workloadParts.Add("$($ctx.SPTotal) SharePoint actions") }
+            $hasOtherWorkloadActivity = $workloadParts.Count -gt 0
+
+            $branchSavings = $reclaimSavings
+            $branchConfidence = $recConfidence
+            $actionClause = if (-not $isExternalFwd) {
+                $internalFwdClause
+            } elseif ($hasOtherWorkloadActivity) {
+                $branchSavings = [decimal]0
+                $branchConfidence = 'Review'
+                "This account also shows active non-email workloads ($($workloadParts -join ', ')) -- the license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. Review whether the forwarding rule itself is still needed (a free Mail Contact could replace the forward function) and whether the activity profile suggests right-sizing instead."
+            } else {
+                'Converting to a free Mail Contact is an option.'
+            }
             $rec = [Recommendation]::new()
             $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery) with low exchange activity ($($ctx.EmailTotal) emails). $actionClause Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$compWarning$holdWarning"
-            $rec.Savings = $reclaimSavings; $rec.Confidence = $recConfidence; $rec.Tier = 2
+            $rec.Savings = $branchSavings; $rec.Confidence = $branchConfidence; $rec.Tier = 2
             return $rec
         }
 

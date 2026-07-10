@@ -11170,3 +11170,86 @@ Describe 'RC1 -- 010-DisabledAccount money-column consistency' {
         $rec.Tier | Should -Be 1
     }
 }
+
+Describe 'RC1 -- 135-ForwardingMailbox money-column consistency' {
+    BeforeAll {
+        $script:s135rc1 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $script:rc1Tenant135 = New-TestTenantContext
+    }
+
+    It 'Low-email branch with active non-email workloads books Savings=0/Review and names the counters (ord 48)' {
+        # An external low-email forward on a user with real Teams/OneDrive activity was
+        # booking the user's ENTIRE license stack (e.g. a whole E3) as reclaimable on an
+        # email-only signal -- the license is serving more than the forwarding mailbox.
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'partner@external.example'
+        $ctx.EmailIntensity = 'Low'; $ctx.EmailTotal = 12
+        $ctx.DeliverAndForward = $false
+        $ctx.TeamsTotal = 19; $ctx.ODTotal = 4
+        $results = Invoke-Scenarios -Scenarios @($script:s135rc1) -Context $ctx -TenantContext $script:rc1Tenant135
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -Be 0 -Because 'the full stack is not reclaimable while other workloads are in active use'
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Text | Should -Match '19 Teams'
+        $results[0].Text | Should -Match '4 OneDrive'
+        $results[0].Text | Should -Match 'Mail Contact'
+    }
+
+    It 'Low-email branch with explicitly zero other workloads keeps full savings at Medium (regression pin)' {
+        # Explicit zeros (not fixture defaults) deliberately pin the zero-workload happy path.
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'partner@external.example'
+        $ctx.EmailIntensity = 'Low'; $ctx.EmailTotal = 12
+        $ctx.DeliverAndForward = $false
+        $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $results = Invoke-Scenarios -Scenarios @($script:s135rc1) -Context $ctx -TenantContext $script:rc1Tenant135
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -Be 400
+        $results[0].Confidence | Should -Be 'Medium'
+    }
+
+    It 'Internal-forward compliance and hold notes no longer promise the inapplicable Mail Contact conversion (ord 47)' {
+        # The internal clause rules the Mail Contact conversion out, but compWarning/holdWarning
+        # still said "Converting to a Mail Contact ..." -- a self-contradiction in one rec.
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'colleague@contoso.com'
+        $ctx.ForwardingIsExternal = $false
+        $ctx.EmailIntensity = 'Low'; $ctx.EmailTotal = 12
+        $ctx.DeliverAndForward = $false
+        $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.CaPolicies = 'CA-All-MFA'
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s135rc1) -Context $ctx -TenantContext $script:rc1Tenant135
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -Be 0
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Text | Should -Not -Match 'Converting to a Mail Contact would remove it from policy scope'
+        $results[0].Text | Should -Not -Match 'converting to a Mail Contact removes the mailbox'
+        $results[0].Text | Should -Match 'Removing the mailbox/license'
+    }
+
+    It 'External-forward compliance and hold notes keep the Mail Contact wording (regression pin)' {
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'partner@external.example'
+        $ctx.EmailIntensity = 'Low'; $ctx.EmailTotal = 12
+        $ctx.DeliverAndForward = $false
+        $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.CaPolicies = 'CA-All-MFA'
+        $results = Invoke-Scenarios -Scenarios @($script:s135rc1) -Context $ctx -TenantContext $script:rc1Tenant135
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Converting to a Mail Contact would remove it from policy scope'
+    }
+
+    It 'Dormant branch is untouched by the workload gate (whole-account absence signal)' {
+        # Dormancy is a whole-account signal (consistent with 030/040) -- other-workload
+        # counters recorded EARLIER in the period must not zero a dormant mailbox's reclaim.
+        $ctx = New-BaseUserContext
+        $ctx.ForwardingTarget = 'partner@external.example'
+        $ctx.IsDormant = $true
+        $ctx.TeamsTotal = 19
+        $results = Invoke-Scenarios -Scenarios @($script:s135rc1) -Context $ctx -TenantContext $script:rc1Tenant135
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -Be 400
+        $results[0].Text | Should -Match 'no interactive sign-in'
+    }
+}
