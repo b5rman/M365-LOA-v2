@@ -44,6 +44,27 @@
         $tuSku = $ctx.SkuList | Where-Object { $_ -in $teamsBundledSkus } | Select-Object -First 1
         if (-not $tuSku) { return $null }
 
+        # RC6 ord 30: TeamsTotal (chat + private chat + 1:1 VoIP/video calls + meetings)
+        # structurally excludes PSTN calling, so on Teams-Phone-bearing suites a user whose
+        # only Teams usage is PSTN telephony read a false "0 Teams activity" statement and
+        # was offered a no-Teams switch that would strip their working phone line. Only
+        # SPE_E5/ENTERPRISEPREMIUM/ENTERPRISEPREMIUM_NOPSTNCONF in this scenario's trigger
+        # list actually bundle Teams Phone (PhoneSystem) -- verified against
+        # M365SkuData.json's planCapabilities, where every other SKU here has PhoneSystem
+        # false or unmodeled.
+        $teamsPhoneSkus = @('SPE_E5', 'ENTERPRISEPREMIUM', 'ENTERPRISEPREMIUM_NOPSTNCONF')
+        $tuPstnCaveat = ""
+        if ($tuSku -in $teamsPhoneSkus) {
+            $pstnEvidence = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            if ($pstnEvidence.Authoritative) {
+                # Real PSTN call log confirms usage -- the "0 Teams activity" premise is
+                # false, and switching to the no-Teams SKU would break their phone line.
+                if ($pstnEvidence.HasUsage) { return $null }
+            } else {
+                $tuPstnCaveat = " This suite includes Teams Phone (PSTN calling) -- PSTN call records were not available to verify telephony usage separately from Teams chat/meetings; verify no active phone line is in use before switching."
+            }
+        }
+
         $tuNoTeamsSku = if ($teamsUnbundlingMap.ContainsKey($tuSku)) { $teamsUnbundlingMap[$tuSku] } else { $null }
         $tuCurrentPrice = Get-SkuMonthlyPrice $tuSku
         $tuNoTeamsPrice = if ($tuNoTeamsSku) { Get-SkuMonthlyPrice $tuNoTeamsSku } else { [decimal]0 }
@@ -61,10 +82,10 @@
         $contrastNote = if ($contrastParts.Count -gt 0) { " Active elsewhere: $($contrastParts -join ', ')." } else { "" }
 
         if ($tuDelta -gt 0 -and $tuNoTeamsPrice -gt 0) {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in $reportPeriod.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr)"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in $reportPeriod.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr)$tuPstnCaveat"
             $rec.Savings = $tuAnnualSave
         } else {
-            $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in $reportPeriod.$contrastNote The equivalent 'Without Teams' SKU may be an option."
+            $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in $reportPeriod.$contrastNote The equivalent 'Without Teams' SKU may be an option.$tuPstnCaveat"
             $rec.Savings = 0
         }
         $rec.Confidence = 'Medium'; $rec.Tier = 2

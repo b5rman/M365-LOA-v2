@@ -361,6 +361,47 @@ function Test-PbiPremiumCapacitySku {
     return [bool]($SkuPartNumber -match '^(PBI_PREMIUM|BI_AZURE_P|POWER_BI_PREMIUM)')
 }
 
+function Test-HasPstnEvidence {
+    <#
+    .SYNOPSIS
+        RC6 (ords 30/62/63/92/93): single source of truth for the PSTN-authority-with-fallback
+        pattern, extracted from 250-AudioConfShelfware.ps1's original correct implementation.
+    .DESCRIPTION
+        When CallRecords.Read.All is granted, modules/PstnCollection.psm1 exposes
+        $tenant.PstnCallProfile (getPstnCalls) and the orchestrator advertises the 'PstnData'
+        AvailableData token -- the same source 105/106/250 key on. getPstnCalls includes
+        Audio Conferencing dial-in/dial-out rows (callType conf_in/conf_out) alongside
+        calling-plan calls, so a per-user profile total is authoritative for "did this user
+        touch PSTN telephony in any form" (calling AND conferencing dial-in).
+
+        Without that grant, ctx.TeamsCalls (the Teams activity report's "1:1 Call Count") is
+        the only available proxy -- but it measures VoIP/video calls on ANY Teams license and
+        says nothing about PSTN telephony specifically. Three scenarios (090-TeamsUnbundling,
+        180-E5VoiceShelfware, 285-PurviewUnderutilized) previously read TeamsCalls/TeamsTotal
+        as if it were confirmed-zero PSTN/telephony evidence; callers must label a
+        non-authoritative result as a proxy, never as a confirmed PSTN finding.
+    .OUTPUTS
+        Hashtable: Authoritative (bool, true when PstnCallProfile data was used), HasUsage
+        (bool, true when real PSTN activity -- or the VoIP proxy -- is non-zero), CallCount
+        (int, the real PSTN total or the VoIP proxy count, whichever was used).
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [Parameter(Mandatory)][hashtable]$Tenant
+    )
+    $pstnAvailable = ($Tenant -and $Tenant.ContainsKey('AvailableData') -and
+                      @($Tenant.AvailableData) -contains 'PstnData' -and
+                      $Tenant.ContainsKey('PstnCallProfile'))
+    if ($pstnAvailable) {
+        $pstnProfile = $null
+        if ($Tenant.PstnCallProfile.ContainsKey($Ctx.UPN)) { $pstnProfile = $Tenant.PstnCallProfile[$Ctx.UPN] }
+        $callCount = if ($pstnProfile) { [int]$pstnProfile.Total } else { 0 }
+        return @{ Authoritative = $true; HasUsage = ($callCount -gt 0); CallCount = $callCount }
+    }
+    $proxyCount = [int]$Ctx.TeamsCalls
+    return @{ Authoritative = $false; HasUsage = ($proxyCount -gt 0); CallCount = $proxyCount }
+}
+
 function Get-ComplianceNettingAddon {
     <#
     .SYNOPSIS
@@ -1319,6 +1360,7 @@ Export-ModuleMember -Function @(
     'Get-SkuMonthlyPrice',
     'Get-CpcFamilyFloorPrice',
     'Test-PbiPremiumCapacitySku',
+    'Test-HasPstnEvidence',
     'Get-ComplianceNettingAddon',
     'Get-MailboxQuotaGB',
     'Test-SkuKnown',
