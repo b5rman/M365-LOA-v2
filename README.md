@@ -543,7 +543,18 @@ App registration\
 
 ## Version
 
-Current: **v0.9.12**
+Current: **v0.9.13**
+
+### v0.9.13 — Assessment-quality review: root-cause batch tagging (docs only)
+
+Phase 1 of the assessment-quality remediation: the 94 CRITICAL+HIGH findings in
+[ASSESSMENT-QUALITY-REVIEW-2026-07.md](ASSESSMENT-QUALITY-REVIEW-2026-07.md) are now grouped
+into seven root-cause classes (plus a singleton bucket) so fixes can land as coherent
+batched releases, CRITICAL-bearing classes first. Each finding carries a `Batch: RCx` tag
+and the file opens with a batch-summary table. Classification was done by three independent
+classifiers plus one adversarial reconciler adjudicating every disputed call against source;
+all seven CRITICAL assignments match the pre-publication hand-verification. No code changes
+in this version.
 
 ### v0.9.12 — Assessment-quality review report (docs only)
 
