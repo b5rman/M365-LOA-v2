@@ -6427,7 +6427,10 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_VDA_E3') * 12, 2))
     }
 
-    It 'Active Cloud PC guard: demotes to Review but preserves full savings (does not suppress)' {
+    It 'Active Cloud PC guard: demotes to Review AND books Savings=0, keeping the figure in prose only (RC1 ord 72)' {
+        # An actively-used Cloud PC makes this license the LIKELY VDA/Windows 365
+        # prerequisite -- booking the removal as money while the prose says "verify first"
+        # put probably-wrong euros in the XLSX. The reclaim figure stays as a conditional.
         $ctx = New-Windows215Ctx
         $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
         $ctx.CpcNeverSignedIn = $false
@@ -6439,11 +6442,12 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
-        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_VDA_E3') * 12, 2))
-        $rec.Text | Should -Match 'Cloud PC or AVD deployment before removing it'
+        $rec.Savings | Should -Be 0 -Because 'an unconfirmed removal premise must not be booked as money'
+        $rec.Text | Should -Match 'shows recent use'
+        $rec.Text | Should -Match 'would free approximately' -Because 'the conditional reclaim figure stays visible in prose'
     }
 
-    It 'Unverified-gap guard: demotes to Review when CPC SKU present but no usage data returned' {
+    It 'Unverified-gap guard: demotes to Review AND books Savings=0 with a data-gap note (RC1 ord 72)' {
         $ctx = New-Windows215Ctx
         $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
         $ctx.CpcNeverSignedIn = $false
@@ -6455,10 +6459,12 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'Cloud PC or AVD deployment before removing it'
+        $rec.Savings | Should -Be 0 -Because 'unmeasured usage data is not evidence the license is removable (080/095/100 house pattern)'
+        $rec.Text | Should -Match 'could not be verified'
+        $rec.Text | Should -Match 'would free approximately'
     }
 
-    It 'Dormant/never-signed-in Cloud PC does NOT trigger the guard (stays Medium) but verify text still appended' {
+    It 'Dormant/never-signed-in Cloud PC does NOT trigger the guard (stays Medium, full savings, verbatim verify text)' {
         $ctx = New-Windows215Ctx
         $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
         $ctx.CpcNeverSignedIn = $true
@@ -6468,10 +6474,11 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Medium'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_VDA_E3') * 12, 2)) -Because 'the guard boundary must stay pinned on the money side too'
         $rec.Text | Should -Match 'Cloud PC or AVD deployment before removing it'
     }
 
-    It 'No-CPC baseline: Confidence stays Medium and verify text is still unconditionally appended' {
+    It 'No-CPC baseline: Confidence stays Medium, full savings, and verify text is still appended' {
         $ctx = New-Windows215Ctx
         $ctx.SkuList = @('WIN10_VDA_E5')
         $tenant = New-TestTenantContext
@@ -6480,6 +6487,7 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Medium'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_VDA_E5') * 12, 2))
         $rec.Text | Should -Match 'Cloud PC or AVD deployment before removing it'
     }
 

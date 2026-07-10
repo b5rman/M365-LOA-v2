@@ -21,9 +21,10 @@
         # so a Mac/mobile-endpoint user working entirely through a Cloud PC can show zero
         # "Windows" platform activations while still genuinely depending on this license.
         # An active Cloud PC (any CPC_/Windows_365_ SKU, recent connection, or non-zero usage
-        # hours) demotes this from a confident removal call to a Review with a verify note --
-        # savings are preserved (not silently dropped) since removal may still be legitimate
-        # once the Cloud PC/AVD dependency is confirmed.
+        # hours) or a CPC SKU with unverifiable usage data demotes this from a confident
+        # removal call to Review AND books Savings=0 (RC1 ord 72) -- an unconfirmed removal
+        # premise must not be booked as money (080/095/100 house pattern); the conditional
+        # reclaim figure stays visible in the rec text so no information is lost.
         $hasCpcSku = @($ctx.SkuList | ForEach-Object { $_ -replace '[​﻿]', '' } | Where-Object { $_ -match '^(CPC_|Windows_365_)' }).Count -gt 0
         $cpcActivelyUsed = $false
         $cpcUnverifiedGap = $false
@@ -63,12 +64,22 @@
         $winCost = [math]::Round((Get-SkuMonthlyPrice $winSku) * 12, 2)
         if ($winCost -le 0) { return $null }
         $rec = [Recommendation]::new()
-        $rec.Text = "Standalone $(Resolve-SkuFriendlyName $winSku) ($([char]0x20AC)$((Get-SkuMonthlyPrice $winSku).ToString('N2'))/mo) with no Windows platform activations -- user only active on: $($ctx.ActivatedPlatforms). The license may be a candidate for removal. Annual cost: $([char]0x20AC)$($winCost.ToString('N2'))"
-        $rec.Savings = $winCost; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        $baseText = "Standalone $(Resolve-SkuFriendlyName $winSku) ($([char]0x20AC)$((Get-SkuMonthlyPrice $winSku).ToString('N2'))/mo) with no Windows platform activations -- user only active on: $($ctx.ActivatedPlatforms). The license may be a candidate for removal. Annual cost: $([char]0x20AC)$($winCost.ToString('N2'))"
 
-        # Cloud PC / AVD dependency verification -- always surfaced, confidence demoted when risk detected.
-        if ($cpcDependencyRisk) { $rec.Confidence = 'Review' }
-        $rec.Text += " -- verify this license is not the VDA/Windows 365 prerequisite for an active Cloud PC or AVD deployment before removing it."
+        # Cloud PC / AVD dependency verification -- three-way (RC1 ord 72): the base branch
+        # and its verify sentence stay byte-identical (RC2 ord 73 owns that wording); the two
+        # hedged sub-branches book Savings=0 with branch-specific text and keep the reclaim
+        # figure as a conditional in prose.
+        if ($cpcActivelyUsed) {
+            $rec.Text = $baseText + " -- this user's Cloud PC shows recent use, so this license is likely the required VDA/Windows 365 Enterprise prerequisite for it. Verify the Cloud PC/AVD dependency before treating the license as removable; if the dependency is ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+        } elseif ($cpcUnverifiedGap) {
+            $rec.Text = $baseText + " -- this user also holds a Cloud PC SKU but its usage data was unavailable in this run, so the VDA/Windows 365 dependency could not be verified. Confirm the Cloud PC/AVD dependency before treating the license as removable; if the dependency is ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+        } else {
+            $rec.Text = $baseText + " -- verify this license is not the VDA/Windows 365 prerequisite for an active Cloud PC or AVD deployment before removing it."
+            $rec.Savings = $winCost; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        }
 
         return $rec
     }
