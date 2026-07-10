@@ -5,12 +5,28 @@ Full-catalog review of all 66 scenarios on three dimensions: **relevance** (does
 **Totals**: 183 confirmed (7 CRITICAL / 87 HIGH / 85 MEDIUM / 4 LOW), 24 refuted, 89 LOW-unverified. Scenarios with zero confirmed findings: 230-DefenderOverlap, 240-PowerBIProWaste, 270-StaleActivation.
 
 Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches land.
+## Root-cause batches -- Phase 1 (2026-07-10)
+
+The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TDD fix PRs, CRITICAL-bearing classes first. Each confirmed CRITICAL/HIGH finding below carries a batch tag (`Batch: RCx` or `Batch: SINGLETON`); MEDIUM/LOW are parked. Classification: three independent classifiers + one adversarial reconciler adjudicating every disputed call against source -- all 7 CRITICAL assignments match the pre-publication hand-verification.
+
+| Order | Class | Root cause | Findings | CRITICALs |
+| --- | --- | --- | --- | --- |
+| 1 | RC5 | Entitlement-aware guard routes covered user to unqualified removal | 6 | #1 020 |
+| 2 | RC4 | Wrong consolidation target for held SKU family/variant | 6 | #2 085, #5 195 |
+| 3 | RC1 | Money column contradicts prose (Tier-1 override / hedged branch books full cost) | 7 | #3 125 |
+| 4 | RC6 | Metric semantics / window mismatch in prose | 21 | #4 175 |
+| 5 | RC3 | Missing litigation/retention-hold guard on removal advice | 6 | #6 210 |
+| 6 | RC2 | Unmeasured data asserted as measured zero | 12 | #7 260 |
+| 7 | RC7 | Pricing/naming/false-claim text error | 26 | -- |
+| -- | SINGLETON | Logic/relevance/arithmetic bug fitting no class (each attaches to its scenario file's nearest batch) | 10 | -- |
+
 
 ## CRITICAL (7)
 
 ### 1. [CRITICAL] 020-SharedMailbox -- SHARED_MAILBOX (license-logic)
 
 - [ ] **An MDO-policy-covered shared mailbox that already holds a Defender for Office 365 entitlement is routed past the MDO-retain branch by the '-not $hasDefenderForO365' guard and lands in the Tier-1 'safe to remove' rec with full AnnualCost savings and zero MDO caveat.**
+  - **Batch: RC5** -- Entitlement-aware guard routes covered user to unqualified removal
   - Branch: safe-removal fall-through for MDO-covered mailboxes that already hold a Defender for O365 entitlement
   - Code: `scenarios/020-SharedMailbox.ps1:83-99,116-130`
   - Evidence: Line 85's guard requires '-not $hasDefenderForO365', so a mailbox with MdoCoverageNonBuiltIn=true AND ATP_ENTERPRISE/THREAT_INTELLIGENCE in EffectiveSkuSet skips the branch whose own text says 'A license is needed to maintain this protection' (line 91). It then reaches lines 124-130: Tier 1, Confidence High, Savings = full AnnualCost, and the $mdoWarning (lines 116-119) only fires when tenant-wide MdoCoverageChecked is FALSE -- here coverage was checked and POSITIVE, so no warning renders. Microsoft Learn (Exchange Online limits, About shared mailboxes) states the shared mailbox must be licensed to apply Defender for Office 365 -- so the rec advises unlicensing a mailbox the code itself verified is MDO-protected, and books the MDO add-on's cost (ATP_ENTERPRISE 1.73/mo = 20.76/yr) into savings instead of netting it. Amplification to cross-check: July 2026 packaging added ATP_ENTERPRISE to E3-family suiteIncludes in M365SkuData.json; if EffectiveSkuSet is suite-expanded (as 210-ArchiveWaste's EXCHANGEENTERPRISE check implies), EVERY MDO-covered E3-family shared mailbox now takes this fall-through and the swap branch is dead for exactly the population it was written for.
@@ -19,6 +35,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 2. [CRITICAL] 085-SuiteInversion -- E5_CONSOLIDATION (license-logic)
 
 - [ ] **The comparison target is hardcoded to commercial M365 E5 (SPE_E5) for ALL e3Suites bases, so a real Office 365 E3 user holding Teams Phone + Power BI Pro (EUR 47.02/mo) is told 'E5 is EUR 57.96/mo -- not cheaper' when the tool's own data shows Office 365 E5 (ENTERPRISEPREMIUM, EUR 41.47/mo) bundles both held add-ons and IS cheaper by EUR 5.55/mo (EUR 66.60/yr).**
+  - **Batch: RC4** -- Wrong consolidation target for held SKU family/variant
   - Branch: delta<=0 consolidation branch on an Office 365 E3 (ENTERPRISEPACK) base; same defect class hits both branches for every non-SPE_E3 base in e3Suites (O365 E3, the four no-Teams EEA variants)
   - Code: `scenarios/085-SuiteInversion.ps1:28,41,47,51`
   - Evidence: Verified against the repo's own data files: M365SkuPricing.csv line 7 prices ENTERPRISEPREMIUM at 41.47 (vs SPE_E5 57.96, line 3), and M365SkuData.json line 668 lists MCOEV and POWER_BI_PRO inside ENTERPRISEPREMIUM's suiteIncludes -- so Office 365 E5 fully covers the sample user's add-ons at less than their current EUR 47.02/mo spend, making the rendered claim 'not cheaper' factually wrong for the E5 an O365 E3 holder would naturally read into the unqualified word 'E5'. The scenario's own EDU comment (lines 22-27) acknowledges the hardcoded-SPE_E5 family-mismatch problem for A3 but leaves the identical mismatch live for ENTERPRISEPACK and the no-Teams EEA variants (Helpers.psm1:644-646); for no-Teams bases the SPE_E5 target additionally re-bundles Teams the tenant deliberately unbundled. On the SUITE_INVERSION side the same mismatch understates savings (delta computed vs the pricier SPE_E5) whenever all matched add-ons are O365-E5-covered.
@@ -28,6 +45,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 3. [CRITICAL] 125-GuestReview -- GUEST_REVIEW (metrics)
 
 - [ ] **The swap-to-cheaper-stack branch books a right-sizing DELTA in rec.Text ('Potential savings: EUR<delta>/yr') but is emitted as Tier 1, and the output layer overrides any Tier-1 user's Estimated Savings to FULL AnnualCost - so the deliverable's savings column contradicts the rec's own netted figure and overstates savings by the entire alt-stack cost.**
+  - **Batch: RC1** -- Money column contradicts prose (Tier-1 override / hedged branch books full cost)
   - Branch: cheaper-alternative-stack branch (guest has CA/MDO/mailbox dependencies, savings > 0)
   - Code: `scenarios/125-GuestReview.ps1:90-100,129 (+ modules/OutputWriter.psm1:105-115)`
   - Evidence: Lines 90-99 compute $savings = AnnualCost - altAnnual and put that delta in the text; line 129 forces $rec.Tier = 1 for every branch. OutputWriter.psm1 lines 105-115 show: when any rec has Tier -eq 1 and no Metadata['NoActRightsizeSave'] escape hatch (125 sets no metadata), $userEstimatedSavings = $ctx.AnnualCost. House savings semantics also say Tier 1 = full removal, Tier 2 = right-sizing delta - a 'replace suite with Entra P1 + MDO P1 + EXO P1' recommendation is right-sizing, not removal. Branch fired 0 users on the reference tenant, but whenever it fires the CSV/heatmap money is wrong versus the prose.
@@ -36,6 +54,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 4. [CRITICAL] 175-PowerBIReview -- PBI_REVIEW (metrics)
 
 - [ ] **Both capacity-premised branches assert 'Tenant has Power BI Premium Capacity' / 'Premium/Fabric capacity' as fact, but the tenant flag they read is set by a partnumber regex that also matches the per-user PPU SKUs themselves, so in a PPU-only tenant (no capacity at all) the prose tells customers viewers can go Free -- which is false without capacity.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: Path 1 (Pro + tenant capacity) and Path 4 (PPU + tenant capacity) -- the 'Tenant has Power BI Premium Capacity' premise
   - Code: `scenarios/175-PowerBIReview.ps1:38-43, 107-112`
   - Evidence: Path 1 text (line 43): 'Tenant has Power BI Premium Capacity. Report consumers (viewers) can use the Free license...'; Path 4 text (line 112): 'Tenant has Power BI Premium/Fabric capacity... viewers can consume with the Free license'. The flag is computed in M365-LOA-v08.ps1:250-255 as SkuPartNumber -match '^(PBI_PREMIUM|BI_AZURE_P|POWER_BI_PREMIUM)' -- '^PBI_PREMIUM' matches PBI_PREMIUM_PER_USER and PBI_PREMIUM_PER_USER_ADDON, and '^POWER_BI_PREMIUM' matches POWER_BI_PREMIUM_PER_USER. So any tenant with even one PPU seat subscribed sets HasPbiPremiumCapacity=true, making Path 4's capacity gate vacuous for every PPU holder and making Path 1 fire on every Pro holder with a false capacity claim. Removing Pro from 'viewers' on that advice would break their report access (PPU/Pro workspace content is not Free-consumable without real capacity). Additionally, Fabric F-SKU capacity is an Azure resource that never appears in subscribedSkus, so the 'Fabric capacity' wording in Path 4 cannot be backed by this detection either.
@@ -44,6 +63,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 5. [CRITICAL] 195-FrankensteinSuite -- BIZ_PREMIUM_INVERSION (license-logic)
 
 - [ ] **The booked savings and 'consolidating may be worth considering' advice count the full cost of M365_DEFENDER_SUITE_BUSINESS (EUR 10/mo) and M365_PURVIEW_SUITE_BUSINESS (EUR 6/mo) as absorbed by Business Premium, but per the repo's own SuiteIncludes data BP covers neither suite -- consolidation would strip MDE P2, MDO P2, Entra ID P2, Defender for Identity, Defender for Cloud Apps and E5-grade Purview, and the High-confidence savings figure is overstated by up to EUR 192/yr per user.**
+  - **Batch: RC4** -- Wrong consolidation target for held SKU family/variant
   - Branch: Business Standard + security/compliance add-ons vs Business Premium consolidation
   - Code: `scenarios/195-FrankensteinSuite.ps1:136-153`
   - Evidence: Lines 136-138 put both suites in $bizSecAddons; lines 143-148 sum ALL matched add-ons into $totalAlaCartePrice and book the full delta as $bpInvSavings; line 152's text claims BP 'natively includes Intune, Entra ID P1 and Defender for Business' -- true for AAD_PREMIUM/INTUNE_A/MDE_SMB but the arithmetic silently treats the two premium suites as consolidatable too. Verified against M365SkuData.json: line 679 shows M365_DEFENDER_SUITE_BUSINESS = [WIN_DEF_ATP, ATP_ENTERPRISE, THREAT_INTELLIGENCE, AAD_PREMIUM_P2, ATA, ADALLOM_S_STANDALONE, MDE_SMB]; line 682 shows M365_PURVIEW_SUITE_BUSINESS = [INFORMATION_PROTECTION_COMPLIANCE, ADALLOM_S_STANDALONE]; line 720 shows SPB includes none of those beyond MDE_SMB/ATP_ENTERPRISE/AAD_PREMIUM (P1); SPB planCapabilities (line 1170ff) confirm DefenderForIdentity/CloudAppSecurity/AIPPlan2 = false. M365SkuPricing.csv lines 69-70 price both suites, so the overstatement is real money. This also contradicts the file's OWN covered/uncovered principle stated at lines 45-52 and implemented in both FRANKENSTEIN_FRONTLINE branches (lines 77-85, 104-112) -- the inversion branch is the only one that skips the coverage filter.
@@ -52,6 +72,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 6. [CRITICAL] 210-ArchiveWaste -- OVER_LICENSED_ARCHIVE (license-logic)
 
 - [ ] **The branch frames the EOA add-on purely as storage and advises removal with High confidence and full-cost savings, but on a Plan 1-tier mailbox the EOA add-on is the license that authorizes In-Place/Litigation Hold -- and 'assigned but no archive provisioned' is exactly the signature of an EOA bought for hold rights, not storage; there is no IsLitigationHold guard and no hold caveat in the text.**
+  - **Batch: RC3** -- Missing litigation/retention-hold guard on removal advice
   - Branch: add-on assigned, mailbox <25 GB, no archive provisioned (non-Plan-2 population)
   - Code: `scenarios/210-ArchiveWaste.ps1:59-73 (text at 70, confidence/savings at 71)`
   - Evidence: Microsoft Learn (Place a mailbox on litigation hold): 'If a mailbox is assigned an Exchange Online Plan 1 license, you must assign that mailbox a separate Exchange Online Archiving license to place it on hold.' EOA service description: the add-on 'adds auto-expanding archiving and In-Place Hold and Litigation Hold.' Holding a mailbox requires no archive provisioning, so the branch's trigger condition (MailboxHasArchive not True/Yes, small mailbox) selects the hold-motivated population disproportionately. The rec text (line 70) mentions only mailbox size vs quota; Confidence='High' and Savings=full add-on cost (line 71) compound the wrong premise. ctx.IsLitigationHold exists (UserContext.psm1:283, from SkuInventory's LkpLitigationHold) and sibling scenarios 010/020/040 already guard on it; this branch never reads it. Contrast: the file's own REDUNDANT_ARCHIVE comment (lines 9-11) reasons carefully about hold-bound mailboxes, so the hold dimension was in scope for this scenario and is simply missing from this branch.
@@ -60,6 +81,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 7. [CRITICAL] 260-BizPremiumSecurityWaste -- BIZ_PURVIEW_WASTE (metrics)
 
 - [ ] **The BIZ_PURVIEW_WASTE rec asserts hardcoded confirmed-zeros -- '(0 DLP policies, 0 sensitivity labels, 0 retention policies)' -- and books full annual savings at Medium confidence even when compliance data was never collected (-SkipCompliance, failed Connect-IPPSSession, or ComplianceData key absent).**
+  - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: Purview Suite add-on, not-deployed branch (full-savings removal rec)
   - Code: `scenarios/260-BizPremiumSecurityWaste.ps1:83-93`
   - Evidence: Line 84 computes $purviewDeployed = ($compData -and $compData.Loaded -and $compData.HasAnyPurviewConfig); the line 86 '-not $purviewDeployed' branch therefore fires identically for 'loaded and genuinely empty' and 'never loaded'. Verified in modules/ComplianceCollection.psm1: every early-return path returns Loaded=$false AND HasAnyPurviewConfig=$false (lines 40, 58), so a -SkipCompliance run makes every SPB+Purview-Suite user receive a factual '0 DLP policies...' claim plus full reclaim savings on unmeasured data. This is exactly the rubric's unmeasured-zero class; the branch should demote to Review/Savings=0 with a verify note when Loaded is false. (Tag never fired in the reference tenant, so no rendered sample exists.)
@@ -70,6 +92,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 8. [HIGH] 010-DisabledAccount -- DISABLED_SHARED_MAILBOX (license-logic)
 
 - [ ] **The MDO-replacement rec is Tier 1 with carefully netted Savings (AnnualCost - MDO P1 annual), but OutputWriter's Tier-1 override replaces the row's Estimated Savings with FULL AnnualCost, so the customer-visible savings figure contradicts the rec's own prose that a replacement MDO P1 add-on must be purchased.**
+  - **Batch: RC1** -- Money column contradicts prose (Tier-1 override / hedged branch books full cost)
   - Branch: disabled shared mailbox with MDO coverage -- replace-with-standalone-MDO-P1 sub-case
   - Code: `scenarios/010-DisabledAccount.ps1:145-157`
   - Evidence: Lines 154-156 set Savings=[math]::Max(0, $userAnnualCost - $mdoP1Annual) and Tier=1. OutputWriter.psm1 lines 102-114 (verified): when any rec has Tier -eq 1 and no NoActRightsizeSave metadata, $userEstimatedSavings = $ctx.AnnualCost -- the netting is silently discarded. The prose surfaces the P1 add-on cost per the both-options rule, but the money column overstates savings by exactly the add-on cost the text says must be spent. This is a replace/right-size action, not a full removal, so Tier 1 is the wrong classification for the file's own savings semantics.
@@ -78,6 +101,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 9. [HIGH] 010-DisabledAccount -- INACTIVE_HOLD (license-logic)
 
 - [ ] **The F-series sub-branch books Savings = full annual cost at Confidence='High' even though its own text states no reclaim path exists on the current SKU (options are: buy MORE licensing to enable conversion, or remove the hold), and it labels the figure 'Annual cost' -- contradicting both the Savings field's meaning and the file's own design note that no-reclaim-today hold cases are demoted to Confidence='Review'.**
+  - **Batch: RC1** -- Money column contradicts prose (Tier-1 override / hedged branch books full cost)
   - Branch: litigation hold, non-shared, F-series-only sub-case
   - Code: `scenarios/010-DisabledAccount.ps1:85-91`
   - Evidence: Lines 90-91 ($rec.Savings=$userAnnualCost; $rec.Confidence='High') sit AFTER the if/elseif/else and apply to all three INACTIVE_HOLD texts. For branch (a) that matches the design note ('concrete reclaim path exists TODAY'). But branch (b)'s text (line 86) says 'Inactive Mailbox conversion is not available on the current SKU' and offers upgrade-or-remove-the-hold -- exactly the 'no clean reclaim mechanism exists today' taxonomy case the file's own canonical design note (lines 44-50) says must carry Confidence='Review'. The (a)/(c) texts say 'Annual savings if conversion proceeds'; (b) says 'Annual cost' yet books the same full figure as High-confidence savings.
@@ -86,6 +110,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 10. [HIGH] 020-SharedMailbox -- SHARED_MAILBOX (metrics)
 
 - [ ] **The archive branch quotes only the Archiving add-on price (2.60/mo) as the parenthetical for the two-component option 'Exchange Online Plan 1 + Archiving add-on', so the reader parses 2.60/mo as the option's total cost.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: active in-place archive (retain options)
   - Code: `scenarios/020-SharedMailbox.ps1:103-107`
   - Evidence: Line 107 renders '...consider an Exchange Online Plan 2 (EUR 6.90/mo) or Exchange Online Plan 1 + Archiving add-on (EUR 2.60/mo)' -- $eoaPrice is Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE' alone (M365SkuPricing.csv line 86 = 2.60), but the option requires Plan 1 too (EXCHANGESTANDARD, CSV line 23 = 3.50), so the true combo is 6.10/mo. As written the customer reads option 2 as 62% cheaper than Plan 2 when it is actually ~12% cheaper -- a misleading money comparison in a customer-facing deliverable.
@@ -94,6 +119,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 11. [HIGH] 020-SharedMailbox -- SHARED_MAILBOX (license-logic)
 
 - [ ] **The over-50-GB branch offers a Microsoft 365 Business Basic/Standard/Premium suite as a valid quota fix for a SHARED mailbox, extrapolating the July 2026 100 GB Business user-mailbox quota to shared mailboxes without verification.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: over 50 GB (upgrade targets)
   - Code: `scenarios/020-SharedMailbox.ps1:62-74`
   - Evidence: Lines 66-69 render '...requires Exchange Online Plan 2 (100 GB + auto-expanding archive), an E3/E5 suite, or a Microsoft 365 Business Basic/Standard/Premium suite (100 GB since Microsoft's summer 2026 packaging update)'. Microsoft's shared-mailbox-specific guidance (About shared mailboxes; Exchange Online limits footnotes) ties the shared-mailbox uplift to 100 GB specifically to an Exchange Online Plan 2 license (or E3/E5, i.e. Plan-2-bearing suites); Business suites carry the EXO Plan 1 family. The July 2026 mailboxQuotaOverrideGB change is documented in the repo as a user-mailbox quota change -- whether it also lifts a shared mailbox licensed with a Business SKU is not established, and Learn's current text names only Plan 2/E3/E5. If the extrapolation is wrong, the customer buys a Business seat and the shared mailbox stays capped at 50 GB.
@@ -103,6 +129,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 12. [HIGH] 025-NonHumanPremium -- NON_HUMAN_PREMIUM (metrics)
 
 - [ ] **The quoted 'Potential savings' is computed from the account's TOTAL monthly cost (all SKUs) minus EXO Plan 2, but the sentence only names the premium suite(s) and says to switch that suite 'instead' -- on an account also holding other paid SKUs (e.g. Teams Rooms Pro, Copilot, Visio) the number over-states what the literally-described action yields.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: priced, savings > 0 branch
   - Code: `scenarios/025-NonHumanPremium.ps1:47-50`
   - Evidence: Line 47 computes ($ctx.MonthlyCost - $exo2Price) * 12 where MonthlyCost spans every assigned SKU, while the line 49 text reads '...is holding a premium user suite ($premiumNames)... consider switching to Exchange Online Plan 2 ... instead. Potential savings: EUR X/yr'. The whole-account semantics is intentional (026-NonHumanAddon defers on the premise that 025's 'whole-account -> EXO P2 downgrade already absorbs the add-on'), but the prose never states that ALL other licenses on the account are assumed removed, so a reader replacing only the named suite realizes less than the quoted figure.
@@ -111,6 +138,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 13. [HIGH] 026-NonHumanAddon -- NON_HUMAN_ADDON (license-logic)
 
 - [ ] **The rec asserts Power BI licenses 'require an interactive sign-in to use' and books full annual cost at Confidence=High, but a Pro/PPU license on a non-human account is a Microsoft-documented non-interactive pattern (dataset-owner scheduled refresh in shared-capacity workspaces, embedding 'master user' accounts), so the categorical cannot-use premise is licensing-wrong for exactly this SKU family.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: single base rec -- Power BI Pro / Premium Per User leg of the interactive add-on set
   - Code: `scenarios/026-NonHumanAddon.ps1:54-56,66-67,78-80`
   - Evidence: Lines 54-56 put POWER_BI_PRO/POWER_BI_PREMIUM_PER_USER/PBI_PREMIUM_PER_USER in the same 'can never launch' bucket as Copilot/Visio/Project, and line 78 renders 'that require an interactive sign-in to use. A shared, room, or equipment account cannot launch ... Power BI ...' with Savings=full add-on cost (lines 66-67, 79) and Confidence='High' (line 80). Power BI Service consumption by a service-style account needs no ongoing interactive human session and is invisible to activity reports -- the repo itself treats PBI Service usage as unmeasurable elsewhere (095 demotes POWER_BI_PRO/PPU zero-activity findings to Review for that reason), yet 026 claims High-confidence full reclaim on account type alone with no caveat. A sign-in-enabled shared mailbox (the only shared mailboxes this fires on, per the line 17 guard) is precisely the shape of a legacy service account.
@@ -119,6 +147,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 14. [HIGH] 028-DeviceAccount -- DEVICE_ACCOUNT (metrics)
 
 - [ ] **The date labelled 'last sync' is ManagedDeviceOldestSync, which for a multi-device account is the OLDEST device's sync (reads as the fleet's most recent), and for a never-synced device holds the ENROLLMENT date -- so the text asserts a sync that either understates fleet activity or never happened at all.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: deviceFragment, enrolled-devices path (ManagedDeviceCount > 0 with OldestSync present)
   - Code: `scenarios/028-DeviceAccount.ps1:59-63`
   - Evidence: Line 63 renders "$($ctx.ManagedDeviceCount) $deviceWord, last sync $syncDate (${daysSince}d ago)" from OldestSync (lines 59-62). A reader parses 'last sync' as the most recent sync across the account's devices; with 3 devices where one synced yesterday and one 190d ago, the text says 'last sync ... (190d ago)', making an active kiosk fleet look stale. Worse, per the collection contract a never-connected device stores its enrolledDateTime as OldestSync (226-IntuneDeviceStale deliberately renders that case as 'enrolled Xd ago, never connected'), so 028 would print 'last sync <enrollment-date>' for a device that has never synced -- directly contradicting the co-fired 226 wording on the same user.
@@ -127,6 +156,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 15. [HIGH] 028-DeviceAccount -- DEVICE_ACCOUNT (license-logic)
 
 - [ ] **The license-up alternative is a fixed 'Entra ID P1 + MDO P1' pair even though the trigger is an OR -- an account in scope of CA policies only (mdoCount=0) is told to buy MDO P1 it demonstrably does not need, and vice versa.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: pathFragment (CA/MDO scope detected: caCount > 0 OR mdoCount > 0)
   - Code: `scenarios/028-DeviceAccount.ps1:77-82`
   - Evidence: Line 77 gates on `$caCount -gt 0 -or $mdoCount -gt 0`, but line 82 always emits 'license up with Entra ID P1 + MDO P1'. The scopeFragment on line 81 is count-precise (e.g. ' -- in scope of 2 CA policies' with no MDO part), so the same sentence names one gap and then prices two licenses as the remedy -- customer-visible over-purchase advice. The mismatch is aggravated by the license class: a pure INTUNE_A_D account carries no Exchange plan/mailbox, so an MDO P1 purchase can rarely be the right remedy here at all (any mdoCount likely arrives via the domain-scope MDO fallback, not a real per-mailbox policy target -- cross-check how preMdo credits mailbox-less UPNs).
@@ -135,6 +165,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 16. [HIGH] 030-NeverSignedIn -- AUTOMATION_ACCOUNT (metrics)
 
 - [ ] **Because the pattern check runs before the activity check (if/elseif at lines 48/59), a pattern-matching account WITH measured workload activity books full AnnualCost savings while the text asserts only 'No interactive sign-in on record' and discloses none of the activity.**
+  - **Batch: SINGLETON** -- logic/relevance/arithmetic bug; attach to `scenarios/030-NeverSignedIn.ps1`
   - Branch: service-account UPN pattern branch
   - Code: `scenarios/030-NeverSignedIn.ps1:45-58 (ordering vs. 59-76)`
   - Evidence: A scanner@/noreply@ account actively sending mail (EmailSend > 0) matches the UPN regex at line 45 and takes the AUTOMATION_ACCOUNT branch; the elseif that would surface the workload summary (lines 59-76, savings=0/Review) is never reached. The rec text (line 54) contains no activity contrast figures, so a consultant reads it as an idle account and sees Savings = full AnnualCost (line 55) at Tier 1 -- but the account may be a live automation dependency whose reclaim breaks a workflow. This also violates the house convention that enriched scenarios embed inline contrast/volume figures. The branch additionally omits the $policyWarning computed at lines 32-42, so CA/MDO scope is not surfaced on the one branch that books full-cost reclaim at Medium confidence.
@@ -143,6 +174,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 17. [HIGH] 030-NeverSignedIn -- NEVER_SIGNED_IN (metrics)
 
 - [ ] **The claim 'The sign-in record may have expired from Entra logs' is factually wrong and contradicts this file's own corrected retention model documented 20 lines below it.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: activity-detected-despite-no-sign-in (elseif branch)
   - Code: `scenarios/030-NeverSignedIn.ps1:72 (vs. comment at 92-95)`
   - Evidence: Line 72 asserts log expiry as the explanation for a blank sign-in record with observed activity. The file's own comment block (lines 92-95) states the opposite: 'Entra ID stores signInActivity for as long as the user object exists -- it does NOT age out on any retention clock (that ~180-day framing was wrong and has been removed)'. If signInActivity never expires, the truthful explanations for activity-without-sign-in are non-interactive access (SMTP AUTH, delegate access, app tokens) or mail flow that needs no sign-in (the real sample shows 248 emails RECEIVED, which requires no sign-in at all) -- not expired logs. The rubric explicitly flags a file whose text contradicts its own deference/model comments.
@@ -152,6 +184,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 18. [HIGH] 040-Dormant -- AUTOMATION_ACCOUNT / DORMANT_ADMIN (license-logic)
 
 - [ ] **The litigation-hold guard exists only on the base DORMANT branch and SHARED_MBX_CANDIDATE; the three Tier-1 full-savings sub-tag branches (AUTOMATION_ACCOUNT x2, DORMANT_ADMIN) carry no IsLitigationHold check, and because a fired sub-tag REPLACES the guarded base rec (line 233), a hold-bound enabled dormant admin/service account gets 'reassigning the license' / 'converting to a Workload Identity' advice with full AnnualCost savings and zero hold warning -- directly contradicting the file's own comment (lines 102-104) that the base branch was 'the one path in this scenario that was missing the check'.**
+  - **Batch: RC3** -- Missing litigation/retention-hold guard on removal advice
   - Branch: Tier-1 full-savings sub-tag branches (non-admin automation account, pattern-based automation account, dormant admin)
   - Code: `scenarios/040-Dormant.ps1:97-117,147-177,233`
   - Evidence: Lines 97-117 add the hold note + Confidence demotion to the base rec only; lines 142-152 (admin/non-admin automation), 154-165 (pattern), and 166-177 (dormant admin) book Savings=$ctx.AnnualCost with no IsLitigationHold branch. The file's own comments state removing a license from a hold-bound mailbox triggers the 30-day grace-then-permanent-deletion timer, and line 233 discards $baseRec (with its hold text) whenever $hasSubTag is true. 040 requires IsAccountEnabled (line 18), so 010's disabled-account hold handling cannot catch these users.
@@ -160,6 +193,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 19. [HIGH] 040-Dormant -- DORMANT_ADMIN (metrics)
 
 - [ ] **The rec text asserts 'has not signed in for N days (interactive or non-interactive)' where N is the INTERACTIVE dormancy count, but the guard only requires -not HasRecentNonInteractive (a recency-threshold check), so an admin whose last non-interactive sign-in is e.g. 33-60 days old still gets a claim of N=237+ days of total sign-in silence -- a factually wrong customer-facing number.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: dormant admin sub-tag
   - Code: `scenarios/040-Dormant.ps1:166,172`
   - Evidence: Line 166 gates on '-not $ctx.HasRecentNonInteractive' only, never comparing $ctx.DaysSinceNonInteractive to $daysSinceSignIn; line 172 interpolates $daysSinceSignIn (interactive-only) into '(interactive or non-interactive)'. The tenant demonstrably has this shape: base DORMANT sample 1 shows 'No interactive sign-in for 138 days ... Last non-interactive sign-in: 2026-06-05 (33 days ago)' and sample 4 shows 280d interactive vs 259d non-interactive -- the same shape on an admin would render a false claim. Real DORMANT_ADMIN sample: 'has not signed in for 237 days (interactive or non-interactive)'.
@@ -169,6 +203,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 20. [HIGH] 050-NoActivity -- NO_ACTIVITY (license-logic)
 
 - [ ] **The E1 downgrade suggestion carries no mailbox-size, litigation-hold, or archive gate, so a user whose observed state the E1 target cannot cover (mailbox >50 GB, active Litigation Hold, or in-place archive) is still told to 'consider replacing with Office 365 E1' with netted savings booked.**
+  - **Batch: RC3** -- Missing litigation/retention-hold guard on removal advice
   - Branch: standard right-size path (recent sign-in, no Cloud PC) that suggests Office 365 E1
   - Code: `scenarios/050-NoActivity.ps1:154-184 (suggestion text at 176; hold check only at 198)`
   - Evidence: Lines 154-184 net only CA (Entra P1) and MDO add-on costs into the E1 comparison; ctx.IsLitigationHold is consulted only in the ELSE (flat-removal) branch at line 198, and ctx.MailboxSizeMB/HasArchiveMailbox are never checked before the E1 text at line 176. Litigation Hold and >50 GB mailboxes require EXO Plan 2 (E3/E5-class), which E1 (EXO P1, 50 GB) does not provide - the sibling downgrade scenario 080-FrontlinePipeline implements exactly these guards (archive GUARD1, storage gate), showing the repo treats them as mandatory for a downgrade target. An E3 user on hold with a 70 GB mailbox and a sign-in 5 days ago gets a non-viable downgrade with 'Potential savings' attached.
@@ -177,6 +212,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 21. [HIGH] 050-NoActivity -- COLD_STORAGE (license-logic)
 
 - [ ] **On a litigation-hold user the scenario emits two contradictory texts in the same report row: the base rec's hold warning says removing the license is not safe and the enabled account 'does not qualify for Inactive Mailbox conversion', while the co-fired COLD_STORAGE rec advises 'converting the mailbox to Shared or Inactive ... and removing the license'.**
+  - **Batch: RC3** -- Missing litigation/retention-hold guard on removal advice
   - Branch: cold-storage escalation co-firing with the litigation-hold flat-removal branch
   - Code: `scenarios/050-NoActivity.ps1:217 (contradicts 199)`
   - Evidence: A user with IsLitigationHold, no recent sign-in, and MailboxSizeMB >10 GB takes both the else-branch (holdWarning appended at line 199, added to results at 207) and the unconditional cold-storage block at 211-219 - COLD_STORAGE has no IsLitigationHold guard, and its 'Inactive' option omits its own prerequisites (an active hold plus account deletion, per this file's own hold warning and 010's INACTIVE_HOLD wording). Both texts render side by side in the user's assessment ('All Tags' segments), so the customer reads 'removal is not safe' and 'consider ... removing the license' about the same mailbox.
@@ -185,6 +221,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 22. [HIGH] 060-AdminReview -- ADMIN_REVIEW (license-logic)
 
 - [ ] **The admin-safe list contains the literal IDENTITY_THREAT_PROTECTION_FOR_EMS_E3, which exists nowhere else in the repo or SKU data; the real SKU is IDENTITY_THREAT_PROTECTION_FOR_EMS_E5, so holders of that pure security add-on fail the safe-list test and are told they carry a productivity license.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: admin-safe SKU filter (feeds every rec branch)
   - Code: `scenarios/060-AdminReview.ps1:20 (filter applied at :29)`
   - Evidence: Repo-wide the only literal is the `_E5` variant: M365SkuData.json:38 (friendly name 'Microsoft Defender Suite for EMS E5'), :674, :923; M365SkuPricing.csv:44; Helpers.psm1:537,643; scenarios 050:44, 140:94, 190:28, 230:62, 280:47 all use `_FOR_EMS_E5`. The `_E3` string appears ONLY in 060-AdminReview.ps1:20. An admin holding EMS E5 + this add-on therefore passes the `-notin $adminSafeSkus` filter (line 29) and the base rec renders 'Admin account carries Microsoft Defender Suite for EMS E5. Consider whether daily productivity work should run from a separate non-admin account.' -- a security-only add-on presented as productivity shelfware; the premise cannot apply (rubric relevance bug class: identity/security license judged on productivity expectations).
@@ -193,6 +230,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 23. [HIGH] 060-AdminReview -- ADMIN_REVIEW (relevance)
 
 - [ ] **Identity/security-only SKUs are missing from the admin-safe list -- ENTRA_SUITE and ENTRA_ID_GOVERNANCE (which lines 38-40 of this same file explicitly classify as PIM/identity licenses) plus the standalone Defender for Endpoint literals WIN_DEF_ATP/MDATP_XPLAT -- so an admin whose only non-safe SKU is one of these fires the 'daily productivity work' rec on a license class with zero productivity apps.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: admin-safe SKU filter vs the file's own $hasPimLicense classification
   - Code: `scenarios/060-AdminReview.ps1:19-29 (contradiction with :38-40; label at :65)`
   - Evidence: Lines 19-27 list ATA/ADALLOM_STANDALONE/ATP_ENTERPRISE/THREAT_INTELLIGENCE but not WIN_DEF_ATP or MDATP_XPLAT (both real user-assignable standalone Defender SKUs per 230-DefenderOverlap's $atomicDefenderAddOns), nor ENTRA_SUITE / ENTRA_ID_GOVERNANCE (real SKUs per M365SkuData.json:1443 addOnBundles and scenarios 200/232). The evaluate block contradicts itself: lines 38-40 treat ENTRA_ID_GOVERNANCE/ENTRA_SUITE as PIM licenses worth retaining, while line 29 counts the same SKUs as 'app-bearing' productivity licenses worth questioning. Rendered failure: an admin holding EMS + Entra Suite gets 'Admin account carries Microsoft Entra Suite. Consider whether daily productivity work should run from a separate non-admin account. PIM activations detected -- retain Entra ID P2.' The >=4-SKU collapse (line 65) additionally labels these '$skuCount paid productivity licenses'.
@@ -201,6 +239,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 24. [HIGH] 070-DuplicateDetection -- DUPLICATE (license-logic)
 
 - [ ] **Two SKUs whose suiteIncludes sets are identical (e.g. M365_BUSINESS_STANDARD + O365_BUSINESS_PREMIUM + SMB_BUSINESS_PREMIUM, all mapped to the same 8 component plans) would each be flagged as 'fully covered by' the other, so the rec advises removing BOTH copies of Business Standard and books BOTH annual costs as savings, when only one can be removed.**
+  - **Batch: SINGLETON** -- logic/relevance/arithmetic bug; attach to `scenarios/070-DuplicateDetection.ps1`
   - Branch: Pass 2 suite-covers-suite when two held partnumbers have identical component sets (mutual coverage)
   - Code: `scenarios/070-DuplicateDetection.ps1:37,46-48,66-81,88-89,98,101`
   - Evidence: The outer parent loop (line 37) never skips a SKU already in $alreadyFlagged, and the inner skip (line 48) only prevents re-flagging the same otherSku. Trace with SkuList=[A,B], identical sets: parent A flags B (line 78), then parent B still runs and flags A -- text becomes 'B (fully covered by A); A (fully covered by B)', self-contradictory, and line 88 sums both prices into Savings. Verified the identical sets exist in the shipped data: M365SkuData.json lines 678, 707, 719 carry byte-identical component arrays for the three Business Standard partnumbers -- a legacy+modern partnumber co-hold during CSP/NCE migration is exactly the population 070 targets. Latent in the reference tenant (0 mutual firings among the 6 DUPLICATE hits), but the prose and money are wrong by construction if it fires.
@@ -209,6 +248,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 25. [HIGH] 080-FrontlinePipeline -- FRONTLINE_RESCUE (license-logic)
 
 - [ ] **The CA/Entra-P1 netting assumes the CURRENT suite is the source of the user's Entra P1, but four of the ten premiumSuites (ENTERPRISEPACK, ENTERPRISEPREMIUM, ENTERPRISEPREMIUM_NOPSTNCONF, O365_BUSINESS_PREMIUM) bundle no AAD_PREMIUM -- for those holders the netting understates 'Potential savings' and can produce a false 'would also require compliance add-ons ... negating the cost benefit' BLOCKED claim.**
+  - **Batch: RC4** -- Wrong consolidation target for held SKU family/variant
   - Branch: archive rescue path -- compliance add-on netting (RESCUE text and the negated-savings BLOCKED variant)
   - Code: `scenarios/080-FrontlinePipeline.ps1:70-81 (rendered at :85 and :96; premiumSuites list :26-27)`
   - Evidence: Lines 72-74 add the AAD_PREMIUM price whenever ctx.CaPolicies is non-empty, regardless of which suite is held. Verified in M365SkuData.json suiteIncludes: ENTERPRISEPACK/ENTERPRISEPREMIUM/ENTERPRISEPREMIUM_NOPSTNCONF (lines 667-669) and O365_BUSINESS_PREMIUM (line 707) contain no AAD_PREMIUM, while SPB/SPE_E3/MICROSOFT365_E3 (lines 720-723) do. A downgrade from Office 365 E3/E5 or Business Standard does not strip a P1 entitlement the suite never provided (the user's CA coverage is licensed from elsewhere or is a separate 110-ComplianceGaps matter), so the euro figure in the line 85 text is too low and the line 96 'negating the cost benefit' assertion can be outright false. O365_BUSINESS_PREMIUM also lacks ATP_ENTERPRISE, so the MDO leg (lines 75-77) is misattributed for Business Standard holders too (it is correct for the O365 E3/E5 suites, which carry ATP_ENTERPRISE post-July-2026).
@@ -217,6 +257,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 26. [HIGH] 080-FrontlinePipeline -- FRONTLINE_BLOCKED (license-logic)
 
 - [ ] **'Reducing device count first would open the path to F3' is wrong advice -- F3 grants zero desktop Office rights, so reducing from N dedicated PCs to 1 still leaves an F3-incompatible user; the file's own standard branch says F3 'will deactivate Office on all PCs/Macs'.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: multi-PC BLOCKED (>1 Office activation)
   - Code: `scenarios/080-FrontlinePipeline.ps1:129 (contradicts :183 and :218)`
   - Evidence: Line 129 implies that fewer dedicated-PC activations make F3 suitable. But the standard branch's own note (line 183) and rec text (line 218) state F3 deactivates Office on ALL PCs/Macs -- i.e. the F3 path opens only by eliminating desktop Office use entirely, not by reducing activation count. A customer could consolidate a user to one PC per this advice and still face a licensing-breaking downgrade (the exact violation 082 exists to flag).
@@ -225,6 +266,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 27. [HIGH] 080-FrontlinePipeline -- FRONTLINE (license-logic)
 
 - [ ] **The standard E3/E5-to-F3 rec books gross savings and surfaces no MDO loss even when the user is in MDO policy scope, although every source suite now bundles MDO P1 and M365 F3 does not -- inconsistent with this same file's RESCUE branch, which nets MDO cost off the identical ctx.MdoCoverageNonBuiltIn signal.**
+  - **Batch: RC5** -- Entitlement-aware guard routes covered user to unqualified removal
   - Branch: standard F3/F1 recommendation (final branch, clean web/mobile-only path)
   - Code: `scenarios/080-FrontlinePipeline.ps1:215-224 (note builder :169-206; contrast RESCUE netting :75-80)`
   - Evidence: Verified in M365SkuData.json: SPE_F1 suiteIncludes (line 727) has AAD_PREMIUM but no ATP_ENTERPRISE, while ENTERPRISEPACK/SPE_E3/MICROSOFT365_E3/SPB all carry ATP_ENTERPRISE (July 2026 packaging). So an MDO-covered user downgraded E3->F3 keeps CA (P1 in F3) but loses Defender for Office 365 -- yet the note builder (lines 169-206) mentions only E5 DLP workloads, and the Medium-confidence path books the full price delta as confirmed Savings (line 223). The RESCUE branch (lines 75-80) nets and names this exact MDO add-on cost, so the file applies two different netting standards to the same coverage signal; the standard branch's quoted euro figure is overstated for MDO-covered users and the 'both options' compliance context is missing.
@@ -233,6 +275,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 28. [HIGH] 080-FrontlinePipeline -- FRONTLINE_BLOCKED (license-logic)
 
 - [ ] **The rec tells the customer 'Migrating or removing the archive first would open the path to F3', but this branch only fires when the PRIMARY mailbox is >= 45 GB, which is more than 20x over F3 Exchange Kiosk's 2 GB limit -- removing the archive cannot open any path to F3.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: archive mailbox present AND primary mailbox >= 45000 MB (no-rescue BLOCKED path)
   - Code: `scenarios/080-FrontlinePipeline.ps1:107 (gate at :57, contradicted by own storage guard at :150-153)`
   - Evidence: The rescue gate at line 57 requires MailboxSizeMB null or < 45000; the fall-through BLOCKED branch (lines 104-109) therefore always has a non-null primary mailbox >= 45000 MB. The scenario's own GUARD 4 (lines 150-153) silently disqualifies any user with mailbox > 2048 MB from F3. Yet line 107 blames only the archive and offers archive migration/removal as the remediation that 'would open the path to F3' -- a customer following it would spend effort migrating an archive and still be blocked by a ~45 GB primary mailbox that F3 Kiosk cannot hold.
@@ -242,6 +285,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 29. [HIGH] 080-FrontlinePipeline -- FRONTLINE_BLOCKED (license-logic)
 
 - [ ] **'F3 only provides VDI shared-device rights' is a false licensing claim, stated twice, and it contradicts this file's own GUARD 3 text which says Windows Enterprise is included in F3.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: multi-PC BLOCKED (>1 Office activation) and the standard-rec Windows caveat note
   - Code: `scenarios/080-FrontlinePipeline.ps1:129, :187 (contradicts :142)`
   - Evidence: Microsoft Learn (Windows Commercial Licensing overview) states Windows Enterprise E3 in Microsoft 365 F3 'has all the OS features, and most of the cloud services and use rights, included with regular Windows Enterprise E3' -- the exclusions are SA-benefit items (MDOP, Windows LTSC, Autopatch), not local/dedicated-device rights; F3 subscription activation steps a local Windows Pro device up to Enterprise. In the line 129 context (Office activations) the claim is doubly wrong: F3 includes no desktop Office rights in ANY form (VDI or local) -- the repo's own 082-FrontlineComplianceBreach is built on 'F-series only entitles web/mobile apps'. Line 142 in the same file says F3 includes 'Windows Enterprise, Intune, and Entra ID P1', directly contradicting lines 129/187.
@@ -250,6 +294,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 30. [HIGH] 090-TeamsUnbundling -- TEAMS_UNBUNDLING (metrics)
 
 - [ ] **"Shows 0 Teams activity" is asserted from TeamsTotal (chat + private chat + 1:1 VoIP/video calls + meetings), which structurally excludes PSTN calling -- so on Teams-Phone-bearing suites (SPE_E5, ENTERPRISEPREMIUM, ENTERPRISEPREMIUM_NOPSTNCONF are all in the trigger list) a user whose only Teams usage is PSTN telephony reads a false zero-activity statement and is offered a no-Teams switch that would strip their working phone line.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: savings branch (priced no-Teams target) -- the "shows 0 Teams activity" claim
   - Code: `scenarios/090-TeamsUnbundling.ps1:10,26-34,63-64`
   - Evidence: Verified TeamsTotal composition at modules/UserContext.psm1:189 (TeamsChatMsg + TeamsPrivateMsg + TeamsCalls + TeamsMeetings); the context pack and the repo's own 105-TeamsPhone work establish that Teams activity 'Call Count' is VoIP/video, NOT PSTN, and that PSTN truth lives in the getPstnCalls profile (tenant.PstnCallProfile). 090 never consults PstnCallProfile even when PstnData loaded, and 105/106 run AFTER 090 (Priority 105/106 > 90) so no deference can save it. A desk-phone-style E5 user (PSTN calls daily, no chat/meetings) fires this rec with a factually wrong premise.
@@ -259,6 +304,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 31. [HIGH] 091-TeamsStandaloneShelfware -- TEAMS_STANDALONE_SHELFWARE (license-logic)
 
 - [ ] **The demotion branch attributes account-wide email/web/OneDrive activity to 'the bundled Exchange Online Kiosk mailbox, Office for the Web, or OneDrive' and asserts 'Full removal would also remove mailbox/web/file access' -- both false for the most common real-world holder of this SKU, the EEA pairing of a no-Teams suite plus standalone Teams.**
+  - **Batch: SINGLETON** -- logic/relevance/arithmetic bug; attach to `scenarios/091-TeamsStandaloneShelfware.ps1`
   - Branch: bundled-activity else-branch (Tier 2 / Review / savings=0)
   - Code: `scenarios/091-TeamsStandaloneShelfware.ps1:43,50-52`
   - Evidence: The gate at line 43 reads ctx.EmailTotal/ctx.UsesWeb/ctx.ODTotal, which are per-USER metrics from the Graph usage reports (UserContext.psm1:126-141, 174, 200) -- they cannot distinguish which SKU entitles the activity. A user holding e.g. MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS + Microsoft_Teams_EEA_New (the designed EEA combination; the no-Teams suite lacks TEAMS1 so 070-DuplicateDetection's suite-covers deference at line 34 does not fire) gets mailbox/web/file rights from the suite; the Kiosk mailbox plan is not even the provisioned mailbox next to a higher Exchange plan. For that user the rec text falsely warns that reclaiming the unused Teams standalone would strip mailbox/web/file access, and a valid Tier-1 full reclaim is suppressed to savings=0/Review on a wrong premise. Conservative money direction (no wrong savings booked), but the stated consequence is licensing-incorrect.
@@ -268,6 +314,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 32. [HIGH] 095-Shelfware -- INACTIVE_ADDON (license-logic)
 
 - [ ] **The downgrade prose claims Planner Plan 1 'keeps the licensed web app' / that removing Plan 3/5 'loses only the desktop client', but per current Microsoft Learn the Plan 3/5 vs Plan 1 delta includes major WEB capabilities, not just the desktop client.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: Visio/Project no-desktop-activation branch, priced-downgrade path and its two fallbacks (already-holds-target note, unpriced-target mention)
   - Code: `scenarios/095-Shelfware.ps1:105-117, 134, 139, 142`
   - Evidence: Line 134 text: 'downgrade to $(Resolve-SkuFriendlyName $dgTarget) ..., which keeps the licensed web app'; line 139: 'removing this plan loses only the desktop client'; line 142: 'a downgrade to ... (keeps web-based use)'; comment lines 106-111 asserts 'the desktop client is the ONLY licensing delta between ... Project Plan 3/5 and Planner Plan 1 (verified against Microsoft Learn 2026-07-04)'. Verified 2026-07-09 against learn.microsoft.com/project-for-the-web/project-architecture-overview (plans table: Roadmap = Read-Only on Planner Plan 1 vs Available on Plan 3/5; Project Online = 'Team member access' on Plan 1 vs full on Plan 3/5) and the Microsoft Project Online service description (Plan 5-only web features: portfolio analysis and prioritization, demand management/request workflow, resource capacity planning). A PROJECTPREMIUM (Plan 5) holder using Project Web App portfolio features who acts on option (1) loses those capabilities despite the text presenting the downgrade as desktop-only loss; the claim is accurate only for the VISIOCLIENT->VISIOONLINE_PLAN1 pairing. The mapping itself (line 113-117) also offers Plan 5 holders only Plan 1, never the intermediate Plan 3 right-size.
@@ -276,6 +323,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 33. [HIGH] 095-Shelfware -- INACTIVE_ADDON (metrics)
 
 - [ ] **Web-only add-ons VISIOONLINE_PLAN1 and PROJECTESSENTIALS fall through to the generic 'no app/SharePoint activity detected' text at High confidence and full-cost savings, although their actual workloads (Visio web app, Project Web App task updates) are invisible to the reports this tool collects -- the exact rationale this same file uses to demote Power BI and Visio Plan 2 to Review.**
+  - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: Generic 'other expensive SKUs' branch, non-Power-BI else path (High confidence, full-cost savings)
   - Code: `scenarios/095-Shelfware.ps1:158-181 (esp. 163-164, 172-174)`
   - Evidence: ExpensiveStandalone (modules/Helpers.psm1:648-663, read during this review) includes VISIOONLINE_PLAN1 (line 650) and PROJECTESSENTIALS (line 653); neither is in $shelfwareProductMap (095 line 41-43) nor the PBI list (line 169), so both hit line 173's 'Add-on license assigned but no app/SharePoint activity detected.' with Confidence='High' and Savings=full annual cost (line 174). The file's own comments concede the blind spot: lines 87-90 ('this codebase does not collect a dedicated Visio/Project activity report that would surface web-only usage') and lines 160-162 (PBI demoted to Review because its Service usage is unmeasured). A user active only in Visio for the web or in Project Web App task updates shows zero UsesDesktop/UsesWeb/UsesMobile/SPTotal (Visio and PWA are not in the M365 Apps usage report; the SharePoint report counts file actions), so the zero the sentence quotes is an unmeasured-zero for these two SKUs, yet the text asserts High confidence with no verify caveat. The comment at 158-159 even names 'Project Online Essentials' as landing here without acknowledging the mismatch, and never mentions VISIOONLINE_PLAN1 at all.
@@ -284,6 +332,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 34. [HIGH] 100-CopilotAdoption -- COPILOT_WATCHLIST (metrics)
 
 - [ ] **WATCHLIST asserts 'zero Copilot activity' as measured fact without consulting the $copilotMeasured guard, so on a run where the beta Copilot report failed to download every workload-active Copilot holder is labeled a non-adopter.**
+  - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: WATCHLIST (zero Copilot, active workloads)
   - Code: `scenarios/100-CopilotAdoption.ps1:131-145 (guard unused; defined at 106, used only at 123)`
   - Evidence: $copilotMeasured is computed at line 106 with an explicit comment (lines 101-105) that a failed download makes $copilotActive indistinguishable from genuine non-use, but only the RECLAIM branch (line 123) checks it. The else-branch at lines 131-145 fires whenever $copilotActive is false and workloads are active, and its text (line 143) states 'assigned with zero Copilot activity ... Candidate for enablement/training before reclaiming. At-risk spend: ...' -- a genuinely active Copilot user gets publicly named a training candidate on unmeasured data. Savings=0 limits money damage, but the zero is asserted, not verified, violating the pack's unmeasured-zero rule.
@@ -293,6 +342,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 35. [HIGH] 105-TeamsPhone -- TEAMS_PHONE (license-logic)
 
 - [ ] **Holders of MCOTEAMS_ESSENTIALS ('Teams Phone with Calling Plan') are told 'no Microsoft Calling Plan detected' even though their SKU bundles the Microsoft 365 Domestic Calling Plan (MCOPSTN1) at service-plan level.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: Teams Phone without calling plan (base rec, lines 41-47)
   - Code: `scenarios/105-TeamsPhone.ps1:42-44 (SKU sets consumed at :12-19)`
   - Evidence: MCOTEAMS_ESSENTIALS is in teamsPhoneSkus (modules/Helpers.psm1:665-667) but its bundled calling plan is invisible to the SKU-level callingPlanSkus check (lines 17-19), so line 42's condition ($hasTeamsPhone -and -not $hasCallingPlan) is true and line 44 emits a factually false premise. Verified on Microsoft Learn licensing-service-plan-reference: MCOTEAMS_ESSENTIALS = 'Teams Phone with Calling Plan', service plans MCOPSTN1 + MCOEV. The repo's own M365SkuData.json:391 names it 'Teams Phone with Calling Plan'. The identical text fired on 22 users in the reference tenant; the pack cannot show how many hold this SKU, but any holder gets a wrong statement.
@@ -302,6 +352,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 36. [HIGH] 105-TeamsPhone -- TEAMS_PHONE_RIGHTSIZE (license-logic)
 
 - [ ] **Rooms/equipment accounts are told they 'only need' the Shared Devices license (MCOCAP), but Microsoft does not support Shared Devices licensing on Teams Rooms hardware -- the correct room-device target is Teams Rooms Basic/Pro, and the repo's own rulepack says exactly that.**
+  - **Batch: RC4** -- Wrong consolidation target for held SKU family/variant
   - Branch: Non-human MCOEV right-size -- room/equipment sub-population
   - Code: `scenarios/105-TeamsPhone.ps1:24, 32-36`
   - Evidence: Line 24 fires the branch for $ctx.IsRoomOrEquipment; line 35 asserts one target for all non-human types. Microsoft Learn (Teams Phone licensing) assigns 'Microsoft Teams Shared Device' to common-area telephone accounts and 'Teams Rooms Pro' to Teams Rooms accounts; LOA_RulePack_M365.json:2027-2049 states 'Teams Shared Devices licenses are not supported on Teams Rooms devices... assign Teams Rooms Basic/Pro instead', so the tool contradicts its own rulepack for the room case while booking High-confidence savings. The phrasing 'non-human accounts only need... Savings: X' is also directive, violating the advisory-tone house rule ('may be a candidate for...'). Branch fired 0 users in the reference tenant, but the text must still be right when it does fire.
@@ -310,6 +361,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 37. [HIGH] 105-TeamsPhone -- CALLING_PLAN_SHELFWARE (metrics)
 
 - [ ] **On the fallback basis the rec books full annual calling-plan cost at Confidence='High' from '0 Teams calls', a metric the file's own comment concedes is VoIP/video 1:1 participation and NOT a PSTN measure -- a PSTN-only caller renders as shelfware.**
+  - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: TeamsCalls fallback basis (PstnData unavailable)
   - Code: `scenarios/105-TeamsPhone.ps1:74-75 vs 62-65, savings/confidence at 91-92`
   - Evidence: Lines 62-65 state: 'ctx.TeamsCalls is the Teams activity report's 1:1 Call Count (VoIP/video participation), NOT a PSTN metric, so the two genuinely diverge'. Yet lines 74-75 use TeamsCalls==0 as $noPstnCalls and lines 91-92 emit the same High-confidence, full-savings rec on that basis. A desk-phone user who places only calling-plan PSTN calls (which per the project's Learn-verified semantics are not in the 1:1 Call Count) shows 0 Teams calls and has the plan's full annual cost claimed as savings. House pattern for an unavailable authoritative source is demote to Review/savings=0 with a verify note (100-Copilot CopilotData, 095 activations); this fallback is the live path on every tenant that has not re-consented CallRecords.Read.All. The rendered text honestly says 'Teams calls', but the sentence still implies the calling plan is unused, which the quoted number cannot establish. 0 firings in the reference tenant.
@@ -318,6 +370,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 38. [HIGH] 106-PstnCallingPlanRightsize -- PSTN_RIGHTSIZE (metrics)
 
 - [ ] **On a -ReportPeriod D180 run the text claims '0 international in D180' while the underlying getPstnCalls query is hard-capped at 90 days, overstating the observation window in the anti-conservative direction (a user whose international call was 4 months ago reads as confirmed domestic-only for 180 days).**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: both rec branches — the 'in $reportPeriod' window claim inside $callCtx
   - Code: `scenarios/106-PstnCallingPlanRightsize.ps1:77,79`
   - Evidence: Line 77 takes $tenant.ReportPeriod verbatim; line 79 renders 'and 0 international in $reportPeriod'. M365-LOA-v08.ps1 line 52 permits ValidateSet('D7','D30','D90','D180'), and PstnCollection.psm1's Get-PstnCallWindow explicitly caps any longer request at the getPstnCalls 90-day API maximum (verified on Learn: 'fromDateTime and toDateTime values cannot be more than a date range of 90 days'). So the D180 activity window and the 90-day PSTN window diverge, and the sentence attributes the PSTN zero to the longer window. Default D90 runs are accurate; the hedge 'review whether this user needs to place international calls, even occasionally' softens but does not correct the quoted window.
@@ -326,6 +379,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 39. [HIGH] 106-PstnCallingPlanRightsize -- PSTN_RIGHTSIZE (metrics)
 
 - [ ] **The text asserts the user 'placed N domestic PSTN call(s)' but the count includes calls the user RECEIVED: ConvertTo-PstnUserProfile buckets every non-bot getPstnCalls row (user_in, user_out, conf_*, fmc_*) into Domestic/International without filtering by callType, so 'placed' misstates the metric.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: both rec branches (priced downgrade and unpriced GCC Review) via the shared $callCtx string
   - Code: `scenarios/106-PstnCallingPlanRightsize.ps1:79,89,94`
   - Evidence: Line 79 builds $callCtx = "$domesticCount domestic PSTN call(s) and 0 international in $reportPeriod" from $profile.Domestic; lines 89/94 render it as 'but placed $callCtx'. Microsoft Learn (Teams PSTN usage report / callLogRow) confirms getPstnCalls returns inbound rows (user_in = 'the user received an inbound PSTN call'), and PstnCollection.psm1's ConvertTo-PstnUserProfile only skips null-UPN bot rows. A customer cross-checking the TAC PSTN report would see fewer outbound calls than the rec claims. Secondary (conservative, not customer-visible): an inbound international call sets International>0 and suppresses the finding at line 64 even though receiving international calls consumes no plan minutes — a silent false negative.
@@ -335,6 +389,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 40. [HIGH] 110-ComplianceGaps -- CA_MDO_COMBINED / MDO_COMPLIANCE (metrics)
 
 - [ ] **The customer-visible policy count ('covered by N Defender for Office 365 policies ... MDO P1 is required') counts every entry of ctx.MdoPolicyCoverage including 'BuiltInProtection', Microsoft's free built-in preset that applies to all mailboxes and creates no MDO P1 licensing requirement -- inflating the metric that justifies the compliance charge.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: licensed-user MDO gap branches -- the $mdoCount figure quoted in both rec texts
   - Code: `scenarios/110-ComplianceGaps.ps1:96, 112 (vs. the filter at 133-135)`
   - Evidence: Lines 96 and 112 count with only a truthiness filter (`Where-Object { $_ }`), while the same file's B1 unlicensed rewrite (lines 133-135) explicitly filters `$_ -ne 'BuiltInProtection'` -- an internal contradiction proving the author knows the token can appear. Verified cross-file: ExoCollection.psm1:246 adds 'BuiltInProtection' as a per-mailbox coverage source, and M365-LOA-v08.ps1:431 joins ALL sources into the Coverage string that becomes ctx.MdoPolicyCoverage. The gap itself is real (gate at line 87 requires MdoCoverageNonBuiltIn), but a mailbox with 2 real policies + built-in renders 'covered by 3 Defender for Office 365 policies but has no MDO P1 entitlement'. DomainScope:<domain> fallback tokens are also counted as 'policies' though they are domain-level inferences. Fired 0 users in the reference tenant, so no live sample; defect is in the branch text itself.
@@ -343,6 +398,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 41. [HIGH] 110-ComplianceGaps -- CA_COMPLIANCE / MDO_COMPLIANCE / CA_MDO_COMBINED (B1 unlicensed rewrite) (wording)
 
 - [ ] **The rewrite's justification 'Because the account carries no licenses to enforce policies on' is functionally false (CA is enforced at every sign-in and MDO filters the mailbox's mail flow regardless of the user's license state -- the gap is contractual, not enforcement), and 'the realistic remediation is to exclude it from the policy scope' drops the house advisory framing and presents removal of a security control's coverage as the settled decision.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: unlicensed-user text rewrite for the three CA/MDO tags
   - Code: `scenarios/110-ComplianceGaps.ps1:140`
   - Evidence: Line 140: a reader can parse the sentence as 'these policies are not in effect on this account', which is wrong for both CA (an unlicensed member/service account still signs in and is challenged/blocked by CA) and MDO (Safe Links/Safe Attachments/Anti-Phish act on mail flow to the mailbox). Every licensed-branch text in this file uses 'Review whether X or Y is the appropriate action'; this branch alone asserts 'the realistic remediation is...', violating the advisory-tone rule, and excluding an active unlicensed account from CA scope is a potential security regression presented without a hedge. Fired 0 users in the reference tenant (all three CA/MDO tags at 0), so no live sample.
@@ -351,6 +407,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 42. [HIGH] 116-CloudLicensingHealth -- TRIAL_LICENSE (metrics)
 
 - [ ] **On a SKU with mixed trial + paid subscriptions the rec asserts to EVERY holder that their license 'is on a trial subscription' and quotes a countdown that can belong to the paid subscription, not the trial.**
+  - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: base rec -- IsTrial/NextLifecycle read from tenant CloudLicensingData (per-SKU aggregate)
   - Code: `scenarios/116-CloudLicensingHealth.ps1:21,27-31,36-37`
   - Evidence: Line 21 keys the finding on $skuData.IsTrial and lines 27-31 compute daysLeft from $skuData.NextLifecycle. Both come from SkuInventory's Cloud Licensing aggregate, which (per modules/SkuInventory.psm1:379-407) sets IsTrial sticky-true when ANY subscription under any allotment of the SKU carries a 'trial' tag -- with NO active-state filter in this path (line 384), unlike Add-SubscriptionToLifecycleMap:23 which deliberately guards 'a lapsed trial next to a live paid sub must not flag the SKU' -- and NextLifecycle is last-wins within an allotment / MIN across allotments regardless of trial-vs-paid. Graph does not attribute seats to subscriptions, so on a tenant holding e.g. 25 trial + 500 paid seats of one SKU, all ~525 holders are told their license is a trial, and the '(N days remaining)' figure may be the paid sub's renewal date (or a lapsed trial's past date, yielding a false '(expired N days ago)' on a fully-paid healthy SKU). The prose presents both the trial premise and the number as per-user fact.
@@ -359,6 +416,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 43. [HIGH] 120-ExoRightSizing -- EXO_RIGHTSIZE (metrics)
 
 - [ ] **The litigation-hold and auto-expanding-archive guards read EXO-only lookups that are silently empty when EXO was not connected, so in a -SkipEXO run a hold-bound Plan 2 mailbox can receive a Medium-confidence, savings-bearing downgrade rec with no 'hold state unmeasured' hedge -- an unmeasured-zero asserted as fact.**
+  - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: main downgrade rec when EXO collection was skipped or failed (-SkipEXO run)
   - Code: `scenarios/120-ExoRightSizing.ps1:8, 58, 67-73, 96-97`
   - Evidence: Line 58 gates on -not $ctx.IsLitigationHold and -not $ctx.AutoExpandingArchive, and line 71 asserts ', no archive mailbox' as measured fact. IsLitigationHold/AutoExpandingArchive are populated from LkpLitigationHold/LkpAutoExpandingArchive, which SkuInventory.psm1 only fills inside 'if ($exoConnected)' (observed at SkuInventory.psm1:650-669; UserContext.psm1:283-285 default them to false/absent). The scenario's DependsOn is ActivityData only (line 8) and the file never checks $tenant.ExoConnected, so it fully evaluates on Graph-report data alone; Litigation/In-Place Hold requires Plan 2, so recommending Plan 1 to a hold-bound mailbox is a compliance regression the text never warns about. Contrast: the data-absent fallback (line 104) does say 'Review size and hold requirements', but the data-present path -- the one that books money -- has no equivalent hedge when hold data specifically is the missing piece.
@@ -367,6 +425,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 44. [HIGH] 125-GuestReview -- GUEST_REVIEW (relevance)
 
 - [ ] **The full-removal branch keeps Confidence='High' and full-AnnualCost savings even when its own context note states the guest 'shows recent M365 workload activity', and it never names the held SKU or the active workloads - so the reader cannot verify that the Teams/SharePoint guest-access premise actually covers what the guest is doing.**
+  - **Batch: SINGLETON** -- logic/relevance/arithmetic bug; attach to `scenarios/125-GuestReview.ps1`
   - Branch: no-dependency full-removal branch, guest with recent activity
   - Code: `scenarios/125-GuestReview.ps1:60,120-127`
   - Evidence: Line 60 adds the activity note; lines 120-127 fire High/full-cost regardless, with no demotion or workload breakdown. Real sample 2 shows exactly this tension: an active guest at EUR104.40/yr flagged High-confidence removal. Per M365SkuPricing.csv, EUR8.70/mo matches STANDARDPACK (O365 E1) but also MCOEV (Teams Phone) and Microsoft_Teams_Premium - for the latter two, 'B2B guests can access shared Teams and SharePoint resources' does not address the entitlement being removed. House convention (activity context in rec text) embeds per-workload volumes elsewhere; here the note is a bare boolean.
@@ -376,6 +435,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 45. [HIGH] 130-LegacyServiceAccount -- LEGACY_SERVICE (wording)
 
 - [ ] **The claim 'legacy protocols do not support MFA or other modern authentication controls' is factually wrong since 2020 and, in a 2026 audit, is contradicted by the very usage being reported -- making the follow-on 'block legacy authentication via Conditional Access' advice a likely no-op for this account.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: base rec -- security note sentence
   - Code: `scenarios/130-LegacyServiceAccount.ps1:71`
   - Evidence: Exchange Online has supported OAuth 2.0 for POP, IMAP, and SMTP AUTH since 2020 (verified on Microsoft Learn: 'Deprecation of Basic authentication in Exchange Online' -- 'In 2020, we released OAuth 2.0 support for POP, IMAP, and SMTP AUTH'), and Basic auth for POP/IMAP was permanently disabled for all tenants by Oct 2022/early 2023. So any POP3/IMAP4 usage observed in the report window today is necessarily a modern-auth (OAuth) client; blocking 'legacy authentication' via CA targets basic auth and would not touch it. The sentence conflates legacy PROTOCOLS with legacy AUTHENTICATION and asserts a capability gap Microsoft's own docs refute -- a consultant deliverable stating this to a security-aware customer is a credibility risk.
@@ -384,6 +444,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 46. [HIGH] 130-LegacyServiceAccount -- LEGACY_SERVICE (license-logic)
 
 - [ ] **Exchange Plan 1 (50 GB, no archive/litigation-hold rights) and Exchange Kiosk (2 GB) are presented as 'may be a better fit' with no check or caveat on mailbox size, archive, or hold status, so the recommended targets may not cover the user's observed usage.**
+  - **Batch: RC3** -- Missing litigation/retention-hold guard on removal advice
   - Branch: base rec -- Exchange Plan 1 / Exchange Kiosk downgrade-target clause
   - Code: `scenarios/130-LegacyServiceAccount.ps1:45-48,71`
   - Evidence: The Evaluate block gates only on IsLicensed/IsAdmin/EmailTotal/EmailApp/AnnualCost (lines 9-16); it never reads ctx.MailboxSizeMB, ctx.HasArchiveMailbox, or ctx.IsLitigationHold (all exist on UserContext, modules/Classes.psm1:124-128), and the rendered text carries no capacity or hold qualifier. A 60 GB or hold-bound mailbox on E3 cannot move to EXO Plan 1, and the Kiosk alternative's 2 GB ceiling is unmentioned even though sibling 205-ExchangeKiosk gates the same target on <2 GB and sibling 120-ExoRightSizing gates its P1 target on no archive/hold. The rubric requires downgrade targets to cover observed usage (mailbox size vs target quota, archive rights).
@@ -392,6 +453,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 47. [HIGH] 135-ForwardingMailbox -- FORWARDING_MAILBOX (license-logic)
 
 - [ ] **When the forward target is internal, the rendered rec first states the Mail Contact conversion 'does not apply', then unconditionally appends compWarning/holdWarning sentences that warn about the consequences of 'Converting to a Mail Contact' -- a self-contradiction inside one customer-facing text.**
+  - **Batch: SINGLETON** -- logic/relevance/arithmetic bug; attach to `scenarios/135-ForwardingMailbox.ps1`
   - Branch: internal-forward variant of both branches (compliance + litigation-hold notes appended)
   - Code: `scenarios/135-ForwardingMailbox.ps1:42,56,68,75,83`
   - Evidence: Line 68 sets the internal action clause to 'the free Mail Contact conversion does not apply -- review whether this mailbox is still needed rather than treating it as a direct reclaim.' But lines 75 and 83 append $compWarning ('Converting to a Mail Contact would remove it from policy scope -- verify this is acceptable.', line 42) and $holdWarning ('converting to a Mail Contact removes the mailbox/license entirely; doing so before the hold is lifted... permanently deleted.', line 56) regardless of $isExternalFwd. An internal-forward mailbox on litigation hold renders 'the conversion does not apply' followed by a paragraph about what happens if you do that conversion.
@@ -400,6 +462,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 48. [HIGH] 135-ForwardingMailbox -- FORWARDING_MAILBOX (license-logic)
 
 - [ ] **The low-email branch books the user's FULL AnnualCost (entire license stack, including suite workloads like Teams/OneDrive/SharePoint) as reclaimable on an email-only signal, with no check or mention of non-email workload activity or sign-in recency -- an actively-working suite user with a forward-only mailbox gets 'convert to a free Mail Contact' at Medium confidence with their whole E3 cost in the savings column.**
+  - **Batch: RC1** -- Money column contradicts prose (Tier-1 override / hedged branch books full cost)
   - Branch: low-email forward-only branch, external target (Savings = full AnnualCost)
   - Code: `scenarios/135-ForwardingMailbox.ps1:66,80-86`
   - Evidence: Branch 2 (lines 80-86) gates only on EmailIntensity=='Low' and -not DeliverAndForward; unlike branch 1 it has no dormancy/sign-in condition. Line 66 sets $reclaimSavings = $ctx.AnnualCost for any external target, and line 84 books it at Confidence 'Medium'. The rec text ('Mailbox forwards all mail... with low exchange activity (N emails). Converting to a free Mail Contact is an option. Annual cost: EUR X') never acknowledges that the annual cost quoted covers workloads the email signal cannot see. A Mail Contact conversion removes the mailbox/license entirely (the file's own line 56 says so), which would strip Teams/OneDrive from a user who may be actively using them.
@@ -408,6 +471,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 49. [HIGH] 140-SecurityGap -- DEFENDER_REVIEW (license-logic)
 
 - [ ] **The stack sum and 'Defender add-on stack: A + B = EUR X/yr ... Consolidating saves EUR D/yr' prose can include an add-on that is already redundant with the user's own base (ATP_ENTERPRISE next to M365 E3, since MDO P1 ships in the E3 family per July 2026 packaging) and already claimed by 070-DuplicateDetection -- there is no Test-SkuClaimedByPrior guard on stack members, so the same add-on euros can be double-booked and the customer gets contradictory advice ('this SKU is a duplicate, drop it free' vs 'consolidate this SKU into a paid suite').**
+  - **Batch: SINGLETON** -- logic/relevance/arithmetic bug; attach to `scenarios/140-SecurityGap.ps1`
   - Branch: arbitrage rec -- E3 leg, stack cost sum and stack listing
   - Code: `scenarios/140-SecurityGap.ps1:104, 178-185, 195-208 (comment 85-93)`
   - Evidence: Line 104 gates only on ownsCoveringSuite and priorResults SUITE_INVERSION; the per-add-on loop at 178-185 sums every priced member of $userAddOns into $stackAnnual with no claimed-SKU check. The file's own comment block (lines 85-93) acknowledges exactly this double-claim bug class for 230-DefenderOverlap ('firing the arbitrage here on top would double-claim the same add-on euros') yet the guard implemented covers only suite ownership, not prior per-SKU claims. CLAUDE.md records that 230 needed a 070-deference for ATP_ENTERPRISE-next-to-E3 after PR #24 flipped MDO P1 into E3 suiteIncludes; 140's arbitrage reads the same SKU list. Never fired in the reference tenant, so no rendered sample -- text-branch risk only.
@@ -416,6 +480,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 50. [HIGH] 140-SecurityGap -- SECURITY_GAP (license-logic)
 
 - [ ] **Option (2) 'add standalone Defender for Business' is presented as a parallel alternative to option (1) for a gap the text defines as 'no endpoint OR email threat protection', but Defender for Business is endpoint-only -- a customer choosing option (2) still has the email half of the stated gap wide open, and the email-side add-on (standalone Defender for Office 365 Plan 1) is never mentioned.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: base rec -- Business Basic/Standard user with no Defender capability
   - Code: `scenarios/140-SecurityGap.ps1:42`
   - Evidence: Rendered sample (203 real firings) reads '...includes no endpoint or email threat protection. Options: (1) upgrade to Microsoft 365 Business Premium... or (2) add standalone Defender for Business.' Microsoft Learn (defender-business/mdb-overview, mdb-faq) confirms Defender for Business is 'an endpoint security solution... protection from ransomware, malware, phishing, and other threats on devices', and lists 'Defender for Office 365 Plan 1 to protect your organization's email' as a Business Premium capability BEYOND Defender for Business. Nothing in the text warns that option (2) remediates only the endpoint side.
@@ -425,6 +490,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 51. [HIGH] 145-BusinessDowngrade -- BIZ_DOWNGRADE (license-logic)
 
 - [ ] **The scenario enrolls the EEA no-Teams Business Standard variants but always names with-Teams 'Business Basic' (O365_BUSINESS_ESSENTIALS) as the downgrade target, which is the wrong product family for a no-Teams holder and distorts the quoted savings delta.**
+  - **Batch: RC4** -- Wrong consolidation target for held SKU family/variant
   - Branch: EEA / no-Teams Business Standard holder sub-case (latent — 0 fired in reference tenant)
   - Code: `scenarios/145-BusinessDowngrade.ps1:36-40,51`
   - Evidence: BusinessStandardSkus includes 'Microsoft_365_Business_Standard_EEA_(no_Teams)', 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS' and 'Office_365_w/o_Teams_Bundle_Business_Standard' (verified in modules/Helpers.psm1:711-715). For such a holder, line 36 prices the no-Teams Standard SKU while lines 38/51 hardcode the Teams-included Business Basic as target — the rendered text would recommend a downgrade that re-adds bundled Teams the EEA tenant deliberately unbundled (and which new EEA subscriptions generally cannot purchase post-unbundling; the correct target is Business Basic EEA (no Teams)), and the €/mo savings mixes a Teams-excluded price against a Teams-included one. When the mismatch drives the delta <= 0, line 40 silently suppresses a real right-sizing opportunity instead of naming the correct no-Teams target.
@@ -433,6 +499,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 52. [HIGH] 145-BusinessDowngrade -- BIZ_DOWNGRADE (metrics)
 
 - [ ] **The flagship claim 'uses only web/mobile apps (no desktop)' is over-broad: ctx.UsesDesktop only reflects Outlook/Word/Excel/PowerPoint/OneNote, so a user who lives in the Teams DESKTOP client is still told they use 'no desktop' apps.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: main downgrade rec (web/mobile-only path)
   - Code: `scenarios/145-BusinessDowngrade.ps1:35,51`
   - Evidence: The gate at line 35 tests only $ctx.UsesDesktop, which Build-UserContext derives exclusively from the appNames set @('Outlook','Word','Excel','PowerPoint','OneNote') (verified in modules/UserContext.psm1:127-140); Teams desktop usage is tracked in a separate ctx.TeamsUsesDesktop field (UserContext.psm1:246-258) that this scenario never reads. The evidence pack shows exactly this contradictable population: 4 of 5 real samples are heavy Teams users (3589 / 2885 / 5846 Teams actions) being told '(no desktop)'. The downgrade ADVICE remains licensing-correct (Business Basic covers the Teams desktop client), but the sentence is factually deniable by the customer ('I use Teams desktop every day'), undermining report credibility. Suggested wording: 'no desktop Office app usage (Outlook/Word/Excel/PowerPoint/OneNote)'.
@@ -442,6 +509,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 53. [HIGH] 150-CloudPcUtilization -- CPC_LOW_USAGE (metrics)
 
 - [ ] **The sentence 'the user is active in other M365 services' is asserted from sign-in recency, not workload activity, and can render with an empty supporting parenthetical while the tool's own counters show zero activity everywhere.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: zero connected hours / absent-from-report on a non-dormant user (the 'else' of the dormancy test)
   - Code: `scenarios/150-CloudPcUtilization.ps1:93-96,113-116,134-137`
   - Evidence: Lines 113-116 and 134-137 reach the 'active in other M365 services$cpcWlNote' text purely because the user is NOT dormant and HAS a sign-in on record (line 109/130 condition). $cpcWlNote (line 96) is empty when EmailTotal, TeamsTotal and ODTotal are all 0 (lines 93-95) -- e.g. a recently-signed-in user with no measured workload activity, exactly the population 050-NoActivity exists for. The rendered text then claims M365 service activity that the audit's own data contradicts, with no evidence quoted. This is the same bug class as the context pack's 'zero workload activity is the EXPECTED state' example: a factual claim the quoted data does not support.
@@ -450,6 +518,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 54. [HIGH] 150-CloudPcUtilization -- CPC_LOW_USAGE (license-logic)
 
 - [ ] **A hedged 'downsizing or reclaiming may be worth exploring' rec on a Cloud PC with REAL measured usage books the FULL annual SKU cost as Savings, overstating the deliverable's money figure when the presented primary option (downsize to a smaller CPC size) would only yield a delta.**
+  - **Batch: RC1** -- Money column contradicts prose (Tier-1 override / hedged branch books full cost)
   - Branch: measured 1-9.9 connected hours ('elseif ($cpcHours -lt 10)')
   - Code: `scenarios/150-CloudPcUtilization.ps1:118-124`
   - Evidence: Lines 118-124: $rec.Savings = $cpcAnnualCost (full cost of all held CPC SKUs) at Confidence 'Medium', while the text offers 'Downsizing or reclaiming may be worth exploring' -- i.e. the branch itself concedes removal is not the established outcome (the user demonstrably connected). The context pack's savings semantics say Tier 2 = right-sizing delta and a hedged branch should carry Savings=0/Review; here the customer-facing savings column claims 100% reclaim on a license with verified usage. Contrast: the 0-hours branches (lines 106-117) booking full cost is defensible (verified-zero usage); this branch is not.
@@ -458,6 +527,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 55. [HIGH] 150-CloudPcUtilization -- CPC_DORMANT (metrics)
 
 - [ ] **'0/only X connected hours in the last 90 days' hardcodes a 90-day window that (a) does not follow the run's -ReportPeriod and (b) may not match the actual window of the Cloud PC usage source, and it can render self-contradictory prose next to 'last Cloud PC connection N days ago' when N < 90.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: all measured-hours branches (also CPC_NEVER_SIGNED_IN and both CPC_LOW_USAGE texts)
   - Code: `scenarios/150-CloudPcUtilization.ps1:81-83,112,115,122`
   - Evidence: Lines 112, 115, 122 embed the literal 'in the last 90 days' while the orchestrator accepts -ReportPeriod D7/D30/D180 and the Intune/Graph Cloud PC utilization reporting is commonly a shorter fixed window than 90 days -- if the collection window differs, the quoted zero is asserted over a period that was never measured. Additionally, $cpcActivityStr (lines 81-83) can append 'last Cloud PC connection 45 days ago' to the same sentence claiming '0 connected hours in the last 90 days' whenever the hours lookup and the days-since-sign-in lookup come from sources with different windows -- a reader-visible internal contradiction (the recency guard only suppresses <14 days).
@@ -467,6 +537,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 56. [HIGH] 155-UnlicensedData -- UNLICENSED_DATA (license-logic)
 
 - [ ] **The static base text always quotes the mailbox 30-day deletion rule and offers 'convert to a Shared Mailbox' as a remedy even when the only orphaned data is OneDrive, where that option preserves nothing - and all 4 real firings in the reference tenant are exactly this OneDrive-only case.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: base rec, OneDrive-only firing case (hasOrphanedOD true, hasOrphanedMail false)
   - Code: `scenarios/155-UnlicensedData.ps1:47-50`
   - Evidence: Lines 47-50 build $dataDetails conditionally but the sentence body is one fixed string covering both data types and all three options. Every real sample starts 'OneDrive: N MB present...' (no mailbox data), yet tells the customer 'Mailbox data is permanently deleted 30 days after license removal' and lists 'convert to a Shared Mailbox' among the remedies. Shared-mailbox conversion retains Exchange mail/calendar only (learn.microsoft.com/microsoft-365/admin/email/convert-user-mailbox-to-shared-mailbox: 'all of the existing email and calendar information is retained') - it does not touch OneDrive. The OneDrive-appropriate remedies (grant another user access / transfer files, enable Microsoft 365 Archive billing, back up) are not offered as options; Archive billing is mentioned only as background. A customer with the 114 GB OneDrive-only orphan who follows the shared-mailbox option preserves none of the data at risk.
@@ -476,6 +547,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 57. [HIGH] 155-UnlicensedData -- INACTIVE_MAILBOX_FREE (license-logic)
 
 - [ ] **The text asserts as fact that the unlicensed-but-held mailbox 'is also no longer eDiscovery-searchable once the license was removed', but Microsoft's Content Search reference states the opposite for exactly this branch's firing condition (hold placed before license removal).**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: litigation-hold branch, eDiscovery-searchability clause
   - Code: `scenarios/155-UnlicensedData.ps1:33 (comment lines 26-31 encode the same claim)`
   - Evidence: Line 33: '(the mailbox is also no longer eDiscovery-searchable once the license was removed)'. Learn's eDiscovery Content Search feature reference (learn.microsoft.com/purview/ediscovery-content-search-reference, 'Searching disconnected or de-licensed mailboxes') says: 'If you need to preserve the data in a disconnected mailbox so that it's searchable, you must place a hold on the mailbox before removing the license. This preserves the data and keeps the disconnected mailbox searchable until the hold is removed.' This branch only fires when ctx.IsLitigationHold is true, i.e. the hold IS in place - the searchable case. Additionally, Exchange Online refuses to disable a mailbox on litigation hold when the license is removed (learn.microsoft.com/troubleshoot/exchange/user-and-shared-mailboxes/litigation-hold-mailbox-not-turn-into-inactive - the mailbox stays connected in an error state), so the 'no longer searchable' framing overstates the risk. Tag never fired in the reference tenant, so this is latent, but it is a flat customer-facing factual claim contradicted by the most on-point Learn doc.
@@ -484,6 +556,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 58. [HIGH] 160-RoomEquipment -- ROOM_EQUIPMENT (license-logic)
 
 - [ ] **Branch text tells the customer rooms 'typically only need a Teams Rooms license' and steers toward swapping in a Rooms license, contradicting the file's own (correct) branch-1 statement that booking-only resource mailboxes need NO license at all, and never surfaces plain removal as an option.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: licensed resource account holding non-room SKU(s) with NO room-permitted SKU (fallback review branch)
   - Code: `scenarios/160-RoomEquipment.ps1:74-78 (contradicts :13)`
   - Evidence: Line 76 renders: '...Room/Equipment mailboxes typically only need a Teams Rooms license -- consider whether a Teams Rooms license would be a better fit.' Line 13 (same file) correctly states: 'Booking-only resource mailboxes require no license; a Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in with this account.' For a booking-only room holding e.g. standalone EXO P1 or E1, the right outcome is usually removing the paid license with NO replacement; as written, the advice can lead a customer to BUY a Teams Rooms license for a room with no Teams device. Also violates the both-options rule: the cheaper compliance-safe path (remove entirely, license only if a device signs in) exists in this branch's context but is absent. Secondary nit on the same line: 'holds a paid license' is asserted without any price check (detection is deliberately unpriced per lines 33-34).
@@ -492,6 +565,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 59. [HIGH] 170-StorageWarnings -- MAILBOX_STORAGE (license-logic)
 
 - [ ] **The branch recommends 'Adding Exchange Online Archiving' without checking whether the user already holds the archive entitlement: Microsoft 365 Business Premium -- which lands in this branch's 100 GB variant -- already INCLUDES Exchange Online Archiving, so the text tells an SPB user to buy an add-on they own; users with an archive already provisioned (ctx.HasArchiveMailbox) get the same redundant advice.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: EXO Plan 1 / Business 100 GB ceiling branch (both text variants)
   - Code: `scenarios/170-StorageWarnings.ps1:19-36 (text at 33 and 35)`
   - Evidence: Verified on Microsoft Learn (Exchange Online Archiving service description): EOA is an add-on for EXO Plan 1 / Kiosk / Business Basic / Business Standard / O365 E1 / F3, but 'the following plans already include archiving and don't require Exchange Online Archiving as an add-on: Exchange Online Plan 2, Microsoft 365 Business Premium, Microsoft 365 E3/E5, Office 365 E3/E5...'. SPB carries the EXO Plan 1 tier token (EXCHANGESTANDARD) plus the 100 GB Business quota override, so an SPB user at >=90% hits the line 33 text 'Adding Exchange Online Archiving or upgrading to an Exchange Plan 2-bearing suite may be worth considering.' The scenario also never consults ctx.HasArchiveMailbox (the field 080-FrontlinePipeline uses for exactly this), so even a Business Basic/Standard user who already purchased EOA is told to add it. In a license-optimization report, advising purchase of an already-held entitlement is a credibility defect -- it is the same redundancy class 210-ArchiveWaste exists to flag.
@@ -500,6 +574,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 60. [HIGH] 170-StorageWarnings -- ONEDRIVE_STORAGE (metrics)
 
 - [ ] **pctUsed is computed against a hardcoded 1 TB (1048576 MB) but the sentence labels the number '% of the tenant's configured OneDrive limit' -- in any tenant that actually raised the limit (the exact possibility the same sentence acknowledges), the printed percentage is false relative to its own label.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: OneDrive 1 TB ceiling branch
   - Code: `scenarios/170-StorageWarnings.ps1:78,99`
   - Evidence: Line 78 divides ODStorageMB by 1048576; line 99 renders '(${pctUsed}% of the tenant's configured OneDrive limit, default 1 TB, may be raised up to 5 TB for qualifying tenants)'. A 950 GB user in a tenant configured at 5 TB would read '93% of the tenant's configured OneDrive limit' when true consumption of the configured limit is ~19%. The branch's own comment (lines 67-74) concedes the configured ceiling is unknowable from the collected data, so the label asserts precisely what the code admits it cannot know. Mitigations: the trailing 'If the tenant's actual configured limit is at or near this default...' hedge, and the branch never fired in the reference tenant -- but the parenthetical still binds the number to the wrong denominator.
@@ -508,6 +583,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 61. [HIGH] 175-PowerBIReview -- PBI_OVERLAP (license-logic)
 
 - [ ] **The hedge 'Microsoft permits PPU + Pro to coexist intentionally via the PPU add-on billing model -- verify before removing' is inapplicable to the population this branch fires on: the add-on billing model uses a distinct SKU (PBI_PREMIUM_PER_USER_ADDON) that the detection deliberately excludes, so a user matching Path 3 demonstrably holds the FULL PPU SKU, which has no Pro prerequisite and cannot be the add-on arrangement.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: Path 3 (full PPU + standalone Pro overlap); same note also in Path 2
   - Code: `scenarios/175-PowerBIReview.ps1:26, 64, 90`
   - Evidence: $ppuLiterals (line 26) contains only POWER_BI_PREMIUM_PER_USER and PBI_PREMIUM_PER_USER_ADDON's full-SKU sibling PBI_PREMIUM_PER_USER -- the add-on SKU is listed separately in M365SkuData.json:481 as its own product ('Power BI Premium Per User Add-On'). If the coexistence were the deliberate add-on model, the SkuList would carry the ADDON partnumber and this branch would not fire. The caveat therefore invites the consultant to leave a genuinely redundant, double-paid Pro in place on grounds the SKU evidence already rules out. The comment (lines 59-63, 87-89) claims 'we cannot tell from SKU partnumbers alone' -- for the full-PPU-vs-addon distinction, the partnumbers DO tell.
@@ -516,6 +592,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 62. [HIGH] 180-E5VoiceShelfware -- E5_VOICE (license-logic)
 
 - [ ] **The context sentence 'Other Teams activity: N meetings... -- voice specifically is unused.' asserts as fact something the data cannot show, and presents the strongest counter-evidence (active meeting organizing) as reassurance for removing a meetings feature.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: voiceCtx sub-branch: TeamsMeetings>0 or TeamsChatMsg>0 context sentence
   - Code: `scenarios/180-E5VoiceShelfware.ps1:46-49`
   - Evidence: Lines 46-49 build ' Other Teams activity: X meetings, Y chat messages -- voice specifically is unused.' from TeamsMeetings/TeamsChatMsg. 'Voice specifically is unused' is doubly wrong: (a) the only evidence is 0 one-to-one VoIP calls, which says nothing about Audio Conferencing dial-in usage in those very meetings; (b) 'voice' (Phone System/MCOEV) is RETAINED by the target SKU - what the swap removes is meeting dial-in conferencing, so a user with N meetings is exactly the profile most likely to be consuming the entitlement being dropped. A customer acting on this sentence could strip dial-in numbers from an active meeting organizer.
@@ -524,6 +601,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 63. [HIGH] 180-E5VoiceShelfware -- E5_VOICE (metrics)
 
 - [ ] **The rec's premise '0 Teams calls, therefore the without-Audio-Conferencing variant may fit' is built on a metric (Teams 1:1 VoIP/video call count) that does not measure the capability the downgrade removes (Audio Conferencing dial-in for meetings).**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: base rec - the single TeamsCalls==0 gate that admits every finding
   - Code: `scenarios/180-E5VoiceShelfware.ps1:32,55`
   - Evidence: Line 32 gates on ctx.TeamsCalls (Teams activity '1:1 Call Count' = VoIP/video, NOT PSTN, per repo-verified field semantics), and line 55 renders 'but 0 Teams calls in the last 90 days... The No-PSTN variant... may be worth considering.' Verified on Microsoft Learn (licensing-service-plan-reference): SPE_E5_NOPSTNCONF and ENTERPRISEPREMIUM_NOPSTNCONF both still include MCOEV (Microsoft 365 Phone System); the only voice plan absent vs full E5 is MCOMEETADV (Audio Conferencing). 1:1 Teams calls never use Audio Conferencing (they work on any Teams license), so zero 1:1 calls neither confirms the removed entitlement is unused (false positive: a heavy meeting organizer with dial-in participants shows 0 calls and gets flagged) nor does calls>0 mean it is used (false negative: a VoIP caller who never uses dial-in is suppressed at line 32 despite the swap being safe).
@@ -532,6 +610,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 64. [HIGH] 185-BundleConsolidation -- BUNDLE (license-logic)
 
 - [ ] **The rec text labels a no-Teams O365 E3 holder's stack as plain 'O365 E3' and proposes consolidating to with-Teams 'M365 E3' (priced as SPE_E3) -- a target an EEA customer on the unbundled lineup generally cannot purchase net-new since Teams was unbundled, and which silently changes their Teams position.**
+  - **Batch: RC4** -- Wrong consolidation target for held SKU family/variant
   - Branch: E3 trio branch when the held O365 component is the EEA no-Teams SKU O365_w/o_Teams_Bundle_E3 (the only no-Teams variant with a pricing row, per the file's own comment)
   - Code: `scenarios/185-BundleConsolidation.ps1:36,46-58 (text at 56)`
   - Evidence: Line 36 adds 'O365_w/o_Teams_Bundle_E3' to $o365E3Skus precisely so EEA no-Teams tenants match (comment lines 26-28), and lines 29-35 confirm this is the one no-Teams variant that IS priced, so the branch genuinely fires for it. The rendered template (line 56) then reads 'O365 E3 + EMS E3 + Windows E3 = EUR X/mo. M365 E3 is EUR Y/mo -- consolidating to the unified bundle is an option.' For this sub-population the held SKU excludes Teams, the named target (SPE_E3) includes Teams, and the like-for-like consolidation target is Microsoft 365 E3 EEA (no Teams). Money direction is conservative (with-Teams bundle price is higher, understating/suppressing delta), so no inflated savings ship -- but the named advice is not executable as written for the exact population the SKU list was added to cover.
@@ -540,6 +619,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 65. [HIGH] 190-Arbitrage -- E3_TO_E1 (license-logic)
 
 - [ ] **The E3-to-E1 downgrade rec never surfaces or nets the Defender for Office 365 P1 coverage that Office 365 E3 now bundles (July 2026 packaging) and E1 lacks, so in-MDO-scope users get an unqualified downgrade rec with overstated savings.**
+  - **Batch: RC5** -- Entitlement-aware guard routes covered user to unqualified removal
   - Branch: O365 E3 to E1 downgrade branch
   - Code: `scenarios/190-Arbitrage.ps1:69-77`
   - Evidence: Verified in M365SkuData.json: ENTERPRISEPACK suiteIncludes contains ATP_ENTERPRISE (line 667) while STANDARDPACK does not (line 731). The branch (lines 69-77) checks archive, desktop usage, mailbox size and admin status but never reads ctx.MdoPolicyCoverage and the rendered text (all 5 real samples, e.g. 'Mailbox (11225 MB) is under E1's 50 GB limit. A downgrade to Office 365 E1 ... may be worth considering.') mentions only the mailbox. The context pack requires stripped MDO coverage to be surfaced/netted, and sibling 080-FrontlinePipeline already nets CA/MDO add-on cost for the same downgrade motion. Fired on 10 real users.
@@ -549,6 +629,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 66. [HIGH] 190-Arbitrage -- E3_TO_E1 (metrics)
 
 - [ ] **The rendered text asserts '(no desktop activations)' as fact, but the gate is ctx.UsesDesktop from the M365 Apps USAGE report (90-day usage booleans), not the activations report -- a user with desktop Office installed and activated but idle in the window is told, wrongly, that no activations exist.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: O365 E3 to E1 downgrade branch
   - Code: `scenarios/190-Arbitrage.ps1:69,77`
   - Evidence: Line 69 gates on '-not $ctx.UsesDesktop'; I verified modules/UserContext.psm1 lines 121-140: UsesDesktop is set from the M365 Apps usage report's per-app '(Windows)/(Mac)' usage flags, not from the Office activations report (which is a separate ActivationsData-gated source this scenario does not declare in DependsOn, line 7). The claim is printed verbatim on all 10 fired users. A customer spot-checking the activations report against this sentence can find activations that the report claims do not exist.
@@ -558,6 +639,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 67. [HIGH] 190-Arbitrage -- E3_TO_E1 (license-logic)
 
 - [ ] **The branch guards active archive but not Litigation Hold: downgrading a hold-bound E3 mailbox to E1 drops Exchange Online Plan 2 (and E1 carries no EXCHANGE_ARCHIVE), which is what entitles Litigation/In-Place Hold -- the advice would break a legal hold.**
+  - **Batch: RC3** -- Missing litigation/retention-hold guard on removal advice
   - Branch: O365 E3 to E1 downgrade branch
   - Code: `scenarios/190-Arbitrage.ps1:65-70`
   - Evidence: Line 69 checks only $ctx.ArchiveStatus -ne 'Active'; ctx.IsLitigationHold (already used as a hard guard by 010/020/040 under the house rule that license changes on hold-bound mailboxes risk data loss) is never consulted, and the text never mentions hold status. A user on litigation hold with no active archive and web/mobile-only usage passes every gate. Verified in M365SkuData.json line 731 that STANDARDPACK includes neither EXCHANGEENTERPRISE nor EXCHANGE_ARCHIVE; Litigation Hold requires EXO Plan 2 or the Exchange Online Archiving add-on per Microsoft's Exchange Online service description.
@@ -566,6 +648,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 68. [HIGH] 190-Arbitrage -- E3_TO_BP (license-logic)
 
 - [ ] **The E3_TO_BP text claims Business Premium 'offers the same apps with better endpoint security at a lower price', which contradicts this same file's own APPS_ARBITRAGE caveat: BP carries Apps for Business (O365_BUSINESS), which the line-124 text says lacks Shared Computer Activation and advanced Excel/virtualization features.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: M365 E3 to Business Premium branch
   - Code: `scenarios/190-Arbitrage.ps1:102 (contradicted by :124)`
   - Evidence: Line 102 asserts 'the same apps'; verified in M365SkuData.json lines 720-721 that SPE_E3 includes OFFICESUBSCRIPTION (Apps for Enterprise) while SPB includes O365_BUSINESS (Apps for Business). Line 124 of THIS file warns for the identical app swap: 'Apps for Business lacks Shared Computer Activation and a few advanced Excel/virtualization features -- verify no RDS/VDI/shared-computer deployment depends on this before downgrading' -- yet the E3-to-BP move, which performs the same swap, presents it as strictly better/cheaper. The one-sided framing also omits SharePoint Plan 2 -> Plan 1 and the Intune P2/Remote Help/Advanced Analytics components SPE_E3 gained in July 2026 that SPB lacks. Tag never fired in the reference tenant, but the text is live.
@@ -574,6 +657,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 69. [HIGH] 200-EntraP2Downgrade -- ENTRA_P2_DOWNGRADE (metrics)
 
 - [ ] **The rec text asserts 'is not an admin (no PIM) and not in scope for Risk-Based CA' as measured fact, but all three underlying signals soft-fail to empty lookups with no availability gate, so on a run where the roleManagement or CA-policy fetch failed every standalone-P2 holder would receive a downgrade rec built on unmeasured zeros.**
+  - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: base rec (only branch) - premise sentence asserting absence of PIM and Risk-Based CA scope
   - Code: `scenarios/200-EntraP2Downgrade.ps1:36-38,59`
   - Evidence: Scenario has DependsOn=@() (line 5) and gates only on ctx.IsAdmin / ctx.PimEligibleRoles / ctx.PimActiveRoles / ctx.RiskPolicies being empty (lines 36-38); EntraCollection.psm1 lines 102-106 show a failed PIM schedule-instance fetch is caught, logged WARN ('PIM not available'), and leaves the eligible/active lookups empty, and the Get-EntraData return contract carries no PimLoaded/CaLoaded flag (only ManagedDevicesLoaded) - empty-because-failed is indistinguishable from genuinely-no-PIM. This is exactly the P2 justification the finding claims to have ruled out. The rubric requires such branches to demote to Review/savings=0 with a verify note rather than assert confirmed-absence.
@@ -582,6 +666,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 70. [HIGH] 205-ExchangeKiosk -- EXO_KIOSK (license-logic)
 
 - [ ] **The note 'Exchange Kiosk lacks Entra P1 ... and MDO P1 ... -- add to retain coverage' misattributes a pre-existing licensing gap to the downgrade: standalone Exchange Online Plan 1 (EXCHANGESTANDARD) bundles no Entra P1 or MDO P1 either, so the Plan 1 -> Kiosk move neither creates nor worsens the CA/MDO licensing need.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: CA/MDO compliance note appended to the base rec
   - Code: `scenarios/205-ExchangeKiosk.ps1:65-82 (note text at :81, rendered into :87)`
   - Evidence: Lines 65-82 build the note purely from ctx.CaPolicies / ctx.MdoCoverageNonBuiltIn (policy SCOPE, not entitlement). Two failure modes: (a) a user whose only mailbox SKU is EXCHANGESTANDARD is told the KIOSK lacks P1/MDO 'to retain coverage', implying Plan 1 currently licenses that coverage and the downgrade strips it -- it does not, the gap exists today and is 110-ComplianceGaps' finding; a reader may reject a perfectly safe downgrade on this false premise. (b) A real combo like EMS E3 + EXO P1 (EMS supplies Entra P1, EXO P1 the mailbox) still has ctx.CaPolicies non-empty, so the note tells the customer to 'add' Entra P1 they already hold -- the branch never checks whether another held SKU bundles P1/MDO before pricing the add-on. This pattern was correct in 080-FrontlinePipeline (downgrading FROM a premium suite genuinely strips P1/MDO) but does not transfer to a standalone-Exchange source SKU.
@@ -590,6 +675,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 71. [HIGH] 205-ExchangeKiosk -- EXO_KIOSK (metrics)
 
 - [ ] **The client-usage claims rest on the email APP usage report, which is NOT covered by the ActivityData token this scenario gates on -- if that one report fails to download, ctx.EmailApp/EmailClientsStr are empty, every client gate passes vacuously, and the rec asserts 'uses OWA only ... no Outlook desktop client observed in the report period' on unmeasured data while booking real savings at Medium confidence.**
+  - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: base rec -- client-usage claims ('uses OWA only', 'no Outlook desktop client observed')
   - Code: `scenarios/205-ExchangeKiosk.ps1:5,45-51,87`
   - Evidence: DependsOn = @('ActivityData') (line 5), but Helpers.psm1:1010 defines the ActivityData core set as emailActivity/teamsActivity/oneDriveActivity/sharePointActivity only -- the emailAppUsage report is a separate download with no token of its own. UserContext.psm1:227-241 leaves UsesOutlookDesktop=$false and EmailClientsStr='' when the EmailApp lookup row is absent, so lines 45-51 (desktop / mobile-regex / IMAP4 gates) all pass and line 87 renders a confirmed-sounding zero. This is exactly the unmeasured-zero class the engine's token gating exists to prevent (Helpers.psm1's own docstring at :987 even names EXO_KIOSK as a protected scenario, but only for email ACTIVITY, not email APP usage).
@@ -598,6 +684,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 72. [HIGH] 215-WindowsLicenseWaste -- WINDOWS_WASTE (license-logic)
 
 - [ ] **When a Cloud PC dependency is detected the rec demotes to Confidence='Review' but keeps FULL annual cost in Savings, violating the house rule that a hedged/unverifiable branch carries Savings=0 + Review -- and for the actively-used-CPC case the license is near-certainly the required Windows 365 Enterprise prerequisite, so the booked savings are for a removal that is probably invalid.**
+  - **Batch: RC1** -- Money column contradicts prose (Tier-1 override / hedged branch books full cost)
   - Branch: cpcDependencyRisk=true path (Cloud PC actively used, or CPC SKU with unverifiable usage data)
   - Code: `scenarios/215-WindowsLicenseWaste.ps1:24-26,67,70`
   - Evidence: Line 67 books $rec.Savings = $winCost (full annual); line 70 only flips Confidence to 'Review' without zeroing Savings. The comment at lines 24-26 documents this as deliberate ('savings are preserved (not silently dropped)'), but it contradicts the pattern this codebase applies everywhere else (080 Frontline demotes to Review/savings=0 on unknown activations; 100 COPILOT_RECLAIM demotes to Review/Savings=0 on unmeasured Copilot data) and the context-pack savings semantics. A user with a recent CPC connection or non-zero CPC hours needs this exact license class to run Windows 365 Enterprise -- full-cost savings on that row inflate the customer-visible optimization total.
@@ -607,6 +694,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 73. [HIGH] 215-WindowsLicenseWaste -- WINDOWS_WASTE (relevance)
 
 - [ ] **Three of the four matched SKUs are VDA licenses whose designed purpose is Windows virtual-desktop access FROM non-Windows endpoints, so 'zero Windows activations + Mac/mobile activations' is the EXPECTED profile of a correctly-used VDA seat, yet the branch issues a Medium-confidence full-cost removal candidate and its verify note points only at cloud VDI.**
+  - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: base rec when the matched SKU is a VDA-channel SKU (WIN10_VDA_E3, WIN10_VDA_E5, E3_VDA_only)
   - Code: `scenarios/215-WindowsLicenseWaste.ps1:12,16-27,60-71`
   - Evidence: The file's own comment (lines 16-26) states the mechanism: Office inside a VDI session runs under Shared Computer Activation and never shows as a Windows platform activation -- but the guard built from that comment only checks CPC_/Windows_365_ SKUs (line 27). Classic VDA use is on-prem RDS/Citrix/VMware VDI, which has NO tenant-visible signal, and the appended verify note (line 71) says only 'not the VDA/Windows 365 prerequisite for an active Cloud PC or AVD deployment' -- a reader verifying against Cloud PC/AVD inventories would find nothing and remove a license an on-prem VDI user genuinely needs. For the VDA subset this fires on exactly the population the SKU exists for (the rubric's core relevance bug class).
@@ -616,6 +704,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 74. [HIGH] 220-VisioSeeded -- VISIO_SEEDED (metrics)
 
 - [ ] **The rec books the full Plan-1 annual cost as savings on the strength of a SharePoint file-view count that cannot see Visio usage at all: SPViewed is the SharePoint activity report's 'Viewed Or Edited File Count' (any file type, SharePoint sites only), while Visio for the web diagrams are equally saved to OneDrive for Business, so a genuinely active Plan-1 user working out of OneDrive renders 'Low SharePoint activity (0 files in D90)' and gets flagged for full-cost reclaim with no verify note.**
+  - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: single base rec (Visio Plan 1 + seeded suite, SPViewed < 5)
   - Code: `scenarios/220-VisioSeeded.ps1:38,45-46`
   - Evidence: Text (line 45): 'Low SharePoint activity ($($ctx.SPViewed) files in $reportPeriod) suggests the native app may be sufficient. Annual savings: ...' with Savings=$visioAnnual at Confidence='Medium'. SPViewed = SharePoint 'Viewed Or Edited File Count' (UserContext.psm1:207) -- it excludes OneDrive activity and does not isolate Visio files. Microsoft's Visio service description confirms web diagrams save to 'SharePoint or OneDrive for Business'. The code's own comment (lines 29-30) links the dedicated Visio activity report (admin/activity-reports/visio-activity), which the tool does not collect -- no 'visio' report appears anywhere in modules/. Sibling convention exists for exactly this case: 095-Shelfware's Teams Premium branch says 'Attendee-level usage cannot be confirmed with the reports this tool collects -- verify before removing' (095-Shelfware.ps1:69); 220 asserts savings with no such caveat on an equally unmeasured workload.
@@ -624,6 +713,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 75. [HIGH] 225-IntuneShelfware -- INTUNE_SHELFWARE (license-logic)
 
 - [ ] **The one-size text tells EMS / EMS E5 suite holders that 'The MDM/MAM capability is entirely unused -- removing the standalone license ... may be worth considering', but Intune is only one of 3-6 workloads in those suites, and removal would silently strip Entra ID P1/P2 (Conditional Access, PIM), AIP, and (E5) Defender for Identity / MDCA.**
+  - **Batch: RC5** -- Entitlement-aware guard routes covered user to unqualified removal
   - Branch: Branch 1 base text (zero enrolled devices, non-device-only SKU) applied to EMS/EMSPREMIUM suite holders
   - Code: `scenarios/225-IntuneShelfware.ps1:19-21,39`
   - Evidence: The matched-SKU list (line 19) mixes pure-Intune SKUs (INTUNE_A, INTUNE_SMB, INTUNE_P1, INTUNE_EDU) with full EMS suites (EMS, EMSPREMIUM). M365SkuData.json lines 665-666 confirm EMS bundles AAD_PREMIUM + RIGHTSMANAGEMENT and EMSPREMIUM bundles AAD_PREMIUM_P2 + ATA + ADALLOM_S_STANDALONE + RIGHTSMANAGEMENT. Zero enrolled devices proves nothing about the identity/protection components -- an EMS holder may hold it precisely for CA/PIM. The text never surfaces this, never checks ctx.CaPolicies/MatchedScopedCaPolicy, and offers no right-size alternative (EMS -> standalone Entra P1/P2), violating the rubric's 'CA coverage loss must be surfaced' and 'both options visible' rules for the suite case. The evidence pack shows this exact text fired on 2 real users whose held SKU is unknown -- if either holds EMS, this is customer-visible wrong-scoped advice.
@@ -633,6 +723,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 76. [HIGH] 225-IntuneShelfware -- INTUNE_SHELFWARE (metrics)
 
 - [ ] **The branch fires only when userManagedDevices > 0 (line 43 guard), yet the customer-facing text asserts 'Intune device/app management is unutilized' -- directly contradicted by the enrolled managed device(s) the branch itself just verified.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: Branch 2 (devices enrolled >0, web-only M365 app telemetry)
   - Code: `scenarios/225-IntuneShelfware.ps1:43,51`
   - Evidence: An enrolled Intune device receives compliance policies, configuration profiles, update rings, and BitLocker/encryption enforcement regardless of whether the user launches desktop/mobile M365 apps -- device management IS being utilized by definition when devices are enrolled. Likewise 'telemetry shows 100% web-only access' overreaches: the telemetry is M365 app-platform usage flags (UsesDesktop/UsesMobile/UsesWeb), which say nothing about the user signing into and working on their managed Windows device via browser. The closing advice 'Entra ID P1 alone (via Conditional Access) may suffice' compounds it: dropping the Intune entitlement while devices remain enrolled creates an enrolled-device-without-entitlement state, and any compliant-device CA grant requires Intune, so P1-alone cannot replace it for this user shape. Branch did not fire in the reference tenant (both fired users show Branch 1 text), but the static text renders verbatim if it ever does.
@@ -642,6 +733,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 77. [HIGH] 226-IntuneDeviceStale -- INTUNE_DEVICE_NEVER_SYNCED (relevance)
 
 - [ ] **The never-synced branch has no minimum enrollment-age grace period, so a device enrolled days ago (normal shipping/provisioning lag) fires with Confidence='High', full-cost Savings, and prose asserting 'Typically indicates failed provisioning or undelivered hardware'.**
+  - **Batch: SINGLETON** -- logic/relevance/arithmetic bug; attach to `scenarios/226-IntuneDeviceStale.ps1`
   - Branch: all-devices-never-synced branch (allNeverSynced)
   - Code: `scenarios/226-IntuneDeviceStale.ps1:75-95 (esp. 80-82, 86, 91-92)`
   - Evidence: Lines 53/75 gate only on ManagedDeviceNeverSyncedCount >= ManagedDeviceCount with no age check; line 80 computes $daysSinceEnroll but it is never used as a gate, so the rendered text can read 'enrolled 2d ago, never connected. Typically indicates failed provisioning...' with High confidence and Savings=$deviceAnnual (lines 91-92). The sibling 271-NeverActivated applies a 14-day grace period for exactly this premature-zero class; per EntraCollection a just-enrolled device whose lastSync equals enrolledDateTime (normal for a device that has not completed first check-in) is classified NeverSynced, so day-one enrollments qualify. The 'no sync record' fallback (line 82) fires High confidence with no date evidence at all.
@@ -650,6 +742,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 78. [HIGH] 227-IntuneEnrollmentGap -- INTUNE_ENROLLMENT_GAP (license-logic)
 
 - [ ] **The escape hatch 'the device may already be covered by unassigned Intune device licenses in the tenant's license pool' omits the user-affinity condition, so it offers a licensing-invalid out for the very population this scenario fires on.**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: base rec -- pooled-device-license verification clause in the single Text
   - Code: `scenarios/227-IntuneEnrollmentGap.ps1:57 (population gate at :28)`
   - Evidence: Microsoft Learn is explicit: 'Users on devices enrolled with user affinity must have an Intune license assigned. Devices enrolled without user affinity need an Intune device license' (intune/device-enrollment/apple/manage-devices-tokens-apple) and 'If a device is used by more than one user, each device requires a device based software license or all users require a user software license' (intune/fundamentals/licensing/assign-licenses). A pooled device license only covers userless/shared devices. This scenario keys on ctx.ManagedDeviceCount, a per-user device lookup, so flagged devices are user-affiliated by construction -- for a single-user personal device (the common case) a pooled device license does NOT satisfy the requirement, yet the sentence invites the customer to conclude spare device licenses close the gap. The hedge should be conditioned on the device being a shared/userless terminal.
@@ -658,6 +751,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 79. [HIGH] 232-EntraSuiteOverlap -- ENTRA_BUNDLE (metrics)
 
 - [ ] **The Step-Up branch's savings figure counts the retained Entra ID P2's full cost as saved, directly contradicting the same sentence's claim that the Step-Up 'keeps the existing P2 in place'.**
+  - **Batch: SINGLETON** -- logic/relevance/arithmetic bug; attach to `scenarios/232-EntraSuiteOverlap.ps1`
   - Branch: Check 2, no-other-P1-source leg: Step-Up consolidation rec (savings-bearing branch)
   - Code: `scenarios/232-EntraSuiteOverlap.ps1:96-101 (savings math line 97, contradicting text line 100; gate line 96)`
   - Evidence: Line 100's text states the Step-Up add-on 'keeps the existing P2 in place and layers on Suite features', so post-change spend is P2 + Step-Up (only Governance is dropped) and the true annual delta is `(govPrice - stepUpPrice) * 12`. Line 97 instead books `($combinedCost - $stepUpPrice) * 12` = `(p2 + gov - stepUp) * 12`, adding the kept P2's EUR 8.66/mo (EUR 103.92/yr, M365SkuPricing.csv:34) to the rendered 'Potential savings' and to rec.Savings. Example with a future Step-Up price of 4.00: text renders 'Potential savings: EUR 129.12/yr' while the real delta is EUR 25.20/yr; a Step-Up priced ABOVE standalone Governance (a net cost increase) would still render positive savings because the line-96 gate compares combined (14.76) rather than gov (6.10) against the Step-Up price. Currently latent only because M365SkuPricing.csv:80 prices Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2 at 0.00 (routing to the Review fallback) -- the pending CSP price sweep is a tracked follow-up, and the moment that row is priced every rendering of this branch is wrong money. ENTRA_BUNDLE fired 0/3296 in the reference tenant, so no sample exists.
@@ -667,6 +761,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 80. [HIGH] 235-OneDriveKioskWaste -- OD_KIOSK_WASTE (license-logic)
 
 - [ ] **The scenario asserts a 2 GB OneDrive quota (and, in the over-quota branch, that 'new uploads and local sync changes will be rejected by the server') for any user whose EffectiveSkuSet contains SHAREPOINTDESKLESS, but that set is a UNION across all held SKUs -- a user co-holding F3 plus any higher SharePoint/OneDrive entitlement (E1/E3/E5, Business Basic/Standard/Premium, standalone SharePoint or OneDrive plan) still matches, while their real quota is 1 TB+, making both the quota statement and the upgrade advice factually wrong for that population.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: both branches -- the SHAREPOINTDESKLESS gate feeds the asserted '2 GB limit' in the over-quota and approaching-ceiling texts
   - Code: `scenarios/235-OneDriveKioskWaste.ps1:28,46,48`
   - Evidence: Line 28 checks only presence of SHAREPOINTDESKLESS, never absence of SHAREPOINTSTANDARD/SHAREPOINTENTERPRISE/OneDrive-plan tokens. modules/UserContext.psm1 lines 496-509 build EffectiveSkuSet as an additive union of every held SKU plus its suiteIncludes expansion, so a Frankenstein F3+E1 or F3+Business Standard co-hold (exactly the population scenarios 070/115/195 exist for) keeps the Kiosk token alongside the higher plan. OneDrive quota is the highest entitlement, so line 46's 'OneDrive is over the licensed quota -- new uploads and local sync changes will be rejected' would be a false factual assertion, and line 48 would advise 'Upgrading to a license with OneDrive Plan 1 (1 TB)' to a user who already has 1 TB+.
@@ -675,6 +770,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 81. [HIGH] 250-AudioConfShelfware -- AUDIO_CONF_SHELFWARE (metrics)
 
 - [ ] **On a D180 run the PSTN-basis text asserts 'no PSTN usage ... was recorded in the last 180 days' while the getPstnCalls collection window is hard-capped at 90 days, overstating the zero-usage observation window by 2x.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: PSTN-data-available usage context (feeds both the savings-bearing and informational text variants)
   - Code: `scenarios/250-AudioConfShelfware.ps1:57,61`
   - Evidence: Line 57 derives $rpDays by stripping non-digits from $tenant.ReportPeriod ('D180' -> '180') and line 61 splices it into 'was recorded in the last $rpDays days'. But modules/PstnCollection.psm1 Get-PstnCallWindow caps any request >90 days to 90 (lines 45-49, 'getPstnCalls query-range hard limit'), and the orchestrator's ValidateSet (M365-LOA-v08.ps1:52) accepts 'D180' as a legitimate run mode. The fallback branch (line 63) is unaffected because Teams activity reports genuinely follow ReportPeriod. The fix is scenario-local: clamp the quoted window to min(rpDays, 90) when $pstnAvailable, or word it as 'over the audited PSTN window (up to 90 days)'.
@@ -683,6 +779,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 82. [HIGH] 255-E3ToE1Downgrade -- E3_TO_E1 (metrics)
 
 - [ ] **When mailbox size is unmeasured (null), the scenario still fires at Confidence 'Medium' with full savings and simply omits the mailbox clause, recommending a 50 GB plan without any 'verify mailbox size' hedge -- although the user's E3 quota is 100 GB and their actual size is unknown.**
+  - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: base rec, null-MailboxSizeMB path (mailbox gate passes vacuously)
   - Code: `scenarios/255-E3ToE1Downgrade.ps1:22,87-90,100-102`
   - Evidence: Line 22 blocks only when MailboxSizeMB is non-null AND >= 50000, so null passes; lines 87-90 render an empty $mbxNote on null; line 100's fixed prose still pitches 'Exchange Plan 1 (50 GB)' and line 102 keeps Confidence 'Medium' with full delta savings. Sample 1 is a real rendered instance of this path: it has no mailbox clause at all (contrast samples 2-5 which name a size) yet asserts the E1 fit and books €210,24. UserContext.psm1:221 confirms MailboxSizeMB is $null when the mailbox usage report has no row for the user. A 60-90 GB mailbox (legal under E3's Plan 2 quota) would be silently stranded by the recommended downgrade. Rubric: zero/unmeasured values must demote to a verify note, not proceed as confirmed.
@@ -692,6 +789,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 83. [HIGH] 255-E3ToE1Downgrade -- E3_TO_E1 (license-logic)
 
 - [ ] **ENTERPRISEPACK (Office 365 E3) is excluded from the MDO P1 netting/warning branch, but the repo's own SKU data now says ENTERPRISEPACK bundles ATP_ENTERPRISE (July 2026 packaging) while STANDARDPACK does not -- so an MDO-scoped Office 365 E3 user gets an overstated savings figure and zero warning that the E1 downgrade strips their Defender for Office 365 coverage.**
+  - **Batch: RC5** -- Entitlement-aware guard routes covered user to unqualified removal
   - Branch: compliance/add-on netting gate (restricted to SPE_E3 and MICROSOFT365_E3)
   - Code: `scenarios/255-E3ToE1Downgrade.ps1:56-57,64,70-73`
   - Evidence: Line 56-57 comment asserts 'The plain ENTERPRISEPACK (legacy Office 365 E3) does NOT bundle these' and line 64 gates the whole netting block to @('SPE_E3','MICROSOFT365_E3'). But M365SkuData.json:667 lists ATP_ENTERPRISE inside ENTERPRISEPACK's suiteIncludes (July 2026 'MDO P1 into the E3 family' flip, consistent with 070/230's PR #24 handling), and M365SkuData.json:731 shows STANDARDPACK has no ATP_ENTERPRISE. All 5 real samples are ENTERPRISEPACK holders ('Holds Office 365 E3 (€26,22/mo)...') and none carries any compliance note, by construction. Either the JSON or this file's gate is right -- they currently contradict each other, and for any of the 10 fired users with ctx.MdoCoverageNonBuiltIn the printed 'Potential annual savings' is unnetted wrong money. The Entra P1/Intune/AIP exclusion for ENTERPRISEPACK remains correct; only the MDO leg is stale.
@@ -701,6 +799,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 84. [HIGH] 256-ExoOnlyDowngrade -- EXO_ONLY_DOWNGRADE (license-logic)
 
 - [ ] **When the tool's own math shows the downgrade saves nothing or costs MORE (netAnnualSave <= 0 with activations verifiable and no desktop activation), the rec still says 'A standalone <Plan> may be worth reviewing' with no uncertainNote and no hint that the move is uneconomical.**
+  - **Batch: SINGLETON** -- logic/relevance/arithmetic bug; attach to `scenarios/256-ExoOnlyDowngrade.ps1`
   - Branch: hedged Review branch (else-path) when the reason is netDelta <= 0 rather than activation uncertainty
   - Code: `scenarios/256-ExoOnlyDowngrade.ps1:189-200 (esp. 193-197 empty-string fallthrough, 199)`
   - Evidence: Line 189 routes ALL netAnnualSave<=0 cases into the else-branch, but lines 193-197 only populate $uncertainNote for the two activation-uncertainty causes; both remaining $uncertainNote cases render ''. Example: an O365 E1 (STANDARDPACK) user whose hold/archive/mailbox-size pushes the target to Plan 2 -- Plan 2 costs about the same or more than E1, netDelta is ~0/negative, yet the customer reads 'shows activity in email only. A standalone Exchange Online Plan 2 may be worth reviewing. ... Annual cost: EUR X' -- an invitation to review a change the tool computed as pointless. Same for any suite where the compliance add-on netting eats the whole delta: the note says the cost 'has been netted out' but never says the net result is zero-or-negative.
@@ -709,6 +808,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 85. [HIGH] 260-BizPremiumSecurityWaste -- BIZ_PREMIUM_WASTE (license-logic)
 
 - [ ] **M365_DEFENDER_SUITE_BUSINESS is missing from the file's own 'deliberate security investment' suppression list, so an SPB + Defender Suite holder receives BOTH 'downgrade to Business Standard' (base rec) and a rec2 whose entire rationale ('Business Premium already includes Defender for Business and MDO P1 natively') presupposes keeping Business Premium -- mutually contradictory advice from one scenario.**
+  - **Batch: SINGLETON** -- logic/relevance/arithmetic bug; attach to `scenarios/260-BizPremiumSecurityWaste.ps1`
   - Branch: Base downgrade rec co-firing with the Defender Suite add-on rec (rec2)
   - Code: `scenarios/260-BizPremiumSecurityWaste.ps1:30-38,63,67-76`
   - Evidence: Lines 26-29 state that standalone Defender/Entra add-ons stacked on SPB signal deliberate security intent and must suppress the downgrade rec (list at 30-38 even includes the sibling bundle DEFENDER_SUITE_FLW), yet M365_DEFENDER_SUITE_BUSINESS is absent from that list and is instead detected at line 68 to ADD rec2. A customer reading both cards is told to drop the security bundle because Business Premium covers the basics, and simultaneously to drop Business Premium because its security features are unused -- following both strips Defender coverage entirely. Contradicts the file's own deference comment.
@@ -717,6 +817,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 86. [HIGH] 260-BizPremiumSecurityWaste -- BIZ_PREMIUM_WASTE (license-logic)
 
 - [ ] **The full SPB->Business Standard delta is booked as savings with no netting or even mention of the Entra ID P1 (tenant-wide CA) and MDO P1 coverage the downgrade strips; MDO is never mentioned anywhere in the base rec despite rec2 confirming SPB bundles MDO P1 natively.**
+  - **Batch: RC5** -- Entitlement-aware guard routes covered user to unqualified removal
   - Branch: Base downgrade rec (SPB -> Business Standard)
   - Code: `scenarios/260-BizPremiumSecurityWaste.ps1:25,52-64`
   - Evidence: Line 25 filters only scoped-CA users; users credited with tenant-wide include-all CA policies (which require the Entra P1 that SPB bundles) still receive the rec, and line 63 merely disclaims 'tenant-wide (include-all) CA policies, if any, were not evaluated by this check' while line 56/64 books the un-netted full delta. MDO P1 policy scope (ctx.MdoPolicyCoverage) is neither checked nor mentioned -- Business Standard carries no MDO P1, so a user under MDO policy coverage loses protection with zero warning. Rubric: where removal strips CA/MDO coverage the user is in scope of, the add-on cost must be surfaced/netted (080-FrontlinePipeline does exactly this). Whether ctx.CaPolicies/ctx.MdoPolicyCoverage are reliably populated for SPB users depends on the orchestrator pre-pass.
@@ -725,6 +826,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 87. [HIGH] 265-F3ToF1Downgrade -- F3_TO_F1 (license-logic)
 
 - [ ] **The branch the code itself calls unsafe (SharePoint editing that F1's view-only web apps cannot cover) is demoted to Confidence='Review' but still books the full annual downgrade savings, and the rec text never tells the reader WHY the finding is hedged.**
+  - **Batch: RC1** -- Money column contradicts prose (Tier-1 override / hedged branch books full cost)
   - Branch: SPTotal>0 collaboration-activity demotion (Confidence='Review' path)
   - Code: `scenarios/265-F3ToF1Downgrade.ps1:50-52,59-63,68-69`
   - Evidence: Lines 59-63's own comment says real SharePoint activity 'is a signal the user is editing content -- something F1's view-only web apps cannot do -- so demote to Review instead of asserting a clean downgrade', yet line 69 unconditionally sets $rec.Savings = $annualSave. This violates the house rule that a hedged/unverifiable branch carries Savings=0 + Confidence='Review'. Worse, the only place the reader sees the blocking signal is line 50's neutral framing '$($ctx.SPTotal) SharePoint actions' listed under ' Other activity:' (line 52) -- the text presents the very evidence that undermines the downgrade as benign context, and the single rec string (line 68) is identical in both the Medium and Review branches, so a consultant reading the deliverable cannot tell what triggered the hedge.
@@ -733,6 +835,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 88. [HIGH] 275-StandaloneExoShelfware -- EXO_SHELFWARE (metrics)
 
 - [ ] **Rec text asserts zero email activity including 'no ... reads', but the firing gate only checks EmailTotal, which is Send+Receive and deliberately excludes Read Count, so a mailbox that was actively READ during the window (Read Count > 0, sends/receives = 0) is told 'no reads' and flagged Tier 1 / High / full-cost removal.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: base rec (only branch)
   - Code: `scenarios/275-StandaloneExoShelfware.ps1:36,70`
   - Evidence: Line 36 gates on `$ctx.EmailTotal -gt 0` only; Build-UserContext sets `$ctx.EmailTotal = $ctx.EmailSend + $ctx.EmailReceive` (modules/UserContext.psm1:174) while `$ctx.EmailRead` (line 173) is populated but never consulted here. A user who read 500 archived/older emails in the last 90 days with zero new sends/receives passes the gate, and the customer-facing sentence 'zero email activity (no sends, receives, or reads) in the last 90 days' is factually false for them -- an actively-consumed mailbox gets a High-confidence full-removal recommendation. Fix is either to include EmailRead in the zero-activity gate or to drop 'or reads' from the prose (gate fix preferred: reads are genuine usage of a standalone email license). Did not fire in the reference tenant (0/3296), so no live sample, but the code path is unambiguous.
@@ -741,6 +844,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 89. [HIGH] 279-StandaloneAppsReview -- STANDALONE_APPS (metrics)
 
 - [ ] **The rec text asserts '(no desktop activations)' but the code never reads activation data -- the gate is the activity-report usage flag $ctx.UsesDesktop, so a user who HAS activated Office on a PC but was idle in the report window is told, as fact, that they have no desktop activations.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: single base rec (web/mobile-only holder of standalone Apps SKU)
   - Code: `scenarios/279-StandaloneAppsReview.ps1:11,42,52`
   - Evidence: Line 42 gates on `if ($ctx.UsesDesktop) { return $null }` and line 11 declares DependsOn = @('ActivityData') only; the scenario never touches lookups.Activations and never declares ActivationsData, unlike siblings 082/215/270/271 which genuinely measure activations. 'No desktop activations' and 'no desktop app usage in the last N days' are different claims: the first can be false while the code path fires (activated-but-unused desktop install). The activations report is the tool's authoritative activation source and it is not consulted here. Suggested truthful phrasing: 'no desktop app usage detected in the reporting period'.
@@ -749,6 +853,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 90. [HIGH] 280-UsageObservations -- NO_APP_CLIENT (metrics)
 
 - [ ] **The text asserts 'No M365 desktop, web, or mobile app activity detected' as a measured fact, but the platform flags come from the M365 Apps usage report, which is NOT covered by the scenario's DependsOn=@('ActivityData') gate - a failed apps-report download makes this branch fire tenant-wide on unmeasured data.**
+  - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: no desktop/web/mobile app usage but HasAnyActivity (first branch of the app-client block)
   - Code: `scenarios/280-UsageObservations.ps1:69-73`
   - Evidence: UsesDesktop/UsesWeb/UsesMobile are derived solely from Lookups.M365App (UserContext.psm1:111,122-142); Helpers.psm1:1010 defines the 'ActivityData' token as emailActivity/teamsActivity/oneDriveActivity/sharePointActivity ONLY. If the m365App report fails, $app is null for every user, all three Uses* flags are false, HasAnyActivity stays true from email/Teams counts, and line 69's condition passes for every active user - the prose then states a detected zero ('...activity detected') that was never measured, with a speculative delegated-access/forwarding explanation. The rubric's unmeasured-zero class: the branch should carry a 'verify - app usage report unavailable' note in that mode, or the apps report should gate it.
@@ -757,6 +862,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 91. [HIGH] 285-PurviewUnderutilized -- PURVIEW_UNDERUTILIZED (license-logic)
 
 - [ ] **MDO non-built-in policy coverage is presented as an E5-exclusive workload that 'downgrading to E3 would remove' -- stale under the July 2026 packaging where MDO P1 ships inside the E3 family, so custom Safe Links/Safe Attachments/anti-phish coverage survives an E5-to-E3 move (only MDO P2 features are E5).**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: shared $e5Workloads builder (MDO leg) and its 'Downgrading to E3 would remove these capabilities' framing; also the PURVIEW_DLP_EXCLUDED negative list
   - Code: `scenarios/285-PurviewUnderutilized.ps1:77,87-88,213,263`
   - Evidence: Line 77 adds "MDO protection ($($ctx.MdoPolicySummary))" to $e5Workloads; line 88 then renders 'E5 workloads detected for this user: ...; MDO protection (...). Downgrading to E3 would remove these capabilities.' -- wrong for P1-level coverage post-July-2026 (the context pack lists this exact packaging change as a prose-lag bug class). It also feeds the line 213 suppression, so a user whose only 'E5 workload' is MDO P1-level coverage never gets the PURVIEW_DLP_EXCLUDED finding even though E3 would keep that coverage. Line 263's 'no MDO non-built-in protection' bullet in the E5-exclusive negative list carries the same stale premise.
@@ -765,6 +871,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 92. [HIGH] 285-PurviewUnderutilized -- PURVIEW_DLP_EXCLUDED (license-logic)
 
 - [ ] **Lines 83-85 test license-derived Capabilities flags (MdeP2OrBusiness, CloudAppSecurity, DefenderForIdentity) but the rec text calls the result 'E5 workloads detected' / 'workload usage' -- entitlement is being reported as usage, and since every M365 E5 holder is entitled to MDE P2, the justification is circular ('your E5 is justified because you hold E5') and the line 213 suppression makes PURVIEW_DLP_EXCLUDED structurally unreachable for M365 E5 suite users.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: shared $e5Workloads builder (Defender capability legs) and the FIX A suppression it drives
   - Code: `scenarios/285-PurviewUnderutilized.ps1:83-88,90,213,230-257`
   - Evidence: The same Capabilities map is used at lines 40-43 as a pure entitlement gate (eDiscoveryPremium/AuditPremium/InsiderRisk -- activity reports cannot measure these), so Capabilities['MdeP2OrBusiness'] at line 83 is also entitlement, not measured usage. For any SPE_E5/MICROSOFT365_E5 user that passes the line 43 gate, 'Defender for Endpoint P2' is therefore always appended, $e5Workloads.Count is always > 0, line 90's 'No E5-exclusive workload usage detected' can never render for them, and line 213 always suppresses PURVIEW_DLP_EXCLUDED -- the sub-tag's own savings-note machinery (lines 230-257, an E5-to-E3 map) is dead code for exactly the suite holders it targets. The evidence pack shows 0 firings of all four tags on 3,296 users, consistent with over-suppression (though also explainable by tenant posture).
@@ -773,6 +880,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 93. [HIGH] 285-PurviewUnderutilized -- PURVIEW_UNDERUTILIZED (metrics)
 
 - [ ] **ctx.TeamsCalls (Teams activity '1:1 Call Count' = VoIP/video, available on ANY Teams license) is rendered as 'Teams Phone (N calls)' -- presenting non-PSTN calls as evidence of the E5-exclusive Teams Phone workload.**
+  - **Batch: RC6** -- Metric semantics / window mismatch in prose
   - Branch: shared $e5Workloads builder feeding all paths' e5WorkloadNote, plus PATH 1 usageWarning and PURVIEW_DLP_EXCLUDED negative list
   - Code: `scenarios/285-PurviewUnderutilized.ps1:67,103,213,263`
   - Evidence: Line 67 builds "Teams Phone ($($ctx.TeamsCalls) calls)" and line 103 repeats it as 'In use: Teams Phone (N calls)'; the context-pack field semantics state TeamsCalls is VoIP/video 1:1 count, NOT PSTN (PSTN truth = getPstnCalls profile, which the codebase already collects into tenant.PstnCallProfile for 105/106). A user with a handful of ordinary VoIP calls is told their E5 is justified by Teams Phone usage, and the same false positive trips the FIX A suppression at line 213, silently killing an otherwise-valid PURVIEW_DLP_EXCLUDED finding. Conversely line 263 asserts 'no Teams Phone calls' from the same VoIP metric.
@@ -781,6 +889,7 @@ Fix status legend: [ ] open, [x] fixed (PR #). Update this file as fix batches l
 ### 94. [HIGH] 285-PurviewUnderutilized -- PURVIEW_DLP_SCOPE (wording)
 
 - [ ] **The sentence 'No Teams Chat or Endpoint DLP policies detected -- these E5-exclusive workloads justify the compliance premium' parses as a positive claim that the premium IS justified, the opposite of the branch's finding (E5-exclusive DLP is NOT deployed).**
+  - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: E3-tenant-wide-coverage sub-branch (user in scoped policy), with a milder echo in PURVIEW_DLP_OVERLAP
   - Code: `scenarios/285-PurviewUnderutilized.ps1:152,175`
   - Evidence: Line 152: the intended meaning is 'these are the workloads that WOULD justify the premium (and they are absent)', but the surface reading -- especially immediately after naming policies the user IS covered by -- is 'the compliance premium is justified'. This is the same both-ways-parse bug class as the 030 'entire lifetime' wording the context pack cites. Line 175's variant ('these are the premium workloads that justify E5 Compliance') is clearer but shares the ambiguity.
