@@ -107,9 +107,13 @@ function Get-PstnData {
         [System.Collections.Generic.List[string]]$SkippedWarnings,
         [int]$MaxPages = 1000  # safety backstop against a runaway nextLink loop
     )
-    $result = @{ UserPstnProfile = @{}; PstnDataLoaded = $false; RowCount = 0; PageCount = 0 }
+    # PstnWindowDays (RC6 ord 38/39/81): the REAL queried window (min(requested, 90) --
+    # see Get-PstnCallWindow), threaded through to consumers (106, 250) so they never
+    # substitute the raw, unclamped -ReportPeriod day count into customer-facing text.
+    $result = @{ UserPstnProfile = @{}; PstnDataLoaded = $false; RowCount = 0; PageCount = 0; PstnWindowDays = 90 }
     try {
         $window = Get-PstnCallWindow -ReportPeriod $ReportPeriod -Now $Now
+        $result.PstnWindowDays = $window.Days
         Write-Host "  Downloading PSTN call records ($($window.Days)-day window) ..." -ForegroundColor DarkGreen
         $uri = "https://graph.microsoft.com/v1.0/communications/callRecords/getPstnCalls(fromDateTime=$($window.From),toDateTime=$($window.To))"
         $allRows = [System.Collections.Generic.List[object]]::new()

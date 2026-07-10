@@ -74,9 +74,16 @@
         $tgtName   = Resolve-SkuFriendlyName $targetSku
         $srcPrice  = Get-SkuMonthlyPrice $userIntlSku
         $tgtPrice  = Get-SkuMonthlyPrice $targetSku
-        $reportPeriod  = if ($tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
+        # RC6 ord 38: getPstnCalls is hard-capped at 90 days regardless of -ReportPeriod
+        # (Get-PstnCallWindow) -- on a D180 run, the raw ReportPeriod token overstated the
+        # zero-international observation window by 2x. Use the REAL queried window
+        # (threaded through Get-PstnData -> orchestrator -> here), not the request token.
+        $pstnWindowDays = if ($tenant.ContainsKey('PstnWindowDays')) { $tenant.PstnWindowDays } else { 90 }
         $domesticCount = [int]$profile.Domestic
-        $callCtx = "$domesticCount domestic PSTN call(s) and 0 international in $reportPeriod"
+        # RC6 ord 39: ConvertTo-PstnUserProfile buckets every non-bot row (placed AND
+        # received) into Domestic/International without filtering by callType -- "placed"
+        # overclaimed direction the data does not distinguish.
+        $callCtx = "$domesticCount domestic PSTN call(s) recorded (placed or received) and 0 international in the last $pstnWindowDays days"
         $eur = [char]0x20AC
 
         $rec = [Recommendation]::new()
@@ -86,12 +93,12 @@
         if ($srcPrice -gt 0 -and $tgtPrice -gt 0 -and ($srcPrice - $tgtPrice) -gt 0) {
             $save   = [math]::Round($srcPrice - $tgtPrice, 2)
             $annual = [math]::Round($save * 12, 2)
-            $rec.Text = "User holds $srcName ($eur$($srcPrice.ToString('N2'))/mo) but placed $callCtx. Consider whether downgrading to $tgtName ($eur$($tgtPrice.ToString('N2'))/mo) is appropriate -- review whether this user needs to place international calls, even occasionally. Note: getPstnCalls does not report Telstra calling plans. Potential savings: $eur$($save.ToString('N2'))/mo ($eur$($annual.ToString('N2'))/yr)."
+            $rec.Text = "User holds $srcName ($eur$($srcPrice.ToString('N2'))/mo) but has $callCtx. Consider whether downgrading to $tgtName ($eur$($tgtPrice.ToString('N2'))/mo) is appropriate -- review whether this user needs to place international calls, even occasionally. Note: getPstnCalls does not report Telstra calling plans. Potential savings: $eur$($save.ToString('N2'))/mo ($eur$($annual.ToString('N2'))/yr)."
             $rec.Savings = $annual; $rec.Confidence = 'Medium'
         } else {
             # Target plan not in the current price list (e.g. GCC variants): surface the
             # candidate without a euro figure rather than assert an unverifiable number.
-            $rec.Text = "User holds $srcName but placed $callCtx. Consider whether downgrading to $tgtName (the domestic-only equivalent) is appropriate -- review whether this user needs international calling. A savings figure is unavailable because the domestic plan is not in the current price list. Note: getPstnCalls does not report Telstra calling plans."
+            $rec.Text = "User holds $srcName but has $callCtx. Consider whether downgrading to $tgtName (the domestic-only equivalent) is appropriate -- review whether this user needs international calling. A savings figure is unavailable because the domestic plan is not in the current price list. Note: getPstnCalls does not report Telstra calling plans."
             $rec.Savings = 0; $rec.Confidence = 'Review'
         }
         return $rec

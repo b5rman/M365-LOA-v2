@@ -11778,3 +11778,86 @@ Describe 'RC6 -- 150-CloudPcUtilization zero-hours branches (ord 53+55)' {
         $rec.Text | Should -Match 'the user is active in other M365 services \(9 emails\)'
     }
 }
+
+Describe 'RC6 -- 106-PstnCallingPlanRightsize window + direction wording (ord 38/39)' {
+    BeforeAll {
+        $script:s106rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' }
+        function script:New-Rc6Pstn106Tenant {
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+            $t.PstnCallProfile = @{ ('phoneuser@contoso.com') = @{ Domestic = 12; International = 0; Unknown = 0; Total = 12 } }
+            return $t
+        }
+    }
+
+    It 'ord 38: quotes the REAL queried PSTN window, not the raw ReportPeriod, on a D180 run' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN2')
+        $tenant = New-Rc6Pstn106Tenant
+        $tenant.ReportPeriod = 'D180'
+        $tenant.PstnWindowDays = 90   # getPstnCalls hard cap -- the real window regardless of D180
+        $rec = & $script:s106rc6.Evaluate $ctx @{} $tenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'in the last 90 days'
+        $rec.Text | Should -Not -Match 'D180'
+    }
+
+    It 'ord 38: D90 run renders the same 90-day window (regression, byte-stable common case)' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN2')
+        $tenant = New-Rc6Pstn106Tenant
+        $tenant.ReportPeriod = 'D90'
+        $tenant.PstnWindowDays = 90
+        $rec = & $script:s106rc6.Evaluate $ctx @{} $tenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'in the last 90 days'
+    }
+
+    It 'ord 39: describes calls as recorded (placed or received), not asserting direction' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN2')
+        $tenant = New-Rc6Pstn106Tenant
+        $rec = & $script:s106rc6.Evaluate $ctx @{} $tenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'recorded \(placed or received\)'
+        $rec.Text | Should -Not -Match 'but placed'
+    }
+}
+
+Describe 'RC6 -- 250-AudioConfShelfware PSTN window truthfulness (ord 81)' {
+    BeforeAll {
+        $script:s250rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+    }
+
+    It 'PSTN-basis text quotes the REAL queried window, not the raw ReportPeriod, on a D180 run' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'confuser@contoso.com'
+        $ctx.SkuList = @('SPE_E5')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.ReportPeriod = 'D180'
+        $tenant.PstnWindowDays = 90
+        $results = Invoke-Scenarios -Scenarios @($script:s250rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'in the last 90 days'
+        $rec.Text | Should -Not -Match 'in the last 180 days'
+    }
+
+    It 'Fallback (no PstnData) basis still quotes the full ReportPeriod window (regression -- genuinely tracks it)' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'confuser@contoso.com'
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
+        $tenant = New-TestTenantContext   # no PstnData token -> fallback proxy path
+        $tenant.ReportPeriod = 'D180'
+        $results = Invoke-Scenarios -Scenarios @($script:s250rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'in the last 180 days'
+    }
+}

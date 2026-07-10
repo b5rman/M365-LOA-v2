@@ -275,6 +275,9 @@ $TenantContext = @{
     # Empty @{} when PstnData was withheld -- 106 is DependsOn-gated on 'PstnData' so it
     # never reads this on a failed collection.
     PstnCallProfile = $PstnData.UserPstnProfile
+    # Real queried PSTN window (RC6 ord 38/39/81) -- min(requested, 90), never the raw
+    # unclamped -ReportPeriod day count. Consumed by 106 and 250 for window wording.
+    PstnWindowDays  = $PstnData.PstnWindowDays
     # Tenant family & cross-family gates
     TenantFamily    = $_tenantFamily
     E1ToBasicEligible    = ($_stdpackConsumed -gt 0 -and $_combinedArbitrageSeats -le 250)

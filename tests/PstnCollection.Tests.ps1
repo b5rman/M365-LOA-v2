@@ -116,6 +116,34 @@ Describe 'Get-PstnData' {
         $r.UserPstnProfile['a@contoso.com'].International | Should -Be 1
     }
 
+    It 'RC6 ord 38: PstnWindowDays reflects the REAL clamped window, not the raw ReportPeriod, on a D180 request' {
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection { @{ value = @() } }
+        Mock Write-Log  -ModuleName PstnCollection {}
+        Mock Write-Host -ModuleName PstnCollection {}
+        $r = Get-PstnData -ReportPeriod 'D180'
+        $r.PstnDataLoaded  | Should -BeTrue
+        $r.PstnWindowDays  | Should -Be 90 -Because 'getPstnCalls hard-caps any request beyond 90 days'
+    }
+
+    It 'RC6 ord 38: PstnWindowDays matches a D30 request (below the cap, byte-stable common case)' {
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection { @{ value = @() } }
+        Mock Write-Log  -ModuleName PstnCollection {}
+        Mock Write-Host -ModuleName PstnCollection {}
+        $r = Get-PstnData -ReportPeriod 'D30'
+        $r.PstnWindowDays | Should -Be 30
+    }
+
+    It 'RC6 ord 38: PstnWindowDays stays a sane value on a download failure (never $null/absent)' {
+        # Window computation happens before the network call, so a mid-download failure
+        # still leaves PstnWindowDays populated -- consumers (106) never see a missing key.
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection { throw 'simulated 403' }
+        Mock Write-Log  -ModuleName PstnCollection {}
+        Mock Write-Host -ModuleName PstnCollection {}
+        $r = Get-PstnData -ReportPeriod 'D180'
+        $r.PstnDataLoaded | Should -BeFalse
+        $r.PstnWindowDays | Should -Be 90
+    }
+
     It 'Follows @odata.nextLink across pages' {
         $script:pstnCall = 0
         Mock Invoke-GraphWithRetry -ModuleName PstnCollection {

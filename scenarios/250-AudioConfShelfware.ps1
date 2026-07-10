@@ -55,10 +55,17 @@
         $e5Name = Resolve-SkuFriendlyName $userE5
         $e5Price = Get-SkuMonthlyPrice $userE5
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+        # RC6 ord 81: getPstnCalls is hard-capped at 90 days regardless of -ReportPeriod
+        # (PstnCollection.psm1 Get-PstnCallWindow) -- on a D180 run the PSTN-basis sentence
+        # falsely claimed a 180-day zero-usage window when the real evidence only covers 90.
+        # Use the REAL queried window (threaded via Get-PstnData -> orchestrator), not the
+        # raw ReportPeriod token. The ActivityData-based fallback genuinely follows
+        # -ReportPeriod, so it keeps using $rpDays unchanged.
+        $pstnWindowDays = if ($tenant -and $tenant.ContainsKey('PstnWindowDays')) { $tenant.PstnWindowDays } else { 90 }
         # State the actual evidence basis: on the PSTN log the user may legitimately have
         # organized VoIP meetings -- the claim is zero PSTN usage, not zero meetings.
         $usageCtx = if ($pstnAvailable) {
-            "no PSTN usage (no calling-plan calls and no Audio Conferencing dial-in) was recorded in the last $rpDays days"
+            "no PSTN usage (no calling-plan calls and no Audio Conferencing dial-in) was recorded in the last $pstnWindowDays days"
         } else {
             "organized 0 meetings and made 0 Teams calls in the last $rpDays days"
         }
