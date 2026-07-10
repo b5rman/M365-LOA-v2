@@ -141,6 +141,7 @@ Describe 'Get-PstnData' {
         Mock Write-Host -ModuleName PstnCollection {}
         $r = Get-PstnData -ReportPeriod 'D30'
         $r.PstnWindowDays | Should -Be 30
+        $script:capturedUri | Should -Match 'fromDateTime=.+,toDateTime=.+\)'
         $script:capturedUri -match 'fromDateTime=([^,]+),toDateTime=([^)]+)\)' | Out-Null
         $from = [datetime]::Parse($Matches[1], [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
         $to   = [datetime]::Parse($Matches[2], [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
