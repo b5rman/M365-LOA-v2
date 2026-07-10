@@ -543,7 +543,19 @@ App registration\
 
 ## Version
 
-Current: **v0.9.11**
+Current: **v0.9.12**
+
+### v0.9.12 — Assessment-quality review report (docs only)
+
+A full-catalog review of all 66 scenarios' customer-facing assessment content on three
+dimensions — relevance, license logic, and metric truthfulness — grounded in real rendered
+texts and per-tag firing counts from a 3,296-user reference-tenant run, with every
+CRITICAL/HIGH/MEDIUM finding adversarially verified and all CRITICALs hand-verified
+against source. Results tracked in [ASSESSMENT-QUALITY-REVIEW-2026-07.md](ASSESSMENT-QUALITY-REVIEW-2026-07.md):
+**183 confirmed findings (7 CRITICAL / 87 HIGH / 85 MEDIUM / 4 LOW)** plus 89 unverified
+LOW-severity observations and 24 refuted claims listed for transparency. Fix status is
+tracked per finding via checkboxes in that file; remediation lands in subsequent
+root-cause-batched releases. No code changes in this version.
 
 ### v0.9.11 — "Never Signed In" evidence sentence no longer reads as its own contradiction
 
