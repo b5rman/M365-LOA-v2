@@ -75,8 +75,17 @@
         if ($isM365Family) {
             $absorbedAddons = $paidAddons
         } else {
+            # Resolve each held add-on through SkuCoverageAliases before the membership check
+            # (same idiom as 195/070) so an add-on held under an alias part number (e.g.
+            # WIN_DEF_ATP vs DEFENDER_ENDPOINT_P2) still matches the target's canonical SuiteIncludes
+            # entry rather than being silently dropped from the absorbed set (CodeRabbit, self-review).
             $targetIncludes = @($tenant.SkuData.SuiteIncludes[$e5Target])
-            $absorbedAddons = @($paidAddons | Where-Object { $targetIncludes -contains $_ })
+            $aliases085 = if ($tenant.SkuData -and $tenant.SkuData.SkuCoverageAliases) { $tenant.SkuData.SkuCoverageAliases } else { @{} }
+            $absorbedAddons = @($paidAddons | Where-Object {
+                $sku = $_
+                $canonical = if ($aliases085.ContainsKey($sku)) { $aliases085[$sku] } else { $null }
+                ($targetIncludes -contains $sku) -or ($canonical -and $targetIncludes -contains $canonical)
+            })
             if ($absorbedAddons.Count -lt 1) { return $null }
         }
 
