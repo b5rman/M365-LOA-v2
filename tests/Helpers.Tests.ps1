@@ -1167,3 +1167,33 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price increases' {
         $script:prices['INFORMATION_PROTECTION_COMPLIANCE'] | Should -Be ([decimal]10.40)
     }
 }
+
+Describe 'Get-ComplianceNettingAddon (RC5 single source of truth for MDO/Entra-P1 netting legs)' {
+    BeforeAll {
+        # populate module-scoped $script:SkuData so Get-SkuMonthlyPrice returns real prices
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue | Out-Null
+    }
+    It 'MDO leg alone returns the ATP_ENTERPRISE price and the canonical MDO label (guards the historical wrong-product drift)' {
+        $r = Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg $true
+        (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') | Should -BeGreaterThan 0   # not vacuously 0==0
+        $r.MonthlyAddon | Should -Be (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+        $r.MonthlyAddon | Should -Not -Be (Get-SkuMonthlyPrice 'MDE_LITE') # must NOT price Defender for Endpoint
+        $r.DepParts     | Should -Be @('Defender for Office 365 coverage (MDO P1)')
+    }
+    It 'CA leg alone returns the AAD_PREMIUM price and the Entra ID P1 label' {
+        $r = Get-ComplianceNettingAddon -AddCaLeg $true -AddMdoLeg $false
+        $r.MonthlyAddon | Should -Be (Get-SkuMonthlyPrice 'AAD_PREMIUM')
+        $r.DepParts     | Should -Be @('Conditional Access (Entra ID P1)')
+    }
+    It 'Both legs sum the two prices and return both labels in CA-then-MDO order' {
+        $r = Get-ComplianceNettingAddon -AddCaLeg $true -AddMdoLeg $true
+        $r.MonthlyAddon | Should -Be ((Get-SkuMonthlyPrice 'AAD_PREMIUM') + (Get-SkuMonthlyPrice 'ATP_ENTERPRISE'))
+        $r.DepParts     | Should -Be @('Conditional Access (Entra ID P1)', 'Defender for Office 365 coverage (MDO P1)')
+    }
+    It 'Neither leg returns a typed [decimal] 0 and an empty label set (so Math.Max([decimal]0,..) stays decimal)' {
+        $r = Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg $false
+        $r.MonthlyAddon | Should -Be ([decimal]0)
+        $r.MonthlyAddon.GetType().Name | Should -Be 'Decimal'
+        @($r.DepParts).Count | Should -Be 0
+    }
+}

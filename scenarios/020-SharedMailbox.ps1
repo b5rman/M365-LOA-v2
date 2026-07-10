@@ -74,21 +74,24 @@
             return $results.ToArray()
         }
 
-        # MDO coverage - needs license for protection
-        # Guard: must be checked BEFORE the active-archive branch would be skipped by returning
-        # here. A mailbox with an active in-place archive also needs the archive-preserving
-        # license (Plan 2, or Plan 1 + Archive add-on) -- that requirement supersedes the
-        # cheaper "swap to standalone MDO P1" math, which would silently drop archive access.
-        # Defer to the active-archive branch below when both conditions are true.
-        $hasDefenderForO365 = ($ctx.EffectiveSkuSet.Contains("ATP_ENTERPRISE") -or $ctx.EffectiveSkuSet.Contains("THREAT_INTELLIGENCE") -or
-                               $ctx.EffectiveSkuSet.Contains("MDO_P1_FLW") -or $ctx.EffectiveSkuSet.Contains("MDO_P2_FLW"))
-        if ($ctx.MdoCoverageNonBuiltIn -and -not $hasDefenderForO365 -and $ctx.MdoSharedDomainOk -and $ctx.ArchiveStatus -ne 'Active') {
+        # MDO coverage -- keeping Defender for Office 365 protection requires an MDO-bearing
+        # license on the mailbox. This branch fires whether the coverage comes from a standalone
+        # MDO P1 add-on OR is bundled in a suite the mailbox already holds (E3/E5 family, SPB):
+        # in BOTH cases removing the current license drops the mailbox out of MDO scope, so it
+        # must be routed here (to the netted right-size / both-options rec), NOT to the Tier-1
+        # "safe to remove" fall-through. That mis-route was the CRITICAL RC5 defect -- a suite
+        # already carrying ATP_ENTERPRISE was previously excluded via a -not $hasDefenderForO365
+        # clause and booked as a full-cost removal with no MDO caveat.
+        # Guard: an active in-place archive also needs the archive-preserving license (Plan 2,
+        # or Plan 1 + Archive add-on) -- that requirement supersedes the "swap to standalone
+        # MDO P1" math, so defer to the active-archive branch below when ArchiveStatus is Active.
+        if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoSharedDomainOk -and $ctx.ArchiveStatus -ne 'Active') {
             $mdoP1Cost = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
             $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX'
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
-            $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection. Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$($ctx.MdoUpnNote)"
+            $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but sits within the scope of $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }), and keeping that protection requires an MDO-bearing license on the mailbox. Both directions are worth reviewing -- if this mailbox does not need Defender for Office 365 coverage, consider whether the license can be removed (the mailbox would then fall out of MDO scope); if the coverage should be retained, consider a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) in place of the current license so protection continues at lower cost. Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$($ctx.MdoUpnNote)"
             # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
             # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
             $rec.Savings    = [math]::Max([decimal]0, $userAnnualCost - $mdoP1Annual)

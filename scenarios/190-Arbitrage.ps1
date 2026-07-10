@@ -70,12 +70,32 @@
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 45000) {
                 $o365E3Price = Get-SkuMonthlyPrice "ENTERPRISEPACK"
                 $o365E1Price = Get-SkuMonthlyPrice "STANDARDPACK"
-                $o365E3Save = [math]::Round(($o365E3Price - $o365E1Price) * 12, 2)
+                $o365Delta = $o365E3Price - $o365E1Price
+                # Office 365 E3 (ENTERPRISEPACK) bundles Defender for Office 365 P1
+                # (ATP_ENTERPRISE, July 2026 packaging); Office 365 E1 does not. If this user is
+                # in non-built-in MDO policy scope, the downgrade strips that coverage -- net a
+                # standalone MDO P1 add-on out of the delta (mirrors 255-E3ToE1Downgrade's
+                # ENTERPRISEPACK leg and 080's FRONTLINE_RESCUE). Priced via the shared
+                # Get-ComplianceNettingAddon helper (MDO P1 == ATP_ENTERPRISE, single source of
+                # truth). ENTERPRISEPACK does NOT bundle Entra P1/Intune/AIP, so only the MDO
+                # leg applies here; the ENTERPRISEPACK SKU itself establishes the entitlement,
+                # so MdoCoverageNonBuiltIn (in-scope coverage) is the only additional gate.
+                $o365Net = Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg ([bool]$ctx.MdoCoverageNonBuiltIn)
+                $o365MdoAddon = $o365Net.MonthlyAddon
+                $o365E3Save = [math]::Max([decimal]0, [math]::Round(($o365Delta - $o365MdoAddon) * 12, 2))
                 if ($o365E3Save -gt 0) {
+                    $mdoNote = if ($o365MdoAddon -gt 0) {
+                        " Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which E1 does not, and this user appears to be in MDO scope; the replacement MDO P1 add-on cost ($([char]0x20AC)$($o365MdoAddon.ToString('N2'))/mo) has been netted out of the savings figure below. Review whether any Safe Links / Safe Attachments / anti-phishing dependency exists before downgrading."
+                    } else {
+                        " Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which E1 does not. Review whether any Safe Links / Safe Attachments / anti-phishing dependency exists before downgrading."
+                    }
+                    $o365MonthlyShown = [math]::Round($o365Delta - $o365MdoAddon, 2)
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'E3_TO_E1'
-                    $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop activations). Mailbox ($($ctx.MailboxSizeMB) MB) is under E1's 50 GB limit. A downgrade to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) may be worth considering. Potential savings: $([char]0x20AC)$(([math]::Round($o365E3Price - $o365E1Price, 2)).ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
-                    $rec.Savings = $o365E3Save; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                    $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop activations). Mailbox ($($ctx.MailboxSizeMB) MB) is under E1's 50 GB limit. A downgrade to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) may be worth considering.$mdoNote Potential savings: $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
+                    $rec.Savings = $o365E3Save
+                    $rec.Confidence = if ($o365MdoAddon -gt 0) { 'Review' } else { 'Medium' }
+                    $rec.Tier = 2
                     $results.Add($rec)
                 }
             }

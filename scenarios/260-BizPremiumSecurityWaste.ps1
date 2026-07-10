@@ -57,11 +57,28 @@
 
         if ($annualSave -le 0) { return $null }
 
+        # Downgrading Business Premium to Business Standard strips coverage SPB bundles that
+        # Business Standard does not: Microsoft Entra ID P1 (which any Conditional Access policy
+        # this user is in scope of relies on) and Defender for Office 365 P1 (MDO). Where the
+        # user demonstrably depends on either, net the replacement add-on out of the delta so
+        # the savings figure reflects the true reclaim (priced via the shared
+        # Get-ComplianceNettingAddon helper). This only ADDS cost on a POSITIVE signal
+        # (ctx.CaPolicies non-empty / ctx.MdoCoverageNonBuiltIn) -- it never asserts absence,
+        # so it composes with the data-availability gating above (RC2's territory).
+        $addCa  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
+        $addMdo = [bool]$ctx.MdoCoverageNonBuiltIn
+        $netInfo = Get-ComplianceNettingAddon -AddCaLeg $addCa -AddMdoLeg $addMdo
+        $compAddon = $netInfo.MonthlyAddon
+        $netAnnualSave = [math]::Max([decimal]0, [math]::Round(($delta - $compAddon) * 12, 2))
+        $complianceNote = if ($compAddon -gt 0) {
+            " This user appears to depend on $($netInfo.DepParts -join ' and '), which Business Standard does not include; the replacement add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below."
+        } else { "" }
+
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, and Entra ID P1. However, no managed devices were found and no Conditional Access policy scoped to this user was detected -- tenant-wide (include-all) CA policies, if any, were not evaluated by this check. If the security and device management features are not planned, Business Standard may provide sufficient functionality. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
-        $rec.Savings = $annualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found and no Conditional Access policy scoped to this user was detected. If the security and device management features are not planned, Business Standard may provide sufficient functionality.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+        $rec.Savings = $netAnnualSave; $rec.Confidence = if ($compAddon -gt 0) { 'Review' } else { 'Medium' }; $rec.Tier = 2
         $results.Add($rec)
 
         # Defender Suite for Business add-on on top of Business Premium

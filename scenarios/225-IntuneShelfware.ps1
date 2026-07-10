@@ -20,6 +20,12 @@
         $matchedIntuneSkus = @($ctx.SkuList | Where-Object { $_ -in $intuneStandaloneSkus })
         if ($matchedIntuneSkus.Count -eq 0) { return $null }
         $hasDeviceLicenseOnly = ($matchedIntuneSkus.Count -eq 1 -and $matchedIntuneSkus[0] -eq 'INTUNE_A_D')
+        # EMS / EMS E5 are SUITES -- Intune is only ONE of several workloads. Distinguish them
+        # from the standalone per-user Intune license so the "remove the license" advice does not
+        # read as dropping only Intune when it would actually strip the suite's identity and
+        # information-protection workloads (Entra ID P1/P2, AIP, and on E5 Defender for Identity
+        # and Defender for Cloud Apps).
+        $matchedEmsSuite = @($matchedIntuneSkus | Where-Object { $_ -in @('EMS','EMSPREMIUM') })
 
         # Require Intune capability to be present (INTUNE_A_D may not register IntunePlan1, so
         # admit it explicitly so device-license shelfware is still flagged).
@@ -35,10 +41,22 @@
             $rec = [Recommendation]::new()
             if ($hasDeviceLicenseOnly) {
                 $rec.Text = "User holds a per-device Intune license but has 0 enrolled devices. The device account or shared/kiosk terminal may have been retired -- review whether the license can be released."
+            } elseif ($matchedEmsSuite.Count -gt 0) {
+                $emsName = if ($matchedEmsSuite[0] -eq 'EMSPREMIUM') { 'Enterprise Mobility + Security E5' } else { 'Enterprise Mobility + Security E3' }
+                $bundleNote = if ($matchedEmsSuite[0] -eq 'EMSPREMIUM') {
+                    'Entra ID P1 and P2 (Conditional Access, Privileged Identity Management, Identity Protection), Azure Information Protection P1, Microsoft Defender for Identity, and Microsoft Defender for Cloud Apps'
+                } else {
+                    'Entra ID P1 (Conditional Access) and Azure Information Protection P1'
+                }
+                $rec.Text = "User holds $emsName but has 0 enrolled devices, so its Intune (MDM/MAM) workload appears unused. $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite would strip that identity and information-protection coverage too, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim."
             } else {
-                $rec.Text = "User holds a standalone Intune/EMS license but has 0 enrolled devices. The MDM/MAM capability is entirely unused -- removing the standalone license or enrolling devices may be worth considering."
+                $rec.Text = "User holds a standalone Intune license but has 0 enrolled devices. The MDM/MAM capability is entirely unused -- removing the standalone license or enrolling devices may be worth considering."
             }
             $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
+            # EMS/EMS E5 removal is genuinely conditional on the identity/security workloads also
+            # being unused -- demote to Review. Set AFTER the Medium assignment above so it is
+            # not overwritten.
+            if ($matchedEmsSuite.Count -gt 0) { $rec.Confidence = 'Review' }
             $results.Add($rec)
         } elseif ($managedDevicesLoaded -and $userManagedDevices -gt 0 -and -not $hasDeviceLicenseOnly -and -not $ctx.UsesDesktop -and -not $ctx.UsesMobile -and -not $ctx.TeamsUsesDesktop -and -not $ctx.TeamsUsesMobile -and ($ctx.UsesWeb -or $ctx.TeamsUsesWeb)) {
             # Tier 2: devices ARE enrolled (verified via ManagedDevicesLoaded), but user never
