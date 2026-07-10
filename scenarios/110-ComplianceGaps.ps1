@@ -93,7 +93,11 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'CA_MDO_COMBINED'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
             $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
-            $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ }).Count
+            # RC6 ord 40: BuiltInProtection is Microsoft's free, automatic preset applied to
+            # every mailbox -- it creates no MDO P1 licensing requirement, so it must not
+            # inflate the count used to justify buying the add-on (mirrors the exclusion
+            # already applied at :134 and in 010/028/030/040/135/271).
+            $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
             $rec.Text = "User is targeted by $caCount Conditional Access and $mdoCount Defender for Office 365 policies but has no Entra ID P1 or MDO P1 entitlement. Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo) and MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo) are required -- combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr. Review whether assigning the required licenses or excluding this user from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $combinedAnnual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
@@ -109,7 +113,8 @@
             $mdoP1Cost = Get-SkuMonthlyPrice "ATP_ENTERPRISE"; $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'MDO_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
-            $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ }).Count
+            # RC6 ord 40: see the CA_MDO_COMBINED branch above -- BuiltInProtection excluded.
+            $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
             $rec.Text = "Mailbox is covered by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) but has no MDO P1 entitlement. MDO P1 is required ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) -- note that M365 E3/E5, Office 365 E3/E5, and Business Premium already include MDO P1 (the E3 suites as of Microsoft's summer 2026 packaging update). Review whether assigning MDO P1 or excluding this mailbox from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $mdoP1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)

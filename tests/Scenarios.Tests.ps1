@@ -3724,8 +3724,13 @@ Describe 'Scenario evaluation -- 170-StorageWarnings' {
             $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'ONEDRIVE_STORAGE' }
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match 'configured OneDrive limit'
-            $rec.Text | Should -Match 'may be raised up to 5 TB'
+            # RC6 ord 60: the percentage is always computed against a hardcoded 1 TB, so it
+            # must be labelled against that default, never against "the tenant's configured
+            # limit" (which may genuinely differ if the tenant raised it -- the same
+            # sentence's own hedge acknowledges that possibility, contradicting the label).
+            $rec.Text | Should -Match '% of the 1 TB default'
+            $rec.Text | Should -Not -Match "% of the tenant's configured"
+            $rec.Text | Should -Match 'raise this default up to 5 TB'
         }
 
         It 'E3/E5 holder gets the admin-setting remedy, not the retired OneDrive Plan 2 SKU name' {
@@ -11449,5 +11454,203 @@ Describe 'RC1 -- 150-CloudPcUtilization downsize delta (ord 54)' {
         $low.Savings | Should -Be $expectedDelta -Because 'the unpriced SKU contributes 0 (conservative), never an invented figure'
         $low.Confidence | Should -Be 'Medium'
         $low.Text | Should -Match 'not in the price catalogue and is not included in this delta' -Because 'a partial delta must not silently narrate away the unquantified configuration'
+    }
+}
+
+# ============================================================
+# RC6 2026-07 -- metric semantics / window mismatch in prose
+# ============================================================
+Describe 'RC6 -- 110-ComplianceGaps BuiltInProtection count (ord 40)' {
+    BeforeAll {
+        $script:s110rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
+        $script:rc6Tenant110 = New-TestTenantContext
+    }
+
+    It 'MDO_COMPLIANCE excludes BuiltInProtection from the quoted policy count' {
+        # BuiltInProtection is Microsoft's free, automatic preset that applies to every
+        # mailbox -- it creates no MDO P1 licensing requirement. Counting it inflates the
+        # number used to justify the add-on purchase.
+        $ctx = New-BaseUserContext
+        $ctx.MdoPolicyCoverage = 'BuiltInProtection; SafeLinks:Default; AntiPhish:Default'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s110rc6) -Context $ctx -TenantContext $script:rc6Tenant110
+        $mdo = $results | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' }
+        $mdo | Should -Not -BeNullOrEmpty
+        $mdo.Text | Should -Match 'covered by 2 Defender' -Because 'BuiltInProtection is not a licensable policy'
+        $mdo.Text | Should -Not -Match 'covered by 3 Defender'
+    }
+
+    It 'CA_MDO_COMBINED excludes BuiltInProtection from the quoted policy count' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $ctx.CaPolicies = 'Require MFA'
+        $ctx.MatchedScopedCaPolicy = $true
+        $ctx.MdoPolicyCoverage = 'BuiltInProtection; SafeLinks:Default'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s110rc6) -Context $ctx -TenantContext $script:rc6Tenant110
+        $combined = $results | Where-Object { $_.Tag -eq 'CA_MDO_COMBINED' }
+        $combined | Should -Not -BeNullOrEmpty
+        $combined.Text | Should -Match '1 Defender for Office 365 pol' -Because 'BuiltInProtection is not a licensable policy'
+    }
+}
+
+Describe 'RC6 -- 170-StorageWarnings 1TB percentage relabel (ord 60)' {
+    BeforeAll {
+        $script:s170rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }
+        $script:rc6Tenant170 = New-TestTenantContext
+    }
+
+    It 'Percentage is labelled against the 1 TB default, with the raise-possibility as a separate hedge' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB')
+        $ctx.ODStorageMB = 1000000
+        $results = Invoke-Scenarios -Scenarios @($script:s170rc6) -Context $ctx -TenantContext $script:rc6Tenant170
+        $rec = $results | Where-Object { $_.Tag -eq 'ONEDRIVE_STORAGE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $expectedPct = [math]::Round(1000000 / 1048576 * 100, 0)
+        $rec.Text | Should -Match "$expectedPct% of the 1 TB default"
+        $rec.Text | Should -Not -Match "the tenant's configured OneDrive limit"
+        $rec.Text | Should -Match 'does not reflect' -Because 'the sentence must acknowledge the percentage may not represent this tenant''s real margin if the default was raised'
+    }
+}
+
+Describe 'RC6 -- 040-Dormant DORMANT_ADMIN channel conflation (ord 19)' {
+    BeforeAll {
+        $script:s040rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:rc6Tenant040 = New-TestTenantContext
+    }
+
+    It 'Does not claim non-interactive silence when only interactive dormancy is confirmed' {
+        # HasRecentNonInteractive=false is a THRESHOLD check, not proof the non-interactive
+        # channel has been silent for the SAME N days as the interactive one.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+        $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+        $ctx.HasAnyActivity = $false; $ctx.HasRecentNonInteractive = $false
+        $ctx.DaysSinceNonInteractive = 45; $ctx.LastNonInteractiveSignIn = '2026-05-27'
+        $results = Invoke-Scenarios -Scenarios @($script:s040rc6) -Context $ctx -TenantContext $script:rc6Tenant040
+        $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match '\(interactive or non-interactive\)'
+        $rec.Text | Should -Match 'signed in interactively for 120 days'
+        $rec.Text | Should -Match 'Last non-interactive sign-in: 2026-05-27 \(45 days ago\)'
+    }
+
+    It 'States no non-interactive record exists when the field is absent' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+        $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+        $ctx.HasAnyActivity = $false; $ctx.HasRecentNonInteractive = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s040rc6) -Context $ctx -TenantContext $script:rc6Tenant040
+        $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'No non-interactive sign-in record found'
+    }
+}
+
+Describe 'RC6 -- 028-DeviceAccount last-sync field selection (ord 14)' {
+    BeforeAll {
+        $script:s028rc6 = $script:allScenarios | Where-Object { $_.Priority -eq 28 -and $_.Tag -eq 'DEVICE_ACCOUNT' }
+        function script:New-Rc6DeviceTenant {
+            $t = New-TestTenantContext
+            $t['ManagedDevicesLoaded'] = $true
+            return $t
+        }
+    }
+
+    It 'Multi-device fleet shows the NEWEST sync, not the oldest/stalest device date' {
+        # A mixed fleet where one device is stale (200d ago) and another synced
+        # yesterday must not report "last sync 200 days ago" -- that understates the
+        # fleet's real freshness by picking the wrong extreme.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('INTUNE_A_D')
+        $ctx.IsAdmin = $false
+        $ctx.ManagedDeviceCount = 2
+        $ctx.ManagedDeviceOldestSync = (Get-Date).AddDays(-200)
+        $ctx.ManagedDeviceNewestSync = (Get-Date).AddDays(-1)
+        $ctx.ManagedDeviceStaleCount = 1
+        $ctx.ManagedDeviceNeverSyncedCount = 0
+        $ctx.IsDormant = $false
+        $tenant = New-Rc6DeviceTenant
+        $results = Invoke-Scenarios -Scenarios @($script:s028rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'most recent sync'
+        $rec.Text | Should -Match '\(1d ago\)' -Because 'the fleet''s newest device synced yesterday, not 200 days ago'
+        $rec.Text | Should -Not -Match '\(200d ago\)'
+    }
+
+    It 'All-never-synced fleet is phrased as enrollment, not "last sync"' {
+        # Per EntraCollection's contract, OldestSync on a never-synced device is the
+        # ENROLLMENT date -- calling that "last sync" implies a connection that never
+        # happened.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('INTUNE_A_D')
+        $ctx.IsAdmin = $false
+        $ctx.ManagedDeviceCount = 1
+        $ctx.ManagedDeviceOldestSync = (Get-Date).AddDays(-30)
+        $ctx.ManagedDeviceNewestSync = $null
+        $ctx.ManagedDeviceStaleCount = 0
+        $ctx.ManagedDeviceNeverSyncedCount = 1
+        $ctx.IsDormant = $false
+        $tenant = New-Rc6DeviceTenant
+        $results = Invoke-Scenarios -Scenarios @($script:s028rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'enrolled 30d ago, never connected'
+        $rec.Text | Should -Not -Match 'last sync'
+    }
+
+    It 'Single actively-synced device keeps reporting its real sync date (regression pin)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('INTUNE_A_D')
+        $ctx.IsAdmin = $false
+        $ctx.ManagedDeviceCount = 1
+        $ctx.ManagedDeviceOldestSync = (Get-Date).AddDays(-5)
+        $ctx.ManagedDeviceNewestSync = (Get-Date).AddDays(-5)
+        $ctx.ManagedDeviceStaleCount = 0
+        $ctx.ManagedDeviceNeverSyncedCount = 0
+        $ctx.IsDormant = $false
+        $tenant = New-Rc6DeviceTenant
+        $results = Invoke-Scenarios -Scenarios @($script:s028rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'most recent sync'
+        $rec.Text | Should -Match '\(5d ago\)'
+    }
+}
+
+Describe 'RC6 -- 025-NonHumanPremium whole-account savings disclosure (ord 12)' {
+    BeforeAll {
+        $script:s025rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $script:rc6Tenant025 = New-TestTenantContext
+    }
+
+    It 'Discloses that the savings figure assumes other priced SKUs are also removed' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.MonthlyCost = (Get-SkuMonthlyPrice 'SPE_E3') + (Get-SkuMonthlyPrice 'Microsoft_365_Copilot')
+        $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+        $results = Invoke-Scenarios -Scenarios @($script:s025rc6) -Context $ctx -TenantContext $script:rc6Tenant025
+        $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'assumes' -Because 'the savings figure covers the WHOLE account, not just the named premium suite'
+        $rec.Text | Should -Match 'Copilot'
+    }
+
+    It 'No disclosure clause when the premium suite is the only priced SKU (byte-identical common case)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.MonthlyCost = Get-SkuMonthlyPrice 'SPE_E3'
+        $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+        $results = Invoke-Scenarios -Scenarios @($script:s025rc6) -Context $ctx -TenantContext $script:rc6Tenant025
+        $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'assumes the account'
     }
 }

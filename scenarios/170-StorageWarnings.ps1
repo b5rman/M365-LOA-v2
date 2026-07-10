@@ -94,9 +94,14 @@
                 "an E3/E5 suite upgrade may be worth considering (the tenant's OneDrive storage limit can then be raised up to 5 TB per user for qualifying tenants)"
             }
 
+            # RC6 ord 60: pctUsed is ALWAYS computed against the hardcoded 1 TB default
+            # (1048576 MB above) -- it must be labelled against that default, not against
+            # "the tenant's configured limit" (a specific, unverified claim that may be false
+            # for any tenant that actually raised it, which the very next clause admits is
+            # possible). The 5 TB raise possibility stays as its own hedged clause.
             $rec = [Recommendation]::new()
             $rec.Tag = 'ONEDRIVE_STORAGE'; $rec.Category = 'OneDrive Storage Warning'
-            $rec.Text = "OneDrive is ${odGB} GB (${pctUsed}% of the tenant's configured OneDrive limit, default 1 TB, may be raised up to 5 TB for qualifying tenants)$odCtx. Sync will stop at capacity. If the tenant's actual configured limit is at or near this default, $odRemedy."
+            $rec.Text = "OneDrive is ${odGB} GB (${pctUsed}% of the 1 TB default OneDrive limit)$odCtx. Some tenants raise this default up to 5 TB per user -- if this tenant has done so, the percentage above does not reflect the user's real margin to capacity; check the tenant's actual configured limit. Sync will stop once that limit is reached. If the tenant is still on the 1 TB default, $odRemedy."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }

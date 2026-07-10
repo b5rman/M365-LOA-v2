@@ -35,6 +35,18 @@
         $nhType = if ($ctx.IsSharedMailbox) { "Shared Mailbox" } else { $ctx.MailboxType }
         $exo2Price = Get-SkuMonthlyPrice "EXCHANGEENTERPRISE"
 
+        # RC6 ord 12: MonthlyCost/AnnualCost are WHOLE-ACCOUNT aggregates (every held SKU),
+        # so the savings figure below assumes ALL priced SKUs are replaced by the single EXO
+        # P2 license -- not just the matched premium suite named in the sentence. This
+        # whole-account semantics is load-bearing (026-NonHumanAddon defers to 025 on this
+        # exact premise), so Savings itself must NOT be narrowed to a suite-only delta;
+        # disclose the assumption in the text instead when other priced SKUs are present.
+        $otherPricedSkus = @($ctx.SkuList | Where-Object { $_ -notin $premiumSuites -and (Get-SkuMonthlyPrice $_) -gt 0 })
+        $otherSkuNote = if ($otherPricedSkus.Count -gt 0) {
+            $otherNames = ($otherPricedSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+            " This figure assumes the account's other priced license(s) ($otherNames) are also removed, not just the premium suite."
+        } else { "" }
+
         $rec = [Recommendation]::new()
         if ($exo2Price -le 0) {
             # Get-SkuMonthlyPrice returns 0.00 for a SKU missing from M365SkuPricing.csv --
@@ -46,7 +58,7 @@
         } else {
             $nhSavingsAnnual = [math]::Round(($ctx.MonthlyCost - $exo2Price) * 12, 2)
             if ($nhSavingsAnnual -gt 0) {
-                $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2'))/yr"
+                $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2'))/yr$otherSkuNote"
                 $rec.Savings = $nhSavingsAnnual
             } else {
                 $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"

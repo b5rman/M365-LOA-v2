@@ -56,11 +56,19 @@
                 $deviceFragment = ' -- no Intune device enrolled'
             } else {
                 $deviceWord = if ($ctx.ManagedDeviceCount -eq 1) { 'device' } else { 'devices' }
-                if ($ctx.ManagedDeviceOldestSync) {
-                    # OldestSync is already a Kind=Utc [datetime] from EntraCollection (audit #11) -- no re-cast.
+                # RC6 ord 14: OldestSync is the STALEST device in a multi-device fleet (or, per
+                # EntraCollection's contract, the ENROLLMENT date when every device is
+                # never-synced) -- never "last sync". Mirror 226-IntuneDeviceStale's 3-way split:
+                # all-never-synced -> phrase as enrollment; else -> the fleet's most-recent sync
+                # (NewestSync); else -> unknown fallback (unchanged).
+                $allNeverSynced = ($ctx.ManagedDeviceNeverSyncedCount -ge $ctx.ManagedDeviceCount)
+                if ($allNeverSynced -and $ctx.ManagedDeviceOldestSync) {
                     $daysSince = [math]::Round(([datetime]::UtcNow - $ctx.ManagedDeviceOldestSync).TotalDays, 0)
-                    $syncDate  = $ctx.ManagedDeviceOldestSync.ToString('yyyy-MM-dd')
-                    $deviceFragment = " -- $($ctx.ManagedDeviceCount) $deviceWord, last sync $syncDate (${daysSince}d ago)"
+                    $deviceFragment = " -- $($ctx.ManagedDeviceCount) $deviceWord, enrolled ${daysSince}d ago, never connected"
+                } elseif ($ctx.ManagedDeviceNewestSync) {
+                    $daysSince = [math]::Round(([datetime]::UtcNow - $ctx.ManagedDeviceNewestSync).TotalDays, 0)
+                    $syncDate  = $ctx.ManagedDeviceNewestSync.ToString('yyyy-MM-dd')
+                    $deviceFragment = " -- $($ctx.ManagedDeviceCount) $deviceWord, most recent sync $syncDate (${daysSince}d ago)"
                 } else {
                     $deviceFragment = " -- $($ctx.ManagedDeviceCount) $deviceWord, sync date unknown"
                 }
