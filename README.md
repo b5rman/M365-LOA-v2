@@ -543,7 +543,30 @@ App registration\
 
 ## Version
 
-Current: **v0.9.14**
+Current: **v0.9.15**
+
+### v0.9.15 — Family/variant-correct consolidation targets (assessment-quality RC4 batch)
+
+Second fix batch from the assessment-quality review. Six recommendations compared the held
+suite to the wrong target for its family or Teams/no-Teams variant, or counted capabilities the
+target does not carry:
+
+- **Suite Inversion (085)** — the E5 comparison was hardcoded to Microsoft 365 E5 for every E3
+  base, so an Office 365 E3 holder was told "E5 is not cheaper" when Office 365 E5 (which bundles
+  their add-ons) actually is. Now family/variant-aware, counts only the add-ons the target really
+  bundles, and no-Teams holders are handled without ever pointing them at a with-Teams suite.
+- **Business Premium inversion (195)** — the Defender Suite for Business and Purview Suite for
+  Business were counted as absorbed by Business Premium, which bundles neither; savings that
+  double-counted those E5-grade suites are removed and the remaining separate cost is named.
+- **Frontline rescue (080), Office 365 E3→E1 arbitrage (185), Business Standard downgrade (145)**
+  — no-Teams and Office-365-family holders are now compared to the correct same-family/variant
+  target (with a Review price-guard where that target has no published price), rather than a
+  with-Teams or wrong-family SKU.
+- **Teams Phone (105)** — Room and Equipment accounts are no longer told to move to a Teams
+  Shared Devices license (unsupported on Teams Rooms hardware); the review now points at Teams
+  Rooms Basic/Pro.
+
++15 tests (1,228 → 1,243). Adds a `BusinessStandardNoTeamsSkus` reference list. No pricing changes.
 
 ### v0.9.14 — Entitlement-aware removal guards (assessment-quality RC5 batch)
 

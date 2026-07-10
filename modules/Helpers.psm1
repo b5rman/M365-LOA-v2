@@ -747,6 +747,13 @@ function Initialize-SkuData {
                               "Microsoft_365_Business_Standard_EEA_(no_Teams)",
                               "MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS",
                               "Office_365_w/o_Teams_Bundle_Business_Standard")
+    # RC4: the no-Teams (EEA-unbundled) Business Standard variants. A no-Teams holder must be
+    # downgraded to no-Teams Business Basic, not the with-Teams O365_BUSINESS_ESSENTIALS. Kept as
+    # a SEPARATE list -- do NOT fold into or subtract from $businessStandardSkus, which
+    # 082-FrontlineComplianceBreach consumes wholesale as a desktop-entitling list.
+    $businessStandardNoTeamsSkus = @("Microsoft_365_Business_Standard_EEA_(no_Teams)",
+                                     "MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS",
+                                     "Office_365_w/o_Teams_Bundle_Business_Standard")
 
     # -- Copilot-qualifying base licenses --
     # Source: https://learn.microsoft.com/microsoft-365/copilot/microsoft-365-copilot-licensing
@@ -901,6 +908,7 @@ function Initialize-SkuData {
         FlwDefenderSkus      = $flwDefenderSkus
         AdvancedSecCompAddons = $advancedSecCompAddons
         BusinessStandardSkus = $businessStandardSkus
+        BusinessStandardNoTeamsSkus = $businessStandardNoTeamsSkus
         CopilotQualifyingSkus = $copilotQualifyingSkus
         TeamsPremiumSkus     = $teamsPremiumSkus
         M365E5FamilySkus     = $m365E5FamilySkus

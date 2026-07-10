@@ -21,7 +21,7 @@
 
         # Teams Phone on non-human accounts
         $hasStandaloneMcoev = @($ctx.SkuList | Where-Object { $_ -eq "MCOEV" }).Count -gt 0
-        if ($hasStandaloneMcoev -and ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment)) {
+        if ($hasStandaloneMcoev -and $ctx.IsSharedMailbox) {
             $mcoevPrice  = Get-SkuMonthlyPrice "MCOEV"
             $sharedPrice = Get-SkuMonthlyPrice "MCOCAP"
             $phoneSaving = [math]::Round($mcoevPrice - $sharedPrice, 2)
@@ -29,11 +29,27 @@
             # Price guard: a SKU missing from the pricing CSV returns 0, which would emit a
             # negative or inflated savings figure (same pattern as the calling-plan path below).
             if ($mcoevPrice -gt 0 -and $phoneSaving -gt 0) {
-                $nhType = if ($ctx.IsSharedMailbox) { "Shared Mailbox" } else { $ctx.MailboxType }
+                $nhType = "Shared Mailbox"
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'TEAMS_PHONE_RIGHTSIZE'
                 $rec.Text = "$nhType has Teams Phone ($([char]0x20AC)$($mcoevPrice.ToString('N2'))/mo) but non-human accounts only need Teams Shared Space ($([char]0x20AC)$($sharedPrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($phoneSaving.ToString('N2'))/mo ($([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr)."
                 $rec.Savings = $phoneAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                $results.Add($rec)
+            }
+        }
+        # RC4: rooms/equipment are a DIFFERENT right-size case -- the Teams Shared Devices (MCOCAP)
+        # license is NOT supported on Teams Rooms hardware (the repo rulepack says to move those to
+        # Teams Rooms Basic/Pro). The correct target is genuinely ambiguous (a booking-only resource
+        # may not need Teams Phone at all; a Teams Rooms device should move to a Teams Rooms plan --
+        # Basic is no-cost, Pro costs MORE than Teams Phone Standard), so surface a Review with no
+        # positive savings figure rather than the unsupported MCOCAP downgrade.
+        if ($hasStandaloneMcoev -and $ctx.IsRoomOrEquipment) {
+            $mcoevPrice = Get-SkuMonthlyPrice "MCOEV"
+            if ($mcoevPrice -gt 0) {
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'TEAMS_PHONE_RIGHTSIZE'
+                $rec.Text = "This room or equipment account holds Teams Phone Standard ($([char]0x20AC)$($mcoevPrice.ToString('N2'))/mo). The Teams Shared Devices license is not supported on Teams Rooms hardware, so it is not a valid downgrade target here -- the room-device options are Teams Rooms Basic (no additional cost) or Teams Rooms Pro. Whether the Teams Phone entitlement can be reduced depends on the device: a booking-only resource may not need it, while a Teams Rooms device should move to a Teams Rooms plan. Review the device type and its Teams Rooms licensing before changing the phone entitlement."
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 $results.Add($rec)
             }
         }

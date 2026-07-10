@@ -32,23 +32,70 @@
         $matchedAddons = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
         $paidAddons = @($matchedAddons | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
         if ($paidAddons.Count -lt 1) { return $null }
-        # Display and cost use $paidAddons only -- zero-priced/promotional E5 add-ons would
-        # inflate the displayed count and list free SKU names in customer-facing text.
-        $addonFriendly = ($paidAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+
+        # RC4: the E5 comparison target must match the held base's FAMILY *and* Teams/no-Teams
+        # VARIANT, not a hardcoded commercial M365 E5. An Office 365 E3 (ENTERPRISEPACK) holder
+        # consolidates to Office 365 E5 (ENTERPRISEPREMIUM); the no-Teams M365 variant to its
+        # no-Teams M365 E5 counterpart; the EEA no-Teams Office 365 E3 variants to the no-Teams
+        # Office 365 E5. That no-Teams O365 E5 SKU is unpriced, so those holders fall into the
+        # price-guard below (a Review note naming the correct no-Teams target) -- we must NOT point
+        # a customer who deliberately unbundled Teams at a with-Teams suite (ENTERPRISEPREMIUM),
+        # which would silently reverse the unbundling (self-review 2026-07-10).
+        $e5TargetMap = @{
+            'SPE_E3'                      = 'SPE_E5'
+            'MICROSOFT365_E3'             = 'SPE_E5'
+            'Microsoft_365_E3_(no_Teams)' = 'Microsoft_365_E5_(no_Teams)'
+            'O365_w/o Teams Bundle_M3'    = 'Microsoft_365_E5_(no_Teams)'
+            'ENTERPRISEPACK'              = 'ENTERPRISEPREMIUM'
+            'O365_w/o_Teams_Bundle_E3'    = 'Office_365_w/o_Teams_Bundle_E5'
+            'Office_365_E3_(no_Teams)'    = 'Office_365_w/o_Teams_Bundle_E5'
+        }
+        $e5Target = if ($e5TargetMap.ContainsKey($hasE3)) { $e5TargetMap[$hasE3] } else { 'SPE_E5' }
+        $e5Name = Resolve-SkuFriendlyName $e5Target
+        $baseCost = Get-SkuMonthlyPrice $hasE3
+        $e5Cost = Get-SkuMonthlyPrice $e5Target
+
+        # Price-guard (repo convention 106/232/026): when the held base or its family E5 target is
+        # not in the price catalogue, the delta cannot be quantified -- surface a Review note with
+        # no invented figure rather than a garbage delta off a 0 price.
+        if ($baseCost -le 0 -or $e5Cost -le 0) {
+            $allAddonFriendly = ($paidAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'E5_CONSOLIDATION'
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($paidAddons.Count) paid add-on(s) ($allAddonFriendly) that a same-family $e5Name would typically consolidate. The current suite or its $e5Name target is not in the price catalogue, so the delta could not be quantified -- review whether consolidating to $e5Name is worthwhile once current pricing is confirmed."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            return $rec
+        }
+
+        # Family-aware absorbed set: M365 E5 bundles the whole e5AddOns list, so every paid add-on
+        # is absorbed (byte-identical to the prior behaviour). Office 365 E5 bundles only a subset,
+        # so count only the add-ons the target actually carries (SuiteIncludes) -- else there is no
+        # honest same-family consolidation and we do not fire.
+        $isM365Family = $e5Target -in @('SPE_E5', 'MICROSOFT365_E5', 'Microsoft_365_E5_(no_Teams)')
+        if ($isM365Family) {
+            $absorbedAddons = $paidAddons
+        } else {
+            $targetIncludes = @($tenant.SkuData.SuiteIncludes[$e5Target])
+            $absorbedAddons = @($paidAddons | Where-Object { $targetIncludes -contains $_ })
+            if ($absorbedAddons.Count -lt 1) { return $null }
+        }
+
+        # Display and cost use $absorbedAddons only -- zero-priced/promotional or non-absorbed E5
+        # add-ons must not inflate the displayed count, the list, or the delta.
+        $addonFriendly = ($absorbedAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
         [decimal]$addonCostSum = 0
-        foreach ($a in $paidAddons) { $addonCostSum += Get-SkuMonthlyPrice $a }
-        $currentCombined = (Get-SkuMonthlyPrice $hasE3) + $addonCostSum
-        $e5Cost = Get-SkuMonthlyPrice "SPE_E5"
+        foreach ($a in $absorbedAddons) { $addonCostSum += Get-SkuMonthlyPrice $a }
+        $currentCombined = $baseCost + $addonCostSum
         $delta = [math]::Round($currentCombined - $e5Cost, 2)
         $rec = [Recommendation]::new()
         if ($delta -gt 0) {
             $rec.Tag = 'SUITE_INVERSION'
             $annualSave = [math]::Round($delta * 12, 2)
-            $rec.Text = "Has $(Resolve-SkuFriendlyName $hasE3) + $($paidAddons.Count) E5-included add-on(s) ($addonFriendly) totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. Full M365 E5 costs $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- upgrading to M365 E5 saves $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annualSave.ToString('N2'))/yr)."
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($absorbedAddons.Count) add-on(s) ($addonFriendly) that $e5Name already bundles, totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- consider whether consolidating to a single $e5Name licence (about $([char]0x20AC)$($delta.ToString('N2'))/mo, $([char]0x20AC)$($annualSave.ToString('N2'))/yr lower) is worthwhile, or whether keeping the current suite plus add-ons better fits this user."
             $rec.Savings = $annualSave
         } else {
             $rec.Tag = 'E5_CONSOLIDATION'
-            $rec.Text = "Has $(Resolve-SkuFriendlyName $hasE3) + $($paidAddons.Count) add-on(s) ($addonFriendly) at $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. E5 is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- not cheaper, but consolidates to a single SKU."
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($absorbedAddons.Count) add-on(s) ($addonFriendly) that $e5Name already bundles, at $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- not cheaper, but review whether consolidating to a single $e5Name licence would simplify management."
             $rec.Savings = 0
         }
         $rec.Confidence = 'High'; $rec.Tier = 2

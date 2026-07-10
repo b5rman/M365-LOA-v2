@@ -1197,3 +1197,16 @@ Describe 'Get-ComplianceNettingAddon (RC5 single source of truth for MDO/Entra-P
         @($r.DepParts).Count | Should -Be 0
     }
 }
+
+Describe 'Initialize-SkuData exports BusinessStandardNoTeamsSkus (RC4)' {
+    It 'Contains the three no-Teams Business Standard variants and excludes the with-Teams ones' {
+        $repoRoot = Split-Path $PSScriptRoot -Parent
+        $sku = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
+        $sku.BusinessStandardNoTeamsSkus | Should -Contain 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'
+        $sku.BusinessStandardNoTeamsSkus | Should -Contain 'Microsoft_365_Business_Standard_EEA_(no_Teams)'
+        $sku.BusinessStandardNoTeamsSkus | Should -Contain 'Office_365_w/o_Teams_Bundle_Business_Standard'
+        # the with-Teams Standard SKUs must NOT be in the no-Teams list
+        $sku.BusinessStandardNoTeamsSkus | Should -Not -Contain 'M365_BUSINESS_STANDARD'
+        $sku.BusinessStandardNoTeamsSkus | Should -Not -Contain 'O365_BUSINESS_PREMIUM'
+    }
+}

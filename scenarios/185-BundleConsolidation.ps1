@@ -46,14 +46,23 @@
         if ($hasO365E3 -and $hasEmsE3 -and $hasWinE3) {
             $o365E3Sku = @($ctx.SkuList | Where-Object { $_ -in $o365E3Skus }) | Select-Object -First 1
             $alaCarte = (Get-SkuMonthlyPrice $o365E3Sku) + (Get-SkuMonthlyPrice "EMS") + (Get-SkuMonthlyPrice "WIN10_PRO_ENT_SUB")
-            $bundleCost = Get-SkuMonthlyPrice "SPE_E3"
+            # RC4: a no-Teams (EEA-unbundled) Office 365 E3 stack consolidates to the no-Teams
+            # Microsoft 365 E3, not the with-Teams SPE_E3 -- comparing to the pricier with-Teams
+            # bundle understated the delta AND silently changed the user's Teams position.
+            $isNoTeamsE3 = $o365E3Sku -in @('O365_w/o_Teams_Bundle_E3', 'Office_365_E3_(no_Teams)')
+            $bundleSku = if ($isNoTeamsE3) { 'Microsoft_365_E3_(no_Teams)' } else { 'SPE_E3' }
+            $bundleCost = Get-SkuMonthlyPrice $bundleSku
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
-            # $bundleCost guard: a missing SPE_E3 price (returns 0) would make delta equal the
+            # $bundleCost guard: a missing bundle price (returns 0) would make delta equal the
             # full a-la-carte cost and inflate savings by 100%.
             if ($bundleCost -gt 0 -and $delta -gt 0) {
                 $annSave = [math]::Round($delta * 12, 2)
                 $rec = [Recommendation]::new()
-                $rec.Text = "O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr)."
+                if ($isNoTeamsE3) {
+                    $rec.Text = "$(Resolve-SkuFriendlyName $o365E3Sku) + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. $(Resolve-SkuFriendlyName $bundleSku) is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified no-Teams bundle keeps the current Teams position and may be worth considering. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr)."
+                } else {
+                    $rec.Text = "O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr)."
+                }
                 $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
                 return $rec
             }

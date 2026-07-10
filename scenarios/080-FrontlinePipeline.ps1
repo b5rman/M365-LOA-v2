@@ -67,14 +67,21 @@
                 # Primary-mailbox quota of the rescue TARGET (not the current suite):
                 # Business Basic carries a 100 GB override since summer 2026; E1 has none.
                 $rescueQuotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($rescueSku)
-                # Compliance add-on netting: neither E1 nor Business Basic includes Entra P1 or MDO P1
-                [decimal]$compAddon = 0; $complianceNote = ""
-                if ($ctx.CaPolicies -and $ctx.CaPolicies -ne '') {
-                    $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"; $compAddon += $p1Price
-                }
-                if ($ctx.MdoCoverageNonBuiltIn) {
-                    $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"; $compAddon += $mdoPrice
-                }
+                # RC4: neither E1 nor Business Basic includes Entra P1 or MDO P1, so a downgrade
+                # strips only whichever the SUITE BEING DOWNGRADED itself bundles. Gate each leg on
+                # that suite's own SuiteIncludes -- NOT on EffectiveSkuSet, which is the union of ALL
+                # held SKUs: an ENTERPRISEPACK+EMS user in CA scope draws Entra P1 from EMS, which
+                # survives the E3->E1 downgrade and must NOT be netted (EffectiveSkuSet would still
+                # contain AAD_PREMIUM via EMS and over-net it). ENTERPRISEPACK's SuiteIncludes carries
+                # no AAD_PREMIUM, so this gate correctly skips the CA leg for the O365 family, while
+                # M365 E3/E5 and SPB (which do bundle it) still net. Priced via the shared
+                # Get-ComplianceNettingAddon helper (self-review 2026-07-10).
+                $rescueSuiteIncludes = @($tenant.SkuData.SuiteIncludes[$userPremiumSku])
+                $rescueCaInScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and ($rescueSuiteIncludes -contains 'AAD_PREMIUM'))
+                $rescueMdoInScope = [bool]($ctx.MdoCoverageNonBuiltIn -and ($rescueSuiteIncludes -contains 'ATP_ENTERPRISE'))
+                $rescueNetting = Get-ComplianceNettingAddon -AddCaLeg $rescueCaInScope -AddMdoLeg $rescueMdoInScope
+                [decimal]$compAddon = $rescueNetting.MonthlyAddon
+                $complianceNote = ""
                 $netSave = [math]::Round(($currentPrice - $rescuePrice - $compAddon) * 12, 2)
                 if ($compAddon -gt 0) {
                     $complianceNote = " Note: compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) factored in for CA/MDO policy coverage."

@@ -34,7 +34,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 2. [CRITICAL] 085-SuiteInversion -- E5_CONSOLIDATION (license-logic)
 
-- [ ] **The comparison target is hardcoded to commercial M365 E5 (SPE_E5) for ALL e3Suites bases, so a real Office 365 E3 user holding Teams Phone + Power BI Pro (EUR 47.02/mo) is told 'E5 is EUR 57.96/mo -- not cheaper' when the tool's own data shows Office 365 E5 (ENTERPRISEPREMIUM, EUR 41.47/mo) bundles both held add-ons and IS cheaper by EUR 5.55/mo (EUR 66.60/yr).**
+- [x] **The comparison target is hardcoded to commercial M365 E5 (SPE_E5) for ALL e3Suites bases, so a real Office 365 E3 user holding Teams Phone + Power BI Pro (EUR 47.02/mo) is told 'E5 is EUR 57.96/mo -- not cheaper' when the tool's own data shows Office 365 E5 (ENTERPRISEPREMIUM, EUR 41.47/mo) bundles both held add-ons and IS cheaper by EUR 5.55/mo (EUR 66.60/yr).** _(fixed: RC4, PR #38)_
   - **Batch: RC4** -- Wrong consolidation target for held SKU family/variant
   - Branch: delta<=0 consolidation branch on an Office 365 E3 (ENTERPRISEPACK) base; same defect class hits both branches for every non-SPE_E3 base in e3Suites (O365 E3, the four no-Teams EEA variants)
   - Code: `scenarios/085-SuiteInversion.ps1:28,41,47,51`
@@ -62,7 +62,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 5. [CRITICAL] 195-FrankensteinSuite -- BIZ_PREMIUM_INVERSION (license-logic)
 
-- [ ] **The booked savings and 'consolidating may be worth considering' advice count the full cost of M365_DEFENDER_SUITE_BUSINESS (EUR 10/mo) and M365_PURVIEW_SUITE_BUSINESS (EUR 6/mo) as absorbed by Business Premium, but per the repo's own SuiteIncludes data BP covers neither suite -- consolidation would strip MDE P2, MDO P2, Entra ID P2, Defender for Identity, Defender for Cloud Apps and E5-grade Purview, and the High-confidence savings figure is overstated by up to EUR 192/yr per user.**
+- [x] **The booked savings and 'consolidating may be worth considering' advice count the full cost of M365_DEFENDER_SUITE_BUSINESS (EUR 10/mo) and M365_PURVIEW_SUITE_BUSINESS (EUR 6/mo) as absorbed by Business Premium, but per the repo's own SuiteIncludes data BP covers neither suite -- consolidation would strip MDE P2, MDO P2, Entra ID P2, Defender for Identity, Defender for Cloud Apps and E5-grade Purview, and the High-confidence savings figure is overstated by up to EUR 192/yr per user.** _(fixed: RC4, PR #38)_
   - **Batch: RC4** -- Wrong consolidation target for held SKU family/variant
   - Branch: Business Standard + security/compliance add-ons vs Business Premium consolidation
   - Code: `scenarios/195-FrankensteinSuite.ps1:136-153`
@@ -247,7 +247,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 25. [HIGH] 080-FrontlinePipeline -- FRONTLINE_RESCUE (license-logic)
 
-- [ ] **The CA/Entra-P1 netting assumes the CURRENT suite is the source of the user's Entra P1, but four of the ten premiumSuites (ENTERPRISEPACK, ENTERPRISEPREMIUM, ENTERPRISEPREMIUM_NOPSTNCONF, O365_BUSINESS_PREMIUM) bundle no AAD_PREMIUM -- for those holders the netting understates 'Potential savings' and can produce a false 'would also require compliance add-ons ... negating the cost benefit' BLOCKED claim.**
+- [x] **The CA/Entra-P1 netting assumes the CURRENT suite is the source of the user's Entra P1, but four of the ten premiumSuites (ENTERPRISEPACK, ENTERPRISEPREMIUM, ENTERPRISEPREMIUM_NOPSTNCONF, O365_BUSINESS_PREMIUM) bundle no AAD_PREMIUM -- for those holders the netting understates 'Potential savings' and can produce a false 'would also require compliance add-ons ... negating the cost benefit' BLOCKED claim.** _(fixed: RC4, PR #38)_
   - **Batch: RC4** -- Wrong consolidation target for held SKU family/variant
   - Branch: archive rescue path -- compliance add-on netting (RESCUE text and the negated-savings BLOCKED variant)
   - Code: `scenarios/080-FrontlinePipeline.ps1:70-81 (rendered at :85 and :96; premiumSuites list :26-27)`
@@ -351,7 +351,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 36. [HIGH] 105-TeamsPhone -- TEAMS_PHONE_RIGHTSIZE (license-logic)
 
-- [ ] **Rooms/equipment accounts are told they 'only need' the Shared Devices license (MCOCAP), but Microsoft does not support Shared Devices licensing on Teams Rooms hardware -- the correct room-device target is Teams Rooms Basic/Pro, and the repo's own rulepack says exactly that.**
+- [x] **Rooms/equipment accounts are told they 'only need' the Shared Devices license (MCOCAP), but Microsoft does not support Shared Devices licensing on Teams Rooms hardware -- the correct room-device target is Teams Rooms Basic/Pro, and the repo's own rulepack says exactly that.** _(fixed: RC4, PR #38)_
   - **Batch: RC4** -- Wrong consolidation target for held SKU family/variant
   - Branch: Non-human MCOEV right-size -- room/equipment sub-population
   - Code: `scenarios/105-TeamsPhone.ps1:24, 32-36`
@@ -489,7 +489,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 51. [HIGH] 145-BusinessDowngrade -- BIZ_DOWNGRADE (license-logic)
 
-- [ ] **The scenario enrolls the EEA no-Teams Business Standard variants but always names with-Teams 'Business Basic' (O365_BUSINESS_ESSENTIALS) as the downgrade target, which is the wrong product family for a no-Teams holder and distorts the quoted savings delta.**
+- [x] **The scenario enrolls the EEA no-Teams Business Standard variants but always names with-Teams 'Business Basic' (O365_BUSINESS_ESSENTIALS) as the downgrade target, which is the wrong product family for a no-Teams holder and distorts the quoted savings delta.** _(fixed: RC4, PR #38)_
   - **Batch: RC4** -- Wrong consolidation target for held SKU family/variant
   - Branch: EEA / no-Teams Business Standard holder sub-case (latent — 0 fired in reference tenant)
   - Code: `scenarios/145-BusinessDowngrade.ps1:36-40,51`
@@ -609,7 +609,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 64. [HIGH] 185-BundleConsolidation -- BUNDLE (license-logic)
 
-- [ ] **The rec text labels a no-Teams O365 E3 holder's stack as plain 'O365 E3' and proposes consolidating to with-Teams 'M365 E3' (priced as SPE_E3) -- a target an EEA customer on the unbundled lineup generally cannot purchase net-new since Teams was unbundled, and which silently changes their Teams position.**
+- [x] **The rec text labels a no-Teams O365 E3 holder's stack as plain 'O365 E3' and proposes consolidating to with-Teams 'M365 E3' (priced as SPE_E3) -- a target an EEA customer on the unbundled lineup generally cannot purchase net-new since Teams was unbundled, and which silently changes their Teams position.** _(fixed: RC4, PR #38)_
   - **Batch: RC4** -- Wrong consolidation target for held SKU family/variant
   - Branch: E3 trio branch when the held O365 component is the EEA no-Teams SKU O365_w/o_Teams_Bundle_E3 (the only no-Teams variant with a pricing row, per the file's own comment)
   - Code: `scenarios/185-BundleConsolidation.ps1:36,46-58 (text at 56)`
