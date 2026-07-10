@@ -547,11 +547,13 @@ Current: **v0.9.17**
 
 ### v0.9.17 — Metric semantics corrected in recommendation text (assessment-quality RC6 batch)
 
-Fourth fix batch from the assessment-quality review. 21 findings (one critical) shared one
-defect class: a recommendation's text cited a metric that didn't actually measure the claim
-being made — a report-period window overstated as the real evidence window, an activity count
-from the wrong data source standing in for the one that matters, or an entitlement flag
-presented as if it were usage:
+Fourth fix batch from the assessment-quality review. 21 findings (one critical), most of them
+metric-semantics defects — a recommendation's text cited a metric that didn't actually measure
+the claim being made: a report-period window overstated as the real evidence window, or an
+activity count from the wrong data source standing in for the one that matters. A few are the
+closely related license-logic version of the same root cause: an entitlement flag (true for
+nearly every holder of a SKU) presented as confirmed usage, or a co-held SKU's real entitlement
+silently overriding the assumed one:
 
 - **Power BI Review (175, critical)** — Path 4's "if the tenant also has Fabric F64+ capacity"
   clause had asserted Fabric capacity was detected; Fabric is an Azure resource never visible in
@@ -568,8 +570,8 @@ presented as if it were usage:
   available, instead of booking Medium-confidence savings off an orthogonal VoIP counter; Purview
   Underutilized (285) relabels a VoIP-only proxy count instead of calling it "Teams Phone".
 - **Purview Underutilized (285)** — the E5-workload-usage list mixed genuine per-user usage
-  (PSTN calling, meetings organized, PIM roles, Risk-CA, MDO coverage) with pure license
-  entitlement flags (Defender for Endpoint P2 / Cloud Apps / Identity) that are true for nearly
+  (PSTN calling, PIM roles, Risk-CA, MDO coverage) with pure license entitlement flags (Defender
+  for Endpoint P2 / Cloud Apps / Identity) that are true for nearly
   every E5 holder regardless of behavior. The suppression gate this list drove had become a
   near-tautology — "your E5 is justified because you hold E5" — making the DLP-exclusion finding
   structurally unreachable for most E5 users. Usage and entitlement are now tracked separately;
@@ -586,7 +588,7 @@ presented as if it were usage:
   the read count, not only sends/receives; an EffectiveSkuSet co-hold with a real SharePoint Plan
   1/2 entitlement no longer reads as a 2 GB OneDrive Kiosk risk).
 
-+58 tests (1,273 → 1,331). New `Test-PbiPremiumCapacitySku` and `Test-HasPstnEvidence` helpers in
++59 tests (1,273 → 1,332). New `Test-PbiPremiumCapacitySku` and `Test-HasPstnEvidence` helpers in
 `Helpers.psm1`; no pricing changes.
 
 ### v0.9.16 — Savings column matches the recommendation text (assessment-quality RC1 batch)

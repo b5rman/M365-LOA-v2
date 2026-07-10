@@ -1674,7 +1674,11 @@ Describe 'RC6 -- 145-BusinessDowngrade "(no desktop)" scoped to Office apps only
         $rec.Text | Should -Not -Match 'Teams desktop'
     }
 
-    It 'Unpriced BIZ_BASIC_REVIEW path: also names Office apps explicitly and carries the Teams-desktop note' {
+    It 'ord 52 CodeRabbit fix: no-Teams target SKU never claims Teams desktop is unaffected -- warns it is NOT included instead' {
+        # A no-Teams Business Standard holder downgrades to the no-Teams Business Basic
+        # variant, which does NOT bundle Teams. Claiming "Teams desktop is unaffected --
+        # Business Basic still includes it" here would mislead an admin into removing a
+        # Teams-desktop user's Teams entitlement without realizing it.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('Microsoft_365_Business_Standard_EEA_(no_Teams)')
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
@@ -1684,7 +1688,8 @@ Describe 'RC6 -- 145-BusinessDowngrade "(no desktop)" scoped to Office apps only
         $rec = $results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'no desktop Office app usage'
-        $rec.Text | Should -Match 'Teams desktop'
+        $rec.Text | Should -Not -Match 'unaffected'
+        $rec.Text | Should -Match 'verify'
     }
 }
 
@@ -2747,6 +2752,24 @@ Describe 'RC6 -- 285-PurviewUnderutilized entitlement-vs-usage split + PSTN evid
         $tenant.ComplianceData = New-Rc6ComplianceData
         $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
         @($results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }).Count | Should -Be 0
+    }
+
+    It 'CodeRabbit fix: organizing Teams meetings alone does not count as Audio Conferencing usage evidence' {
+        # Organizing a meeting says nothing about whether any participant dialed in via
+        # PSTN (Audio Conferencing) -- it could be an all-VoIP Teams-client meeting. Real
+        # Audio Conferencing dial-in usage is already captured via Test-HasPstnEvidence
+        # (getPstnCalls includes conf_in/conf_out rows), so a bare TeamsMeetingsOrganized
+        # count must not, on its own, suppress PURVIEW_DLP_EXCLUDED as if it were confirmed
+        # E5 usage evidence.
+        $ctx = New-Rc6E5ComplianceContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsMeetingsOrganized = 12
+        $tenant = New-TestTenantContext   # no PstnData -> no authoritative evidence either
+        $tenant.ComplianceData = New-Rc6ComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'Audio Conferencing \('
     }
 
     It 'ord 93: labels confirmed PSTN usage as PSTN calling, not a VoIP-derived "Teams Phone" claim' {

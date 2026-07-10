@@ -86,7 +86,14 @@
                 [void]$e5Workloads.Add("Teams calling activity ($($pstnEvidence.CallCount) VoIP/video calls -- verify actual PSTN usage)")
             }
         }
-        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$e5Workloads.Add("Audio Conferencing ($($ctx.TeamsMeetingsOrganized) meetings organized)") }
+        # CodeRabbit (pre-merge): organizing a Teams meeting says nothing about whether any
+        # participant used Audio Conferencing (PSTN dial-in) -- it could be an all-VoIP
+        # Teams-client meeting. Real dial-in usage is already captured above via
+        # Test-HasPstnEvidence (getPstnCalls includes conf_in/conf_out rows), so a bare
+        # TeamsMeetingsOrganized count is deliberately NOT added here as a second, weaker
+        # "Audio Conferencing" signal -- doing so would reintroduce the exact category
+        # error ord 92/93 fixed elsewhere in this file (an unverified proxy standing in for
+        # confirmed per-user usage evidence).
         if ($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) {
             $pimDetail = if ($ctx.PimActiveRoles) { $ctx.PimActiveRoles } elseif ($ctx.PimEligibleRoles) { $ctx.PimEligibleRoles } else { "" }
             [void]$e5Workloads.Add("PIM roles ($pimDetail)")
@@ -236,8 +243,9 @@
                 }
 
                 # FIX A: Suppress when the user has any non-Purview E5 justification, based
-                # on genuine PER-USER USAGE evidence only (PSTN/Teams Phone calling, Audio
-                # Conferencing, Risk-CA, MDO non-builtin coverage, PIM). The DLP-exclusion
+                # on genuine PER-USER USAGE evidence only (PSTN/Teams Phone calling -- which
+                # folds in Audio Conferencing dial-in per Test-HasPstnEvidence's authoritative
+                # source -- Risk-CA, MDO non-builtin coverage, PIM). The DLP-exclusion
                 # observation is accurate but inert in that case -- the user's E5 is justified
                 # for other reasons, and emitting "you're excluded from DLP scope...but here's
                 # why you can't act on it" is non-actionable noise.
@@ -306,7 +314,7 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'PURVIEW_DLP_EXCLUDED'
                 $rec.Category   = 'Compliance Posture Review'
-                $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.$groupNote$actContext$lowNote No E5-exclusive workload usage detected (no PSTN/Teams Phone calling, no Audio Conferencing meetings organized, no Risk-based CA, no MDO non-built-in protection).$entitlementCaveat$savingsNote"
+                $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.$groupNote$actContext$lowNote No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in, no Risk-based CA, no MDO non-built-in protection).$entitlementCaveat$savingsNote"
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 3

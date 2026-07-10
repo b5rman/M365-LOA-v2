@@ -46,11 +46,18 @@
             # (Outlook/Word/Excel/PowerPoint/OneNote) -- it says nothing about the Teams
             # desktop client, which is tracked as a separate signal (ctx.TeamsUsesDesktop,
             # from the Teams Device Usage report). "(no desktop)" read as a blanket claim
-            # that could falsely imply Teams desktop was unused too. Business Basic still
-            # includes the Teams desktop client, so a Teams-desktop user is unaffected by
-            # this downgrade -- name that explicitly instead of leaving it ambiguous.
+            # that could falsely imply Teams desktop was unused too.
             $desktopNote = "shows no desktop Office app usage (Outlook, Word, Excel, PowerPoint, OneNote -- web/mobile only)"
-            $teamsDesktopNote = if ($ctx.TeamsUsesDesktop) { " The Teams desktop client is unaffected by this downgrade -- Business Basic still includes it." } else { "" }
+            # CodeRabbit (pre-merge): the no-Teams target SKU does NOT bundle Teams, so
+            # claiming "Business Basic still includes it" here would be false and could
+            # mislead an admin into removing a Teams-desktop user's Teams entitlement
+            # without realizing it. Only the with-Teams target gets the unaffected note;
+            # the no-Teams target gets an explicit warning instead.
+            $teamsDesktopNote = if ($ctx.TeamsUsesDesktop -and $isNoTeams) {
+                " Note: the target Business Basic SKU does NOT include Teams -- verify this user's Teams desktop usage is accounted for (e.g. a separate Teams license) before downgrading."
+            } elseif ($ctx.TeamsUsesDesktop) {
+                " The Teams desktop client is unaffected by this downgrade -- Business Basic still includes it."
+            } else { "" }
 
             # Price-guard (repo convention 106/232/026): the EEA no-Teams Standard variants have
             # no price row -- surface a Review note rather than a garbage delta off a 0 price.
