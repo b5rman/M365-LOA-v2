@@ -41,12 +41,23 @@
             $basicSku = if ($isNoTeams) { 'Microsoft_365_Business_Basic_EEA_(no_Teams)' } else { 'O365_BUSINESS_ESSENTIALS' }
             $stdPrice = Get-SkuMonthlyPrice $stdSku
             $basicPrice = Get-SkuMonthlyPrice $basicSku
+
+            # RC6 ord 52: ctx.UsesDesktop reflects only the 5 Office desktop apps
+            # (Outlook/Word/Excel/PowerPoint/OneNote) -- it says nothing about the Teams
+            # desktop client, which is tracked as a separate signal (ctx.TeamsUsesDesktop,
+            # from the Teams Device Usage report). "(no desktop)" read as a blanket claim
+            # that could falsely imply Teams desktop was unused too. Business Basic still
+            # includes the Teams desktop client, so a Teams-desktop user is unaffected by
+            # this downgrade -- name that explicitly instead of leaving it ambiguous.
+            $desktopNote = "shows no desktop Office app usage (Outlook, Word, Excel, PowerPoint, OneNote -- web/mobile only)"
+            $teamsDesktopNote = if ($ctx.TeamsUsesDesktop) { " The Teams desktop client is unaffected by this downgrade -- Business Basic still includes it." } else { "" }
+
             # Price-guard (repo convention 106/232/026): the EEA no-Teams Standard variants have
             # no price row -- surface a Review note rather than a garbage delta off a 0 price.
             if ($stdPrice -le 0 -or $basicPrice -le 0) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BIZ_BASIC_REVIEW'
-                $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) and uses only web/mobile apps (no desktop). A downgrade to $(Resolve-SkuFriendlyName $basicSku) may be worth considering, but this suite is not in the price catalogue -- review the price delta once current pricing is confirmed."
+                $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) and $desktopNote. A downgrade to $(Resolve-SkuFriendlyName $basicSku) may be worth considering, but this suite is not in the price catalogue -- review the price delta once current pricing is confirmed.$teamsDesktopNote"
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 return $rec
             }
@@ -62,7 +73,7 @@
             $bdActNote = if ($bdActParts.Count -gt 0) { " Activity: $($bdActParts -join ', ')." } else { "" }
 
             $rec = [Recommendation]::new()
-            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but uses only web/mobile apps (no desktop).$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
             $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
             return $rec
         }

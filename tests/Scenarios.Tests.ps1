@@ -1635,6 +1635,60 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
 }
 
 # ============================================================
+# RC6 -- 145-BusinessDowngrade "(no desktop)" scoped to Office apps only (ord 52)
+# ============================================================
+Describe 'RC6 -- 145-BusinessDowngrade "(no desktop)" scoped to Office apps only (ord 52)' {
+    BeforeAll {
+        $script:scenario145b = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $script:tenant145b = New-TestTenantContext
+    }
+
+    It 'Priced path: names the Office apps explicitly and does not claim "no desktop" when Teams desktop is used' {
+        $ctx = New-BaseUserContext
+        $bizStdSkus = $script:minimalSkuData.BusinessStandardSkus
+        $stdSku = if ($bizStdSkus.Count -gt 0) { $bizStdSkus[0] } else { 'O365_BUSINESS_PREMIUM' }
+        $ctx.SkuList = @($stdSku)
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $true
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario145b) -Context $ctx -TenantContext $script:tenant145b
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'no desktop Office app usage'
+        $rec.Text | Should -Match 'Outlook'
+        $rec.Text | Should -Match 'Teams desktop'
+    }
+
+    It 'Priced path: no Teams-desktop note when the user does not use Teams desktop either' {
+        $ctx = New-BaseUserContext
+        $bizStdSkus = $script:minimalSkuData.BusinessStandardSkus
+        $stdSku = if ($bizStdSkus.Count -gt 0) { $bizStdSkus[0] } else { 'O365_BUSINESS_PREMIUM' }
+        $ctx.SkuList = @($stdSku)
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario145b) -Context $ctx -TenantContext $script:tenant145b
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'no desktop Office app usage'
+        $rec.Text | Should -Not -Match 'Teams desktop'
+    }
+
+    It 'Unpriced BIZ_BASIC_REVIEW path: also names Office apps explicitly and carries the Teams-desktop note' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_Business_Standard_EEA_(no_Teams)')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $true
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario145b) -Context $ctx -TenantContext $script:tenant145b
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'no desktop Office app usage'
+        $rec.Text | Should -Match 'Teams desktop'
+    }
+}
+
+# ============================================================
 # 155-UnlicensedData
 # ============================================================
 Describe 'Scenario evaluation -- 155-UnlicensedData' {
