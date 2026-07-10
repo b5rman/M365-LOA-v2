@@ -94,6 +94,14 @@
             if ($ctx.TeamsTotal -gt 0) { [void]$cpcWlParts.Add("$($ctx.TeamsTotal) Teams actions") }
             if ($ctx.ODTotal -gt 0) { [void]$cpcWlParts.Add("$($ctx.ODTotal) OneDrive actions") }
             $cpcWlNote = if ($cpcWlParts.Count -gt 0) { " ($($cpcWlParts -join ', '))" } else { "" }
+            # RC6 ord 53: "the user is active in other M365 services" was asserted
+            # unconditionally, regardless of whether any counter actually supported it --
+            # gate the claim on real evidence, with an honest fallback when none exists.
+            $cpcActivityClaim = if ($cpcWlParts.Count -gt 0) {
+                "the user is active in other M365 services$cpcWlNote"
+            } else {
+                "no measured Exchange, Teams, or OneDrive activity was found either"
+            }
 
             $cpcNeverNote = if ($ctx.CpcNeverSignedIn) {
                 " This Cloud PC has never been signed into since provisioning."
@@ -106,13 +114,17 @@
                 if ($cpcHours -eq 0) {
                     $rec = [Recommendation]::new()
                     $rec.Savings = $cpcAnnualCost
+                    # RC6 ord 55: "in the last 90 days" was hardcoded -- TotalUsageInHour has no
+                    # date-range parameter anywhere in the collection call (SkuInventory.psm1
+                    # sends only select/top/skip), so the window is fixed by the API, not by
+                    # -ReportPeriod. Mirrors RC1 ord 54's already-shipped phrasing (:151/:156).
                     if ($ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq '')) {
                         $rec.Tag = if ($ctx.CpcNeverSignedIn) { 'CPC_NEVER_SIGNED_IN' } else { 'CPC_DORMANT' }
                         $rec.Confidence = 'High'
-                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the last 90 days and no recent sign-in activity.$cpcNeverNote$cpcActivityStr The Cloud PC license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the Cloud PC connection report's recent window and no recent sign-in activity.$cpcNeverNote$cpcActivityStr The Cloud PC license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
                     } else {
                         $rec.Tag = 'CPC_LOW_USAGE'; $rec.Confidence = 'Medium'
-                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the last 90 days, but the user is active in other M365 services$cpcWlNote.$cpcActivityStr Consider whether the Cloud PC is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the Cloud PC connection report's recent window, but $cpcActivityClaim.$cpcActivityStr Consider whether the Cloud PC is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
                     }
                     $results.Add($rec)
                 } elseif ($cpcHours -lt 10) {
@@ -166,8 +178,9 @@
                     $rec.Confidence = 'High'
                     $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and there is no recent sign-in activity.$cpcNeverNote$cpcActivityStr The license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
                 } else {
+                    # RC6 ord 53: same evidence-gated claim as the CPC_LOW_USAGE branch above.
                     $rec.Tag = 'CPC_LOW_USAGE'; $rec.Confidence = 'Medium'
-                    $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user. The user is active in other M365 services$cpcWlNote.$cpcActivityStr Consider whether the Cloud PC assignment is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                    $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and $cpcActivityClaim.$cpcActivityStr Consider whether the Cloud PC assignment is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
                 }
                 $results.Add($rec)
             }

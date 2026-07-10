@@ -2774,6 +2774,10 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
         [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
         $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-20'; $ctx.DaysSinceSignIn = 11
+        # Explicit workload evidence (RC6 hardening): the test name claims "otherwise
+        # active user" but previously relied on fixture defaults (zero counters) rather
+        # than real activity -- set it explicitly so the test means what it says.
+        $ctx.EmailTotal = 14; $ctx.TeamsTotal = 22; $ctx.ODTotal = 3
         $tenant = New-TestTenantContext
         $tenant.CloudPcUsageLoaded = $true
         $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
@@ -2782,6 +2786,7 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
         $low | Should -Not -BeNullOrEmpty
         $low.Confidence | Should -Be 'Medium'
+        $low.Text | Should -Match 'the user is active in other M365 services'
     }
 
     It 'Fires CPC_LOW_USAGE for fewer than 10 connected hours, booking the family downsize delta (RC1 ord 54)' {
@@ -11685,5 +11690,91 @@ Describe 'RC6 -- 190-Arbitrage / 279-StandaloneAppsReview usage-not-activations 
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Not -Match 'no desktop activations'
         $rec.Text | Should -Match 'no desktop app usage detected in the last 90 days'
+    }
+}
+
+Describe 'RC6 -- 150-CloudPcUtilization zero-hours branches (ord 53+55)' {
+    BeforeAll {
+        $script:s150rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        function script:New-Rc6ZeroHoursCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            return $ctx
+        }
+        function script:New-Rc6ZeroHoursTenant($ctx) {
+            $t = New-TestTenantContext
+            $t.CloudPcUsageLoaded = $true
+            $t.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+            $t.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 45 }
+            return $t
+        }
+    }
+
+    It 'ord 55: CPC_DORMANT does not claim a specific day-count window (API is not ReportPeriod-scoped)' {
+        $ctx = New-Rc6ZeroHoursCtx
+        $ctx.IsDormant = $true; $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = 60
+        $tenant = New-Rc6ZeroHoursTenant $ctx
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CPC_DORMANT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match "connection report's recent window"
+        $rec.Text | Should -Not -Match '0 connected hours in the last \d+ days'
+    }
+
+    It 'ord 55: CPC_LOW_USAGE (0 hours, active elsewhere) does not claim a specific day-count window' {
+        $ctx = New-Rc6ZeroHoursCtx
+        $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-20'; $ctx.DaysSinceSignIn = 11
+        $ctx.EmailTotal = 14; $ctx.TeamsTotal = 22
+        $tenant = New-Rc6ZeroHoursTenant $ctx
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match "connection report's recent window"
+        $rec.Text | Should -Not -Match '0 connected hours in the last \d+ days'
+    }
+
+    It 'ord 53: CPC_LOW_USAGE (0 hours) does not claim other-service activity when no workload evidence exists' {
+        # cpcWlParts is empty here -- the old code unconditionally asserted "the user is
+        # active in other M365 services" regardless of whether any counter was nonzero.
+        $ctx = New-Rc6ZeroHoursCtx
+        $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-20'; $ctx.DaysSinceSignIn = 11
+        $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.ODTotal = 0
+        $tenant = New-Rc6ZeroHoursTenant $ctx
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'the user is active in other M365 services'
+        $rec.Text | Should -Match 'no measured Exchange, Teams, or OneDrive activity'
+    }
+
+    It 'ord 53: absent-from-usage-report CPC_LOW_USAGE does not claim other-service activity without evidence' {
+        $ctx = New-Rc6ZeroHoursCtx
+        $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-20'; $ctx.DaysSinceSignIn = 11
+        $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.ODTotal = 0
+        $tenant = New-TestTenantContext
+        $tenant.CloudPcUsageLoaded = $true
+        $tenant.LkpCloudPcUsageHours = @{}   # UPN absent from the usage report
+        $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 45 }
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'the user is active in other M365 services'
+        $rec.Text | Should -Match 'no measured Exchange, Teams, or OneDrive activity'
+    }
+
+    It 'ord 53: absent-from-usage-report CPC_LOW_USAGE still names real workload evidence when present (regression)' {
+        $ctx = New-Rc6ZeroHoursCtx
+        $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-20'; $ctx.DaysSinceSignIn = 11
+        $ctx.EmailTotal = 9
+        $tenant = New-TestTenantContext
+        $tenant.CloudPcUsageLoaded = $true
+        $tenant.LkpCloudPcUsageHours = @{}
+        $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 45 }
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc6) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'the user is active in other M365 services \(9 emails\)'
     }
 }
