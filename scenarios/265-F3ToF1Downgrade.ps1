@@ -52,7 +52,10 @@
         if ($ctx.TeamsMeetings -gt 0) { [void]$f3ActivityParts.Add("$($ctx.TeamsMeetings) Teams meetings") }
         $f3ActivityNote = if ($f3ActivityParts.Count -gt 0) {
             " Other activity: $($f3ActivityParts -join ', ')."
-        } elseif (-not $ctx.HasAnyActivity) {
+        } elseif (-not $ctx.HasAnyActivity -and $ctx.SPTotal -eq 0) {
+            # SPTotal guard: HasAnyActivity derives from the counters in production, but a
+            # stale/inconsistent context must never render "No activity detected" next to
+            # the SharePoint hedge sentence below (self-review 2026-07-10).
             " No activity detected across any workload in the report period."
         } else { "" }
 

@@ -94,9 +94,12 @@
             # absence signal (consistent with 030/040). 256-ExoOnlyDowngrade's deference to
             # 135 is unaffected: a user this gate demotes has non-email activity and could
             # never reach 256's email-only gate anyway.
+            # TeamsChatMsg is deliberately NOT listed separately -- it is a component of
+            # TeamsTotal (UserContext.psm1 sums chat+private+calls+meetings), so listing both
+            # would present the same events twice as independent evidence (self-review
+            # 2026-07-10). Chat>0 implies TeamsTotal>0, so the gate loses nothing.
             $workloadParts = [System.Collections.Generic.List[string]]::new()
             if ($ctx.TeamsTotal -gt 0)   { [void]$workloadParts.Add("$($ctx.TeamsTotal) Teams actions") }
-            if ($ctx.TeamsChatMsg -gt 0) { [void]$workloadParts.Add("$($ctx.TeamsChatMsg) Teams chat messages") }
             if ($ctx.ODTotal -gt 0)      { [void]$workloadParts.Add("$($ctx.ODTotal) OneDrive actions") }
             if ($ctx.SPTotal -gt 0)      { [void]$workloadParts.Add("$($ctx.SPTotal) SharePoint actions") }
             $hasOtherWorkloadActivity = $workloadParts.Count -gt 0

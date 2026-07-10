@@ -7609,6 +7609,9 @@ Describe 'Batch 4a -- 135-ForwardingMailbox litigation-hold guard (both branches
         $ctx.IsDormant = $false
         $ctx.EmailIntensity = 'Low'
         $ctx.DeliverAndForward = $false
+        # Explicit zeros (RC1 hardening): this pin must deliberately exercise the
+        # zero-workload path, not rely on New-BaseUserContext fixture defaults.
+        $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
         $ctx.IsLitigationHold = $true
         $results = Invoke-Scenarios -Scenarios @($script:b4s135) -Context $ctx -TenantContext $script:b4Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
@@ -7622,6 +7625,8 @@ Describe 'Batch 4a -- 135-ForwardingMailbox litigation-hold guard (both branches
         $ctx = New-BaseUserContext
         $ctx.ForwardingTarget = 'external@othertenant.com'
         $ctx.AnnualCost = 100
+        # Explicit zeros (RC1 hardening) -- see the hold pin above.
+        $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
         $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
         $ctx.IsDormant = $false
         $ctx.EmailIntensity = 'Low'
@@ -10751,6 +10756,8 @@ Describe '135-ForwardingMailbox -- internal vs external forward target gate' {
         $ctx = New-BaseUserContext
         $ctx.ForwardingTarget = 'outside@othertenant.com'; $ctx.ForwardingIsExternal = $true
         $ctx.AnnualCost = 200; $ctx.EmailIntensity = 'Low'; $ctx.DeliverAndForward = $false
+        # Explicit zeros (RC1 hardening): the full-savings path requires zero other workloads.
+        $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
         $ctx.EmailTotal = 10; $ctx.LastSignIn = '2026-01-01'; $ctx.IsDormant = $false
         $rec = (Invoke-Scenarios -Scenarios @($script:s135gate) -Context $ctx -TenantContext $script:gateTenant) | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
         $rec | Should -Not -BeNullOrEmpty
@@ -11282,11 +11289,15 @@ Describe 'RC1 -- 265-F3ToF1Downgrade money-column consistency' {
         $ctx.SkuList = @('DESKLESSPACK')
         $ctx.EmailTotal = 0; $ctx.ODTotal = 0
         $ctx.SPTotal = 5
+        # Fixture consistency: in production HasAnyActivity derives from the counters,
+        # so SPTotal>0 implies HasAnyActivity -- pin the text customers actually see.
+        $ctx.HasAnyActivity = $true
         $results = Invoke-Scenarios -Scenarios @($script:s265rc1) -Context $ctx -TenantContext $script:rc1Tenant265
         $rec = $results | Where-Object { $_.Tag -eq 'F3_TO_F1' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
         $rec.Savings | Should -Be 0 -Because 'the blocking SharePoint evidence makes the downgrade unconfirmed'
+        $rec.Text | Should -Not -Match 'No activity detected' -Because 'the fallback must never co-render with the SharePoint hedge'
         $rec.Text | Should -Match '5 SharePoint actions'
         $rec.Text | Should -Match 'review what that activity'
         $rec.Text | Should -Match 'reduce spend' -Because 'the would-be delta stays visible as advisory context'
@@ -11361,12 +11372,29 @@ Describe 'RC1 -- 150-CloudPcUtilization downsize delta (ord 54)' {
         $low.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') * 12, 2)) -Because 'zero measured hours is a reclaim signal, not a downsize signal'
     }
 
-    It 'Window token in the low-usage sentence derives from ReportPeriod, not a hardcoded 90' {
+    It 'Low-usage sentence claims no specific day-count window (the CPC report is not ReportPeriod-scoped)' {
+        # SkuInventory's getTotalAggregatedRemoteConnectionReports call sends only
+        # select/top/skip -- the aggregation window is the API's own, so neither a
+        # hardcoded "90 days" nor a ReportPeriod-derived token would be truthful here.
         $ctx = New-Cpc150Ctx 'CPC_E_2C_8GB_128GB'
         $tenant = New-Cpc150Tenant $ctx 6.5
         $tenant.ReportPeriod = 'D30'
         $results = Invoke-Scenarios -Scenarios @($script:s150rc1) -Context $ctx -TenantContext $tenant
         $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
-        $low.Text | Should -Match 'in the last 30 days'
+        $low.Text | Should -Match "connection report's recent window"
+        $low.Text | Should -Not -Match 'connected hours in the last \d+ days'
+    }
+
+    It 'Mixed priced + unpriced Cloud PC holder books the partial delta at Medium AND discloses the unpriced configuration' {
+        $ctx = New-Cpc150Ctx 'CPC_E_2C_8GB_128GB'
+        $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB', 'CPC_E_2C8GB128GB')
+        $tenant = New-Cpc150Tenant $ctx 6.5
+        $results = Invoke-Scenarios -Scenarios @($script:s150rc1) -Context $ctx -TenantContext $tenant
+        $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $low | Should -Not -BeNullOrEmpty
+        $expectedDelta = [math]::Round(((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') - (Get-CpcFamilyFloorPrice -Sku 'CPC_E_2C_8GB_128GB')) * 12, 2)
+        $low.Savings | Should -Be $expectedDelta -Because 'the unpriced SKU contributes 0 (conservative), never an invented figure'
+        $low.Confidence | Should -Be 'Medium'
+        $low.Text | Should -Match 'not in the price catalogue and is not included in this delta' -Because 'a partial delta must not silently narrate away the unquantified configuration'
     }
 }

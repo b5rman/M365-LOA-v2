@@ -39,7 +39,9 @@
                 $cpcUnverifiedGap = $true
             }
         }
-        $cpcDependencyRisk = $cpcActivelyUsed -or $cpcUnverifiedGap
+        # (no combined-risk aggregate: the three-way branch below keys on $cpcActivelyUsed /
+        # $cpcUnverifiedGap directly -- the two hedge cases carry different text and must
+        # never be conflated back into one flag)
 
         # Check activation data for Windows platform usage
         $usesWindows = $false; $usesMacOrMobile = $false; $hasActivationData = $false

@@ -124,7 +124,12 @@
                     # delta precedent), price-guarded via Get-CpcFamilyFloorPrice: only SKUs
                     # where BOTH the held price and the family floor resolve contribute;
                     # unpriced / already-smallest -> Savings 0 + Review (never-invent-prices).
-                    # The window token derives from ReportPeriod (265's $rpDays pattern).
+                    # WINDOW WORDING (self-review 2026-07-10): TotalUsageInHour comes from the
+                    # Cloud PC aggregated remote-connection report, whose window is fixed by the
+                    # API (SkuInventory.psm1 sends only select/top/skip -- no time filter) and is
+                    # NOT governed by -ReportPeriod. The sentence therefore claims no specific
+                    # day-count window; RC6 ord 55 owns the sibling branches' hardcoded "90 days"
+                    # and must NOT "fix" them to a ReportPeriod token either.
                     [decimal]$cpcDownsizeMonthly = 0
                     $cpcDeltaUnresolved = $false
                     foreach ($csku in $userCpcSkus) {
@@ -134,18 +139,21 @@
                         $cpcDownsizeMonthly += [math]::Max([decimal]0, $cpcHeldPrice - $cpcFloorPrice)
                     }
                     $cpcDownsizeAnnual = [math]::Round($cpcDownsizeMonthly * 12, 2)
-                    $rpDaysCpc = if ($tenant.ContainsKey('ReportPeriod') -and $tenant.ReportPeriod) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+                    # Mixed multi-CPC holder: an unpriced configuration contributes 0 to the delta
+                    # (conservative) but must be DISCLOSED next to a partial delta, not silently
+                    # narrated away (self-review 2026-07-10).
+                    $cpcPartialNote = if ($cpcDeltaUnresolved) { ' Note: at least one held Cloud PC configuration is not in the price catalogue and is not included in this delta.' } else { '' }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'CPC_LOW_USAGE'
                     if ($cpcDownsizeAnnual -gt 0) {
                         $rec.Confidence = 'Medium'
                         $rec.Savings = $cpcDownsizeAnnual
-                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has only $cpcHoursRound connected hours in the last $rpDaysCpc days.$cpcActivityStr Downsizing to the smallest configuration in the same Cloud PC family may be worth exploring (approx. $([char]0x20AC)$($cpcDownsizeAnnual.ToString('N2'))/yr lower), or reclaiming the Cloud PC entirely ($([char]0x20AC)$($cpcAnnualCost.ToString('N2'))/yr) if it is no longer needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) shows only $cpcHoursRound connected hours in the Cloud PC connection report's recent window.$cpcActivityStr Downsizing to the smallest configuration in the same Cloud PC family may be worth exploring (approx. $([char]0x20AC)$($cpcDownsizeAnnual.ToString('N2'))/yr lower), or reclaiming the Cloud PC entirely ($([char]0x20AC)$($cpcAnnualCost.ToString('N2'))/yr) if it is no longer needed.$cpcPartialNote Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
                     } else {
                         $rec.Confidence = 'Review'
                         $rec.Savings = 0
                         $cpcNoDeltaReason = if ($cpcDeltaUnresolved) { 'the held configuration is not in the price catalogue, so a downsize delta could not be quantified' } else { 'the held configuration is already the smallest in its family, so no downsize delta exists' }
-                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has only $cpcHoursRound connected hours in the last $rpDaysCpc days.$cpcActivityStr Downsizing or reclaiming may be worth exploring, but $cpcNoDeltaReason -- review whether the Cloud PC is still needed (a full reclaim would free $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))/yr). Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) shows only $cpcHoursRound connected hours in the Cloud PC connection report's recent window.$cpcActivityStr Downsizing or reclaiming may be worth exploring, but $cpcNoDeltaReason -- review whether the Cloud PC is still needed (a full reclaim would free $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))/yr). Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
                     }
                     $results.Add($rec)
                 }

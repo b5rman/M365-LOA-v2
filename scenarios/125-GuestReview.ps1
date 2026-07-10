@@ -57,7 +57,10 @@
             $mbSize = if ($ctx.MailboxSizeMB -gt 0) { " ($($ctx.MailboxSizeMB) MB)" } else { "" }
             [void]$notes.Add("has a $($ctx.MailboxType) mailbox$mbSize")
         }
-        if ($ctx.HasAnyActivity) { [void]$notes.Add("shows recent M365 workload activity") }
+        # The generic activity note only accompanies the DEPENDENCY branches -- the
+        # no-dependency branch renders its own richer clause (held SKU + per-workload
+        # counters, ord 44) and must not state the same fact twice (self-review 2026-07-10).
+        if ($ctx.HasAnyActivity -and ($hasCA -or $hasMDO -or $hasMailbox)) { [void]$notes.Add("shows recent M365 workload activity") }
         $contextStr = if ($notes.Count -gt 0) { " Note: this guest $($notes -join '; '). " } else { " " }
 
         $rec = [Recommendation]::new()
@@ -105,7 +108,7 @@
             if ($unpricedLegs.Count -gt 0) {
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                    "A lower-cost alternative stack may cover the required policy coverage, but no pricing data is available for: $($unpricedLegs -join ', ') -- the delta could not be quantified. " +
+                    "A lower-cost alternative stack may provide the required policy coverage, but no pricing data is available for: $($unpricedLegs -join ', ') -- the delta could not be quantified. " +
                     "Review the replacement option once current pricing is confirmed."
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
