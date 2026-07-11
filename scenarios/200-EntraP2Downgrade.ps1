@@ -75,11 +75,21 @@
             $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) but is not an admin (no PIM) and not in scope for Risk-Based CA. A downgrade to Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
             $rec.Confidence = 'Medium'
         } else {
+            # Self-review fix: only name a check as a confirmed negative when its OWN fetch
+            # actually loaded -- the original wording unconditionally claimed "shows no admin
+            # role, no PIM eligibility, and no Risk-Based CA scope" for every partial-failure
+            # case, then separately said the failed subset "could not be verified," directly
+            # contradicting itself on whichever signal actually failed.
+            $confirmedParts = [System.Collections.Generic.List[string]]::new()
+            if ($pimLoaded200) { [void]$confirmedParts.Add('no PIM eligibility') }
+            if ($adminLoaded200) { [void]$confirmedParts.Add('is not an admin') }
+            if ($caLoaded200) { [void]$confirmedParts.Add('is not in scope for Risk-Based CA') }
+            $confirmedNote = if ($confirmedParts.Count -gt 0) { "This account $($confirmedParts -join ' and '). " } else { "" }
             $failedChecks = [System.Collections.Generic.List[string]]::new()
             if (-not $pimLoaded200) { [void]$failedChecks.Add('PIM role eligibility') }
             if (-not $adminLoaded200) { [void]$failedChecks.Add('admin role assignments') }
             if (-not $caLoaded200) { [void]$failedChecks.Add('Risk-Based Conditional Access scope') }
-            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo). This account currently shows no admin role, no PIM eligibility, and no Risk-Based CA scope, but $($failedChecks -join ' and ') could not be verified this run (Graph fetch failed) -- confirm before downgrading. If clear, Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo). $($confirmedNote)$($failedChecks -join ' and ') could not be verified this run (Graph fetch failed) -- confirm before downgrading. If clear, Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
             $rec.Confidence = 'Review'
         }
         $rec.Savings = $annSavings; $rec.Tier = 2

@@ -4007,6 +4007,31 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
             $rec.Confidence | Should -Be 'Medium'
             $rec.Savings | Should -BeGreaterThan 0
         }
+
+        It 'Both hedges compose correctly: EXO not connected AND mailbox size unknown on the same user (self-review finding)' {
+            $ctx = New-E3E1Ctx
+            $ctx.MailboxSizeMB = $null
+            $tenant = New-TestTenantContext
+            $tenant.SkuData = $script:minimalSkuData
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'could not be verified'
+            $rec.Text | Should -Match 'mailbox size could not be measured'
+        }
+    }
+
+    Context 'Self-review finding -- ArchiveStatus-only guard missed the two-field check 050/130 already use' {
+        It 'Blocks the downgrade when HasArchiveMailbox is true even though ArchiveStatus is not Active' {
+            $ctx = New-E3E1Ctx
+            $ctx.HasArchiveMailbox = $true
+            $ctx.ArchiveStatus = 'None'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -BeNullOrEmpty
+        }
     }
 }
 
@@ -4568,9 +4593,16 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
             $rec.Savings | Should -BeGreaterThan 0
             $rec.Text | Should -Match 'PIM role eligibility'
             $rec.Text | Should -Match 'could not be verified'
+            # Self-review fix: must not ALSO assert the same signal as a confirmed negative --
+            # the original wording said "no PIM eligibility" unconditionally, contradicting the
+            # "could not be verified" clause for the exact check that failed.
+            $rec.Text | Should -Not -Match 'no PIM eligibility'
+            # The two checks that DID load are still stated as confirmed facts.
+            $rec.Text | Should -Match 'is not an admin'
+            $rec.Text | Should -Match 'is not in scope for Risk-Based CA'
         }
 
-        It 'Names admin role assignments specifically when AdminRolesLoaded is false' {
+        It 'Names admin role assignments specifically when AdminRolesLoaded is false, without contradicting itself' {
             $ctx = New-Entra200Ctx
             $tenant = New-TestTenantContext
             $tenant.AdminRolesLoaded = $false
@@ -4578,9 +4610,12 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
             $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -Match 'admin role assignments'
+            $rec.Text | Should -Not -Match 'is not an admin' -Because 'admin role assignments could not be verified -- must not also assert "not an admin" as confirmed fact'
+            $rec.Text | Should -Match 'no PIM eligibility'
+            $rec.Text | Should -Match 'is not in scope for Risk-Based CA'
         }
 
-        It 'Names Risk-Based CA scope specifically when CaDataLoaded is false' {
+        It 'Names Risk-Based CA scope specifically when CaDataLoaded is false, without contradicting itself' {
             $ctx = New-Entra200Ctx
             $tenant = New-TestTenantContext
             $tenant.CaDataLoaded = $false
@@ -4588,9 +4623,10 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
             $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -Match 'Risk-Based Conditional Access scope'
+            $rec.Text | Should -Not -Match 'is not in scope for Risk-Based CA' -Because 'Risk-Based CA scope could not be verified -- must not also assert it as confirmed fact'
         }
 
-        It 'Names all three checks when all three fetches failed' {
+        It 'Names all three checks when all three fetches failed, with no confirmed-negative clause at all' {
             $ctx = New-Entra200Ctx
             $tenant = New-TestTenantContext
             $tenant.PimDataLoaded = $false; $tenant.AdminRolesLoaded = $false; $tenant.CaDataLoaded = $false
@@ -4599,6 +4635,9 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
             $rec.Text | Should -Match 'PIM role eligibility'
             $rec.Text | Should -Match 'admin role assignments'
             $rec.Text | Should -Match 'Risk-Based Conditional Access scope'
+            $rec.Text | Should -Not -Match 'no PIM eligibility'
+            $rec.Text | Should -Not -Match 'is not an admin'
+            $rec.Text | Should -Not -Match 'is not in scope for Risk-Based CA'
         }
 
         It 'Stays Medium confidence when all three keys are absent (back-compat default -- every pre-existing fixture)' {
@@ -5819,6 +5858,17 @@ Describe 'Scenario evaluation -- 190-Arbitrage extended' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Medium'
             $rec.Savings | Should -BeGreaterThan 0
+        }
+    }
+
+    Context 'Self-review finding -- ArchiveStatus-only guard missed the two-field check 050/130 already use' {
+        It 'Suppresses E3_TO_E1 when HasArchiveMailbox is true even though ArchiveStatus is not Active' {
+            $ctx = New-E3E1O365Ctx
+            $ctx.HasArchiveMailbox = $true
+            $ctx.ArchiveStatus = 'None'
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
+            ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -BeNullOrEmpty
         }
     }
 }

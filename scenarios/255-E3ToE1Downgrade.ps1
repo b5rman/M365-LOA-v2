@@ -21,8 +21,13 @@
         # Mailbox must be under 50 GB (E1 limit)
         if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -ge 50000) { return $null }
 
-        # No active archive (E1 has limited archive)
-        if ($ctx.ArchiveStatus -eq 'Active') { return $null }
+        # No active archive (E1 has limited archive). Two-field check (self-review, RC2):
+        # HasArchiveMailbox (mailbox-usage report) and ArchiveStatus (EXO-sourced) are
+        # independently populated -- checking only ArchiveStatus could miss a real archive
+        # the non-EXO field already confirms (matches 050-NoActivity/130-LegacyServiceAccount's
+        # own two-field check, added in the RC3 batch's CodeRabbit round for this exact file
+        # family but missed here and in 190-Arbitrage's twin branch).
+        if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') { return $null }
 
         # RC3 (twin of 190-Arbitrage's identical E3_TO_E1 guard): E1 (STANDARDPACK) carries
         # no EXCHANGEENTERPRISE/EXCHANGE_ARCHIVE entitlement, which is what authorizes

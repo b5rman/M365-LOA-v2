@@ -508,7 +508,7 @@ modules/
   SummaryEngine.psm1                     # Executive summary CSV + .txt report
   TagDisplay.psm1                        # Shared tag label/colour maps (heatmap + remediation dashboard)
   RemediationEngine.psm1                 # Phased remediation-plan engine (pure CSV transform, no Graph)
-scenarios/                               # 66 per-scenario .ps1 files, each returns a hashtable
+scenarios/                               # 65 per-scenario .ps1 files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag

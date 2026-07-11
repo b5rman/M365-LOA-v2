@@ -65,11 +65,15 @@
         # No active archive (E1 has limited archive vs E3/E5 Plan 2's auto-expanding
         # up to 1.5 TB) -- mirrors 255-E3ToE1Downgrade's guard. Priority 190 runs
         # before 255, and 255 defers to an already-fired E3_TO_E1, so this scenario
-        # must enforce the same data-loss-risk guard itself.
+        # must enforce the same data-loss-risk guard itself. Two-field check (self-review,
+        # RC2): HasArchiveMailbox (mailbox-usage report) and ArchiveStatus (EXO-sourced) are
+        # independently populated -- checking only ArchiveStatus could miss a real archive
+        # the non-EXO field already confirms (matches 050/130's own two-field check; this
+        # scenario and its 255 twin were the two files that missed it).
         # RC3: E1 (STANDARDPACK) carries no EXCHANGEENTERPRISE/EXCHANGE_ARCHIVE entitlement,
         # which is what authorizes Litigation/In-Place Hold -- downgrading a hold-bound
         # mailbox to E1 would break the hold. Mirrors the ArchiveStatus guard just above.
-        if ($hasO365E3 -and -not $frontlineClaimed -and $ctx.ArchiveStatus -ne 'Active' -and -not $ctx.IsLitigationHold -and -not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile) -and $ctx.M365App -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
+        if ($hasO365E3 -and -not $frontlineClaimed -and -not ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') -and -not $ctx.IsLitigationHold -and -not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile) -and $ctx.M365App -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 45000) {
                 $o365E3Price = Get-SkuMonthlyPrice "ENTERPRISEPACK"
                 $o365E1Price = Get-SkuMonthlyPrice "STANDARDPACK"
