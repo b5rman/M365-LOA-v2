@@ -140,8 +140,18 @@
 
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_WATCHLIST'; $rec.Category = 'Copilot At Risk'
-                    $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned with zero Copilot activity, but user is active in M365 workloads$wlDetail. Candidate for enablement/training before reclaiming. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
-                    $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                    # RC2 (finding #34): mirrors the RECLAIM branch's own $copilotMeasured
+                    # check above -- when the beta Copilot report failed to download, "zero
+                    # Copilot activity" is unmeasured, not confirmed, so a genuinely active
+                    # Copilot user must not be asserted a non-adopter/training candidate.
+                    if ($copilotMeasured) {
+                        $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned with zero Copilot activity, but user is active in M365 workloads$wlDetail. Candidate for enablement/training before reclaiming. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
+                        $rec.Confidence = 'Medium'
+                    } else {
+                        $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned; user is active in M365 workloads$wlDetail. Copilot usage could not be measured this run (the Copilot usage report was unavailable) -- verify actual usage before treating this as a training candidate. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
+                        $rec.Confidence = 'Review'
+                    }
+                    $rec.Savings = 0; $rec.Tier = 2
                     $results.Add($rec)
                 }
             }

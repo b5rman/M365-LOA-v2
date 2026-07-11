@@ -169,6 +169,19 @@
                 if ($sku -in @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')) {
                     $rec.Text = "Add-on license assigned but no app/SharePoint activity detected. Power BI Service usage is not captured by the reports this tool collects -- verify in the Power BI admin usage metrics before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                     $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
+                } elseif ($sku -eq 'VISIOONLINE_PLAN1') {
+                    # RC2 (finding #33): a web-only Visio plan can't show a desktop
+                    # activation to begin with, and this tool collects no dedicated Visio
+                    # activity report (see the VISIOCLIENT/PROJECTPROFESSIONAL branch's own
+                    # comment above) -- the same blind spot the PBI branch already accounts
+                    # for. Demote to Review rather than asserting High on unmeasured usage.
+                    $rec.Text = "Add-on license assigned but no app/SharePoint activity detected. Visio web app usage is not captured by the reports this tool collects -- verify before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
+                } elseif ($sku -eq 'PROJECTESSENTIALS') {
+                    # RC2 (finding #33): same blind spot as VISIOONLINE_PLAN1 above, for
+                    # Project Online Essentials' web-based task updates.
+                    $rec.Text = "Add-on license assigned but no app/SharePoint activity detected. Project Online web app usage is not captured by the reports this tool collects -- verify before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
                 } else {
                     $rec.Text = "Add-on license assigned but no app/SharePoint activity detected.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                     $rec.Savings = $shelfCost; $rec.Confidence = 'High'

@@ -1213,16 +1213,16 @@ Describe 'Scenario evaluation -- 095-Shelfware' {
             $r.Text | Should -Match 'Power BI admin usage metrics'
         }
 
-        It 'Non-Power-BI SKU in the same generic branch (PROJECTESSENTIALS) stays Confidence=High' {
-            $ctx = New-BaseUserContext
-            $ctx.SkuList = @('SPE_E3', 'PROJECTESSENTIALS')
-            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
-            $results = Invoke-Scenarios -Scenarios @($script:scenario095) -Context $ctx -TenantContext $script:tenant
-            $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
-            $r | Should -Not -BeNullOrEmpty
-            $r.Confidence | Should -Be 'High'
-            $r.Text | Should -Not -Match 'Power BI admin usage metrics'
-        }
+        # RC2 (finding #33) superseded this test: PROJECTESSENTIALS was the "contrast"
+        # example proving a non-PBI SKU in this generic branch stays High -- but
+        # PROJECTESSENTIALS turned out to share PBI's exact reporting blind spot (no
+        # dedicated Project/Visio activity report), so it now demotes to Review too (see
+        # the "RC2 (finding #33)" Context below for its dedicated coverage). Every SKU
+        # ExpensiveStandalone currently routes through this generic branch (VISIOONLINE_
+        # PLAN1, PROJECTESSENTIALS, the three PBI literals) now has a documented blind
+        # spot -- there is currently no real SKU left that exercises the plain High-
+        # confidence "else" fallback; it remains the correct default for a future add-on
+        # with no known reporting gap.
     }
 
     Context 'Batch 4b BUG 3 -- Teams Premium demoted to Review when attendee activity present' {
@@ -1260,6 +1260,32 @@ Describe 'Scenario evaluation -- 095-Shelfware' {
             $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
             $r | Should -Not -BeNullOrEmpty
             $r.Confidence | Should -Be 'High'
+        }
+    }
+
+    Context 'RC2 (finding #33) -- VISIOONLINE_PLAN1/PROJECTESSENTIALS share the PBI blind-spot demotion' {
+        It 'Demotes VISIOONLINE_PLAN1 to Review (not High) and names Visio web app usage as unmeasured' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario095) -Context $ctx -TenantContext $script:tenant
+            $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Confidence | Should -Be 'Review'
+            $r.Savings | Should -BeGreaterThan 0
+            $r.Text | Should -Match 'Visio web app usage is not captured'
+        }
+
+        It 'Demotes PROJECTESSENTIALS to Review (not High) and names Project Online web app usage as unmeasured' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PROJECTESSENTIALS')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario095) -Context $ctx -TenantContext $script:tenant
+            $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Confidence | Should -Be 'Review'
+            $r.Savings | Should -BeGreaterThan 0
+            $r.Text | Should -Match 'Project Online web app usage is not captured'
         }
     }
 }
@@ -1348,6 +1374,36 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
         $ctx.SkuList = @('SPE_E3')
         $results = Invoke-Scenarios -Scenarios @($script:scenario100) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
+    }
+
+    Context 'RC2 (finding #34) -- COPILOT_WATCHLIST hedges when Copilot usage was not measured' {
+        It 'Drops the "zero Copilot activity" assertion and demotes to Review when CopilotData is withheld' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+            $ctx.HasAnyActivity = $true; $ctx.EmailTotal = 100
+            $ctx.CopilotUsage = $null
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario100) -Context $ctx -TenantContext $tenant
+            $watchlist = $results | Where-Object { $_.Tag -eq 'COPILOT_WATCHLIST' }
+            $watchlist | Should -Not -BeNullOrEmpty
+            $watchlist.Confidence | Should -Be 'Review'
+            $watchlist.Savings | Should -Be 0
+            $watchlist.Text | Should -Match 'could not be measured'
+            $watchlist.Text | Should -Not -Match 'zero Copilot activity'
+        }
+
+        It 'Stays Medium with the "zero Copilot activity" assertion when CopilotData is present (unchanged behavior -- every pre-existing fixture)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+            $ctx.HasAnyActivity = $true; $ctx.EmailTotal = 100
+            $ctx.CopilotUsage = $null
+            $results = Invoke-Scenarios -Scenarios @($script:scenario100) -Context $ctx -TenantContext $script:tenant
+            $watchlist = $results | Where-Object { $_.Tag -eq 'COPILOT_WATCHLIST' }
+            $watchlist | Should -Not -BeNullOrEmpty
+            $watchlist.Confidence | Should -Be 'Medium'
+            $watchlist.Text | Should -Match 'zero Copilot activity'
+        }
     }
 }
 
