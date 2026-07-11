@@ -16,7 +16,7 @@
         # so suppressing the compliance-cost charge here removes a misleading line item.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
-        # Unlicensed regular users still get assessed for compliance gaps — the customer
+        # Unlicensed regular users still get assessed for compliance gaps -- the customer
         # needs to know if an unlicensed user is in CA/MDO/PIM scope (informational, savings=0)
         # Unlicensed shared mailboxes get a distinct category so customers see the mailbox context
         $categoryOverride = if ($ctx.IsSharedMailbox -and -not $ctx.IsLicensed) { 'Shared Mailbox Compliance' } else { $null }
@@ -138,11 +138,31 @@
                 $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
                     @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
                 } else { 0 }
+                # CodeRabbit (RC7 review): gate $parts by $r.Tag, mirroring $licenseNames below --
+                # $mdoCount can be nonzero via the guest DomainScope:*.onmicrosoft.com fallback
+                # even when a CA_COMPLIANCE-only rec fired (guests are excluded from the MDO-gap
+                # branch upstream), which previously let the scope sentence mention Defender for
+                # Office 365 on a CA-only remediation.
                 $parts = @()
-                if ($caCount  -gt 0) { $parts += "$caCount Conditional Access $(if ($caCount  -eq 1) { 'policy' } else { 'policies' })" }
-                if ($mdoCount -gt 0) { $parts += "$mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
+                if ($r.Tag -in @('CA_COMPLIANCE', 'CA_MDO_COMBINED') -and $caCount -gt 0) { $parts += "$caCount Conditional Access $(if ($caCount  -eq 1) { 'policy' } else { 'policies' })" }
+                if ($r.Tag -in @('MDO_COMPLIANCE', 'CA_MDO_COMBINED') -and $mdoCount -gt 0) { $parts += "$mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
                 $scopeStr = $parts -join ' and '
-                $r.Text = "Account is unlicensed but is in scope of $scopeStr. Because the account carries no licenses to enforce policies on, the realistic remediation is to exclude it from the policy scope rather than purchase Entra ID P1 / MDO P1 add-ons.$($ctx.MdoUpnNote)"
+                # RC7 ordinal 41: "the account carries no licenses to enforce policies on" is
+                # functionally false -- Conditional Access is enforced at every sign-in
+                # regardless of license state, and MDO (Safe Links/Safe Attachments/Anti-Phish)
+                # filters the mailbox's mail flow regardless of license state too. The real gap
+                # is CONTRACTUAL (no license purchased to legitimately cover the requirement),
+                # not one of enforcement. Also restores the advisory tone ("review whether...")
+                # used by every other branch in this file instead of the directive "the
+                # realistic remediation is...". Names only the license(s) relevant to THIS
+                # tag (matching how the licensed-branch texts at :109/:118 already do it),
+                # rather than a blanket "Entra ID P1 / MDO P1" regardless of which gap fired.
+                $licenseNames = switch ($r.Tag) {
+                    'CA_COMPLIANCE'   { 'Entra ID P1' }
+                    'MDO_COMPLIANCE'  { 'MDO P1' }
+                    'CA_MDO_COMBINED' { 'Entra ID P1 and MDO P1' }
+                }
+                $r.Text = "Account is unlicensed but is in scope of $scopeStr. The policies still apply to the account technically; however, purchasing $licenseNames for a license-less account is rarely realistic -- review whether excluding it from policy scope or licensing it is the appropriate action.$($ctx.MdoUpnNote)"
             }
         }
 

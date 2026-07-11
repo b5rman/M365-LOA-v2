@@ -49,37 +49,84 @@
         # case 025 did not fire, book its full suite price as savings.
         $notAddOns = [System.Collections.Generic.HashSet[string]]::new(
             [string[]]@('SPE_E3_RPA1'), [StringComparer]::OrdinalIgnoreCase)
+        # RC7 ordinal 13: Power BI Pro/PPU literals declared ONCE here and reused below for
+        # $pbiSkuSet, so the two lists can never silently drift apart.
+        $pbiLiterals = @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')
         $interactiveAddOns = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        foreach ($s in ($copilotProd + $copilotBiz + @(
+        foreach ($s in ($copilotProd + $copilotBiz + $pbiLiterals + @(
                     'VISIOCLIENT', 'VISIOONLINE_PLAN1',
-                    'POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER',
                     'PROJECTPROFESSIONAL', 'PROJECTPREMIUM'))) {
             if ($s -and -not $notAddOns.Contains($s)) { [void]$interactiveAddOns.Add($s) }
         }
 
-        $flagged = [System.Collections.Generic.List[string]]::new()
-        [decimal]$addonCost = 0
+        # RC7 ordinal 13: Power BI Pro/PPU is split onto its own hedged leg below -- unlike
+        # Copilot/Visio/Project (which genuinely cannot run without an interactive session),
+        # a Power BI Pro/PPU license on a non-human account is a Microsoft-documented
+        # non-interactive pattern (dataset-owner scheduled refresh in a shared-capacity
+        # workspace, or a service-style "master user" account embedding reports). This
+        # repo's own 095-Shelfware already treats Power BI Service usage as unmeasurable
+        # and demotes zero-activity PBI findings to Review for the same reason -- this
+        # scenario previously claimed High-confidence full reclaim on account type alone.
+        $pbiSkuSet = [System.Collections.Generic.HashSet[string]]::new(
+            [string[]]$pbiLiterals, [StringComparer]::OrdinalIgnoreCase)
+
+        $flaggedOther = [System.Collections.Generic.List[string]]::new()
+        $flaggedPbi   = [System.Collections.Generic.List[string]]::new()
+        [decimal]$otherCost = 0
+        [decimal]$pbiCost   = 0
         foreach ($sku in $ctx.SkuList) {
             if (-not $interactiveAddOns.Contains($sku)) { continue }
             $price = Get-SkuMonthlyPrice $sku
             # Unpriced SKU -> can't quantify the reclaim; skip rather than invent savings.
             if ($price -le 0) { continue }
-            $flagged.Add($sku); $addonCost += $price
+            if ($pbiSkuSet.Contains($sku)) {
+                $flaggedPbi.Add($sku); $pbiCost += $price
+            } else {
+                $flaggedOther.Add($sku); $otherCost += $price
+            }
         }
-        if ($flagged.Count -eq 0) { return $null }
+        if ($flaggedOther.Count -eq 0 -and $flaggedPbi.Count -eq 0) { return $null }
 
-        $annual = [math]::Round($addonCost * 12, 2)
-        $names = ($flagged | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
         $nhType = if ($ctx.IsSharedMailbox) { 'Shared mailbox' } elseif ($ctx.MailboxType) { $ctx.MailboxType } else { 'Non-human account' }
+        $results = [System.Collections.Generic.List[Recommendation]]::new()
 
-        $rec = [Recommendation]::new()
-        $rec.Tag = 'NON_HUMAN_ADDON'
-        $rec.Category = 'Non-Human Add-On'
-        $rec.Text = "$nhType is holding user-interactive add-on license(s) -- $names -- that require an interactive sign-in to use. A shared, room, or equipment account cannot launch Copilot, Visio, Power BI, or Project, so these add-ons may be candidates for removal. Annual add-on cost: $([char]0x20AC)$($annual.ToString('N2'))"
-        $rec.Savings = $annual
-        $rec.Confidence = 'High'
-        $rec.Tier = 2
-        $rec.Metadata = @{ FlaggedSkus = [string[]]@($flagged) }
-        return $rec
+        # High-confidence leg first (added before the hedged PBI leg) so a mixed finding's
+        # top-line/primary rec reflects the more certain claim. Both recs are explicitly
+        # given this scenario's own Priority (26) rather than relying on ScenarioEngine's
+        # zero-fills-from-scenario-default backfill, so the tie-break on array order is a
+        # documented, deliberate choice rather than an implicit side effect of insertion order.
+        if ($flaggedOther.Count -gt 0) {
+            $annual = [math]::Round($otherCost * 12, 2)
+            $names = ($flaggedOther | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'NON_HUMAN_ADDON'
+            $rec.Category = 'Non-Human Add-On'
+            $rec.Priority = 26
+            $rec.Text = "$nhType is holding user-interactive add-on license(s) -- $names -- that require an interactive sign-in to use. A shared, room, or equipment account cannot launch Copilot, Visio, or Project, so these add-ons may be candidates for removal. Annual add-on cost: $([char]0x20AC)$($annual.ToString('N2'))"
+            $rec.Savings = $annual
+            $rec.Confidence = 'High'
+            $rec.Tier = 2
+            $rec.Metadata = @{ FlaggedSkus = [string[]]@($flaggedOther) }
+            $results.Add($rec)
+        }
+
+        if ($flaggedPbi.Count -gt 0) {
+            $pbiAnnual = [math]::Round($pbiCost * 12, 2)
+            $pbiNames = ($flaggedPbi | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+            $pbiRec = [Recommendation]::new()
+            $pbiRec.Tag = 'NON_HUMAN_ADDON'
+            $pbiRec.Category = 'Non-Human Add-On'
+            $pbiRec.Priority = 26
+            # Generic "Power BI licenses" (not "Power BI Pro") -- $pbiNames may resolve to
+            # Premium Per User alone, so a Pro-specific claim would be internally inconsistent.
+            $pbiRec.Text = "$nhType is holding $pbiNames. Power BI licenses on a non-human account can indicate a service account used for dataset ownership or scheduled refresh in a shared-capacity workspace -- verify no Power BI Service dependency before reclaiming. Annual add-on cost: $([char]0x20AC)$($pbiAnnual.ToString('N2'))"
+            $pbiRec.Savings = $pbiAnnual
+            $pbiRec.Confidence = 'Review'
+            $pbiRec.Tier = 2
+            $pbiRec.Metadata = @{ FlaggedSkus = [string[]]@($flaggedPbi) }
+            $results.Add($pbiRec)
+        }
+
+        return $results.ToArray()
     }
 }

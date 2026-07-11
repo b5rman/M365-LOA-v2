@@ -27,10 +27,20 @@
             # true Inactive Mailbox -- Microsoft's Inactive Mailbox mechanism requires the user
             # ACCOUNT itself to be deleted while the hold is active (the mailbox is retained only
             # after deletion). A de-licensed account that still exists is a documented unsupported
-            # state, and once the license is removed the mailbox also stops being eDiscovery
-            # searchable. Do not present this as a resolved, cost-free, search-ready state.
+            # state. Do not present this as a resolved, cost-free state (RC7 ordinal 57 below
+            # corrects the search-ready/search-lost claim specifically -- see that comment).
             $rec.Confidence = 'Review'
-            $rec.Text = "Mailbox (${mbSizeMB} MB) is unlicensed with an active Litigation Hold, but the user account still exists -- this is not a true Inactive Mailbox and Microsoft documents it as an unsupported state (the mailbox is also no longer eDiscovery-searchable once the license was removed). Consider either deleting the user account while the hold remains active, which converts the mailbox into a true Inactive Mailbox retained for eDiscovery at no license cost, or re-licensing the account to restore normal hold and search functionality."
+            # RC7 ordinal 57: the old parenthetical asserted the mailbox "is also no longer
+            # eDiscovery-searchable once the license was removed" as settled fact -- this is
+            # the OPPOSITE of what Microsoft documents for exactly this branch's firing
+            # condition (a hold placed BEFORE license removal, since this branch only fires
+            # when ctx.IsLitigationHold is already true): per Learn's eDiscovery Content
+            # Search reference, a hold placed before delicensing keeps the disconnected
+            # mailbox searchable until the hold is removed. Exchange Online also refuses to
+            # fully disable a held mailbox on license removal -- it persists in an
+            # unsupported/error state rather than a clean "no longer searchable" outcome, so
+            # search behavior is not guaranteed either way, not confirmed lost.
+            $rec.Text = "Mailbox (${mbSizeMB} MB) is unlicensed with an active Litigation Hold, but the user account still exists -- this is not a true Inactive Mailbox and Microsoft documents it as an unsupported/error state, where search behavior is not guaranteed. Consider either deleting the user account while the hold remains active, which converts the mailbox into a true Inactive Mailbox retained for eDiscovery at no license cost, or re-licensing the account to restore normal hold and search functionality."
             $rec.Savings = 0
             $results = [System.Collections.Generic.List[Recommendation]]::new()
             $results.Add($rec)
@@ -47,7 +57,29 @@
         $dataDetails = @()
         if ($hasOrphanedMail) { $dataDetails += "Mailbox: ${mbSizeMB} MB" }
         if ($hasOrphanedOD)   { $dataDetails += "OneDrive: ${odStorageMB} MB" }
-        $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal; unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Options: back up the data, convert to a Shared Mailbox, or re-license."
+        # RC7 ordinal 56: this used to be ONE fixed sentence covering both data types and all
+        # three remediation options regardless of which type actually fired. Every real
+        # firing in the reference tenant was OneDrive-ONLY, where quoting the mailbox 30-day
+        # deletion rule is irrelevant and "convert to a Shared Mailbox" (Learn: retains only
+        # Exchange mail/calendar) preserves none of the OneDrive data at risk. Branch the
+        # quoted lifecycle rule + options list by which data type(s) actually fired.
+        # CodeRabbit (RC7 review): unlicensed Shared Mailboxes are capped at 50 GB (Microsoft
+        # Learn -- About shared mailboxes / Create a shared mailbox), so converting an
+        # orphaned mailbox already over that size is not a viable no-cost option. The
+        # litigation-hold case is already handled separately above (this code only runs when
+        # NOT on hold), so size is the remaining condition to qualify.
+        $sharedMbxOption = if ($mbSizeMB -le 51200) {
+            "convert to a Shared Mailbox"
+        } else {
+            "convert to a Shared Mailbox (not viable at this size -- unlicensed Shared Mailboxes are capped at 50 GB)"
+        }
+        if ($hasOrphanedMail -and $hasOrphanedOD) {
+            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal; unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Options: back up the data, $sharedMbxOption (mail/calendar only -- does not cover OneDrive), or re-license."
+        } elseif ($hasOrphanedMail) {
+            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal. Options: back up the data, $sharedMbxOption, or re-license."
+        } else {
+            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Options: transfer or grant another user access to the files, back up the data, enable Microsoft 365 Archive billing, or re-license."
+        }
         $rec.Savings = 0
         return $rec
     }

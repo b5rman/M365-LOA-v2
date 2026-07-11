@@ -62,23 +62,33 @@
         $annSavings = [math]::Round($savings * 12, 2)
         $storageDisplay = if ($ctx.MailboxSizeMB -ge 1024) { "$([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" } elseif ($ctx.MailboxSizeMB -gt 0) { "$([math]::Round($ctx.MailboxSizeMB, 1)) MB" } else { "0 MB" }
 
-        # CA/MDO compliance guard - standalone Exchange Kiosk doesn't include Entra P1 or MDO P1
+        # CA/MDO compliance note (RC7 ordinal 70): neither the SOURCE sku (standalone
+        # Exchange Plan 1) nor the target (Kiosk) includes Entra P1 or MDO P1 -- this is a
+        # PRE-EXISTING gap the downgrade does not create or worsen, not something the
+        # downgrade "strips." It also only applies when no OTHER held SKU already supplies
+        # the entitlement (e.g. an EMS co-hold bundles Entra P1 separately) -- same
+        # $_hasEntraP1Plus/$_hasMdoP1Plus idiom already used by 030/040/125.
+        $_hasEntraP1Plus = $ctx.Capabilities -and $ctx.Capabilities.ContainsKey('EntraIdTier') -and ($ctx.Capabilities['EntraIdTier'] -in @('P1','P2'))
+        $_hasMdoP1Plus   = $ctx.Capabilities -and (($ctx.Capabilities['MdoP1'] -eq $true) -or ($ctx.Capabilities['MdoP2'] -eq $true))
         $kioskCompNote = ""
-        $kioskNeedsP1 = ($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
-        $kioskNeedsMdo = $ctx.MdoCoverageNonBuiltIn
+        $kioskNeedsP1 = ($ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and -not $_hasEntraP1Plus)
+        $kioskNeedsMdo = ($ctx.MdoCoverageNonBuiltIn -and -not $_hasMdoP1Plus)
         if ($kioskNeedsP1 -or $kioskNeedsMdo) {
             $compParts = @()
             if ($kioskNeedsP1) {
-                $caCount = @($ctx.CaPolicies -split ';').Count
+                $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
                 $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
                 $compParts += "Entra P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) for $caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })"
             }
             if ($kioskNeedsMdo) {
-                $mdoCount = @($ctx.MdoPolicyCoverage -split ';').Count
+                # BuiltInProtection is Microsoft's free automatic preset applied to every
+                # mailbox -- excluded so it doesn't inflate the justification for an MDO P1
+                # add-on (mirrors the same exclusion in 010/028/030/040/110/135/271).
+                $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
                 $compParts += "MDO P1 ($([char]0x20AC)$($mdoPrice.ToString('N2'))/mo) for $mdoCount Defender $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"
             }
-            $kioskCompNote = " Exchange Kiosk lacks $($compParts -join ' and ') -- add to retain coverage or exclude from scope."
+            $kioskCompNote = " Neither Exchange Plan 1 nor Exchange Kiosk includes $($compParts -join ' and ') -- this is a pre-existing gap the downgrade does not change; consider adding the missing license(s) or excluding the account from that policy scope."
         }
 
         $emailVolume = if ($ctx.EmailTotal -gt 0) { ", $($ctx.EmailTotal) emails ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)" } else { "" }

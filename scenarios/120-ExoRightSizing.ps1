@@ -36,7 +36,7 @@
         $noSuiteWithExo = @($ctx.SkuList | Where-Object { $_ -notin $exoPlan2Skus -and $suiteIncludes.ContainsKey($_) -and -not $addOnBundles.Contains($_) }).Count -eq 0
         if (-not $noSuiteWithExo) { return $null }
 
-        # Guard: require mailbox and email report rows (missing data ≠ zero)
+        # Guard: require mailbox and email report rows (missing data != zero)
         $hasMailboxRow = [bool]$ctx.Mailbox
         $hasEmailRow   = [bool]$ctx.Email
 

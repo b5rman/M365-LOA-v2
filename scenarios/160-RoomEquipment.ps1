@@ -72,8 +72,16 @@
         }
 
         if ($userNonRoomSkus.Count -gt 0) {
+            # RC7 ordinal 58: this fallback previously contradicted branch 1's own correct
+            # premise a few lines up (booking-only resource mailboxes require NO license at
+            # all; a Teams Rooms license applies only when a Teams Rooms device signs in),
+            # never named the held SKU(s), never priced them, and only offered a Rooms-license
+            # swap -- steering a customer toward BUYING a Teams Rooms license for a room with
+            # no Teams device at all. Mirrors branch 1's wording and presents both
+            # removal-without-replacement and the Rooms-swap as options (both-options rule).
+            $heldFriendly = ($userNonRoomSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
             $rec = [Recommendation]::new()
-            $rec.Text = "$($ctx.MailboxType) - resource account holds a paid license. Room/Equipment mailboxes typically only need a Teams Rooms license -- consider whether a Teams Rooms license would be a better fit."
+            $rec.Text = "$($ctx.MailboxType) - resource account holds $heldFriendly. Booking-only resource mailboxes require no license at all; a Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in with this account. Options: remove the license entirely if this is a booking-only resource with no device, or replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }

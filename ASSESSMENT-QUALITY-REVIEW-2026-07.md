@@ -109,7 +109,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 10. [HIGH] 020-SharedMailbox -- SHARED_MAILBOX (metrics)
 
-- [ ] **The archive branch quotes only the Archiving add-on price (2.60/mo) as the parenthetical for the two-component option 'Exchange Online Plan 1 + Archiving add-on', so the reader parses 2.60/mo as the option's total cost.**
+- [x] **The archive branch quotes only the Archiving add-on price (2.60/mo) as the parenthetical for the two-component option 'Exchange Online Plan 1 + Archiving add-on', so the reader parses 2.60/mo as the option's total cost.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: active in-place archive (retain options)
   - Code: `scenarios/020-SharedMailbox.ps1:103-107`
@@ -118,7 +118,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 11. [HIGH] 020-SharedMailbox -- SHARED_MAILBOX (license-logic)
 
-- [ ] **The over-50-GB branch offers a Microsoft 365 Business Basic/Standard/Premium suite as a valid quota fix for a SHARED mailbox, extrapolating the July 2026 100 GB Business user-mailbox quota to shared mailboxes without verification.**
+- [x] **The over-50-GB branch offers a Microsoft 365 Business Basic/Standard/Premium suite as a valid quota fix for a SHARED mailbox, extrapolating the July 2026 100 GB Business user-mailbox quota to shared mailboxes without verification.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: over 50 GB (upgrade targets)
   - Code: `scenarios/020-SharedMailbox.ps1:62-74`
@@ -137,7 +137,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 13. [HIGH] 026-NonHumanAddon -- NON_HUMAN_ADDON (license-logic)
 
-- [ ] **The rec asserts Power BI licenses 'require an interactive sign-in to use' and books full annual cost at Confidence=High, but a Pro/PPU license on a non-human account is a Microsoft-documented non-interactive pattern (dataset-owner scheduled refresh in shared-capacity workspaces, embedding 'master user' accounts), so the categorical cannot-use premise is licensing-wrong for exactly this SKU family.**
+- [x] **The rec asserts Power BI licenses 'require an interactive sign-in to use' and books full annual cost at Confidence=High, but a Pro/PPU license on a non-human account is a Microsoft-documented non-interactive pattern (dataset-owner scheduled refresh in shared-capacity workspaces, embedding 'master user' accounts), so the categorical cannot-use premise is licensing-wrong for exactly this SKU family.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: single base rec -- Power BI Pro / Premium Per User leg of the interactive add-on set
   - Code: `scenarios/026-NonHumanAddon.ps1:54-56,66-67,78-80`
@@ -155,7 +155,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 15. [HIGH] 028-DeviceAccount -- DEVICE_ACCOUNT (license-logic)
 
-- [ ] **The license-up alternative is a fixed 'Entra ID P1 + MDO P1' pair even though the trigger is an OR -- an account in scope of CA policies only (mdoCount=0) is told to buy MDO P1 it demonstrably does not need, and vice versa.**
+- [x] **The license-up alternative is a fixed 'Entra ID P1 + MDO P1' pair even though the trigger is an OR -- an account in scope of CA policies only (mdoCount=0) is told to buy MDO P1 it demonstrably does not need, and vice versa.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: pathFragment (CA/MDO scope detected: caCount > 0 OR mdoCount > 0)
   - Code: `scenarios/028-DeviceAccount.ps1:77-82`
@@ -173,7 +173,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 17. [HIGH] 030-NeverSignedIn -- NEVER_SIGNED_IN (metrics)
 
-- [ ] **The claim 'The sign-in record may have expired from Entra logs' is factually wrong and contradicts this file's own corrected retention model documented 20 lines below it.**
+- [x] **The claim 'The sign-in record may have expired from Entra logs' is factually wrong and contradicts this file's own corrected retention model documented 20 lines below it.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: activity-detected-despite-no-sign-in (elseif branch)
   - Code: `scenarios/030-NeverSignedIn.ps1:72 (vs. comment at 92-95)`
@@ -220,7 +220,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 22. [HIGH] 060-AdminReview -- ADMIN_REVIEW (license-logic)
 
-- [ ] **The admin-safe list contains the literal IDENTITY_THREAT_PROTECTION_FOR_EMS_E3, which exists nowhere else in the repo or SKU data; the real SKU is IDENTITY_THREAT_PROTECTION_FOR_EMS_E5, so holders of that pure security add-on fail the safe-list test and are told they carry a productivity license.**
+- [x] **The admin-safe list contains the literal IDENTITY_THREAT_PROTECTION_FOR_EMS_E3, which exists nowhere else in the repo or SKU data; the real SKU is IDENTITY_THREAT_PROTECTION_FOR_EMS_E5, so holders of that pure security add-on fail the safe-list test and are told they carry a productivity license.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: admin-safe SKU filter (feeds every rec branch)
   - Code: `scenarios/060-AdminReview.ps1:20 (filter applied at :29)`
@@ -229,7 +229,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 23. [HIGH] 060-AdminReview -- ADMIN_REVIEW (relevance)
 
-- [ ] **Identity/security-only SKUs are missing from the admin-safe list -- ENTRA_SUITE and ENTRA_ID_GOVERNANCE (which lines 38-40 of this same file explicitly classify as PIM/identity licenses) plus the standalone Defender for Endpoint literals WIN_DEF_ATP/MDATP_XPLAT -- so an admin whose only non-safe SKU is one of these fires the 'daily productivity work' rec on a license class with zero productivity apps.**
+- [x] **Identity/security-only SKUs are missing from the admin-safe list -- ENTRA_SUITE and ENTRA_ID_GOVERNANCE (which lines 38-40 of this same file explicitly classify as PIM/identity licenses) plus the standalone Defender for Endpoint literals WIN_DEF_ATP/MDATP_XPLAT -- so an admin whose only non-safe SKU is one of these fires the 'daily productivity work' rec on a license class with zero productivity apps.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: admin-safe SKU filter vs the file's own $hasPimLicense classification
   - Code: `scenarios/060-AdminReview.ps1:19-29 (contradiction with :38-40; label at :65)`
@@ -256,7 +256,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 26. [HIGH] 080-FrontlinePipeline -- FRONTLINE_BLOCKED (license-logic)
 
-- [ ] **'Reducing device count first would open the path to F3' is wrong advice -- F3 grants zero desktop Office rights, so reducing from N dedicated PCs to 1 still leaves an F3-incompatible user; the file's own standard branch says F3 'will deactivate Office on all PCs/Macs'.**
+- [x] **'Reducing device count first would open the path to F3' is wrong advice -- F3 grants zero desktop Office rights, so reducing from N dedicated PCs to 1 still leaves an F3-incompatible user; the file's own standard branch says F3 'will deactivate Office on all PCs/Macs'.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: multi-PC BLOCKED (>1 Office activation)
   - Code: `scenarios/080-FrontlinePipeline.ps1:129 (contradicts :183 and :218)`
@@ -274,7 +274,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 28. [HIGH] 080-FrontlinePipeline -- FRONTLINE_BLOCKED (license-logic)
 
-- [ ] **The rec tells the customer 'Migrating or removing the archive first would open the path to F3', but this branch only fires when the PRIMARY mailbox is >= 45 GB, which is more than 20x over F3 Exchange Kiosk's 2 GB limit -- removing the archive cannot open any path to F3.**
+- [x] **The rec tells the customer 'Migrating or removing the archive first would open the path to F3', but this branch only fires when the PRIMARY mailbox is >= 45 GB, which is more than 20x over F3 Exchange Kiosk's 2 GB limit -- removing the archive cannot open any path to F3.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: archive mailbox present AND primary mailbox >= 45000 MB (no-rescue BLOCKED path)
   - Code: `scenarios/080-FrontlinePipeline.ps1:107 (gate at :57, contradicted by own storage guard at :150-153)`
@@ -284,7 +284,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 29. [HIGH] 080-FrontlinePipeline -- FRONTLINE_BLOCKED (license-logic)
 
-- [ ] **'F3 only provides VDI shared-device rights' is a false licensing claim, stated twice, and it contradicts this file's own GUARD 3 text which says Windows Enterprise is included in F3.**
+- [x] **'F3 only provides VDI shared-device rights' is a false licensing claim, stated twice, and it contradicts this file's own GUARD 3 text which says Windows Enterprise is included in F3.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: multi-PC BLOCKED (>1 Office activation) and the standard-rec Windows caveat note
   - Code: `scenarios/080-FrontlinePipeline.ps1:129, :187 (contradicts :142)`
@@ -313,7 +313,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 32. [HIGH] 095-Shelfware -- INACTIVE_ADDON (license-logic)
 
-- [ ] **The downgrade prose claims Planner Plan 1 'keeps the licensed web app' / that removing Plan 3/5 'loses only the desktop client', but per current Microsoft Learn the Plan 3/5 vs Plan 1 delta includes major WEB capabilities, not just the desktop client.**
+- [x] **The downgrade prose claims Planner Plan 1 'keeps the licensed web app' / that removing Plan 3/5 'loses only the desktop client', but per current Microsoft Learn the Plan 3/5 vs Plan 1 delta includes major WEB capabilities, not just the desktop client.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: Visio/Project no-desktop-activation branch, priced-downgrade path and its two fallbacks (already-holds-target note, unpriced-target mention)
   - Code: `scenarios/095-Shelfware.ps1:105-117, 134, 139, 142`
@@ -341,7 +341,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 35. [HIGH] 105-TeamsPhone -- TEAMS_PHONE (license-logic)
 
-- [ ] **Holders of MCOTEAMS_ESSENTIALS ('Teams Phone with Calling Plan') are told 'no Microsoft Calling Plan detected' even though their SKU bundles the Microsoft 365 Domestic Calling Plan (MCOPSTN1) at service-plan level.**
+- [x] **Holders of MCOTEAMS_ESSENTIALS ('Teams Phone with Calling Plan') are told 'no Microsoft Calling Plan detected' even though their SKU bundles the Microsoft 365 Domestic Calling Plan (MCOPSTN1) at service-plan level.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: Teams Phone without calling plan (base rec, lines 41-47)
   - Code: `scenarios/105-TeamsPhone.ps1:42-44 (SKU sets consumed at :12-19)`
@@ -397,7 +397,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 41. [HIGH] 110-ComplianceGaps -- CA_COMPLIANCE / MDO_COMPLIANCE / CA_MDO_COMBINED (B1 unlicensed rewrite) (wording)
 
-- [ ] **The rewrite's justification 'Because the account carries no licenses to enforce policies on' is functionally false (CA is enforced at every sign-in and MDO filters the mailbox's mail flow regardless of the user's license state -- the gap is contractual, not enforcement), and 'the realistic remediation is to exclude it from the policy scope' drops the house advisory framing and presents removal of a security control's coverage as the settled decision.**
+- [x] **The rewrite's justification 'Because the account carries no licenses to enforce policies on' is functionally false (CA is enforced at every sign-in and MDO filters the mailbox's mail flow regardless of the user's license state -- the gap is contractual, not enforcement), and 'the realistic remediation is to exclude it from the policy scope' drops the house advisory framing and presents removal of a security control's coverage as the settled decision.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: unlicensed-user text rewrite for the three CA/MDO tags
   - Code: `scenarios/110-ComplianceGaps.ps1:140`
@@ -434,7 +434,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 45. [HIGH] 130-LegacyServiceAccount -- LEGACY_SERVICE (wording)
 
-- [ ] **The claim 'legacy protocols do not support MFA or other modern authentication controls' is factually wrong since 2020 and, in a 2026 audit, is contradicted by the very usage being reported -- making the follow-on 'block legacy authentication via Conditional Access' advice a likely no-op for this account.**
+- [x] **The claim 'legacy protocols do not support MFA or other modern authentication controls' is factually wrong since 2020 and, in a 2026 audit, is contradicted by the very usage being reported -- making the follow-on 'block legacy authentication via Conditional Access' advice a likely no-op for this account.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: base rec -- security note sentence
   - Code: `scenarios/130-LegacyServiceAccount.ps1:71`
@@ -479,7 +479,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 50. [HIGH] 140-SecurityGap -- SECURITY_GAP (license-logic)
 
-- [ ] **Option (2) 'add standalone Defender for Business' is presented as a parallel alternative to option (1) for a gap the text defines as 'no endpoint OR email threat protection', but Defender for Business is endpoint-only -- a customer choosing option (2) still has the email half of the stated gap wide open, and the email-side add-on (standalone Defender for Office 365 Plan 1) is never mentioned.**
+- [x] **Option (2) 'add standalone Defender for Business' is presented as a parallel alternative to option (1) for a gap the text defines as 'no endpoint OR email threat protection', but Defender for Business is endpoint-only -- a customer choosing option (2) still has the email half of the stated gap wide open, and the email-side add-on (standalone Defender for Office 365 Plan 1) is never mentioned.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: base rec -- Business Basic/Standard user with no Defender capability
   - Code: `scenarios/140-SecurityGap.ps1:42`
@@ -536,7 +536,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 56. [HIGH] 155-UnlicensedData -- UNLICENSED_DATA (license-logic)
 
-- [ ] **The static base text always quotes the mailbox 30-day deletion rule and offers 'convert to a Shared Mailbox' as a remedy even when the only orphaned data is OneDrive, where that option preserves nothing - and all 4 real firings in the reference tenant are exactly this OneDrive-only case.**
+- [x] **The static base text always quotes the mailbox 30-day deletion rule and offers 'convert to a Shared Mailbox' as a remedy even when the only orphaned data is OneDrive, where that option preserves nothing - and all 4 real firings in the reference tenant are exactly this OneDrive-only case.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: base rec, OneDrive-only firing case (hasOrphanedOD true, hasOrphanedMail false)
   - Code: `scenarios/155-UnlicensedData.ps1:47-50`
@@ -546,7 +546,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 57. [HIGH] 155-UnlicensedData -- INACTIVE_MAILBOX_FREE (license-logic)
 
-- [ ] **The text asserts as fact that the unlicensed-but-held mailbox 'is also no longer eDiscovery-searchable once the license was removed', but Microsoft's Content Search reference states the opposite for exactly this branch's firing condition (hold placed before license removal).**
+- [x] **The text asserts as fact that the unlicensed-but-held mailbox 'is also no longer eDiscovery-searchable once the license was removed', but Microsoft's Content Search reference states the opposite for exactly this branch's firing condition (hold placed before license removal).** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: litigation-hold branch, eDiscovery-searchability clause
   - Code: `scenarios/155-UnlicensedData.ps1:33 (comment lines 26-31 encode the same claim)`
@@ -555,7 +555,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 58. [HIGH] 160-RoomEquipment -- ROOM_EQUIPMENT (license-logic)
 
-- [ ] **Branch text tells the customer rooms 'typically only need a Teams Rooms license' and steers toward swapping in a Rooms license, contradicting the file's own (correct) branch-1 statement that booking-only resource mailboxes need NO license at all, and never surfaces plain removal as an option.**
+- [x] **Branch text tells the customer rooms 'typically only need a Teams Rooms license' and steers toward swapping in a Rooms license, contradicting the file's own (correct) branch-1 statement that booking-only resource mailboxes need NO license at all, and never surfaces plain removal as an option.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: licensed resource account holding non-room SKU(s) with NO room-permitted SKU (fallback review branch)
   - Code: `scenarios/160-RoomEquipment.ps1:74-78 (contradicts :13)`
@@ -564,7 +564,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 59. [HIGH] 170-StorageWarnings -- MAILBOX_STORAGE (license-logic)
 
-- [ ] **The branch recommends 'Adding Exchange Online Archiving' without checking whether the user already holds the archive entitlement: Microsoft 365 Business Premium -- which lands in this branch's 100 GB variant -- already INCLUDES Exchange Online Archiving, so the text tells an SPB user to buy an add-on they own; users with an archive already provisioned (ctx.HasArchiveMailbox) get the same redundant advice.**
+- [x] **The branch recommends 'Adding Exchange Online Archiving' without checking whether the user already holds the archive entitlement: Microsoft 365 Business Premium -- which lands in this branch's 100 GB variant -- already INCLUDES Exchange Online Archiving, so the text tells an SPB user to buy an add-on they own; users with an archive already provisioned (ctx.HasArchiveMailbox) get the same redundant advice.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: EXO Plan 1 / Business 100 GB ceiling branch (both text variants)
   - Code: `scenarios/170-StorageWarnings.ps1:19-36 (text at 33 and 35)`
@@ -582,7 +582,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 61. [HIGH] 175-PowerBIReview -- PBI_OVERLAP (license-logic)
 
-- [ ] **The hedge 'Microsoft permits PPU + Pro to coexist intentionally via the PPU add-on billing model -- verify before removing' is inapplicable to the population this branch fires on: the add-on billing model uses a distinct SKU (PBI_PREMIUM_PER_USER_ADDON) that the detection deliberately excludes, so a user matching Path 3 demonstrably holds the FULL PPU SKU, which has no Pro prerequisite and cannot be the add-on arrangement.**
+- [x] **The hedge 'Microsoft permits PPU + Pro to coexist intentionally via the PPU add-on billing model -- verify before removing' is inapplicable to the population this branch fires on: the add-on billing model uses a distinct SKU (PBI_PREMIUM_PER_USER_ADDON) that the detection deliberately excludes, so a user matching Path 3 demonstrably holds the FULL PPU SKU, which has no Pro prerequisite and cannot be the add-on arrangement.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: Path 3 (full PPU + standalone Pro overlap); same note also in Path 2
   - Code: `scenarios/175-PowerBIReview.ps1:26, 64, 90`
@@ -647,7 +647,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 68. [HIGH] 190-Arbitrage -- E3_TO_BP (license-logic)
 
-- [ ] **The E3_TO_BP text claims Business Premium 'offers the same apps with better endpoint security at a lower price', which contradicts this same file's own APPS_ARBITRAGE caveat: BP carries Apps for Business (O365_BUSINESS), which the line-124 text says lacks Shared Computer Activation and advanced Excel/virtualization features.**
+- [x] **The E3_TO_BP text claims Business Premium 'offers the same apps with better endpoint security at a lower price', which contradicts this same file's own APPS_ARBITRAGE caveat: BP carries Apps for Business (O365_BUSINESS), which the line-124 text says lacks Shared Computer Activation and advanced Excel/virtualization features.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: M365 E3 to Business Premium branch
   - Code: `scenarios/190-Arbitrage.ps1:102 (contradicted by :124)`
@@ -665,7 +665,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 70. [HIGH] 205-ExchangeKiosk -- EXO_KIOSK (license-logic)
 
-- [ ] **The note 'Exchange Kiosk lacks Entra P1 ... and MDO P1 ... -- add to retain coverage' misattributes a pre-existing licensing gap to the downgrade: standalone Exchange Online Plan 1 (EXCHANGESTANDARD) bundles no Entra P1 or MDO P1 either, so the Plan 1 -> Kiosk move neither creates nor worsens the CA/MDO licensing need.**
+- [x] **The note 'Exchange Kiosk lacks Entra P1 ... and MDO P1 ... -- add to retain coverage' misattributes a pre-existing licensing gap to the downgrade: standalone Exchange Online Plan 1 (EXCHANGESTANDARD) bundles no Entra P1 or MDO P1 either, so the Plan 1 -> Kiosk move neither creates nor worsens the CA/MDO licensing need.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: CA/MDO compliance note appended to the base rec
   - Code: `scenarios/205-ExchangeKiosk.ps1:65-82 (note text at :81, rendered into :87)`
@@ -722,7 +722,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 76. [HIGH] 225-IntuneShelfware -- INTUNE_SHELFWARE (metrics)
 
-- [ ] **The branch fires only when userManagedDevices > 0 (line 43 guard), yet the customer-facing text asserts 'Intune device/app management is unutilized' -- directly contradicted by the enrolled managed device(s) the branch itself just verified.**
+- [x] **The branch fires only when userManagedDevices > 0 (line 43 guard), yet the customer-facing text asserts 'Intune device/app management is unutilized' -- directly contradicted by the enrolled managed device(s) the branch itself just verified.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: Branch 2 (devices enrolled >0, web-only M365 app telemetry)
   - Code: `scenarios/225-IntuneShelfware.ps1:43,51`
@@ -741,7 +741,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 78. [HIGH] 227-IntuneEnrollmentGap -- INTUNE_ENROLLMENT_GAP (license-logic)
 
-- [ ] **The escape hatch 'the device may already be covered by unassigned Intune device licenses in the tenant's license pool' omits the user-affinity condition, so it offers a licensing-invalid out for the very population this scenario fires on.**
+- [x] **The escape hatch 'the device may already be covered by unassigned Intune device licenses in the tenant's license pool' omits the user-affinity condition, so it offers a licensing-invalid out for the very population this scenario fires on.** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: base rec -- pooled-device-license verification clause in the single Text
   - Code: `scenarios/227-IntuneEnrollmentGap.ps1:57 (population gate at :28)`
@@ -861,7 +861,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 91. [HIGH] 285-PurviewUnderutilized -- PURVIEW_UNDERUTILIZED (license-logic)
 
-- [ ] **MDO non-built-in policy coverage is presented as an E5-exclusive workload that 'downgrading to E3 would remove' -- stale under the July 2026 packaging where MDO P1 ships inside the E3 family, so custom Safe Links/Safe Attachments/anti-phish coverage survives an E5-to-E3 move (only MDO P2 features are E5).**
+- [x] **MDO non-built-in policy coverage is presented as an E5-exclusive workload that 'downgrading to E3 would remove' -- stale under the July 2026 packaging where MDO P1 ships inside the E3 family, so custom Safe Links/Safe Attachments/anti-phish coverage survives an E5-to-E3 move (only MDO P2 features are E5).** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: shared $e5Workloads builder (MDO leg) and its 'Downgrading to E3 would remove these capabilities' framing; also the PURVIEW_DLP_EXCLUDED negative list
   - Code: `scenarios/285-PurviewUnderutilized.ps1:77,87-88,213,263`
@@ -888,7 +888,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 94. [HIGH] 285-PurviewUnderutilized -- PURVIEW_DLP_SCOPE (wording)
 
-- [ ] **The sentence 'No Teams Chat or Endpoint DLP policies detected -- these E5-exclusive workloads justify the compliance premium' parses as a positive claim that the premium IS justified, the opposite of the branch's finding (E5-exclusive DLP is NOT deployed).**
+- [x] **The sentence 'No Teams Chat or Endpoint DLP policies detected -- these E5-exclusive workloads justify the compliance premium' parses as a positive claim that the premium IS justified, the opposite of the branch's finding (E5-exclusive DLP is NOT deployed).** _(fixed: RC7, PR TBD)_
   - **Batch: RC7** -- Pricing/naming/false-claim text error
   - Branch: E3-tenant-wide-coverage sub-branch (user in scoped policy), with a milder echo in PURVIEW_DLP_OVERLAP
   - Code: `scenarios/285-PurviewUnderutilized.ps1:152,175`

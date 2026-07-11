@@ -135,13 +135,15 @@
         $mbSizeMB = $ctx.MailboxSizeMB
         $mbDisplay = if ($null -ne $mbSizeMB) { "${mbSizeMB} MB" } else { "unknown" }
         if ($ctx.IsSharedMailbox -and $null -ne $mbSizeMB -and $mbSizeMB -ge 51200) {
-            # Business quota derived from SkuData.MailboxQuotaOverrideGB (CodeRabbit PR23)
-            # rather than a hardcoded "100 GB" literal, so this text tracks the override
-            # map if it ever changes instead of silently drifting from it.
-            $bizQuotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('M365_BUSINESS_STANDARD')
+            # RC7 ordinal 11 twin (this file mirrors 020-SharedMailbox.ps1 -- see its own
+            # RC7 comment for the full Learn citations): the Business Basic/Standard/Premium
+            # clause here was WRONG, not merely unverified -- Microsoft ties the shared-mailbox
+            # 50->100 GB bump to an Exchange Online Plan 2 license (or an E3/E5 suite) ONLY.
+            # Get-MailboxQuotaGB's July 2026 100 GB override is a PRIMARY/user-mailbox change
+            # and does not apply to shared mailboxes.
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
-            $rec.Text       = "Account is disabled and converted to a shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive) or an E3/E5 suite. Exchange Plan 1 caps at 50 GB; a licensed Microsoft 365 Business suite (Basic/Standard/Premium) covers up to $bizQuotaGB GB. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "Account is disabled and converted to a shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive) or an E3/E5 suite. Exchange Plan 1 and Business Basic/Standard/Premium all cap shared mailboxes at 50 GB. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
@@ -150,10 +152,15 @@
         }
         if ($ctx.IsSharedMailbox -and $ctx.ArchiveStatus -eq 'Active') {
             $exo2Price = Get-SkuMonthlyPrice "EXCHANGEENTERPRISE"
+            $exo1Price = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
             $eoaPrice  = Get-SkuMonthlyPrice "EXCHANGE_ARCHIVE"
+            # RC7 ordinal 10 twin: price the Plan 1 base alongside the EOA add-on instead of
+            # quoting the add-on price alone as the "Plan 1 + Archiving" total (see
+            # 020-SharedMailbox.ps1's own RC7 comment for the full rationale).
+            $exo1PlusEoa = $exo1Price + $eoaPrice
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
-            $rec.Text       = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($eoaPrice.ToString('N2'))/mo). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2

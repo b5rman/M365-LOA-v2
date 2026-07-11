@@ -56,12 +56,14 @@
                 $ppuAnnSavings = [math]::Round($ppuSavings * 12, 2)
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'PBI_OVERLAP'
-                # Per Microsoft Learn (NotebookLM Q7): PPU + Pro can be intentional --
-                # Microsoft offers a "PPU add-on" billing model that requires Pro as the
-                # base. We cannot tell from SKU partnumbers alone whether a user holds
-                # standalone PPU + included Pro by mistake or by deliberate billing
-                # choice. Confidence is Review until consultant confirms.
-                $rec.Text = "Has full Power BI Premium Per User ($([char]0x20AC)$($ppuPrice.ToString('N2'))/mo) and already gets Power BI Pro from their base suite. Swapping to the PPU Add-On ($([char]0x20AC)$($ppuAddonPrice.ToString('N2'))/mo), which layers Premium features on top of the included Pro, may be worth considering. Note: Microsoft permits PPU + Pro to coexist intentionally via the PPU add-on billing model -- verify the assignment is not deliberate before changing. Potential savings: $([char]0x20AC)$($ppuSavings.ToString('N2'))/mo ($([char]0x20AC)$($ppuAnnSavings.ToString('N2'))/yr)."
+                # RC7 ordinal 61: the old hedge ("Microsoft permits PPU + Pro to coexist
+                # intentionally via the PPU add-on billing model") is inapplicable to this
+                # path -- $ppuLiterals matches only the FULL PPU SKU, never the distinct
+                # PBI_PREMIUM_PER_USER_ADDON literal (priced separately above, never matched
+                # into $matchedPpuSku). A user reaching this branch demonstrably holds the
+                # FULL PPU SKU, which has no Pro co-hold prerequisite and cannot be the
+                # sanctioned add-on-billing arrangement the old hedge described.
+                $rec.Text = "Has full Power BI Premium Per User ($([char]0x20AC)$($ppuPrice.ToString('N2'))/mo) and already gets Power BI Pro from their base suite. Swapping to the PPU Add-On ($([char]0x20AC)$($ppuAddonPrice.ToString('N2'))/mo), which layers Premium features on top of the included Pro, may be worth considering. Note: this account holds the full Premium Per User SKU, not the PPU Add-On -- if keeping both Pro and PPU features is genuinely needed, Pro + the cheaper PPU Add-On (not full PPU) is Microsoft's sanctioned way to do so; verify how this license was assigned (e.g. group-based licensing) before changing. Potential savings: $([char]0x20AC)$($ppuSavings.ToString('N2'))/mo ($([char]0x20AC)$($ppuAnnSavings.ToString('N2'))/yr)."
                 $rec.Savings = $ppuAnnSavings; $rec.Confidence = 'Review'; $rec.Tier = 2
                 # Single-claimant metadata: name the PPU whose delta this path claims
                 # so later scenarios can defer SKU-precisely (mirrors 095's plumbing).
@@ -84,10 +86,11 @@
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_OVERLAP'
-            # Per Microsoft Learn (NotebookLM Q7): PPU is a superset of Pro but Microsoft
-            # does NOT auto-deactivate Pro -- both can coexist intentionally (Pro + PPU
-            # add-on billing). Lower confidence until consultant confirms intent.
-            $rec.Text = "User has both Power BI Premium Per User and Power BI Pro. Premium Per User is a superset of Pro, so the separate Pro license appears removable. Note: Microsoft permits PPU + Pro to coexist intentionally via the PPU add-on billing model -- verify before removing. Annual savings if independent: $([char]0x20AC)$($pbiProCost.ToString('N2'))"
+            # RC7 ordinal 61: same fix as Path 2 above -- this branch also only ever matches
+            # the FULL PPU SKU (never the distinct PBI_PREMIUM_PER_USER_ADDON), so the old
+            # "coexist via the PPU add-on billing model" hedge described a scenario the SKU
+            # evidence had already ruled out for this population.
+            $rec.Text = "User has both Power BI Premium Per User and Power BI Pro. Premium Per User is a superset of Pro, so the separate Pro license appears removable. Note: this account holds the full Premium Per User SKU, not the PPU Add-On -- Microsoft's sanctioned way to keep both Pro and PPU features is Pro + the cheaper PPU Add-On, not the full PPU held here; verify how this license was assigned (e.g. group-based licensing) before removing. Annual savings if independent: $([char]0x20AC)$($pbiProCost.ToString('N2'))"
             $rec.Savings = $pbiProCost; $rec.Confidence = 'Review'; $rec.Tier = 2
             # Single-claimant metadata: this path claims the standalone Pro's cost --
             # 240-PowerBIProWaste defers SKU-precisely on this (was tag-level before).

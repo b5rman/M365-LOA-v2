@@ -87,7 +87,13 @@
             if ($caCount  -gt 0) { $parts += "$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
             if ($mdoCount -gt 0) { $parts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
             $scopeFragment = " -- in scope of $($parts -join ' + ')"
-            $pathFragment  = ' Typical path: exclude the account from CA/MDO policy scope (device-managed accounts don''t need full CA/MDO coverage); alternative: license up with Entra ID P1 + MDO P1 if scope exclusion isn''t feasible.'
+            # Alternative-license list mirrors the scope phrase exactly (count-precise) --
+            # naming a P1/MDO add-on the account isn't actually in scope for would price a
+            # remedy for a gap that doesn't exist (ordinal 15, RC7).
+            $altLicenses = @()
+            if ($caCount  -gt 0) { $altLicenses += 'Entra ID P1' }
+            if ($mdoCount -gt 0) { $altLicenses += 'MDO P1' }
+            $pathFragment  = " Typical path: exclude the account from CA/MDO policy scope (device-managed accounts don't need full CA/MDO coverage); alternative: license up with $($altLicenses -join ' + ') if scope exclusion isn't feasible."
         }
 
         # 3. Action conditional on device state
