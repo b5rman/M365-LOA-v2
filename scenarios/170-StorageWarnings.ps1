@@ -27,12 +27,33 @@
                 $pctUsed = [math]::Round($mbSizeMB / $quotaMB * 100, 0)
                 $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "${mbSizeMB} MB" }
                 $emailCtx = if ($ctx.EmailTotal -gt 0) { ", $($ctx.EmailTotal) emails in the report period ($($ctx.EmailIntensity) intensity)" } else { "" }
+                # RC7 ordinal 59: "Adding Exchange Online Archiving" was wrong for two real
+                # populations this branch covers: (a) an SPB holder, whose suiteIncludes
+                # already bundles EXCHANGE_ARCHIVE (M365SkuData.json) -- they'd be told to buy
+                # an add-on they already own; (b) any user who already has an archive
+                # provisioned (ctx.HasArchiveMailbox), regardless of source. 3-way phrase:
+                # buy (genuinely absent) / enable-already-bundled / move-data-to-existing.
+                $alreadyHasArchiveEntitlement = $ctx.EffectiveSkuSet.Contains("EXCHANGE_ARCHIVE")
+                # RC7 self-review fix: HasArchiveMailbox (mailbox-usage report) and
+                # ArchiveStatus (separate EXO-sourced lookup) are independently populated and
+                # can disagree -- 050/130/190/205/255 all check both via the same
+                # "-or $ctx.ArchiveStatus -eq 'Active'" disjunct; omitting it here let a user
+                # with a stale/false HasArchiveMailbox reading but a genuinely active archive
+                # fall through to the "add/enable archiving" branches for an archive they
+                # already have.
+                $archivePhrase = if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') {
+                    "Moving older data to the existing archive"
+                } elseif ($alreadyHasArchiveEntitlement) {
+                    "Enabling the included archive (already bundled with the held license) and moving older data there"
+                } else {
+                    "Adding Exchange Online Archiving"
+                }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'MAILBOX_STORAGE'; $rec.Category = 'Mailbox Storage Warning'
                 $rec.Text = if ($quotaGB -gt 50) {
-                    "Mailbox is $mbDisplay (${pctUsed}% of the ${quotaGB} GB Business mailbox limit, raised from 50 GB by Microsoft's summer 2026 packaging update)$emailCtx. Mail flow stops at ${quotaGB} GB. Adding Exchange Online Archiving or upgrading to an Exchange Plan 2-bearing suite may be worth considering."
+                    "Mailbox is $mbDisplay (${pctUsed}% of the ${quotaGB} GB Business mailbox limit, raised from 50 GB by Microsoft's summer 2026 packaging update)$emailCtx. Mail flow stops at ${quotaGB} GB. $archivePhrase or upgrading to an Exchange Plan 2-bearing suite may be worth considering."
                 } else {
-                    "Mailbox is $mbDisplay (${pctUsed}% of 50 GB Plan 1 limit)$emailCtx. Mail flow stops at 50 GB. Adding Exchange Online Archiving or upgrading to Plan 2 may be worth considering."
+                    "Mailbox is $mbDisplay (${pctUsed}% of 50 GB Plan 1 limit)$emailCtx. Mail flow stops at 50 GB. $archivePhrase or upgrading to Plan 2 may be worth considering."
                 }
                 $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)

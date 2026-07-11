@@ -39,7 +39,12 @@
                 # as the directly-attachable option, and surface the upgrade path explicitly.
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'SECURITY_GAP'
-                $rec.Text = "$bizSku includes no endpoint or email threat protection. Options: (1) upgrade to Microsoft 365 Business Premium (adds Defender for Business, MDO P1, Intune, Entra ID P1), or (2) add standalone Defender for Business. Note: the Microsoft Defender Suite for Business Premium add-on (Entra P2, Defender for Identity, Endpoint P2, MDO P2, Cloud Apps) requires Business Premium as the base license, so option (1) is the prerequisite for that upgrade path."
+                # RC7 ordinal 50: option (2) previously named only Defender for Business, which
+                # is endpoint-only (Microsoft Learn mdb-overview/mdb-faq) -- a customer choosing
+                # it alone would still have the email half of the stated gap (no endpoint OR
+                # email threat protection) wide open. Now names the email-side standalone
+                # remedy (MDO P1) alongside it so both halves of the gap have a path.
+                $rec.Text = "$bizSku includes no endpoint or email threat protection. Options: (1) upgrade to Microsoft 365 Business Premium (adds Defender for Business, MDO P1, Intune, Entra ID P1), or (2) add standalone Defender for Business for the endpoint side plus standalone MDO P1 for the email side (Defender for Business alone covers endpoint only, not email). Note: the Microsoft Defender Suite for Business Premium add-on (Entra P2, Defender for Identity, Endpoint P2, MDO P2, Cloud Apps) requires Business Premium as the base license, so option (1) is the prerequisite for that upgrade path."
                 $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
                 $results.Add($rec)
             }

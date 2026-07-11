@@ -15,16 +15,26 @@
         if (-not $ctx.IsAdmin) { return $null }
         if (-not $ctx.IsLicensed) { return $null }
 
+        # RC7 ordinal 22: the _E3 literal below does not exist anywhere in this repo's SKU
+        # data (Learn only documents the _E5 variant) -- a typo that made a pure security
+        # add-on fail this safe-list and get flagged as productivity shelfware.
+        # RC7 ordinal 23: ENTRA_SUITE/ENTRA_ID_GOVERNANCE(_P2) are identity/security-only
+        # SKUs this same file already classifies as PIM licenses worth retaining (see
+        # $hasPimLicense below) -- omitting them here made the safe-list filter and the PIM
+        # classification contradict each other on the same SKU. WIN_DEF_ATP/MDATP_XPLAT are
+        # real standalone Defender for Endpoint SKUs (per 230-DefenderOverlap) with no
+        # productivity apps at all.
         $adminSafeSkus = @(
             "AAD_PREMIUM","AAD_PREMIUM_P2","INTUNE_A","INTUNE_A_D","ATA",
-            "IDENTITY_THREAT_PROTECTION","IDENTITY_THREAT_PROTECTION_FOR_EMS_E3",
+            "IDENTITY_THREAT_PROTECTION","IDENTITY_THREAT_PROTECTION_FOR_EMS_E5",
             "RIGHTSMANAGEMENT","RIGHTSMANAGEMENT_ADHOC","ATP_ENTERPRISE",
             "THREAT_INTELLIGENCE","INFORMATION_PROTECTION_COMPLIANCE",
             "EMSPREMIUM","EMS","ADALLOM_STANDALONE",
             "FLOW_FREE","POWER_BI_STANDARD","TEAMS_FREE","TEAMS_EXPLORATORY",
             "POWERAPPS_VIRAL","FLOW_P2_VIRAL","WINDOWS_STORE","STREAM",
             "MCOPSTNC","RIGHTSMANAGEMENT_ADHOC","POWERAPPS_DEV",
-            "PHONESYSTEM_VIRTUALUSER"
+            "PHONESYSTEM_VIRTUALUSER","ENTRA_SUITE","ENTRA_ID_GOVERNANCE",
+            "ENTRA_ID_GOVERNANCE_P2","WIN_DEF_ATP","MDATP_XPLAT"
         )
         $appBearingSkus = @($ctx.SkuList | Where-Object { $_ -notin $adminSafeSkus })
         if ($appBearingSkus.Count -eq 0) { return $null }
@@ -35,8 +45,15 @@
         # or Entra Suite. Eligible-but-no-license is a real anomaly worth surfacing --
         # the assignment cannot be activated and is likely stale (project handover,
         # ex-employee cleanup gap, license-swap remnant, or emergency-access ghost).
+        # RC7 self-review fix: ENTRA_ID_GOVERNANCE_P2 held standalone (not bundled inside
+        # ENTRA_SUITE) was previously missing from this check -- it is a real, independent
+        # PIM-enabling SKU (see 200-EntraP2Downgrade's own P2-prerequisite handling), but
+        # EffectiveSkuSet only gains it via ENTRA_SUITE's suiteIncludes expansion, never as
+        # a standalone entitlement, so a user holding ONLY ENTRA_ID_GOVERNANCE_P2 was falsely
+        # told they "no longer hold a PIM-licensed SKU" despite holding one.
         $hasPimLicense = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2") -or
                           $ctx.EffectiveSkuSet.Contains("ENTRA_ID_GOVERNANCE") -or
+                          $ctx.EffectiveSkuSet.Contains("ENTRA_ID_GOVERNANCE_P2") -or
                           $ctx.EffectiveSkuSet.Contains("ENTRA_SUITE"))
         $pimNote = if ($ctx.PimActiveRoles -and $hasPimLicense) {
             ' PIM activations detected -- retain Entra ID P2.'

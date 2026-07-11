@@ -111,10 +111,18 @@
             $lsaConfidence = if ($sizeUnknown -or $hasAnyArchive -or -not $exoDataVerified130) { 'Review' } else { 'Medium' }
         }
 
-        # CA/MDO compliance guard - standalone Exchange doesn't include Entra P1 or MDO P1
+        # CA/MDO compliance note (fold-in discovered during RC7 ordinal 70's 205-ExchangeKiosk
+        # fix -- an identical entitlement-blind-spot bug lives here): neither the SOURCE sku
+        # (standalone Exchange Plan 1) nor the downgrade targets (Plan 2/Kiosk) include Entra
+        # P1 or MDO P1 -- this is a PRE-EXISTING gap, not something this scenario's advice
+        # creates. It also only applies when no OTHER held SKU already supplies the
+        # entitlement (e.g. an EMS co-hold bundles Entra P1 separately) -- same
+        # $_hasEntraP1Plus/$_hasMdoP1Plus idiom used by 030/040/125/205.
+        $_hasEntraP1Plus = $ctx.Capabilities -and $ctx.Capabilities.ContainsKey('EntraIdTier') -and ($ctx.Capabilities['EntraIdTier'] -in @('P1','P2'))
+        $_hasMdoP1Plus   = $ctx.Capabilities -and (($ctx.Capabilities['MdoP1'] -eq $true) -or ($ctx.Capabilities['MdoP2'] -eq $true))
         $lsaCompNote = ""
-        $lsaNeedsP1 = ($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
-        $lsaNeedsMdo = $ctx.MdoCoverageNonBuiltIn
+        $lsaNeedsP1 = ($ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and -not $_hasEntraP1Plus)
+        $lsaNeedsMdo = ($ctx.MdoCoverageNonBuiltIn -and -not $_hasMdoP1Plus)
         if ($lsaNeedsP1 -or $lsaNeedsMdo) {
             $compParts = @()
             if ($lsaNeedsP1) {
@@ -123,15 +131,27 @@
                 $compParts += "Entra P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) for $caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })"
             }
             if ($lsaNeedsMdo) {
-                $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_.Trim() }).Count
+                # BuiltInProtection is Microsoft's free automatic preset applied to every
+                # mailbox -- excluded so it doesn't inflate the justification for an MDO P1
+                # add-on (mirrors the same exclusion in 010/028/030/040/110/135/205/271).
+                $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
                 $compParts += "MDO P1 ($([char]0x20AC)$($mdoPrice.ToString('N2'))/mo) for $mdoCount Defender $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"
             }
-            $lsaCompNote = " Standalone Exchange lacks $($compParts -join ' and ') -- add to retain coverage or exclude from scope."
+            $lsaCompNote = " Neither Exchange Plan 1 nor the downgrade targets above include $($compParts -join ' and ') -- this is a pre-existing gap the advice above does not change; consider adding the missing license(s) or excluding the account from that policy scope."
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. $targetNote Note: legacy protocols do not support MFA or other modern authentication controls -- Microsoft recommends blocking legacy authentication via Conditional Access.$lsaCompNote"
+        # RC7 ordinal 45: Basic Auth for POP3/IMAP4/SMTP AUTH-via-legacy-clients was
+        # permanently retired in Exchange Online (Learn: "Deprecation of Basic authentication
+        # in Exchange Online" -- OAuth 2.0 support for POP/IMAP/SMTP AUTH shipped in 2020, and
+        # Basic auth for POP/IMAP was disabled tenant-wide by late 2022/early 2023). So any
+        # POP3/IMAP4 traffic observed in a 2026 audit is necessarily already using modern
+        # OAuth, which DOES support CA/MFA -- the protocol itself, not its authentication
+        # method, is what's "legacy" here. SMTP AUTH's own Basic-Auth retirement is on a
+        # separate, still-in-progress Microsoft timeline, so no retirement date is claimed for
+        # it -- OAuth-based SMTP AUTH remains a real, current channel regardless.
+        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. $targetNote Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
         # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
         # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
         $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = $lsaConfidence; $rec.Tier = 2

@@ -55,7 +55,16 @@
         }
 
         # Teams Phone without calling plan
-        if ($hasTeamsPhone -and -not $hasCallingPlan -and -not $ctx.IsSharedMailbox -and -not $ctx.IsRoomOrEquipment) {
+        # RC7 ordinal 35: MCOTEAMS_ESSENTIALS ("Teams Phone with Calling Plan", per this
+        # repo's own M365SkuData.json friendly name) bundles its own Microsoft 365 Domestic
+        # Calling Plan (MCOPSTN1) at service-plan level alongside MCOEV -- it is absent from
+        # $callingPlanSkus (a SKU-level set), so without this check a holder was falsely told
+        # "no Microsoft Calling Plan detected." Deliberately a LOCAL override, NOT added to
+        # $callingPlanSkus itself -- that shared set also drives CALLING_PLAN_SHELFWARE's
+        # pricing loop below, and MCOTEAMS_ESSENTIALS is not a separately-priced standalone
+        # calling-plan add-on that scenario should ever price.
+        $hasBundledCallingPlan = @($ctx.SkuList | Where-Object { $_ -eq 'MCOTEAMS_ESSENTIALS' }).Count -gt 0
+        if ($hasTeamsPhone -and -not $hasCallingPlan -and -not $hasBundledCallingPlan -and -not $ctx.IsSharedMailbox -and -not $ctx.IsRoomOrEquipment) {
             $rec = [Recommendation]::new()
             $rec.Text = "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2

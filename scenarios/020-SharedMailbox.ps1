@@ -60,13 +60,20 @@
 
         # Over 50 GB - needs Plan 2
         if ($mbSizeMB -ge 51200) {
-            # Business quota derived from SkuData.MailboxQuotaOverrideGB (CodeRabbit PR23)
-            # rather than a hardcoded "100 GB" literal, so this text tracks the override
-            # map if it ever changes instead of silently drifting from it.
-            $bizQuotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('M365_BUSINESS_STANDARD')
+            # RC7 ordinal 11: the Business Basic/Standard/Premium clause this branch used to
+            # carry was WRONG, not merely unverified -- Microsoft Learn (Exchange Online
+            # limits; About shared mailboxes; Create/Convert a shared mailbox) consistently
+            # ties the shared-mailbox 50->100 GB bump to an Exchange Online Plan 2 license (or
+            # an E3/E5 suite that bundles it) ONLY. The Exchange Online limits storage table's
+            # own "Shared mailboxes" row caps Business Basic/Standard/Premium at 50 GB; only
+            # the Enterprise E3/E5 column carries the 100 GB footnote. Get-MailboxQuotaGB's
+            # July 2026 100 GB override is documented (and used everywhere else in this repo)
+            # as a PRIMARY/user-mailbox quota change -- it does not apply to shared mailboxes,
+            # so a customer licensing this mailbox with Business Premium expecting 100 GB
+            # would stay capped at 50 GB. Only the two Learn-confirmed targets remain.
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX'
-            $rec.Text       = "Shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive), an E3/E5 suite, or a Microsoft 365 Business Basic/Standard/Premium suite ($bizQuotaGB GB since Microsoft's summer 2026 packaging update). Exchange Plan 1 caps at 50 GB."
+            $rec.Text       = "Shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive) or an E3/E5 suite. Exchange Plan 1 and Business Basic/Standard/Premium all cap shared mailboxes at 50 GB."
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
@@ -104,10 +111,15 @@
         # Active archive - removing license disables it
         if ($ctx.ArchiveStatus -eq 'Active') {
             $exo2Price = Get-SkuMonthlyPrice "EXCHANGEENTERPRISE"
+            $exo1Price = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
             $eoaPrice  = Get-SkuMonthlyPrice "EXCHANGE_ARCHIVE"
+            # RC7 ordinal 10: the second option previously quoted ONLY the EOA add-on price
+            # as if it were the option's total cost, omitting the required Plan 1 base -- the
+            # reader misread it as 62% cheaper than Plan 2 when it's actually ~12% cheaper.
+            $exo1PlusEoa = $exo1Price + $eoaPrice
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX'
-            $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but has an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($eoaPrice.ToString('N2'))/mo). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but has an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2

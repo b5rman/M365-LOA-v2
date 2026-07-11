@@ -73,6 +73,11 @@
         # Entitlements are still surfaced as informational context, never as justification.
         $e5Workloads = [System.Collections.Generic.List[string]]::new()
         $e5Entitlements = [System.Collections.Generic.List[string]]::new()
+        # RC7 ordinal 91: a third bucket for signals that are real per-user context but are
+        # NOT E5-exclusive (unlike $e5Workloads) and must NEVER feed the "downgrading would
+        # remove this" claim or the PURVIEW_DLP_EXCLUDED suppression gate below -- an
+        # E3-covered capability can't justify keeping E5.
+        $e5NonExclusiveWorkloads = [System.Collections.Generic.List[string]]::new()
 
         # ord 93: ctx.TeamsCalls (1:1 VoIP/video call count, available on ANY Teams license)
         # is not PSTN evidence -- use the shared PSTN-authority-with-fallback helper so a
@@ -102,7 +107,15 @@
             $riskCount = ($ctx.RiskPolicies -split '; ').Count
             [void]$e5Workloads.Add("$riskCount Risk-based CA $(if ($riskCount -eq 1) {'policy'} else {'policies'}) (requires Entra P2)")
         }
-        if ($ctx.MdoCoverageNonBuiltIn) { [void]$e5Workloads.Add("MDO protection ($($ctx.MdoPolicySummary))") }
+        # RC7 ordinal 91: MDO non-built-in coverage is STALE as an "E5-exclusive workload
+        # downgrading would remove" claim -- MDO P1 now ships INSIDE the E3 family (July 2026
+        # packaging, documented throughout this repo), so custom Safe Links/Safe Attachments/
+        # anti-phish coverage at the P1 level actually SURVIVES an E5-to-E3 downgrade.
+        # ctx.MdoCoverageNonBuiltIn cannot distinguish P1-level coverage from genuinely
+        # E5-exclusive MDO P2 features, so it goes in its own non-exclusive bucket: surfaced
+        # as context, never claimed as something E3 removes, never counted as suppression
+        # justification.
+        if ($ctx.MdoCoverageNonBuiltIn) { [void]$e5NonExclusiveWorkloads.Add("custom MDO policies ($($ctx.MdoPolicySummary)) -- covered by MDO P1, which is included in E3 as of July 2026 packaging") }
         if ($ctx.Capabilities) {
             # Use the field names actually emitted by Merge-UserCapabilities (Helpers.psm1).
             # Prior code referenced 'MdeP2'/'MCAS'/'DefenderIdentity' which never exist on
@@ -112,10 +125,20 @@
             if ($ctx.Capabilities['CloudAppSecurity'] -eq $true) { [void]$e5Entitlements.Add("Defender for Cloud Apps") }
             if ($ctx.Capabilities['DefenderForIdentity'] -eq $true -and $ctx.IsAdmin) { [void]$e5Entitlements.Add("Defender for Identity (admin)") }
         }
-        $e5WorkloadNote = if ($e5Workloads.Count -gt 0 -or $e5Entitlements.Count -gt 0) {
+        $e5WorkloadNote = if ($e5Workloads.Count -gt 0 -or $e5Entitlements.Count -gt 0 -or $e5NonExclusiveWorkloads.Count -gt 0) {
             $usageText = if ($e5Workloads.Count -gt 0) { " E5 workloads in use for this user: $($e5Workloads -join '; ')." } else { "" }
             $entText = if ($e5Entitlements.Count -gt 0) { " Also entitled to (license-based, not usage-verified): $($e5Entitlements -join '; ')." } else { "" }
-            "$usageText$entText Downgrading to E3 would remove these capabilities."
+            # RC7 ordinal 91: this clause is deliberately NOT folded into "Downgrading to E3
+            # would remove these capabilities" -- these signals are NOT E5-exclusive.
+            $nonExclText = if ($e5NonExclusiveWorkloads.Count -gt 0) { " Also detected but not E5-exclusive (E3 already covers these): $($e5NonExclusiveWorkloads -join '; ')." } else { "" }
+            $downgradeNote = if ($e5Workloads.Count -gt 0) { " Downgrading to E3 would remove these capabilities." } else { "" }
+            # RC7 self-review fix: $downgradeNote must directly follow $usageText (the genuine
+            # E5-exclusive usage it describes) -- the original concatenation order placed it
+            # right after $nonExclText, so when both buckets were non-empty the downgrade claim
+            # read as applying to the just-stated "E3 already covers this" MDO caveat instead,
+            # reintroducing a contradiction. $nonExclText now trails as an independent,
+            # clearly-separate clarification.
+            "$usageText$downgradeNote$entText$nonExclText"
         } else {
             " No E5-exclusive workload usage detected beyond compliance -- verify Power BI Pro and Security Copilot SCU usage before considering E3."
         }
@@ -187,7 +210,12 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag        = 'PURVIEW_DLP_SCOPE'
                     $rec.Category   = 'Compliance Posture Review'
-                    $rec.Text       = "User is in scope of DLP policies ($userPolicies) covering $userWorkloads. Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive). No Teams Chat or Endpoint DLP policies detected -- these E5-exclusive workloads justify the compliance premium.$profileNote$e5WorkloadNote"
+                    # RC7 ordinal 94: the old sentence ("these E5-exclusive workloads justify
+                    # the compliance premium") parses, read naturally right after naming
+                    # policies the user IS covered by, as a POSITIVE claim that the premium IS
+                    # justified -- the opposite of this branch's actual finding (E5-exclusive
+                    # DLP is NOT deployed). Reworded to the explicit counterfactual form.
+                    $rec.Text       = "User is in scope of DLP policies ($userPolicies) covering $userWorkloads. Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive) -- deploying Teams Chat or Endpoint DLP (E5-exclusive) is what would justify the E5 Compliance premium; neither is currently detected.$profileNote$e5WorkloadNote"
                     $rec.Savings    = 0
                     $rec.Confidence = 'Review'
                     $rec.Tier       = 3
@@ -210,7 +238,9 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'PURVIEW_DLP_OVERLAP'
                 $rec.Category   = 'Compliance Posture Review'
-                $rec.Text       = "Tenant-wide DLP policies are active for $e3Workloads, but these workloads are included in E3 licenses. No tenant-wide Teams Chat or Endpoint DLP policies were detected -- these are the premium workloads that justify E5 Compliance.$gapNote$e5WorkloadNote"
+                # RC7 ordinal 94: milder echo of the same ambiguity fixed above -- reworded to
+                # the explicit counterfactual form.
+                $rec.Text       = "Tenant-wide DLP policies are active for $e3Workloads, but these workloads are included in E3 licenses -- deploying Teams Chat or Endpoint DLP (E5-exclusive) tenant-wide is what would justify the E5 Compliance premium; neither is currently detected.$gapNote$e5WorkloadNote"
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 3
@@ -314,7 +344,11 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'PURVIEW_DLP_EXCLUDED'
                 $rec.Category   = 'Compliance Posture Review'
-                $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.$groupNote$actContext$lowNote No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in, no Risk-based CA, no MDO non-built-in protection).$entitlementCaveat$savingsNote"
+                # RC7 ordinal 91: dropped "no MDO non-built-in protection" from this negative
+                # list -- MDO is no longer treated as E5-exclusive (see $e5NonExclusiveWorkloads
+                # above), so naming its absence here would misleadingly imply it would count as
+                # E5-exclusive justification if present.
+                $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.$groupNote$actContext$lowNote No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in, no Risk-based CA).$entitlementCaveat$savingsNote"
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 3

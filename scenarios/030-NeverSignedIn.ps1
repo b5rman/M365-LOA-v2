@@ -56,12 +56,28 @@
             $rec.Confidence = 'Medium'
             $rec.Tier       = 1
             $results.Add($rec)
-        } elseif ($ctx.EmailSend -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
+        } elseif ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
                  $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile) {
-            # Interactive activity detected despite no sign-in -- sign-in logs may have expired
+            # RC7 self-review fix: EmailReceive was missing from this gate, so a genuinely
+            # receive-only account (the exact real-tenant sample this ordinal-17 fix targets --
+            # 9 sent/248 received -- ALSO has EmailSend>0, but a pure receive-only account with
+            # EmailSend=0 would fall through to the else branch's stronger, unqualified
+            # "genuinely never signed in" claim instead of this branch's accurate non-
+            # interactive-access explanation. Receiving mail requires no sign-in either.
+            # Interactive activity detected despite no sign-in record.
             $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
             $rpd = $reportPeriod -replace '\D',''
             $activityDetails = [System.Collections.Generic.List[string]]::new()
+            # RC7 ordinal 17 (bundled live-bug fix): this branch's own gate above admits
+            # EmailSend/TeamsTotal/ODTotal/SPTotal as qualifying signals, but the list below
+            # previously only ever populated from Uses*/app-platform flags -- a user who
+            # qualified purely on workload counters (the real-tenant sample this was caught
+            # on: 9 emails sent, 248 received, Teams/OneDrive/SharePoint all 0) rendered a
+            # literal empty "()" here instead of naming what was actually observed.
+            if ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0) { [void]$activityDetails.Add("email activity") }
+            if ($ctx.TeamsTotal -gt 0) { [void]$activityDetails.Add("Teams activity") }
+            if ($ctx.ODTotal -gt 0) { [void]$activityDetails.Add("OneDrive activity") }
+            if ($ctx.SPTotal -gt 0) { [void]$activityDetails.Add("SharePoint activity") }
             if ($ctx.UsesDesktop) { [void]$activityDetails.Add("desktop app usage") }
             if ($ctx.UsesWeb) { [void]$activityDetails.Add("web app usage") }
             if ($ctx.UsesMobile) { [void]$activityDetails.Add("mobile app usage") }
@@ -69,7 +85,13 @@
             # Full workload summary for consultant reference
             $wlSummary = " Workload activity (last ${rpd}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
             $rec = [Recommendation]::new()
-            $rec.Text = "No interactive sign-in on record, however activity was detected in $reportPeriod ($activityStr). The sign-in record may have expired from Entra logs. Review account usage.$wlSummary"
+            # RC7 ordinal 17: signInActivity does NOT age out on any retention clock (per
+            # Microsoft Learn, and per this same file's own corrected comment on the flat
+            # no-activity branch below) -- the truthful explanations for activity without a
+            # sign-in record are non-interactive access (SMTP AUTH, delegated or app-only
+            # access) or receive-only mail flow, neither of which requires an interactive
+            # sign-in at all.
+            $rec.Text = "No interactive sign-in on record, however activity was detected in $reportPeriod ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in. Review account usage.$wlSummary"
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 1

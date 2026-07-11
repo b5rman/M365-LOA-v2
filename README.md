@@ -545,6 +545,83 @@ App registration\
 
 Current: **v0.9.19**
 
+### v0.9.20 — Pricing, naming, and false-claim corrections across 20 scenarios (assessment-quality RC7 batch — final batch)
+
+Seventh and final fix batch from the assessment-quality review, closing out the full engagement
+(183 confirmed findings across all 66 scenarios, reviewed for relevance, license-logic correctness,
+and metric truthfulness). Unlike prior batches, this one had no single root cause — 26 independent
+pricing, SKU-naming, and false-claim defects across 20 scenario files, plus a companion fix to the
+remediation dashboard's action catalog.
+
+- **Shared Mailbox (020) and its disabled-account twin (010)** — the over-50GB option list offered a
+  Business Basic/Standard/Premium suite as a way to raise a shared mailbox past 50GB; Microsoft ties
+  that bump to Exchange Online Plan 2 (or an E3/E5 suite) only — a shared mailbox on a Business suite
+  stays capped at 50GB regardless. Also, the archive-retention option quoted only the Archiving
+  add-on's price as if it were the total cost of "Plan 1 + Archiving," making it read as far cheaper
+  than Plan 2 than it actually is; now shows the combined figure.
+- **Non-Human Add-On (026)** — Power BI Pro/Premium Per User on a shared mailbox or room account is
+  now assessed separately from Copilot/Visio/Project: those three genuinely can't run without an
+  interactive session, but Power BI licenses on a service-style account are a documented pattern
+  (scheduled dataset refresh, embedded reporting) — now a lower-confidence, separately-labeled finding
+  instead of the same full-confidence claim as the others.
+- **Device Account (028)** — the license-up alternative named both Entra ID P1 and MDO P1 regardless
+  of which policy type the account was actually in scope for; now names only the relevant one(s).
+- **Never Signed In (030)** — dropped a claim that a blank sign-in record "may have expired from Entra
+  logs" (Entra doesn't age out this record) in favor of the real explanations — non-interactive
+  access or receive-only mail flow — and fixed a rendering bug where the evidence sentence could show
+  an empty pair of parentheses instead of naming what was actually observed.
+- **Admin Review (060)** — a SKU-name typo meant one real security add-on was never recognized as
+  admin-safe; also added several identity/security-only licenses that were incorrectly counted as
+  "productivity" licenses worth questioning on an admin account.
+- **Frontline Pipeline (080)** — three wording fixes: reducing a user's device count does not open a
+  path to the F-series (it has zero desktop Office rights regardless of device count); an oversized
+  mailbox — not just its archive — is what actually blocks a Kiosk downgrade; and F-series Windows
+  rights are a full license for a dedicated device, not "VDI shared-device only."
+- **Shelfware (095)** — the Visio downgrade's "keeps the web app, loses only the desktop client"
+  framing was copied onto Project, where it's false — Project's cheaper web tier also drops Project
+  Online access and Roadmap editing (and, on the Premium tier, portfolio/resource-capacity planning).
+- **Teams Phone (105)** — a Teams Phone SKU that already bundles its own calling plan was told it had
+  "no calling plan detected."
+- **Compliance Gaps (110)** — the unlicensed-account text claimed policies "can't be enforced" on a
+  license-less account, which is backwards (Conditional Access and Defender both still apply); reworded
+  to the real, contractual reason and restored the advisory tone used everywhere else in this scenario.
+- **Legacy Service Account (130)** — dropped a "legacy protocols don't support MFA" claim that's been
+  inaccurate since Exchange Online retired Basic Authentication; also closed the same pre-existing-gap
+  compliance-note issue found in Exchange Kiosk below.
+- **Security Gap (140)** — the endpoint-security upsell option didn't cover the email half of the
+  stated gap; now names a standalone email-security add-on alongside it.
+- **Unlicensed Data (155)** — an OneDrive-only orphaned-data finding quoted mailbox-deletion rules and
+  offered a Shared Mailbox conversion that does nothing for OneDrive; now tailored per data type. Also
+  corrected a claim that a held mailbox becomes un-searchable once delicensed — Microsoft's guidance is
+  the opposite when the hold predates the license removal.
+- **Room/Equipment (160)** — a fallback finding contradicted this scenario's own correct guidance
+  elsewhere in the same file, telling customers a booking-only room "typically needs a Teams Rooms
+  license" instead of no license at all; now consistent and names the actual license held.
+- **Storage Warnings (170)** — stopped recommending "Add Exchange Online Archiving" to accounts that
+  already have it bundled in their suite or already have an archive provisioned.
+- **Power BI Review (175)** — a hedge suggesting Pro + Premium Per User might be an intentional add-on
+  billing arrangement doesn't apply to the population this finding covers (they hold the full PPU
+  license, not the distinct add-on SKU); reworded, with the same fix applied to the remediation
+  dashboard's action catalog so the two no longer disagree.
+- **Arbitrage (190)** — an E3-to-Business-Premium suggestion claimed "the same apps," contradicting
+  this scenario's own Apps-for-Business caveat elsewhere in the same file; now names the real
+  trade-offs (Shared Computer Activation, SharePoint tier, Intune components).
+- **Exchange Kiosk (205)** — a compliance note attributed a pre-existing licensing gap to the
+  downgrade itself, and didn't check whether another held license already covered it.
+- **Intune Shelfware (225)** — a finding for accounts with enrolled devices claimed device management
+  "is unutilized," which a currently-enrolled device contradicts by definition; reworded to what's
+  actually unused (M365 app usage, not device management).
+- **Intune Enrollment Gap (227)** — a suggestion that a spare pooled device license might already cover
+  the gap didn't note that pooled licenses only work for devices with no assigned user.
+- **Purview Underutilized (285)** — Defender for Office 365 coverage was counted as an E5-exclusive
+  capability that downgrading to E3 would remove; Defender for Office 365 P1 now ships inside E3, so
+  that's no longer accurate — reworded to context rather than a downgrade blocker. Two other sentences
+  read as asserting the E5 premium was justified when the finding's point was the opposite; reworded
+  to state plainly what would justify it and that it isn't currently in place.
+
++58 tests net (1,412 → 1,470); no pricing changes. This closes the assessment-quality-review-2026-07
+engagement — all 183 confirmed findings across all 66 scenarios have now been addressed.
+
 ### v0.9.19 — Unmeasured data no longer reads as a confirmed zero (assessment-quality RC2 batch)
 
 Sixth fix batch from the assessment-quality review, and the largest so far (12 findings, one

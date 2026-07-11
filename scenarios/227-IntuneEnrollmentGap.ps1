@@ -51,10 +51,19 @@
         $intuneDeviceAnnual = [math]::Round($intuneDeviceCost * 12, 2)
         $deviceWord = if ($ctx.ManagedDeviceCount -eq 1) { "device" } else { "devices" }
 
+        # RC7 ordinal 78: the pooled-device-license escape hatch previously omitted the
+        # user-affinity condition. Per Microsoft Learn, a pooled DEVICE license only covers
+        # userless/shared devices with no primary-user affinity -- this scenario keys on
+        # ctx.ManagedDeviceCount, a PER-USER device lookup, so the flagged device is
+        # user-affiliated BY CONSTRUCTION for the common case. A pooled device license does
+        # NOT satisfy the requirement for a device affiliated to this user; only a
+        # shared/kiosk terminal without that affinity could be covered by the pool. The
+        # "tenant's license pool" substring is deliberately preserved (an existing pinned
+        # test anchors on it).
         $rec = [Recommendation]::new()
         $rec.Tag        = 'INTUNE_ENROLLMENT_GAP'
         $rec.Category   = 'Compliance Gap'
-        $rec.Text       = "$($ctx.ManagedDeviceCount) enrolled $deviceWord but no Intune-bearing license. Assigning an Intune user license, a device license (for shared/kiosk terminals), or removing the enrollment may be appropriate -- or the device may already be covered by unassigned Intune device licenses in the tenant's license pool (device licenses are tenant-pooled and don't need to be assigned to a specific device), so this is worth verifying before purchasing additional licenses. Estimated cost: $E$($intuneUserAnnual.ToString('N2'))/yr (User) or $E$($intuneDeviceAnnual.ToString('N2'))/yr (Device)."
+        $rec.Text       = "$($ctx.ManagedDeviceCount) enrolled $deviceWord but no Intune-bearing license. Assigning an Intune user license, a device license (for shared/kiosk terminals), or removing the enrollment may be appropriate. Note: unassigned Intune device licenses in the tenant's license pool only cover a device with NO primary-user affinity (a shared/kiosk terminal) -- a device affiliated to this specific user's account requires a user license instead, so the pool cannot close this gap unless the device is re-provisioned as userless. Estimated cost: $E$($intuneUserAnnual.ToString('N2'))/yr (User) or $E$($intuneDeviceAnnual.ToString('N2'))/yr (Device)."
         $rec.Savings    = 0
         # Mirror B1 from 110-ComplianceGaps: for an unlicensed user the realistic
         # remediation is to unenroll the device (or block enrollment), not to

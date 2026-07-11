@@ -142,7 +142,22 @@
                 if ($caCount  -gt 0) { $parts += "$caCount Conditional Access $(if ($caCount  -eq 1) { 'policy' } else { 'policies' })" }
                 if ($mdoCount -gt 0) { $parts += "$mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
                 $scopeStr = $parts -join ' and '
-                $r.Text = "Account is unlicensed but is in scope of $scopeStr. Because the account carries no licenses to enforce policies on, the realistic remediation is to exclude it from the policy scope rather than purchase Entra ID P1 / MDO P1 add-ons.$($ctx.MdoUpnNote)"
+                # RC7 ordinal 41: "the account carries no licenses to enforce policies on" is
+                # functionally false -- Conditional Access is enforced at every sign-in
+                # regardless of license state, and MDO (Safe Links/Safe Attachments/Anti-Phish)
+                # filters the mailbox's mail flow regardless of license state too. The real gap
+                # is CONTRACTUAL (no license purchased to legitimately cover the requirement),
+                # not one of enforcement. Also restores the advisory tone ("review whether...")
+                # used by every other branch in this file instead of the directive "the
+                # realistic remediation is...". Names only the license(s) relevant to THIS
+                # tag (matching how the licensed-branch texts at :109/:118 already do it),
+                # rather than a blanket "Entra ID P1 / MDO P1" regardless of which gap fired.
+                $licenseNames = switch ($r.Tag) {
+                    'CA_COMPLIANCE'   { 'Entra ID P1' }
+                    'MDO_COMPLIANCE'  { 'MDO P1' }
+                    'CA_MDO_COMBINED' { 'Entra ID P1 and MDO P1' }
+                }
+                $r.Text = "Account is unlicensed but is in scope of $scopeStr. The policies still apply to the account technically; however, purchasing $licenseNames for a license-less account is rarely realistic -- review whether excluding it from policy scope or licensing it is the appropriate action.$($ctx.MdoUpnNote)"
             }
         }
 

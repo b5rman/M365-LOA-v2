@@ -102,14 +102,21 @@
                     $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
                     if ($shelfCost -le 0) { continue }
 
-                    # Downgrade option: the desktop client is the ONLY licensing delta
-                    # between Visio Plan 2 and Plan 1, and between Project Plan 3/5 and
-                    # Planner Plan 1 (verified against Microsoft Learn 2026-07-04) -- a
-                    # holder with no desktop activation can keep the licensed web app on
-                    # the cheaper plan. Savings are booked at the CONSERVATIVE downgrade
-                    # delta (not full removal): within this branch the user is by
-                    # definition otherwise active (the Tier-1 guards above suppress
-                    # inactive users, whose full-cost reclaim belongs to 040/050).
+                    # Downgrade option: for VISIOCLIENT (Visio Plan 2) -> VISIOONLINE_PLAN1
+                    # (Visio Plan 1), the desktop client is the ONLY licensing delta -- both
+                    # plans share the same Visio-for-the-web feature set (verified against
+                    # Microsoft Learn's Visio service description, 2026-07-11) -- a holder
+                    # with no desktop activation can keep the licensed web app on the cheaper
+                    # plan. For PROJECTPROFESSIONAL/PROJECTPREMIUM (Project Plan 3/5) ->
+                    # PROJECT_P1 (Planner Plan 1) the delta is NOT desktop-only: Planner Plan
+                    # 1's own web app is reduced too (Roadmap/Dependencies view-only, no full
+                    # Project Online access beyond team-member level, and -- Plan 5 only --
+                    # no resource capacity planning or portfolio analysis/prioritization;
+                    # verified against Microsoft Learn's Project-for-the-web and Project
+                    # Online service descriptions, 2026-07-11). Both branches still book the
+                    # CONSERVATIVE downgrade delta (not full removal): within this branch the
+                    # user is by definition otherwise active (the Tier-1 guards above
+                    # suppress inactive users, whose full-cost reclaim belongs to 040/050).
                     $downgradeTargetMap = @{
                         'VISIOCLIENT' = 'VISIOONLINE_PLAN1'
                         'PROJECTPROFESSIONAL' = 'PROJECT_P1'
@@ -127,19 +134,38 @@
                         $seeded = @($ctx.SkuList | Where-Object { $tenant.SkuData.VisioSeededSuites.Contains($_) })
                         if ($seeded.Count -gt 0) { $seededNote = " Note: the assigned suite already seeds the Visio web app, so full removal may lose no web capability -- verify which web app the user relies on." }
                     }
+                    # RC7: the Visio Plan2->Plan1 delta really is desktop-only, but the
+                    # Project Plan3/5->Planner Plan1 delta also drops web capabilities
+                    # (Project Online / Roadmap editing, plus Plan-5-only portfolio and
+                    # resource-capacity features) -- wording below must not claim "web app
+                    # unaffected" for Project the way it correctly can for Visio.
+                    $isVisioDowngrade = ($sku -eq 'VISIOCLIENT')
+                    $projectPlan5ExtraNote = if ($sku -eq 'PROJECTPREMIUM') { ", and (Plan 5 only) resource capacity planning and portfolio analysis/prioritization" } else { "" }
 
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
                     if ($activationsVerifiable -and $dgPrice -gt 0 -and $dgAnnualSave -gt 0 -and -not $alreadyHoldsTarget) {
-                        $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Options: (1) downgrade to $(Resolve-SkuFriendlyName $dgTarget) ($([char]0x20AC)$($dgPrice.ToString('N2'))/mo), which keeps the licensed web app -- saves $([char]0x20AC)$($dgAnnualSave.ToString('N2'))/yr; or (2) remove entirely ($([char]0x20AC)$($shelfCost.ToString('N2'))/yr) if the web app is also unused -- web usage cannot be verified with the reports this tool collects.$seededNote$swActNote"
+                        if ($isVisioDowngrade) {
+                            $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Options: (1) downgrade to $(Resolve-SkuFriendlyName $dgTarget) ($([char]0x20AC)$($dgPrice.ToString('N2'))/mo), which keeps the licensed web app -- saves $([char]0x20AC)$($dgAnnualSave.ToString('N2'))/yr; or (2) remove entirely ($([char]0x20AC)$($shelfCost.ToString('N2'))/yr) if the web app is also unused -- web usage cannot be verified with the reports this tool collects.$seededNote$swActNote"
+                        } else {
+                            $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Options: (1) downgrade to $(Resolve-SkuFriendlyName $dgTarget) ($([char]0x20AC)$($dgPrice.ToString('N2'))/mo), which keeps basic web-based task updates but drops full Project Online access and Roadmap editing$projectPlan5ExtraNote -- saves $([char]0x20AC)$($dgAnnualSave.ToString('N2'))/yr; or (2) remove entirely ($([char]0x20AC)$($shelfCost.ToString('N2'))/yr) if Project Online access is also unused -- web usage cannot be verified with the reports this tool collects.$swActNote"
+                        }
                         $rec.Savings = $dgAnnualSave; $rec.Confidence = 'Review'
                     } elseif ($activationsVerifiable) {
                         $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Web-app usage cannot be independently verified with the reports this tool collects -- confirm before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                         if ($alreadyHoldsTarget) {
-                            $rec.Text += " The user already holds $(Resolve-SkuFriendlyName $dgTarget), so removing this plan loses only the desktop client."
+                            if ($isVisioDowngrade) {
+                                $rec.Text += " The user already holds $(Resolve-SkuFriendlyName $dgTarget), so removing this plan loses only the desktop client."
+                            } else {
+                                $rec.Text += " The user already holds $(Resolve-SkuFriendlyName $dgTarget), so removing this plan keeps basic web-based task updates but loses full Project Online access and Roadmap editing$projectPlan5ExtraNote."
+                            }
                         }
                         if ($dgTarget -and $dgPrice -le 0 -and -not $alreadyHoldsTarget) {
-                            $rec.Text += " Alternatively, a downgrade to $(Resolve-SkuFriendlyName $dgTarget) (keeps web-based use) may be worth considering -- no price is on file for that plan this run, so no savings are estimated for that path."
+                            if ($isVisioDowngrade) {
+                                $rec.Text += " Alternatively, a downgrade to $(Resolve-SkuFriendlyName $dgTarget) (keeps web-based use) may be worth considering -- no price is on file for that plan this run, so no savings are estimated for that path."
+                            } else {
+                                $rec.Text += " Alternatively, a downgrade to $(Resolve-SkuFriendlyName $dgTarget) (keeps basic web-based task updates, though full Project Online access and Roadmap editing would be lost$projectPlan5ExtraNote) may be worth considering -- no price is on file for that plan this run, so no savings are estimated for that path."
+                            }
                         }
                         $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
                     } else {

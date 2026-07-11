@@ -111,7 +111,7 @@
             # No rescue path (mailbox too large) - emit BLOCKED
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-            $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but user has an active archive mailbox ($mbDisp). F3 Exchange Kiosk has zero archive rights -- a downgrade would permanently destroy archive data. Migrating or removing the archive first would open the path to F3."
+            $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but user has an active archive mailbox and a $mbDisp mailbox. F3 Exchange Kiosk caps the primary mailbox at 2 GB and has zero archive rights -- at this mailbox size, F3 is not a viable target on storage grounds alone, independent of the archive. Migrating or removing the archive would not by itself resolve the primary mailbox size gap; this account does not appear to be an F-series candidate on storage grounds."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
@@ -133,7 +133,7 @@
         if ($winActTotal -gt 1) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-            $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but Office is activated on $winActTotal Windows/Mac devices. F3 only provides VDI shared-device rights -- a downgrade would deactivate Office on all dedicated PCs. Reducing device count first would open the path to F3."
+            $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but Office is activated on $winActTotal Windows/Mac devices. F3 does not include desktop Office apps in any form -- a downgrade would deactivate Office on all of these devices. Confirming the user no longer needs desktop Office (and retiring those activations) would open the path to F3, rather than simply reducing the device count."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
@@ -201,9 +201,14 @@
         if ($winActTotal -gt 0 -and -not $isF1Target) {
             $notes.Add("$winActTotal desktop Office activation(s) found - F3 will deactivate Office on all PCs/Macs")
         }
-        # Windows Enterprise caveat (E3/E5 includes it; F3 only provides VDI shared-device rights)
+        # Windows Enterprise caveat: F3's Windows Enterprise E3 license has the same OS
+        # features and most of the same use rights as the regular E3/E5 one (it is a
+        # full license for dedicated devices, not a VDI-only entitlement) -- it just
+        # excludes a handful of Software Assurance benefits (verified via Microsoft
+        # Learn "Windows Commercial Licensing overview": MDOP, Windows LTSC Enterprise,
+        # Windows Autopatch).
         if (-not $isF1Target -and $userPremiumSku -match '^(SPE_E[35]|MICROSOFT365_E[35])') {
-            $notes.Add("Windows: E3/E5 includes Windows Enterprise E3 for dedicated devices; F3 only provides VDI shared-device rights")
+            $notes.Add("Windows: F3 includes a full Windows Enterprise E3 license for dedicated devices (same OS features and most use rights as E3/E5), but excludes a few Software Assurance benefits -- Microsoft Desktop Optimization Pack (MDOP), Windows LTSC Enterprise, and Windows Autopatch")
         }
         # Viva Insights limitation
         if (-not $isF1Target) {

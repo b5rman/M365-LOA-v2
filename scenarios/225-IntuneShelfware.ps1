@@ -65,8 +65,18 @@
             # (device data failed to load), and requires userManagedDevices>0 so a healthy multi-device
             # user is never told Intune is "unutilized" -- that case is already covered by the
             # zero-enrolled-devices branch above.
+            # RC7 ordinal 76: this branch's OWN gate just verified userManagedDevices > 0 --
+            # an enrolled Intune device receives compliance policies, configuration profiles,
+            # and encryption enforcement regardless of whether the user launches desktop/
+            # mobile M365 apps, so "Intune device/app management is unutilized" directly
+            # contradicts the enrolled device the branch required to fire. Reworded to what
+            # the data actually shows (device management continues; M365 APP usage is
+            # web-only), and the Entra-P1-alone alternative now notes the enrolled device(s)
+            # would need to be unenrolled first and that compliant-device CA grants require
+            # Intune.
+            $deviceWord = if ($userManagedDevices -eq 1) { "device is" } else { "devices are" }
             $rec = [Recommendation]::new()
-            $rec.Text = "User holds a standalone Intune/EMS license but telemetry shows 100% web-only access (no desktop apps, no mobile apps, no Teams desktop/mobile). Intune device/app management is unutilized. If security is required for web access, Entra ID P1 alone (via Conditional Access) may suffice."
+            $rec.Text = "User holds a standalone Intune/EMS license, and $userManagedDevices enrolled $deviceWord actively managed (compliance policies, configuration profiles, and encryption enforcement apply regardless of app usage), but telemetry shows 100% web-only M365 app access (no desktop apps, no mobile apps, no Teams desktop/mobile) -- review whether continued device enrollment is still required for this user's working pattern. If Entra ID P1 alone (via Conditional Access) would suffice instead, note that the enrolled device(s) would first need to be unenrolled, and any compliant-device CA grant would no longer be available without Intune."
             $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
             $results.Add($rec)
         }
