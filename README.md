@@ -580,7 +580,8 @@ authorizes the hold on that mailbox:
   itself can't be confirmed to fit.
 - **Arbitrage (190) and E3-to-E1 Downgrade (255)** — both recommend the same Office 365/Microsoft
   365 E1 downgrade target and both already guarded against an active archive, but neither checked
-  for litigation hold, which E1 cannot support either. Fixed together as a matched pair.
+  for litigation hold, which base E1 cannot support without also adding the Exchange Online
+  Archiving add-on. Fixed together as a matched pair.
 
 +22 tests (1,332 → 1,354); no pricing changes.
 

@@ -160,14 +160,20 @@
                 # active archive, or already over E1's quota structurally cannot move to E1
                 # without breaking retention/compliance or losing data. Mirrors
                 # 080-FrontlinePipeline's GUARD1/GUARD4 idiom for the identical E1 target.
+                # CodeRabbit (PR #41): HasArchiveMailbox (activity-report "Has Archive" column)
+                # and ArchiveStatus (EXO-sourced) are independently populated -- checking only
+                # HasArchiveMailbox could miss an active archive the EXO-sourced field already
+                # confirms. Mirrors the two-field check 130-LegacyServiceAccount's sibling fix
+                # already uses in this same PR.
+                $hasArchive = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
                 $e1QuotaMB = (Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('STANDARDPACK')) * 1024
                 $mailboxOverE1Quota = ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt $e1QuotaMB)
-                $e1Blocked = ($ctx.IsLitigationHold -or $ctx.HasArchiveMailbox -or $mailboxOverE1Quota)
+                $e1Blocked = ($ctx.IsLitigationHold -or $hasArchive -or $mailboxOverE1Quota)
 
                 if ($e1Blocked) {
                     $blockers = [System.Collections.Generic.List[string]]::new()
                     if ($ctx.IsLitigationHold) { $blockers.Add("the mailbox is on litigation hold (Office 365 E1 does not support Litigation Hold without a separate Exchange Online Archiving add-on)") }
-                    if ($ctx.HasArchiveMailbox) { $blockers.Add("an active archive mailbox is provisioned (Office 365 E1's archive is bounded, not the auto-expanding archive the current suite may provide)") }
+                    if ($hasArchive) { $blockers.Add("an active archive mailbox is provisioned (Office 365 E1's archive is bounded, not the auto-expanding archive the current suite may provide)") }
                     if ($mailboxOverE1Quota) { $blockers.Add("the primary mailbox ($([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB) exceeds Office 365 E1's $([math]::Round($e1QuotaMB / 1024, 1)) GB quota") }
                     $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). A downgrade to Office 365 E1 is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or a hold/archive-capable target (e.g. the current-tier suite), would open a downgrade path.$storageWarning$powerPlatNote$copilotNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                     $rec.Savings = 0

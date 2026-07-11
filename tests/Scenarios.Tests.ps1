@@ -2261,6 +2261,23 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
             $rec.Text | Should -Match 'archive'
         }
 
+        # CodeRabbit (PR #41): HasArchiveMailbox and ArchiveStatus are independently populated
+        # (activity-report column vs. EXO-sourced field) -- a mailbox can have
+        # HasArchiveMailbox=false while ArchiveStatus='Active' confirms an archive exists.
+        It 'Blocks the E1 downgrade when ArchiveStatus is Active even though HasArchiveMailbox is false' {
+            $ctx = New-E1DowngradeCtx
+            $ctx.HasArchiveMailbox = $false
+            $ctx.ArchiveStatus = 'Active'
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'not viable'
+            $rec.Text | Should -Match 'archive'
+        }
+
         It 'Blocks the E1 downgrade when the primary mailbox exceeds the E1 quota' {
             $ctx = New-E1DowngradeCtx
             $ctx.MailboxSizeMB = 60000
