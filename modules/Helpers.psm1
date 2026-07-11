@@ -314,6 +314,21 @@ function Get-SkuMonthlyPrice {
     return [decimal]0.00
 }
 
+function Get-StandaloneAppsSkus {
+    <#
+    .SYNOPSIS
+        Single source of truth for the standalone desktop-Apps SKU residual list
+        (CodeRabbit DRY finding on PR #46, follow-up to issue #45).
+    .DESCRIPTION
+        No dedicated canonical list exists for these in M365SkuData.json -- they only
+        appear as CONTAINED plans inside suites elsewhere in the data, never as their
+        own suite-level bucket -- so this remains an explicit residual, now centralized
+        instead of triplicated across 080-FrontlinePipeline.ps1, 082-
+        FrontlineComplianceBreach.ps1, and 279-StandaloneAppsReview.ps1.
+    #>
+    return @("OFFICESUBSCRIPTION","O365_BUSINESS","SMB_BUSINESS")
+}
+
 function Get-CpcFamilyFloorPrice {
     <#
     .SYNOPSIS
@@ -1411,6 +1426,7 @@ Export-ModuleMember -Function @(
     'Resolve-SkuFriendlyName',
     'Get-SkuMonthlyPrice',
     'Get-CpcFamilyFloorPrice',
+    'Get-StandaloneAppsSkus',
     'Test-PbiPremiumCapacitySku',
     'Test-HasPstnEvidence',
     'Get-ComplianceNettingAddon',

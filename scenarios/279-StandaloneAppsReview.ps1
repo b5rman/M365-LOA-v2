@@ -15,7 +15,9 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if (-not $ctx.M365App) { return $null }
 
-        $standaloneAppSkus = @("OFFICESUBSCRIPTION","O365_BUSINESS","SMB_BUSINESS")
+        # Single source of truth shared with 080-FrontlinePipeline.ps1/082-
+        # FrontlineComplianceBreach.ps1 (CodeRabbit DRY finding on PR #46).
+        $standaloneAppSkus = Get-StandaloneAppsSkus
         $appSku = $ctx.SkuList | Where-Object { $_ -in $standaloneAppSkus } | Select-Object -First 1
         if (-not $appSku) { return $null }
 

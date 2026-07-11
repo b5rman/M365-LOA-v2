@@ -46,10 +46,8 @@
 
         # A co-held standalone Apps SKU independently entitles desktop Office regardless of
         # what happens to $userPremiumSku -- the "F3 deactivates Office" warnings below must
-        # not assert that unconditionally when this account also holds one (issue #45). No
-        # shared Helpers.psm1 constant exists for this residual set (mirrors 082-
-        # FrontlineComplianceBreach.ps1/279-StandaloneAppsReview.ps1's identical list).
-        $standaloneAppSkus = @("OFFICESUBSCRIPTION","O365_BUSINESS","SMB_BUSINESS")
+        # not assert that unconditionally when this account also holds one (issue #45).
+        $standaloneAppSkus = Get-StandaloneAppsSkus
         $coHeldAppsSku = $ctx.SkuList | Where-Object { $_ -in $standaloneAppSkus } | Select-Object -First 1
 
         # -- GUARD 1: Archive mailbox -> F3 Kiosk has zero archive rights --

@@ -34,8 +34,10 @@
         }
         # Standalone Apps/desktop SKUs -- no dedicated canonical list exists for
         # these (they only appear as contained plans inside suites in Helpers.psm1),
-        # so they remain an explicit residual here.
-        $desktopEntitlingSkus += @("OFFICESUBSCRIPTION","O365_BUSINESS","SMB_BUSINESS")
+        # so they remain an explicit residual, centralized in Get-StandaloneAppsSkus
+        # (single source of truth shared with 080-FrontlinePipeline.ps1/279-
+        # StandaloneAppsReview.ps1 -- CodeRabbit DRY finding on PR #46).
+        $desktopEntitlingSkus += Get-StandaloneAppsSkus
         $hasDesktopEntitlement = @($ctx.SkuList | Where-Object { $_ -in $desktopEntitlingSkus }).Count -gt 0
         if ($hasDesktopEntitlement) { return $null }
 
