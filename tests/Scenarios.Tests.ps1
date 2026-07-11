@@ -3560,6 +3560,72 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $purview | Should -Not -BeNullOrEmpty
         $purview.Savings | Should -BeGreaterThan 0
     }
+
+    Context 'RC2 (finding #7, CRITICAL) -- Purview data never collected is not the same as genuinely empty' {
+        function script:New-Biz260PurviewCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPB', 'M365_PURVIEW_SUITE_BUSINESS')
+            $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+            return $ctx
+        }
+        function script:New-Biz260Tenant {
+            $tenant = New-TestTenantContext
+            $tenant.ManagedDevicesLoaded = $true
+            return $tenant
+        }
+
+        It 'Demotes to Review/Savings=0 and hedges when ComplianceData key is entirely absent (-SkipCompliance)' {
+            $ctx = New-Biz260PurviewCtx
+            $tenant = New-Biz260Tenant
+            # No .ComplianceData key at all -- matches a -SkipCompliance run exactly.
+            $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+            $purview = $results | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_WASTE' }
+            $purview | Should -Not -BeNullOrEmpty
+            $purview.Confidence | Should -Be 'Review'
+            $purview.Savings | Should -Be 0
+            $purview.Text | Should -Match 'could not be measured'
+            $purview.Text | Should -Not -Match '\(0 DLP policies, 0 sensitivity labels, 0 retention policies\)' -Because 'this specific confirmed-zero count was never actually queried'
+        }
+
+        It 'Demotes to Review/Savings=0 when ComplianceData.Loaded is false (failed Connect-IPPSSession) -- matches ComplianceCollection.psm1''s real emptyResult shape' {
+            $ctx = New-Biz260PurviewCtx
+            $tenant = New-Biz260Tenant
+            $tenant.ComplianceData = @{ Loaded = $false; HasAnyPurviewConfig = $false }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+            $purview = $results | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_WASTE' }
+            $purview | Should -Not -BeNullOrEmpty
+            $purview.Confidence | Should -Be 'Review'
+            $purview.Savings | Should -Be 0
+            $purview.Text | Should -Match 'could not be measured'
+        }
+
+        It 'Stays Medium/full-savings/confirmed-zero-count when Loaded=true and genuinely empty (regression -- byte-identical to the pre-RC2 path)' {
+            $ctx = New-Biz260PurviewCtx
+            $tenant = New-Biz260Tenant
+            $tenant.ComplianceData = @{
+                Loaded = $true; HasAnyPurviewConfig = $false; DlpPolicyCount = 0; DlpHasE5Coverage = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+            $purview = $results | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_WASTE' }
+            $purview | Should -Not -BeNullOrEmpty
+            $purview.Confidence | Should -Be 'Medium'
+            $purview.Savings | Should -BeGreaterThan 0
+            $purview.Text | Should -Match '\(0 DLP policies, 0 sensitivity labels, 0 retention policies\)'
+        }
+
+        It 'BIZ_PURVIEW_REVIEW (Loaded=true, HasAnyPurviewConfig=true, no E5 DLP coverage) is untouched by this fix' {
+            $ctx = New-Biz260PurviewCtx
+            $tenant = New-Biz260Tenant
+            $tenant.ComplianceData = @{
+                Loaded = $true; HasAnyPurviewConfig = $true; DlpHasE5Coverage = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+            $review = $results | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_REVIEW' }
+            $review | Should -Not -BeNullOrEmpty
+            $review.Savings | Should -Be 0
+            $review.Confidence | Should -Be 'Review'
+        }
+    }
 }
 
 # ============================================================
