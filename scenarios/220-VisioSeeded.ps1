@@ -41,9 +41,19 @@
         $visioCost = Get-SkuMonthlyPrice "VISIOONLINE_PLAN1"
         $visioAnnual = [math]::Round($visioCost * 12, 2)
 
+        # RC2 (finding #74): SPViewed is the SharePoint activity report's "Viewed Or Edited
+        # File Count" (any file type, SharePoint sites only) -- it cannot see Visio for the
+        # web diagrams saved to OneDrive for Business (per Microsoft's Visio service
+        # description, web diagrams save to "SharePoint or OneDrive for Business"). A
+        # genuinely active Plan-1 user working out of OneDrive would show "low SharePoint
+        # activity" and get flagged for full-cost reclaim with no caveat. This tool collects
+        # no dedicated Visio activity report either (see 095-Shelfware's identical blind
+        # spot). Demote to Review and name the gap; Savings stays visible (a real,
+        # SKU-priced delta -- not a structurally unverifiable premise like the EXO-
+        # connection-state class of RC2 fixes).
         $rec = [Recommendation]::new()
-        $rec.Text = "Visio Plan 1 ($([char]0x20AC)$($visioCost.ToString('N2'))/mo) alongside a Microsoft 365 suite that already includes the 'Visio in Microsoft 365' web app. Low SharePoint activity ($($ctx.SPViewed) files in $reportPeriod) suggests the native app may be sufficient. Annual savings: $([char]0x20AC)$($visioAnnual.ToString('N2'))"
-        $rec.Savings = $visioAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        $rec.Text = "Visio Plan 1 ($([char]0x20AC)$($visioCost.ToString('N2'))/mo) alongside a Microsoft 365 suite that already includes the 'Visio in Microsoft 365' web app. Low SharePoint activity ($($ctx.SPViewed) files in $reportPeriod) suggests the native app may be sufficient -- but actual Visio usage is not measured by the reports this tool collects (Visio web diagrams can also save to OneDrive, which this SharePoint-only count does not cover). Confirm via the Visio activity report in the admin center before acting. Annual savings: $([char]0x20AC)$($visioAnnual.ToString('N2'))"
+        $rec.Savings = $visioAnnual; $rec.Confidence = 'Review'; $rec.Tier = 2
         return $rec
     }
 }

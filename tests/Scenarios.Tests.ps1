@@ -7336,14 +7336,18 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
     }
 
     It 'Allowlist expansion: fires WINDOWS_WASTE for WIN10_VDA_E3 (previously unrecognized)' {
+        # RC2 (finding #73) rebaseline: WIN10_VDA_E3 is VDA-channel, so recognition now
+        # means it fires at Review/Savings=0 (see the dedicated VDA Context below) rather
+        # than the Medium/full-savings this test originally pinned -- this test's own
+        # purpose (confirming the SKU is matched at all, not silently ignored) still holds.
         $ctx = New-Windows215Ctx
         $tenant = New-TestTenantContext
         Set-MacOnlyActivations $ctx $tenant
         $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Confidence | Should -Be 'Medium'
-        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_VDA_E3') * 12, 2))
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0
     }
 
     It 'Active Cloud PC guard: demotes to Review AND books Savings=0, keeping the figure in prose only (RC1 ord 72)' {
@@ -7421,8 +7425,11 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
     }
 
     It 'Dormant/never-signed-in Cloud PC does NOT trigger the guard (stays Medium, full savings, verbatim verify text)' {
+        # RC2 (finding #73) rebaseline: switched the example SKU from WIN10_VDA_E3 (now
+        # its own Review/Savings=0 VDA-channel finding, see below) to WIN10_PRO_ENT_SUB (not
+        # VDA-channel) so this test keeps isolating the CPC-guard boundary it's named for.
         $ctx = New-Windows215Ctx
-        $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_E_2C8GB128GB')
+        $ctx.SkuList = @('WIN10_PRO_ENT_SUB', 'CPC_E_2C8GB128GB')
         $ctx.CpcNeverSignedIn = $true
         $tenant = New-TestTenantContext
         Set-MacOnlyActivations $ctx $tenant
@@ -7430,21 +7437,63 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Medium'
-        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_VDA_E3') * 12, 2)) -Because 'the guard boundary must stay pinned on the money side too'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_PRO_ENT_SUB') * 12, 2)) -Because 'the guard boundary must stay pinned on the money side too'
         $rec.Text | Should -Match 'Cloud PC or AVD deployment before removing it'
     }
 
-    It 'No-CPC baseline: Confidence stays Medium, full savings, and verify text is still appended' {
+    It 'No-CPC baseline: Confidence stays Medium, full savings, and verify text is still appended (non-VDA-channel SKU)' {
+        # RC2 (finding #73) rebaseline: switched from WIN10_VDA_E5 (now VDA-channel, see
+        # below) to WIN10_PRO_ENT_SUB so this "clean baseline" test isn't confounded by the
+        # new VDA-channel demotion.
         $ctx = New-Windows215Ctx
-        $ctx.SkuList = @('WIN10_VDA_E5')
+        $ctx.SkuList = @('WIN10_PRO_ENT_SUB')
         $tenant = New-TestTenantContext
         Set-MacOnlyActivations $ctx $tenant
         $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Medium'
-        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_VDA_E5') * 12, 2))
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_PRO_ENT_SUB') * 12, 2))
         $rec.Text | Should -Match 'Cloud PC or AVD deployment before removing it'
+    }
+
+    Context 'RC2 (finding #73) -- VDA-channel SKUs demote instead of asserting waste on the expected profile' {
+        It 'Demotes WIN10_VDA_E5 to Review/Savings=0 with no Cloud PC dependency present, naming on-prem VDI/RDS/Citrix' {
+            $ctx = New-Windows215Ctx
+            $ctx.SkuList = @('WIN10_VDA_E5')
+            $tenant = New-TestTenantContext
+            Set-MacOnlyActivations $ctx $tenant
+            $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'RDS/Citrix'
+            $rec.Text | Should -Match 'would free approximately'
+        }
+
+        It 'Demotes WIN10_VDA_E3 the same way' {
+            $ctx = New-Windows215Ctx
+            $ctx.SkuList = @('WIN10_VDA_E3')
+            $tenant = New-TestTenantContext
+            Set-MacOnlyActivations $ctx $tenant
+            $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'WIN10_PRO_ENT_SUB (not VDA-channel) stays at the confident Medium/full-savings path' {
+            $ctx = New-Windows215Ctx
+            $ctx.SkuList = @('WIN10_PRO_ENT_SUB')
+            $tenant = New-TestTenantContext
+            Set-MacOnlyActivations $ctx $tenant
+            $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Not -Match 'RDS/Citrix'
+        }
     }
 
     It 'Zero-price guard: E3_VDA_only has no pricing data and must NOT emit a misleading EUR0.00 recommendation' {
@@ -7867,6 +7916,21 @@ Describe 'Batch 2 -- 220-VisioSeeded canonical VisioSeededSuites + suppression g
         $results = Invoke-Scenarios -Scenarios @($s030, $script:b2s220) -Context $ctx -TenantContext $script:b2Tenant
         @($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1 -Because 'the fixture must actually trip NEVER_SIGNED_IN to test the suppression'
         @($results | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }).Count | Should -Be 0
+    }
+
+    Context 'RC2 (finding #74) -- SharePoint-only activity count cannot see OneDrive-hosted Visio web usage' {
+        It 'Fires at Review (not Medium) and names the OneDrive blind spot, keeping savings visible' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1')
+            $ctx.SPViewed = 0
+            $results = Invoke-Scenarios -Scenarios @($script:b2s220) -Context $ctx -TenantContext $script:b2Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Match 'not measured by the reports this tool collects'
+            $rec.Text | Should -Match 'OneDrive'
+        }
     }
 }
 
@@ -11157,6 +11221,40 @@ Describe 'PR5 -- 105-TeamsPhone CALLING_PLAN_SHELFWARE becomes PSTN-aware' {
         $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Teams calls'
+    }
+
+    Context 'RC2 (finding #37) -- fallback basis demotes to Review with a proxy-limitation caveat' {
+        It 'Demotes to Review and names the proxy limitation on the Teams-calls fallback basis' {
+            $ctx = New-105CpCtx -TeamsCalls 0
+            $tenant = New-TestTenantContext   # no PstnData token, no PstnCallProfile
+            $recs = & $script:s105p.Evaluate $ctx @{} $tenant
+            $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Match 'not confirmed PSTN inactivity'
+        }
+
+        It 'Stays High confidence on the authoritative PSTN-log basis (unaffected by the fallback demotion)' {
+            $ctx = New-105CpCtx -TeamsCalls 25
+            $tenant = New-105PstnTenant -Profile @{}
+            $recs = & $script:s105p.Evaluate $ctx @{} $tenant
+            $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'High'
+            $rec.Text | Should -Not -Match 'not confirmed PSTN inactivity'
+        }
+
+        It 'Renders the authoritative-basis window from tenant.PstnWindowDays, not the raw ReportPeriod token (twin of the 106/180/250 RC6 fix)' {
+            $ctx = New-105CpCtx -TeamsCalls 25
+            $tenant = New-105PstnTenant -Profile @{}
+            $tenant.ReportPeriod = 'D180'
+            $tenant.PstnWindowDays = 90
+            $recs = & $script:s105p.Evaluate $ctx @{} $tenant
+            $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+            $rec.Text | Should -Match '90d'
+            $rec.Text | Should -Not -Match 'D180'
+        }
     }
 }
 
