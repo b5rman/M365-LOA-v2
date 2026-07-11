@@ -170,6 +170,16 @@
                 $mailboxOverE1Quota = ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt $e1QuotaMB)
                 $e1Blocked = ($ctx.IsLitigationHold -or $hasArchive -or $mailboxOverE1Quota)
 
+                # RC2 (finding #43 twin): only the IsLitigationHold disjunct above is fully
+                # EXO-blind (silently reads false on a -SkipEXO run, with no independent
+                # fallback signal) -- $hasArchive stays partially protected even then, since
+                # HasArchiveMailbox is activity-report-sourced, not EXO-sourced. So this gate
+                # deliberately stays asymmetric: only the "not blocked" path below gets an
+                # explicit hold-unverified hedge, rather than copying 120/130/190/255's shape
+                # wholesale (which would also treat the archive/quota checks as unverifiable,
+                # when they are not).
+                $exoDataVerified050 = Test-ExoDataVerified -Tenant $tenant
+
                 if ($e1Blocked) {
                     $blockers = [System.Collections.Generic.List[string]]::new()
                     if ($ctx.IsLitigationHold) { $blockers.Add("the mailbox is on litigation hold (Office 365 E1 does not support Litigation Hold without a separate Exchange Online Archiving add-on)") }
@@ -200,12 +210,25 @@
                         $noActCompNote = " Note: user is covered by $($compParts -join ' and ') - $addonPrices add-ons are required for compliance."
                     }
                     $netSave = [math]::Round(($ctx.MonthlyCost - $e1Price - $compAddon) * 12, 2)
+                    $holdUnverifiedNote = if (-not $exoDataVerified050) {
+                        " Litigation hold status could not be verified this run (Exchange Online was not connected) -- confirm the mailbox is not on hold before downgrading."
+                    } else { "" }
                     if ($netSave -gt 0) {
-                        $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
-                        $rec.Savings = $netSave
-                        $rec.Metadata['NoActRightsizeSave'] = $netSave
+                        if ($exoDataVerified050) {
+                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                            $rec.Savings = $netSave
+                        } else {
+                            # RC2 (finding #43 twin): hold status unconfirmed -- keep the euro
+                            # figure in prose as a conditional, zero the actual Savings (matches
+                            # 120-ExoRightSizing's RC2 fix for the identical EXO-not-connected gap).
+                            $e1ReviewOnly = $true
+                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote If clear, would free approximately $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                            $rec.Savings = 0
+                        }
+                        $rec.Metadata['NoActRightsizeSave'] = $rec.Savings
                     } else {
-                        $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license may warrant further review.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                        if (-not $exoDataVerified050) { $e1ReviewOnly = $true }
+                        $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                         $rec.Savings = 0
                         $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     }

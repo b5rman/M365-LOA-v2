@@ -2318,6 +2318,51 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
             $rec.Savings | Should -BeGreaterThan 0
             $rec.Text | Should -Not -Match 'not viable'
         }
+
+        Context 'RC2 (finding #43 twin) -- litigation hold status unverified when EXO was not connected' {
+            It 'Demotes to Review and zeroes Savings when ExoConnected is false, even with no archive/quota blocker' {
+                $ctx = New-E1DowngradeCtx
+                $tenant = New-TestTenantContext
+                $tenant.ExoConnected = $false
+                $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+                $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+                $rec | Should -Not -BeNullOrEmpty
+                $rec.Confidence | Should -Be 'Review'
+                $rec.Savings | Should -Be 0
+                $rec.Text | Should -Match 'could not be verified'
+                $rec.Text | Should -Not -Match 'not viable' -Because 'archive/quota are NOT blocked here -- only hold status is unconfirmed, a softer hedge than the hard-blocked branch'
+            }
+
+            It 'Keeps the euro delta in prose as a conditional even though Savings is zeroed' {
+                $ctx = New-E1DowngradeCtx
+                $tenant = New-TestTenantContext
+                $tenant.ExoConnected = $false
+                $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+                $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+                $rec.Text | Should -Match '\d/yr'
+            }
+
+            It 'A real archive/quota block still takes precedence (hard-blocked text) over the softer hold-unverified hedge' {
+                $ctx = New-E1DowngradeCtx
+                $ctx.MailboxSizeMB = 60000
+                $tenant = New-TestTenantContext
+                $tenant.ExoConnected = $false
+                $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+                $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+                $rec.Savings | Should -Be 0
+                $rec.Text | Should -Match 'not viable'
+                $rec.Text | Should -Match 'exceeds'
+            }
+
+            It 'Stays Medium/full-savings when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+                $ctx = New-E1DowngradeCtx
+                $tenant = New-TestTenantContext
+                $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+                $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+                $rec.Confidence | Should -Be 'Medium'
+                $rec.Savings | Should -BeGreaterThan 0
+            }
+        }
     }
 
     It 'Does not silently suppress NO_ACTIVITY via the FreeSkuSet fallback when tenant.SkuData is entirely absent (admin holding a real paid SKU)' {
@@ -3772,6 +3817,69 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
         ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -BeNullOrEmpty
     }
+
+    Context 'RC2 (finding #82) -- null MailboxSizeMB no longer asserts a confirmed E1 fit' {
+        It 'Demotes to Review and adds a verify-size caveat when MailboxSizeMB is null' {
+            $ctx = New-E3E1Ctx
+            $ctx.MailboxSizeMB = $null
+            $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'mailbox size could not be measured'
+            $rec.Text | Should -Not -Match 'mailbox is'
+        }
+
+        It 'Keeps the netted savings figure even though mailbox size is unknown (not a Savings=0 case)' {
+            $ctx = New-E3E1Ctx
+            $ctx.MailboxSizeMB = $null
+            $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec.Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Stays Medium with the mailbox clause when size is known (unchanged behavior)' {
+            $ctx = New-E3E1Ctx
+            $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Text | Should -Match 'mailbox is'
+        }
+    }
+
+    Context 'RC2 (finding #43 twin) -- hold/archive state unverified when EXO was not connected' {
+        It 'Demotes to Review and zeroes Savings when ExoConnected is false' {
+            $ctx = New-E3E1Ctx
+            $tenant = New-TestTenantContext
+            $tenant.SkuData = $script:minimalSkuData
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'could not be verified'
+            $rec.Text | Should -Not -Match 'and no archive is in use'
+        }
+
+        It 'Keeps the euro delta in prose as a conditional even though Savings is zeroed' {
+            $ctx = New-E3E1Ctx
+            $tenant = New-TestTenantContext
+            $tenant.SkuData = $script:minimalSkuData
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec.Text | Should -Match '\d/yr'
+        }
+
+        It 'Stays Medium/full-savings when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+            $ctx = New-E3E1Ctx
+            $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Savings | Should -BeGreaterThan 0
+        }
+    }
 }
 
 # ============================================================
@@ -3994,6 +4102,61 @@ Describe 'Scenario evaluation -- 120-ExoRightSizing' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Medium'
             $rec.Text | Should -Not -Match 'DLP'
+        }
+    }
+
+    Context 'RC2 (finding #43) -- hold/archive state unverified when EXO was not connected' {
+        function script:New-Exo120NoExoCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $true
+            $ctx.SkuList = @('EXCHANGEENTERPRISE')
+            $ctx.MailboxSizeMB = 5120
+            $ctx.Mailbox = $true; $ctx.Email = $true
+            $ctx.EmailIntensity = 'Low'
+            $ctx.HasArchiveMailbox = $false
+            # IsLitigationHold/AutoExpandingArchive left at their UserContext defaults ($false)
+            # -- exactly what -SkipEXO produces for every user regardless of real hold state.
+            return $ctx
+        }
+
+        It 'Demotes to Review and zeroes Savings when ExoConnected is false, even though the mailbox looks clear' {
+            $ctx = New-Exo120NoExoCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'could not be verified'
+            $rec.Text | Should -Not -Match 'no archive mailbox'
+        }
+
+        It 'Keeps the euro delta in prose as a conditional even though Savings is zeroed' {
+            $ctx = New-Exo120NoExoCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
+            $rec.Text | Should -Match '\d/yr'
+        }
+
+        It 'Stays Medium/full-savings when ExoConnected is true (unchanged behavior)' {
+            $ctx = New-Exo120NoExoCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Stays Medium/full-savings when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+            $ctx = New-Exo120NoExoCtx
+            $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Savings | Should -BeGreaterThan 0
         }
     }
 }
@@ -5427,6 +5590,49 @@ Describe 'Scenario evaluation -- 190-Arbitrage extended' {
         $tenant = New-TestTenantContext
         $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -BeNullOrEmpty
+    }
+
+    Context 'RC2 (finding #43 twin) -- E3_TO_E1 hold/archive state unverified when EXO was not connected' {
+        function script:New-E3E1O365Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.IsAdmin = $false
+            $ctx.MailboxSizeMB = 5000
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+
+        It 'Demotes to Review and zeroes Savings when ExoConnected is false' {
+            $ctx = New-E3E1O365Ctx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'could not be verified'
+        }
+
+        It 'Keeps the euro delta in prose as a conditional even though Savings is zeroed' {
+            $ctx = New-E3E1O365Ctx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec.Text | Should -Match '\d/yr'
+        }
+
+        It 'Stays Medium/full-savings when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+            $ctx = New-E3E1O365Ctx
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Savings | Should -BeGreaterThan 0
+        }
     }
 }
 
@@ -8842,6 +9048,43 @@ Describe 'Scenario evaluation -- 130-LegacyServiceAccount downgrade-target guard
         $rec.Text | Should -Match 'Exchange Plan 1'
         $rec.Text | Should -Match 'Exchange Kiosk'
         $rec.Text | Should -Not -Match 'Exchange Plan 2'
+    }
+
+    Context 'RC2 (finding #43 twin) -- hold/archive state unverified when EXO was not connected' {
+        It 'Demotes to Review, zeroes Savings, and drops the Kiosk mention when ExoConnected is false' {
+            $ctx = New-Lsa130RC3Ctx
+            $ctx.MailboxSizeMB = 500
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario130rc3) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'could not be verified'
+            $rec.Text | Should -Match 'Exchange Plan 1'
+            $rec.Text | Should -Not -Match 'Exchange Kiosk' -Because 'Kiosk fit cannot be confirmed when hold/archive state is unknown either'
+        }
+
+        It 'Keeps the euro delta in prose as a conditional even though Savings is zeroed' {
+            $ctx = New-Lsa130RC3Ctx
+            $ctx.MailboxSizeMB = 500
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario130rc3) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+            $rec.Text | Should -Match '\d/yr'
+        }
+
+        It 'Stays Medium/full-savings/Kiosk-mentioned when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+            $ctx = New-Lsa130RC3Ctx
+            $ctx.MailboxSizeMB = 500
+            $results = Invoke-Scenarios -Scenarios @($script:scenario130rc3) -Context $ctx -TenantContext $script:tenant130rc3
+            $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Match 'Exchange Kiosk'
+        }
     }
 }
 

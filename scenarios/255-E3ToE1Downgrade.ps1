@@ -94,10 +94,17 @@
         # identical NOTE.
         $netAnnualSave = [math]::Max([decimal]0, [math]::Round(($delta - $compAddon) * 12, 2))
 
-        $mbxNote = if ($null -ne $ctx.MailboxSizeMB) {
+        # RC2 (finding #82): a null MailboxSizeMB passes the line-22 gate silently (it only
+        # blocks when the value IS known and >= 50000), so the rec previously fired at full
+        # confidence/savings while simply omitting the mailbox clause -- an unmeasured size
+        # rendered as if E1's 50 GB fit had been confirmed.
+        $mailboxSizeUnknown = ($null -eq $ctx.MailboxSizeMB)
+        $mbxNote = if ($mailboxSizeUnknown) {
+            " -- mailbox size could not be measured; verify it is under Office 365 E1's 50 GB quota before downgrading"
+        } else {
             $mbD = if ($ctx.MailboxSizeMB -ge 1024) { "$([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([math]::Round($ctx.MailboxSizeMB, 0)) MB" }
             ", mailbox is $mbD (under 50 GB E1 limit)"
-        } else { "" }
+        }
 
         # Activity volume context
         $e1ActParts = [System.Collections.Generic.List[string]]::new()
@@ -106,10 +113,23 @@
         if ($ctx.SPTotal -gt 0) { [void]$e1ActParts.Add("$($ctx.SPTotal) SharePoint actions") }
         $e1ActNote = if ($e1ActParts.Count -gt 0) { " Activity: $($e1ActParts -join ', ')." } else { "" }
 
+        # RC2 (finding #43 twin, this file's instance of the same EXO-not-connected blind
+        # spot 120-ExoRightSizing was fixed for): ArchiveStatus (line 25 gate) and
+        # IsLitigationHold (line 32 gate) are EXO-sourced and silently read "clear" on a
+        # -SkipEXO run, so both gates above pass as if the hold/archive risk had been
+        # confirmed clear even when it was never checked. "and no archive is in use" is
+        # likewise only a confirmed fact when EXO was actually connected.
+        $exoDataVerified255 = Test-ExoDataVerified -Tenant $tenant
+
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use.$e1ActNote Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
-        $rec.Savings = $netAnnualSave
-        $rec.Confidence = if ($compAddon -gt 0) { 'Review' } else { 'Medium' }
+        if ($exoDataVerified255) {
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use.$e1ActNote Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+            $rec.Savings = $netAnnualSave
+        } else {
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online was not connected) -- confirm neither applies before downgrading. If clear, Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
+            $rec.Savings = 0
+        }
+        $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not $exoDataVerified255) { 'Review' } else { 'Medium' }
         $rec.Tier = 2
         return $rec
     }

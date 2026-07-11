@@ -62,10 +62,18 @@
         $plan1TooSmall = (-not $sizeUnknown -and $mbSize -ge 46080)
         $plan1Blocked = ($ctx.IsLitigationHold -or $hasUnboundedArchive -or $plan1TooSmall)
 
+        # RC2 (finding #43 twin): IsLitigationHold, AutoExpandingArchive, and the ArchiveStatus
+        # half of $hasAnyArchive are EXO-sourced and silently read "clear" on a -SkipEXO run --
+        # $plan1Blocked can never be tripped by a real hold/auto-expanding archive when EXO was
+        # never connected, and the Kiosk alt below would offer a target that a real hold/archive
+        # would rule out. HasArchiveMailbox (the other half of $hasAnyArchive) is NOT EXO-sourced
+        # (mailbox usage report), so it stays reliable either way.
+        $exoDataVerified130 = Test-ExoDataVerified -Tenant $tenant
+
         # Exchange Kiosk supports POP but not IMAP, has NO archive support at all (bounded or
         # unbounded) and no hold support, and a 2 GB cap. A mailbox size that could not be
         # verified means Kiosk fit cannot be confirmed either.
-        $kioskAlt = if ($emailClients -notcontains 'IMAP4' -and -not $ctx.IsLitigationHold -and -not $hasAnyArchive -and -not $sizeUnknown -and $mbSize -lt 1843) {
+        $kioskAlt = if ($emailClients -notcontains 'IMAP4' -and $exoDataVerified130 -and -not $ctx.IsLitigationHold -and -not $hasAnyArchive -and -not $sizeUnknown -and $mbSize -lt 1843) {
             " or Exchange Kiosk (note: Kiosk supports POP but not IMAP)"
         } else { "" }
 
@@ -85,11 +93,22 @@
         } else {
             $exo1Price = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'
             $lsaSavings = [math]::Round(($ctx.MonthlyCost - $exo1Price) * 12, 2)
-            $savingsNote = if ($lsaSavings -gt 0) { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { "" }
             $archiveCaveat = if ($hasAnyArchive) { " An archive mailbox is provisioned -- verify the total archive size fits Plan 1's 50 GB ceiling before downgrading (content above the ceiling is at risk of loss)." } else { "" }
-            $sizeCaveat = if ($sizeUnknown) { " Mailbox size could not be verified -- confirm it fits within Exchange Plan 1's 50 GB quota (and that no litigation hold or auto-expanding archive applies) before downgrading." } else { "" }
-            $targetNote = "Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat"
-            $lsaConfidence = if ($sizeUnknown -or $hasAnyArchive) { 'Review' } else { 'Medium' }
+            $sizeCaveat = if ($sizeUnknown) { " Mailbox size could not be verified -- confirm it fits within Exchange Plan 1's 50 GB quota before downgrading." } else { "" }
+            # RC2 (finding #43 twin): unlike $sizeCaveat/$archiveCaveat (verify-but-keep-money
+            # cases), an unverified EXO connection means hold/auto-expanding-archive state is
+            # completely unknown -- zero Savings and keep the euro figure in prose only as a
+            # conditional, matching 120-ExoRightSizing's RC2 fix for the identical gap.
+            if (-not $exoDataVerified130) {
+                $exoCaveat = " Litigation hold and auto-expanding archive state could not be verified this run (Exchange Online was not connected) -- confirm neither applies before downgrading."
+                $savingsNote = if ($lsaSavings -gt 0) { " If clear, would free approximately $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { "" }
+                $lsaSavings = 0
+            } else {
+                $exoCaveat = ""
+                $savingsNote = if ($lsaSavings -gt 0) { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { "" }
+            }
+            $targetNote = "Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
+            $lsaConfidence = if ($sizeUnknown -or $hasAnyArchive -or -not $exoDataVerified130) { 'Review' } else { 'Medium' }
         }
 
         # CA/MDO compliance guard - standalone Exchange doesn't include Entra P1 or MDO P1

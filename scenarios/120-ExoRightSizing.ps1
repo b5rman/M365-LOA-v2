@@ -62,6 +62,14 @@
                 $exoAnnualSavings = [math]::Round($exoSavings * 12, 2)
                 $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "$([math]::Round($mbSizeMB, 0)) MB" }
                 $emailNote = "$($ctx.EmailTotal) emails in the report period ($($ctx.EmailIntensity) intensity)"
+                # RC2 (finding #43): IsLitigationHold/AutoExpandingArchive are EXO-sourced --
+                # SkuInventory.psm1 populates them only inside "if ($exoConnected)", so on a
+                # -SkipEXO run (or a failed EXO connection) both silently read false for every
+                # user, and the outer gate above passes as if the hold/archive risk had been
+                # confirmed clear. HasArchiveMailbox is NOT EXO-sourced (mailbox usage report),
+                # so it stays reliable either way -- only the hold/auto-expanding-archive state
+                # is unverifiable here, not archive presence in general.
+                $exoDataVerified = Test-ExoDataVerified -Tenant $tenant
                 # When archive is present we drop confidence to Review (size unknown -- consultant
                 # must verify the archive fits Plan 1's 50 GB ceiling before acting).
                 if ($ctx.HasArchiveMailbox) {
@@ -93,8 +101,21 @@
                 }
 
                 $rec = [Recommendation]::new()
-                $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned but mailbox is $mbDisplay (under 45 GB), $emailNote$archiveNote. Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote"
-                $rec.Savings = $exoAnnualSavings; $rec.Confidence = $exoConfidence; $rec.Tier = 2
+                if ($exoDataVerified) {
+                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned but mailbox is $mbDisplay (under 45 GB), $emailNote$archiveNote. Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote"
+                    $rec.Savings = $exoAnnualSavings
+                } else {
+                    # RC2 (finding #43): litigation hold and auto-expanding archive state could
+                    # not be checked this run (EXO was never connected) -- the premise "no hold,
+                    # no auto-expanding archive" is unconfirmed, not just uncertain-but-safe, so
+                    # Savings stays 0 rather than asserting the delta as a confirmed figure. The
+                    # euro amount stays in prose as a conditional, matching the house pattern for
+                    # a genuinely unverifiable blocker (e.g. 215-WindowsLicenseWaste's RC1 fix).
+                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online was not connected) -- confirm neither applies before downgrading. If clear, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) would free approximately $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote"
+                    $rec.Savings = 0
+                    $exoConfidence = 'Review'
+                }
+                $rec.Confidence = $exoConfidence; $rec.Tier = 2
                 return $rec
             }
         } else {
