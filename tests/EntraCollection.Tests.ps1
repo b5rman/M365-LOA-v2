@@ -41,3 +41,72 @@ Describe 'ConvertTo-UtcDate (audit #11)' {
         ConvertTo-UtcDate $null | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Get-EntraData -- PimDataLoaded/AdminRolesLoaded/CaDataLoaded (RC2 finding #69)' {
+    <#
+    A failed PIM/admin-role/CA fetch is caught and logged WARN/ERROR, leaving the
+    corresponding lookup empty -- indistinguishable from "tenant genuinely has none of
+    this." 200-EntraP2Downgrade asserts "is not an admin (no PIM) and not in scope for
+    Risk-Based CA" as measured fact from these empty lookups with no availability gate.
+    These three flags let a consumer tell a real empty result apart from a failed one.
+    Each of the three underlying fetches fails independently (different Graph
+    endpoints/cmdlets), so each flag must flip independently of the other two.
+    #>
+    BeforeAll {
+        function script:New-BenignGraphResponse { @{ value = @() } }
+    }
+
+    It 'All three flags are true when every fetch succeeds' {
+        Mock Invoke-GraphWithRetry -ModuleName EntraCollection { New-BenignGraphResponse }
+        Mock Get-MgDirectoryRole -ModuleName EntraCollection { @() }
+        $result = Get-EntraData -SkuInventoryData @{ IdToUpn = @{} }
+        $result.PimDataLoaded | Should -BeTrue
+        $result.AdminRolesLoaded | Should -BeTrue
+        $result.CaDataLoaded | Should -BeTrue
+    }
+
+    It 'PimDataLoaded is false when the PIM schedule-instance fetch throws, others stay true' {
+        Mock Invoke-GraphWithRetry -ModuleName EntraCollection { New-BenignGraphResponse }
+        Mock Invoke-GraphWithRetry -ModuleName EntraCollection -ParameterFilter {
+            $Uri -like '*roleEligibilityScheduleInstances*' -or $Uri -like '*roleAssignmentScheduleInstances*'
+        } { throw 'Simulated PIM fetch failure' }
+        Mock Get-MgDirectoryRole -ModuleName EntraCollection { @() }
+        $result = Get-EntraData -SkuInventoryData @{ IdToUpn = @{} }
+        $result.PimDataLoaded | Should -BeFalse
+        $result.AdminRolesLoaded | Should -BeTrue
+        $result.CaDataLoaded | Should -BeTrue
+    }
+
+    It 'CaDataLoaded is false when the CA policy fetch throws, others stay true' {
+        Mock Invoke-GraphWithRetry -ModuleName EntraCollection { New-BenignGraphResponse }
+        Mock Invoke-GraphWithRetry -ModuleName EntraCollection -ParameterFilter {
+            $Uri -like '*conditionalAccess/policies*'
+        } { throw 'Simulated CA fetch failure' }
+        Mock Get-MgDirectoryRole -ModuleName EntraCollection { @() }
+        $result = Get-EntraData -SkuInventoryData @{ IdToUpn = @{} }
+        $result.PimDataLoaded | Should -BeTrue
+        $result.AdminRolesLoaded | Should -BeTrue
+        $result.CaDataLoaded | Should -BeFalse
+    }
+
+    It 'AdminRolesLoaded is false when the directory role fetch throws, others stay true' {
+        Mock Invoke-GraphWithRetry -ModuleName EntraCollection { New-BenignGraphResponse }
+        Mock Get-MgDirectoryRole -ModuleName EntraCollection { throw 'Simulated admin role fetch failure' }
+        $result = Get-EntraData -SkuInventoryData @{ IdToUpn = @{} }
+        $result.PimDataLoaded | Should -BeTrue
+        $result.AdminRolesLoaded | Should -BeFalse
+        $result.CaDataLoaded | Should -BeTrue
+    }
+
+    It 'A failed fetch leaves the flag false even though the lookup is also empty (distinguishes failure from genuine-empty)' {
+        Mock Invoke-GraphWithRetry -ModuleName EntraCollection { New-BenignGraphResponse }
+        Mock Invoke-GraphWithRetry -ModuleName EntraCollection -ParameterFilter {
+            $Uri -like '*conditionalAccess/policies*'
+        } { throw 'Simulated CA fetch failure' }
+        Mock Get-MgDirectoryRole -ModuleName EntraCollection { @() }
+        $result = Get-EntraData -SkuInventoryData @{ IdToUpn = @{} }
+        $result.CaPoliciesIncludeAll.Count | Should -Be 0
+        $result.CaPoliciesScoped.Count | Should -Be 0
+        $result.CaDataLoaded | Should -BeFalse
+    }
+}
