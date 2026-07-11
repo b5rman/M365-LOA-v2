@@ -543,7 +543,30 @@ App registration\
 
 ## Version
 
-Current: **v0.9.19**
+Current: **v0.9.21**
+
+### v0.9.21 — MDO policy scope and Office-deactivation warnings corrected for two narrow account types
+
+Two small follow-ups tracked as GitHub issues after the assessment-quality-review engagement closed
+(RC7, v0.9.20) — both surfaced by CodeRabbit during that batch's review but deliberately scoped out
+as different-root-cause territory at the time.
+
+- **Device Account (028)** — a device-only kiosk account (no Exchange/Office/Teams entitlement) was
+  credited with "MDO policy coverage" from the tenant-wide domain-scope fallback signal, even though
+  MDO's actual protections (mail-delivery scanning, Safe Links in a signed-in Office/Teams client)
+  have nothing to act on for an account with no mailbox. The license-up alternative could suggest
+  buying MDO P1 to close a gap that doesn't exist for this population. Now gated on the account
+  actually having a mailbox (mirrors the same gate `010-DisabledAccount.ps1` already uses).
+- **Frontline Right-Sizing (080)** — the F3/F1 downgrade warning asserted unconditionally that
+  desktop Office would be deactivated on all the user's devices, without checking whether the account
+  separately holds a standalone Apps SKU (Microsoft 365 Apps for Enterprise/Business, or the SMB
+  bundle) that would keep Office working regardless of the suite downgrade. Now names the co-held
+  entitlement and asks for verification instead of asserting a false loss of access.
+
+Both fixes are narrowly scoped (2 files) with no savings/tier impact. Adversarial self-review before
+the PR caught and fixed two wording issues in the 080 fix (a fact restated twice in the same sentence,
+and an inconsistent "and"/"but" between two sibling branches) and added a missing regression-guard
+test for the no-co-held-SKU case.
 
 ### v0.9.20 — Pricing, naming, and false-claim corrections across 20 scenarios (assessment-quality RC7 batch — final batch)
 

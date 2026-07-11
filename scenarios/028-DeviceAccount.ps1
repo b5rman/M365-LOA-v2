@@ -77,7 +77,14 @@
 
         # 2. Policy-scope phrase + advisory path-guidance (only when there's a scope to talk about)
         $caCount  = if ($ctx.CaPolicies) { @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count } else { 0 }
-        $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
+        # MDO's mailbox-delivery protections (Safe Attachments/Anti-phish) act on mail
+        # delivered to a mailbox; Safe Links for Office apps requires a licensed,
+        # signed-in Office/Teams client -- neither surface exists on a device-only kiosk
+        # account (the SkuList gate above admits no Exchange/Office/Teams entitlement).
+        # Gate on ctx.MailboxType so the domain-scope MDO fallback doesn't price MDO P1
+        # as a remedy for a protection surface this account structurally can't use
+        # (mirrors 010-DisabledAccount.ps1's identical mailbox-presence gate; issue #44).
+        $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage -and $ctx.MailboxType) {
             @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
         } else { 0 }
         $scopeFragment = ''
