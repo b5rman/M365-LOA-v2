@@ -4427,6 +4427,65 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
         $results = Invoke-Scenarios -Scenarios @($stubNoAct, $script:scenario200) -Context $ctx -TenantContext $script:tenant
         ($results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 0
     }
+
+    Context 'RC2 (finding #69) -- PIM/admin-role/CA scope unverified on a failed Graph fetch' {
+        function script:New-Entra200Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('AAD_PREMIUM_P2')
+            return $ctx
+        }
+
+        It 'Demotes to Review with a named-check caveat when PimDataLoaded is false, but keeps Savings (does not zero it)' {
+            $ctx = New-Entra200Ctx
+            $tenant = New-TestTenantContext
+            $tenant.PimDataLoaded = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Match 'PIM role eligibility'
+            $rec.Text | Should -Match 'could not be verified'
+        }
+
+        It 'Names admin role assignments specifically when AdminRolesLoaded is false' {
+            $ctx = New-Entra200Ctx
+            $tenant = New-TestTenantContext
+            $tenant.AdminRolesLoaded = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'admin role assignments'
+        }
+
+        It 'Names Risk-Based CA scope specifically when CaDataLoaded is false' {
+            $ctx = New-Entra200Ctx
+            $tenant = New-TestTenantContext
+            $tenant.CaDataLoaded = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'Risk-Based Conditional Access scope'
+        }
+
+        It 'Names all three checks when all three fetches failed' {
+            $ctx = New-Entra200Ctx
+            $tenant = New-TestTenantContext
+            $tenant.PimDataLoaded = $false; $tenant.AdminRolesLoaded = $false; $tenant.CaDataLoaded = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
+            $rec.Text | Should -Match 'PIM role eligibility'
+            $rec.Text | Should -Match 'admin role assignments'
+            $rec.Text | Should -Match 'Risk-Based Conditional Access scope'
+        }
+
+        It 'Stays Medium confidence when all three keys are absent (back-compat default -- every pre-existing fixture)' {
+            $ctx = New-Entra200Ctx
+            $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
+            $rec.Confidence | Should -Be 'Medium'
+        }
+    }
 }
 
 # ============================================================

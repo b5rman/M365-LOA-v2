@@ -37,6 +37,21 @@
         if ($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) { return $null }
         if ($ctx.RiskPolicies) { return $null }
 
+        # RC2 (finding #69): IsAdmin/PimEligibleRoles/PimActiveRoles/RiskPolicies all
+        # ultimately depend on the PIM, admin-role, and CA/Risk Graph fetches in
+        # EntraCollection.psm1 -- each fails closed to an empty lookup (with only a log
+        # WARN) on a transient Graph error, so "not an admin, no PIM, not in CA scope" is
+        # indistinguishable from "we couldn't check." Per Bruno's call: still surface the
+        # downgrade (a real savings opportunity should not disappear over a data hiccup),
+        # demoted to Review with a caveat naming which check(s) could not be verified --
+        # Savings is NOT zeroed here (unlike the EXO-not-connected class of RC2 fixes),
+        # since a failed fetch is a one-run hiccup on a signal that's independently
+        # re-checked every audit run, not a structurally-unverifiable premise.
+        $pimLoaded200   = if ($tenant -and $tenant.ContainsKey('PimDataLoaded'))    { $tenant.PimDataLoaded }    else { $true }
+        $adminLoaded200 = if ($tenant -and $tenant.ContainsKey('AdminRolesLoaded')) { $tenant.AdminRolesLoaded } else { $true }
+        $caLoaded200    = if ($tenant -and $tenant.ContainsKey('CaDataLoaded'))     { $tenant.CaDataLoaded }    else { $true }
+        $entraFeatureDataAvailable = ($pimLoaded200 -and $adminLoaded200 -and $caLoaded200)
+
         # Suppress when a Tier-1 removal/dormancy rec already covers this user -- a P2->P1
         # downgrade on a license being recommended for removal is contradictory noise.
         # Matches the standard suppression set used by peer right-sizers.
@@ -56,8 +71,18 @@
 
         $annSavings = [math]::Round($savings * 12, 2)
         $rec = [Recommendation]::new()
-        $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) but is not an admin (no PIM) and not in scope for Risk-Based CA. A downgrade to Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
-        $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        if ($entraFeatureDataAvailable) {
+            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) but is not an admin (no PIM) and not in scope for Risk-Based CA. A downgrade to Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $rec.Confidence = 'Medium'
+        } else {
+            $failedChecks = [System.Collections.Generic.List[string]]::new()
+            if (-not $pimLoaded200) { [void]$failedChecks.Add('PIM role eligibility') }
+            if (-not $adminLoaded200) { [void]$failedChecks.Add('admin role assignments') }
+            if (-not $caLoaded200) { [void]$failedChecks.Add('Risk-Based Conditional Access scope') }
+            $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo). This account currently shows no admin role, no PIM eligibility, and no Risk-Based CA scope, but $($failedChecks -join ' and ') could not be verified this run (Graph fetch failed) -- confirm before downgrading. If clear, Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $rec.Confidence = 'Review'
+        }
+        $rec.Savings = $annSavings; $rec.Tier = 2
         return $rec
     }
 }
