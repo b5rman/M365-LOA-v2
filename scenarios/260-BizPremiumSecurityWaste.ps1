@@ -108,9 +108,19 @@
             $purviewPrice = Get-SkuMonthlyPrice 'M365_PURVIEW_SUITE_BUSINESS'
             $purviewAnnual = [math]::Round($purviewPrice * 12, 2)
             $compData = if ($tenant.ContainsKey('ComplianceData')) { $tenant.ComplianceData } else { $null }
-            $purviewDeployed = ($compData -and $compData.Loaded -and $compData.HasAnyPurviewConfig)
+            # RC2 (finding #7, CRITICAL): $compData.Loaded distinguishes "we checked Purview
+            # config and found nothing" from "we never checked" (-SkipCompliance, failed
+            # Connect-IPPSSession, or missing credentials -- ComplianceCollection.psm1's every
+            # early-return path returns Loaded=$false AND HasAnyPurviewConfig=$false). The
+            # original two-way branch collapsed both into "not deployed," so an unmeasured run
+            # asserted a specific "(0 DLP policies, 0 sensitivity labels, 0 retention
+            # policies)" count that was never actually queried, and booked full add-on savings
+            # at Medium confidence on it. Now a three-way split: genuinely-measured-empty stays
+            # byte-identical; never-measured demotes to Review/Savings=0 with a verify note.
+            $purviewMeasured = ($compData -and $compData.Loaded)
+            $purviewDeployed = ($purviewMeasured -and $compData.HasAnyPurviewConfig)
 
-            if (-not $purviewDeployed) {
+            if ($purviewMeasured -and -not $purviewDeployed) {
                 $rec3 = [Recommendation]::new()
                 $rec3.Tag = 'BIZ_PURVIEW_WASTE'
                 $rec3.Category = 'Business Premium Review'
@@ -118,7 +128,15 @@
                 $rec3.Savings = $purviewAnnual; $rec3.Confidence = 'Medium'; $rec3.Tier = 2
                 $rec3.Priority = 261
                 $results.Add($rec3)
-            } elseif ($compData -and $compData.Loaded -and -not $compData.DlpHasE5Coverage) {
+            } elseif (-not $purviewMeasured) {
+                $rec3 = [Recommendation]::new()
+                $rec3.Tag = 'BIZ_PURVIEW_WASTE'
+                $rec3.Category = 'Business Premium Review'
+                $rec3.Text = "User has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo). Purview configuration (DLP policies, sensitivity labels, retention policies) could not be measured this run (compliance data was not collected) -- verify actual deployment before treating this add-on as unused. If confirmed unused, removing it would save approximately $([char]0x20AC)$($purviewAnnual.ToString('N2'))/yr."
+                $rec3.Savings = 0; $rec3.Confidence = 'Review'; $rec3.Tier = 2
+                $rec3.Priority = 261
+                $results.Add($rec3)
+            } elseif ($purviewMeasured -and -not $compData.DlpHasE5Coverage) {
                 $rec3 = [Recommendation]::new()
                 $rec3.Tag = 'BIZ_PURVIEW_REVIEW'
                 $rec3.Category = 'Business Premium Review'

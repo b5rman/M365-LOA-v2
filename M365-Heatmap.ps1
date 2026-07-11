@@ -449,7 +449,6 @@ $_autoTileDesc = @{
     'Redundant Archive'                = 'Archive add-on covered by suite'
     'Seeded Visio Overlap'             = 'Seeded Visio in suite, standalone too'
     'PBI PPU Overlap'                  = 'PPU overlaps with existing license'
-    'Trial License'                    = 'Trial/preview SKU still assigned'
     'License Error'                    = 'License assignment error detected'
     'Cloud License Error'              = 'Cloud licensing sync failure'
     'License Capacity'                 = 'SKU approaching seat limit'
@@ -462,7 +461,6 @@ $_autoTileDesc = @{
     # (audited 2026-05-10 -- keep this block in sync with scenarios/*.ps1 Recommendation.Category strings)
     'Archive Waste'                    = 'Archive add-on redundant or unused'
     'Business Premium Review'          = 'Business Premium, security features unused'
-    'Cloud Licensing Health'           = 'Trial license still assigned'
     'Copilot Adoption'                 = 'Copilot license holder'
     'Copilot Active'                   = 'Active Copilot user (any secondary savings shown)'
     'Copilot At Risk'                  = 'Zero Copilot usage, active in M365'
@@ -2447,7 +2445,6 @@ function showTileGuide() {
     // Auto-tile categories (label = Recommendation.Category emitted by the scenario)
     'Archive Waste':'Exchange Online Archiving add-on either redundant (suite already provides a 50 GB archive), assigned without an archive mailbox provisioned, or over-licensed for the actual archive size. Review whether the add-on is still required.',
     'Business Premium Review':'Business Premium adds Intune device management, Entra ID P1, and Defender for Business over Business Standard. If no Intune enrollment or Conditional Access policy is in place, those premium features are unused. Verify before downgrading.',
-    'Cloud Licensing Health':'Trial or preview SKU still assigned. Review whether to convert to a paid subscription or remove the assignment before expiry.',
     'Copilot Adoption':'Copilot license assigned. Review prerequisites (qualifying base license), actual usage signals (Word/Excel/Teams/Outlook), and any overlap with other AI add-ons (e.g., Teams Premium AI, Copilot Studio).',
     'Defender Overlap':'Standalone Defender add-on (MDO P1/P2, MDE, Cloud Apps, or Identity) assigned to a user who already holds an E5 suite. The suite already includes equivalent capability — the standalone is redundant.',
     'E3 to E1 Review':'E3 user with web/mobile-only app activity and a small mailbox. Office 365 E1 may provide equivalent functionality at a lower price (no desktop apps, 50 GB mailbox).',

@@ -78,11 +78,25 @@
         # and its verify sentence stay byte-identical (RC2 ord 73 owns that wording); the two
         # hedged sub-branches book Savings=0 with branch-specific text and keep the reclaim
         # figure as a conditional in prose.
+        # RC2 (finding #73): three of the four matched SKUs are VDA-CHANNEL licenses, whose
+        # designed purpose is Windows virtual-desktop access FROM a non-Windows endpoint --
+        # "zero Windows activations, Mac/mobile activations present" is the EXPECTED profile
+        # of a correctly-used VDA seat, not a waste signal. Classic VDA use is on-premises
+        # RDS/Citrix/VMware VDI, which (unlike Cloud PC/AVD, covered by the two branches
+        # above) has NO tenant-visible signal anywhere in this tool's reports -- so this
+        # premise is exactly as unverifiable as the two CPC hedges, and gets the same
+        # Savings=0/Review treatment for consistency. WIN10_PRO_ENT_SUB is not VDA-channel
+        # (a genuine per-user OS entitlement) and keeps the confident path.
+        $isVdaChannelSku = $winSku -in @('WIN10_VDA_E5', 'WIN10_VDA_E3', 'E3_VDA_only')
+
         if ($cpcActivelyUsed) {
             $rec.Text = $baseText + " -- this user's Cloud PC shows recent use, so this license is likely the required VDA/Windows 365 Enterprise prerequisite for it. Verify the Cloud PC/AVD dependency before treating the license as removable; if the dependency is ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         } elseif ($cpcUnverifiedGap) {
             $rec.Text = $baseText + " -- this user also holds a Cloud PC SKU but its usage data was unavailable in this run, so the VDA/Windows 365 dependency could not be verified. Confirm the Cloud PC/AVD dependency before treating the license as removable; if the dependency is ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+        } elseif ($isVdaChannelSku) {
+            $rec.Text = $baseText + " -- $(Resolve-SkuFriendlyName $winSku) is a VDA-channel license, designed for Windows access from a non-Windows endpoint (Cloud PC, AVD, or an on-premises virtual desktop such as RDS/Citrix) -- a zero-Windows-activation profile is the expected pattern for a correctly-used VDA seat, not evidence of waste. On-premises VDI/RDS/Citrix usage is not visible to any report this tool collects. Verify the on-premises/Cloud PC/AVD dependency before treating this license as removable; if ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         } else {
             $rec.Text = $baseText + " -- verify this license is not the VDA/Windows 365 prerequisite for an active Cloud PC or AVD deployment before removing it."

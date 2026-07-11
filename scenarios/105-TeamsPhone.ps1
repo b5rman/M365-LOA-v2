@@ -98,14 +98,31 @@
             if ($ctx.TeamsChatMsg -gt 0) { [void]$cpCtxParts.Add("$($ctx.TeamsChatMsg) chat messages") }
             $cpCtxNote = if ($cpCtxParts.Count -gt 0) { " Other Teams usage: $($cpCtxParts -join ', ')." } else { "" }
 
+            # RC2 (finding #37): on the fallback basis (PstnData unavailable), ctx.TeamsCalls
+            # is VoIP/video 1:1 participation, NOT a PSTN metric (see the comment above) --
+            # a desk-phone user who only places calling-plan PSTN calls shows 0 Teams calls
+            # and would otherwise be booked full-cost/High-confidence shelfware on a metric
+            # that cannot establish PSTN inactivity. Demote to Review on that basis only; the
+            # authoritative PSTN-log basis is unaffected. Twin fix: the authoritative
+            # sentence's window used the raw -ReportPeriod token, but getPstnCalls hard-caps
+            # at 90 days regardless of ReportPeriod (same RC6-class fix already applied to
+            # 106/180/250, missed here) -- now uses tenant.PstnWindowDays.
+            $pstnWindowLabel = if ($tenant -and $tenant.ContainsKey('PstnWindowDays')) { "$($tenant.PstnWindowDays)d" } else { '90d' }
+
             foreach ($cpSku in $userCallingPlanSkus) {
                 $cpPrice = Get-SkuMonthlyPrice $cpSku
                 if ($cpPrice -gt 0) {
                     $cpAnnual = [math]::Round($cpPrice * 12, 2)
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'CALLING_PLAN_SHELFWARE'
-                    $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $reportPeriod.$cpCtxNote Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
-                    $rec.Savings = $cpAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                    if ($pstnAvailable) {
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $pstnWindowLabel.$cpCtxNote Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
+                        $rec.Confidence = 'High'
+                    } else {
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $reportPeriod.$cpCtxNote The PSTN call log was not collected this run -- 0 Teams (VoIP/video) calls is a fallback proxy, not confirmed PSTN inactivity; verify actual calling-plan usage before removing. Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
+                        $rec.Confidence = 'Review'
+                    }
+                    $rec.Savings = $cpAnnual; $rec.Tier = 2
                     $results.Add($rec)
                 }
             }

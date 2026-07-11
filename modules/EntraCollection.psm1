@@ -59,6 +59,7 @@ function Get-EntraData {
     }
 
     # ── PIM role eligibility / assignment ──
+    $pimDataLoaded = $false
     try {
         function Resolve-PimPrincipal {
             param([string]$PrincipalId, [string]$MemberType)
@@ -98,6 +99,7 @@ function Get-EntraData {
             $uri = $resp['@odata.nextLink']
         }
 
+        $pimDataLoaded = $true
         Write-Host "  PIM eligible: $($lkpPimEligibleRoles.Count) user(s); Active: $($lkpPimActiveRoles.Count) user(s)." -ForegroundColor Green
     } catch {
         Write-Log "PIM not available (requires Entra P2)" -Level WARN -ErrorRecord $_
@@ -110,6 +112,7 @@ function Get-EntraData {
     Write-Log "[8/12] Fetching admin role assignments"
     $lkpAdminRoles = @{}
     $lkpRoleTemplateMembers = @{}
+    $adminRolesLoaded = $false
     try {
         $directoryRoles = @(Get-MgDirectoryRole -All)
         foreach ($role in $directoryRoles) {
@@ -140,6 +143,7 @@ function Get-EntraData {
                 } catch { }
             }
         }
+        $adminRolesLoaded = $true
         Write-Host "  $($lkpAdminRoles.Count) user(s) with admin roles." -ForegroundColor Green
     } catch {
         Write-Log "Admin role assignments retrieval failed" -Level ERROR -ErrorRecord $_
@@ -148,6 +152,7 @@ function Get-EntraData {
     }
 
     # ── Conditional Access policies ──
+    $caDataLoaded = $false
     try {
         function Get-GroupUserUpns {
             param([string]$GroupId)
@@ -272,6 +277,7 @@ function Get-EntraData {
             $uri = $resp['@odata.nextLink']
         }
 
+        $caDataLoaded = $true
         if ($riskPolicyCount -gt 0 -or $caPolicyCount -gt 0) {
             Write-Host "  CA policies: $caPolicyCount general (P1), $riskPolicyCount risk-based (P2)." -ForegroundColor Green
         } else {
@@ -385,6 +391,14 @@ function Get-EntraData {
         ManagedDeviceCount     = $lkpManagedDeviceCount
         ManagedDevices         = $lkpManagedDevices
         ManagedDevicesLoaded   = $managedDevicesLoaded
+        # RC2 (finding #69): each flag is $true only when its OWN try block reached its
+        # success point -- a failed fetch leaves the corresponding lookup empty AND the
+        # flag $false, so a consumer can tell "genuinely no PIM/roles/CA" apart from
+        # "we never found out." Three independent flags (not one combined) since the three
+        # fetches fail independently and 200-EntraP2Downgrade needs all three specifically.
+        PimDataLoaded          = $pimDataLoaded
+        AdminRolesLoaded       = $adminRolesLoaded
+        CaDataLoaded           = $caDataLoaded
     }
 }
 

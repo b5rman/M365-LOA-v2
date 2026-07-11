@@ -1120,6 +1120,11 @@ function Get-AvailableDataTokens {
         - 'ActivationsData' requires the activations report to have downloaded
           successfully; gates 270/271/215/082 (271 fires on the ABSENCE of
           activations, so a failed download would flag every user NEVER_ACTIVATED).
+        - 'M365AppUsageData'/'EmailAppUsageData' (RC2) are NOT DependsOn gates (like
+          CopilotData below) -- they tell 280-UsageObservations/205-ExchangeKiosk
+          whether the m365AppDetail/emailAppUsage reports specifically were measured,
+          so a failed download hedges the one claim that report backs instead of
+          being read as a confirmed zero.
         Without -ReportLoadStatus (legacy callers/tests), falls back to the old
         rows-present heuristic on the lookups. A WARN is logged whenever a token
         is withheld. Always returns a [string[]] array (never a scalar string) --
@@ -1158,6 +1163,23 @@ function Get-AvailableDataTokens {
         } else {
             Write-Log "Copilot usage report unavailable -- CopilotData withheld (100-CopilotAdoption RECLAIM will demote to Review/savings=0 rather than assert unmeasured zero-usage)" -Level WARN
         }
+        # M365AppUsageData/EmailAppUsageData (RC2, findings #71/#90): neither is a DependsOn
+        # gate (mirrors CopilotData) -- 205-ExchangeKiosk and 280-UsageObservations still
+        # fire, but hedge the specific desktop/web/mobile-app or email-client claim that
+        # only this report can back, instead of reading a failed download as a measured
+        # zero. Kept as two SEPARATE tokens: they gate two independently-failing reports
+        # with non-overlapping consumers, and a combined flag would over-withhold one
+        # scenario whenever only the other report failed.
+        if ($ReportLoadStatus['m365AppDetail'] -eq $true) {
+            [void]$tokens.Add('M365AppUsageData')
+        } else {
+            Write-Log "M365 Apps usage report unavailable -- M365AppUsageData withheld (280-UsageObservations NO_APP_CLIENT will hedge rather than assert unmeasured zero app-usage)" -Level WARN
+        }
+        if ($ReportLoadStatus['emailAppUsage'] -eq $true) {
+            [void]$tokens.Add('EmailAppUsageData')
+        } else {
+            Write-Log "Email app usage report unavailable -- EmailAppUsageData withheld (205-ExchangeKiosk will hedge rather than assert unmeasured zero client usage)" -Level WARN
+        }
     } else {
         # Legacy fallback: no download status supplied, infer from lookup row counts
         $activityRows = 0
@@ -1179,6 +1201,12 @@ function Get-AvailableDataTokens {
         # demotion -- never a DependsOn gate. (audit #8)
         if ($Lookups -and $Lookups['CopilotUsage'] -and $Lookups['CopilotUsage'].Count -gt 0) {
             [void]$tokens.Add('CopilotData')
+        }
+        if ($Lookups -and $Lookups['M365App'] -and $Lookups['M365App'].Count -gt 0) {
+            [void]$tokens.Add('M365AppUsageData')
+        }
+        if ($Lookups -and $Lookups['EmailApp'] -and $Lookups['EmailApp'].Count -gt 0) {
+            [void]$tokens.Add('EmailAppUsageData')
         }
     }
 
@@ -1316,6 +1344,30 @@ function Test-DisabledForRemoval {
     return $false
 }
 
+function Test-ExoDataVerified {
+    <#
+    .SYNOPSIS
+        True when Exchange Online was connected for this run, so EXO-sourced fields
+        (IsLitigationHold, ArchiveStatus, AutoExpandingArchive) reflect real data rather
+        than the "not blocked" defaults UserContext.psm1 assigns when the key is absent.
+    .DESCRIPTION
+        SkuInventory.psm1 populates LkpLitigationHold/LkpArchiveStatus/
+        LkpAutoExpandingArchive ONLY inside "if ($exoConnected)" -- on a -SkipEXO run or a
+        failed EXO connection they stay empty, and UserContext.psm1 defaults the
+        corresponding ctx fields to false/absent (the safe/clear value) rather than
+        leaving them unmeasured. A scenario that reads those fields without checking this
+        first silently treats "we never checked" as "confirmed no hold," which can send a
+        hold-bound mailbox a savings-bearing downgrade/removal rec that would break the
+        hold. Single source of truth for that check, DRY'd from 010-DisabledAccount's own
+        pre-existing inline idiom -- back-compat default $true when the key is absent
+        (every $tenant fixture across the test suite that predates this field, and every
+        real run before -SkipEXO existed, must keep behaving exactly as before).
+    #>
+    param($Tenant)
+    if ($null -eq $Tenant -or -not $Tenant.ContainsKey('ExoConnected')) { return $true }
+    return [bool]$Tenant.ExoConnected
+}
+
 function Test-FullCostRemovalClaimed {
     <#
     .SYNOPSIS
@@ -1373,5 +1425,6 @@ Export-ModuleMember -Function @(
     'Test-SkuClaimedByPrior',
     'Test-SkuBundlesEntraP2',
     'Test-FullCostRemovalClaimed',
+    'Test-ExoDataVerified',
     'Get-DuplicateNameLookup'
 )

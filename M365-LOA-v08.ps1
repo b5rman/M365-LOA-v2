@@ -297,6 +297,12 @@ $TenantContext = @{
     LkpCloudPcDaysSinceSignIn = $SkuInventoryData.LkpCloudPcDaysSinceSignIn
     # Intune device data
     ManagedDevicesLoaded = if ($EntraData.ManagedDevicesLoaded) { $true } else { $false }
+    # PIM/admin-role/CA fetch success flags (RC2 finding #69) -- each $true only when that
+    # specific Graph fetch reached its success point, so 200-EntraP2Downgrade can tell a
+    # genuinely-empty result apart from a failed one instead of asserting confirmed absence.
+    PimDataLoaded    = if ($EntraData.PimDataLoaded) { $true } else { $false }
+    AdminRolesLoaded = if ($EntraData.AdminRolesLoaded) { $true } else { $false }
+    CaDataLoaded     = if ($EntraData.CaDataLoaded) { $true } else { $false }
     # Cloud Licensing data (trial/capacity/sync errors)
     CloudLicensingData   = $SkuInventoryData.CloudLicensingData
     CloudLicensingLoaded = if ($SkuInventoryData.CloudLicensingLoaded) { $true } else { $false }

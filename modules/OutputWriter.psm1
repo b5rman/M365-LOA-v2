@@ -38,7 +38,7 @@ function Build-UserRow {
         an always-90d label. Optional -- defaults to 'D90' (preserves prior hardcoded behavior
         for callers, including existing tests, that don't pass it).
     .OUTPUTS
-        PSCustomObject with all 96 CSV columns (column 95 is 'All Tags', column 96 is 'Recommendation Tier').
+        PSCustomObject with all 95 CSV columns (column 94 is 'All Tags', column 95 is 'Recommendation Tier').
     #>
     [CmdletBinding()]
     param(
@@ -182,17 +182,14 @@ function Build-UserRow {
     # -- Cloud PC fields --
     $cpcType      = if ($SkuInventoryData.LkpCloudPcType -and $SkuInventoryData.LkpCloudPcType.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcType[$upn] } else { "" }
 
-    # -- Trial / Cloud Licensing flags --
-    $userIsOnTrial = $false
-    if ($SkuInventoryData.CloudLicensingLoaded -and $SkuInventoryData.CloudLicensingData -and $ctx.SkuList) {
-        foreach ($sku in $ctx.SkuList) {
-            if ($SkuInventoryData.CloudLicensingData.ContainsKey($sku) -and
-                $SkuInventoryData.CloudLicensingData[$sku].IsTrial) {
-                $userIsOnTrial = $true
-                break
-            }
-        }
-    }
+    # -- Cloud Licensing flags --
+    # Note: no per-user trial flag here -- Graph does not attribute individual seat
+    # assignments to specific subscriptions, so a per-user "is this seat a trial" claim
+    # is unverifiable whenever a SKU has both trial and paid subscriptions active at once
+    # (RC2). The correct, verifiable trial signal is the tenant/subscription-level one
+    # already surfaced via SkuInventory's Cloud Licensing lifecycle map (SkuInventory CSV
+    # 'Is Trial' column, heatmap SUB_ALERTS trial tier) -- that one describes a real
+    # subscription object, not an inferred per-user attribution.
     $userCloudErrors = ""
     if ($SkuInventoryData.CloudLicensingLoaded -and $SkuInventoryData.ClAssignmentErrors) {
         $userId = if ($SkuInventoryData.UpnToId) { $SkuInventoryData.UpnToId[$upn] } else { $null }
@@ -287,7 +284,6 @@ function Build-UserRow {
         'Last Non-Interactive Sign-In'     = $ctx.LastNonInteractiveSignIn
         'Days Since Non-Interactive Sign-In' = $ctx.DaysSinceNonInteractive
         'Dormant Account'                  = $ctx.IsDormant
-        'Trial License'                    = $userIsOnTrial
         'Cloud License Errors'             = $userCloudErrors
         'Has Unknown SKU'                  = $ctx.HasUnknownSku
         'Disabled Plans'                   = $disabledPlansStr

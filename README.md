@@ -508,7 +508,7 @@ modules/
   SummaryEngine.psm1                     # Executive summary CSV + .txt report
   TagDisplay.psm1                        # Shared tag label/colour maps (heatmap + remediation dashboard)
   RemediationEngine.psm1                 # Phased remediation-plan engine (pure CSV transform, no Graph)
-scenarios/                               # 66 per-scenario .ps1 files, each returns a hashtable
+scenarios/                               # 65 per-scenario .ps1 files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
@@ -543,7 +543,61 @@ App registration\
 
 ## Version
 
-Current: **v0.9.18**
+Current: **v0.9.19**
+
+### v0.9.19 — Unmeasured data no longer reads as a confirmed zero (assessment-quality RC2 batch)
+
+Sixth fix batch from the assessment-quality review, and the largest so far (12 findings, one
+critical). Every finding shared one root cause: a recommendation branch treated "we checked and
+it's genuinely zero" identically to "we never checked" — a failed or skipped data collection
+silently defaulted to the same value a real, verified negative would produce, and the
+recommendation then asserted that default as measured fact.
+
+- **Business Premium Security Review (260, critical)** — the Purview add-on "not deployed" finding
+  fired identically whether Purview configuration was genuinely checked and found empty, or never
+  checked at all (compliance data collection skipped or failed) — asserting a specific "0 DLP
+  policies, 0 sensitivity labels, 0 retention policies" count that was never actually queried, and
+  booking full savings on it. Now distinguishes the two: a genuinely empty configuration keeps its
+  existing figure; a never-measured run demotes to Review with a verify-before-acting caveat.
+- **Trial-license reporting (was: Cloud Licensing Health, 116)** — retired outright rather than
+  fixed. Microsoft Graph does not attribute individual license seats to specific subscriptions, so
+  a per-user "your license is a trial" claim was unverifiable whenever a license type had both
+  trial and paid seats active at once — every paid-seat holder could be told they were on a trial.
+  The correct signal already exists at the subscription level (the SKU Inventory sheet's Trial
+  column, and the heatmap's subscription-alert tiles), so the redundant, unfixable per-user version
+  — including its raw CSV column — was removed rather than reworked.
+- **Exchange right-sizing (120), Arbitrage (190), E3-to-E1 Downgrade (255), Legacy Service Account
+  (130), No Activity (050)** — five downgrade/removal recommendations read litigation-hold and
+  archive state from a source that goes silently blank whenever Exchange Online wasn't connected
+  for the run, reading as "confirmed no hold" instead of "never checked." All five now demote to
+  Review (with savings held back as a conditional figure in the text, not booked as confirmed) when
+  that check couldn't run; 255 separately gained a hedge for an unmeasured mailbox size.
+- **Exchange Kiosk Candidate (205), Usage Observation (280)** — both asserted a confirmed "no
+  desktop/app usage" from a report that isn't guaranteed to have downloaded; now hedge instead of
+  asserting when that specific report failed.
+- **Entra P2 Downgrade (200)** — "not an admin, no elevated access, not in a risk-based policy"
+  was asserted as fact even when the underlying checks failed to run; now names which check(s)
+  couldn't be verified and demotes to Review, but keeps the savings figure (a failed check here is
+  a one-run hiccup re-verified every audit, not a structurally unmeasurable premise).
+- **Shelfware (095)** — two add-ons (a web-only Visio plan, Project Online Essentials) were held to
+  a higher confidence than this same finding already applies to Power BI, despite having the
+  identical blind spot (their usage isn't visible to any report this tool collects).
+- **Copilot Adoption (100)** — the "at-risk spend, candidate for training" finding asserted zero
+  Copilot usage even when the usage report failed to download; now hedges in that case, matching
+  the adjacent reclaim finding's own existing safeguard.
+- **Teams Phone Review (105)** — the calling-plan shelfware finding's fallback basis (used only
+  when the authoritative call log wasn't available) booked full cost from a Teams VoIP/video metric
+  that cannot establish PSTN calling was actually unused; now demoted to Review on that basis only.
+- **Windows License Review (215)** — three of four matched license types are designed specifically
+  for Windows access from a non-Windows device, so "zero Windows sign-ins" is the expected,
+  correct-use pattern for them, not evidence of waste — they now demote to Review naming the
+  on-premises virtual-desktop deployments this tool cannot see.
+- **Seeded Visio Overlap (220)** — the "low SharePoint activity" evidence used to justify removing
+  a standalone Visio plan can't see Visio usage saved to OneDrive instead; now demoted to Review
+  with the gap named explicitly.
+
++52 tests net (1,355 → 1,407; the trial-license retirement above removed 7 scenario-specific tests
+along with the finding, more than offset by new coverage elsewhere in the batch); no pricing changes.
 
 ### v0.9.18 — Litigation-hold and archive/size guards on removal and downgrade advice (assessment-quality RC3 batch)
 

@@ -164,14 +164,40 @@
             if (-not $hasAnyAppActivity) {
                 $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
                 if ($shelfCost -le 0) { continue }
+                # CodeRabbit (PR #42): UsesDesktop/UsesWeb/UsesMobile are m365AppDetail-report
+                # sourced -- the same field this scenario file's OWN comment above (and
+                # 280-UsageObservations' NO_APP_CLIENT fix, same RC2 batch) already treats as
+                # unreliable when that report failed to download. When unmeasured, $SPTotal is
+                # the only real signal behind "no app activity detected", so the claim is
+                # reworded to name the gap instead of asserting a confirmed zero.
+                $m365AppMeasured095 = $tenant -and ($tenant.AvailableData -contains 'M365AppUsageData')
+                $appActivityClaim = if ($m365AppMeasured095) {
+                    "no app/SharePoint activity detected"
+                } else {
+                    "no SharePoint activity detected; M365 desktop/web/mobile app usage could not be measured this run (the M365 Apps usage report was unavailable)"
+                }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
                 if ($sku -in @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')) {
-                    $rec.Text = "Add-on license assigned but no app/SharePoint activity detected. Power BI Service usage is not captured by the reports this tool collects -- verify in the Power BI admin usage metrics before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Text = "Add-on license assigned but $appActivityClaim. Power BI Service usage is not captured by the reports this tool collects -- verify in the Power BI admin usage metrics before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
+                } elseif ($sku -eq 'VISIOONLINE_PLAN1') {
+                    # RC2 (finding #33): a web-only Visio plan can't show a desktop
+                    # activation to begin with, and this tool collects no dedicated Visio
+                    # activity report (see the VISIOCLIENT/PROJECTPROFESSIONAL branch's own
+                    # comment above) -- the same blind spot the PBI branch already accounts
+                    # for. Demote to Review rather than asserting High on unmeasured usage.
+                    $rec.Text = "Add-on license assigned but $appActivityClaim. Visio web app usage is not captured by the reports this tool collects -- verify before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
+                } elseif ($sku -eq 'PROJECTESSENTIALS') {
+                    # RC2 (finding #33): same blind spot as VISIOONLINE_PLAN1 above, for
+                    # Project Online Essentials' web-based task updates.
+                    $rec.Text = "Add-on license assigned but $appActivityClaim. Project Online web app usage is not captured by the reports this tool collects -- verify before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                     $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
                 } else {
-                    $rec.Text = "Add-on license assigned but no app/SharePoint activity detected.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
-                    $rec.Savings = $shelfCost; $rec.Confidence = 'High'
+                    $rec.Text = "Add-on license assigned but $appActivityClaim.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Savings = $shelfCost
+                    $rec.Confidence = if ($m365AppMeasured095) { 'High' } else { 'Review' }
                 }
                 # Single-claimant metadata: name the SKU this branch claimed so later
                 # scenarios (100 TP-overlap, 175 PPU paths) can defer SKU-precisely

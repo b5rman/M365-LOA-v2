@@ -68,9 +68,20 @@
 
         if (-not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
             $ctx.ActiveUser -and $ctx.HasAnyActivity -and -not $isIdentityOnly) {
+            # RC2 (finding #90): UsesDesktop/UsesWeb/UsesMobile are derived solely from the
+            # m365AppDetail report, which is NOT covered by this scenario's
+            # DependsOn=ActivityData token -- if that report failed, all three flags read
+            # false for every user and this branch would assert a confirmed "no app activity"
+            # zero on unmeasured data. M365AppUsageData (Helpers.psm1 Get-AvailableDataTokens)
+            # surfaces whether that specific report actually downloaded.
+            $m365AppMeasured = $tenant -and ($tenant.AvailableData -contains 'M365AppUsageData')
             $rec = [Recommendation]::new()
             $rec.Tag = 'NO_APP_CLIENT'; $rec.Category = 'Usage Observation'
-            $rec.Text = "No M365 desktop, web, or mobile app activity detected - workload activity (email, Teams, OneDrive, SharePoint) may be occurring via delegated access, forwarding, or background sync."
+            if ($m365AppMeasured) {
+                $rec.Text = "No M365 desktop, web, or mobile app activity detected - workload activity (email, Teams, OneDrive, SharePoint) may be occurring via delegated access, forwarding, or background sync."
+            } else {
+                $rec.Text = "M365 desktop/web/mobile app usage could not be measured this run (the M365 Apps usage report was unavailable), even though other workload activity (email, Teams, OneDrive, SharePoint) was detected -- verify actual app usage before treating this as delegated access, forwarding, or background sync."
+            }
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         } elseif ($ctx.NoDesktopApps -and $hasDesktopEntitlement) {

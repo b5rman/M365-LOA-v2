@@ -968,6 +968,57 @@ Describe 'Get-AvailableDataTokens with ReportLoadStatus (T1 partial-report gate)
         $set.Contains('ActivityData') | Should -BeTrue
         $set.Contains('ActivationsData') | Should -BeTrue
     }
+
+    # RC2 (findings #71/#90): m365AppDetail and emailAppUsage are separately-downloaded
+    # reports with their own ReportLoadStatus entries, but the 4-report ActivityData token
+    # never covered them -- 205-ExchangeKiosk and 280-UsageObservations read
+    # UsesDesktop/UsesWeb/UsesMobile/EmailClientsStr (sourced from these two reports) as if
+    # ActivityData being present meant they were measured too. Two SEPARATE tokens (not one
+    # combined flag) since they gate two independently-failing reports with non-overlapping
+    # consumers -- a combined token would over-withhold one scenario whenever only the
+    # other report failed. Neither is a DependsOn gate (mirrors CopilotData): the consuming
+    # scenarios still fire, but hedge the specific claim that report backs.
+    It 'Advertises M365AppUsageData when the m365AppDetail report downloaded' {
+        $status = $script:allLoaded.Clone(); $status['m365AppDetail'] = $true
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status
+        $tokens | Should -Contain 'M365AppUsageData'
+    }
+
+    It 'Withholds M365AppUsageData when the m365AppDetail report failed/absent' {
+        $status = $script:allLoaded.Clone(); $status['m365AppDetail'] = $false
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status
+        $tokens | Should -Not -Contain 'M365AppUsageData'
+        (Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $script:allLoaded) |
+            Should -Not -Contain 'M365AppUsageData'
+    }
+
+    It 'Advertises EmailAppUsageData when the emailAppUsage report downloaded' {
+        $status = $script:allLoaded.Clone(); $status['emailAppUsage'] = $true
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status
+        $tokens | Should -Contain 'EmailAppUsageData'
+    }
+
+    It 'Withholds EmailAppUsageData when the emailAppUsage report failed/absent' {
+        $status = $script:allLoaded.Clone(); $status['emailAppUsage'] = $false
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status
+        $tokens | Should -Not -Contain 'EmailAppUsageData'
+        (Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $script:allLoaded) |
+            Should -Not -Contain 'EmailAppUsageData'
+    }
+
+    It 'M365AppUsageData and EmailAppUsageData withhold independently (one failing does not withhold the other)' {
+        $status = $script:allLoaded.Clone(); $status['m365AppDetail'] = $false; $status['emailAppUsage'] = $true
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status
+        $tokens | Should -Not -Contain 'M365AppUsageData'
+        $tokens | Should -Contain 'EmailAppUsageData'
+    }
+
+    It 'Legacy fallback (no ReportLoadStatus): infers M365AppUsageData/EmailAppUsageData from lookup row counts' {
+        $lookups = @{ M365App = @{ a = 1 }; EmailApp = @{} }
+        $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false -ReportLoadStatus @{}
+        $tokens | Should -Contain 'M365AppUsageData'
+        $tokens | Should -Not -Contain 'EmailAppUsageData'
+    }
 }
 
 Describe 'Test-DisabledForRemoval' {
@@ -985,6 +1036,31 @@ Describe 'Test-DisabledForRemoval' {
     }
     It 'Returns false when only unrelated tags are present' {
         Test-DisabledForRemoval @{ 'DORMANT' = @(); 'PBI_PRO_WASTE' = @() } | Should -BeFalse
+    }
+}
+
+Describe 'Test-ExoDataVerified (RC2 -- shared EXO-connection-state check)' {
+    <#
+    EXO-only fields (IsLitigationHold/ArchiveStatus/AutoExpandingArchive) are populated by
+    SkuInventory.psm1 ONLY inside "if ($exoConnected)"; on a -SkipEXO run or a failed EXO
+    connection they silently default to "not blocked" for every user. Multiple scenarios
+    (120/190/255/130/050) independently read these fields without checking whether EXO was
+    actually connected first. This helper is the single source of truth for that check,
+    DRY'd from 010-DisabledAccount's own pre-existing inline idiom (back-compat default
+    true when the key is absent, matching every existing $tenant fixture across the suite
+    that predates this field).
+    #>
+    It 'Returns $true when ExoConnected key is absent (back-compat default for pre-existing fixtures)' {
+        Test-ExoDataVerified -Tenant @{} | Should -BeTrue
+    }
+    It 'Returns $true when ExoConnected is explicitly $true' {
+        Test-ExoDataVerified -Tenant @{ ExoConnected = $true } | Should -BeTrue
+    }
+    It 'Returns $false when ExoConnected is explicitly $false' {
+        Test-ExoDataVerified -Tenant @{ ExoConnected = $false } | Should -BeFalse
+    }
+    It 'Returns $true for a null tenant (defensive default, matches other Helpers guards)' {
+        Test-ExoDataVerified -Tenant $null | Should -BeTrue
     }
 }
 
