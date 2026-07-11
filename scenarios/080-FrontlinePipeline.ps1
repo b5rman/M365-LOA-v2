@@ -44,6 +44,12 @@
         $currentSuiteName = Resolve-SkuFriendlyName $userPremiumSku
         $currentPrice = Get-SkuMonthlyPrice $userPremiumSku
 
+        # A co-held standalone Apps SKU independently entitles desktop Office regardless of
+        # what happens to $userPremiumSku -- the "F3 deactivates Office" warnings below must
+        # not assert that unconditionally when this account also holds one (issue #45).
+        $standaloneAppSkus = Get-StandaloneAppsSkus
+        $coHeldAppsSku = $ctx.SkuList | Where-Object { $_ -in $standaloneAppSkus } | Select-Object -First 1
+
         # -- GUARD 1: Archive mailbox -> F3 Kiosk has zero archive rights --
         if ($ctx.HasArchiveMailbox) {
             $mbDisp = if ($null -ne $ctx.MailboxSizeMB) { "$($ctx.MailboxSizeMB) MB primary" } else { "unknown primary size" }
@@ -133,7 +139,12 @@
         if ($winActTotal -gt 1) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-            $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but Office is activated on $winActTotal Windows/Mac devices. F3 does not include desktop Office apps in any form -- a downgrade would deactivate Office on all of these devices. Confirming the user no longer needs desktop Office (and retiring those activations) would open the path to F3, rather than simply reducing the device count."
+            if ($coHeldAppsSku) {
+                $coHeldName = Resolve-SkuFriendlyName $coHeldAppsSku
+                $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but Office is activated on $winActTotal Windows/Mac devices. This account also separately holds $coHeldName, which independently entitles desktop Office regardless of a $currentSuiteName downgrade -- verify whether that entitlement still covers this account's desktop Office needs before assuming an F3 downgrade would deactivate Office on these devices."
+            } else {
+                $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but Office is activated on $winActTotal Windows/Mac devices. F3 does not include desktop Office apps in any form -- a downgrade would deactivate Office on all of these devices. Confirming the user no longer needs desktop Office (and retiring those activations) would open the path to F3, rather than simply reducing the device count."
+            }
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
@@ -199,7 +210,13 @@
         }
         # Desktop activation note
         if ($winActTotal -gt 0 -and -not $isF1Target) {
-            $notes.Add("$winActTotal desktop Office activation(s) found - F3 will deactivate Office on all PCs/Macs")
+            if ($coHeldAppsSku) {
+                # Activation count is already stated in the main rec.Text sentence below --
+                # do not restate it here, just add the co-held-entitlement caveat.
+                $notes.Add("this account also separately holds $(Resolve-SkuFriendlyName $coHeldAppsSku), which independently entitles desktop Office regardless of this downgrade -- verify before assuming F3 removes it")
+            } else {
+                $notes.Add("$winActTotal desktop Office activation(s) found - F3 will deactivate Office on all PCs/Macs")
+            }
         }
         # Windows Enterprise caveat: F3's Windows Enterprise E3 license has the same OS
         # features and most of the same use rights as the regular E3/E5 one (it is a
@@ -242,7 +259,11 @@
         $rec = [Recommendation]::new()
         $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
         if ($winActTotal -gt 0) {
-            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) with no desktop Office app usage in report period, but $winActTotal desktop activation(s) found. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) warrants investigation -- F3 would deactivate Office on all PCs/Macs. Potential savings if confirmed: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice - $mdoAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr).$noteStr"
+            # A co-held standalone Apps SKU (issue #45) means this downgrade would NOT
+            # deactivate Office -- drop the unconditional claim in that case; the notes
+            # list already carries the nuanced, co-held-aware caveat.
+            $deactivationClause = if ($coHeldAppsSku) { '' } else { ' -- F3 would deactivate Office on all PCs/Macs' }
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) with no desktop Office app usage in report period, but $winActTotal desktop activation(s) found. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) warrants investigation$deactivationClause. Potential savings if confirmed: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice - $mdoAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr).$noteStr"
             $rec.Savings = 0  # Don't count review items as confirmed savings
         } else {
             $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps (no desktop). A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice - $mdoAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr).$noteStr"

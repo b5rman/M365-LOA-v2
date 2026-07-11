@@ -1287,6 +1287,16 @@ Describe 'Initialize-SkuData exports BusinessStandardNoTeamsSkus (RC4)' {
     }
 }
 
+Describe 'Get-StandaloneAppsSkus (CodeRabbit DRY finding, PR #46)' {
+    It 'Returns the three standalone Apps SKU literals, shared by 080/082/279' {
+        $skus = Get-StandaloneAppsSkus
+        $skus | Should -Contain 'OFFICESUBSCRIPTION'
+        $skus | Should -Contain 'O365_BUSINESS'
+        $skus | Should -Contain 'SMB_BUSINESS'
+        $skus.Count | Should -Be 3
+    }
+}
+
 Describe 'Get-CpcFamilyFloorPrice (RC1 ord 54)' {
     BeforeAll {
         # Prime the module-scoped price table -- this Describe runs standalone.

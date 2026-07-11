@@ -1620,6 +1620,10 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps' {
         # right remediation is to exclude them from the policy scope. 028-DeviceAccount
         # owns the DEVICE_ACCOUNT firing now (was 040 sub-tag pre-refactor); rec text
         # carries the policy-scope context.
+        # Issue #44: 028 now gates its MDO count on ctx.MailboxType (a mailbox-less kiosk
+        # has no mailbox for MDO to protect). This fixture documents the residual-mailbox
+        # edge case (a device account that still carries a real mailbox) -- see the
+        # sibling tests below for the common mailbox-less case.
         $scenario028 = $script:allScenarios | Where-Object { $_.Priority -eq 28 -and $_.Tag -eq 'DEVICE_ACCOUNT' }
         $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
         $ctx = New-BaseUserContext
@@ -1631,6 +1635,7 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps' {
         $ctx.CaPolicies = 'All users CA; Block legacy auth'
         $ctx.MdoPolicyCoverage = 'Strict Preset'
         $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MailboxType = 'UserMailbox'
         $results = Invoke-Scenarios -Scenarios @($scenario028, $scenario040, $script:scenario110) -Context $ctx -TenantContext $script:tenant
         ($results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }).Count   | Should -Be 1
         ($results | Where-Object { $_.Tag -in @('CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED') }).Count | Should -Be 0
@@ -1691,18 +1696,59 @@ Describe 'Scenario evaluation -- 028-DeviceAccount rationale wording' {
     It 'MDO-only scope names only MDO P1 as the license-up alternative (ordinal 15, RC7)' {
         # An account with MDO policy coverage but zero CA policies must not be told to
         # buy Entra ID P1 it demonstrably has no CA gap for.
+        # Issue #44: requires a real mailbox (MailboxType set) -- see below for the more
+        # common mailbox-less kiosk case, where MDO scope should not surface at all.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('INTUNE_A_D')
         $ctx.IsAdmin = $false
         $ctx.CaPolicies = ''
         $ctx.MdoPolicyCoverage = 'Strict Preset'
         $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MailboxType = 'UserMailbox'
         $results = Invoke-Scenarios -Scenarios @($script:scenario028wording) -Context $ctx -TenantContext $script:tenant028
         $rec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'in scope of 1 MDO policy'
         $rec.Text | Should -Match 'license up with MDO P1 if scope exclusion'
         $rec.Text | Should -Not -Match 'Entra ID P1'
+    }
+
+    Context 'Issue #44 -- MDO policy scope is not a meaningful signal for a mailbox-less device account' {
+        It 'Drops MDO count and MDO P1 alternative entirely when the account has no mailbox' {
+            # A device-only kiosk (the common case -- INTUNE_A_D-anchored, no Exchange
+            # entitlement) has no mailbox for MDO's mail-delivery protections (Safe
+            # Attachments/Anti-phish) to act on, and no signed-in Office/Teams client for
+            # Safe Links either. The domain-scope MDO fallback must not price MDO P1 as a
+            # remedy for a protection surface this account structurally can't use.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('INTUNE_A_D')
+            $ctx.IsAdmin = $false
+            $ctx.CaPolicies = ''
+            $ctx.MdoPolicyCoverage = 'Strict Preset'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            # ctx.MailboxType intentionally left unset -- the realistic device-only case.
+            $results = Invoke-Scenarios -Scenarios @($script:scenario028wording) -Context $ctx -TenantContext $script:tenant028
+            $rec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'MDO P1'
+            $rec.Text | Should -Not -Match 'in scope of'
+        }
+
+        It 'Still surfaces Entra ID P1 alone for CA scope on a mailbox-less device account (MDO stays silent)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('INTUNE_A_D')
+            $ctx.IsAdmin = $false
+            $ctx.CaPolicies = 'All users CA; Block legacy auth'
+            $ctx.MdoPolicyCoverage = 'Strict Preset'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            # ctx.MailboxType intentionally left unset.
+            $results = Invoke-Scenarios -Scenarios @($script:scenario028wording) -Context $ctx -TenantContext $script:tenant028
+            $rec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'in scope of 2 CA policies'
+            $rec.Text | Should -Match 'license up with Entra ID P1 if scope exclusion'
+            $rec.Text | Should -Not -Match 'MDO P1'
+        }
     }
 }
 
@@ -2896,6 +2942,79 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
             $rec.Text | Should -Match 'Software Assurance benefits'
             $rec.Text | Should -Match 'MDOP'
             $rec.Text | Should -Not -Match 'VDI shared-device rights'
+        }
+    }
+
+    Context 'Issue #45 -- co-held standalone Apps entitlement means F3 would not deactivate Office' {
+        It 'Multi-PC BLOCKED text names the co-held standalone Apps SKU instead of claiming unconditional deactivation' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $tenant = New-TestTenantContext
+            $tenant.Lookups.Activations = @{
+                ($ctx.UPN) = @(
+                    [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps'; 'Windows' = '2'; 'Mac' = '1' }
+                )
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $tenant
+            $blocked = $results | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' }
+            $blocked | Should -Not -BeNullOrEmpty
+            $blocked.Text | Should -Not -Match 'a downgrade would deactivate Office on all of these devices'
+            $blocked.Text | Should -Match 'Microsoft 365 Apps for Enterprise'
+            $blocked.Savings | Should -Be 0
+        }
+
+        It 'Single-activation FRONTLINE fallthrough drops the unconditional deactivation claim (notes list + rec.Text) when a standalone Apps SKU is co-held' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $tenant = New-TestTenantContext
+            $tenant.Lookups.Activations = @{
+                ($ctx.UPN) = @(
+                    [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps'; 'Windows' = '1'; 'Mac' = '0' }
+                )
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'F3 will deactivate Office on all PCs/Macs'
+            $rec.Text | Should -Not -Match 'F3 would deactivate Office on all PCs/Macs'
+            $rec.Text | Should -Match 'Microsoft 365 Apps for Enterprise'
+        }
+
+        It 'Single-activation FRONTLINE fallthrough KEEPS the unconditional deactivation claim when no standalone Apps SKU is co-held (regression guard)' {
+            # Self-review caught that the sibling test above only exercised the coHeldAppsSku
+            # branch -- if the if/else pair were ever inverted or the else-branch wording
+            # silently dropped, no test would catch it. This pins the common (no co-held SKU)
+            # case in both the notes list and the main rec.Text sentence.
+            $ctx = New-BaseUserContext   # default SkuList = SPE_E3 only, no standalone Apps SKU
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $tenant = New-TestTenantContext
+            $tenant.Lookups.Activations = @{
+                ($ctx.UPN) = @(
+                    [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps'; 'Windows' = '1'; 'Mac' = '0' }
+                )
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'F3 would deactivate Office on all PCs/Macs'
+            $rec.Text | Should -Match '1 desktop Office activation\(s\) found - F3 will deactivate Office on all PCs/Macs'
+            $rec.Text | Should -Not -Match 'Microsoft 365 Apps for Enterprise'
         }
     }
 
