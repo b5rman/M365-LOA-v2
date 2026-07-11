@@ -171,7 +171,6 @@ $catCellColors = @{
     'Mailbox Storage Warning'  = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'OneDrive Storage Warning' = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'License Error'            = [System.Drawing.Color]::FromArgb(245, 205, 220)
-    'Trial License'            = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'Expensive Cold Storage'   = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'Background Sync Only'     = [System.Drawing.Color]::FromArgb(245, 205, 220)
     # muted #6a6a8e — data gap, default

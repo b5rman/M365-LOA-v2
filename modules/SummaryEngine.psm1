@@ -658,7 +658,6 @@ function Export-OptimizationSummaryText {
     $licensingCheckPIM   = & $tagCount @('PIM_COMPLIANCE')
     $licensingCheckFrontline = & $tagCount @('FRONTLINE_COMPLIANCE')
     $licenseErrors       = & $tagCount @('LICENSE_ERROR')
-    $trialLicenseUsers   = & $tagCount @('TRIAL_LICENSE')
     $missingSourceUsers  = @($UserRows | Where-Object { $_.'Missing Data Sources' -and $_.'Missing Data Sources' -ne '' }).Count
     $dataGapUsers        = & $tagCount @('DATA_GAP')
 

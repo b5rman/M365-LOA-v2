@@ -449,7 +449,6 @@ $_autoTileDesc = @{
     'Redundant Archive'                = 'Archive add-on covered by suite'
     'Seeded Visio Overlap'             = 'Seeded Visio in suite, standalone too'
     'PBI PPU Overlap'                  = 'PPU overlaps with existing license'
-    'Trial License'                    = 'Trial/preview SKU still assigned'
     'License Error'                    = 'License assignment error detected'
     'Cloud License Error'              = 'Cloud licensing sync failure'
     'License Capacity'                 = 'SKU approaching seat limit'

@@ -40,8 +40,13 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 66 scenario files load successfully' {
-        $script:allScenarios.Count | Should -Be 66
+    It 'All 65 scenario files load successfully' {
+        # 116-CloudLicensingHealth retired (RC2): its per-user TRIAL_LICENSE claim was
+        # structurally unverifiable (Graph does not attribute individual seat assignments
+        # to specific subscriptions, so a mixed trial+paid SKU cannot say WHICH user is on
+        # the trial seat). The correct, verifiable trial signal already exists at the
+        # subscription level (SkuInventory CSV 'Is Trial' column, heatmap SUB_ALERTS tile).
+        $script:allScenarios.Count | Should -Be 65
     }
 
     It 'All scenarios have required keys' {
@@ -3022,87 +3027,6 @@ Describe 'RC6 -- 285-PurviewUnderutilized entitlement-vs-usage split + PSTN evid
         $rec.Text | Should -Match 'VoIP'
         $rec.Text | Should -Match 'verify actual PSTN usage'
         $rec.Text | Should -Not -Match 'Teams Phone \(7 calls\)'
-    }
-}
-
-# ============================================================
-# 116-CloudLicensingHealth
-# ============================================================
-Describe 'Scenario evaluation -- 116-CloudLicensingHealth' {
-    BeforeAll {
-        $script:scenario116 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_LICENSING' }
-    }
-
-    It 'Resolves an ambiguous date string (day/month vs month/day) deterministically under InvariantCulture, not host culture' {
-        # "01/02/2026" is genuinely ambiguous (Jan 2 under en-US, Feb 1 under most EU
-        # cultures). The fix's exact TryParse call must resolve it to InvariantCulture
-        # semantics (Jan 2) regardless of the running host's current culture -- verified
-        # here without mutating [Threading.Thread]::CurrentThread.CurrentCulture by
-        # invoking the identical TryParse call the fix uses.
-        $_lcDate = [datetime]::MinValue
-        $ok = [datetime]::TryParse('01/02/2026', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_lcDate)
-        $ok | Should -BeTrue
-        $_lcDate.Month | Should -Be 1
-        $_lcDate.Day   | Should -Be 2
-        $_lcDate.Year  | Should -Be 2026
-    }
-
-    It 'Fires TRIAL_LICENSE with a real (non-999-sentinel) days-remaining count for a well-formed NextLifecycle date' {
-        $ctx = New-BaseUserContext
-        $ctx.SkuList = @('SPE_E3')
-        $tenant = New-TestTenantContext
-        $tenant.CloudLicensingLoaded = $true
-        $futureDate = [datetime]::UtcNow.AddDays(15).ToString('o')
-        $tenant.CloudLicensingData = @{ 'SPE_E3' = @{ IsTrial = $true; NextLifecycle = $futureDate } }
-        $results = Invoke-Scenarios -Scenarios @($script:scenario116) -Context $ctx -TenantContext $tenant
-        $trial = $results | Where-Object { $_.Tag -eq 'TRIAL_LICENSE' }
-        $trial | Should -Not -BeNullOrEmpty
-        $trial.Text | Should -Match 'days remaining'
-        $trial.Text | Should -Not -Match '\(999 days remaining\)'
-    }
-
-    It 'Falls back to the 999-day sentinel (no exception) for a malformed NextLifecycle string' {
-        $ctx = New-BaseUserContext
-        $ctx.SkuList = @('SPE_E3')
-        $tenant = New-TestTenantContext
-        $tenant.CloudLicensingLoaded = $true
-        $tenant.CloudLicensingData = @{ 'SPE_E3' = @{ IsTrial = $true; NextLifecycle = 'not-a-date' } }
-        { Invoke-Scenarios -Scenarios @($script:scenario116) -Context $ctx -TenantContext $tenant } | Should -Not -Throw
-        $results = Invoke-Scenarios -Scenarios @($script:scenario116) -Context $ctx -TenantContext $tenant
-        $trial = $results | Where-Object { $_.Tag -eq 'TRIAL_LICENSE' }
-        $trial | Should -Not -BeNullOrEmpty
-        # 999 sentinel -> daysNote branch renders no day count at all (< 999 check fails)
-        $trial.Text | Should -Not -Match 'days remaining'
-        $trial.Text | Should -Not -Match 'expired'
-    }
-
-    It 'Computes days-remaining against UTC (not local time) -- exact day count for a fixed future UTC offset' {
-        # Reference computed the same way the fix does: (parsedDate - DateTime.UtcNow).Days,
-        # within a tight tolerance to absorb the (sub-second) real-time gap between this
-        # assertion and the scenario's own internal [datetime]::UtcNow call.
-        $ctx = New-BaseUserContext
-        $ctx.SkuList = @('SPE_E3')
-        $tenant = New-TestTenantContext
-        $tenant.CloudLicensingLoaded = $true
-        $targetDate = [datetime]::UtcNow.AddDays(30)
-        $tenant.CloudLicensingData = @{ 'SPE_E3' = @{ IsTrial = $true; NextLifecycle = $targetDate.ToString('o') } }
-        $results = Invoke-Scenarios -Scenarios @($script:scenario116) -Context $ctx -TenantContext $tenant
-        $trial = $results | Where-Object { $_.Tag -eq 'TRIAL_LICENSE' }
-        if ($trial.Text -match '\((\d+) days remaining\)') {
-            [int]$Matches[1] | Should -BeIn @(29, 30)  # tolerate the sub-second clock gap
-        } else {
-            throw "Expected a '(N days remaining)' pattern in: $($trial.Text)"
-        }
-    }
-
-    It 'Does not fire when CloudLicensingLoaded is false' {
-        $ctx = New-BaseUserContext
-        $ctx.SkuList = @('SPE_E3')
-        $tenant = New-TestTenantContext
-        $tenant.CloudLicensingLoaded = $false
-        $tenant.CloudLicensingData = @{ 'SPE_E3' = @{ IsTrial = $true; NextLifecycle = [datetime]::UtcNow.AddDays(15).ToString('o') } }
-        $results = Invoke-Scenarios -Scenarios @($script:scenario116) -Context $ctx -TenantContext $tenant
-        $results | Should -BeNullOrEmpty
     }
 }
 
@@ -11031,33 +10955,6 @@ Describe 'Review 2026-07 -- global scenario crash sweep (no silent Evaluate exce
 # ============================================================
 # Review 2026-07 -- thin-scenario coverage (16 items from the test-gap analysis)
 # ============================================================
-
-Describe 'Review 2026-07 -- 116-CloudLicensingHealth additional coverage' {
-    BeforeAll {
-        $script:t116 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_LICENSING' }
-        $script:tenant116 = New-TestTenantContext
-    }
-    It 'Does not fire when CloudLicensingLoaded is false, even with trial data present (guard)' {
-        $ctx = New-BaseUserContext
-        $ctx.SkuList = @('SPE_E3')
-        $tenant = New-TestTenantContext
-        $tenant.CloudLicensingLoaded = $false
-        $tenant.CloudLicensingData = @{ 'SPE_E3' = @{ IsTrial = $true; NextLifecycle = $null } }
-        $results = Invoke-Scenarios -Scenarios @($script:t116) -Context $ctx -TenantContext $tenant
-        $results | Should -BeNullOrEmpty
-    }
-    It 'An expired trial (NextLifecycle in the past) renders "(expired N days ago)" in the rec text' {
-        $ctx = New-BaseUserContext
-        $ctx.SkuList = @('SPE_E3')
-        $tenant = New-TestTenantContext
-        $tenant.CloudLicensingLoaded = $true
-        $tenant.CloudLicensingData = @{ 'SPE_E3' = @{ IsTrial = $true; NextLifecycle = '2020-01-01T00:00:00Z' } }
-        $results = Invoke-Scenarios -Scenarios @($script:t116) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'TRIAL_LICENSE' }
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -BeLike '*expired*days ago*'
-    }
-}
 
 Describe 'Review 2026-07 -- 125-GuestReview additional coverage' {
     BeforeAll {

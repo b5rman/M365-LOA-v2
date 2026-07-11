@@ -60,8 +60,6 @@ function Get-LoaTagDisplay {
         'CA_MDO_COMBINED'      = 'Licensing Compliance Gap'
         'RISK_CA_COMPLIANCE'   = 'Licensing Compliance Gap'
         'OVERLAPPING'          = 'Duplicate Assignment'
-        'CLOUD_LICENSING'      = 'License Error'
-        'TRIAL_LICENSE'        = 'License Error'
         'EXO_RIGHTSIZE'        = 'EXO Plan 2 Review'
         'GUEST_REVIEW'         = 'Guest User'
         'LEGACY_SERVICE'       = 'Legacy Service Account'
@@ -214,7 +212,7 @@ function Get-LoaTagDisplay {
         'COMPLIANCE_GAP'='peach'; 'PIM_COMPLIANCE'='peach'; 'CA_COMPLIANCE'='peach'
         'MDO_COMPLIANCE'='peach'; 'CA_MDO_COMBINED'='peach'; 'RISK_CA_COMPLIANCE'='peach'
         'SECURITY_GAP'='peach'; 'DEFENDER_REVIEW'='peach'; 'COMPLIANCE_COVERAGE'='peach'
-        'INTUNE_ENROLLMENT_GAP'='peach'; 'CLOUD_LICENSING'='peach'; 'TRIAL_LICENSE'='peach'
+        'INTUNE_ENROLLMENT_GAP'='peach'
         'PURVIEW_UNDERUTILIZED'='peach'; 'PURVIEW_DLP_OVERLAP'='peach'
         'PURVIEW_DLP_SCOPE'='peach'; 'PURVIEW_DLP_EXCLUDED'='peach'
         # Tier 3 — pink (storage / data risk)
