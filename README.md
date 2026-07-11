@@ -543,7 +543,46 @@ App registration\
 
 ## Version
 
-Current: **v0.9.17**
+Current: **v0.9.18**
+
+### v0.9.18 — Litigation-hold and archive/size guards on removal and downgrade advice (assessment-quality RC3 batch)
+
+Fifth fix batch from the assessment-quality review. Six findings (one critical) shared one root
+cause: a recommendation to remove or downgrade a license carried no check for Litigation/In-Place
+Hold — or, for two Exchange downgrade targets, no check that the target plan could actually cover
+the mailbox's archive or size — even though the entitlement being removed sometimes IS what
+authorizes the hold on that mailbox:
+
+- **Archive Waste (210, critical)** — the "add-on assigned but unprovisioned" branch read as pure
+  shelfware, but on a Plan 1-tier mailbox the Exchange Online Archiving add-on is the entitlement
+  that authorizes Litigation/In-Place Hold, and "assigned but no archive provisioned" is exactly
+  the signature of an add-on bought for hold rights, not storage. A confirmed hold now zeroes the
+  savings and demotes to Review with hold-aware text; the non-hold path keeps its existing figure
+  but gains a verify-first caveat, since the underlying hold flag reads false for every user on a
+  `-SkipEXO` run and would otherwise leave the reader with zero signal either way.
+- **Dormant (040)** — the litigation-hold guard existed only on the base Dormant finding; the
+  three full-savings sub-findings that replace it (automation account, two variants; dormant
+  admin) carried no hold check of their own, so a hold-bound dormant admin or service account got
+  unqualified "reassign the license" advice with full confidence and zero warning. All three now
+  demote to Review with the same hold warning the base finding already used.
+- **No Activity (050)** — the Office 365 E1 downgrade path carried no check for hold, an active
+  archive, or a mailbox already over E1's own quota, all three of which E1 cannot cover; it now
+  blocks the downgrade and names every blocker. The Cold Storage escalation's "convert to
+  Shared/Inactive and remove the license" advice is now hold-aware itself instead of relying on a
+  co-fired sibling finding to carry the hold fact — which left it either contradicting that
+  sibling or, on a right-sizing path that never mentions hold at all, silently vanishing with no
+  disclosure.
+- **Legacy Service Account (130)** — the Exchange Plan 1 / Exchange Kiosk downgrade suggestion
+  carried no mailbox-size, hold, or archive check; it now reroutes to Exchange Plan 2 when a
+  genuine blocker (hold, an auto-expanding archive, or an oversized mailbox) rules out Plan 1 —
+  mirroring 120-ExoRightSizing's own established distinction that only an auto-expanding archive
+  disqualifies Plan 1, not a bounded one — and the Exchange Kiosk mention drops whenever Kiosk
+  itself can't be confirmed to fit.
+- **Arbitrage (190) and E3-to-E1 Downgrade (255)** — both recommend the same Office 365/Microsoft
+  365 E1 downgrade target and both already guarded against an active archive, but neither checked
+  for litigation hold, which E1 cannot support either. Fixed together as a matched pair.
+
++22 tests (1,332 → 1,354); no pricing changes.
 
 ### v0.9.17 — Metric semantics corrected in recommendation text (assessment-quality RC6 batch)
 

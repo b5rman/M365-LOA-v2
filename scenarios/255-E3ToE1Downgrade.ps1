@@ -24,6 +24,13 @@
         # No active archive (E1 has limited archive)
         if ($ctx.ArchiveStatus -eq 'Active') { return $null }
 
+        # RC3 (twin of 190-Arbitrage's identical E3_TO_E1 guard): E1 (STANDARDPACK) carries
+        # no EXCHANGEENTERPRISE/EXCHANGE_ARCHIVE entitlement, which is what authorizes
+        # Litigation/In-Place Hold -- downgrading a hold-bound mailbox to E1 would break the
+        # hold. This scenario only defers when E3_TO_E1 already fired (see below), so a
+        # hold-bound user 190 suppresses would otherwise reach this branch unguarded.
+        if ($ctx.IsLitigationHold) { return $null }
+
         # Suppress if already flagged for frontline, Tier 1, or arbitrage.
         # E3_TO_BP: 190-Arbitrage's E3->Business Premium path includes TeamsUsesDesktop in
         # its desktop test while this scenario checks only UsesDesktop -- without this

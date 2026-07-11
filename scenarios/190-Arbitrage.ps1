@@ -66,7 +66,10 @@
         # up to 1.5 TB) -- mirrors 255-E3ToE1Downgrade's guard. Priority 190 runs
         # before 255, and 255 defers to an already-fired E3_TO_E1, so this scenario
         # must enforce the same data-loss-risk guard itself.
-        if ($hasO365E3 -and -not $frontlineClaimed -and $ctx.ArchiveStatus -ne 'Active' -and -not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile) -and $ctx.M365App -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
+        # RC3: E1 (STANDARDPACK) carries no EXCHANGEENTERPRISE/EXCHANGE_ARCHIVE entitlement,
+        # which is what authorizes Litigation/In-Place Hold -- downgrading a hold-bound
+        # mailbox to E1 would break the hold. Mirrors the ArchiveStatus guard just above.
+        if ($hasO365E3 -and -not $frontlineClaimed -and $ctx.ArchiveStatus -ne 'Active' -and -not $ctx.IsLitigationHold -and -not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile) -and $ctx.M365App -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 45000) {
                 $o365E3Price = Get-SkuMonthlyPrice "ENTERPRISEPACK"
                 $o365E1Price = Get-SkuMonthlyPrice "STANDARDPACK"

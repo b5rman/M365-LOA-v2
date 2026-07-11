@@ -71,7 +71,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 6. [CRITICAL] 210-ArchiveWaste -- OVER_LICENSED_ARCHIVE (license-logic)
 
-- [ ] **The branch frames the EOA add-on purely as storage and advises removal with High confidence and full-cost savings, but on a Plan 1-tier mailbox the EOA add-on is the license that authorizes In-Place/Litigation Hold -- and 'assigned but no archive provisioned' is exactly the signature of an EOA bought for hold rights, not storage; there is no IsLitigationHold guard and no hold caveat in the text.**
+- [x] **The branch frames the EOA add-on purely as storage and advises removal with High confidence and full-cost savings, but on a Plan 1-tier mailbox the EOA add-on is the license that authorizes In-Place/Litigation Hold -- and 'assigned but no archive provisioned' is exactly the signature of an EOA bought for hold rights, not storage; there is no IsLitigationHold guard and no hold caveat in the text.** _(fixed: RC3, PR #41)_
   - **Batch: RC3** -- Missing litigation/retention-hold guard on removal advice
   - Branch: add-on assigned, mailbox <25 GB, no archive provisioned (non-Plan-2 population)
   - Code: `scenarios/210-ArchiveWaste.ps1:59-73 (text at 70, confidence/savings at 71)`
@@ -183,7 +183,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 18. [HIGH] 040-Dormant -- AUTOMATION_ACCOUNT / DORMANT_ADMIN (license-logic)
 
-- [ ] **The litigation-hold guard exists only on the base DORMANT branch and SHARED_MBX_CANDIDATE; the three Tier-1 full-savings sub-tag branches (AUTOMATION_ACCOUNT x2, DORMANT_ADMIN) carry no IsLitigationHold check, and because a fired sub-tag REPLACES the guarded base rec (line 233), a hold-bound enabled dormant admin/service account gets 'reassigning the license' / 'converting to a Workload Identity' advice with full AnnualCost savings and zero hold warning -- directly contradicting the file's own comment (lines 102-104) that the base branch was 'the one path in this scenario that was missing the check'.**
+- [x] **The litigation-hold guard exists only on the base DORMANT branch and SHARED_MBX_CANDIDATE; the three Tier-1 full-savings sub-tag branches (AUTOMATION_ACCOUNT x2, DORMANT_ADMIN) carry no IsLitigationHold check, and because a fired sub-tag REPLACES the guarded base rec (line 233), a hold-bound enabled dormant admin/service account gets 'reassigning the license' / 'converting to a Workload Identity' advice with full AnnualCost savings and zero hold warning -- directly contradicting the file's own comment (lines 102-104) that the base branch was 'the one path in this scenario that was missing the check'.** _(fixed: RC3, PR #41)_
   - **Batch: RC3** -- Missing litigation/retention-hold guard on removal advice
   - Branch: Tier-1 full-savings sub-tag branches (non-admin automation account, pattern-based automation account, dormant admin)
   - Code: `scenarios/040-Dormant.ps1:97-117,147-177,233`
@@ -202,7 +202,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 20. [HIGH] 050-NoActivity -- NO_ACTIVITY (license-logic)
 
-- [ ] **The E1 downgrade suggestion carries no mailbox-size, litigation-hold, or archive gate, so a user whose observed state the E1 target cannot cover (mailbox >50 GB, active Litigation Hold, or in-place archive) is still told to 'consider replacing with Office 365 E1' with netted savings booked.**
+- [x] **The E1 downgrade suggestion carries no mailbox-size, litigation-hold, or archive gate, so a user whose observed state the E1 target cannot cover (mailbox >50 GB, active Litigation Hold, or in-place archive) is still told to 'consider replacing with Office 365 E1' with netted savings booked.** _(fixed: RC3, PR #41)_
   - **Batch: RC3** -- Missing litigation/retention-hold guard on removal advice
   - Branch: standard right-size path (recent sign-in, no Cloud PC) that suggests Office 365 E1
   - Code: `scenarios/050-NoActivity.ps1:154-184 (suggestion text at 176; hold check only at 198)`
@@ -211,7 +211,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 21. [HIGH] 050-NoActivity -- COLD_STORAGE (license-logic)
 
-- [ ] **On a litigation-hold user the scenario emits two contradictory texts in the same report row: the base rec's hold warning says removing the license is not safe and the enabled account 'does not qualify for Inactive Mailbox conversion', while the co-fired COLD_STORAGE rec advises 'converting the mailbox to Shared or Inactive ... and removing the license'.**
+- [x] **On a litigation-hold user the scenario emits two contradictory texts in the same report row: the base rec's hold warning says removing the license is not safe and the enabled account 'does not qualify for Inactive Mailbox conversion', while the co-fired COLD_STORAGE rec advises 'converting the mailbox to Shared or Inactive ... and removing the license'.** _(fixed: RC3, PR #41)_
   - **Batch: RC3** -- Missing litigation/retention-hold guard on removal advice
   - Branch: cold-storage escalation co-firing with the litigation-hold flat-removal branch
   - Code: `scenarios/050-NoActivity.ps1:217 (contradicts 199)`
@@ -443,7 +443,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 46. [HIGH] 130-LegacyServiceAccount -- LEGACY_SERVICE (license-logic)
 
-- [ ] **Exchange Plan 1 (50 GB, no archive/litigation-hold rights) and Exchange Kiosk (2 GB) are presented as 'may be a better fit' with no check or caveat on mailbox size, archive, or hold status, so the recommended targets may not cover the user's observed usage.**
+- [x] **Exchange Plan 1 (50 GB, no archive/litigation-hold rights) and Exchange Kiosk (2 GB) are presented as 'may be a better fit' with no check or caveat on mailbox size, archive, or hold status, so the recommended targets may not cover the user's observed usage.** _(fixed: RC3, PR #41)_
   - **Batch: RC3** -- Missing litigation/retention-hold guard on removal advice
   - Branch: base rec -- Exchange Plan 1 / Exchange Kiosk downgrade-target clause
   - Code: `scenarios/130-LegacyServiceAccount.ps1:45-48,71`
@@ -638,7 +638,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 67. [HIGH] 190-Arbitrage -- E3_TO_E1 (license-logic)
 
-- [ ] **The branch guards active archive but not Litigation Hold: downgrading a hold-bound E3 mailbox to E1 drops Exchange Online Plan 2 (and E1 carries no EXCHANGE_ARCHIVE), which is what entitles Litigation/In-Place Hold -- the advice would break a legal hold.**
+- [x] **The branch guards active archive but not Litigation Hold: downgrading a hold-bound E3 mailbox to E1 drops Exchange Online Plan 2 (and E1 carries no EXCHANGE_ARCHIVE), which is what entitles Litigation/In-Place Hold -- the advice would break a legal hold.** _(fixed: RC3, PR #41; twin fix also applied to 255-E3ToE1Downgrade, same gap)_
   - **Batch: RC3** -- Missing litigation/retention-hold guard on removal advice
   - Branch: O365 E3 to E1 downgrade branch
   - Code: `scenarios/190-Arbitrage.ps1:65-70`

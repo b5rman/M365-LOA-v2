@@ -42,11 +42,55 @@
         if (-not $hasLegacy -or $hasModern) { return $null }
 
         $legacyProtos = ($emailClients | Where-Object { $_ -in $legacyOnlyProtocols }) -join "/"
-        # Exchange Kiosk supports POP but not IMAP -- only offer Kiosk when IMAP4 is not in use
-        $kioskAlt = if ($emailClients -notcontains 'IMAP4') { " or Exchange Kiosk (note: Kiosk supports POP but not IMAP)" } else { "" }
-        $exo1Price = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'
-        $lsaSavings = [math]::Round(($ctx.MonthlyCost - $exo1Price) * 12, 2)
-        $savingsNote = if ($lsaSavings -gt 0) { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { "" }
+
+        # RC3: neither Exchange Plan 1 nor Exchange Kiosk carry Litigation/In-Place Hold
+        # support, and Plan 1's own archive is bounded (not auto-expanding) -- offering
+        # either as a downgrade target with no hold/archive/size check risked a compliance
+        # regression or data loss. Plan 1's "no longer fits" threshold (46080 MB/45 GB)
+        # matches 120-ExoRightSizing's threshold for the SAME target SKU (EXCHANGESTANDARD).
+        # Self-review correction: only an AUTO-EXPANDING archive hard-blocks Plan 1, mirroring
+        # 120's own distinction exactly (120's hard gate is `-not $ctx.AutoExpandingArchive`)
+        # -- Plan 1 natively supports a BOUNDED archive up to its own ceiling, so a
+        # present-but-bounded archive only demotes confidence with a verify-size caveat, it
+        # does not reroute to the pricier Plan 2. Kiosk gates mirror 205-ExchangeKiosk's exact
+        # 3 guards (hold, ANY archive -- Kiosk supports none at all, bounded or not -- and
+        # 1843 MB/90% of its 2 GB cap).
+        $hasAnyArchive = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
+        $hasUnboundedArchive = [bool]$ctx.AutoExpandingArchive
+        $mbSize = $ctx.MailboxSizeMB
+        $sizeUnknown = ($null -eq $mbSize)
+        $plan1TooSmall = (-not $sizeUnknown -and $mbSize -ge 46080)
+        $plan1Blocked = ($ctx.IsLitigationHold -or $hasUnboundedArchive -or $plan1TooSmall)
+
+        # Exchange Kiosk supports POP but not IMAP, has NO archive support at all (bounded or
+        # unbounded) and no hold support, and a 2 GB cap. A mailbox size that could not be
+        # verified means Kiosk fit cannot be confirmed either.
+        $kioskAlt = if ($emailClients -notcontains 'IMAP4' -and -not $ctx.IsLitigationHold -and -not $hasAnyArchive -and -not $sizeUnknown -and $mbSize -lt 1843) {
+            " or Exchange Kiosk (note: Kiosk supports POP but not IMAP)"
+        } else { "" }
+
+        if ($plan1Blocked) {
+            $blockers = [System.Collections.Generic.List[string]]::new()
+            if ($ctx.IsLitigationHold) { [void]$blockers.Add("the mailbox is on litigation hold") }
+            if ($hasUnboundedArchive) { [void]$blockers.Add("an auto-expanding archive is active (Plan 1's archive is bounded, not auto-expanding)") }
+            if ($plan1TooSmall) {
+                $sizeVerb = if ($mbSize -ge 51200) { "exceeds" } else { "approaches" }
+                [void]$blockers.Add("the mailbox ($([math]::Round($mbSize / 1024, 1)) GB) $sizeVerb Exchange Plan 1's 50 GB quota")
+            }
+            $targetPrice = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
+            $lsaSavings = [math]::Round(($ctx.MonthlyCost - $targetPrice) * 12, 2)
+            $savingsNote = if ($lsaSavings -gt 0) { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { " No savings available at this tier -- Exchange Plan 2 costs at or above the current license." }
+            $targetNote = "Exchange Plan 1 is not a fit here because $($blockers -join '; '); Exchange Plan 2 ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be a better fit instead.$savingsNote"
+            $lsaConfidence = 'Review'
+        } else {
+            $exo1Price = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'
+            $lsaSavings = [math]::Round(($ctx.MonthlyCost - $exo1Price) * 12, 2)
+            $savingsNote = if ($lsaSavings -gt 0) { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { "" }
+            $archiveCaveat = if ($hasAnyArchive) { " An archive mailbox is provisioned -- verify the total archive size fits Plan 1's 50 GB ceiling before downgrading (content above the ceiling is at risk of loss)." } else { "" }
+            $sizeCaveat = if ($sizeUnknown) { " Mailbox size could not be verified -- confirm it fits within Exchange Plan 1's 50 GB quota (and that no litigation hold or auto-expanding archive applies) before downgrading." } else { "" }
+            $targetNote = "Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat"
+            $lsaConfidence = if ($sizeUnknown -or $hasAnyArchive) { 'Review' } else { 'Medium' }
+        }
 
         # CA/MDO compliance guard - standalone Exchange doesn't include Entra P1 or MDO P1
         $lsaCompNote = ""
@@ -68,10 +112,10 @@
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)$kioskAlt may be a better fit.$savingsNote Note: legacy protocols do not support MFA or other modern authentication controls -- Microsoft recommends blocking legacy authentication via Conditional Access.$lsaCompNote"
+        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. $targetNote Note: legacy protocols do not support MFA or other modern authentication controls -- Microsoft recommends blocking legacy authentication via Conditional Access.$lsaCompNote"
         # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
         # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
-        $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = 'Medium'; $rec.Tier = 2
+        $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = $lsaConfidence; $rec.Tier = 2
         return $rec
     }
 }

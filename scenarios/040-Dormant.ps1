@@ -99,9 +99,13 @@
             # deleted -- the account remaining enabled does not change this. 010 and 020
             # enforce the same guard for their own populations (disabled accounts and shared
             # mailboxes); the SHARED_MBX_CANDIDATE sub-tag above enforces it within this file.
-            # The base DORMANT branch below is the one path in this scenario that was missing
-            # the check, so a dormant, enabled, hold-bound user got unqualified "candidate for
-            # removal" advice at full-confidence/full-savings with no hold warning at all.
+            # RC3: this was originally the ONLY guarded path in this scenario -- the three
+            # Tier-1 full-savings sub-tag branches below (AUTOMATION_ACCOUNT non-admin/pattern
+            # variants, DORMANT_ADMIN) REPLACE this base rec via $hasSubTag whenever they
+            # fire, discarding its hold text entirely, so a hold-bound dormant admin/service
+            # account got unqualified full-confidence/full-savings "reassign the license"
+            # advice with no hold warning at all. Extended to all three via a shared
+            # $holdWarningSuffix (see just above the sub-tag detection block below).
             #
             # This branch keeps Savings at full annual cost (not 0, unlike 010/020's
             # no-reclaim-path branches) with Confidence demoted to 'Review': this is an ENABLED
@@ -128,6 +132,18 @@
         # at the top of Evaluate suppresses the dormant flow when 028 already fired.
         $hasSubTag = $false
 
+        # RC3: litigation-hold guard for the Tier-1 full-savings sub-tag branches below
+        # (AUTOMATION_ACCOUNT non-admin/pattern variants, DORMANT_ADMIN). Mirrors the base
+        # DORMANT branch's own treatment above: Savings stays at full AnnualCost (no clean
+        # reclaim path exists until the hold lifts), but Confidence demotes to 'Review' and
+        # the text warns about the 30-day grace-then-permanent-deletion timer. Without this,
+        # a fired sub-tag (which REPLACES $baseRec, discarding its hold text) gave a
+        # hold-bound dormant admin/service account unqualified full-confidence "reassign the
+        # license" advice with zero hold warning.
+        $holdWarningSuffix = if ($ctx.IsLitigationHold) {
+            " This mailbox is on litigation hold -- removing the license before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which content is permanently deleted. Review the hold before any license change."
+        } else { "" }
+
         # Automation account: non-interactive sign-in recent but interactive dormant
         if (-not $hasSubTag -and $ctx.HasRecentNonInteractive -and -not $ctx.HasAnyActivity -and -not $ctx.IsGuest) {
             $hasSubTag = $true
@@ -145,9 +161,9 @@
                 $rec2.Confidence = 'Review'
                 $rec2.Tier       = 2
             } else {
-                $rec2.Text = "User has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                $rec2.Text = "User has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$holdWarningSuffix"
                 $rec2.Savings = $ctx.AnnualCost
-                $rec2.Confidence = 'Medium'
+                $rec2.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
                 $rec2.Tier       = 1
             }
             $results.Add($rec2)
@@ -157,9 +173,9 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'AUTOMATION_ACCOUNT'
             $rec2.Category   = 'Automation Account'
-            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$holdWarningSuffix"
             $rec2.Savings    = $ctx.AnnualCost
-            $rec2.Confidence = 'Medium'
+            $rec2.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
             $rec2.Tier       = 1
             $rec2.Priority   = 38
             $results.Add($rec2)
@@ -176,9 +192,9 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'DORMANT_ADMIN'
             $rec2.Category   = 'Dormant Admin Review'
-            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Consider removing the admin role or reassigning the license."
+            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Consider removing the admin role or reassigning the license.$holdWarningSuffix"
             $rec2.Savings    = $ctx.AnnualCost
-            $rec2.Confidence = 'High'
+            $rec2.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'High' }
             $rec2.Tier       = 1
             $rec2.Priority   = 39
             $results.Add($rec2)

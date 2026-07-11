@@ -67,8 +67,33 @@
                 $quotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus $ctx.SkuList
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'OVER_LICENSED_ARCHIVE'
-                $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and no archive has been provisioned. Removing the add-on until the mailbox approaches $quotaGB GB is an option. Annual savings: $([char]0x20AC)$($eoaCost.ToString('N2'))"
-                $rec.Savings = $eoaCost; $rec.Confidence = 'High'; $rec.Tier = 2
+                # RC3: on a Plan 1-tier mailbox the Archiving add-on is the entitlement that
+                # AUTHORIZES In-Place/Litigation Hold (Learn: assigning EOA is required to
+                # place a Plan-1 mailbox on hold) -- "assigned but no archive provisioned" is
+                # exactly the signature of an add-on bought for hold rights, not storage.
+                # ctx.IsLitigationHold is EXO-sourced (LkpLitigationHold stays empty on
+                # -SkipEXO, reading false for every user), so the caveat stays in the text on
+                # BOTH paths -- silently suppressing this branch on hold would leave a
+                # -SkipEXO run with zero signal for 100% of users, hold-bound or not. This
+                # branch is deliberately zeroed (not just demoted) on a confirmed hold,
+                # unlike 040-Dormant's whole-account sub-tags: there the account is merely
+                # dormant-for-now, but here a real hold makes the "unprovisioned, reclaimable
+                # add-on" premise actively false, not just uncertain.
+                if ($ctx.IsLitigationHold) {
+                    # Self-review correction: removing this add-on does NOT cleanly lift the
+                    # hold -- per Microsoft's own guidance on license removal from held
+                    # mailboxes, Exchange Online refuses to disable a held mailbox and the
+                    # change instead fails/leaves an inconsistent license state, with the
+                    # hold itself untouched until explicitly disabled first. The original
+                    # wording asserted the reverse (that removal "would lift the hold"),
+                    # which could read as a valid way to end a hold.
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and no archive has been provisioned. This mailbox is on litigation/in-place hold -- on a Plan 1-tier mailbox the Archiving add-on is the entitlement required to maintain the hold, so removing it does not lift the hold and may leave the license change in an inconsistent or failed state. Retain the add-on while the hold is active; the hold itself must be explicitly reviewed and lifted first if removal is intended."
+                    $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
+                } else {
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and no archive has been provisioned. Removing the add-on until the mailbox approaches $quotaGB GB is an option -- but confirm the mailbox is not on litigation or in-place hold first, since on a Plan 1-tier mailbox the add-on is what authorizes a hold. Annual savings: $([char]0x20AC)$($eoaCost.ToString('N2'))"
+                    $rec.Savings = $eoaCost; $rec.Confidence = 'High'
+                }
+                $rec.Tier = 2
                 $results.Add($rec)
             }
         }
