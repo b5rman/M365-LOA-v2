@@ -579,6 +579,76 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $autoAcct.Priority | Should -Be 38
     }
 
+    # RC3 (litigation-hold guard): the base DORMANT branch above already demotes
+    # Confidence/warns on IsLitigationHold, but these 3 Tier-1 full-savings sub-tag
+    # branches REPLACE $baseRec (via $hasSubTag) whenever they fire, discarding its hold
+    # text entirely -- so a hold-bound dormant admin/service account got unqualified
+    # "reassign the license" advice with full-confidence, full-savings, zero hold warning.
+    Context 'Tier-1 sub-tag branches inherit the litigation-hold guard (RC3)' {
+        It 'AUTOMATION_ACCOUNT (non-admin, recent non-interactive sign-in): demotes to Review with a hold warning, savings unchanged' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2025-03-27'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            $ctx.IsLitigationHold = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'litigation hold'
+            $rec.Savings | Should -Be 300 -Because 'money is conditional/future, matching the base branch treatment -- not zeroed'
+        }
+
+        It 'AUTOMATION_ACCOUNT (UPN pattern): demotes to Review with a hold warning, savings unchanged' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_backup@contoso.com'
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 90
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $false
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            $ctx.IsLitigationHold = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'litigation hold'
+            $rec.Savings | Should -Be 300
+        }
+
+        It 'DORMANT_ADMIN: demotes to Review with a hold warning, savings unchanged' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+            $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+            $ctx.HasAnyActivity = $false; $ctx.HasRecentNonInteractive = $false
+            $ctx.AnnualCost = 300
+            $ctx.IsLitigationHold = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'litigation hold'
+            $rec.Savings | Should -Be 300
+        }
+
+        It 'Sub-tag branches stay at their default Confidence with no hold text when IsLitigationHold is false (control)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+            $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+            $ctx.HasAnyActivity = $false; $ctx.HasRecentNonInteractive = $false
+            $ctx.AnnualCost = 300
+            $ctx.IsLitigationHold = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
+            $rec.Confidence | Should -Be 'High'
+            $rec.Text | Should -Not -Match 'litigation hold'
+        }
+    }
+
     It 'Fires DEVICE_ACCOUNT (not DORMANT) for device-only SKU footprint' {
         # Repro: PROTECTION UNIT control-room kiosk accounts fired DORMANT + savings.
         # Expected: DEVICE_ACCOUNT (from 028), savings=0, Confidence=Review.
@@ -2093,6 +2163,46 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
         $cold.Tier | Should -Be 1
     }
 
+    # RC3 (litigation-hold guard, self-review correction): an earlier version of this fix
+    # SUPPRESSED COLD_STORAGE outright on IsLitigationHold, reasoning the sibling NO_ACTIVITY
+    # rec already carries the hold fact -- but that's false for the HasCpcEnterprise/E3
+    # right-size branch (never mentions hold), so suppression silently dropped a real,
+    # compliance-relevant finding with no compensating disclosure. COLD_STORAGE now fires
+    # with its OWN hold-aware text instead, regardless of which sibling branch fired.
+    It 'Still fires COLD_STORAGE when IsLitigationHold is true, with hold-aware text instead of the unsafe convert/remove advice' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+        $ctx.LastSignIn = '2025-01-01'; $ctx.SignInDataLoaded = $true
+        $ctx.AnnualCost = 400; $ctx.MailboxSizeMB = 15000; $ctx.ODStorageMB = 100
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.IsLitigationHold = $true
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+        $cold = $results | Where-Object { $_.Tag -eq 'COLD_STORAGE' }
+        $cold | Should -Not -BeNullOrEmpty
+        $cold.Savings | Should -Be 0
+        $cold.Confidence | Should -Be 'Review'
+        $cold.Text | Should -Match 'litigation hold'
+        $cold.Text | Should -Not -Match 'Consider converting the mailbox to Shared or Inactive'
+    }
+
+    It 'Fires COLD_STORAGE with hold-aware text even when the sibling NO_ACTIVITY rec never mentions hold (CPC-Enterprise/E3 branch)' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+        $ctx.DaysSinceSignIn = 15; $ctx.LastSignIn = '2025-03-16'
+        $ctx.SkuList = @('SPE_E5'); $ctx.AnnualCost = 700; $ctx.MonthlyCost = [math]::Round(700 / 12, 2)
+        $ctx.HasCpcEnterprise = $true
+        $ctx.MailboxSizeMB = 15000
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.IsLitigationHold = $true
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }).Text | Should -Not -Match 'litigation hold' -Because 'the CPC-Enterprise/E3 branch does not mention hold -- E3 keeps full Plan 2/hold support regardless'
+        $cold = $results | Where-Object { $_.Tag -eq 'COLD_STORAGE' }
+        $cold | Should -Not -BeNullOrEmpty -Because 'this finding must not silently disappear just because a different sibling branch fired'
+        $cold.Text | Should -Match 'litigation hold'
+    }
+
     It 'Fires NO_ACTIVITY right-sizing rec for user with recent sign-in (< 30 days)' {
         $ctx = New-BaseUserContext
         $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
@@ -2105,6 +2215,104 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
         $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'last Entra sign-in 15 days ago'
+    }
+
+    # RC3 (litigation-hold guard): the E1 downgrade suggestion below (Standard/E1 path,
+    # not-HasCpcEnterprise) carried no mailbox-size/hold/archive gate at all -- a user
+    # whose observed state E1 cannot cover (hold, active archive, or mailbox over E1's
+    # 50 GB quota) was still told to "consider replacing with Office 365 E1". Mirrors
+    # 080-FrontlinePipeline's GUARD1/GUARD4 idiom for the identical E1 target.
+    Context 'NO_ACTIVITY E1-downgrade branch: hold/archive/size gate (RC3)' {
+        BeforeAll {
+            function script:New-E1DowngradeCtx {
+                $ctx = New-BaseUserContext
+                $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+                $ctx.DaysSinceSignIn = 15; $ctx.LastSignIn = '2025-03-16'
+                $ctx.SkuList = @('SPE_E5'); $ctx.AnnualCost = 700; $ctx.MonthlyCost = [math]::Round(700/12, 2)
+                $ctx.HasCpcEnterprise = $false
+                $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+                return $ctx
+            }
+        }
+
+        It 'Blocks the E1 downgrade when the mailbox is on litigation hold' {
+            $ctx = New-E1DowngradeCtx
+            $ctx.IsLitigationHold = $true
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'not viable'
+            $rec.Text | Should -Match 'litigation hold'
+        }
+
+        It 'Blocks the E1 downgrade when an active archive mailbox is provisioned' {
+            $ctx = New-E1DowngradeCtx
+            $ctx.HasArchiveMailbox = $true
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'not viable'
+            $rec.Text | Should -Match 'archive'
+        }
+
+        # CodeRabbit (PR #41): HasArchiveMailbox and ArchiveStatus are independently populated
+        # (activity-report column vs. EXO-sourced field) -- a mailbox can have
+        # HasArchiveMailbox=false while ArchiveStatus='Active' confirms an archive exists.
+        It 'Blocks the E1 downgrade when ArchiveStatus is Active even though HasArchiveMailbox is false' {
+            $ctx = New-E1DowngradeCtx
+            $ctx.HasArchiveMailbox = $false
+            $ctx.ArchiveStatus = 'Active'
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'not viable'
+            $rec.Text | Should -Match 'archive'
+        }
+
+        It 'Blocks the E1 downgrade when the primary mailbox exceeds the E1 quota' {
+            $ctx = New-E1DowngradeCtx
+            $ctx.MailboxSizeMB = 60000
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'not viable'
+            $rec.Text | Should -Match 'exceeds'
+        }
+
+        It 'Still nets CA/MDO compliance add-ons into the E1 downgrade savings when no blocker is present (regression: gate does not disturb existing netting)' {
+            $ctx = New-E1DowngradeCtx
+            $ctx.CaPolicies = 'Require MFA for all users'
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Conditional Access'
+            $rec.Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Does not apply the E1 gate to the CPC-Enterprise/E3 branch (E3 already covers hold/archive/100GB)' {
+            $ctx = New-E1DowngradeCtx
+            $ctx.HasCpcEnterprise = $true
+            $ctx.IsLitigationHold = $true
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Not -Match 'not viable'
+        }
     }
 
     It 'Does not silently suppress NO_ACTIVITY via the FreeSkuSet fallback when tenant.SkuData is entirely absent (admin holding a real paid SKU)' {
@@ -3627,6 +3835,19 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
         $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
         if ($rec) { $rec.Savings | Should -BeGreaterOrEqual 0 }
     }
+
+    # RC3 (litigation-hold guard, twin of 190-Arbitrage's identical E3_TO_E1 gap): E1
+    # (STANDARDPACK) carries no EXCHANGEENTERPRISE/EXCHANGE_ARCHIVE entitlement, which is
+    # what authorizes Litigation/In-Place Hold -- downgrading a hold-bound mailbox to E1
+    # would break the hold. 255 already guards ArchiveStatus/MailboxSizeMB but never
+    # IsLitigationHold; without this guard, a hold-bound user 190 correctly suppresses
+    # still reaches 255 unguarded (255 only defers when E3_TO_E1 already fired).
+    It 'Does not fire when IsLitigationHold is true (would break a legal hold; twin of 190''s guard)' {
+        $ctx = New-E3E1Ctx
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -BeNullOrEmpty
+    }
 }
 
 # ============================================================
@@ -4213,6 +4434,36 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be 31.20
+    }
+
+    # RC3 (litigation-hold guard): on a Plan 1-tier mailbox the EOA add-on is the
+    # entitlement that authorizes In-Place/Litigation Hold -- "assigned but no archive
+    # provisioned" is exactly the signature of an add-on bought for hold rights, not storage.
+    It 'OVER_LICENSED_ARCHIVE demotes to Review/Savings=0 with a hold caveat when IsLitigationHold is true' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+        $ctx.HasExchangeEntitlement = $true
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'hold'
+    }
+
+    It 'OVER_LICENSED_ARCHIVE still names the hold risk as a verify-first caveat when IsLitigationHold is false (covers the -SkipEXO blind spot)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+        $ctx.HasExchangeEntitlement = $true
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $ctx.IsLitigationHold = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+        $rec.Savings | Should -Be 31.20
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match 'hold'
     }
 
     It 'Returns null when SkuList has no archive add-on partnumber (suite-bundled EXCHANGE_ARCHIVE service-plan token is not misread as the standalone add-on)' {
@@ -6380,6 +6631,20 @@ Describe 'Scenario evaluation -- 190-Arbitrage (audit-fix regressions)' {
         ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -Not -BeNullOrEmpty
     }
 
+    # RC3 (litigation-hold guard): E1 (STANDARDPACK) carries no EXCHANGEENTERPRISE/
+    # EXCHANGE_ARCHIVE entitlement, which is what authorizes Litigation/In-Place Hold --
+    # downgrading a hold-bound mailbox to E1 would break the hold. Mirrors the existing
+    # ArchiveStatus guard on the same branch.
+    It 'E3_TO_E1: does not fire when IsLitigationHold is true (would break a legal hold)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.M365App = $true
+        $ctx.MailboxSizeMB = 10000; $ctx.ArchiveStatus = 'Inactive'; $ctx.IsAdmin = $false
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s190fix) -Context $ctx -TenantContext $script:tenant190fix
+        ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -BeNullOrEmpty
+    }
+
     It 'E3_TO_E1: defers when priorResults contains FRONTLINE/FRONTLINE_RESCUE/FRONTLINE_BLOCKED' {
         function script:New-StubScenario190 {
             param([string]$Tag, [int]$Priority = 80)
@@ -8536,6 +8801,123 @@ Describe 'Scenario evaluation -- 130-LegacyServiceAccount falsy-string guard' {
         }
         $results = Invoke-Scenarios -Scenarios @($script:scenario130) -Context $ctx -TenantContext $script:tenant130
         ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }) | Should -BeNullOrEmpty
+    }
+}
+
+# ============================================================
+# 130-LegacyServiceAccount downgrade-target guards (RC3, litigation-hold guard)
+# ============================================================
+Describe 'Scenario evaluation -- 130-LegacyServiceAccount downgrade-target guards (RC3)' {
+    BeforeAll {
+        $script:scenario130rc3 = $script:allScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $script:tenant130rc3 = New-TestTenantContext
+        function script:New-Lsa130RC3Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.IsAdmin = $false
+            $ctx.EmailTotal = 50
+            $ctx.AnnualCost = 400
+            $ctx.MonthlyCost = [math]::Round(400 / 12, 2)
+            $ctx.CaPolicies = ''; $ctx.MdoCoverageNonBuiltIn = $false
+            $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }
+            $ctx.MailboxSizeMB = 5000
+            return $ctx
+        }
+    }
+
+    It 'Reroutes to Exchange Plan 2 (not Plan 1) when the mailbox is on litigation hold, and drops the Kiosk mention' {
+        $ctx = New-Lsa130RC3Ctx
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario130rc3) -Context $ctx -TenantContext $script:tenant130rc3
+        $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'litigation hold'
+        $rec.Text | Should -Match 'Exchange Plan 2'
+        $rec.Text | Should -Not -Match 'Exchange Kiosk'
+    }
+
+    # Self-review correction: only an AUTO-EXPANDING archive hard-blocks Plan 1, mirroring
+    # 120-ExoRightSizing's own distinction exactly (120 gates hard only on
+    # -not AutoExpandingArchive) -- Plan 1 natively supports a BOUNDED archive up to its own
+    # ceiling, so a present-but-bounded archive must not reroute to the pricier Plan 2.
+    It 'Does NOT reroute for a bounded (non-auto-expanding) archive mailbox -- demotes to Review with a verify-size caveat, keeps Plan 1, drops the Kiosk mention' {
+        $ctx = New-Lsa130RC3Ctx
+        $ctx.HasArchiveMailbox = $true
+        $ctx.AutoExpandingArchive = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario130rc3) -Context $ctx -TenantContext $script:tenant130rc3
+        $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'Exchange Plan 1'
+        $rec.Text | Should -Match 'archive'
+        $rec.Text | Should -Not -Match 'Exchange Plan 2'
+        $rec.Text | Should -Not -Match 'Exchange Kiosk'
+    }
+
+    It 'Reroutes to Exchange Plan 2 (not Plan 1) when an auto-expanding archive is active, and drops the Kiosk mention' {
+        $ctx = New-Lsa130RC3Ctx
+        $ctx.HasArchiveMailbox = $true
+        $ctx.AutoExpandingArchive = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario130rc3) -Context $ctx -TenantContext $script:tenant130rc3
+        $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'auto-expanding archive'
+        $rec.Text | Should -Match 'Exchange Plan 2'
+        $rec.Text | Should -Not -Match 'Exchange Kiosk'
+    }
+
+    # Self-review correction: 46080 MB (45 GB) is a conservative buffer below the real 50 GB
+    # quota (matching 120's own "approaching the ceiling" semantics), so a mailbox in the
+    # 45-50 GB band does not literally "exceed" the quota -- only a mailbox genuinely over
+    # 50 GB (51200 MB) does.
+    It 'Reroutes to Exchange Plan 2 when the mailbox is in the 45-50 GB conservative buffer band, and describes it as "approaches" (not "exceeds") the quota' {
+        $ctx = New-Lsa130RC3Ctx
+        $ctx.MailboxSizeMB = 50000
+        $results = Invoke-Scenarios -Scenarios @($script:scenario130rc3) -Context $ctx -TenantContext $script:tenant130rc3
+        $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'approaches'
+        $rec.Text | Should -Not -Match 'exceeds' -Because '48.8 GB does not literally exceed the 50 GB quota'
+        $rec.Text | Should -Match 'Exchange Plan 2'
+        $rec.Text | Should -Not -Match 'Exchange Kiosk'
+    }
+
+    It 'Reroutes to Exchange Plan 2 when the mailbox genuinely exceeds the 50 GB quota, and describes it as "exceeds"' {
+        $ctx = New-Lsa130RC3Ctx
+        $ctx.MailboxSizeMB = 60000
+        $results = Invoke-Scenarios -Scenarios @($script:scenario130rc3) -Context $ctx -TenantContext $script:tenant130rc3
+        $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'exceeds'
+        $rec.Text | Should -Match 'Exchange Plan 2'
+        $rec.Text | Should -Not -Match 'Exchange Kiosk'
+    }
+
+    It 'Demotes to Review with a verify-first caveat when mailbox size is unknown, but keeps Exchange Plan 1 as the target' {
+        $ctx = New-Lsa130RC3Ctx
+        $ctx.MailboxSizeMB = $null
+        $results = Invoke-Scenarios -Scenarios @($script:scenario130rc3) -Context $ctx -TenantContext $script:tenant130rc3
+        $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'Exchange Plan 1'
+        $rec.Text | Should -Match 'could not be verified'
+        $rec.Text | Should -Not -Match 'Exchange Kiosk' -Because 'Kiosk fit cannot be confirmed without a known mailbox size either'
+    }
+
+    It 'Stays at Medium confidence with Exchange Plan 1 and the Kiosk mention when mailbox size is small and no hold/archive blocker exists (control)' {
+        $ctx = New-Lsa130RC3Ctx
+        $ctx.MailboxSizeMB = 500
+        $results = Invoke-Scenarios -Scenarios @($script:scenario130rc3) -Context $ctx -TenantContext $script:tenant130rc3
+        $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Match 'Exchange Plan 1'
+        $rec.Text | Should -Match 'Exchange Kiosk'
+        $rec.Text | Should -Not -Match 'Exchange Plan 2'
     }
 }
 

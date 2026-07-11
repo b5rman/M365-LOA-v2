@@ -138,6 +138,7 @@
             $activityStr = $activityDetail -join '; '
 
             $rec = [Recommendation]::new()
+            $e1ReviewOnly = $false
             if ($ctx.HasCpcEnterprise) {
                 # CPC Enterprise: recommend E3 (minimum suite with all CPC prerequisites)
                 $e3Price = Get-SkuMonthlyPrice "SPE_E3"
@@ -152,38 +153,66 @@
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                 }
             } else {
-                # Standard path: suggest E1 with compliance add-on costs
-                $e1Price = Get-SkuMonthlyPrice "STANDARDPACK"
-                $compAddon = [decimal]0
-                $noActCompNote = ""
-                $needsP1 = ($ctx.CaPolicies -ne '')
-                $needsMdo = $ctx.MdoCoverageNonBuiltIn
-                if ($needsP1) { $compAddon += Get-SkuMonthlyPrice "AAD_PREMIUM" }
-                if ($needsMdo) { $compAddon += Get-SkuMonthlyPrice "ATP_ENTERPRISE" }
-                if ($compAddon -gt 0) {
-                    $caCount = if ($needsP1) { @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count } else { 0 }
-                    $mdoCount = if ($needsMdo) { @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count } else { 0 }
-                    $compParts = @()
-                    if ($needsP1) { $compParts += "$caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
-                    if ($needsMdo) { $compParts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
-                    $p1PriceNote = if ($needsP1) { "Entra ID P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'AAD_PREMIUM').ToString('N2'))/mo)" } else { "" }
-                    $mdoPriceNote = if ($needsMdo) { "MDO P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'ATP_ENTERPRISE').ToString('N2'))/mo)" } else { "" }
-                    $addonPrices = @($p1PriceNote, $mdoPriceNote | Where-Object { $_ }) -join ' and '
-                    $noActCompNote = " Note: user is covered by $($compParts -join ' and ') - $addonPrices add-ons are required for compliance."
-                }
-                $netSave = [math]::Round(($ctx.MonthlyCost - $e1Price - $compAddon) * 12, 2)
-                if ($netSave -gt 0) {
-                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
-                    $rec.Savings = $netSave
-                    $rec.Metadata['NoActRightsizeSave'] = $netSave
-                } else {
-                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license may warrant further review.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                # RC3: Office 365 E1 (STANDARDPACK) is Exchange Online Plan 1 -- a bounded,
+                # non-auto-expanding archive at most, and no native Litigation Hold support
+                # without a separate Exchange Online Archiving add-on this codebase does not
+                # track per-user. A mailbox already on litigation hold, already carrying an
+                # active archive, or already over E1's quota structurally cannot move to E1
+                # without breaking retention/compliance or losing data. Mirrors
+                # 080-FrontlinePipeline's GUARD1/GUARD4 idiom for the identical E1 target.
+                # CodeRabbit (PR #41): HasArchiveMailbox (activity-report "Has Archive" column)
+                # and ArchiveStatus (EXO-sourced) are independently populated -- checking only
+                # HasArchiveMailbox could miss an active archive the EXO-sourced field already
+                # confirms. Mirrors the two-field check 130-LegacyServiceAccount's sibling fix
+                # already uses in this same PR.
+                $hasArchive = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
+                $e1QuotaMB = (Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('STANDARDPACK')) * 1024
+                $mailboxOverE1Quota = ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt $e1QuotaMB)
+                $e1Blocked = ($ctx.IsLitigationHold -or $hasArchive -or $mailboxOverE1Quota)
+
+                if ($e1Blocked) {
+                    $blockers = [System.Collections.Generic.List[string]]::new()
+                    if ($ctx.IsLitigationHold) { $blockers.Add("the mailbox is on litigation hold (Office 365 E1 does not support Litigation Hold without a separate Exchange Online Archiving add-on)") }
+                    if ($hasArchive) { $blockers.Add("an active archive mailbox is provisioned (Office 365 E1's archive is bounded, not the auto-expanding archive the current suite may provide)") }
+                    if ($mailboxOverE1Quota) { $blockers.Add("the primary mailbox ($([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB) exceeds Office 365 E1's $([math]::Round($e1QuotaMB / 1024, 1)) GB quota") }
+                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). A downgrade to Office 365 E1 is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or a hold/archive-capable target (e.g. the current-tier suite), would open a downgrade path.$storageWarning$powerPlatNote$copilotNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
+                    $e1ReviewOnly = $true
+                } else {
+                    # Standard path: suggest E1 with compliance add-on costs
+                    $e1Price = Get-SkuMonthlyPrice "STANDARDPACK"
+                    $compAddon = [decimal]0
+                    $noActCompNote = ""
+                    $needsP1 = ($ctx.CaPolicies -ne '')
+                    $needsMdo = $ctx.MdoCoverageNonBuiltIn
+                    if ($needsP1) { $compAddon += Get-SkuMonthlyPrice "AAD_PREMIUM" }
+                    if ($needsMdo) { $compAddon += Get-SkuMonthlyPrice "ATP_ENTERPRISE" }
+                    if ($compAddon -gt 0) {
+                        $caCount = if ($needsP1) { @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count } else { 0 }
+                        $mdoCount = if ($needsMdo) { @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count } else { 0 }
+                        $compParts = @()
+                        if ($needsP1) { $compParts += "$caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
+                        if ($needsMdo) { $compParts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
+                        $p1PriceNote = if ($needsP1) { "Entra ID P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'AAD_PREMIUM').ToString('N2'))/mo)" } else { "" }
+                        $mdoPriceNote = if ($needsMdo) { "MDO P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'ATP_ENTERPRISE').ToString('N2'))/mo)" } else { "" }
+                        $addonPrices = @($p1PriceNote, $mdoPriceNote | Where-Object { $_ }) -join ' and '
+                        $noActCompNote = " Note: user is covered by $($compParts -join ' and ') - $addonPrices add-ons are required for compliance."
+                    }
+                    $netSave = [math]::Round(($ctx.MonthlyCost - $e1Price - $compAddon) * 12, 2)
+                    if ($netSave -gt 0) {
+                        $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                        $rec.Savings = $netSave
+                        $rec.Metadata['NoActRightsizeSave'] = $netSave
+                    } else {
+                        $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license may warrant further review.$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                        $rec.Savings = 0
+                        $rec.Metadata['NoActRightsizeSave'] = [decimal]0
+                    }
                 }
             }
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
-            $rec.Confidence = if ($powerPlatNote -or $copilotNote) { 'Review' } else { 'Medium' }
+            $rec.Confidence = if ($e1ReviewOnly -or $powerPlatNote -or $copilotNote) { 'Review' } else { 'Medium' }
             $rec.Tier = 1
             $results.Add($rec)
         } else {
@@ -208,14 +237,29 @@
         }
 
         # -- Cold Storage escalation: 0 activity + significant data --
+        # RC3 self-review correction: an earlier version of this fix SUPPRESSED this branch
+        # outright on IsLitigationHold, reasoning the sibling NO_ACTIVITY rec above already
+        # carries the hold fact -- but that premise is false for the HasCpcEnterprise/E3
+        # right-size branch (it never mentions hold, and E3 keeps full Plan 2/hold support
+        # regardless), so suppressing here silently dropped a real, compliance-relevant
+        # finding (large cold mailbox) with NO compensating disclosure anywhere in that
+        # user's assessment. Firing this branch with its OWN hold-aware text -- regardless
+        # of which sibling branch fired -- keeps the finding visible without repeating the
+        # unsafe "convert + remove" advice under a confirmed hold.
         if (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 10240) -or ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 51200)) {
             $coldDetails = @()
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 10240) { $coldDetails += "Mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 51200) { $coldDetails += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             $rec2 = [Recommendation]::new()
             $rec2.Tag = 'COLD_STORAGE'; $rec2.Category = 'No Activity'
-            $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license."
-            $rec2.Savings = 0; $rec2.Confidence = 'High'; $rec2.Tier = 1
+            if ($ctx.IsLitigationHold) {
+                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). This mailbox is on litigation hold -- the license cannot be safely removed while the hold is active (removing it does not lift the hold and may leave the account in an inconsistent state); review the hold before any change. Migrating OneDrive content to a SharePoint Archive site may still be worth considering independently of the hold."
+                $rec2.Confidence = 'Review'
+            } else {
+                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license."
+                $rec2.Confidence = 'High'
+            }
+            $rec2.Savings = 0; $rec2.Tier = 1
             $results.Add($rec2)
         }
 
