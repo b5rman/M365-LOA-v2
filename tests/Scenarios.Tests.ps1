@@ -13,7 +13,13 @@ BeforeAll {
     function script:New-TestTenantContext {
         return @{
             SkuData              = $script:minimalSkuData
-            AvailableData        = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData')
+            # RC2: M365AppUsageData/EmailAppUsageData default to present here (matching every
+            # other token in this default fixture) so existing tests -- which predate these
+            # two tokens -- keep their pre-RC2 "measured" behavior unchanged. Tests targeting
+            # the new unmeasured-data hedge explicitly build an AvailableData array without
+            # them (or a bespoke $tenant that omits the key -- $tenant.AvailableData -contains
+            # 'X' is $false either way).
+            AvailableData        = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData')
             ReportPeriod         = 'D90'
             InactiveSignInDays   = 30
             MdoCoverageChecked   = $true
@@ -5832,6 +5838,42 @@ Describe 'Scenario evaluation -- 280-UsageObservations FreeSkuSet fallback' {
         ($results | Where-Object { $_.Tag -eq 'NO_APP_CLIENT' }) | Should -Not -BeNullOrEmpty
         Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' } -Because 'the fallback must not silently error the whole scenario out'
     }
+
+    Context 'RC2 (finding #90) -- app usage unmeasured when the m365AppDetail report failed' {
+        function script:New-NoAppClient280Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.IsAdmin = $false
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+
+        It 'Hedges instead of asserting "no app activity detected" when M365AppUsageData is withheld' {
+            $ctx = New-NoAppClient280Ctx
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_APP_CLIENT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'could not be measured'
+            $rec.Text | Should -Not -Match 'No M365 desktop, web, or mobile app activity detected'
+            # Savings was already 0 for this tag before RC2 -- unmeasured data doesn't change
+            # the money column here, only the wording (matches the finding's stated scope).
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It 'States the confirmed-zero claim when M365AppUsageData is present (unchanged behavior -- every pre-existing fixture)' {
+            $ctx = New-NoAppClient280Ctx
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_APP_CLIENT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'No M365 desktop, web, or mobile app activity detected'
+        }
+    }
 }
 
 # ============================================================
@@ -6953,6 +6995,38 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk (audit-fix regressions)' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Not -Match 'EWS'
         $rec.Text | Should -BeLike '*no Outlook desktop client observed*'
+    }
+
+    Context 'RC2 (finding #71) -- client usage unmeasured when the email app usage report failed' {
+        It 'Demotes to Review/Savings=0 and hedges instead of asserting "no Outlook desktop client observed"' {
+            $ctx = New-Kiosk205Ctx
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData')
+            $results = Invoke-Scenarios -Scenarios @($script:s205fix) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'could not be measured'
+            $rec.Text | Should -Not -Match 'no Outlook desktop client observed'
+        }
+
+        It 'Keeps the euro delta in prose as a conditional even though Savings is zeroed' {
+            $ctx = New-Kiosk205Ctx
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData')
+            $results = Invoke-Scenarios -Scenarios @($script:s205fix) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+            $rec.Text | Should -Match '\d/yr'
+        }
+
+        It 'Stays Medium/full-savings when EmailAppUsageData is present (unchanged behavior -- every pre-existing fixture)' {
+            $ctx = New-Kiosk205Ctx
+            $results = Invoke-Scenarios -Scenarios @($script:s205fix) -Context $ctx -TenantContext $script:tenant205fix
+            $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Savings | Should -BeGreaterThan 0
+        }
     }
 }
 

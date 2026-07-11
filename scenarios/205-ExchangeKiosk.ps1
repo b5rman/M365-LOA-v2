@@ -83,9 +83,26 @@
 
         $emailVolume = if ($ctx.EmailTotal -gt 0) { ", $($ctx.EmailTotal) emails ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)" } else { "" }
 
+        # RC2 (finding #71): the client-usage claims (UsesOutlookDesktop/EmailClientsStr/
+        # EmailApp, read at lines 45-51 above) all come from the emailAppUsage report, which
+        # is NOT covered by this scenario's DependsOn=ActivityData token -- if that report
+        # failed, every client field reads empty and the gates above pass vacuously, so the
+        # rec would assert "no Outlook desktop client observed" as a confirmed fact on
+        # unmeasured data. EmailAppUsageData (Helpers.psm1 Get-AvailableDataTokens) surfaces
+        # whether that specific report actually downloaded.
+        $emailAppMeasured = $tenant -and ($tenant.AvailableData -contains 'EmailAppUsageData')
+
         $rec = [Recommendation]::new()
-        $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo) may be a better fit. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
-        $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        if ($emailAppMeasured) {
+            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo) may be a better fit. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
+            $rec.Savings = $annSavings
+            $rec.Confidence = 'Medium'
+        } else {
+            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo), $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use before downgrading. If confirmed OWA-only, Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
+            $rec.Savings = 0
+            $rec.Confidence = 'Review'
+        }
+        $rec.Tier = 2
         return $rec
     }
 }
