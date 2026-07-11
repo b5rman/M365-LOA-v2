@@ -16,7 +16,7 @@
         # so suppressing the compliance-cost charge here removes a misleading line item.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
-        # Unlicensed regular users still get assessed for compliance gaps — the customer
+        # Unlicensed regular users still get assessed for compliance gaps -- the customer
         # needs to know if an unlicensed user is in CA/MDO/PIM scope (informational, savings=0)
         # Unlicensed shared mailboxes get a distinct category so customers see the mailbox context
         $categoryOverride = if ($ctx.IsSharedMailbox -and -not $ctx.IsLicensed) { 'Shared Mailbox Compliance' } else { $null }
@@ -138,9 +138,14 @@
                 $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
                     @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
                 } else { 0 }
+                # CodeRabbit (RC7 review): gate $parts by $r.Tag, mirroring $licenseNames below --
+                # $mdoCount can be nonzero via the guest DomainScope:*.onmicrosoft.com fallback
+                # even when a CA_COMPLIANCE-only rec fired (guests are excluded from the MDO-gap
+                # branch upstream), which previously let the scope sentence mention Defender for
+                # Office 365 on a CA-only remediation.
                 $parts = @()
-                if ($caCount  -gt 0) { $parts += "$caCount Conditional Access $(if ($caCount  -eq 1) { 'policy' } else { 'policies' })" }
-                if ($mdoCount -gt 0) { $parts += "$mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
+                if ($r.Tag -in @('CA_COMPLIANCE', 'CA_MDO_COMBINED') -and $caCount -gt 0) { $parts += "$caCount Conditional Access $(if ($caCount  -eq 1) { 'policy' } else { 'policies' })" }
+                if ($r.Tag -in @('MDO_COMPLIANCE', 'CA_MDO_COMBINED') -and $mdoCount -gt 0) { $parts += "$mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
                 $scopeStr = $parts -join ' and '
                 # RC7 ordinal 41: "the account carries no licenses to enforce policies on" is
                 # functionally false -- Conditional Access is enforced at every sign-in

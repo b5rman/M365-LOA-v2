@@ -1575,6 +1575,28 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps' {
             $ca.Text | Should -Not -Match 'MDO P1'
         }
 
+        It 'CodeRabbit fix: an unlicensed GUEST whose CA_COMPLIANCE fires does not mention MDO scope even when MdoPolicyCoverage is populated via the domain-scope fallback' {
+            # Guests are excluded from $_hasMdoGap upstream (so only CA_COMPLIANCE fires, not
+            # CA_MDO_COMBINED), but the rewrite block's own $mdoCount recomputation doesn't
+            # re-check IsGuest -- before this fix, a guest's domain-scope MDO fallback match
+            # could still leak "N Defender for Office 365 policies" into a CA-only sentence.
+            $ctx = New-BaseUserContext
+            $ctx.IsLicensed = $false
+            $ctx.IsGuest = $true
+            $ctx.SkuList = @()
+            $ctx.AnnualCost = 0
+            $ctx.MonthlyCost = 0
+            $ctx.CaPolicies = 'All Users CA'
+            $ctx.MdoPolicyCoverage = 'DomainScope:contoso.onmicrosoft.com'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario110) -Context $ctx -TenantContext $script:tenant
+            $ca = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
+            $ca | Should -Not -BeNullOrEmpty
+            $ca.Text | Should -Match 'Entra ID P1'
+            $ca.Text | Should -Not -Match 'Defender for Office 365'
+        }
+
         It 'Names only MDO P1 for an unlicensed user in MDO scope only (not Entra ID P1)' {
             $ctx = New-BaseUserContext
             $ctx.IsLicensed = $false
@@ -8163,6 +8185,34 @@ Describe 'Scenario evaluation -- 155-UnlicensedData (audit-fix regression)' {
             $rec.Text | Should -Match 'Mailbox data is permanently deleted 30 days'
             $rec.Text | Should -Match 'read-only after 60 days'
             $rec.Text | Should -Match 'does not cover OneDrive'
+        }
+    }
+
+    Context 'CodeRabbit (RC7 review) -- Shared Mailbox option qualified by the 50 GB unlicensed cap' {
+        It 'Mailbox-only over 50 GB: does not present the Shared Mailbox option as unconditionally viable' {
+            $ctx = New-BaseUserContext
+            $ctx.IsLicensed = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.MailboxSizeMB = 60000
+            $ctx.ODStorageMB = $null
+            $results = Invoke-Scenarios -Scenarios @($script:s155fix) -Context $ctx -TenantContext $script:tenant155fix
+            $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'not viable at this size'
+            $rec.Text | Should -Match 'capped at 50 GB'
+        }
+
+        It 'Mailbox-only under 50 GB: still presents the Shared Mailbox option without a size caveat (control)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsLicensed = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.MailboxSizeMB = 500
+            $ctx.ODStorageMB = $null
+            $results = Invoke-Scenarios -Scenarios @($script:s155fix) -Context $ctx -TenantContext $script:tenant155fix
+            $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'not viable at this size'
+            $rec.Text | Should -Match 'convert to a Shared Mailbox'
         }
     }
 }

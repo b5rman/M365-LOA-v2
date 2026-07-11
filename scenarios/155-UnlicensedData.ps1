@@ -63,10 +63,20 @@
         # deletion rule is irrelevant and "convert to a Shared Mailbox" (Learn: retains only
         # Exchange mail/calendar) preserves none of the OneDrive data at risk. Branch the
         # quoted lifecycle rule + options list by which data type(s) actually fired.
+        # CodeRabbit (RC7 review): unlicensed Shared Mailboxes are capped at 50 GB (Microsoft
+        # Learn -- About shared mailboxes / Create a shared mailbox), so converting an
+        # orphaned mailbox already over that size is not a viable no-cost option. The
+        # litigation-hold case is already handled separately above (this code only runs when
+        # NOT on hold), so size is the remaining condition to qualify.
+        $sharedMbxOption = if ($mbSizeMB -le 51200) {
+            "convert to a Shared Mailbox"
+        } else {
+            "convert to a Shared Mailbox (not viable at this size -- unlicensed Shared Mailboxes are capped at 50 GB)"
+        }
         if ($hasOrphanedMail -and $hasOrphanedOD) {
-            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal; unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Options: back up the data, convert to a Shared Mailbox (retains mail/calendar only -- does not cover OneDrive), or re-license."
+            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal; unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Options: back up the data, $sharedMbxOption (mail/calendar only -- does not cover OneDrive), or re-license."
         } elseif ($hasOrphanedMail) {
-            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal. Options: back up the data, convert to a Shared Mailbox, or re-license."
+            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal. Options: back up the data, $sharedMbxOption, or re-license."
         } else {
             $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Options: transfer or grant another user access to the files, back up the data, enable Microsoft 365 Archive billing, or re-license."
         }

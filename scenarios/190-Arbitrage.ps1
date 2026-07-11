@@ -145,13 +145,18 @@
                     $rec.Tag = 'E3_TO_BP'
                     # RC7 ordinal 68: this branch previously claimed Business Premium "offers
                     # the same apps ... at a lower price" -- refuted by this same file's own
-                    # APPS_ARBITRAGE branch below, which correctly warns that Apps for Business
-                    # (what SPB includes) lacks Shared Computer Activation vs Apps for
-                    # Enterprise (what E3 includes). The E3->BP move performs the identical
-                    # apps swap, so it needs the identical caveat, plus the SharePoint
-                    # Plan2->Plan1 and Intune P2/Remote Help/Advanced Analytics components E3
-                    # gained in July 2026 packaging that SPB lacks.
-                    $rec.Text = "Holds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is well within Business Premium's mailbox capacity. M365 Business Premium ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) includes the same core desktop applications and adds Defender for Business endpoint protection at a lower price, though Business Premium provides Apps for Business rather than Apps for Enterprise (lacks Shared Computer Activation and a few advanced Excel/virtualization features -- verify no RDS/VDI/shared-computer deployment depends on this), drops SharePoint from Plan 2 to Plan 1, and does not include the Intune Plan 2 / Remote Help / Advanced Analytics components bundled with E3 -- review whether any of these are in use before downgrading. Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
+                    # APPS_ARBITRAGE branch below, which correctly warns (for a STANDALONE
+                    # Apps-for-Business swap) about losing Shared Computer Activation and a few
+                    # advanced Excel features. CodeRabbit caught that this SUITE-level swap is
+                    # different: per Microsoft Learn (overview-shared-computer-activation),
+                    # "The Microsoft 365 Business Premium plan is the only business plan that
+                    # includes support for shared computer activation" -- SCA is a Business-
+                    # Premium-specific entitlement, distinct from the standalone Apps for
+                    # Business SKU APPS_ARBITRAGE compares (which genuinely lacks it). So this
+                    # branch drops the SCA claim and keeps only the caveats that do apply: the
+                    # SharePoint Plan2->Plan1 and Intune P2/Remote Help/Advanced Analytics
+                    # components E3 gained in July 2026 packaging that SPB lacks.
+                    $rec.Text = "Holds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is well within Business Premium's mailbox capacity. M365 Business Premium ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) includes the same core desktop applications and adds Defender for Business endpoint protection at a lower price -- Business Premium is the one Business-tier plan that retains Shared Computer Activation support, though it provides Apps for Business rather than Apps for Enterprise (a few advanced Excel features may still differ), drops SharePoint from Plan 2 to Plan 1, and does not include the Intune Plan 2 / Remote Help / Advanced Analytics components bundled with E3 -- review whether any of these are in use before downgrading. Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
                     $rec.Savings = $e3AnnSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     $results.Add($rec)
                 }
