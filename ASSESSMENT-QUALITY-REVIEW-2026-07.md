@@ -80,7 +80,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 7. [CRITICAL] 260-BizPremiumSecurityWaste -- BIZ_PURVIEW_WASTE (metrics)
 
-- [x] **The BIZ_PURVIEW_WASTE rec asserts hardcoded confirmed-zeros -- '(0 DLP policies, 0 sensitivity labels, 0 retention policies)' -- and books full annual savings at Medium confidence even when compliance data was never collected (-SkipCompliance, failed Connect-IPPSSession, or ComplianceData key absent).** _(fixed: RC2, PR TBD)_
+- [x] **The BIZ_PURVIEW_WASTE rec asserts hardcoded confirmed-zeros -- '(0 DLP policies, 0 sensitivity labels, 0 retention policies)' -- and books full annual savings at Medium confidence even when compliance data was never collected (-SkipCompliance, failed Connect-IPPSSession, or ComplianceData key absent).** _(fixed: RC2, PR #42)_
   - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: Purview Suite add-on, not-deployed branch (full-savings removal rec)
   - Code: `scenarios/260-BizPremiumSecurityWaste.ps1:83-93`
@@ -322,7 +322,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 33. [HIGH] 095-Shelfware -- INACTIVE_ADDON (metrics)
 
-- [x] **Web-only add-ons VISIOONLINE_PLAN1 and PROJECTESSENTIALS fall through to the generic 'no app/SharePoint activity detected' text at High confidence and full-cost savings, although their actual workloads (Visio web app, Project Web App task updates) are invisible to the reports this tool collects -- the exact rationale this same file uses to demote Power BI and Visio Plan 2 to Review.** _(fixed: RC2, PR TBD)_
+- [x] **Web-only add-ons VISIOONLINE_PLAN1 and PROJECTESSENTIALS fall through to the generic 'no app/SharePoint activity detected' text at High confidence and full-cost savings, although their actual workloads (Visio web app, Project Web App task updates) are invisible to the reports this tool collects -- the exact rationale this same file uses to demote Power BI and Visio Plan 2 to Review.** _(fixed: RC2, PR #42)_
   - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: Generic 'other expensive SKUs' branch, non-Power-BI else path (High confidence, full-cost savings)
   - Code: `scenarios/095-Shelfware.ps1:158-181 (esp. 163-164, 172-174)`
@@ -331,7 +331,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 34. [HIGH] 100-CopilotAdoption -- COPILOT_WATCHLIST (metrics)
 
-- [x] **WATCHLIST asserts 'zero Copilot activity' as measured fact without consulting the $copilotMeasured guard, so on a run where the beta Copilot report failed to download every workload-active Copilot holder is labeled a non-adopter.** _(fixed: RC2, PR TBD)_
+- [x] **WATCHLIST asserts 'zero Copilot activity' as measured fact without consulting the $copilotMeasured guard, so on a run where the beta Copilot report failed to download every workload-active Copilot holder is labeled a non-adopter.** _(fixed: RC2, PR #42)_
   - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: WATCHLIST (zero Copilot, active workloads)
   - Code: `scenarios/100-CopilotAdoption.ps1:131-145 (guard unused; defined at 106, used only at 123)`
@@ -360,7 +360,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 37. [HIGH] 105-TeamsPhone -- CALLING_PLAN_SHELFWARE (metrics)
 
-- [x] **On the fallback basis the rec books full annual calling-plan cost at Confidence='High' from '0 Teams calls', a metric the file's own comment concedes is VoIP/video 1:1 participation and NOT a PSTN measure -- a PSTN-only caller renders as shelfware.** _(fixed: RC2, PR TBD)_
+- [x] **On the fallback basis the rec books full annual calling-plan cost at Confidence='High' from '0 Teams calls', a metric the file's own comment concedes is VoIP/video 1:1 participation and NOT a PSTN measure -- a PSTN-only caller renders as shelfware.** _(fixed: RC2, PR #42)_
   - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: TeamsCalls fallback basis (PstnData unavailable)
   - Code: `scenarios/105-TeamsPhone.ps1:74-75 vs 62-65, savings/confidence at 91-92`
@@ -406,7 +406,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 42. [HIGH] 116-CloudLicensingHealth -- TRIAL_LICENSE (metrics)
 
-- [x] **On a SKU with mixed trial + paid subscriptions the rec asserts to EVERY holder that their license 'is on a trial subscription' and quotes a countdown that can belong to the paid subscription, not the trial.** _(scenario retired: RC2, PR TBD -- the per-user trial claim is structurally unverifiable, since Graph does not attribute individual seat assignments to specific subscriptions; the correct, verifiable signal already exists at the subscription level via SkuInventory's Cloud Licensing lifecycle map. 116-CloudLicensingHealth.ps1 and its OutputWriter.psm1 'Trial License' CSV-column twin were both removed rather than reworked.)_
+- [x] **On a SKU with mixed trial + paid subscriptions the rec asserts to EVERY holder that their license 'is on a trial subscription' and quotes a countdown that can belong to the paid subscription, not the trial.** _(scenario retired: RC2, PR #42 -- the per-user trial claim is structurally unverifiable, since Graph does not attribute individual seat assignments to specific subscriptions; the correct, verifiable signal already exists at the subscription level via SkuInventory's Cloud Licensing lifecycle map. 116-CloudLicensingHealth.ps1 and its OutputWriter.psm1 'Trial License' CSV-column twin were both removed rather than reworked.)_
   - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: base rec -- IsTrial/NextLifecycle read from tenant CloudLicensingData (per-SKU aggregate)
   - Code: `scenarios/116-CloudLicensingHealth.ps1:21,27-31,36-37`
@@ -415,7 +415,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 43. [HIGH] 120-ExoRightSizing -- EXO_RIGHTSIZE (metrics)
 
-- [x] **The litigation-hold and auto-expanding-archive guards read EXO-only lookups that are silently empty when EXO was not connected, so in a -SkipEXO run a hold-bound Plan 2 mailbox can receive a Medium-confidence, savings-bearing downgrade rec with no 'hold state unmeasured' hedge -- an unmeasured-zero asserted as fact.** _(fixed: RC2, PR TBD -- twin gap also fixed in 190-Arbitrage/255-E3ToE1Downgrade/130-LegacyServiceAccount/050-NoActivity)_
+- [x] **The litigation-hold and auto-expanding-archive guards read EXO-only lookups that are silently empty when EXO was not connected, so in a -SkipEXO run a hold-bound Plan 2 mailbox can receive a Medium-confidence, savings-bearing downgrade rec with no 'hold state unmeasured' hedge -- an unmeasured-zero asserted as fact.** _(fixed: RC2, PR #42 -- twin gap also fixed in 190-Arbitrage/255-E3ToE1Downgrade/130-LegacyServiceAccount/050-NoActivity)_
   - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: main downgrade rec when EXO collection was skipped or failed (-SkipEXO run)
   - Code: `scenarios/120-ExoRightSizing.ps1:8, 58, 67-73, 96-97`
@@ -656,7 +656,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 69. [HIGH] 200-EntraP2Downgrade -- ENTRA_P2_DOWNGRADE (metrics)
 
-- [x] **The rec text asserts 'is not an admin (no PIM) and not in scope for Risk-Based CA' as measured fact, but all three underlying signals soft-fail to empty lookups with no availability gate, so on a run where the roleManagement or CA-policy fetch failed every standalone-P2 holder would receive a downgrade rec built on unmeasured zeros.** _(fixed: RC2, PR TBD)_
+- [x] **The rec text asserts 'is not an admin (no PIM) and not in scope for Risk-Based CA' as measured fact, but all three underlying signals soft-fail to empty lookups with no availability gate, so on a run where the roleManagement or CA-policy fetch failed every standalone-P2 holder would receive a downgrade rec built on unmeasured zeros.** _(fixed: RC2, PR #42)_
   - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: base rec (only branch) - premise sentence asserting absence of PIM and Risk-Based CA scope
   - Code: `scenarios/200-EntraP2Downgrade.ps1:36-38,59`
@@ -674,7 +674,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 71. [HIGH] 205-ExchangeKiosk -- EXO_KIOSK (metrics)
 
-- [x] **The client-usage claims rest on the email APP usage report, which is NOT covered by the ActivityData token this scenario gates on -- if that one report fails to download, ctx.EmailApp/EmailClientsStr are empty, every client gate passes vacuously, and the rec asserts 'uses OWA only ... no Outlook desktop client observed in the report period' on unmeasured data while booking real savings at Medium confidence.** _(fixed: RC2, PR TBD)_
+- [x] **The client-usage claims rest on the email APP usage report, which is NOT covered by the ActivityData token this scenario gates on -- if that one report fails to download, ctx.EmailApp/EmailClientsStr are empty, every client gate passes vacuously, and the rec asserts 'uses OWA only ... no Outlook desktop client observed in the report period' on unmeasured data while booking real savings at Medium confidence.** _(fixed: RC2, PR #42)_
   - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: base rec -- client-usage claims ('uses OWA only', 'no Outlook desktop client observed')
   - Code: `scenarios/205-ExchangeKiosk.ps1:5,45-51,87`
@@ -693,7 +693,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 73. [HIGH] 215-WindowsLicenseWaste -- WINDOWS_WASTE (relevance)
 
-- [x] **Three of the four matched SKUs are VDA licenses whose designed purpose is Windows virtual-desktop access FROM non-Windows endpoints, so 'zero Windows activations + Mac/mobile activations' is the EXPECTED profile of a correctly-used VDA seat, yet the branch issues a Medium-confidence full-cost removal candidate and its verify note points only at cloud VDI.** _(fixed: RC2, PR TBD)_
+- [x] **Three of the four matched SKUs are VDA licenses whose designed purpose is Windows virtual-desktop access FROM non-Windows endpoints, so 'zero Windows activations + Mac/mobile activations' is the EXPECTED profile of a correctly-used VDA seat, yet the branch issues a Medium-confidence full-cost removal candidate and its verify note points only at cloud VDI.** _(fixed: RC2, PR #42)_
   - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: base rec when the matched SKU is a VDA-channel SKU (WIN10_VDA_E3, WIN10_VDA_E5, E3_VDA_only)
   - Code: `scenarios/215-WindowsLicenseWaste.ps1:12,16-27,60-71`
@@ -703,7 +703,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 74. [HIGH] 220-VisioSeeded -- VISIO_SEEDED (metrics)
 
-- [x] **The rec books the full Plan-1 annual cost as savings on the strength of a SharePoint file-view count that cannot see Visio usage at all: SPViewed is the SharePoint activity report's 'Viewed Or Edited File Count' (any file type, SharePoint sites only), while Visio for the web diagrams are equally saved to OneDrive for Business, so a genuinely active Plan-1 user working out of OneDrive renders 'Low SharePoint activity (0 files in D90)' and gets flagged for full-cost reclaim with no verify note.** _(fixed: RC2, PR TBD)_
+- [x] **The rec books the full Plan-1 annual cost as savings on the strength of a SharePoint file-view count that cannot see Visio usage at all: SPViewed is the SharePoint activity report's 'Viewed Or Edited File Count' (any file type, SharePoint sites only), while Visio for the web diagrams are equally saved to OneDrive for Business, so a genuinely active Plan-1 user working out of OneDrive renders 'Low SharePoint activity (0 files in D90)' and gets flagged for full-cost reclaim with no verify note.** _(fixed: RC2, PR #42)_
   - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: single base rec (Visio Plan 1 + seeded suite, SPViewed < 5)
   - Code: `scenarios/220-VisioSeeded.ps1:38,45-46`
@@ -778,7 +778,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 82. [HIGH] 255-E3ToE1Downgrade -- E3_TO_E1 (metrics)
 
-- [x] **When mailbox size is unmeasured (null), the scenario still fires at Confidence 'Medium' with full savings and simply omits the mailbox clause, recommending a 50 GB plan without any 'verify mailbox size' hedge -- although the user's E3 quota is 100 GB and their actual size is unknown.** _(fixed: RC2, PR TBD)_
+- [x] **When mailbox size is unmeasured (null), the scenario still fires at Confidence 'Medium' with full savings and simply omits the mailbox clause, recommending a 50 GB plan without any 'verify mailbox size' hedge -- although the user's E3 quota is 100 GB and their actual size is unknown.** _(fixed: RC2, PR #42)_
   - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: base rec, null-MailboxSizeMB path (mailbox gate passes vacuously)
   - Code: `scenarios/255-E3ToE1Downgrade.ps1:22,87-90,100-102`
@@ -852,7 +852,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 90. [HIGH] 280-UsageObservations -- NO_APP_CLIENT (metrics)
 
-- [x] **The text asserts 'No M365 desktop, web, or mobile app activity detected' as a measured fact, but the platform flags come from the M365 Apps usage report, which is NOT covered by the scenario's DependsOn=@('ActivityData') gate - a failed apps-report download makes this branch fire tenant-wide on unmeasured data.** _(fixed: RC2, PR TBD)_
+- [x] **The text asserts 'No M365 desktop, web, or mobile app activity detected' as a measured fact, but the platform flags come from the M365 Apps usage report, which is NOT covered by the scenario's DependsOn=@('ActivityData') gate - a failed apps-report download makes this branch fire tenant-wide on unmeasured data.** _(fixed: RC2, PR #42)_
   - **Batch: RC2** -- Unmeasured data asserted as measured zero
   - Branch: no desktop/web/mobile app usage but HasAnyActivity (first branch of the app-client block)
   - Code: `scenarios/280-UsageObservations.ps1:69-73`
@@ -1611,7 +1611,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 
 ### 180. [LOW] 116-CloudLicensingHealth -- TRIAL_LICENSE (wording)
 
-- [x] **The expired branch renders '(expired N days ago)' and then tells the customer to plan 'before the trial expires' -- the sentence contradicts its own parenthetical in the same breath.** _(moot: RC2, PR TBD -- 116-CloudLicensingHealth.ps1 retired, see finding #42)_
+- [x] **The expired branch renders '(expired N days ago)' and then tells the customer to plan 'before the trial expires' -- the sentence contradicts its own parenthetical in the same breath.** _(moot: RC2, PR #42 -- 116-CloudLicensingHealth.ps1 retired, see finding #42)_
   - Branch: expired-trial variant of daysNote (daysLeft < 0)
   - Code: `scenarios/116-CloudLicensingHealth.ps1:36-37`
   - Evidence: Line 36 builds daysNote = " (expired N days ago)" when daysLeft -lt 0, but line 37 appends the one-size-fits-all closing 'Plan for conversion to a paid subscription or migration to an alternative SKU before the trial expires.' For an already-expired trial that advice is impossible to follow as written, and it also misstates the situation: an expired trial subscription is in Microsoft's grace/disabled/deleted lifecycle, so the real urgency is service restoration and data-retention deadlines, not pre-expiry planning. No live sample exists (0 users fired in the reference tenant), but the rendered string is fully determined by lines 36-37.
@@ -1677,7 +1677,7 @@ The 94 CRITICAL+HIGH findings are grouped into root-cause classes for batched TD
 - [ ] **110-ComplianceGaps / RISK_CA_COMPLIANCE** (wording) -- The text hardcodes the singular ('targeted by a risk-based Conditional Access policy' / 'excluding this user from the risk-based CA policy') while ctx.RiskPolicies is a semicolon-joined list that can name multiple policies, producing 'a ... policy (PolicyA; PolicyB)' when more than one risk policy matches. [`scenarios/110-ComplianceGaps.ps1:62`]
 - [ ] **115-OverlappingLicense / LICENSE_ERROR** (wording) -- The customer-facing text renders raw SKU partnumbers ('SPE_E3: CountViolation') instead of friendly names, diverging from the repo's Resolve-SkuFriendlyName convention that the sibling OVERLAPPING field already follows. [`scenarios/115-OverlappingLicense.ps1:41`]
 - [ ] **115-OverlappingLicense / LICENSE_ERROR** (license-logic) -- The fallback guidance 'review group-based licensing in Entra ID' presumes the failed assignment is group-based, but license assignment error states are also collected from DIRECT assignments, so a direct-assignment error with an unmatched code sends the admin to the wrong place. [`scenarios/115-OverlappingLicense.ps1:36-37`]
-- [x] **116-CloudLicensingHealth / TRIAL_LICENSE** (wording) -- 'Plan for conversion to a paid subscription or migration to an alternative SKU' is a directive imperative, not the advisory register ('consider whether', 'review whether') the house style mandates. _(moot: RC2, PR TBD -- scenario retired, see finding #42)_ [`scenarios/116-CloudLicensingHealth.ps1:37`]
+- [x] **116-CloudLicensingHealth / TRIAL_LICENSE** (wording) -- 'Plan for conversion to a paid subscription or migration to an alternative SKU' is a directive imperative, not the advisory register ('consider whether', 'review whether') the house style mandates. _(moot: RC2, PR #42 -- scenario retired, see finding #42)_ [`scenarios/116-CloudLicensingHealth.ps1:37`]
 - [ ] **120-ExoRightSizing / EXO_RIGHTSIZE** (wording) -- Line 39's comment contains the Unicode not-equal character in 'missing data ≠ zero', violating the project's ASCII-only rule for PowerShell source (post cp1252-shatter incident all PS files were scrubbed to ASCII). [`scenarios/120-ExoRightSizing.ps1:39`]
 - [ ] **125-GuestReview / GUEST_REVIEW** (wording) -- The mailbox note splices the raw Exchange RecipientTypeDetails enum into customer prose, rendering 'has a UserMailbox mailbox' (or 'has a SharedMailbox mailbox') - an internal value plus a redundant noun. [`scenarios/125-GuestReview.ps1:56-59`]
 - [ ] **125-GuestReview / GUEST_REVIEW** (relevance) -- The free-SKU branch is a hedged, zero-savings 'review whether intentional' note yet ships with Confidence='High' and Tier=1 - the tier column labels a no-waste informational observation as a full-removal finding, and house rules say hedged review branches carry Confidence='Review'. [`scenarios/125-GuestReview.ps1:18-23`]

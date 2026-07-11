@@ -1288,6 +1288,31 @@ Describe 'Scenario evaluation -- 095-Shelfware' {
             $r.Text | Should -Match 'Project Online web app usage is not captured'
         }
     }
+
+    Context 'CodeRabbit (PR #42) -- generic app-activity claim gated on M365AppUsageData' {
+        It 'Reword the claim to name the m365AppDetail gap instead of asserting a confirmed zero when unmeasured' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario095) -Context $ctx -TenantContext $tenant
+            $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Confidence | Should -Be 'Review'
+            $r.Text | Should -Match 'could not be measured this run'
+            $r.Text | Should -Not -Match 'no app/SharePoint activity detected'
+        }
+
+        It 'Keeps the "no app/SharePoint activity detected" wording when M365AppUsageData is present (unchanged -- every pre-existing fixture)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario095) -Context $ctx -TenantContext $script:tenant
+            $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
+            $r.Text | Should -Match 'no app/SharePoint activity detected'
+        }
+    }
 }
 
 # ============================================================
