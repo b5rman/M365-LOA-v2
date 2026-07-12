@@ -86,7 +86,17 @@
             'ADALLOM_STANDALONE', 'ADALLOM_O365',
             'AAD_PREMIUM_P2'
         )
-        $userAddOns = @($ctx.SkuList | Where-Object { $_ -in $atomicDefenderAddOns })
+        # Single-claimant vs 070-DuplicateDetection (Priority 70, runs first): the
+        # E3-family suiteIncludes carry ATP_ENTERPRISE since the July 2026 packaging
+        # flip, so 070 routinely flags the standalone MDO P1 next to E3 at full cost
+        # (with its own rollout-timing caveat). Counting a 070-claimed add-on into this
+        # arbitrage stack booked the same euros twice AND framed a remove-as-redundant
+        # SKU as consolidation material. Exclude per SKU -- mirrors 230-DefenderOverlap's
+        # identical defer on the same SKU (external-review money batch, 2026-07-12).
+        $userAddOns = @($ctx.SkuList | Where-Object {
+            $_ -in $atomicDefenderAddOns -and
+            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_)
+        })
         # Already-owns guard: a user who already holds a consolidation-target suite
         # must not be told to buy one, and 230-DefenderOverlap (Priority 230) claims
         # the leftover standalone add-ons its capability map covers as redundant with

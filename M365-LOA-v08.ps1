@@ -226,25 +226,21 @@ $Thresholds = @{
 }
 
 # -- Tenant-level pre-computations for scenario context --
-# TenantFamily detection (Enterprise/Business/Mixed)
-$_hasEnterpriseSku = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -match 'SPE_E[35]|SPE_F|M365_F1|ENTERPRISEPACK|ENTERPRISEPREMIUM|ENTERPRISEWITHSCAL|STANDARDPACK|DESKLESSPACK|OFFICESUBSCRIPTION' -and $_.ConsumedUnits -gt 0 }).Count -gt 0
-$_hasBusinessSku   = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -match '^SPB$|^O365_BUSINESS|^SMB_BUSINESS|^MICROSOFT_BUSINESS' -and $_.ConsumedUnits -gt 0 }).Count -gt 0
-$_tenantFamily     = if ($_hasEnterpriseSku -and -not $_hasBusinessSku) { 'Enterprise' }
-                     elseif ($_hasBusinessSku -and -not $_hasEnterpriseSku) { 'Business' }
-                     else { 'Mixed' }
-
-# Business-family seat cap tracking
-$_bizFamilyConsumed = 0
-foreach ($sku in $SkuInventoryData.SubscribedSkus) {
-    if ($sku.SkuPartNumber -match '^SPB$|^O365_BUSINESS|^SMB_BUSINESS|^MICROSOFT_BUSINESS|^M365_BUSINESS' -and $sku.ConsumedUnits -gt 0) {
-        $_bizFamilyConsumed += $sku.ConsumedUnits
-    }
-}
-$_stdpackConsumed = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -eq 'STANDARDPACK' -and $_.ConsumedUnits -gt 0 } | ForEach-Object { $_.ConsumedUnits } | Measure-Object -Sum).Sum
-$_speE3Consumed = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -eq 'SPE_E3' -and $_.ConsumedUnits -gt 0 } | ForEach-Object { $_.ConsumedUnits } | Measure-Object -Sum).Sum
-$_appsEntConsumed = @($SkuInventoryData.SubscribedSkus | Where-Object { $_.SkuPartNumber -eq 'OFFICESUBSCRIPTION' -and $_.ConsumedUnits -gt 0 } | ForEach-Object { $_.ConsumedUnits } | Measure-Object -Sum).Sum
-# Combined arbitrage cap: all cross-family paths share the 300-seat Business limit
-$_combinedArbitrageSeats = $_bizFamilyConsumed + $_stdpackConsumed + $_speE3Consumed + $_appsEntConsumed
+# TenantFamily detection + arbitrage seat counts (external-review money batch,
+# 2026-07-12): extracted to Helpers Get-TenantFamilyInfo. The old inline regexes
+# missed the modern MICROSOFT365_E3/E5 partnumbers, modern M365_BUSINESS_*, and every
+# EEA no-Teams variant -- misclassifying fully Teams-unbundled tenants as 'Mixed'
+# (wrong 080 rescue target) and undercounting E3 arbitrage seats (an 800-seat
+# MICROSOFT365_E3 tenant read as 0, leaving E3ToBpEligible open past the 300-seat
+# Business cap). Combined arbitrage cap: all cross-family paths share the 300-seat
+# Business limit.
+$_tenantFamilyInfo = Get-TenantFamilyInfo -SubscribedSkus $SkuInventoryData.SubscribedSkus -SkuData $SkuData
+$_tenantFamily           = $_tenantFamilyInfo.TenantFamily
+$_bizFamilyConsumed      = $_tenantFamilyInfo.BizFamilyConsumed
+$_stdpackConsumed        = $_tenantFamilyInfo.StdpackConsumed
+$_speE3Consumed          = $_tenantFamilyInfo.SpeE3Consumed
+$_appsEntConsumed        = $_tenantFamilyInfo.AppsEntConsumed
+$_combinedArbitrageSeats = $_tenantFamilyInfo.CombinedArbitrageSeats
 
 # Power BI Premium Capacity detection (RC6 ord 4, CRITICAL: Test-PbiPremiumCapacitySku
 # excludes PER_USER partnumbers, so a PPU-only tenant with zero real capacity no longer

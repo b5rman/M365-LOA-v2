@@ -203,3 +203,25 @@ Describe 'M365-LOA-v08.ps1 Power BI Premium Capacity detection (RC6 ord 4, sourc
         $script:orchestratorSource | Should -Not -Match "SkuPartNumber -match '\^\(PBI_PREMIUM"
     }
 }
+
+Describe 'M365-LOA-v08.ps1 tenant-family/arbitrage-seat pre-computation (external-review money batch 2026-07-12, source-shape assertion)' {
+    It 'Computes tenant family via the exported Get-TenantFamilyInfo helper, not inline regexes' {
+        # Regression guard, same shape as the RC6 ord-4 assertion above: a hashtable-key
+        # typo on any of the six reads below returns $null silently, which flows into
+        # $_combinedArbitrageSeats/the eligibility comparisons and flips E3ToBpEligible
+        # etc. with no error -- exactly the bug class this extraction exists to close.
+        $script:orchestratorSource | Should -Match 'Get-TenantFamilyInfo\s+-SubscribedSkus\s+\$SkuInventoryData\.SubscribedSkus\s+-SkuData\s+\$SkuData'
+        $script:orchestratorSource | Should -Not -Match "SkuPartNumber -match 'SPE_E\[35\]"
+    }
+    It 'Wires all six result keys with exact property names' {
+        foreach ($pair in @(
+            '\$_tenantFamily\s*=\s*\$_tenantFamilyInfo\.TenantFamily',
+            '\$_bizFamilyConsumed\s*=\s*\$_tenantFamilyInfo\.BizFamilyConsumed',
+            '\$_stdpackConsumed\s*=\s*\$_tenantFamilyInfo\.StdpackConsumed',
+            '\$_speE3Consumed\s*=\s*\$_tenantFamilyInfo\.SpeE3Consumed',
+            '\$_appsEntConsumed\s*=\s*\$_tenantFamilyInfo\.AppsEntConsumed',
+            '\$_combinedArbitrageSeats\s*=\s*\$_tenantFamilyInfo\.CombinedArbitrageSeats')) {
+            $script:orchestratorSource | Should -Match $pair
+        }
+    }
+}

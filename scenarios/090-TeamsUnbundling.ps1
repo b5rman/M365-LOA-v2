@@ -23,12 +23,19 @@
             $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
             $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
-        $teamsBundledSkus = @("SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features",
+        # MICROSOFT365_E5 added 2026-07-12 (external-review money batch): the modern E5
+        # partnumber was the ONE E5 spelling missing here while 250-AudioConfShelfware and
+        # 256-ExoOnlyDowngrade both recognize it -- so this scenario (the interceptor whose
+        # TEAMS_UNBUNDLING claim keeps 250 and 256 apart) never engaged for it, letting an
+        # email-only MICROSOFT365_E5 holder collect BOTH a 250 audio-conf swap AND a 256
+        # standalone-Exchange swap with overlapping euros and contradictory targets.
+        $teamsBundledSkus = @("SPE_E3","SPE_E5","MICROSOFT365_E3","MICROSOFT365_E5","Microsoft_365_E3_Extra_Features",
             "ENTERPRISEPACK","ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF",
             "SPB","O365_BUSINESS_PREMIUM","M365_BUSINESS_STANDARD","O365_BUSINESS_ESSENTIALS","DESKLESSPACK","M365_F1_COMM",
             "STANDARDPACK","SPE_F1")
         $teamsUnbundlingMap = @{
             'SPE_E3' = 'Microsoft_365_E3_(no_Teams)'; 'SPE_E5' = 'Microsoft_365_E5_(no_Teams)'
+            'MICROSOFT365_E5' = 'Microsoft_365_E5_(no_Teams)'
             'MICROSOFT365_E3' = 'Microsoft_365_E3_(no_Teams)'; 'Microsoft_365_E3_Extra_Features' = 'Microsoft_365_E3_(no_Teams)'
             'ENTERPRISEPACK' = 'O365_w/o_Teams_Bundle_E3'; 'ENTERPRISEPREMIUM' = 'O365_w/o_Teams_Bundle_E5'
             'ENTERPRISEPREMIUM_NOPSTNCONF' = 'O365_w/o_Teams_Bundle_E5'
@@ -48,11 +55,12 @@
         # structurally excludes PSTN calling, so on Teams-Phone-bearing suites a user whose
         # only Teams usage is PSTN telephony read a false "0 Teams activity" statement and
         # was offered a no-Teams switch that would strip their working phone line. Only
-        # SPE_E5/ENTERPRISEPREMIUM/ENTERPRISEPREMIUM_NOPSTNCONF in this scenario's trigger
-        # list actually bundle Teams Phone (PhoneSystem) -- verified against
-        # M365SkuData.json's planCapabilities, where every other SKU here has PhoneSystem
-        # false or unmodeled.
-        $teamsPhoneSkus = @('SPE_E5', 'ENTERPRISEPREMIUM', 'ENTERPRISEPREMIUM_NOPSTNCONF')
+        # the E5-family SKUs in this scenario's trigger list actually bundle Teams Phone
+        # (PhoneSystem) -- verified against M365SkuData.json's planCapabilities, where
+        # every other SKU here has PhoneSystem false or unmodeled. MICROSOFT365_E5 joined
+        # the trigger list 2026-07-12 and belongs here too: planCapabilityAliases maps it
+        # to SPE_E5 (PhoneSystem true) and its suiteIncludes carry MCOEV.
+        $teamsPhoneSkus = @('SPE_E5', 'MICROSOFT365_E5', 'ENTERPRISEPREMIUM', 'ENTERPRISEPREMIUM_NOPSTNCONF')
         $tuPstnCaveat = ""
         if ($tuSku -in $teamsPhoneSkus) {
             $pstnEvidence = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant

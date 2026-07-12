@@ -332,9 +332,18 @@ function Build-ExecutiveSummary {
     }
 
     # -- Business 300-seat cap warning --
-    $businessFamilySkus = @("O365_BUSINESS","O365_BUSINESS_ESSENTIALS","O365_BUSINESS_PREMIUM",
-        "SMB_BUSINESS","SMB_BUSINESS_ESSENTIALS","SMB_BUSINESS_PREMIUM","SPB",
-        "M365_BUSINESS_BASIC","M365_BUSINESS_STANDARD")
+    # External-review money batch (2026-07-12): this list was an independent literal
+    # mirror of the orchestrator's old inline Business-family regex (M365-LOA-v08.ps1),
+    # which was since widened via the new Get-TenantFamilyInfo (EEA no-Teams Business
+    # variants, MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS, etc.) -- leaving this mirror
+    # stale would have let the exec-summary's own "N/300" warning silently disagree with
+    # the arbitrage-eligibility seat count computed for the same tenant. CodeRabbit
+    # (PR #49): a KEEP-IN-SYNC comment on a duplicated regex is a weaker guarantee than a
+    # shared source of truth -- Get-TenantFamilyInfo now exposes MatchedBusinessSkus
+    # precisely so this function can consume it as the single source of truth for "is
+    # this SKU Business-family" while still building its own per-SKU friendly-name
+    # breakdown text (which the helper's aggregate count alone doesn't provide).
+    $businessFamilySkus = (Get-TenantFamilyInfo -SubscribedSkus $SubscribedSkus).MatchedBusinessSkus
     $bizFamilyConsumed = 0; $bizFamilyDetails = [System.Collections.Generic.List[string]]::new()
     foreach ($sku in $SubscribedSkus) {
         if ($sku.SkuPartNumber -in $businessFamilySkus -and $sku.ConsumedUnits -gt 0) {

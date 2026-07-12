@@ -329,6 +329,106 @@ function Get-StandaloneAppsSkus {
     return @("OFFICESUBSCRIPTION","O365_BUSINESS","SMB_BUSINESS")
 }
 
+function Get-TenantFamilyInfo {
+    <#
+    .SYNOPSIS
+        Tenant family classification (Enterprise/Business/Mixed) plus the arbitrage
+        seat counts feeding the 250-seat cross-family eligibility gates.
+    .DESCRIPTION
+        External-review money batch (2026-07-12, finding 1.4): extracted from
+        M365-LOA-v08.ps1's inline pre-computation block. The old inline regexes missed
+        the modern MICROSOFT365_E3/E5 partnumbers, modern M365_BUSINESS_*, and every
+        EEA/no-Teams variant -- a fully Teams-unbundled EEA tenant classified as
+        'Mixed' (steering 080-FrontlinePipeline's rescue target to Business Basic on
+        what is really an Enterprise tenant), and an 800-seat MICROSOFT365_E3 tenant
+        counted ZERO E3 arbitrage seats, leaving E3ToBpEligible open on a tenant that
+        can never fit the 300-seat Business cap.
+
+        Enterprise detection resolves each held partnumber through the canonical
+        SkuData.PlanCapabilityAliases map (M365SkuData.json) to its base suite BEFORE
+        testing the legacy regex/PremiumSuites membership -- e.g. the ~500-seat-minimum
+        HUB variants (O365_w/o Teams Bundle_M3/M5_(500_seats_min)_HUB) and the EEA F1/F3/
+        no-Teams-E1 variants all alias to a base already covered by the regex (SPE_E3/
+        SPE_E5/STANDARDPACK/M365_F1/SPE_F1), so this closes those gaps generally instead
+        of hardcoding an ever-growing literal list (self-review finding: a first draft
+        that hardcoded ~10 more literals still missed the HUB/unattended-license variants
+        the alias map already resolves for free). PremiumSuites membership is kept as a
+        second, independent check (belt-and-braces -- covers any future SkuData entry
+        that isn't yet mirrored into PlanCapabilityAliases).
+        Business detection + the Business 300-cap seat count share ONE pattern (they
+        previously disagreed: the seat-count regex knew ^M365_BUSINESS, the family flag
+        did not). The E3 seat count sums the M365-E3-family sibling partnumbers (via the
+        same alias resolution) NOT just the literal SPE_E3; 190-Arbitrage's per-user
+        E3_TO_BP trigger deliberately stays SPE_E3-only (pointing a no-Teams E3 holder at
+        with-Teams SPB would silently change their Teams position -- RC4 class), so
+        widening the seat count only ever CLOSES the gate earlier, never opens a new rec
+        path.
+    .OUTPUTS
+        Hashtable: TenantFamily ('Enterprise'|'Business'|'Mixed'), BizFamilyConsumed,
+        StdpackConsumed, SpeE3Consumed, AppsEntConsumed, CombinedArbitrageSeats.
+    #>
+    param(
+        [AllowEmptyCollection()][AllowNull()]
+        [object[]]$SubscribedSkus,
+        $SkuData = $null
+    )
+
+    $entPattern = 'SPE_E[35]|SPE_F|M365_F1|ENTERPRISEPACK|ENTERPRISEPREMIUM|ENTERPRISEWITHSCAL|STANDARDPACK|DESKLESSPACK|OFFICESUBSCRIPTION'
+    $premiumSuites = if ($SkuData -and $SkuData.ContainsKey('PremiumSuites')) { @($SkuData.PremiumSuites) } else { @() }
+    $aliases = if ($SkuData -and $SkuData.ContainsKey('PlanCapabilityAliases')) { $SkuData.PlanCapabilityAliases } else { @{} }
+    # Single Business-family pattern for BOTH the family flag and the 300-cap seat count.
+    # '^MICROSOFT_365_ ?BUSINESS' covers the EEA no-Teams variants including the
+    # space-bearing 'Microsoft_365_ Business_...' spelling present in M365SkuData.json.
+    $bizPattern = '^SPB$|^O365_BUSINESS|^SMB_BUSINESS|^MICROSOFT_BUSINESS|^M365_BUSINESS|^MICROSOFT_365_ ?BUSINESS|^Office_365_w/o_Teams_Bundle_Business'
+
+    $hasEnterprise = $false
+    $hasBusiness = $false
+    [int]$bizConsumed = 0
+    [int]$stdpackConsumed = 0
+    [int]$speE3Consumed = 0
+    [int]$appsEntConsumed = 0
+    # CodeRabbit (PR #49): exposes the matched Business-family partnumbers so a consumer
+    # needing a per-SKU breakdown (SummaryEngine's exec-summary 300-seat warning) can use
+    # THIS as its single source of truth instead of re-deriving a second copy of
+    # $bizPattern -- closing the exact KEEP-IN-SYNC drift risk this PR fixes elsewhere.
+    $matchedBizSkus = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($sub in @($SubscribedSkus)) {
+        if (-not $sub) { continue }
+        # Tolerate a non-numeric ConsumedUnits (defensive parity with the old code's
+        # bare '-gt 0' comparison, which silently skipped a malformed value instead of
+        # throwing and aborting the whole run) -- self-review finding.
+        $consumed = 0
+        if (-not [int]::TryParse([string]$sub.ConsumedUnits, [ref]$consumed) -or $consumed -le 0) { continue }
+        $pn = [string]$sub.SkuPartNumber
+        $canonicalPn = if ($aliases.ContainsKey($pn)) { [string]$aliases[$pn] } else { $pn }
+        if ($pn -match $entPattern -or $canonicalPn -match $entPattern -or
+            ($premiumSuites -contains $pn) -or ($premiumSuites -contains $canonicalPn)) { $hasEnterprise = $true }
+        if ($pn -match $bizPattern -or $canonicalPn -match $bizPattern) {
+            $hasBusiness = $true
+            $bizConsumed += $consumed
+            [void]$matchedBizSkus.Add($pn)
+        }
+        if ($pn -eq 'STANDARDPACK' -or $canonicalPn -eq 'STANDARDPACK')             { $stdpackConsumed += $consumed }
+        if ($pn -eq 'SPE_E3' -or $canonicalPn -eq 'SPE_E3')                         { $speE3Consumed   += $consumed }
+        if ($pn -eq 'OFFICESUBSCRIPTION' -or $canonicalPn -eq 'OFFICESUBSCRIPTION') { $appsEntConsumed += $consumed }
+    }
+
+    $family = if ($hasEnterprise -and -not $hasBusiness) { 'Enterprise' }
+              elseif ($hasBusiness -and -not $hasEnterprise) { 'Business' }
+              else { 'Mixed' }
+
+    return @{
+        TenantFamily           = $family
+        BizFamilyConsumed      = $bizConsumed
+        StdpackConsumed        = $stdpackConsumed
+        SpeE3Consumed          = $speE3Consumed
+        AppsEntConsumed        = $appsEntConsumed
+        CombinedArbitrageSeats = ($bizConsumed + $stdpackConsumed + $speE3Consumed + $appsEntConsumed)
+        MatchedBusinessSkus    = $matchedBizSkus.ToArray()
+    }
+}
+
 function Get-CpcFamilyFloorPrice {
     <#
     .SYNOPSIS
@@ -1427,6 +1527,7 @@ Export-ModuleMember -Function @(
     'Get-SkuMonthlyPrice',
     'Get-CpcFamilyFloorPrice',
     'Get-StandaloneAppsSkus',
+    'Get-TenantFamilyInfo',
     'Test-PbiPremiumCapacitySku',
     'Test-HasPstnEvidence',
     'Get-ComplianceNettingAddon',

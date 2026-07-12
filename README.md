@@ -543,7 +543,36 @@ App registration\
 
 ## Version
 
-Current: **v0.9.22**
+Current: **v0.9.24**
+
+### v0.9.24 — Four savings-figure double-counting and classification fixes
+
+- **Tenant type detection modernized** — the audit classifies each tenant as Enterprise,
+  Business, or Mixed to pick the right downgrade targets and to gate cross-family
+  license-arbitrage suggestions behind Microsoft's 300-seat Business cap. That detection
+  missed the newer Microsoft 365 E3/E5 partnumbers and every EEA "no Teams" variant: a
+  fully Teams-unbundled European tenant was misclassified, and a tenant with hundreds of
+  E3 seats under a newer partnumber counted as having almost none — leaving arbitrage
+  suggestions open on tenants far too large to ever fit under the Business seat cap. The
+  detection now recognizes the full current partnumber families.
+- **License Arbitrage no longer double-counts with Duplicate License Detection** — when a
+  license was already flagged as redundant (fully covered by a bigger suite the user also
+  holds), the arbitrage check could book a second savings figure on that same license
+  with contradictory advice (remove it vs. downgrade it). Each arbitrage path now stands
+  down when the license it targets is already claimed as a duplicate.
+- **Defender stack consolidation no longer counts already-redundant add-ons** — since
+  Microsoft's 2026 packaging update added Defender for Office 365 Plan 1 into E3, a
+  standalone MDO P1 next to E3 is routinely flagged as duplicate coverage; the Defender
+  consolidation assessment was still counting that same add-on's cost into its
+  "consolidate your stack" savings, booking the same money twice.
+- **Modern E5 partnumber joins the Teams Unbundling check** — one spelling of the E5
+  partnumber was missing from the Teams Unbundling assessment while two related
+  assessments (Audio Conferencing shelfware and email-only downgrade) both recognized
+  it. For that partnumber only, an email-only user could receive both of those
+  assessments at once, with overlapping savings and mutually exclusive swap targets.
+  The Teams Unbundling check now covers it (including the Teams Phone verify-first
+  caveat), and the email-only downgrade stands down when the Audio Conferencing
+  assessment already booked real savings on the same license.
 
 ### v0.9.23 — "Never Signed In" no longer books full license cost on a hedged finding
 
