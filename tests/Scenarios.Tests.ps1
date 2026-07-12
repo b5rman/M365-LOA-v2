@@ -668,6 +668,73 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         }
     }
 
+    # 2026-07-12: AUTOMATION_ACCOUNT/DORMANT_ADMIN already require -not HasAnyActivity (zero
+    # measured Email/Teams/OneDrive/SharePoint/app-usage in the report window) before firing --
+    # but that evidence was invisible on the card, leaving no way to tell a genuine
+    # never-touched automation/service account apart from a real user who simply went dormant
+    # (e.g. an offboarded employee whose phone still silently refreshes an app token, which the
+    # rec text already names as a possibility). ctx.LastWorkloadActivity now surfaces the real
+    # workload history.
+    Context 'Workload-history evidence note (ctx.LastWorkloadActivity)' {
+        It 'AUTOMATION_ACCOUNT (non-admin) names the most recent recorded workload activity' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 164
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 9
+            $ctx.LastNonInteractiveSignIn = '2026-07-03'
+            $ctx.LastWorkloadActivity = '2026-01-30'
+            $ctx.DaysSinceLastWorkloadActivity = 164
+            $ctx.LastWorkloadActivitySource = 'Teams/OneDrive'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Most recently recorded M365 workload activity \(Teams/OneDrive\): 2026-01-30, 164 days ago\.'
+        }
+
+        It 'AUTOMATION_ACCOUNT (non-admin) states no workload activity has ever been recorded when LastWorkloadActivity is empty' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 400
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 3
+            $ctx.LastNonInteractiveSignIn = '2026-07-09'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'No M365 workload activity \(Exchange, Teams, OneDrive, or SharePoint\) has ever been recorded for this account\.'
+        }
+
+        It 'AUTOMATION_ACCOUNT (non-admin) hedges instead of asserting "never recorded" when ActiveUserDetail is missing' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 400
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 3
+            $ctx.LastNonInteractiveSignIn = '2026-07-09'
+            $ctx.MissingDataSources = @('ActiveUserDetail')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Workload activity history could not be verified for this account \(ActiveUserDetail data unavailable\)\.'
+            $rec.Text | Should -Not -Match 'has ever been recorded'
+        }
+
+        It 'DORMANT_ADMIN also carries the workload-history note' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+            $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+            $ctx.HasAnyActivity = $false; $ctx.HasRecentNonInteractive = $false
+            $ctx.LastWorkloadActivity = '2025-09-01'
+            $ctx.DaysSinceLastWorkloadActivity = 300
+            $ctx.LastWorkloadActivitySource = 'Exchange'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Most recently recorded M365 workload activity \(Exchange\): 2025-09-01, 300 days ago\.'
+        }
+    }
+
     It 'Fires DEVICE_ACCOUNT (not DORMANT) for device-only SKU footprint' {
         # Repro: PROTECTION UNIT control-room kiosk accounts fired DORMANT + savings.
         # Expected: DEVICE_ACCOUNT (from 028), savings=0, Confidence=Review.

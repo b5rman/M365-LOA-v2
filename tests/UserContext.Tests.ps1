@@ -308,6 +308,60 @@ Describe 'Build-UserContext' {
         }
     }
 
+    Context 'Workload last-activity history (2026-07-12, 040-Dormant AUTOMATION_ACCOUNT evidence)' {
+        It 'Leaves LastWorkloadActivity empty when ActiveUserDetail carries no activity dates' {
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData (New-MockSkuInventoryData) -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.LastWorkloadActivity | Should -Be ''
+            $ctx.DaysSinceLastWorkloadActivity | Should -Be ''
+            $ctx.LastWorkloadActivitySource | Should -Be ''
+        }
+
+        It 'Picks up a single recorded workload activity date' {
+            $utcNow = [datetime]::Parse('2026-07-12T00:00:00Z', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+            $lookups = New-MockLookups
+            $lookups.ActiveUser['user@contoso.com'] = [PSCustomObject]@{
+                'User Principal Name' = 'user@contoso.com'; 'Is Deleted' = 'False'
+                'Teams Last Activity Date' = '2026-01-30'
+            }
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups $lookups `
+                -SkuInventoryData (New-MockSkuInventoryData) -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds) -Now $utcNow
+            $ctx.LastWorkloadActivity | Should -Be '2026-01-30'
+            $ctx.DaysSinceLastWorkloadActivity | Should -Be 163
+            $ctx.LastWorkloadActivitySource | Should -Be 'Teams'
+        }
+
+        It 'Picks the MOST RECENT of several recorded workload dates, not the first field' {
+            $utcNow = [datetime]::Parse('2026-07-12T00:00:00Z', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+            $lookups = New-MockLookups
+            $lookups.ActiveUser['user@contoso.com'] = [PSCustomObject]@{
+                'User Principal Name' = 'user@contoso.com'; 'Is Deleted' = 'False'
+                'Exchange Last Activity Date'   = '2025-11-01'
+                'Teams Last Activity Date'      = '2026-01-30'
+                'OneDrive Last Activity Date'   = '2026-01-30'
+                'SharePoint Last Activity Date' = '2026-01-29'
+            }
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups $lookups `
+                -SkuInventoryData (New-MockSkuInventoryData) -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds) -Now $utcNow
+            $ctx.LastWorkloadActivity | Should -Be '2026-01-30'
+            # Tie between Teams and OneDrive on the same date -- both named, fixed field order
+            $ctx.LastWorkloadActivitySource | Should -Be 'Teams/OneDrive'
+        }
+
+        It 'Does not assert "never recorded" when ActiveUserDetail itself is missing for the user' {
+            $lookups = New-MockLookups
+            $lookups.ActiveUser = @{}
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups $lookups `
+                -SkuInventoryData (New-MockSkuInventoryData) -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.LastWorkloadActivity | Should -Be ''
+            $ctx.MissingDataSources | Should -Contain 'ActiveUserDetail'
+        }
+    }
+
     Context 'Admin detection' {
         It 'Detects admin user with roles' {
             $entra = New-MockEntraData

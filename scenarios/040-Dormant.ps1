@@ -144,6 +144,23 @@
             " This mailbox is on litigation hold -- removing the license before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which content is permanently deleted. Review the hold before any license change."
         } else { "" }
 
+        # Workload-history evidence for the three sub-tag branches below (AUTOMATION_ACCOUNT
+        # non-admin/pattern variants, DORMANT_ADMIN) -- all three fire only when
+        # -not HasAnyActivity (zero measured Email/Teams/OneDrive/SharePoint/app-usage in the
+        # report window), which is real evidence but invisible on the card: the reviewer has
+        # no way to tell "this account has never once shown a human workload signal" (a
+        # genuine automation/service account fingerprint) apart from "this is a real user who
+        # went dormant N months ago" (e.g. an offboarded employee whose phone still silently
+        # refreshes an app token -- exactly the alternative these branches already name in
+        # prose). ctx.LastWorkloadActivity surfaces whichever is true.
+        $workloadHistoryNote = if ($ctx.MissingDataSources -contains 'ActiveUserDetail') {
+            " Workload activity history could not be verified for this account (ActiveUserDetail data unavailable)."
+        } elseif ($ctx.LastWorkloadActivity) {
+            " Most recently recorded M365 workload activity ($($ctx.LastWorkloadActivitySource)): $($ctx.LastWorkloadActivity), $($ctx.DaysSinceLastWorkloadActivity) days ago."
+        } else {
+            " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
+        }
+
         # Automation account: non-interactive sign-in recent but interactive dormant
         if (-not $hasSubTag -and $ctx.HasRecentNonInteractive -and -not $ctx.HasAnyActivity -and -not $ctx.IsGuest) {
             $hasSubTag = $true
@@ -156,12 +173,12 @@
             $rec2.Category  = 'Automation Account'
             $rec2.Priority  = 38
             if ($ctx.IsAdmin) {
-                $rec2.Text = "Admin account$adminDisplay has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This may indicate a service or automation account. Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate."
+                $rec2.Text = "Admin account$adminDisplay has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This may indicate a service or automation account. Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote"
                 $rec2.Savings = 0
                 $rec2.Confidence = 'Review'
                 $rec2.Tier       = 2
             } else {
-                $rec2.Text = "User has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$holdWarningSuffix"
+                $rec2.Text = "User has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$holdWarningSuffix"
                 $rec2.Savings = $ctx.AnnualCost
                 $rec2.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
                 $rec2.Tier       = 1
@@ -173,7 +190,7 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'AUTOMATION_ACCOUNT'
             $rec2.Category   = 'Automation Account'
-            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$holdWarningSuffix"
+            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$holdWarningSuffix"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
             $rec2.Tier       = 1
@@ -192,7 +209,7 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'DORMANT_ADMIN'
             $rec2.Category   = 'Dormant Admin Review'
-            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Consider removing the admin role or reassigning the license.$holdWarningSuffix"
+            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Consider removing the admin role or reassigning the license.$workloadHistoryNote$holdWarningSuffix"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'High' }
             $rec2.Tier       = 1
