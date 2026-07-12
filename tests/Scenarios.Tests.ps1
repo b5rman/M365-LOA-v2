@@ -9311,17 +9311,18 @@ Describe 'Batch 2 -- 260-BizPremiumSecurityWaste canonical BusinessPremiumSkus r
         $rec.Savings | Should -BeGreaterThan 0
     }
 
-    It 'Matches Office_365_w/o_Teams_Bundle_Business_Premium into the BusinessPremiumSkus gate (plumbing; CSV has no price for this variant, so no positive-delta payout)' {
-        # Office_365_w/o_Teams_Bundle_Business_Premium has no M365SkuPricing.csv row (prices
-        # to 0/mo), so premPrice - stdPrice is negative and the scenario's own annualSave -le 0
-        # guard correctly returns $null -- this cannot assert a fired Recommendation without a
-        # false claim. It proves the third canonical-list entry is recognized as a Business
-        # Premium SKU (reaches Get-SkuMonthlyPrice $userBizPrem) rather than being silently
-        # excluded like it was under the old bare @('SPB') list.
+    It 'Fires BIZ_PREMIUM_WASTE for Office_365_w/o_Teams_Bundle_Business_Premium now that M365SkuPricing.csv prices it (EUR16.28/mo, same as the M365-flavored no-Teams variant)' {
+        # M365SkuPricing.csv previously had no row for this partnumber (priced to 0/mo), so
+        # premPrice - stdPrice was negative and the scenario's own annualSave -le 0 guard
+        # returned $null. A real CSP price (verified against the customer's own quote) was
+        # added, so this now behaves like its Microsoft_365_Business_Premium_(no_Teams) twin.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('Office_365_w/o_Teams_Bundle_Business_Premium')
         $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
-        { Invoke-Scenarios -Scenarios @($script:b2s260) -Context $ctx -TenantContext $script:b2Tenant } | Should -Not -Throw
+        $results = Invoke-Scenarios -Scenarios @($script:b2s260) -Context $ctx -TenantContext $script:b2Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
         $bizPremSkus = $script:b2Tenant.SkuData.BusinessPremiumSkus
         $bizPremSkus | Should -Contain 'Office_365_w/o_Teams_Bundle_Business_Premium'
     }
