@@ -1297,6 +1297,18 @@ Describe 'Get-StandaloneAppsSkus (CodeRabbit DRY finding, PR #46)' {
     }
 }
 
+Describe 'Get-StandaloneEntraP1Note (CodeRabbit DRY finding, PR #54)' {
+    It 'Returns the disclosure sentence when AAD_PREMIUM is held' {
+        $note = Get-StandaloneEntraP1Note -SkuList @('ENTERPRISEPACK', 'AAD_PREMIUM')
+        $note | Should -Match 'separate Microsoft Entra ID P1'
+        $note | Should -Match 'independent of Office 365 E3'
+    }
+
+    It 'Returns an empty string when AAD_PREMIUM is not held' {
+        Get-StandaloneEntraP1Note -SkuList @('ENTERPRISEPACK') | Should -Be ''
+    }
+}
+
 Describe 'Get-CpcFamilyFloorPrice (RC1 ord 54)' {
     BeforeAll {
         # Prime the module-scoped price table -- this Describe runs standalone.

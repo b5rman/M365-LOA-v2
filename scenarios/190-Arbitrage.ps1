@@ -103,14 +103,10 @@
                 $o365MdoAddon = $o365Net.MonthlyAddon
                 $o365E3Save = [math]::Max([decimal]0, [math]::Round(($o365Delta - $o365MdoAddon) * 12, 2))
                 if ($o365E3Save -gt 0) {
-                    # ENTERPRISEPACK never bundles Entra ID P1 (verified against Microsoft's own
-                    # licensing-service-plan-reference), so a co-held AAD_PREMIUM here is always a
-                    # genuinely separate subscription, untouched by this downgrade either way (E1
-                    # doesn't bundle it either). Mirrors 255-E3ToE1Downgrade's identical addition --
-                    # the MDO note already discloses ONE license impact; staying silent about a
-                    # second assigned license reads as an oversight (real-tenant finding, 2026-07-12).
-                    $hasStandaloneEntraP1_190 = (@($ctx.SkuList) -contains 'AAD_PREMIUM')
-                    $entraP1Note190 = if ($hasStandaloneEntraP1_190) { " This user also holds a separate Microsoft Entra ID P1 license, which is independent of Office 365 E3 and will not be affected by this downgrade." } else { "" }
+                    # Co-held standalone Entra ID P1 disclosure (real-tenant finding, 2026-07-12):
+                    # mirrors 255-E3ToE1Downgrade's identical addition via the shared Helpers.psm1
+                    # helper (DRY'd per CodeRabbit -- was near-identically duplicated here).
+                    $entraP1Note190 = Get-StandaloneEntraP1Note -SkuList $ctx.SkuList
                     $mdoNote = if ($o365MdoAddon -gt 0) {
                         " Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which E1 does not, and this user appears to be in MDO scope; the replacement MDO P1 add-on cost ($([char]0x20AC)$($o365MdoAddon.ToString('N2'))/mo) has been netted out of the savings figure below. Review whether any Safe Links / Safe Attachments / anti-phishing dependency exists before downgrading.$entraP1Note190"
                     } else {
