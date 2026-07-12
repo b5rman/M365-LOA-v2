@@ -1497,7 +1497,7 @@ function renderCopilotRoi() {
     const w   = Math.round(a.l / maxApp * 100);
     const notUsing = d.total - a.l;
     const appKey = a.name === 'Copilot Chat' ? 'Chat' : a.name;
-    const clk = notUsing > 0 ? "showCopilotAppGap(" + JSON.stringify(appKey).replace(/</g,'\\u003c') + ")" : '';
+    const clk = notUsing > 0 ? "showCopilotAppGap(" + escHtml(JSON.stringify(appKey)) + ")" : '';
     const cur = notUsing > 0 ? 'pointer' : 'default';
     const ttl = notUsing > 0 ? notUsing + ' user(s) with no ' + escHtml(a.name) + ' activity \u2014 click to view' : 'All holders active';
     return '<div class="bd-row" style="cursor:' + cur + '" onclick="' + clk + '" data-tip="' + escHtml(ttl) + '">'
@@ -1563,7 +1563,7 @@ function showCopilotAppGap(appName) {
   notUsing.sort((a,b) => (a.Name||'').localeCompare(b.Name||'')).forEach(u => {
     const activeIn = u.CpApps ? escHtml(u.CpApps).replace(/;\s*/g, ' - ') : '<span style="color:#6a6a8e">None</span>';
     const hasDetail = USERS.some(x => x.UPN === u.UPN);
-    const click = hasDetail ? 'onclick="showCopilotUserDetail(' + JSON.stringify(u.UPN||'').replace(/</g,'\\u003c') + ')"' : '';
+    const click = hasDetail ? 'onclick="showCopilotUserDetail(' + escHtml(JSON.stringify(u.UPN||'')) + ')"' : '';
     const cursor = hasDetail ? 'cursor:pointer' : 'cursor:default';
     html += '<tr style="border-bottom:1px solid rgba(255,255,255,.04);' + cursor + '" ' + (hasDetail ? 'data-tip="Click for full assessment"' : '') + ' ' + click + '>'
       + '<td style="padding:10px 12px">' + escHtml(u.Name||u.UPN) + admBadge(u.AdminPriv) + '</td>'
