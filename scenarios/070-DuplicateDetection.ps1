@@ -34,8 +34,20 @@
         $duplicateHits  = [System.Collections.Generic.List[string]]::new()
         $alreadyFlagged = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
-        foreach ($sku in $ctx.SkuList) {
-            if (-not $suiteIncludes.ContainsKey($sku)) { continue }
+        # Process the biggest held suite (most SuiteIncludes components) FIRST -- a proxy
+        # for "most durable / least likely itself redundant". Without this, a real-tenant
+        # audit found a case where a standalone SKU (e.g. Entra ID P1) got attributed to
+        # an intermediate suite (e.g. EMS) that is ALSO flagged for removal in the same
+        # rec (fully covered by an even bigger suite, e.g. M365 E3) purely because of
+        # ctx.SkuList's native ordering -- factually true but confusing, since the rec
+        # never states the redundant SKU remains independently covered by the surviving
+        # bigger suite. Sorting deterministically lets the bigger suite claim the direct
+        # Pass-1 match first; $alreadyFlagged then skips re-processing, so cost totals are
+        # unaffected -- this changes attribution wording only, never $dupCost.
+        $suiteCandidates = @($ctx.SkuList | Where-Object { $suiteIncludes.ContainsKey($_) } |
+            Sort-Object -Property @{ Expression = { $suiteIncludes[$_].Count } } -Descending)
+
+        foreach ($sku in $suiteCandidates) {
             $enabledComponents = @($suiteIncludes[$sku] | Where-Object {
                 -not $disabledPlans -or -not $disabledPlans.Contains($_)
             })

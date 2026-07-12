@@ -940,6 +940,52 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
+
+    It 'Attributes a redundant standalone SKU to the biggest held suite, not an intermediate suite that is itself flagged for removal (real-tenant audit finding, 2026-07-12)' {
+        # frlen@soapeople.com held SPE_E3 + standalone EMS + standalone AAD_PREMIUM. Both
+        # EMS and AAD_PREMIUM are redundant, but AAD_PREMIUM is ALSO directly bundled by
+        # SPE_E3 (not just transitively via EMS) -- iterating ctx.SkuList in its native
+        # order could attribute "AAD_PREMIUM included in EMS" when EMS is ALSO being
+        # flagged as "fully covered by SPE_E3" in the same rec, which is factually true
+        # but never reassures the reader that AAD_PREMIUM stays covered independently by
+        # SPE_E3 once EMS is removed. Sorting the outer loop by descending SuiteIncludes
+        # component count (SPE_E3 has 21 components, EMS has 6) makes SPE_E3 -- the
+        # durable, surviving suite -- claim the direct match first.
+        # SkuList order deliberately lists EMS (the smaller, removable suite) BEFORE
+        # SPE_E3 -- reproduces the bug (native array order determines attribution
+        # without the fix) rather than accidentally passing because the bigger suite
+        # happened to be listed first.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM', 'SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $script:tenant
+        $dup = $results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
+        $dup | Should -Not -BeNullOrEmpty
+        $dup.Text | Should -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E3\)'
+        $dup.Text | Should -Not -Match 'Microsoft Entra ID P1 \(included in Enterprise Mobility'
+        $dup.Text | Should -Match 'Enterprise Mobility \+ Security E3 \(fully covered by Microsoft 365 E3\)'
+        $dup.Metadata.FlaggedSkus | Should -Contain 'AAD_PREMIUM'
+        $dup.Metadata.FlaggedSkus | Should -Contain 'EMS'
+        # No double-count: cost = EMS (10.40) + AAD_PREMIUM (6.03) = 16.43/mo, unaffected by attribution order.
+        $dup.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'EMS') + (Get-SkuMonthlyPrice 'AAD_PREMIUM')) * 12, 2))
+    }
+
+    It 'Self-review finding: pins deterministic tie-break behavior when two held suites have EQUAL SuiteIncludes component counts (SPE_E5 and SPE_E5_CALLINGMINUTES both have 33)' {
+        # Sort-Object is a stable sort -- on a genuine tie it preserves ctx.SkuList's
+        # original relative order. This test documents that fact so a future change
+        # (e.g. adding a secondary, non-stable comparer) that broke determinism would
+        # be caught here rather than silently shipping a run-to-run-inconsistent
+        # attribution. Not a claim that this tie-break is the ONLY correct choice --
+        # just that it must stay deterministic.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $script:tenant
+        $dup = $results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
+        $dup | Should -Not -BeNullOrEmpty
+        # SPE_E5 appears first in ctx.SkuList among the two tied suites -- the stable
+        # sort preserves that ordering, so SPE_E5 claims the attribution.
+        $dup.Text | Should -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E5\)'
+        $dup.Text | Should -Not -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E5 with Calling Minutes\)'
+    }
 }
 
 # ============================================================
@@ -3342,6 +3388,74 @@ Describe 'Scenario evaluation -- 285-PurviewUnderutilized' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Tier | Should -Be 3
         $rec.Savings | Should -Be 0
+        $rec.Text | Should -Not -Match 'could not be measured' -Because 'New-ComplianceData represents a fully-measured tenant (back-compat default)'
+    }
+
+    It '2026-07-12 real-tenant audit finding: names retention policies as unmeasured instead of asserting a confirmed zero when retention collection specifically failed' {
+        $ctx = New-E5ComplianceContext
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-ComplianceData @{
+            DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' }
+        $rec | Should -Not -BeNullOrEmpty
+        # Self-review caught the first version of this fix asserting "0 retention" as a
+        # confirmed fact and then, in the very next sentence, retracting that exact zero
+        # as unconfirmed -- a genuine self-contradiction. The corrected text never
+        # asserts a zero for a part that didn't load in the first place.
+        $rec.Text | Should -Match 'retention unmeasured'
+        $rec.Text | Should -Not -Match '0 retention'
+        $rec.Text | Should -Match '0 DLP'
+        $rec.Text | Should -Match '0 labels'
+        $rec.Text | Should -Match 'Verify actual deployment for the unmeasured signal'
+        $rec.Savings | Should -Be 0
+    }
+
+    It 'Self-review LOW finding: names DLP policies (not retention) as unmeasured when DLP collection specifically failed' {
+        $ctx = New-E5ComplianceContext
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-ComplianceData @{
+            DlpPoliciesLoaded = $false; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'DLP unmeasured'
+        $rec.Text | Should -Not -Match '0 DLP'
+        $rec.Text | Should -Match '0 labels'
+        $rec.Text | Should -Match '0 retention'
+    }
+
+    It 'Self-review LOW finding: names sensitivity labels (not DLP/retention) as unmeasured when label collection specifically failed' {
+        $ctx = New-E5ComplianceContext
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-ComplianceData @{
+            DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $true
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'labels unmeasured'
+        $rec.Text | Should -Not -Match '0 labels'
+        $rec.Text | Should -Match '0 DLP'
+        $rec.Text | Should -Match '0 retention'
+    }
+
+    It 'Self-review LOW finding: multi-part join names BOTH unmeasured signals when two of three collections fail simultaneously' {
+        $ctx = New-E5ComplianceContext
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-ComplianceData @{
+            DlpPoliciesLoaded = $false; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'DLP unmeasured'
+        $rec.Text | Should -Match 'retention unmeasured'
+        $rec.Text | Should -Not -Match '0 DLP'
+        $rec.Text | Should -Not -Match '0 retention'
+        $rec.Text | Should -Match '0 labels'
     }
 
     It 'Fires PURVIEW_DLP_OVERLAP when only E3-level DLP deployed tenant-wide' {
@@ -4238,6 +4352,64 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
             $review | Should -Not -BeNullOrEmpty
             $review.Savings | Should -Be 0
             $review.Confidence | Should -Be 'Review'
+        }
+
+        It '2026-07-12 real-tenant audit finding: demotes to Review/Savings=0 when retention-policy collection specifically failed, even though Loaded=true and DLP/labels genuinely measured empty' {
+            $ctx = New-Biz260PurviewCtx
+            $tenant = New-Biz260Tenant
+            $tenant.ComplianceData = @{
+                Loaded = $true; HasAnyPurviewConfig = $false; DlpPolicyCount = 0; DlpHasE5Coverage = $false
+                DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+            $purview = $results | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_WASTE' }
+            $purview | Should -Not -BeNullOrEmpty
+            $purview.Confidence | Should -Be 'Review'
+            $purview.Savings | Should -Be 0
+            $purview.Text | Should -Match 'retention policies.*could not be measured'
+            $purview.Text | Should -Not -Match 'DLP policies, sensitivity labels, retention policies' -Because 'DLP and labels genuinely WERE measured -- only retention specifically failed'
+            $purview.Text | Should -Not -Match '\(0 DLP policies, 0 sensitivity labels, 0 retention policies\)' -Because 'retention specifically was never confirmed zero'
+        }
+
+        It 'Back-compat: a ComplianceData hashtable with no opinion on the three sub-flags (pre-fix shape) is still treated as fully measured' {
+            $ctx = New-Biz260PurviewCtx
+            $tenant = New-Biz260Tenant
+            $tenant.ComplianceData = @{
+                Loaded = $true; HasAnyPurviewConfig = $false; DlpPolicyCount = 0; DlpHasE5Coverage = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+            $purview = $results | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_WASTE' }
+            $purview.Confidence | Should -Be 'Medium'
+            $purview.Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Self-review HIGH finding: a genuinely CONFIRMED positive Purview reading (HasAnyPurviewConfig=true) is reported correctly even when an unrelated sub-collection (retention) failed to load -- must NOT be overridden into "could not be measured"' {
+            $ctx = New-Biz260PurviewCtx
+            $tenant = New-Biz260Tenant
+            $tenant.ComplianceData = @{
+                Loaded = $true; HasAnyPurviewConfig = $true; DlpHasE5Coverage = $true
+                DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+            # DlpHasE5Coverage=true means Purview genuinely IS deployed with E5 workloads --
+            # per the file's own design, this is "no finding (justified)", not a phantom
+            # BIZ_PURVIEW_WASTE "could not be measured" nudge.
+            $results | Where-Object { $_.Tag -in @('BIZ_PURVIEW_WASTE', 'BIZ_PURVIEW_REVIEW') } | Should -BeNullOrEmpty
+        }
+
+        It 'Self-review HIGH finding: BIZ_PURVIEW_REVIEW (confirmed E3-only DLP) still fires correctly when an unrelated sub-collection (retention) failed to load' {
+            $ctx = New-Biz260PurviewCtx
+            $tenant = New-Biz260Tenant
+            $tenant.ComplianceData = @{
+                Loaded = $true; HasAnyPurviewConfig = $true; DlpHasE5Coverage = $false
+                DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+            $review = $results | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_REVIEW' }
+            $review | Should -Not -BeNullOrEmpty
+            $review.Savings | Should -Be 0
+            $waste = $results | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_WASTE' }
+            $waste | Should -BeNullOrEmpty -Because 'a confirmed positive Purview reading must never be reclassified as unmeasured'
         }
     }
 }

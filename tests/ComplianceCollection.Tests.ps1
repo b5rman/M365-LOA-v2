@@ -29,12 +29,18 @@ Describe 'Get-CompliancePosture' {
             $result = Get-CompliancePosture -ConnectionState $cs -SkipCompliance
             foreach ($k in @('DlpHasE3Coverage','DlpHasE5Coverage','DlpHasE3Any','DlpHasE5Any',
                              'DlpE3Workloads','DlpE5Workloads','DlpE3ScopedWorkloads','DlpE5ScopedWorkloads',
-                             'DlpUserScope','DlpGroupScopeCount','DlpGroupsResolved')) {
+                             'DlpUserScope','DlpGroupScopeCount','DlpGroupsResolved',
+                             'DlpPoliciesLoaded','SensitivityLabelsLoaded','RetentionPoliciesLoaded')) {
                 $result.ContainsKey($k) | Should -BeTrue -Because "$k must be present on the empty result"
             }
             $result.DlpHasE5Coverage | Should -Be $false
             $result.DlpUserScope     | Should -BeOfType [hashtable]
             $result.DlpE5Workloads   | Should -Be ''
+            # -SkipCompliance genuinely never ran any of the three collections -- all three
+            # sub-flags must read as not-loaded, not just the overall Loaded flag.
+            $result.DlpPoliciesLoaded       | Should -Be $false
+            $result.SensitivityLabelsLoaded | Should -Be $false
+            $result.RetentionPoliciesLoaded | Should -Be $false
         }
 
         # Connect-LOA always returns ClientId/TenantId/CertificateThumbprint keys,
@@ -105,6 +111,31 @@ Describe 'Get-CompliancePosture' {
 
                 $result.Loaded | Should -Be $false
                 Should -Invoke Get-DlpCompliancePolicy -Times 0 -Exactly
+            }
+
+            It '2026-07-12 real-tenant audit finding: a failed Get-RetentionCompliancePolicy call (RBAC role gap) reports Loaded=true but RetentionPoliciesLoaded=false, distinct from the other two collections which succeeded' {
+                Mock Connect-IPPSSession { }   # overall connection succeeds
+                Mock Get-RetentionCompliancePolicy { throw "The term 'Get-RetentionCompliancePolicy' is not recognized as a name of a cmdlet, function, script file, or executable program." }
+
+                $cs = @{ ClientId = 'c'; TenantId = 't'; CertificateThumbprint = 'x' }
+                $result = Get-CompliancePosture -ConnectionState $cs -WarningAction SilentlyContinue
+
+                $result.Loaded                   | Should -Be $true
+                $result.DlpPoliciesLoaded        | Should -Be $true
+                $result.SensitivityLabelsLoaded  | Should -Be $true
+                $result.RetentionPoliciesLoaded  | Should -Be $false
+                $result.RetentionPolicyCount     | Should -Be 0
+            }
+
+            It 'All three sub-flags read true when every collection succeeds' {
+                Mock Connect-IPPSSession { }
+
+                $cs = @{ ClientId = 'c'; TenantId = 't'; CertificateThumbprint = 'x' }
+                $result = Get-CompliancePosture -ConnectionState $cs -WarningAction SilentlyContinue
+
+                $result.DlpPoliciesLoaded       | Should -Be $true
+                $result.SensitivityLabelsLoaded | Should -Be $true
+                $result.RetentionPoliciesLoaded | Should -Be $true
             }
         }
     }
