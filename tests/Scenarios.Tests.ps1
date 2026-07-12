@@ -2989,6 +2989,35 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $rescue[0].Text | Should -Not -Match '100 GB mailbox'
     }
 
+    It 'FRONTLINE_RESCUE cap boundary: still names Business Basic at exactly 250 seats, falls back to E1 at 251 (CodeRabbit boundary-coverage finding)' {
+        $newBoundaryCtx = {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx
+        }
+        $atCapTenant = New-TestTenantContext
+        $atCapTenant.TenantFamily = 'Business'
+        $atCapTenant.CombinedArbitrageSeats = 250
+        $resAtCap = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context (& $newBoundaryCtx) -TenantContext $atCapTenant
+        $rescueAtCap = @($resAtCap | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })
+        $rescueAtCap.Count | Should -Be 1
+        $rescueAtCap[0].Text | Should -Match '100 GB mailbox \+ 50 GB archive'
+
+        $overCapTenant = New-TestTenantContext
+        $overCapTenant.TenantFamily = 'Business'
+        $overCapTenant.CombinedArbitrageSeats = 251
+        $resOverCap = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context (& $newBoundaryCtx) -TenantContext $overCapTenant
+        $rescueOverCap = @($resOverCap | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })
+        $rescueOverCap.Count | Should -Be 1
+        $rescueOverCap[0].Text | Should -Match '50 GB mailbox \+ 50 GB archive'
+        $rescueOverCap[0].Text | Should -Not -Match '100 GB mailbox'
+    }
+
     It 'Fires FRONTLINE_BLOCKED for user with Office activated on 2+ devices' {
         $ctx = New-BaseUserContext
         $ctx.HasAnyActivity = $true
@@ -6905,6 +6934,24 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite extended' {
         $tenant.CombinedArbitrageSeats = $null
         $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Business Premium leg cap boundary: still fires at exactly 250 seats, does NOT fire at 251 (CodeRabbit boundary-coverage finding)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_F1', 'THREAT_INTELLIGENCE')
+        $ctx.MonthlyCost = 25; $ctx.AnnualCost = 300
+
+        $atCapTenant = New-TestTenantContext
+        $atCapTenant.TenantFamily = 'Business'
+        $atCapTenant.CombinedArbitrageSeats = 250
+        $resAtCap = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $atCapTenant
+        ($resAtCap | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }) | Should -Not -BeNullOrEmpty
+
+        $overCapTenant = New-TestTenantContext
+        $overCapTenant.TenantFamily = 'Business'
+        $overCapTenant.CombinedArbitrageSeats = 251
+        $resOverCap = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $overCapTenant
+        ($resOverCap | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }) | Should -BeNullOrEmpty
     }
 }
 
@@ -12862,6 +12909,39 @@ Describe 'Review 2026-07 -- 278/279 bundle-vs-standalone collision (S3)' {
         $recOver | Should -Not -BeNullOrEmpty
         $recOver.Text | Should -Match 'F3 or O365 E1'
         $recOver.Text | Should -Not -Match 'Business Basic'
+    }
+
+    It 'STANDALONE_APPS cap boundary: still names Business Basic at exactly 250 seats, falls back to E1 at 251 (CodeRabbit boundary-coverage finding)' {
+        $ctx = New-BundleCollisionCtx
+        $ctx.SkuList = @('OFFICESUBSCRIPTION')
+
+        $atCapTenant = New-TestTenantContext
+        $atCapTenant.TenantFamily = 'Business'
+        $atCapTenant.CombinedArbitrageSeats = 250
+        $resAtCap = Invoke-Scenarios -Scenarios @($script:c279) -Context $ctx -TenantContext $atCapTenant
+        $recAtCap = $resAtCap | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }
+        $recAtCap.Text | Should -Match 'Business Basic or F3'
+
+        $overCapTenant = New-TestTenantContext
+        $overCapTenant.TenantFamily = 'Business'
+        $overCapTenant.CombinedArbitrageSeats = 251
+        $resOverCap = Invoke-Scenarios -Scenarios @($script:c279) -Context $ctx -TenantContext $overCapTenant
+        $recOverCap = $resOverCap | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }
+        $recOverCap.Text | Should -Match 'F3 or O365 E1'
+        $recOverCap.Text | Should -Not -Match 'Business Basic'
+    }
+
+    It 'STANDALONE_APPS falls back to E1 when CombinedArbitrageSeats is present but $null (null-safety hardening, CodeRabbit coverage finding)' {
+        $ctx = New-BundleCollisionCtx
+        $ctx.SkuList = @('OFFICESUBSCRIPTION')
+        $nullSeatTenant = New-TestTenantContext
+        $nullSeatTenant.TenantFamily = 'Business'
+        $nullSeatTenant.CombinedArbitrageSeats = $null
+        $results = Invoke-Scenarios -Scenarios @($script:c279) -Context $ctx -TenantContext $nullSeatTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'F3 or O365 E1'
+        $rec.Text | Should -Not -Match 'Business Basic'
     }
 }
 

@@ -395,6 +395,14 @@ function Get-TenantFamilyInfo {
     $entPattern = 'SPE_E[35]|SPE_F|M365_F1|ENTERPRISEPACK|ENTERPRISEPREMIUM|ENTERPRISEWITHSCAL|STANDARDPACK|DESKLESSPACK|OFFICESUBSCRIPTION'
     $premiumSuites = if ($SkuData -and $SkuData.ContainsKey('PremiumSuites')) { @($SkuData.PremiumSuites) } else { @() }
     $aliases = if ($SkuData -and $SkuData.ContainsKey('PlanCapabilityAliases')) { $SkuData.PlanCapabilityAliases } else { @{} }
+    # entPattern's 'SPE_F' alternative also matches the F5 Security/Compliance ADD-ON
+    # bundles (SPE_F5_SEC/SPE_F5_SECCOMP/SPE_F5_COMP) -- these are layered on top of a
+    # base F1/F3 license, not their own trigger-family seats, so counting their consumed
+    # units into EntFamilyConsumed would double-count the same users (CodeRabbit finding,
+    # PR #53). $SkuData.AddOnBundles is the existing canonical add-on list (single source
+    # of truth, mirrors M365SkuData.json's addOnBundles array) -- reused here rather than
+    # a new literal list.
+    $addOnBundles = if ($SkuData -and $SkuData.ContainsKey('AddOnBundles')) { @($SkuData.AddOnBundles) } else { @() }
     # Single Business-family pattern for BOTH the family flag and the 300-cap seat count.
     # '^MICROSOFT_365_ ?BUSINESS' covers the EEA no-Teams variants including the
     # space-bearing 'Microsoft_365_ Business_...' spelling present in M365SkuData.json.
@@ -434,7 +442,16 @@ function Get-TenantFamilyInfo {
         $canonicalPn = if ($aliases.ContainsKey($pn)) { [string]$aliases[$pn] } else { $pn }
         $isEnterpriseSku = [bool]($pn -match $entPattern -or $canonicalPn -match $entPattern -or
             ($premiumSuites -contains $pn) -or ($premiumSuites -contains $canonicalPn))
-        if ($isEnterpriseSku) { $hasEnterprise = $true; $entFamilyConsumed += $consumed }
+        if ($isEnterpriseSku) {
+            $hasEnterprise = $true
+            # $hasEnterprise classification is unaffected by an add-on-only holding (still
+            # real evidence of an Enterprise-family relationship) -- only the numeric seat
+            # SUM excludes add-on bundles, since they ride on top of a base license's seats
+            # rather than representing their own trigger-family population.
+            if (-not (($addOnBundles -contains $pn) -or ($addOnBundles -contains $canonicalPn))) {
+                $entFamilyConsumed += $consumed
+            }
+        }
         if ($pn -match $bizPattern -or $canonicalPn -match $bizPattern) {
             $hasBusiness = $true
             $bizConsumed += $consumed
@@ -459,6 +476,28 @@ function Get-TenantFamilyInfo {
         CombinedArbitrageSeats = ($bizConsumed + $entFamilyConsumed)
         MatchedBusinessSkus    = $matchedBizSkus.ToArray()
     }
+}
+
+function Get-CombinedArbitrageSeats {
+    <#
+    .SYNOPSIS
+        Null-safe CombinedArbitrageSeats read with the shared over-cap sentinel default --
+        single source of truth for 080/195/279's 250-seat Business-family cap gate reads
+        (CodeRabbit DRY finding, PR #53 -- the same read was duplicated verbatim across all
+        three scenario files, risking silent divergence between them).
+    .DESCRIPTION
+        ContainsKey ALONE is not enough -- PowerShell's -le/-gt comparisons treat a
+        present-but-$null value as satisfying most comparisons, which would open the risky
+        Business-family branch instead of closing it. Requires a non-null value before
+        trusting it; falls back to 999 (an unambiguously over-cap sentinel) otherwise, so a
+        tenant whose $TenantContext is missing this key -- or was built by test/legacy code
+        that predates it -- gets the SAFE (gate-closed) default rather than an open one.
+    #>
+    param([hashtable]$Tenant)
+    if ($Tenant.ContainsKey('CombinedArbitrageSeats') -and $null -ne $Tenant.CombinedArbitrageSeats) {
+        return $Tenant.CombinedArbitrageSeats
+    }
+    return 999
 }
 
 function Get-CpcFamilyFloorPrice {
@@ -1560,6 +1599,7 @@ Export-ModuleMember -Function @(
     'Get-CpcFamilyFloorPrice',
     'Get-StandaloneAppsSkus',
     'Get-TenantFamilyInfo',
+    'Get-CombinedArbitrageSeats',
     'Test-PbiPremiumCapacitySku',
     'Test-HasPstnEvidence',
     'Get-ComplianceNettingAddon',

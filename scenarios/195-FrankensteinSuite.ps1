@@ -36,10 +36,7 @@
         # branches further down are lateral moves WITHIN a Business-family SKU the user
         # already holds, so they carry no seat-cap risk and are left ungated) (seat-cap
         # protection sweep, 2026-07-12).
-        # ContainsKey ALONE is not enough -- PowerShell's -le treats a present-but-$null
-        # value as satisfying the comparison ($null -le 250 -> $true), which would open the
-        # risky branch instead of closing it. Require a non-null value too.
-        $combinedArbitrageSeats = if ($tenant.ContainsKey('CombinedArbitrageSeats') -and $null -ne $tenant.CombinedArbitrageSeats) { $tenant.CombinedArbitrageSeats } else { 999 }
+        $combinedArbitrageSeats = Get-CombinedArbitrageSeats -Tenant $tenant
         $crossFamilyNote = "Note: Business and Enterprise licenses can coexist but require coordination - 300-seat Business cap, separate app deployment channels, and endpoint configuration alignment apply. Consult your Microsoft partner."
 
         # -- Frankenstein Frontline - F-series base + expensive add-ons exceeding suite cost --

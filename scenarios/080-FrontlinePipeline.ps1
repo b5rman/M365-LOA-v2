@@ -69,10 +69,7 @@
                 # combined Business-family footprint past the 300-seat cap; fall back to the
                 # always-available Enterprise-family E1 target instead (seat-cap protection
                 # sweep, 2026-07-12).
-                # ContainsKey ALONE is not enough -- PowerShell's -le treats a present-but-$null
-                # value as satisfying the comparison ($null -le 250 -> $true), which would open
-                # the risky branch instead of closing it. Require a non-null value too.
-                $combinedArbitrageSeats = if ($tenant.ContainsKey('CombinedArbitrageSeats') -and $null -ne $tenant.CombinedArbitrageSeats) { $tenant.CombinedArbitrageSeats } else { 999 }
+                $combinedArbitrageSeats = Get-CombinedArbitrageSeats -Tenant $tenant
                 if ($tenantFamily -ne 'Enterprise' -and $combinedArbitrageSeats -le 250) {
                     $rescueSku = "O365_BUSINESS_ESSENTIALS"
                 } else {

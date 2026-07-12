@@ -56,10 +56,7 @@
         # always-available Enterprise-family targets instead (seat-cap protection sweep,
         # 2026-07-12). Savings is always 0 on this informational review, so no dollar
         # figure rides on this -- only the wording's factual accuracy.
-        # ContainsKey ALONE is not enough -- PowerShell's -le/-gt treat a present-but-$null
-        # value as satisfying most comparisons, which would open the risky branch instead
-        # of closing it. Require a non-null value too.
-        $combinedArbitrageSeats = if ($tenant.ContainsKey('CombinedArbitrageSeats') -and $null -ne $tenant.CombinedArbitrageSeats) { $tenant.CombinedArbitrageSeats } else { 999 }
+        $combinedArbitrageSeats = Get-CombinedArbitrageSeats -Tenant $tenant
         $standaloneTarget = if ($tenantFamily -eq 'Enterprise' -or $combinedArbitrageSeats -gt 250) { "F3 or O365 E1" } else { "Business Basic or F3" }
 
         # RC6 ord 89: identical shape to 190-Arbitrage's ord-66 fix -- the gate is

@@ -1577,6 +1577,16 @@ Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 
             $info.SpeE3Consumed | Should -Be 20   # unchanged: still SPE_E3-literal only
         }
 
+        It 'Excludes F5 Security/Compliance add-on bundles (SPE_F5_SEC/SECCOMP/COMP) from the seat sum -- they ride on the same base F-series seats, not their own trigger population (CodeRabbit finding, PR #53)' {
+            # A user holds SPE_F1 (base) PLUS SPE_F5_SEC (add-on, layered on top) -- the
+            # SAME 40 real users, not 80. entPattern's 'SPE_F' alternative matches both
+            # partnumbers, so a naive sum would double-count every one of them.
+            $subs = @((New-SubSku 'SPE_F1' 40), (New-SubSku 'SPE_F5_SEC' 40), (New-SubSku 'SPB' 10))
+            $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+            $info.EntFamilyConsumed | Should -Be 40
+            $info.CombinedArbitrageSeats | Should -Be 50
+        }
+
         It 'Does not double-count: EntFamilyConsumed for an SPE_E3-only tenant equals the old narrow sum exactly (regression parity)' {
             # Reproduces the pre-existing 'Counts MICROSOFT365_E3...' fixture's total via
             # the new formula to prove no behavior drift when only the narrow three SKUs
@@ -1585,5 +1595,26 @@ Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 
             $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
             $info.CombinedArbitrageSeats | Should -Be 840
         }
+    }
+}
+
+Describe 'Get-CombinedArbitrageSeats (CodeRabbit DRY finding, PR #53 -- single source of truth for 080/195/279)' {
+    It 'Returns the tenant value when present and non-null' {
+        Get-CombinedArbitrageSeats -Tenant @{ CombinedArbitrageSeats = 50 } | Should -Be 50
+    }
+
+    It 'Returns the over-cap sentinel (999) when the key is absent' {
+        Get-CombinedArbitrageSeats -Tenant @{} | Should -Be 999
+    }
+
+    It 'Returns the over-cap sentinel (999) when the key is present but $null (null-safety hardening)' {
+        # ContainsKey alone is $true here -- PowerShell's -le/-gt treat $null as
+        # satisfying most comparisons, so a naive ContainsKey-only default would have let
+        # this open the risky branch instead of closing it.
+        Get-CombinedArbitrageSeats -Tenant @{ CombinedArbitrageSeats = $null } | Should -Be 999
+    }
+
+    It 'Returns 0 correctly (falsy-but-valid value is not mistaken for missing)' {
+        Get-CombinedArbitrageSeats -Tenant @{ CombinedArbitrageSeats = 0 } | Should -Be 0
     }
 }
