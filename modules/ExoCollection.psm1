@@ -33,7 +33,7 @@ function Get-ExoData {
     if (-not $ExoConnected) {
         if ($SkipEXO) {
             Write-Host "  MDO policy coverage skipped (-SkipEXO)." -ForegroundColor DarkGray
-            if ($SkippedWarnings) { [void]$SkippedWarnings.Add("MDO policy coverage - skipped (-SkipEXO)") }
+            if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO policy coverage - skipped (-SkipEXO)") }
         } else {
             Write-Host "  MDO policy coverage skipped (EXO not connected)." -ForegroundColor DarkGray
         }
@@ -248,7 +248,7 @@ function Get-ExoData {
     } catch {
         Write-Log "MDO Built-in Protection evaluation failed" -Level ERROR -ErrorRecord $_
         Write-Warning "    MDO Built-in Protection failed: $($_.Exception.Message)"
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Built-in Protection - $($_.Exception.Message)") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Built-in Protection - $($_.Exception.Message)") }
     }
 
     # ── 2) Preset security policy rules ──
@@ -273,7 +273,7 @@ function Get-ExoData {
         }
     } catch {
         Write-Log "MDO Preset Security Policy evaluation failed" -Level ERROR -ErrorRecord $_
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Preset Security Policies - $($_.Exception.Message)") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Preset Security Policies - $($_.Exception.Message)") }
     }
 
     # ── 3) Custom Safe Links rules ──
@@ -293,7 +293,7 @@ function Get-ExoData {
         }
     } catch {
         Write-Log "MDO Safe Links evaluation failed" -Level ERROR -ErrorRecord $_
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Safe Links rules - $($_.Exception.Message)") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Safe Links rules - $($_.Exception.Message)") }
     }
 
     # ── 4) Custom Safe Attachments rules ──
@@ -313,7 +313,7 @@ function Get-ExoData {
         }
     } catch {
         Write-Log "MDO Safe Attachments evaluation failed" -Level ERROR -ErrorRecord $_
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Safe Attachments rules - $($_.Exception.Message)") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Safe Attachments rules - $($_.Exception.Message)") }
     }
 
     # ── 5) Custom Anti-Phishing rules ──
@@ -333,7 +333,7 @@ function Get-ExoData {
         }
     } catch {
         Write-Log "MDO Anti-Phishing evaluation failed" -Level ERROR -ErrorRecord $_
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Anti-Phishing rules - $($_.Exception.Message)") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Anti-Phishing rules - $($_.Exception.Message)") }
     }
 
     # ── Convert SMTP coverage to UPN-keyed coverage ──

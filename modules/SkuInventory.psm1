@@ -175,7 +175,7 @@ function Get-TenantSkuInventory {
         Write-Host "  Pricing gaps: $($_pricingGaps.Count) paid SKU(s) missing from M365SkuPricing.csv" -ForegroundColor Yellow
         foreach ($gap in $_pricingGaps) { Write-Host "    $gap" -ForegroundColor Yellow }
         Write-Log "Pricing coverage gaps: $($_pricingGaps -join '; ')" -Level WARN
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("$($_pricingGaps.Count) paid SKU(s) missing from M365SkuPricing.csv") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("$($_pricingGaps.Count) paid SKU(s) missing from M365SkuPricing.csv") }
     }
 
     # -- Cloud PC usage --
@@ -195,7 +195,7 @@ function Get-TenantSkuInventory {
         } catch {
             Write-Host "    Cloud PC service not available - skipping ($($_.Exception.Message))" -ForegroundColor Yellow
             Write-Log "Cloud PC pre-flight failed" -Level WARN -ErrorRecord $_
-            if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud PC usage - Virtual Endpoint service not available") }
+            if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud PC usage - Virtual Endpoint service not available") }
         }
 
         if ($provisionedCloudPCs.Count -gt 0) {
@@ -360,7 +360,7 @@ function Get-TenantSkuInventory {
     } catch {
         Write-Log "Subscription lifecycle retrieval failed" -Level ERROR -ErrorRecord $_
         Write-Warning "  Could not retrieve subscription lifecycle: $($_.Exception.Message)"
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Subscription lifecycle - $($_.Exception.Message)") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Subscription lifecycle - $($_.Exception.Message)") }
     }
 
     # -- Cloud Licensing API (beta) --
@@ -414,7 +414,7 @@ function Get-TenantSkuInventory {
                         # Non-fatal (allotment data itself loaded), but never silent: an empty
                         # waiting-members list must be distinguishable from a failed fetch.
                         Write-Log "Cloud Licensing waitingMembers fetch failed for allotment $allotId -- waiting-member data is incomplete" -Level WARN -ErrorRecord $_
-                        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud Licensing waitingMembers (allotment $allotId) - $($_.Exception.Message)") }
+                        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud Licensing waitingMembers (allotment $allotId) - $($_.Exception.Message)") }
                     }
                 }
             }
@@ -440,7 +440,7 @@ function Get-TenantSkuInventory {
             # populated from $clAssignmentErrors -- on a failed fetch an empty column would
             # otherwise read as "no errors" when the truth is "could not check".
             Write-Log "Cloud Licensing assignmentErrors fetch failed -- the per-user 'Cloud License Errors' column may be incomplete for this run" -Level WARN -ErrorRecord $_
-            if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud Licensing assignmentErrors - $($_.Exception.Message)") }
+            if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud Licensing assignmentErrors - $($_.Exception.Message)") }
         }
         $cloudLicensingLoaded = $true
         $trialCount = @($cloudLicensingData.GetEnumerator() | Where-Object { $_.Value.IsTrial }).Count
@@ -448,7 +448,7 @@ function Get-TenantSkuInventory {
     } catch {
         Write-Log "Cloud Licensing API not available" -Level WARN -ErrorRecord $_
         Write-Warning "  Cloud Licensing API not available: $($_.Exception.Message)"
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud Licensing API (beta) - $($_.Exception.Message)") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud Licensing API (beta) - $($_.Exception.Message)") }
     }
 
     # -- [5/12] Users --
@@ -512,7 +512,7 @@ function Get-TenantSkuInventory {
     } catch {
         Write-Log "Failed to retrieve beta user data" -Level ERROR -ErrorRecord $_
         Write-Warning "  Could not retrieve beta user data: $($_.Exception.Message)"
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Sign-in activity & license assignment - $($_.Exception.Message)") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Sign-in activity & license assignment - $($_.Exception.Message)") }
     }
 
     # -- Group license inventory --
@@ -701,13 +701,13 @@ function Get-TenantSkuInventory {
                 }
                 Write-Log "Mailbox type retrieval failed" -Level ERROR -ErrorRecord $_
                 Write-Warning "  Could not retrieve mailbox types: $($_.Exception.Message)"
-                if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Mailbox types (EXO) - $($_.Exception.Message)") }
+                if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Mailbox types (EXO) - $($_.Exception.Message)") }
                 break exoMbxRetry
             }
         }
     } else {
         Write-Host "`n[7/12] Mailbox types - skipped (EXO not connected)." -ForegroundColor DarkGray
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Mailbox types & Litigation Hold - skipped") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Mailbox types & Litigation Hold - skipped") }
     }
 
     return @{
