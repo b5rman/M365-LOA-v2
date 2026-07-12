@@ -1534,4 +1534,56 @@ Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 
         { $script:mfInfo = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData } | Should -Not -Throw
         $script:mfInfo.SpeE3Consumed | Should -Be 10
     }
+
+    Context 'CombinedArbitrageSeats covers the full Enterprise-family population (seat-cap protection sweep, 2026-07-12, adversarial review finding)' {
+        # Before this fix, CombinedArbitrageSeats = BizFamilyConsumed + StdpackConsumed +
+        # SpeE3Consumed + AppsEntConsumed -- Business seats plus ONLY the three literal
+        # SKUs 190-Arbitrage's per-SKU paths key off of. 080-FrontlinePipeline's
+        # premium-suite rescue (SPE_E5/ENTERPRISEPACK/ENTERPRISEPREMIUM included) and
+        # 195-FrankensteinSuite's F-series leg (SPE_F1/DESKLESSPACK/M365_F1 -- NONE of
+        # which the narrow sum ever counted) reused that same total, so a tenant whose
+        # Enterprise-family seats sat entirely outside those three SKUs sailed through the
+        # 250-seat gate at a near-zero count.
+        It 'Counts SPE_E5 seats into CombinedArbitrageSeats (previously invisible to it -- 080''s actual trigger population)' {
+            $subs = @((New-SubSku 'SPE_E5' 5000), (New-SubSku 'SPB' 10))
+            $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+            $info.TenantFamily | Should -Be 'Mixed'
+            # Old formula would have read 10 (just the SPB seats) -- the exact gap that let
+            # 080 steer every archive-bearing user on this tenant onto Business Basic.
+            $info.CombinedArbitrageSeats | Should -Be 5010
+            $info.CombinedArbitrageSeats | Should -BeGreaterThan 250 -Because 'the 080 FRONTLINE_RESCUE Business Basic path must close on this tenant'
+        }
+
+        It 'Counts ENTERPRISEPACK/ENTERPRISEPREMIUM seats into CombinedArbitrageSeats' {
+            $subs = @((New-SubSku 'ENTERPRISEPACK' 3000), (New-SubSku 'ENTERPRISEPREMIUM' 2000), (New-SubSku 'SPB' 10))
+            $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+            $info.CombinedArbitrageSeats | Should -Be 5010
+        }
+
+        It 'Counts F-series (SPE_F1/DESKLESSPACK/M365_F1) seats into CombinedArbitrageSeats (previously counted ZERO -- 195''s entire trigger population)' {
+            $subs = @((New-SubSku 'SPE_F1' 5000), (New-SubSku 'SPB' 10))
+            $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+            # Old formula counted F-series in none of Stdpack/SpeE3/AppsEnt -- would have
+            # read 10 (just SPB), the exact gap that let 195 offer Business Premium
+            # consolidation to every F-series+add-on user on this tenant.
+            $info.CombinedArbitrageSeats | Should -Be 5010
+            $info.CombinedArbitrageSeats | Should -BeGreaterThan 250 -Because 'the 195 FRANKENSTEIN_FRONTLINE Business Premium leg must close on this tenant'
+        }
+
+        It 'Exposes EntFamilyConsumed as the full Enterprise-family sum, independent of the three narrow per-SKU counters' {
+            $subs = @((New-SubSku 'SPE_E5' 100), (New-SubSku 'SPE_F1' 50), (New-SubSku 'SPE_E3' 20))
+            $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+            $info.EntFamilyConsumed | Should -Be 170
+            $info.SpeE3Consumed | Should -Be 20   # unchanged: still SPE_E3-literal only
+        }
+
+        It 'Does not double-count: EntFamilyConsumed for an SPE_E3-only tenant equals the old narrow sum exactly (regression parity)' {
+            # Reproduces the pre-existing 'Counts MICROSOFT365_E3...' fixture's total via
+            # the new formula to prove no behavior drift when only the narrow three SKUs
+            # are present (byte-identical CombinedArbitrageSeats to before this fix).
+            $subs = @((New-SubSku 'SPE_E3' 30), (New-SubSku 'MICROSOFT365_E3' 800), (New-SubSku 'SPB' 10))
+            $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+            $info.CombinedArbitrageSeats | Should -Be 840
+        }
+    }
 }

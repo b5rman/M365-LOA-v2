@@ -283,6 +283,12 @@ $TenantContext = @{
     AppsEntToBizEligible = ($_appsEntConsumed -gt 0 -and $_combinedArbitrageSeats -le 250)
     BusinessFamilySeatInfo = "$($_bizFamilyConsumed)/300"
     BusinessFamilyConsumed = $_bizFamilyConsumed
+    # Raw combined cross-family seat count (Business-family seats + every arbitrage source
+    # SKU) -- exposed alongside the three pre-derived eligibility booleans above so scenarios
+    # whose Business-tier target ISN'T keyed to one of those three specific source SKUs
+    # (080-FrontlinePipeline's premium-suite rescue, 195-FrankensteinSuite's F-series->SPB
+    # leg) can apply the same 250-seat cap inline instead of duplicating the derivation.
+    CombinedArbitrageSeats = $_combinedArbitrageSeats
     # Power BI Premium Capacity
     HasPbiPremiumCapacity = $_hasPbiPremiumCapacity
     # B2B guest coverage

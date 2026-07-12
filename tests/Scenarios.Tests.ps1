@@ -2932,13 +2932,61 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $rescueE1[0].Text | Should -Match '50 GB mailbox \+ 50 GB archive'
 
         # Business tenant -> rescue target Business Basic: 100 GB primary since summer 2026.
+        # CombinedArbitrageSeats explicitly under the 250-seat cap (seat-cap protection
+        # sweep, 2026-07-12) -- this test is about mailbox-quota wording, not the cap itself.
         $bizTenant = New-TestTenantContext
         $bizTenant.TenantFamily = 'Business'
+        $bizTenant.CombinedArbitrageSeats = 50
         $resBB = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context (& $newRescueCtx) -TenantContext $bizTenant
         $rescueBB = @($resBB | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })
         $rescueBB.Count | Should -Be 1
         $rescueBB[0].Text | Should -Match '100 GB mailbox \+ 50 GB archive'
         $rescueBB[0].Text | Should -Not -Match '50 GB mailbox \+'
+    }
+
+    It 'FRONTLINE_RESCUE falls back to E1 (not Business Basic) on a Mixed tenant once CombinedArbitrageSeats exceeds the 250-seat cap' {
+        # Concrete failure scenario (seat-cap protection sweep, 2026-07-12): a tenant with
+        # 5000 SPE_E3 seats and just 10 SPB seats classifies as 'Mixed' (it genuinely holds
+        # both families). Without this gate, every archive-bearing web-only user on that
+        # 5000-seat tenant was steered to Business Basic, which cannot possibly scale onto
+        # Microsoft's 300-seat Business-family cap. Mirrors 190-Arbitrage's CombinedArbitrageSeats
+        # -le 250 eligibility gate.
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $mixedTenant = New-TestTenantContext
+        $mixedTenant.TenantFamily = 'Mixed'
+        $mixedTenant.CombinedArbitrageSeats = 5010   # 5000 SPE_E3 + 10 SPB, far over the 250 cap
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $mixedTenant
+        $rescue = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })
+        $rescue.Count | Should -Be 1
+        $rescue[0].Text | Should -Match '50 GB mailbox \+ 50 GB archive'
+        $rescue[0].Text | Should -Not -Match '100 GB mailbox'
+    }
+
+    It 'FRONTLINE_RESCUE falls back to E1 when CombinedArbitrageSeats is present but $null (null-safety hardening)' {
+        # PowerShell's -le treats $null as satisfying the comparison ($null -le 250 ->
+        # $true) -- a naive ContainsKey-only default would have let a present-but-null
+        # value silently open the Business Basic branch instead of closing it.
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $nullSeatTenant = New-TestTenantContext
+        $nullSeatTenant.TenantFamily = 'Business'
+        $nullSeatTenant.CombinedArbitrageSeats = $null
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $nullSeatTenant
+        $rescue = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })
+        $rescue.Count | Should -Be 1
+        $rescue[0].Text | Should -Match '50 GB mailbox \+ 50 GB archive'
+        $rescue[0].Text | Should -Not -Match '100 GB mailbox'
     }
 
     It 'Fires FRONTLINE_BLOCKED for user with Office activated on 2+ devices' {
@@ -6815,6 +6863,112 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite extended' {
         # MonthlyCost=10: above F1 base (6.9) so addOnCost>0, but 10 < E3 (34.9) and < SPB (19.1)
         $ctx.MonthlyCost = 10; $ctx.AnnualCost = 120
         $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $script:tenant195ext
+        ($results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Fires the Business Premium leg for an F-series user on a Business-family tenant under the 250-seat cap' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_F1', 'THREAT_INTELLIGENCE')
+        $ctx.MonthlyCost = 25; $ctx.AnnualCost = 300   # between SPB (~19.10) and E3 (~34.90)
+        $tenant = New-TestTenantContext
+        $tenant.TenantFamily = 'Business'
+        $tenant.CombinedArbitrageSeats = 50
+        $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $tenant
+        $frank = $results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }
+        $frank | Should -Not -BeNullOrEmpty
+        $frank.Text | Should -Match 'Business Premium'
+    }
+
+    It 'Does NOT fire the Business Premium leg on a Mixed tenant once CombinedArbitrageSeats exceeds the 250-seat cap' {
+        # Concrete failure scenario (seat-cap protection sweep, 2026-07-12): a tenant with
+        # 5000 SPE_E3 seats and just 10 SPB seats classifies as 'Mixed' (it genuinely holds
+        # both families). Without this gate, every F-series+add-on user on that 5000-seat
+        # tenant was offered Business Premium consolidation, which cannot scale onto
+        # Microsoft's 300-seat Business-family cap. Mirrors 190-Arbitrage's
+        # CombinedArbitrageSeats -le 250 eligibility gate.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_F1', 'THREAT_INTELLIGENCE')
+        $ctx.MonthlyCost = 25; $ctx.AnnualCost = 300
+        $tenant = New-TestTenantContext
+        $tenant.TenantFamily = 'Mixed'
+        $tenant.CombinedArbitrageSeats = 5010   # 5000 SPE_E3 + 10 SPB, far over the 250 cap
+        $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Does NOT fire the Business Premium leg when CombinedArbitrageSeats is present but $null (null-safety hardening)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_F1', 'THREAT_INTELLIGENCE')
+        $ctx.MonthlyCost = 25; $ctx.AnnualCost = 300
+        $tenant = New-TestTenantContext
+        $tenant.TenantFamily = 'Business'
+        $tenant.CombinedArbitrageSeats = $null
+        $results = Invoke-Scenarios -Scenarios @($script:scenario195ext) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Review 2026-07 -- 080/195 seat-cap gate, end-to-end from a real SKU inventory (adversarial review finding: hand-set fixtures alone did not exercise Get-TenantFamilyInfo)' {
+    # The two RED-turned-GREEN tests above hand-set CombinedArbitrageSeats directly on the
+    # tenant fixture. That proves the scenario-side gate works but does NOT prove the
+    # number it reads is actually correct for an SPE_E5/F-series-heavy tenant -- an
+    # adversarial review caught that CombinedArbitrageSeats originally only summed
+    # STANDARDPACK/SPE_E3/OFFICESUBSCRIPTION (190-Arbitrage's own narrow trigger SKUs),
+    # so this same setup would have silently passed with the OLD Get-TenantFamilyInfo
+    # formula even though 080/195's actual populations (SPE_E5/F-series) were never
+    # counted. This Describe drives CombinedArbitrageSeats from a real SubscribedSkus
+    # inventory through Get-TenantFamilyInfo, exactly as the orchestrator does, closing
+    # that gap.
+    BeforeAll {
+        $script:scenario080e2e = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:scenario195e2e = $script:allScenarios | Where-Object { $_.Tag -eq 'FRANKENSTEIN' }
+        function script:New-RealSubSku {
+            param([string]$Part, [int]$Consumed)
+            [PSCustomObject]@{ SkuPartNumber = $Part; ConsumedUnits = $Consumed }
+        }
+    }
+
+    It '080: a 5000-seat SPE_E5 tenant with 10 SPB seats does NOT get steered onto Business Basic (real Get-TenantFamilyInfo derivation)' {
+        $subs = @((New-RealSubSku 'SPE_E5' 5000), (New-RealSubSku 'SPB' 10))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:minimalSkuData
+        $info.TenantFamily | Should -Be 'Mixed'
+        $info.CombinedArbitrageSeats | Should -BeGreaterThan 250
+
+        $tenant = New-TestTenantContext
+        $tenant.TenantFamily = $info.TenantFamily
+        $tenant.CombinedArbitrageSeats = $info.CombinedArbitrageSeats
+
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080e2e) -Context $ctx -TenantContext $tenant
+        $rescue = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })
+        $rescue.Count | Should -Be 1
+        $rescue[0].Text | Should -Match '50 GB mailbox \+ 50 GB archive'
+        $rescue[0].Text | Should -Not -Match '100 GB mailbox'
+    }
+
+    It '195: a 5000-seat SPE_F1 tenant with 10 SPB seats does NOT get offered Business Premium consolidation (real Get-TenantFamilyInfo derivation)' {
+        $subs = @((New-RealSubSku 'SPE_F1' 5000), (New-RealSubSku 'SPB' 10))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:minimalSkuData
+        $info.TenantFamily | Should -Be 'Mixed'
+        $info.CombinedArbitrageSeats | Should -BeGreaterThan 250
+
+        $tenant = New-TestTenantContext
+        $tenant.TenantFamily = $info.TenantFamily
+        $tenant.CombinedArbitrageSeats = $info.CombinedArbitrageSeats
+
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_F1', 'THREAT_INTELLIGENCE')
+        $ctx.MonthlyCost = 25; $ctx.AnnualCost = 300   # between SPB and E3
+
+        $results = Invoke-Scenarios -Scenarios @($script:scenario195e2e) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }) | Should -BeNullOrEmpty
     }
 }
@@ -12682,6 +12836,32 @@ Describe 'Review 2026-07 -- 278/279 bundle-vs-standalone collision (S3)' {
         $results = Invoke-Scenarios -Scenarios @($script:c278, $script:c279) -Context $ctx -TenantContext $tenant
         @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 0
         @($results | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }).Count   | Should -Be 1
+    }
+
+    It 'STANDALONE_APPS names Business Basic only when under the 250-seat cap; falls back to O365 E1 once exceeded (seat-cap protection sweep, 2026-07-12)' {
+        # 279 previously named "Business Basic or F3" for ANY non-Enterprise-family tenant
+        # with no seat-cap check at all, unlike its 080/190/195/278 siblings -- Savings is
+        # always 0 here so no dollar figure was at risk, but the wording itself was still
+        # factually wrong on a Mixed tenant that cannot scale that migration.
+        $ctx = New-BundleCollisionCtx
+        $ctx.SkuList = @('OFFICESUBSCRIPTION')   # no Exchange Kiosk/Plan1 co-hold -- keeps 278 silent
+
+        $underCap = New-TestTenantContext
+        $underCap.TenantFamily = 'Business'
+        $underCap.CombinedArbitrageSeats = 50
+        $resUnder = Invoke-Scenarios -Scenarios @($script:c279) -Context $ctx -TenantContext $underCap
+        $recUnder = $resUnder | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }
+        $recUnder | Should -Not -BeNullOrEmpty
+        $recUnder.Text | Should -Match 'Business Basic or F3'
+
+        $overCap = New-TestTenantContext
+        $overCap.TenantFamily = 'Mixed'
+        $overCap.CombinedArbitrageSeats = 5010   # 5000 Enterprise-family + 10 Business-family seats
+        $resOver = Invoke-Scenarios -Scenarios @($script:c279) -Context $ctx -TenantContext $overCap
+        $recOver = $resOver | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }
+        $recOver | Should -Not -BeNullOrEmpty
+        $recOver.Text | Should -Match 'F3 or O365 E1'
+        $recOver.Text | Should -Not -Match 'Business Basic'
     }
 }
 

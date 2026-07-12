@@ -363,9 +363,28 @@ function Get-TenantFamilyInfo {
         with-Teams SPB would silently change their Teams position -- RC4 class), so
         widening the seat count only ever CLOSES the gate earlier, never opens a new rec
         path.
+        CombinedArbitrageSeats (seat-cap protection sweep, 2026-07-12, adversarial review
+        finding): originally BizFamilyConsumed + StdpackConsumed + SpeE3Consumed +
+        AppsEntConsumed -- i.e. Business-family seats plus ONLY the three literal SKUs
+        190-Arbitrage's per-SKU paths key off of. That undercounted the moment a consumer
+        other than 190 needed the cap: 080-FrontlinePipeline's premium-suite rescue fires
+        on SPE_E5/ENTERPRISEPACK/ENTERPRISEPREMIUM/MICROSOFT365_E3/E5 (not just SPE_E3),
+        and 195-FrankensteinSuite's F-series leg fires ONLY on SPE_F1/DESKLESSPACK/M365_F1
+        -- a population the narrow three-SKU sum never counted AT ALL, so a 5000-seat
+        F-series tenant with 10 SPB seats read CombinedArbitrageSeats=10 and sailed
+        straight through the 250-seat gate. Now BizFamilyConsumed + EntFamilyConsumed,
+        where EntFamilyConsumed uses the SAME entPattern/PremiumSuites/alias test as
+        $hasEnterprise -- a strict superset of the old three-SKU sum (STANDARDPACK/SPE_E3/
+        OFFICESUBSCRIPTION all match entPattern), so this can only make 190's existing
+        E1ToBasicEligible/E3ToBpEligible/AppsEntToBizEligible gates MORE conservative,
+        never less (same "widen only ever closes the gate" property as the E3 seat count
+        above) -- verified against every existing CombinedArbitrageSeats fixture, none of
+        which include an SPE_E5/ENTERPRISEPACK/F-series SKU, so all pre-existing numeric
+        assertions are unchanged by this widening.
     .OUTPUTS
         Hashtable: TenantFamily ('Enterprise'|'Business'|'Mixed'), BizFamilyConsumed,
-        StdpackConsumed, SpeE3Consumed, AppsEntConsumed, CombinedArbitrageSeats.
+        StdpackConsumed, SpeE3Consumed, AppsEntConsumed, EntFamilyConsumed,
+        CombinedArbitrageSeats, MatchedBusinessSkus.
     #>
     param(
         [AllowEmptyCollection()][AllowNull()]
@@ -387,6 +406,17 @@ function Get-TenantFamilyInfo {
     [int]$stdpackConsumed = 0
     [int]$speE3Consumed = 0
     [int]$appsEntConsumed = 0
+    # Full Enterprise-family seat population -- the SAME entPattern/PremiumSuites/alias
+    # test as $hasEnterprise below, NOT just the three literal SKUs (STANDARDPACK/SPE_E3/
+    # OFFICESUBSCRIPTION) 190-Arbitrage's per-SKU paths key off of. Feeds
+    # CombinedArbitrageSeats so consumers whose Business-tier target ISN'T keyed to one of
+    # those three specific SKUs (080-FrontlinePipeline's premium-suite rescue, which fires
+    # on SPE_E5/ENTERPRISEPACK/ENTERPRISEPREMIUM too; 195-FrankensteinSuite's F-series leg,
+    # whose entire trigger population -- SPE_F1/DESKLESSPACK/M365_F1 -- the narrow sum
+    # never counted at all) get a seat-cap check against their own actual trigger
+    # population instead of a number with no relationship to it (seat-cap protection
+    # sweep, 2026-07-12, adversarial review finding).
+    [int]$entFamilyConsumed = 0
     # CodeRabbit (PR #49): exposes the matched Business-family partnumbers so a consumer
     # needing a per-SKU breakdown (SummaryEngine's exec-summary 300-seat warning) can use
     # THIS as its single source of truth instead of re-deriving a second copy of
@@ -402,8 +432,9 @@ function Get-TenantFamilyInfo {
         if (-not [int]::TryParse([string]$sub.ConsumedUnits, [ref]$consumed) -or $consumed -le 0) { continue }
         $pn = [string]$sub.SkuPartNumber
         $canonicalPn = if ($aliases.ContainsKey($pn)) { [string]$aliases[$pn] } else { $pn }
-        if ($pn -match $entPattern -or $canonicalPn -match $entPattern -or
-            ($premiumSuites -contains $pn) -or ($premiumSuites -contains $canonicalPn)) { $hasEnterprise = $true }
+        $isEnterpriseSku = [bool]($pn -match $entPattern -or $canonicalPn -match $entPattern -or
+            ($premiumSuites -contains $pn) -or ($premiumSuites -contains $canonicalPn))
+        if ($isEnterpriseSku) { $hasEnterprise = $true; $entFamilyConsumed += $consumed }
         if ($pn -match $bizPattern -or $canonicalPn -match $bizPattern) {
             $hasBusiness = $true
             $bizConsumed += $consumed
@@ -424,7 +455,8 @@ function Get-TenantFamilyInfo {
         StdpackConsumed        = $stdpackConsumed
         SpeE3Consumed          = $speE3Consumed
         AppsEntConsumed        = $appsEntConsumed
-        CombinedArbitrageSeats = ($bizConsumed + $stdpackConsumed + $speE3Consumed + $appsEntConsumed)
+        EntFamilyConsumed      = $entFamilyConsumed
+        CombinedArbitrageSeats = ($bizConsumed + $entFamilyConsumed)
         MatchedBusinessSkus    = $matchedBizSkus.ToArray()
     }
 }
