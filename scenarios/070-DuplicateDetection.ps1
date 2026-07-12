@@ -44,8 +44,14 @@
         # bigger suite. Sorting deterministically lets the bigger suite claim the direct
         # Pass-1 match first; $alreadyFlagged then skips re-processing, so cost totals are
         # unaffected -- this changes attribution wording only, never $dupCost.
+        # CodeRabbit (PR #47): Sort-Object is NOT stable by default in PowerShell (needs
+        # -Stable, added 6.2.0+, to guarantee equal-key items keep their input order) --
+        # without it, two suites tied on component count (e.g. SPE_E5/SPE_E5_CALLINGMINUTES,
+        # both 33) could be attributed inconsistently run to run. -Stable makes the
+        # documented determinism guarantee real rather than an implementation-detail
+        # coincidence.
         $suiteCandidates = @($ctx.SkuList | Where-Object { $suiteIncludes.ContainsKey($_) } |
-            Sort-Object -Property @{ Expression = { $suiteIncludes[$_].Count } } -Descending)
+            Sort-Object -Property @{ Expression = { $suiteIncludes[$_].Count } } -Descending -Stable)
 
         foreach ($sku in $suiteCandidates) {
             $enabledComponents = @($suiteIncludes[$sku] | Where-Object {

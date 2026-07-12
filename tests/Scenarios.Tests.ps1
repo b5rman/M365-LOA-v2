@@ -970,19 +970,22 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
     }
 
     It 'Self-review finding: pins deterministic tie-break behavior when two held suites have EQUAL SuiteIncludes component counts (SPE_E5 and SPE_E5_CALLINGMINUTES both have 33)' {
-        # Sort-Object is a stable sort -- on a genuine tie it preserves ctx.SkuList's
-        # original relative order. This test documents that fact so a future change
-        # (e.g. adding a secondary, non-stable comparer) that broke determinism would
-        # be caught here rather than silently shipping a run-to-run-inconsistent
-        # attribution. Not a claim that this tie-break is the ONLY correct choice --
-        # just that it must stay deterministic.
+        # CodeRabbit (PR #47): PowerShell's Sort-Object is NOT stable by default -- the
+        # -Stable parameter (6.2.0+) is required to guarantee equal-key items keep their
+        # input order (confirmed against Microsoft's own Sort-Object docs; an earlier
+        # self-review's "verified empirically stable" claim was an unguaranteed
+        # implementation-detail observation, not something the language actually
+        # promises). 070's sort now passes -Stable explicitly, so this test documents a
+        # REAL guarantee rather than an accident of this PowerShell build. Not a claim
+        # that this tie-break is the ONLY correct choice -- just that it must stay
+        # deterministic run to run.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM')
         $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $script:tenant
         $dup = $results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
         $dup | Should -Not -BeNullOrEmpty
-        # SPE_E5 appears first in ctx.SkuList among the two tied suites -- the stable
-        # sort preserves that ordering, so SPE_E5 claims the attribution.
+        # SPE_E5 appears first in ctx.SkuList among the two tied suites -- -Stable
+        # guarantees that ordering is preserved, so SPE_E5 claims the attribution.
         $dup.Text | Should -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E5\)'
         $dup.Text | Should -Not -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E5 with Calling Minutes\)'
     }
@@ -4410,6 +4413,34 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
             $review.Savings | Should -Be 0
             $waste = $results | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_WASTE' }
             $waste | Should -BeNullOrEmpty -Because 'a confirmed positive Purview reading must never be reclassified as unmeasured'
+        }
+
+        It 'CodeRabbit finding (PR #47): does not assert "basic DLP exists" when DLP specifically failed to load, even though labels/retention confirm Purview IS deployed' {
+            $ctx = New-Biz260PurviewCtx
+            $tenant = New-Biz260Tenant
+            $tenant.ComplianceData = @{
+                Loaded = $true; HasAnyPurviewConfig = $true; DlpHasE5Coverage = $false
+                DlpPoliciesLoaded = $false; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+            $review = $results | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_REVIEW' }
+            $review | Should -Not -BeNullOrEmpty
+            $review.Text | Should -Not -Match 'basic DLP exists' -Because 'DLP was never measured this run -- only labels/retention were'
+            $review.Text | Should -Match 'DLP policies could not be measured this run'
+        }
+
+        It 'Regression: BIZ_PURVIEW_REVIEW still says "basic DLP exists" when DLP genuinely loaded and has E3-only coverage' {
+            $ctx = New-Biz260PurviewCtx
+            $tenant = New-Biz260Tenant
+            $tenant.ComplianceData = @{
+                Loaded = $true; HasAnyPurviewConfig = $true; DlpHasE5Coverage = $false
+                DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+            $review = $results | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_REVIEW' }
+            $review | Should -Not -BeNullOrEmpty
+            $review.Text | Should -Match 'basic DLP exists'
+            $review.Text | Should -Not -Match 'could not be measured'
         }
     }
 }
