@@ -545,13 +545,7 @@ App registration\
 
 Current: **v0.9.24**
 
-### v0.9.24 — Four money-correctness fixes from verifying an external code review
-
-An external static code review of the whole repository was independently verified against
-current source, finding by finding. Most of its findings turned out to be already fixed,
-factually incorrect, or descriptions of deliberate design — but one was confirmed as
-written, and the verification process itself uncovered three more double-counting bugs
-the review had only hinted at. All four affect reported savings figures:
+### v0.9.24 — Four savings-figure double-counting and classification fixes
 
 - **Tenant type detection modernized** — the audit classifies each tenant as Enterprise,
   Business, or Mixed to pick the right downgrade targets and to gate cross-family

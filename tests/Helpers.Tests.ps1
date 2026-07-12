@@ -1514,6 +1514,18 @@ Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 
         $info.TenantFamily | Should -Be 'Enterprise'
     }
 
+    It 'Exposes the matched Business-family partnumbers (CodeRabbit finding: single source of truth for SummaryEngine)' {
+        # SummaryEngine.psm1 needs the per-SKU friendly-name breakdown for its "N/300"
+        # warning, which this helper's aggregate count alone can't provide -- exposing the
+        # matched-SKU list lets it consume this as the single source of truth instead of
+        # re-deriving a second copy of $bizPattern (the exact drift class this PR fixes).
+        $subs = @((New-SubSku 'M365_BUSINESS_STANDARD' 100), (New-SubSku 'SPE_E3' 50), (New-SubSku 'O365_BUSINESS' 0))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+        $info.MatchedBusinessSkus | Should -Contain 'M365_BUSINESS_STANDARD'
+        $info.MatchedBusinessSkus | Should -Not -Contain 'SPE_E3'
+        $info.MatchedBusinessSkus | Should -Not -Contain 'O365_BUSINESS' -Because 'zero-consumed subscriptions are skipped entirely'
+    }
+
     It 'Tolerates a malformed (non-numeric) ConsumedUnits value instead of throwing (self-review finding)' {
         # Old orchestrator code's bare "-gt 0" comparison silently skipped a non-numeric
         # value; the naive [int] cast in an early draft threw and aborted the whole run.

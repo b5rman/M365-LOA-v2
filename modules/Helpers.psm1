@@ -387,6 +387,11 @@ function Get-TenantFamilyInfo {
     [int]$stdpackConsumed = 0
     [int]$speE3Consumed = 0
     [int]$appsEntConsumed = 0
+    # CodeRabbit (PR #49): exposes the matched Business-family partnumbers so a consumer
+    # needing a per-SKU breakdown (SummaryEngine's exec-summary 300-seat warning) can use
+    # THIS as its single source of truth instead of re-deriving a second copy of
+    # $bizPattern -- closing the exact KEEP-IN-SYNC drift risk this PR fixes elsewhere.
+    $matchedBizSkus = [System.Collections.Generic.List[string]]::new()
 
     foreach ($sub in @($SubscribedSkus)) {
         if (-not $sub) { continue }
@@ -402,6 +407,7 @@ function Get-TenantFamilyInfo {
         if ($pn -match $bizPattern -or $canonicalPn -match $bizPattern) {
             $hasBusiness = $true
             $bizConsumed += $consumed
+            [void]$matchedBizSkus.Add($pn)
         }
         if ($pn -eq 'STANDARDPACK' -or $canonicalPn -eq 'STANDARDPACK')             { $stdpackConsumed += $consumed }
         if ($pn -eq 'SPE_E3' -or $canonicalPn -eq 'SPE_E3')                         { $speE3Consumed   += $consumed }
@@ -419,6 +425,7 @@ function Get-TenantFamilyInfo {
         SpeE3Consumed          = $speE3Consumed
         AppsEntConsumed        = $appsEntConsumed
         CombinedArbitrageSeats = ($bizConsumed + $stdpackConsumed + $speE3Consumed + $appsEntConsumed)
+        MatchedBusinessSkus    = $matchedBizSkus.ToArray()
     }
 }
 

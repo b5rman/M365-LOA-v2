@@ -337,14 +337,13 @@ function Build-ExecutiveSummary {
     # which was since widened via the new Get-TenantFamilyInfo (EEA no-Teams Business
     # variants, MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS, etc.) -- leaving this mirror
     # stale would have let the exec-summary's own "N/300" warning silently disagree with
-    # the arbitrage-eligibility seat count computed for the same tenant. Pattern copied
-    # verbatim from Helpers' Get-TenantFamilyInfo $bizPattern -- KEEP-IN-SYNC (this
-    # function needs the per-SKU friendly-name breakdown text, which the helper's
-    # aggregate count does not provide, so the regex is duplicated rather than the
-    # helper called).
-    $businessFamilySkus = @($SubscribedSkus | Where-Object {
-        [string]$_.SkuPartNumber -match '^SPB$|^O365_BUSINESS|^SMB_BUSINESS|^MICROSOFT_BUSINESS|^M365_BUSINESS|^MICROSOFT_365_ ?BUSINESS|^Office_365_w/o_Teams_Bundle_Business'
-    } | ForEach-Object { [string]$_.SkuPartNumber })
+    # the arbitrage-eligibility seat count computed for the same tenant. CodeRabbit
+    # (PR #49): a KEEP-IN-SYNC comment on a duplicated regex is a weaker guarantee than a
+    # shared source of truth -- Get-TenantFamilyInfo now exposes MatchedBusinessSkus
+    # precisely so this function can consume it as the single source of truth for "is
+    # this SKU Business-family" while still building its own per-SKU friendly-name
+    # breakdown text (which the helper's aggregate count alone doesn't provide).
+    $businessFamilySkus = (Get-TenantFamilyInfo -SubscribedSkus $SubscribedSkus).MatchedBusinessSkus
     $bizFamilyConsumed = 0; $bizFamilyDetails = [System.Collections.Generic.List[string]]::new()
     foreach ($sku in $SubscribedSkus) {
         if ($sku.SkuPartNumber -in $businessFamilySkus -and $sku.ConsumedUnits -gt 0) {
