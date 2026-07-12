@@ -545,6 +545,25 @@ App registration\
 
 Current: **v0.9.22**
 
+### v0.9.23 — "Never Signed In" no longer books full license cost on a hedged finding
+
+Found by reviewing the same live audit run's "Billing" user assessment a second time, after an
+initial wording concern (see v0.9.22 below) turned out to already be fixed — a closer look at the
+underlying figures surfaced a separate, more significant issue.
+
+- **Never Signed In (030)** — when an account has no interactive sign-in on record but shows real
+  activity (for example, the account is sending or receiving email through a service account,
+  delegate, or app-only connection), the assessment correctly and deliberately does NOT claim the
+  license as reclaimable — the text explicitly says the account may have legitimate non-interactive
+  access and needs review, not removal. However, this finding was still being counted internally as
+  a full license-removal candidate, which silently overrode its own "no savings, review first" figure
+  with the account's entire annual license cost. On the live tenant this reviewed, 4 accounts were
+  affected, inflating the report's headline recoverable-savings figure by EUR 770.40 for money the
+  assessment's own text said was NOT confirmed reclaimable. The account is now categorized correctly
+  so its stated EUR 0 figure is the one that reaches the report — no change to any other "Never Signed
+  In" finding, including the genuine full-cost removal candidates (service-account pattern accounts,
+  and accounts with a genuinely complete no-activity history).
+
 ### v0.9.22 — Two bugs found reviewing a real customer audit run
 
 Found by reviewing a live audit run (SOA People, 3,300 users) against its own deliverables rather

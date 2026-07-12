@@ -94,7 +94,17 @@
             $rec.Text = "No interactive sign-in on record, however activity was detected in $reportPeriod ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in. Review account usage.$wlSummary"
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
-            $rec.Tier       = 1
+            # Real-tenant audit finding (2026-07-12): this branch deliberately books
+            # Savings=0 -- the text explicitly hedges that the account may have
+            # legitimate non-interactive access, not a confirmed removal candidate.
+            # OutputWriter's Tier-1 override books FULL AnnualCost for every Tier-1 rec
+            # regardless of the scenario's own Savings value (documented convention,
+            # OutputWriter.psm1: "a Tier-1 rec whose prose promises a NETTED or partial
+            # figure must be emitted as Tier 2") -- this branch was still Tier 1,
+            # silently inflating Savings=0 to the full annual cost for every user who
+            # hits it (confirmed on a live tenant: 4 users, EUR770.40 falsely booked).
+            # Tier 2 lets the scenario's own Savings=0 actually reach the CSV.
+            $rec.Tier       = 2
             $results.Add($rec)
         } else {
             $rpd = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
