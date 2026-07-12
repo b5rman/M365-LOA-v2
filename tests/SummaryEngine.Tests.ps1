@@ -148,6 +148,20 @@ Describe 'Build-ExecutiveSummary' {
         $optRow.'Annual Amount (EUR)' | Should -Be $expectedTotal
     }
 
+    It 'BUSINESS 300-SEAT WARNING counts an EEA no-Teams Business variant (external-review money batch 2026-07-12)' {
+        # This list was an independent literal mirror of the orchestrator's old inline
+        # Business-family regex, which was widened via the new Get-TenantFamilyInfo (EEA
+        # no-Teams Business variants) -- a stale mirror here would let this warning
+        # silently disagree with the arbitrage-eligibility seat count for the same tenant.
+        $rows = @((New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'No Findings'))
+        $sku1 = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 300 -Consumed 200
+        $sku2 = New-MockSubscribedSku -SkuPartNumber 'Microsoft_365_Business_Standard_EEA_(no_Teams)' -Enabled 100 -Consumed 60
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku1, $sku2)
+        $warnRow = $result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' }
+        $warnRow | Should -Not -BeNullOrEmpty
+        $warnRow.Users | Should -Be 260
+    }
+
     It 'Arbitrage rows count distinct tags, not the shared License Arbitrage category (audit #9)' {
         # 190-Arbitrage emits E1_TO_BASIC / E3_TO_E1 / APPS_ARBITRAGE but all inherit
         # Category='License Arbitrage'. The E1->Basic and Apps->Business rows must count

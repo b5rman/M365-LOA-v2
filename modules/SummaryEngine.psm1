@@ -332,9 +332,19 @@ function Build-ExecutiveSummary {
     }
 
     # -- Business 300-seat cap warning --
-    $businessFamilySkus = @("O365_BUSINESS","O365_BUSINESS_ESSENTIALS","O365_BUSINESS_PREMIUM",
-        "SMB_BUSINESS","SMB_BUSINESS_ESSENTIALS","SMB_BUSINESS_PREMIUM","SPB",
-        "M365_BUSINESS_BASIC","M365_BUSINESS_STANDARD")
+    # External-review money batch (2026-07-12): this list was an independent literal
+    # mirror of the orchestrator's old inline Business-family regex (M365-LOA-v08.ps1),
+    # which was since widened via the new Get-TenantFamilyInfo (EEA no-Teams Business
+    # variants, MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS, etc.) -- leaving this mirror
+    # stale would have let the exec-summary's own "N/300" warning silently disagree with
+    # the arbitrage-eligibility seat count computed for the same tenant. Pattern copied
+    # verbatim from Helpers' Get-TenantFamilyInfo $bizPattern -- KEEP-IN-SYNC (this
+    # function needs the per-SKU friendly-name breakdown text, which the helper's
+    # aggregate count does not provide, so the regex is duplicated rather than the
+    # helper called).
+    $businessFamilySkus = @($SubscribedSkus | Where-Object {
+        [string]$_.SkuPartNumber -match '^SPB$|^O365_BUSINESS|^SMB_BUSINESS|^MICROSOFT_BUSINESS|^M365_BUSINESS|^MICROSOFT_365_ ?BUSINESS|^Office_365_w/o_Teams_Bundle_Business'
+    } | ForEach-Object { [string]$_.SkuPartNumber })
     $bizFamilyConsumed = 0; $bizFamilyDetails = [System.Collections.Generic.List[string]]::new()
     foreach ($sku in $SubscribedSkus) {
         if ($sku.SkuPartNumber -in $businessFamilySkus -and $sku.ConsumedUnits -gt 0) {

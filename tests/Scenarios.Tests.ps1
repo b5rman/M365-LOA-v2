@@ -14462,6 +14462,46 @@ Describe 'External-review money batch (2026-07-12) -- double-claim fixes' {
             $results = & $script:xr190.Evaluate $ctx @{} $tenant
             @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 1
         }
+        It 'E3_TO_E1 does NOT fire when 070 already claimed ENTERPRISEPACK (suite-covers-suite co-hold, self-review test-coverage finding)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'ENTERPRISEPACK')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.MailboxSizeMB = 5000; $ctx.IsAdmin = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = & $script:xr190.Evaluate $ctx (New-DupClaimPrior @('ENTERPRISEPACK')) (New-TestTenantContext)
+            @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 0
+        }
+        It 'E3_TO_E1 still fires without a 070 claim (regression guard)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.MailboxSizeMB = 5000; $ctx.IsAdmin = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = & $script:xr190.Evaluate $ctx @{} (New-TestTenantContext)
+            @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 1
+        }
+        It 'E3_TO_BP does NOT fire when 070 already claimed SPE_E3 (suite-covers-suite co-hold, self-review test-coverage finding)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'SPE_E3')
+            $ctx.UsesDesktop = $true; $ctx.TeamsUsesDesktop = $false
+            $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+            $ctx.MailboxSizeMB = 10000
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.E3ToBpEligible = $true
+            $results = & $script:xr190.Evaluate $ctx (New-DupClaimPrior @('SPE_E3')) $tenant
+            @($results | Where-Object { $_.Tag -eq 'E3_TO_BP' }).Count | Should -Be 0
+        }
+        It 'E3_TO_BP still fires without a 070 claim (regression guard)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.UsesDesktop = $true; $ctx.TeamsUsesDesktop = $false
+            $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+            $ctx.MailboxSizeMB = 10000
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.E3ToBpEligible = $true
+            $results = & $script:xr190.Evaluate $ctx @{} $tenant
+            @($results | Where-Object { $_.Tag -eq 'E3_TO_BP' }).Count | Should -Be 1
+        }
     }
 
     Context '140-SecurityGap DEFENDER_REVIEW excludes 070-claimed add-ons from the arbitrage stack' {
@@ -14577,6 +14617,26 @@ Describe 'External-review money batch (2026-07-12) -- double-claim fixes' {
             $acRec.Confidence = 'Review'; $acRec.Savings = [decimal]0
             $results = & $script:xr256.Evaluate $ctx @{ 'AUDIO_CONF_SHELFWARE' = @($acRec) } $script:xrTenant
             @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 1
+        }
+        It 'Chained (self-review test-coverage finding): 250 fires with real savings and 256 defers via Invoke-Scenarios, not a hand-stub' {
+            # 090 never engages here (HasTeamsEntitlement=$false, mirroring a disabled Teams
+            # service plan) so its interceptor role is bypassed -- the exact hole 256's own
+            # E5_VOICE defer above already protects against for that scenario; this proves
+            # the equivalent protection for 250's real (non-stubbed) rec.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5')
+            $ctx.HasTeamsEntitlement = $false
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
+            $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $results = Invoke-Scenarios -Scenarios @($script:xr090, $script:xr250, $script:xr256) -Context $ctx -TenantContext $script:xrTenant
+            $ac = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })
+            $ac.Count | Should -Be 1 -Because '250 must actually fire with real savings for this test to prove anything'
+            $ac[0].Savings | Should -BeGreaterThan 0
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
         }
     }
 }

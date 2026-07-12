@@ -1481,11 +1481,45 @@ Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 
         $info.TenantFamily | Should -Be 'Enterprise'
     }
 
-    It 'Keeps STANDARDPACK/OFFICESUBSCRIPTION seat counts literal (E1/AppsEnt have no variant partnumbers)' {
+    It 'Counts STANDARDPACK/OFFICESUBSCRIPTION seats correctly when no variant partnumber is present' {
         $subs = @((New-SubSku 'STANDARDPACK' 12), (New-SubSku 'OFFICESUBSCRIPTION' 7), (New-SubSku 'SPB' 1))
         $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
         $info.StdpackConsumed | Should -Be 12
         $info.AppsEntConsumed | Should -Be 7
         $info.CombinedArbitrageSeats | Should -Be 20
+    }
+
+    It 'Classifies a >=500-seat HUB no-Teams M3 tenant as Enterprise via alias resolution (self-review correctness finding)' {
+        # A first draft that only widened the entPattern/premiumSuites literal list still
+        # missed this and several other EEA/HUB/unattended-license variants -- resolving
+        # through the canonical PlanCapabilityAliases map (M365SkuData.json) closes the
+        # whole class at once instead of an ever-growing literal list.
+        $subs = @((New-SubSku 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB' 600))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+        $info.TenantFamily | Should -Be 'Enterprise'
+        $info.SpeE3Consumed | Should -Be 600
+    }
+
+    It 'Counts the M5 HUB and EEA no-Teams-E5-without-Audio-Conferencing variants as Enterprise' {
+        $subs = @((New-SubSku 'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB' 500),
+                  (New-SubSku 'Microsoft_365_E5_without_Audio_Conferencing' 20))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+        $info.TenantFamily | Should -Be 'Enterprise'
+    }
+
+    It 'Classifies the EEA F1/F3 and no-Teams-E1 variants as Enterprise via their F-series/E1 alias' {
+        $subs = @((New-SubSku 'Microsoft_365_F1_EEA_(no_Teams)' 50),
+                  (New-SubSku 'Office_365_E1_(no_Teams)' 30))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+        $info.TenantFamily | Should -Be 'Enterprise'
+    }
+
+    It 'Tolerates a malformed (non-numeric) ConsumedUnits value instead of throwing (self-review finding)' {
+        # Old orchestrator code's bare "-gt 0" comparison silently skipped a non-numeric
+        # value; the naive [int] cast in an early draft threw and aborted the whole run.
+        $subs = @([PSCustomObject]@{ SkuPartNumber = 'SPE_E3'; ConsumedUnits = 'not-a-number' },
+                  (New-SubSku 'SPE_E3' 10))
+        { $script:mfInfo = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData } | Should -Not -Throw
+        $script:mfInfo.SpeE3Consumed | Should -Be 10
     }
 }
