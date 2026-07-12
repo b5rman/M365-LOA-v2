@@ -117,10 +117,50 @@
             # policies)" count that was never actually queried, and booked full add-on savings
             # at Medium confidence on it. Now a three-way split: genuinely-measured-empty stays
             # byte-identical; never-measured demotes to Review/Savings=0 with a verify note.
-            $purviewMeasured = ($compData -and $compData.Loaded)
-            $purviewDeployed = ($purviewMeasured -and $compData.HasAnyPurviewConfig)
+            # 2026-07-12 real-tenant audit finding: Get-DlpCompliancePolicy/Get-Label/
+            # Get-RetentionCompliancePolicy each run in their own try/catch in
+            # ComplianceCollection.psm1, so any ONE can fail (e.g. a Purview RBAC role
+            # gap) while $compData.Loaded stays $true overall. Back-compat default $true
+            # when a key is absent (mirrors Test-ExoDataVerified) -- a fixture/tenant
+            # hashtable built before this fix, with no opinion on the three
+            # sub-collections, is treated as fully measured.
+            $dlpLoaded       = (-not $compData) -or (-not $compData.ContainsKey('DlpPoliciesLoaded'))       -or $compData.DlpPoliciesLoaded
+            $labelsLoaded    = (-not $compData) -or (-not $compData.ContainsKey('SensitivityLabelsLoaded')) -or $compData.SensitivityLabelsLoaded
+            $retentionLoaded = (-not $compData) -or (-not $compData.ContainsKey('RetentionPoliciesLoaded')) -or $compData.RetentionPoliciesLoaded
+            $compLoaded      = ($compData -and $compData.Loaded)
+            $fullyMeasured   = ($dlpLoaded -and $labelsLoaded -and $retentionLoaded)
+            # Self-review caught the first draft of this fix ANDing the three sub-flags
+            # into the same gate that decides whether a POSITIVE HasAnyPurviewConfig
+            # reading gets reported -- a retention-only failure would have overridden a
+            # genuinely confirmed "Purview IS deployed" finding into a false "could not
+            # be measured" claim. The three-flag gate must only govern how a ZERO
+            # reading is interpreted, never suppress an already-confirmed positive one.
+            $purviewDeployed = ($compLoaded -and $compData.HasAnyPurviewConfig)
 
-            if ($purviewMeasured -and -not $purviewDeployed) {
+            if ($purviewDeployed) {
+                # A real signal was found (DLP, labels, or retention) -- this reading is
+                # trustworthy regardless of whether some OTHER sub-collection failed.
+                if (-not $compData.DlpHasE5Coverage) {
+                    # CodeRabbit (PR #47): "-not DlpHasE5Coverage" is true both when DLP
+                    # genuinely has only E3-tier coverage AND when DLP itself never loaded
+                    # (defaults false) -- the OLD text asserted "basic DLP exists" in both
+                    # cases, a confirmed-positive claim about DLP this run may never have
+                    # actually checked (exactly the bug class this PR exists to fix).
+                    $dlpClaim = if (-not $dlpLoaded) {
+                        "DLP policies could not be measured this run"
+                    } else {
+                        "basic DLP exists"
+                    }
+                    $rec3 = [Recommendation]::new()
+                    $rec3.Tag = 'BIZ_PURVIEW_REVIEW'
+                    $rec3.Category = 'Business Premium Review'
+                    $rec3.Text = "User has Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo). While $dlpClaim, premium Teams/Endpoint DLP is not deployed. Before removing to save costs, verify active use of other premium features (Insider Risk, advanced labels) or reactive forensic tools (eDiscovery Premium, Audit Premium)."
+                    $rec3.Savings = 0; $rec3.Confidence = 'Review'; $rec3.Tier = 2
+                    $rec3.Priority = 261
+                    $results.Add($rec3)
+                }
+                # else: Purview IS deployed with E5 workloads -- no finding (justified).
+            } elseif ($compLoaded -and $fullyMeasured) {
                 $rec3 = [Recommendation]::new()
                 $rec3.Tag = 'BIZ_PURVIEW_WASTE'
                 $rec3.Category = 'Business Premium Review'
@@ -128,7 +168,25 @@
                 $rec3.Savings = $purviewAnnual; $rec3.Confidence = 'Medium'; $rec3.Tier = 2
                 $rec3.Priority = 261
                 $results.Add($rec3)
-            } elseif (-not $purviewMeasured) {
+            } elseif ($compLoaded) {
+                # Connected, but one or more sub-collections specifically failed while the
+                # rest read zero -- name which part(s), rather than the blanket "compliance
+                # data was not collected" claim (some of it genuinely WAS).
+                $unmeasuredParts = [System.Collections.Generic.List[string]]::new()
+                if (-not $dlpLoaded)       { [void]$unmeasuredParts.Add('DLP policies') }
+                if (-not $labelsLoaded)    { [void]$unmeasuredParts.Add('sensitivity labels') }
+                if (-not $retentionLoaded) { [void]$unmeasuredParts.Add('retention policies') }
+                $rec3 = [Recommendation]::new()
+                $rec3.Tag = 'BIZ_PURVIEW_WASTE'
+                $rec3.Category = 'Business Premium Review'
+                $rec3.Text = "User has Microsoft Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo). $($unmeasuredParts -join '/') could not be measured this run -- verify actual deployment before treating this add-on as unused. If confirmed unused, removing it would save approximately $([char]0x20AC)$($purviewAnnual.ToString('N2'))/yr."
+                $rec3.Savings = 0; $rec3.Confidence = 'Review'; $rec3.Tier = 2
+                $rec3.Priority = 261
+                $results.Add($rec3)
+            } else {
+                # Never connected at all (-SkipCompliance, failed Connect-IPPSSession, or
+                # missing credentials) -- the blanket "compliance data was not collected"
+                # claim is accurate here since nothing was queried.
                 $rec3 = [Recommendation]::new()
                 $rec3.Tag = 'BIZ_PURVIEW_WASTE'
                 $rec3.Category = 'Business Premium Review'
@@ -136,16 +194,9 @@
                 $rec3.Savings = 0; $rec3.Confidence = 'Review'; $rec3.Tier = 2
                 $rec3.Priority = 261
                 $results.Add($rec3)
-            } elseif ($purviewMeasured -and -not $compData.DlpHasE5Coverage) {
-                $rec3 = [Recommendation]::new()
-                $rec3.Tag = 'BIZ_PURVIEW_REVIEW'
-                $rec3.Category = 'Business Premium Review'
-                $rec3.Text = "User has Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2'))/mo). While basic DLP exists, premium Teams/Endpoint DLP is not deployed. Before removing to save costs, verify active use of other premium features (Insider Risk, advanced labels) or reactive forensic tools (eDiscovery Premium, Audit Premium)."
-                $rec3.Savings = 0; $rec3.Confidence = 'Review'; $rec3.Tier = 2
-                $rec3.Priority = 261
-                $results.Add($rec3)
             }
-            # If Purview IS deployed with E5 workloads, no finding (justified)
+            # If Purview IS deployed with E5 workloads, no finding (justified) -- handled
+            # inside the $purviewDeployed branch above.
         }
 
         return $results.ToArray()

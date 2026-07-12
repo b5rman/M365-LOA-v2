@@ -543,7 +543,39 @@ App registration\
 
 ## Version
 
-Current: **v0.9.21**
+Current: **v0.9.22**
+
+### v0.9.22 — Two bugs found reviewing a real customer audit run
+
+Found by reviewing a live audit run (SOA People, 3,300 users) against its own deliverables rather
+than synthetic test fixtures — the same review method that has repeatedly caught real bugs
+throughout this project's history.
+
+- **Compliance posture collection (`ComplianceCollection.psm1`)** — the module's DLP policy,
+  sensitivity label, and retention policy checks each run independently against Microsoft Purview.
+  One of them can fail (for example, a permissions gap for the connecting account) while the
+  others succeed — but the overall "did we connect" flag stayed true regardless, so a single
+  failed check was silently read as "confirmed zero" instead of "we don't know." A tenant with
+  genuinely zero DLP policies and zero sensitivity labels, but whose retention-policy check failed,
+  would have received a false "no compliance features configured" assessment. Each of the three
+  checks now tracks its own success independently, and the two compliance-related assessments that
+  read this data name specifically which check(s) couldn't be completed rather than asserting a
+  blanket zero — and, critically, a genuinely confirmed positive reading (real DLP/labels found) is
+  never overridden into "unmeasured" just because an unrelated check happened to fail alongside it.
+- **Duplicate License Detection (070)** — when a redundant license is covered by more than one held
+  suite, the assessment now attributes it to the largest/most comprehensive suite held, rather than
+  whichever suite happened to be listed first by Microsoft's API. Previously, a redundant Entra ID
+  P1 license could be described as "included in Enterprise Mobility + Security E3" when that same
+  EMS suite was itself flagged for removal in the same assessment — accurate, but not reassuring
+  that the license would remain covered once EMS was removed (it was, via the bigger Microsoft 365
+  E3 suite, just never stated). No change to the savings figure — this only affects which suite gets
+  named in the assessment text.
+
+Both fixes went through this project's adversarial self-review process before merging, which caught
+and fixed a real regression in the first draft: the compliance-posture fix initially could override
+a genuinely confirmed "Purview is deployed" reading into a false "not measured" claim whenever an
+unrelated check failed — fixed so a confirmed positive finding is never suppressed by an unrelated
+failure.
 
 ### v0.9.21 — MDO policy scope and Office-deactivation warnings corrected for two narrow account types
 

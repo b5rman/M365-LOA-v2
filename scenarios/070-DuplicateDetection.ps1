@@ -34,8 +34,26 @@
         $duplicateHits  = [System.Collections.Generic.List[string]]::new()
         $alreadyFlagged = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
-        foreach ($sku in $ctx.SkuList) {
-            if (-not $suiteIncludes.ContainsKey($sku)) { continue }
+        # Process the biggest held suite (most SuiteIncludes components) FIRST -- a proxy
+        # for "most durable / least likely itself redundant". Without this, a real-tenant
+        # audit found a case where a standalone SKU (e.g. Entra ID P1) got attributed to
+        # an intermediate suite (e.g. EMS) that is ALSO flagged for removal in the same
+        # rec (fully covered by an even bigger suite, e.g. M365 E3) purely because of
+        # ctx.SkuList's native ordering -- factually true but confusing, since the rec
+        # never states the redundant SKU remains independently covered by the surviving
+        # bigger suite. Sorting deterministically lets the bigger suite claim the direct
+        # Pass-1 match first; $alreadyFlagged then skips re-processing, so cost totals are
+        # unaffected -- this changes attribution wording only, never $dupCost.
+        # CodeRabbit (PR #47): Sort-Object is NOT stable by default in PowerShell (needs
+        # -Stable, added 6.2.0+, to guarantee equal-key items keep their input order) --
+        # without it, two suites tied on component count (e.g. SPE_E5/SPE_E5_CALLINGMINUTES,
+        # both 33) could be attributed inconsistently run to run. -Stable makes the
+        # documented determinism guarantee real rather than an implementation-detail
+        # coincidence.
+        $suiteCandidates = @($ctx.SkuList | Where-Object { $suiteIncludes.ContainsKey($_) } |
+            Sort-Object -Property @{ Expression = { $suiteIncludes[$_].Count } } -Descending -Stable)
+
+        foreach ($sku in $suiteCandidates) {
             $enabledComponents = @($suiteIncludes[$sku] | Where-Object {
                 -not $disabledPlans -or -not $disabledPlans.Contains($_)
             })

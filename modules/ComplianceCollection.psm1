@@ -21,8 +21,14 @@ function Get-CompliancePosture {
 .PARAMETER SkipCompliance
     Skip S&C collection entirely. Returns empty data.
 .OUTPUTS
-    Hashtable with keys: Loaded, DlpPolicies, DlpPolicyCount, SensitivityLabels,
+    Hashtable with keys: Loaded, DlpPoliciesLoaded, SensitivityLabelsLoaded,
+    RetentionPoliciesLoaded, DlpPolicies, DlpPolicyCount, SensitivityLabels,
     SensitivityLabelCount, RetentionPolicies, RetentionPolicyCount, HasAnyPurviewConfig.
+    DlpPoliciesLoaded/SensitivityLabelsLoaded/RetentionPoliciesLoaded are independent --
+    Get-DlpCompliancePolicy/Get-Label/Get-RetentionCompliancePolicy each run in their own
+    try/catch, so any ONE can fail (e.g. a Purview RBAC role gap) while Loaded stays $true
+    overall; consumers must check the specific flag before treating a zero count as
+    confirmed rather than unmeasured (2026-07-12 real-tenant audit finding).
 #>
     [CmdletBinding()]
     param(
@@ -38,6 +44,9 @@ function Get-CompliancePosture {
     # tenant as having zero Purview deployed -- false PURVIEW_UNDERUTILIZED / BIZ_PREMIUM_WASTE.
     $emptyResult = @{
         Loaded                = $false
+        DlpPoliciesLoaded     = $false
+        SensitivityLabelsLoaded = $false
+        RetentionPoliciesLoaded = $false
         DlpPolicies           = @()
         DlpPolicyCount        = 0
         DlpHasE3Coverage      = $false
@@ -112,6 +121,7 @@ function Get-CompliancePosture {
 
     # Collect DLP policies
     $dlpPolicies = @()
+    $dlpPoliciesLoaded = $true
     try {
         $dlpPolicies = @(Get-DlpCompliancePolicy -ErrorAction SilentlyContinue |
             Select-Object Name, Mode, Priority, Workload, Enabled,
@@ -120,6 +130,7 @@ function Get-CompliancePosture {
         Write-Log "DLP policies: $($dlpPolicies.Count) found"
     } catch {
         Write-Log "Get-DlpCompliancePolicy failed: $($_.Exception.Message)" -Level WARN
+        $dlpPoliciesLoaded = $false
     }
 
     # Analyze DLP workload coverage tiers
@@ -411,21 +422,25 @@ function Get-CompliancePosture {
 
     # Collect sensitivity labels
     $labels = @()
+    $sensitivityLabelsLoaded = $true
     try {
         $labels = @(Get-Label -ErrorAction SilentlyContinue | Select-Object Name, DisplayName, Priority, ParentLabelDisplay, ContentType, Disabled)
         $labels = @($labels | Where-Object { -not $_.Disabled })  # only active labels
         Write-Log "Sensitivity labels: $($labels.Count) active"
     } catch {
         Write-Log "Get-Label failed: $($_.Exception.Message)" -Level WARN
+        $sensitivityLabelsLoaded = $false
     }
 
     # Collect retention policies
     $retentionPolicies = @()
+    $retentionPoliciesLoaded = $true
     try {
         $retentionPolicies = @(Get-RetentionCompliancePolicy -ErrorAction SilentlyContinue | Select-Object Name, Mode, Enabled, Workload)
         Write-Log "Retention policies: $($retentionPolicies.Count) found"
     } catch {
         Write-Log "Get-RetentionCompliancePolicy failed: $($_.Exception.Message)" -Level WARN
+        $retentionPoliciesLoaded = $false
     }
 
     # Disconnect S&C (shares the EXO module, so use Disconnect-ExchangeOnline carefully)
@@ -439,6 +454,9 @@ function Get-CompliancePosture {
 
     return @{
         Loaded                = $true
+        DlpPoliciesLoaded     = $dlpPoliciesLoaded
+        SensitivityLabelsLoaded = $sensitivityLabelsLoaded
+        RetentionPoliciesLoaded = $retentionPoliciesLoaded
         DlpPolicies           = $dlpPolicies
         DlpPolicyCount        = $dlpPolicies.Count
         DlpHasE3Coverage      = $dlpHasE3Coverage

@@ -151,6 +151,32 @@
 
         # PATH 1: Zero Purview deployment -- no DLP, no labels, no retention
         if (-not $compData.HasAnyPurviewConfig) {
+            # 2026-07-12 real-tenant audit finding: Get-DlpCompliancePolicy/Get-Label/
+            # Get-RetentionCompliancePolicy each run in their own try/catch in
+            # ComplianceCollection.psm1, so any ONE can fail (e.g. a Purview RBAC role
+            # gap) while $compData.Loaded stays $true overall (the gate above only checks
+            # the coarse Loaded flag). A "confirmed zero across the board" claim is only
+            # trustworthy when all three sub-collections actually succeeded -- name which
+            # ones didn't instead of asserting a confirmed zero for them. Back-compat
+            # default $true when a key is absent (mirrors 260's identical fix).
+            $dlpLoaded       = (-not $compData.ContainsKey('DlpPoliciesLoaded'))       -or $compData.DlpPoliciesLoaded
+            $labelsLoaded    = (-not $compData.ContainsKey('SensitivityLabelsLoaded')) -or $compData.SensitivityLabelsLoaded
+            $retentionLoaded = (-not $compData.ContainsKey('RetentionPoliciesLoaded')) -or $compData.RetentionPoliciesLoaded
+            # Self-review caught a self-contradiction in the first draft: asserting a
+            # fixed "(0 DLP, 0 labels, 0 retention)" summary and then appending a note
+            # retracting one of those exact zeros as unconfirmed. Build the summary
+            # dynamically instead -- a part that failed to load is never asserted as a
+            # confirmed zero in the first place (byte-identical to the old fixed string
+            # when all three genuinely loaded).
+            $dlpPart       = if ($dlpLoaded)       { '0 DLP' }       else { 'DLP unmeasured' }
+            $labelsPart    = if ($labelsLoaded)    { '0 labels' }    else { 'labels unmeasured' }
+            $retentionPart = if ($retentionLoaded) { '0 retention' } else { 'retention unmeasured' }
+            $configSummary = "$dlpPart, $labelsPart, $retentionPart"
+            $fullyMeasured = ($dlpLoaded -and $labelsLoaded -and $retentionLoaded)
+            $measurementNote = if (-not $fullyMeasured) {
+                " Verify actual deployment for the unmeasured signal(s) above before treating this account's compliance entitlement as unused."
+            } else { "" }
+
             # E5 workload disruption warnings (downgrade blockers). RC6 ord 93: reuse the
             # same PSTN-authority evidence computed above instead of a second TeamsCalls
             # (VoIP-only) read.
@@ -188,7 +214,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag        = 'PURVIEW_UNDERUTILIZED'
             $rec.Category   = 'Compliance Posture Review'
-            $rec.Text       = "No proactive compliance configured (0 DLP, 0 labels, 0 retention).$profileNote$riskNote$usageWarning$lowActNote$e5WorkloadNote"
+            $rec.Text       = "No proactive compliance configured ($configSummary).$measurementNote$profileNote$riskNote$usageWarning$lowActNote$e5WorkloadNote"
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 3
