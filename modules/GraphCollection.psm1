@@ -237,7 +237,7 @@ function Get-GraphReports {
                         $reportResults[$varName] = @()
                         $reportLoadStatus[$varName] = $false
                         Write-Log "  Retry also failed for $varName - report data will be missing" -Level WARN
-                        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("$($def[1]) report - download failed after retry") }
+                        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("$($def[1]) report - download failed after retry") }
                     }
                 }
             }
@@ -272,7 +272,7 @@ function Get-GraphReports {
         foreach ($rptName in @('activeUserDetail','m365AppDetail','emailActivity','teamsActivity','oneDriveActivity','sharePointActivity','mailboxUsage','emailAppUsage','oneDriveUsage','teamsDeviceUsage','activations')) {
             # Overwrite any stale parallel-path status: sequential results are authoritative here
             $reportLoadStatus[$rptName] = ($null -ne $reportResults[$rptName])
-            if ($null -eq $reportResults[$rptName] -and $SkippedWarnings) {
+            if ($null -eq $reportResults[$rptName] -and $null -ne $SkippedWarnings) {
                 [void]$SkippedWarnings.Add("$rptName report - download failed")
             }
         }
@@ -357,7 +357,7 @@ function Get-GraphReports {
         if ($copilotTempFile) { Remove-Item $copilotTempFile -Force -ErrorAction SilentlyContinue }
         Write-Log "Copilot usage report download failed (beta API)" -Level WARN -ErrorRecord $_
         Write-Host "    Copilot usage report unavailable (beta API): $($_.Exception.Message)" -ForegroundColor Yellow
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Copilot usage report (beta) - $($_.Exception.Message)") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Copilot usage report (beta) - $($_.Exception.Message)") }
     }
 
     $reportResults["copilotUsage"] = $copilotUsageDetail

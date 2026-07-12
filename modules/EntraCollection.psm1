@@ -104,7 +104,7 @@ function Get-EntraData {
     } catch {
         Write-Log "PIM not available (requires Entra P2)" -Level WARN -ErrorRecord $_
         Write-Host "  PIM not available (requires Entra ID P2) - skipping." -ForegroundColor DarkGray
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("PIM role schedule instances - requires Entra ID P2") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("PIM role schedule instances - requires Entra ID P2") }
     }
 
     # ── [8/12] Admin role assignments ──
@@ -148,7 +148,7 @@ function Get-EntraData {
     } catch {
         Write-Log "Admin role assignments retrieval failed" -Level ERROR -ErrorRecord $_
         Write-Warning "  Could not retrieve admin roles: $($_.Exception.Message)"
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Admin role assignments - $($_.Exception.Message)") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Admin role assignments - $($_.Exception.Message)") }
     }
 
     # ── Conditional Access policies ──
@@ -286,7 +286,7 @@ function Get-EntraData {
     } catch {
         Write-Log "Conditional Access policies retrieval failed" -Level ERROR -ErrorRecord $_
         Write-Warning "  Could not retrieve CA policies: $($_.Exception.Message)"
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Conditional Access policies - $($_.Exception.Message)") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Conditional Access policies - $($_.Exception.Message)") }
     }
 
     # ── [8c/12] Intune managed devices ──
@@ -375,7 +375,7 @@ function Get-EntraData {
     } catch {
         Write-Log "Intune managed devices retrieval failed" -Level WARN -ErrorRecord $_
         Write-Warning "  Could not retrieve managed devices: $($_.Exception.Message)"
-        if ($SkippedWarnings) { [void]$SkippedWarnings.Add("Intune managed devices - $($_.Exception.Message)") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Intune managed devices - $($_.Exception.Message)") }
     }
 
     return @{
