@@ -145,15 +145,7 @@ function Build-UserRow {
     $copilotLastActivity = ""
     if ($ctx.CopilotUsage) {
         $cu = $ctx.CopilotUsage
-        $cpApps = @()
-        if ($cu.'Microsoft Teams Copilot Last Activity Date') { $cpApps += "Teams" }
-        if ($cu.'Word Copilot Last Activity Date')            { $cpApps += "Word" }
-        if ($cu.'Excel Copilot Last Activity Date')           { $cpApps += "Excel" }
-        if ($cu.'PowerPoint Copilot Last Activity Date')      { $cpApps += "PowerPoint" }
-        if ($cu.'Outlook Copilot Last Activity Date')         { $cpApps += "Outlook" }
-        if ($cu.'OneNote Copilot Last Activity Date')         { $cpApps += "OneNote" }
-        if ($cu.'Loop Copilot Last Activity Date')            { $cpApps += "Loop" }
-        if ($cu.'Copilot Chat Last Activity Date')            { $cpApps += "Chat" }
+        $cpApps = @(Get-CopilotActiveApps -CopilotUsage $cu)
         $copilotActiveApps = if ($cpApps.Count -gt 0) { $cpApps -join "; " } else { "" }
         $copilotLastActivity = if ($cu.'Last Activity Date') { $cu.'Last Activity Date' } else { "" }
     }
