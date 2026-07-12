@@ -494,7 +494,7 @@ function Get-CombinedArbitrageSeats {
         that predates it -- gets the SAFE (gate-closed) default rather than an open one.
     #>
     param([hashtable]$Tenant)
-    if ($Tenant.ContainsKey('CombinedArbitrageSeats') -and $null -ne $Tenant.CombinedArbitrageSeats) {
+    if ($null -ne $Tenant -and $Tenant.ContainsKey('CombinedArbitrageSeats') -and $null -ne $Tenant.CombinedArbitrageSeats) {
         return $Tenant.CombinedArbitrageSeats
     }
     return 999

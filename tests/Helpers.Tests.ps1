@@ -1585,6 +1585,16 @@ Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 
             $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
             $info.EntFamilyConsumed | Should -Be 40
             $info.CombinedArbitrageSeats | Should -Be 50
+
+            # Same exclusion for the other two F5 add-on variants -- the test above only
+            # exercised SEC; extending to SECCOMP/COMP proves the exclusion is data-driven
+            # (reads $SkuData.AddOnBundles, which merges all three from M365SkuData.json's
+            # own addOnBundles array) rather than accidentally correct for one literal.
+            $subsSeccomp = @((New-SubSku 'SPE_F1' 40), (New-SubSku 'SPE_F5_SECCOMP' 40), (New-SubSku 'SPB' 10))
+            (Get-TenantFamilyInfo -SubscribedSkus $subsSeccomp -SkuData $script:tfSkuData).EntFamilyConsumed | Should -Be 40
+
+            $subsComp = @((New-SubSku 'SPE_F1' 40), (New-SubSku 'SPE_F5_COMP' 40), (New-SubSku 'SPB' 10))
+            (Get-TenantFamilyInfo -SubscribedSkus $subsComp -SkuData $script:tfSkuData).EntFamilyConsumed | Should -Be 40
         }
 
         It 'Does not double-count: EntFamilyConsumed for an SPE_E3-only tenant equals the old narrow sum exactly (regression parity)' {
@@ -1616,5 +1626,11 @@ Describe 'Get-CombinedArbitrageSeats (CodeRabbit DRY finding, PR #53 -- single s
 
     It 'Returns 0 correctly (falsy-but-valid value is not mistaken for missing)' {
         Get-CombinedArbitrageSeats -Tenant @{ CombinedArbitrageSeats = 0 } | Should -Be 0
+    }
+
+    It 'Returns the over-cap sentinel (999) when Tenant itself is $null (CodeRabbit round-2 finding)' {
+        # A naive $Tenant.ContainsKey(...) call throws "method invocation on a null-valued
+        # expression" instead of degrading to the documented safe default.
+        Get-CombinedArbitrageSeats -Tenant $null | Should -Be 999
     }
 }
