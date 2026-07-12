@@ -96,11 +96,11 @@ by UPN and generates per-user assessments.
 | 44 | **Frontline (high confidence)** | E3/E5 user with web/mobile only usage and zero desktop device activations — strong candidate for F3 downgrade |
 | 44b | **Frontline CPC guard** | Web/mobile only but has Cloud PC Enterprise license — recommends E3 instead of F3 to maintain CPC prerequisites (Intune, Entra P1, Windows Enterprise E3) |
 | 45 | **Frontline blocked (archive)** | Web/mobile only usage but mailbox has an archive — F3 does not support archive mailboxes |
-| 46 | **Frontline rescue** | Archive blocks F3 downgrade — E1 or Business Basic supports archive and costs less than E3/E5 |
+| 46 | **Frontline rescue** | Archive blocks F3 downgrade — E1 or Business Basic supports archive and costs less than E3/E5 (Business Basic only offered on tenants under the 300-seat Business cap; E1 otherwise) |
 | 47 | **Frontline blocked (multi-PC)** | Web/mobile only usage but Office is activated on 2+ PCs — F3 limits desktop apps to shared/VDI devices only |
 | 48 | **Frontline review** | E3/E5 user may qualify for F3 but app platform usage data is unavailable — manual review needed |
 | 49 | **F3→F1 micro-downgrade** | F3 user whose only activity is Teams on mobile/web — F1 provides Teams access at approximately half the cost |
-| 50 | **Frontline add-on bloat** | F1/F3 base license + multiple add-ons costs more than Business Premium or E3 — consolidate to a single suite |
+| 50 | **Frontline add-on bloat** | F1/F3 base license + multiple add-ons costs more than Business Premium or E3 — consolidate to a single suite (Business Premium consolidation only offered on tenants under the 300-seat Business cap) |
 | 51 | **Frontline compliance breach** | F1/F3 user with desktop Office app activations (Windows/Mac) — F-series does NOT include desktop apps, this is a licensing compliance violation flagged in Microsoft audits |
 | 52 | **Business Basic candidate** | Business Standard user who only uses web/mobile apps — downgrade to Business Basic |
 | 53 | **Business Basic review** | Business Standard user may qualify for Basic but app usage data is unavailable — manual review needed |
@@ -111,7 +111,7 @@ by UPN and generates per-user assessments.
 | 58 | **Business Premium security review** | Business Premium already includes Defender for Business — verify the additional Defender Suite add-on is justified |
 | 59 | **E5 Voice waste** | M365 E5 user with zero Teams calls and meetings — swap to E5 without Audio Conferencing to save on telephony cost |
 | 60 | **Apps Enterprise→Business** | M365 Apps for Enterprise on a tenant under 300 seats — the identical Apps for Business SKU is cheaper |
-| 61 | **Standalone desktop app waste** | M365 Apps for Enterprise/Business assigned but user never uses desktop Office — only web/mobile access detected |
+| 61 | **Standalone desktop app waste** | M365 Apps for Enterprise/Business assigned but user never uses desktop Office — only web/mobile access detected (names Business Basic as a downgrade option only on tenants under the 300-seat Business cap) |
 | 62 | **A la carte waste (Kiosk)** | Exchange Kiosk + M365 Apps purchased separately costs more than a single Business Standard license |
 | 63 | **A la carte waste (Plan 1)** | Exchange Plan 1 + M365 Apps purchased separately costs more than a single Business Standard license |
 | 64 | **Bundle inefficiency** | Business Basic + Apps for Business purchased separately costs more than a single Business Standard license |
@@ -543,7 +543,23 @@ App registration\
 
 ## Version
 
-Current: **v0.9.24**
+Current: **v0.9.25**
+
+### v0.9.25 — Business-family downgrade suggestions now respect the 300-seat cap everywhere they appear
+
+The v0.9.24 fix below taught the audit to correctly detect Enterprise/Business/Mixed tenants and
+to keep three specific license-arbitrage suggestions off tenants too large for Microsoft's
+300-seat Business cap. Three other assessments that also suggest a Business-family license
+(Frontline Rescue, Frontline Add-On Bloat, and Standalone Desktop App Waste) were checking only
+whether the tenant held *any* Business-family license at all, not whether the tenant had spare
+capacity under the cap — so a tenant with thousands of Enterprise seats and only a handful of
+Business seats could still receive a Business Basic or Business Premium suggestion for every
+qualifying user, a suggestion that could never actually be carried out at that scale. These three
+assessments now check the same 300-seat cap the others already did, falling back to their
+Enterprise-family alternative (Office 365 E1, or no suggested downgrade target) once the cap is
+reached. Two independent adversarial reviews were run against this fix — the first caught that the
+seat count feeding the new check was itself too narrow (undercounting exactly the license types
+these three assessments look at), which has since been corrected and independently re-verified.
 
 ### v0.9.24 — Four savings-figure double-counting and classification fixes
 
