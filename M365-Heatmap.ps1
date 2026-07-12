@@ -1138,7 +1138,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
       <div class="value">$kpiTotalUsers</div>
       <div class="sub">licensed, mailbox, and policy-targeted accounts</div>
     </div>
-    <div class="kpi alert" title="Users with at least one actionable finding. Excludes unlicensed accounts with no findings and Copilot Active users (shown in the Copilot Adoption tab).">
+    <div class="kpi alert" title="Users with at least one actionable finding. Excludes accounts with nothing to flag, whether licensed (No Findings) or unlicensed, and Copilot Active users with no additional savings or compliance cost attached (shown in the Copilot Adoption tab).">
       <div class="label">With Assessments</div>
       <div class="value">$kpiWithRec</div>
       <div class="sub">$([math]::Round($kpiWithRec / [math]::Max($kpiTotalUsers,1) * 100, 0))% of users</div>
