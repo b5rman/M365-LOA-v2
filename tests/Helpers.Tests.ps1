@@ -1535,3 +1535,35 @@ Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 
         $script:mfInfo.SpeE3Consumed | Should -Be 10
     }
 }
+
+Describe 'Get-CopilotActiveApps (Copilot Adoption tab click-fix follow-up, 2026-07-12)' {
+    It 'Returns an empty array when CopilotUsage is null' {
+        Get-CopilotActiveApps -CopilotUsage $null | Should -BeNullOrEmpty
+    }
+
+    It 'Returns clean app names in report-column order for the apps with activity' {
+        $cu = [PSCustomObject]@{
+            'Microsoft Teams Copilot Last Activity Date' = '2025-03-20'
+            'Word Copilot Last Activity Date'            = ''
+            'Excel Copilot Last Activity Date'           = '2025-03-21'
+            'PowerPoint Copilot Last Activity Date'       = ''
+            'Outlook Copilot Last Activity Date'          = ''
+            'OneNote Copilot Last Activity Date'          = ''
+            'Loop Copilot Last Activity Date'             = ''
+            'Copilot Chat Last Activity Date'             = '2025-03-22'
+        }
+        $apps = Get-CopilotActiveApps -CopilotUsage $cu
+        $apps | Should -Be @('Teams', 'Excel', 'Chat')
+    }
+
+    It 'Names Copilot Chat as "Chat", not the raw column name' {
+        # This is the exact bug: the scenario's old regex-based extraction
+        # (-replace ' Copilot Last Activity Date','') never matched
+        # 'Copilot Chat Last Activity Date' because 'Copilot' sits at the START of that
+        # column name, not immediately before 'Last Activity Date'.
+        $cu = [PSCustomObject]@{ 'Copilot Chat Last Activity Date' = '2025-03-22' }
+        $apps = Get-CopilotActiveApps -CopilotUsage $cu
+        $apps | Should -Be @('Chat')
+        $apps | Should -Not -Contain 'Copilot Chat Last Activity Date'
+    }
+}

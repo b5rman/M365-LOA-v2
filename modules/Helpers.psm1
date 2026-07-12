@@ -329,6 +329,42 @@ function Get-StandaloneAppsSkus {
     return @("OFFICESUBSCRIPTION","O365_BUSINESS","SMB_BUSINESS")
 }
 
+function Get-CopilotActiveApps {
+    <#
+    .SYNOPSIS
+        Single source of truth for which Copilot-in-app surfaces a user shows activity in,
+        from the beta Copilot usage report row.
+    .DESCRIPTION
+        100-CopilotAdoption.ps1 had its own regex-based extraction of this same data
+        (stripping ' Copilot Last Activity Date' / 'Microsoft ' off the column name), which
+        broke specifically for 'Copilot Chat Last Activity Date': 'Copilot' sits at the START
+        of that column name rather than immediately before 'Last Activity Date', so the regex
+        never matched and the raw column name leaked verbatim into the rec.Text ("active in:
+        Copilot Chat Last Activity Date, Excel, Outlook."). OutputWriter.psm1's Build-UserRow
+        had its own separate, correct, hardcoded-per-column implementation feeding the
+        'Copilot Active Apps' CSV column -- extracted here as the canonical version so both
+        call sites share one implementation instead of drifting.
+    .PARAMETER CopilotUsage
+        The user's row from the beta Copilot usage report (ctx.CopilotUsage), or $null.
+    .OUTPUTS
+        string[] of clean app names (Teams, Word, Excel, PowerPoint, Outlook, OneNote, Loop,
+        Chat), in report-column order, limited to apps with a non-empty last-activity date.
+        Empty array when CopilotUsage is $null/absent.
+    #>
+    param($CopilotUsage)
+    $apps = [System.Collections.Generic.List[string]]::new()
+    if (-not $CopilotUsage) { return $apps.ToArray() }
+    if ($CopilotUsage.'Microsoft Teams Copilot Last Activity Date') { [void]$apps.Add('Teams') }
+    if ($CopilotUsage.'Word Copilot Last Activity Date')            { [void]$apps.Add('Word') }
+    if ($CopilotUsage.'Excel Copilot Last Activity Date')           { [void]$apps.Add('Excel') }
+    if ($CopilotUsage.'PowerPoint Copilot Last Activity Date')      { [void]$apps.Add('PowerPoint') }
+    if ($CopilotUsage.'Outlook Copilot Last Activity Date')         { [void]$apps.Add('Outlook') }
+    if ($CopilotUsage.'OneNote Copilot Last Activity Date')         { [void]$apps.Add('OneNote') }
+    if ($CopilotUsage.'Loop Copilot Last Activity Date')            { [void]$apps.Add('Loop') }
+    if ($CopilotUsage.'Copilot Chat Last Activity Date')            { [void]$apps.Add('Chat') }
+    return $apps.ToArray()
+}
+
 function Get-TenantFamilyInfo {
     <#
     .SYNOPSIS
@@ -1527,6 +1563,7 @@ Export-ModuleMember -Function @(
     'Get-SkuMonthlyPrice',
     'Get-CpcFamilyFloorPrice',
     'Get-StandaloneAppsSkus',
+    'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',
     'Test-PbiPremiumCapacitySku',
     'Test-HasPstnEvidence',

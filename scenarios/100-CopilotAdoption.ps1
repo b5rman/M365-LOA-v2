@@ -74,26 +74,14 @@
 
                 # Check Copilot usage from report
                 $copilotRow = $ctx.CopilotUsage
+                # Get-CopilotActiveApps (Helpers.psm1) is the single source of truth for this
+                # extraction -- this scenario's own prior regex-based version broke specifically
+                # for 'Copilot Chat Last Activity Date' (the raw column name leaked into rec.Text
+                # instead of "Chat"), a bug OutputWriter.psm1's separate hardcoded implementation
+                # never had.
                 $copilotActiveApps = [System.Collections.Generic.List[string]]::new()
-                $copilotActive = $false
-
-                if ($copilotRow) {
-                    $copilotAppCols = @(
-                        'Microsoft Teams Copilot Last Activity Date', 'Word Copilot Last Activity Date',
-                        'Excel Copilot Last Activity Date', 'PowerPoint Copilot Last Activity Date',
-                        'Outlook Copilot Last Activity Date', 'OneNote Copilot Last Activity Date',
-                        'Loop Copilot Last Activity Date', 'Copilot Chat Last Activity Date'
-                    )
-                    foreach ($col in $copilotAppCols) {
-                        $val = $null
-                        try { $val = $copilotRow.$col } catch { }
-                        if ($val -and $val -ne '') {
-                            $copilotActive = $true
-                            $appName = ($col -replace ' Copilot Last Activity Date','') -replace 'Microsoft ',''
-                            $copilotActiveApps.Add($appName)
-                        }
-                    }
-                }
+                @(Get-CopilotActiveApps -CopilotUsage $copilotRow) | ForEach-Object { $copilotActiveApps.Add($_) }
+                $copilotActive = $copilotActiveApps.Count -gt 0
 
                 # Workload readiness: is this user actively using M365 base apps?
                 $workloadReady = $ctx.HasAnyActivity

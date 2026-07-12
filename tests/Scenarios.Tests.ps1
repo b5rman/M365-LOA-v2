@@ -1427,6 +1427,27 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
         $active.Savings | Should -Be 0
     }
 
+    It 'COPILOT_ACTIVE names Copilot Chat cleanly, not the raw report column name' {
+        # Regression guard: the scenario's own prior regex-based app-name extraction
+        # (' Copilot Last Activity Date' / 'Microsoft ' stripped via -replace) never matched
+        # 'Copilot Chat Last Activity Date' specifically ('Copilot' sits at the START of that
+        # column name, not immediately before 'Last Activity Date'), so the raw column name
+        # leaked verbatim into rec.Text as "active in: Copilot Chat Last Activity Date, ...".
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.HasAnyActivity = $true
+        $ctx.CopilotUsage = [PSCustomObject]@{
+            'Excel Copilot Last Activity Date'   = '2025-03-20'
+            'Outlook Copilot Last Activity Date' = '2025-03-21'
+            'Copilot Chat Last Activity Date'    = '2025-03-22'
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario100) -Context $ctx -TenantContext $script:tenant
+        $active = $results | Where-Object { $_.Tag -eq 'COPILOT_ACTIVE' }
+        $active | Should -Not -BeNullOrEmpty
+        $active.Text | Should -Not -Match 'Copilot Chat Last Activity Date'
+        $active.Text | Should -Match 'Chat'
+    }
+
     It 'COPILOT_SECURITY next to M365 E5 carries the packaging-2026 inclusion advisory (savings stay 0)' {
         # From August 2026 M365 E5 includes Security Copilot. The standalone remains
         # SCU-metered, so this stays an informational note -- never a savings claim.
