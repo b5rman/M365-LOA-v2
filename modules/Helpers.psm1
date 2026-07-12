@@ -399,9 +399,28 @@ function Get-TenantFamilyInfo {
         with-Teams SPB would silently change their Teams position -- RC4 class), so
         widening the seat count only ever CLOSES the gate earlier, never opens a new rec
         path.
+        CombinedArbitrageSeats (seat-cap protection sweep, 2026-07-12, adversarial review
+        finding): originally BizFamilyConsumed + StdpackConsumed + SpeE3Consumed +
+        AppsEntConsumed -- i.e. Business-family seats plus ONLY the three literal SKUs
+        190-Arbitrage's per-SKU paths key off of. That undercounted the moment a consumer
+        other than 190 needed the cap: 080-FrontlinePipeline's premium-suite rescue fires
+        on SPE_E5/ENTERPRISEPACK/ENTERPRISEPREMIUM/MICROSOFT365_E3/E5 (not just SPE_E3),
+        and 195-FrankensteinSuite's F-series leg fires ONLY on SPE_F1/DESKLESSPACK/M365_F1
+        -- a population the narrow three-SKU sum never counted AT ALL, so a 5000-seat
+        F-series tenant with 10 SPB seats read CombinedArbitrageSeats=10 and sailed
+        straight through the 250-seat gate. Now BizFamilyConsumed + EntFamilyConsumed,
+        where EntFamilyConsumed uses the SAME entPattern/PremiumSuites/alias test as
+        $hasEnterprise -- a strict superset of the old three-SKU sum (STANDARDPACK/SPE_E3/
+        OFFICESUBSCRIPTION all match entPattern), so this can only make 190's existing
+        E1ToBasicEligible/E3ToBpEligible/AppsEntToBizEligible gates MORE conservative,
+        never less (same "widen only ever closes the gate" property as the E3 seat count
+        above) -- verified against every existing CombinedArbitrageSeats fixture, none of
+        which include an SPE_E5/ENTERPRISEPACK/F-series SKU, so all pre-existing numeric
+        assertions are unchanged by this widening.
     .OUTPUTS
         Hashtable: TenantFamily ('Enterprise'|'Business'|'Mixed'), BizFamilyConsumed,
-        StdpackConsumed, SpeE3Consumed, AppsEntConsumed, CombinedArbitrageSeats.
+        StdpackConsumed, SpeE3Consumed, AppsEntConsumed, EntFamilyConsumed,
+        CombinedArbitrageSeats, MatchedBusinessSkus.
     #>
     param(
         [AllowEmptyCollection()][AllowNull()]
@@ -412,6 +431,14 @@ function Get-TenantFamilyInfo {
     $entPattern = 'SPE_E[35]|SPE_F|M365_F1|ENTERPRISEPACK|ENTERPRISEPREMIUM|ENTERPRISEWITHSCAL|STANDARDPACK|DESKLESSPACK|OFFICESUBSCRIPTION'
     $premiumSuites = if ($SkuData -and $SkuData.ContainsKey('PremiumSuites')) { @($SkuData.PremiumSuites) } else { @() }
     $aliases = if ($SkuData -and $SkuData.ContainsKey('PlanCapabilityAliases')) { $SkuData.PlanCapabilityAliases } else { @{} }
+    # entPattern's 'SPE_F' alternative also matches the F5 Security/Compliance ADD-ON
+    # bundles (SPE_F5_SEC/SPE_F5_SECCOMP/SPE_F5_COMP) -- these are layered on top of a
+    # base F1/F3 license, not their own trigger-family seats, so counting their consumed
+    # units into EntFamilyConsumed would double-count the same users (CodeRabbit finding,
+    # PR #53). $SkuData.AddOnBundles is the existing canonical add-on list (single source
+    # of truth, mirrors M365SkuData.json's addOnBundles array) -- reused here rather than
+    # a new literal list.
+    $addOnBundles = if ($SkuData -and $SkuData.ContainsKey('AddOnBundles')) { @($SkuData.AddOnBundles) } else { @() }
     # Single Business-family pattern for BOTH the family flag and the 300-cap seat count.
     # '^MICROSOFT_365_ ?BUSINESS' covers the EEA no-Teams variants including the
     # space-bearing 'Microsoft_365_ Business_...' spelling present in M365SkuData.json.
@@ -423,6 +450,17 @@ function Get-TenantFamilyInfo {
     [int]$stdpackConsumed = 0
     [int]$speE3Consumed = 0
     [int]$appsEntConsumed = 0
+    # Full Enterprise-family seat population -- the SAME entPattern/PremiumSuites/alias
+    # test as $hasEnterprise below, NOT just the three literal SKUs (STANDARDPACK/SPE_E3/
+    # OFFICESUBSCRIPTION) 190-Arbitrage's per-SKU paths key off of. Feeds
+    # CombinedArbitrageSeats so consumers whose Business-tier target ISN'T keyed to one of
+    # those three specific SKUs (080-FrontlinePipeline's premium-suite rescue, which fires
+    # on SPE_E5/ENTERPRISEPACK/ENTERPRISEPREMIUM too; 195-FrankensteinSuite's F-series leg,
+    # whose entire trigger population -- SPE_F1/DESKLESSPACK/M365_F1 -- the narrow sum
+    # never counted at all) get a seat-cap check against their own actual trigger
+    # population instead of a number with no relationship to it (seat-cap protection
+    # sweep, 2026-07-12, adversarial review finding).
+    [int]$entFamilyConsumed = 0
     # CodeRabbit (PR #49): exposes the matched Business-family partnumbers so a consumer
     # needing a per-SKU breakdown (SummaryEngine's exec-summary 300-seat warning) can use
     # THIS as its single source of truth instead of re-deriving a second copy of
@@ -438,8 +476,18 @@ function Get-TenantFamilyInfo {
         if (-not [int]::TryParse([string]$sub.ConsumedUnits, [ref]$consumed) -or $consumed -le 0) { continue }
         $pn = [string]$sub.SkuPartNumber
         $canonicalPn = if ($aliases.ContainsKey($pn)) { [string]$aliases[$pn] } else { $pn }
-        if ($pn -match $entPattern -or $canonicalPn -match $entPattern -or
-            ($premiumSuites -contains $pn) -or ($premiumSuites -contains $canonicalPn)) { $hasEnterprise = $true }
+        $isEnterpriseSku = [bool]($pn -match $entPattern -or $canonicalPn -match $entPattern -or
+            ($premiumSuites -contains $pn) -or ($premiumSuites -contains $canonicalPn))
+        if ($isEnterpriseSku) {
+            $hasEnterprise = $true
+            # $hasEnterprise classification is unaffected by an add-on-only holding (still
+            # real evidence of an Enterprise-family relationship) -- only the numeric seat
+            # SUM excludes add-on bundles, since they ride on top of a base license's seats
+            # rather than representing their own trigger-family population.
+            if (-not (($addOnBundles -contains $pn) -or ($addOnBundles -contains $canonicalPn))) {
+                $entFamilyConsumed += $consumed
+            }
+        }
         if ($pn -match $bizPattern -or $canonicalPn -match $bizPattern) {
             $hasBusiness = $true
             $bizConsumed += $consumed
@@ -460,9 +508,32 @@ function Get-TenantFamilyInfo {
         StdpackConsumed        = $stdpackConsumed
         SpeE3Consumed          = $speE3Consumed
         AppsEntConsumed        = $appsEntConsumed
-        CombinedArbitrageSeats = ($bizConsumed + $stdpackConsumed + $speE3Consumed + $appsEntConsumed)
+        EntFamilyConsumed      = $entFamilyConsumed
+        CombinedArbitrageSeats = ($bizConsumed + $entFamilyConsumed)
         MatchedBusinessSkus    = $matchedBizSkus.ToArray()
     }
+}
+
+function Get-CombinedArbitrageSeats {
+    <#
+    .SYNOPSIS
+        Null-safe CombinedArbitrageSeats read with the shared over-cap sentinel default --
+        single source of truth for 080/195/279's 250-seat Business-family cap gate reads
+        (CodeRabbit DRY finding, PR #53 -- the same read was duplicated verbatim across all
+        three scenario files, risking silent divergence between them).
+    .DESCRIPTION
+        ContainsKey ALONE is not enough -- PowerShell's -le/-gt comparisons treat a
+        present-but-$null value as satisfying most comparisons, which would open the risky
+        Business-family branch instead of closing it. Requires a non-null value before
+        trusting it; falls back to 999 (an unambiguously over-cap sentinel) otherwise, so a
+        tenant whose $TenantContext is missing this key -- or was built by test/legacy code
+        that predates it -- gets the SAFE (gate-closed) default rather than an open one.
+    #>
+    param([hashtable]$Tenant)
+    if ($null -ne $Tenant -and $Tenant.ContainsKey('CombinedArbitrageSeats') -and $null -ne $Tenant.CombinedArbitrageSeats) {
+        return $Tenant.CombinedArbitrageSeats
+    }
+    return 999
 }
 
 function Get-CpcFamilyFloorPrice {
@@ -1565,6 +1636,7 @@ Export-ModuleMember -Function @(
     'Get-StandaloneAppsSkus',
     'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',
+    'Get-CombinedArbitrageSeats',
     'Test-PbiPremiumCapacitySku',
     'Test-HasPstnEvidence',
     'Get-ComplianceNettingAddon',

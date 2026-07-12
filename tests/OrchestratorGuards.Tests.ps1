@@ -224,4 +224,12 @@ Describe 'M365-LOA-v08.ps1 tenant-family/arbitrage-seat pre-computation (externa
             $script:orchestratorSource | Should -Match $pair
         }
     }
+
+    It 'Exposes the raw CombinedArbitrageSeats count on $TenantContext (not just the three derived eligibility booleans)' {
+        # 080-FrontlinePipeline's premium-suite rescue and 195-FrankensteinSuite's F-series
+        # -> Business Premium leg aren't keyed to STANDARDPACK/SPE_E3/OFFICESUBSCRIPTION like
+        # E1ToBasicEligible/E3ToBpEligible/AppsEntToBizEligible are, so they need the raw
+        # count to apply the same 250-seat cap inline (seat-cap protection sweep, 2026-07-12).
+        $script:orchestratorSource | Should -Match 'CombinedArbitrageSeats\s*=\s*\$_combinedArbitrageSeats'
+    }
 }

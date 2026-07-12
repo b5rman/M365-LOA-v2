@@ -1534,6 +1534,105 @@ Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 
         { $script:mfInfo = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData } | Should -Not -Throw
         $script:mfInfo.SpeE3Consumed | Should -Be 10
     }
+
+    Context 'CombinedArbitrageSeats covers the full Enterprise-family population (seat-cap protection sweep, 2026-07-12, adversarial review finding)' {
+        # Before this fix, CombinedArbitrageSeats = BizFamilyConsumed + StdpackConsumed +
+        # SpeE3Consumed + AppsEntConsumed -- Business seats plus ONLY the three literal
+        # SKUs 190-Arbitrage's per-SKU paths key off of. 080-FrontlinePipeline's
+        # premium-suite rescue (SPE_E5/ENTERPRISEPACK/ENTERPRISEPREMIUM included) and
+        # 195-FrankensteinSuite's F-series leg (SPE_F1/DESKLESSPACK/M365_F1 -- NONE of
+        # which the narrow sum ever counted) reused that same total, so a tenant whose
+        # Enterprise-family seats sat entirely outside those three SKUs sailed through the
+        # 250-seat gate at a near-zero count.
+        It 'Counts SPE_E5 seats into CombinedArbitrageSeats (previously invisible to it -- 080''s actual trigger population)' {
+            $subs = @((New-SubSku 'SPE_E5' 5000), (New-SubSku 'SPB' 10))
+            $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+            $info.TenantFamily | Should -Be 'Mixed'
+            # Old formula would have read 10 (just the SPB seats) -- the exact gap that let
+            # 080 steer every archive-bearing user on this tenant onto Business Basic.
+            $info.CombinedArbitrageSeats | Should -Be 5010
+            $info.CombinedArbitrageSeats | Should -BeGreaterThan 250 -Because 'the 080 FRONTLINE_RESCUE Business Basic path must close on this tenant'
+        }
+
+        It 'Counts ENTERPRISEPACK/ENTERPRISEPREMIUM seats into CombinedArbitrageSeats' {
+            $subs = @((New-SubSku 'ENTERPRISEPACK' 3000), (New-SubSku 'ENTERPRISEPREMIUM' 2000), (New-SubSku 'SPB' 10))
+            $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+            $info.CombinedArbitrageSeats | Should -Be 5010
+        }
+
+        It 'Counts F-series (SPE_F1/DESKLESSPACK/M365_F1) seats into CombinedArbitrageSeats (previously counted ZERO -- 195''s entire trigger population)' {
+            $subs = @((New-SubSku 'SPE_F1' 5000), (New-SubSku 'SPB' 10))
+            $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+            # Old formula counted F-series in none of Stdpack/SpeE3/AppsEnt -- would have
+            # read 10 (just SPB), the exact gap that let 195 offer Business Premium
+            # consolidation to every F-series+add-on user on this tenant.
+            $info.CombinedArbitrageSeats | Should -Be 5010
+            $info.CombinedArbitrageSeats | Should -BeGreaterThan 250 -Because 'the 195 FRANKENSTEIN_FRONTLINE Business Premium leg must close on this tenant'
+        }
+
+        It 'Exposes EntFamilyConsumed as the full Enterprise-family sum, independent of the three narrow per-SKU counters' {
+            $subs = @((New-SubSku 'SPE_E5' 100), (New-SubSku 'SPE_F1' 50), (New-SubSku 'SPE_E3' 20))
+            $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+            $info.EntFamilyConsumed | Should -Be 170
+            $info.SpeE3Consumed | Should -Be 20   # unchanged: still SPE_E3-literal only
+        }
+
+        It 'Excludes F5 Security/Compliance add-on bundles (SPE_F5_SEC/SECCOMP/COMP) from the seat sum -- they ride on the same base F-series seats, not their own trigger population (CodeRabbit finding, PR #53)' {
+            # A user holds SPE_F1 (base) PLUS SPE_F5_SEC (add-on, layered on top) -- the
+            # SAME 40 real users, not 80. entPattern's 'SPE_F' alternative matches both
+            # partnumbers, so a naive sum would double-count every one of them.
+            $subs = @((New-SubSku 'SPE_F1' 40), (New-SubSku 'SPE_F5_SEC' 40), (New-SubSku 'SPB' 10))
+            $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+            $info.EntFamilyConsumed | Should -Be 40
+            $info.CombinedArbitrageSeats | Should -Be 50
+
+            # Same exclusion for the other two F5 add-on variants -- the test above only
+            # exercised SEC; extending to SECCOMP/COMP proves the exclusion is data-driven
+            # (reads $SkuData.AddOnBundles, which merges all three from M365SkuData.json's
+            # own addOnBundles array) rather than accidentally correct for one literal.
+            $subsSeccomp = @((New-SubSku 'SPE_F1' 40), (New-SubSku 'SPE_F5_SECCOMP' 40), (New-SubSku 'SPB' 10))
+            (Get-TenantFamilyInfo -SubscribedSkus $subsSeccomp -SkuData $script:tfSkuData).EntFamilyConsumed | Should -Be 40
+
+            $subsComp = @((New-SubSku 'SPE_F1' 40), (New-SubSku 'SPE_F5_COMP' 40), (New-SubSku 'SPB' 10))
+            (Get-TenantFamilyInfo -SubscribedSkus $subsComp -SkuData $script:tfSkuData).EntFamilyConsumed | Should -Be 40
+        }
+
+        It 'Does not double-count: EntFamilyConsumed for an SPE_E3-only tenant equals the old narrow sum exactly (regression parity)' {
+            # Reproduces the pre-existing 'Counts MICROSOFT365_E3...' fixture's total via
+            # the new formula to prove no behavior drift when only the narrow three SKUs
+            # are present (byte-identical CombinedArbitrageSeats to before this fix).
+            $subs = @((New-SubSku 'SPE_E3' 30), (New-SubSku 'MICROSOFT365_E3' 800), (New-SubSku 'SPB' 10))
+            $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+            $info.CombinedArbitrageSeats | Should -Be 840
+        }
+    }
+}
+
+Describe 'Get-CombinedArbitrageSeats (CodeRabbit DRY finding, PR #53 -- single source of truth for 080/195/279)' {
+    It 'Returns the tenant value when present and non-null' {
+        Get-CombinedArbitrageSeats -Tenant @{ CombinedArbitrageSeats = 50 } | Should -Be 50
+    }
+
+    It 'Returns the over-cap sentinel (999) when the key is absent' {
+        Get-CombinedArbitrageSeats -Tenant @{} | Should -Be 999
+    }
+
+    It 'Returns the over-cap sentinel (999) when the key is present but $null (null-safety hardening)' {
+        # ContainsKey alone is $true here -- PowerShell's -le/-gt treat $null as
+        # satisfying most comparisons, so a naive ContainsKey-only default would have let
+        # this open the risky branch instead of closing it.
+        Get-CombinedArbitrageSeats -Tenant @{ CombinedArbitrageSeats = $null } | Should -Be 999
+    }
+
+    It 'Returns 0 correctly (falsy-but-valid value is not mistaken for missing)' {
+        Get-CombinedArbitrageSeats -Tenant @{ CombinedArbitrageSeats = 0 } | Should -Be 0
+    }
+
+    It 'Returns the over-cap sentinel (999) when Tenant itself is $null (CodeRabbit round-2 finding)' {
+        # A naive $Tenant.ContainsKey(...) call throws "method invocation on a null-valued
+        # expression" instead of degrading to the documented safe default.
+        Get-CombinedArbitrageSeats -Tenant $null | Should -Be 999
+    }
 }
 
 Describe 'Get-CopilotActiveApps (Copilot Adoption tab click-fix follow-up, 2026-07-12)' {

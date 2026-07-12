@@ -48,7 +48,16 @@
         $appAnnual = [math]::Round($appCost * 12, 2)
         $appName = Resolve-SkuFriendlyName $appSku
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
-        $standaloneTarget = if ($tenantFamily -eq 'Enterprise') { "F3 or O365 E1" } else { "Business Basic or F3" }
+        # 250-seat safety buffer (300-seat hard limit minus headroom) -- mirrors
+        # 190-Arbitrage's cross-family eligibility gate. A Mixed tenant that genuinely
+        # holds a handful of Business-family seats amid thousands of Enterprise seats must
+        # not be named Business Basic once that migration would push the combined
+        # Business-family footprint past the 300-seat cap; fall back to the
+        # always-available Enterprise-family targets instead (seat-cap protection sweep,
+        # 2026-07-12). Savings is always 0 on this informational review, so no dollar
+        # figure rides on this -- only the wording's factual accuracy.
+        $combinedArbitrageSeats = Get-CombinedArbitrageSeats -Tenant $tenant
+        $standaloneTarget = if ($tenantFamily -eq 'Enterprise' -or $combinedArbitrageSeats -gt 250) { "F3 or O365 E1" } else { "Business Basic or F3" }
 
         # RC6 ord 89: identical shape to 190-Arbitrage's ord-66 fix -- the gate is
         # ctx.UsesDesktop (M365 Apps USAGE report, ReportPeriod-scoped), never the

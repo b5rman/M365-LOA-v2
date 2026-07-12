@@ -62,7 +62,15 @@
             # need re-examination first).
             if ($null -eq $ctx.MailboxSizeMB -or $ctx.MailboxSizeMB -lt 45000) {
                 $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
-                if ($tenantFamily -ne 'Enterprise') {
+                # 250-seat safety buffer (300-seat hard limit minus headroom) -- mirrors
+                # 190-Arbitrage's cross-family eligibility gate. A Mixed tenant that genuinely
+                # holds a handful of Business-family seats amid thousands of Enterprise seats
+                # must not be steered onto Business Basic once that migration would push the
+                # combined Business-family footprint past the 300-seat cap; fall back to the
+                # always-available Enterprise-family E1 target instead (seat-cap protection
+                # sweep, 2026-07-12).
+                $combinedArbitrageSeats = Get-CombinedArbitrageSeats -Tenant $tenant
+                if ($tenantFamily -ne 'Enterprise' -and $combinedArbitrageSeats -le 250) {
                     $rescueSku = "O365_BUSINESS_ESSENTIALS"
                 } else {
                     $rescueSku = "STANDARDPACK"

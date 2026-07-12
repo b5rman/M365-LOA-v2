@@ -29,6 +29,14 @@
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
+        # 250-seat safety buffer (300-seat hard limit minus headroom) -- mirrors
+        # 190-Arbitrage's cross-family eligibility gate. Gates the FRANKENSTEIN_FRONTLINE
+        # F-series -> Business Premium leg below, the only branch in this file that migrates
+        # a user INTO the Business family (the BIZ_PREMIUM_INVERSION and FRANKENSTEIN_BUNDLE
+        # branches further down are lateral moves WITHIN a Business-family SKU the user
+        # already holds, so they carry no seat-cap risk and are left ungated) (seat-cap
+        # protection sweep, 2026-07-12).
+        $combinedArbitrageSeats = Get-CombinedArbitrageSeats -Tenant $tenant
         $crossFamilyNote = "Note: Business and Enterprise licenses can coexist but require coordination - 300-seat Business cap, separate app deployment channels, and endpoint configuration alignment apply. Consult your Microsoft partner."
 
         # -- Frankenstein Frontline - F-series base + expensive add-ons exceeding suite cost --
@@ -98,7 +106,7 @@
                         $e3RecAdded = $true
                     }
                 }
-                if (-not $e3RecAdded -and $bizPremPrice -gt 0 -and $ctx.MonthlyCost -gt $bizPremPrice -and $tenantFamily -ne 'Enterprise') {
+                if (-not $e3RecAdded -and $bizPremPrice -gt 0 -and $ctx.MonthlyCost -gt $bizPremPrice -and $tenantFamily -ne 'Enterprise' -and $combinedArbitrageSeats -le 250) {
                     # Exceeds Business Premium - recommend BP (non-Enterprise tenants only),
                     # same add-on-coverage guard against SPB's SuiteIncludes.
                     $uncoveredAddOns = @($userAddOnSkus | Where-Object {
