@@ -64,6 +64,9 @@ class UserContext {
     [bool]$HasRecentNonInteractive
     [bool]$HasAnyActivity
     [bool]$SignInDataLoaded
+    [string]$LastWorkloadActivity              # yyyy-MM-dd, most recent of Exchange/Teams/OneDrive/SharePoint Last Activity Date (ActiveUserDetail); '' if none ever recorded
+    [object]$DaysSinceLastWorkloadActivity      # [int] or '' when LastWorkloadActivity is empty
+    [string]$LastWorkloadActivitySource         # Workload(s) sharing that most recent date, e.g. 'Teams/OneDrive'; '' if none
 
     # â”€â”€ Usage metrics (raw report rows) â”€â”€
     [object]$ActiveUser                       # $lkpActiveUser row

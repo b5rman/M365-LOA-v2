@@ -276,6 +276,43 @@ function Build-UserContext {
     $ctx.MissingDataSources    = $missingDataSources.ToArray()
     $ctx.MissingDataSourcesStr = if ($missingDataSources.Count -gt 0) { $missingDataSources -join "; " } else { "" }
 
+    # ── Workload last-activity history (from ActiveUserDetail) ──
+    # Distinguishes a genuine automation/service account (no M365 workload signal EVER
+    # recorded) from a real user who has simply gone dormant (workload activity recorded in
+    # the past, even though none falls inside the current report window -- e.g. an offboarded
+    # employee whose phone still silently refreshes an app token). Sourced from
+    # ActiveUserDetail (a core ActivityData report) -- independent of the mailbox-SIZE report
+    # (MailboxUsage), which is the source of a separate, tracked hybrid-Exchange gap -- so this
+    # figure stays reliable even for a user whose mailbox size is unmeasured. Only asserted
+    # when $au itself is present; when ActiveUserDetail has no row for this user at all, all
+    # four fields read blank and LastWorkloadActivity is correctly left empty rather than a
+    # false "never recorded" claim, since $au's absence is already surfaced separately via
+    # MissingDataSources above.
+    $workloadDateFields = @(
+        @{ Label = 'Exchange';   Raw = if ($au) { $au.'Exchange Last Activity Date' } else { $null } }
+        @{ Label = 'Teams';      Raw = if ($au) { $au.'Teams Last Activity Date' } else { $null } }
+        @{ Label = 'OneDrive';   Raw = if ($au) { $au.'OneDrive Last Activity Date' } else { $null } }
+        @{ Label = 'SharePoint'; Raw = if ($au) { $au.'SharePoint Last Activity Date' } else { $null } }
+    )
+    $mostRecentWorkloadDt = $null
+    $mostRecentWorkloadLabels = [System.Collections.Generic.List[string]]::new()
+    foreach ($wdf in $workloadDateFields) {
+        if (-not $wdf.Raw) { continue }
+        $wDt = [datetime]::MinValue
+        if ([datetime]::TryParse([string]$wdf.Raw, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$wDt)) {
+            if (-not $mostRecentWorkloadDt -or $wDt -gt $mostRecentWorkloadDt) {
+                $mostRecentWorkloadDt = $wDt
+                $mostRecentWorkloadLabels.Clear()
+                [void]$mostRecentWorkloadLabels.Add($wdf.Label)
+            } elseif ($wDt -eq $mostRecentWorkloadDt) {
+                [void]$mostRecentWorkloadLabels.Add($wdf.Label)
+            }
+        }
+    }
+    $ctx.LastWorkloadActivity           = if ($mostRecentWorkloadDt) { $mostRecentWorkloadDt.ToString('yyyy-MM-dd') } else { "" }
+    $ctx.DaysSinceLastWorkloadActivity   = if ($mostRecentWorkloadDt) { [int]($Now - $mostRecentWorkloadDt).TotalDays } else { "" }
+    $ctx.LastWorkloadActivitySource      = if ($mostRecentWorkloadLabels.Count -gt 0) { $mostRecentWorkloadLabels -join '/' } else { "" }
+
     # ── Mailbox type ──
     $ctx.MailboxType       = if ($SkuInventoryData.LkpMailboxType.ContainsKey($upn)) { $SkuInventoryData.LkpMailboxType[$upn] } else { "" }
     $ctx.IsSharedMailbox   = ($ctx.MailboxType -eq "SharedMailbox")
