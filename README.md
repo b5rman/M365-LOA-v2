@@ -611,8 +611,8 @@ underlying figures surfaced a separate, more significant issue.
 
 ### v0.9.22 — Two bugs found reviewing a real customer audit run
 
-Found by reviewing a live audit run (SOA People, 3,300 users) against its own deliverables rather
-than synthetic test fixtures — the same review method that has repeatedly caught real bugs
+Found by reviewing a live audit run (a real tenant, ~3,300 users) against its own deliverables
+rather than synthetic test fixtures — the same review method that has repeatedly caught real bugs
 throughout this project's history.
 
 - **Compliance posture collection (`ComplianceCollection.psm1`)** — the module's DLP policy,
