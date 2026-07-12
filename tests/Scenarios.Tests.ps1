@@ -4805,6 +4805,29 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
         $rec.Text | Should -Not -Match 'netted out'
     }
 
+    # Real-tenant finding (2026-07-12): ENTERPRISEPACK never bundles Entra ID P1, so a
+    # co-held standalone AAD_PREMIUM is genuinely unaffected by this downgrade -- but the
+    # rec used to stay completely silent about it, leaving the reader to wonder whether it
+    # was overlooked (the MDO note right next to it DOES disclose a license impact).
+    It 'Explicitly notes a co-held standalone Entra ID P1 is unaffected by an ENTERPRISEPACK downgrade' {
+        $ctx = New-E3E1Ctx
+        $ctx.SkuList = @('ENTERPRISEPACK', 'AAD_PREMIUM')   # MdoCoverageNonBuiltIn stays $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'separate Microsoft Entra ID P1'
+        $rec.Text | Should -Match 'independent of Office 365 E3'
+    }
+
+    It 'Says nothing about Entra ID P1 when the user does not hold it' {
+        $ctx = New-E3E1Ctx
+        $ctx.SkuList = @('ENTERPRISEPACK')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'Entra ID P1'
+    }
+
     It 'Floors savings at 0 (never negative) when compAddon exceeds the raw delta' {
         $ctx = New-E3E1Ctx
         $ctx.CaPolicies = 'Require MFA for all users'
@@ -6807,6 +6830,31 @@ Describe 'Scenario evaluation -- 190-Arbitrage extended' {
             $tenant = New-TestTenantContext
             $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
             ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    # Real-tenant finding (2026-07-12), twin of 255-E3ToE1Downgrade's identical addition:
+    # ENTERPRISEPACK never bundles Entra ID P1, so a co-held standalone AAD_PREMIUM is
+    # genuinely unaffected by this downgrade -- but the rec used to stay silent about it.
+    Context 'Real-tenant finding -- co-held standalone Entra ID P1 disclosure (twin of 255)' {
+        It 'Explicitly notes a co-held standalone Entra ID P1 is unaffected by the downgrade' {
+            $ctx = New-E3E1O365Ctx
+            $ctx.SkuList = @('ENTERPRISEPACK', 'AAD_PREMIUM')
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'separate Microsoft Entra ID P1'
+            $rec.Text | Should -Match 'independent of Office 365 E3'
+        }
+
+        It 'Says nothing about Entra ID P1 when the user does not hold it' {
+            $ctx = New-E3E1O365Ctx
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Entra ID P1'
         }
     }
 }

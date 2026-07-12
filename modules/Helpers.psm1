@@ -329,6 +329,33 @@ function Get-StandaloneAppsSkus {
     return @("OFFICESUBSCRIPTION","O365_BUSINESS","SMB_BUSINESS")
 }
 
+function Get-StandaloneEntraP1Note {
+    <#
+    .SYNOPSIS
+        Single source of truth for the "co-held standalone Entra ID P1 is unaffected"
+        disclosure on Office 365 E3 (ENTERPRISEPACK) -> E1 downgrade recommendations
+        (CodeRabbit DRY finding on PR #54).
+    .DESCRIPTION
+        ENTERPRISEPACK never bundles Microsoft Entra ID P1 (verified against Microsoft's
+        licensing-service-plan-reference -- AAD_PREMIUM is absent from ENTERPRISEPACK's
+        service plan list, unlike SPE_E3/MICROSOFT365_E3 which do include it), so a
+        co-held AAD_PREMIUM here is always a genuinely separate subscription, untouched
+        by an E3->E1 downgrade either way (E1 doesn't bundle it either). Extracted from
+        near-identical duplicated logic in 255-E3ToE1Downgrade.ps1 and 190-Arbitrage.ps1's
+        mirrored O365 E3->E1 branch.
+    .PARAMETER SkuList
+        The user's held SKU partnumbers (ctx.SkuList).
+    .OUTPUTS
+        string: the disclosure sentence (with a leading space, ready to append to an
+        existing note) when AAD_PREMIUM is held, otherwise an empty string.
+    #>
+    param([string[]]$SkuList)
+    if (@($SkuList) -contains 'AAD_PREMIUM') {
+        return " This user also holds a separate Microsoft Entra ID P1 license, which is independent of Office 365 E3 and will not be affected by this downgrade."
+    }
+    return ""
+}
+
 function Get-CopilotActiveApps {
     <#
     .SYNOPSIS
@@ -1634,6 +1661,7 @@ Export-ModuleMember -Function @(
     'Get-SkuMonthlyPrice',
     'Get-CpcFamilyFloorPrice',
     'Get-StandaloneAppsSkus',
+    'Get-StandaloneEntraP1Note',
     'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',
     'Get-CombinedArbitrageSeats',

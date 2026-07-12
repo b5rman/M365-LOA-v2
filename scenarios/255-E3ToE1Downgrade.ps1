@@ -74,6 +74,12 @@
         # Attachments/Anti-Phish), NOT Defender for Endpoint (MDE_LITE); the shared
         # Get-ComplianceNettingAddon helper is the single source of truth for each leg's price
         # and label (this file previously priced the wrong product).
+        # Co-held standalone Entra ID P1 disclosure (real-tenant finding, 2026-07-12):
+        # ENTERPRISEPACK never bundles it, so it's always genuinely separate and untouched
+        # by this downgrade. Get-ComplianceNettingAddon-style shared helper (Helpers.psm1) --
+        # DRY'd per CodeRabbit, was near-identically duplicated in 190-Arbitrage.ps1.
+        $entraP1Note = if ($userE3 -eq 'ENTERPRISEPACK') { Get-StandaloneEntraP1Note -SkuList $ctx.SkuList } else { "" }
+
         [decimal]$compAddon = 0; $complianceNote = ""
         if ($userE3 -in @('SPE_E3', 'MICROSOFT365_E3')) {
             $addCa  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
@@ -88,9 +94,9 @@
         } elseif ($userE3 -eq 'ENTERPRISEPACK' -and $ctx.MdoCoverageNonBuiltIn) {
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg $true
             $compAddon = $netInfo.MonthlyAddon
-            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which Office 365 E1 does not. This user appears to be in Defender for Office 365 scope; the replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below. Review whether any Safe Links / Safe Attachments / anti-phishing dependency exists before downgrading."
+            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which Office 365 E1 does not. This user appears to be in Defender for Office 365 scope; the replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below. Review whether any Safe Links / Safe Attachments / anti-phishing dependency exists before downgrading.$entraP1Note"
         } elseif ($userE3 -eq 'ENTERPRISEPACK') {
-            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which Office 365 E1 does not. Review whether any Safe Links / Safe Attachments / anti-phishing dependency exists before downgrading."
+            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which Office 365 E1 does not. Review whether any Safe Links / Safe Attachments / anti-phishing dependency exists before downgrading.$entraP1Note"
         }
 
         # NOTE: the zero MUST be typed [decimal] -- with a bare int 0 the .NET binder can pick
