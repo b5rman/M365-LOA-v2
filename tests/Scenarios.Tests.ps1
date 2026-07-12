@@ -2446,6 +2446,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
         $auto | Should -Not -BeNullOrEmpty
         $auto.Priority | Should -Be 28
         $auto.Savings | Should -Be 300
+        $auto.Tier | Should -Be 1 -Because 'this branch books full AnnualCost as Savings, so Tier 1 (OutputWriter override is a no-op here); a silent Tier change would be undetected without this assertion'
     }
 
     It 'Includes workload activity numbers in NEVER_SIGNED_IN recommendation text (flat zero-activity branch)' {
@@ -2460,6 +2461,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
         $rec.Text | Should -Match 'Last 90d'
         $rec.Text | Should -Match '0 sent, 0 received'
         $rec.Text | Should -Match 'Teams 0'
+        $rec.Tier | Should -Be 1 -Because 'this branch books full AnnualCost as Savings, so Tier 1 (OutputWriter override is a no-op here); a silent Tier change would be undetected without this assertion'
     }
 
     It 'RC7 self-review fix: a receive-only account (EmailReceive>0, everything else 0) routes to the activity-detected branch, not the flat zero-activity branch' {
@@ -2523,6 +2525,26 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'email activity, Teams activity'
+        }
+
+        It 'Real-tenant audit finding (2026-07-12): is Tier 2 so OutputWriter''s Tier-1 override does not silently inflate this branch''s deliberate Savings=0 to the full annual cost' {
+            # Confirmed on a live tenant: 4 users hit this exact branch with Savings=0 in
+            # the scenario's own code, but OutputWriter's Tier-1-forces-full-AnnualCost
+            # rule booked their full annual cost anyway (EUR104.40-457.20 each,
+            # EUR770.40 total falsely added to the tenant's "Estimated Optimization
+            # Potential"), directly contradicting this branch's own hedged text ("this
+            # may reflect legitimate non-interactive access... review account usage").
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AnnualCost = 457.20
+            $ctx.EmailSend = 60; $ctx.EmailReceive = 737
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2 -Because 'Tier 1 would make OutputWriter silently override Savings=0 to the full EUR457.20 annual cost'
         }
     }
 }
@@ -8579,6 +8601,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn (audit-fix regression)' {
         $rec.Text | Should -Match 'genuinely never signed in'
         $rec.Text | Should -Not -Match 'definitive signal'
         $rec.Text | Should -Not -Match 'ambiguous'
+        $rec.Tier | Should -Be 1 -Because 'this branch books full AnnualCost as Savings, so Tier 1 (OutputWriter override is a no-op here); a silent Tier change would be undetected without this assertion'
     }
 
     It 'Account created before April 2020 gets hedged Review-confidence text mentioning April 2020' {
