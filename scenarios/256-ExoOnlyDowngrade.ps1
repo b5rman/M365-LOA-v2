@@ -63,6 +63,19 @@
             $tuHasSavings = @($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0
             if ($tuHasSavings) { return $null }
         }
+        # Savings-aware defer to 250-AudioConfShelfware (Priority 250, runs first) -- added
+        # 2026-07-12 (external-review money batch): both scenarios propose mutually
+        # exclusive swap targets for the SAME E5 license (E5 without Audio Conferencing vs
+        # standalone Exchange), and both booking Tier-2 savings double-counted the
+        # audio-conf delta. The 090 interceptor normally keeps them apart, but a user 090
+        # never engages for (e.g. Teams service plan disabled, so HasTeamsEntitlement is
+        # false -- the same hole the E5_VOICE defer above closes) reaches both. 250's
+        # informational savings-0 variant carries no euros to protect, so 256 still fires
+        # alongside it (both-options) -- mirrors the TEAMS_UNBUNDLING idiom directly above.
+        if ($priorResults.ContainsKey('AUDIO_CONF_SHELFWARE')) {
+            $acHasSavings = @($priorResults['AUDIO_CONF_SHELFWARE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0
+            if ($acHasSavings) { return $null }
+        }
 
         # Suite gate -- E1/E3/E5/Business Basic/Standard/Premium families. F-series
         # deliberately excluded (already has its own cheaper bundled Exchange Kiosk tier).

@@ -34,8 +34,19 @@
         $appsEntToBizEligible = if ($tenant.ContainsKey('AppsEntToBizEligible')) { $tenant.AppsEntToBizEligible } else { $false }
         $businessFamilyInfo = if ($tenant.ContainsKey('BusinessFamilySeatInfo')) { $tenant.BusinessFamilySeatInfo } else { "" }
 
+        # Single-claimant vs 070-DuplicateDetection (Priority 70, runs first): each
+        # branch's subject SKU may already be claimed as suite-covered by a prior
+        # DUPLICATE/DUPLICATE_REVIEW (Metadata.FlaggedSkus) -- e.g. OFFICESUBSCRIPTION
+        # sits in the E3/E5 suiteIncludes, so a suite co-holder's standalone Apps SKU is
+        # flagged by 070 at full cost; booking an arbitrage delta on the SAME SKU here
+        # counted overlapping euros twice with contradictory advice (remove-as-duplicate
+        # vs downgrade). SKU-precise defer, mirroring 256/205's use of the same helper
+        # (external-review money batch, 2026-07-12).
+        $dupTags = @('DUPLICATE', 'DUPLICATE_REVIEW')
+
         # -- E1 -> Business Basic --
-        $hasE1 = @($ctx.SkuList | Where-Object { $_ -eq "STANDARDPACK" }).Count -gt 0
+        $hasE1 = @($ctx.SkuList | Where-Object { $_ -eq "STANDARDPACK" }).Count -gt 0 -and
+                 -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku 'STANDARDPACK')
         if ($hasE1 -and $e1ToBasicEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOns = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
             if ($enterpriseAddOns.Count -eq 0) {
@@ -54,7 +65,8 @@
         }
 
         # -- O365 E3 -> E1 (web/mobile only, mailbox < 50 GB) --
-        $hasO365E3 = @($ctx.SkuList | Where-Object { $_ -eq "ENTERPRISEPACK" }).Count -gt 0
+        $hasO365E3 = @($ctx.SkuList | Where-Object { $_ -eq "ENTERPRISEPACK" }).Count -gt 0 -and
+                     -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku 'ENTERPRISEPACK')
         # Defer to 080-FrontlinePipeline (Priority 80, runs first): a web/mobile-only
         # ENTERPRISEPACK user is also FRONTLINE/FRONTLINE_RESCUE/FRONTLINE_BLOCKED
         # territory (ENTERPRISEPACK is in its PremiumSuites list) -- without this
@@ -126,7 +138,8 @@
         }
 
         # -- M365 E3 -> Business Premium (under 300-seat cap) --
-        $hasM365E3 = @($ctx.SkuList | Where-Object { $_ -eq "SPE_E3" }).Count -gt 0
+        $hasM365E3 = @($ctx.SkuList | Where-Object { $_ -eq "SPE_E3" }).Count -gt 0 -and
+                     -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku 'SPE_E3')
         if ($hasM365E3 -and $e3ToBpEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOnsE3 = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
             # Threshold derived from Business Premium's real mailbox quota (90% margin,
@@ -170,7 +183,8 @@
         # $tenantFamily -ne 'Enterprise' directly. Without this check a small Enterprise-
         # committed tenant (few seats, but Enterprise-family SKUs) gets Business-family
         # migration advice it has no Business-tier presence to receive.
-        $hasAppsEnt = @($ctx.SkuList | Where-Object { $_ -eq "OFFICESUBSCRIPTION" }).Count -gt 0
+        $hasAppsEnt = @($ctx.SkuList | Where-Object { $_ -eq "OFFICESUBSCRIPTION" }).Count -gt 0 -and
+                      -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku 'OFFICESUBSCRIPTION')
         if ($hasAppsEnt -and $appsEntToBizEligible -and $tenantFamily -ne 'Enterprise' -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
             $entAppPrice = Get-SkuMonthlyPrice "OFFICESUBSCRIPTION"
             $bizAppPrice = Get-SkuMonthlyPrice "O365_BUSINESS"

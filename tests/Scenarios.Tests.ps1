@@ -14403,3 +14403,180 @@ Describe 'RC6 -- 275-StandaloneExoShelfware read-activity gate (ord 88)' {
         $results[0].Tag | Should -Be 'EXO_SHELFWARE'
     }
 }
+
+# ------------------------------------------------------------
+# External-review money batch (2026-07-12) -- double-claim fixes
+# 190/140 vs 070 single-claimant, and the 090/250/256 MICROSOFT365_E5 triangle
+# ------------------------------------------------------------
+Describe 'External-review money batch (2026-07-12) -- double-claim fixes' {
+    BeforeAll {
+        $script:xrTenant = New-TestTenantContext
+        $script:xr090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:xr140 = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $script:xr190 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        $script:xr250 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $script:xr256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        # Prior-results stub: a 070 DUPLICATE claim carrying Metadata.FlaggedSkus
+        function script:New-DupClaimPrior {
+            param([string[]]$Skus)
+            $dup = [Recommendation]::new()
+            $dup.Tag = 'DUPLICATE'; $dup.Text = 'stub'; $dup.Tier = 2; $dup.Confidence = 'High'
+            $dup.Metadata = @{ FlaggedSkus = [string[]]$Skus }
+            return @{ 'DUPLICATE' = @($dup) }
+        }
+    }
+
+    Context '190-Arbitrage defers per-SKU to a prior 070 DUPLICATE claim (single-claimant)' {
+        It 'APPS_ARBITRAGE does NOT fire when 070 already claimed OFFICESUBSCRIPTION as suite-covered' {
+            # SPE_E3 includes OFFICESUBSCRIPTION in suiteIncludes, so 070 flags the standalone
+            # at full cost -- 190 booking the AppsEnt->AppsBiz delta on the SAME SKU counted
+            # overlapping euros twice with contradictory advice (remove-as-duplicate vs downgrade).
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.AppsEntToBizEligible = $true
+            $results = & $script:xr190.Evaluate $ctx (New-DupClaimPrior @('OFFICESUBSCRIPTION')) $tenant
+            @($results | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' }).Count | Should -Be 0
+        }
+        It 'APPS_ARBITRAGE still fires when the 070 claim names a DIFFERENT SKU (SKU-precise, not tag-blanket)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.AppsEntToBizEligible = $true
+            $results = & $script:xr190.Evaluate $ctx (New-DupClaimPrior @('AAD_PREMIUM')) $tenant
+            @($results | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' }).Count | Should -Be 1
+        }
+        It 'E1_TO_BASIC does NOT fire when 070 already claimed STANDARDPACK (suite-covers-suite)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'STANDARDPACK')
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.E1ToBasicEligible = $true
+            $results = & $script:xr190.Evaluate $ctx (New-DupClaimPrior @('STANDARDPACK')) $tenant
+            @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 0
+        }
+        It 'E1_TO_BASIC still fires without a 070 claim (regression guard)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.E1ToBasicEligible = $true
+            $results = & $script:xr190.Evaluate $ctx @{} $tenant
+            @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 1
+        }
+    }
+
+    Context '140-SecurityGap DEFENDER_REVIEW excludes 070-claimed add-ons from the arbitrage stack' {
+        It 'Excludes a 070-claimed ATP_ENTERPRISE from the stack: savings drop to the unclaimed remainder' {
+            # Same firing fixture as the established DEFENDER_REVIEW test (stack 176.76 vs
+            # suite 124.80 = 51.96) -- but 070 claimed ATP_ENTERPRISE (E3 bundles MDO P1 since
+            # July 2026, so 070 ALWAYS flags the standalone next to E3). The remaining stack is
+            # 62.40 + 57.60 + 36.00 = 156.00 -> delta 31.20, and the claimed SKU must leave
+            # the stack text.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3','ATP_ENTERPRISE','WIN_DEF_ATP','ATA','ADALLOM_STANDALONE')
+            $ctx.Capabilities = @{
+                MdoP1 = $true; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            $results = & $script:xr140.Evaluate $ctx (New-DupClaimPrior @('ATP_ENTERPRISE')) $script:xrTenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Be ([decimal]31.20)
+            $rec[0].Text | Should -Not -Match 'Defender for Office 365 \(Plan 1\)'
+        }
+        It 'Does NOT fire at all when the 070 claim leaves fewer than 2 unclaimed add-ons' {
+            # THREAT_INTELLIGENCE (51.60/yr) + AAD_PREMIUM_P2 (103.92/yr) = 155.52 vs suite
+            # 124.80 fires today -- with THREAT_INTELLIGENCE 070-claimed, only one unclaimed
+            # add-on remains and the >=2 stacking premise is gone.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3','THREAT_INTELLIGENCE','AAD_PREMIUM_P2')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $true; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            $results = & $script:xr140.Evaluate $ctx (New-DupClaimPrior @('THREAT_INTELLIGENCE')) $script:xrTenant
+            @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+        }
+        It 'Still fires with the full stack when no 070 claim exists (regression guard)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3','ATP_ENTERPRISE','WIN_DEF_ATP','ATA','ADALLOM_STANDALONE')
+            $ctx.Capabilities = @{
+                MdoP1 = $true; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            $results = & $script:xr140.Evaluate $ctx @{} $script:xrTenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Be ([decimal]51.96)
+        }
+    }
+
+    Context '090/250/256 MICROSOFT365_E5 triangle (090 trigger-list gap enabled a 250+256 double-claim)' {
+        It '090 fires TEAMS_UNBUNDLING on a zero-Teams MICROSOFT365_E5 holder (was silently absent from the trigger list)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5')
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:xr090) -Context $ctx -TenantContext $script:xrTenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $rec.Count | Should -Be 1
+            # MICROSOFT365_E5 57.96 -> Microsoft_365_E5_(no_Teams) 53.75 = 4.21/mo = 50.52/yr
+            $rec[0].Savings | Should -Be ([decimal]50.52)
+        }
+        It '090 carries the Teams Phone caveat for MICROSOFT365_E5 (aliases to SPE_E5, PhoneSystem-bearing) when no PSTN log exists' {
+            # RC6 ord 30 protection must extend to this partnumber: it bundles MCOEV, so
+            # offering a no-Teams switch without the verify-telephony caveat could strip a
+            # working phone line on the PSTN-blind fallback path.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5')
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:xr090) -Context $ctx -TenantContext $script:xrTenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $rec[0].Text | Should -Match 'Teams Phone'
+        }
+        It 'Chained: 090 now intercepts and 250 defers on the MICROSOFT365_E5 email-only user (no AUDIO_CONF_SHELFWARE co-fire)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5')
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
+            $ctx.EmailTotal = 40; $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:xr090, $script:xr250) -Context $ctx -TenantContext $script:xrTenant
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
+        }
+        It '256 defers to a savings-bearing AUDIO_CONF_SHELFWARE (contradictory swap targets on the same E5)' {
+            # 250 recommends E5 -> E5-without-Audio-Conferencing; 256 recommends E5 ->
+            # standalone Exchange. Both booking Tier-2 savings on the same license
+            # double-counted the audio-conf delta.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $acRec = [Recommendation]::new()
+            $acRec.Tag = 'AUDIO_CONF_SHELFWARE'; $acRec.Text = 'stub'; $acRec.Tier = 2
+            $acRec.Confidence = 'Medium'; $acRec.Savings = [decimal]40.32
+            $results = & $script:xr256.Evaluate $ctx @{ 'AUDIO_CONF_SHELFWARE' = @($acRec) } $script:xrTenant
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
+        }
+        It '256 still fires alongside a savings-0 informational AUDIO_CONF_SHELFWARE (savings-aware, mirrors the TEAMS_UNBUNDLING idiom)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $acRec = [Recommendation]::new()
+            $acRec.Tag = 'AUDIO_CONF_SHELFWARE'; $acRec.Text = 'stub'; $acRec.Tier = 2
+            $acRec.Confidence = 'Review'; $acRec.Savings = [decimal]0
+            $results = & $script:xr256.Evaluate $ctx @{ 'AUDIO_CONF_SHELFWARE' = @($acRec) } $script:xrTenant
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 1
+        }
+    }
+}

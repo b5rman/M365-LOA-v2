@@ -1400,3 +1400,92 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
         $result.HasUsage | Should -BeFalse
     }
 }
+
+Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 1.4)' {
+    # The orchestrator's inline tenant-family/arbitrage-seat regexes missed the modern
+    # MICROSOFT365_E3/E5 partnumbers, modern M365_BUSINESS_*, and every EEA no-Teams
+    # variant -- misclassifying fully-unbundled EEA tenants as 'Mixed' (wrong 080 rescue
+    # target) and undercounting arbitrage seats (an 800-seat MICROSOFT365_E3 tenant read
+    # as 0 E3 seats, leaving E3ToBpEligible open on a tenant that can never fit the
+    # 300-seat Business cap). Extracted into this exported helper so it is testable.
+    BeforeAll {
+        $repoRoot = "$PSScriptRoot\.."
+        $script:tfSkuData = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
+        function script:New-SubSku {
+            param([string]$Part, [int]$Consumed)
+            [PSCustomObject]@{ SkuPartNumber = $Part; ConsumedUnits = $Consumed }
+        }
+    }
+
+    It 'Classifies a pure modern MICROSOFT365_E3 tenant as Enterprise (old regex missed it -> Mixed)' {
+        $subs = @((New-SubSku 'MICROSOFT365_E3' 800))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+        $info.TenantFamily | Should -Be 'Enterprise'
+    }
+
+    It 'Classifies a fully Teams-unbundled EEA enterprise tenant as Enterprise, not Mixed' {
+        $subs = @((New-SubSku 'Microsoft_365_E3_(no_Teams)' 300), (New-SubSku 'O365_w/o_Teams_Bundle_E3' 50))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+        $info.TenantFamily | Should -Be 'Enterprise'
+    }
+
+    It 'Classifies a modern M365_BUSINESS_STANDARD tenant as Business (old family regex missed ^M365_BUSINESS)' {
+        $subs = @((New-SubSku 'M365_BUSINESS_STANDARD' 40))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+        $info.TenantFamily | Should -Be 'Business'
+    }
+
+    It 'Classifies an EEA no-Teams Business tenant as Business' {
+        $subs = @((New-SubSku 'Microsoft_365_Business_Standard_EEA_(no_Teams)' 25))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+        $info.TenantFamily | Should -Be 'Business'
+    }
+
+    It 'Classifies enterprise + business co-tenancy as Mixed' {
+        $subs = @((New-SubSku 'SPE_E3' 100), (New-SubSku 'SPB' 20))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+        $info.TenantFamily | Should -Be 'Mixed'
+    }
+
+    It 'Legacy behavior preserved: ENTERPRISEPACK -> Enterprise, O365_BUSINESS_PREMIUM -> Business' {
+        (Get-TenantFamilyInfo -SubscribedSkus @((New-SubSku 'ENTERPRISEPACK' 10)) -SkuData $script:tfSkuData).TenantFamily | Should -Be 'Enterprise'
+        (Get-TenantFamilyInfo -SubscribedSkus @((New-SubSku 'O365_BUSINESS_PREMIUM' 10)) -SkuData $script:tfSkuData).TenantFamily | Should -Be 'Business'
+    }
+
+    It 'Counts MICROSOFT365_E3 and no-Teams M365 E3 seats into the E3 arbitrage total (the 800-seat undercount)' {
+        # 30 SPE_E3 + 800 MICROSOFT365_E3: the old literal-only sum read 30 seats and left
+        # the 250-seat gate open on a tenant with 830 E3-family seats.
+        $subs = @((New-SubSku 'SPE_E3' 30), (New-SubSku 'MICROSOFT365_E3' 800), (New-SubSku 'SPB' 10))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+        $info.SpeE3Consumed | Should -Be 830
+        $info.CombinedArbitrageSeats | Should -Be 840
+        $info.CombinedArbitrageSeats | Should -BeGreaterThan 250 -Because 'the E3->BP gate must close on this tenant'
+    }
+
+    It 'Counts no-Teams Business variant seats into the Business-family 300-cap total' {
+        $subs = @((New-SubSku 'M365_BUSINESS_STANDARD' 100), (New-SubSku 'Microsoft_365_Business_Standard_EEA_(no_Teams)' 60))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+        $info.BizFamilyConsumed | Should -Be 160
+    }
+
+    It 'Ignores zero-consumed subscriptions' {
+        $subs = @((New-SubSku 'SPE_E3' 0), (New-SubSku 'SPB' 5))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+        $info.TenantFamily | Should -Be 'Business'
+        $info.SpeE3Consumed | Should -Be 0
+    }
+
+    It 'Works without SkuData (regex-only fallback keeps legacy classification)' {
+        $subs = @((New-SubSku 'SPE_E3' 10))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $null
+        $info.TenantFamily | Should -Be 'Enterprise'
+    }
+
+    It 'Keeps STANDARDPACK/OFFICESUBSCRIPTION seat counts literal (E1/AppsEnt have no variant partnumbers)' {
+        $subs = @((New-SubSku 'STANDARDPACK' 12), (New-SubSku 'OFFICESUBSCRIPTION' 7), (New-SubSku 'SPB' 1))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
+        $info.StdpackConsumed | Should -Be 12
+        $info.AppsEntConsumed | Should -Be 7
+        $info.CombinedArbitrageSeats | Should -Be 20
+    }
+}

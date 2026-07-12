@@ -329,6 +329,85 @@ function Get-StandaloneAppsSkus {
     return @("OFFICESUBSCRIPTION","O365_BUSINESS","SMB_BUSINESS")
 }
 
+function Get-TenantFamilyInfo {
+    <#
+    .SYNOPSIS
+        Tenant family classification (Enterprise/Business/Mixed) plus the arbitrage
+        seat counts feeding the 250-seat cross-family eligibility gates.
+    .DESCRIPTION
+        External-review money batch (2026-07-12, finding 1.4): extracted from
+        M365-LOA-v08.ps1's inline pre-computation block. The old inline regexes missed
+        the modern MICROSOFT365_E3/E5 partnumbers, modern M365_BUSINESS_*, and every
+        EEA/no-Teams variant -- a fully Teams-unbundled EEA tenant classified as
+        'Mixed' (steering 080-FrontlinePipeline's rescue target to Business Basic on
+        what is really an Enterprise tenant), and an 800-seat MICROSOFT365_E3 tenant
+        counted ZERO E3 arbitrage seats, leaving E3ToBpEligible open on a tenant that
+        can never fit the 300-seat Business cap.
+
+        Enterprise detection = the legacy regex (kept verbatim, purely additive change)
+        OR membership in the canonical SkuData.PremiumSuites list (M365SkuData.json),
+        which carries the modern/EEA/no-Teams/EDU E3-E5 family partnumbers.
+        Business detection + the Business 300-cap seat count share ONE pattern (they
+        previously disagreed: the seat-count regex knew ^M365_BUSINESS, the family flag
+        did not). The E3 seat count sums the M365-E3-family sibling partnumbers, NOT
+        just the literal SPE_E3; 190-Arbitrage's per-user E3_TO_BP trigger deliberately
+        stays SPE_E3-only (pointing a no-Teams E3 holder at with-Teams SPB would
+        silently change their Teams position -- RC4 class), so widening the seat count
+        only ever CLOSES the gate earlier, never opens a new rec path.
+    .OUTPUTS
+        Hashtable: TenantFamily ('Enterprise'|'Business'|'Mixed'), BizFamilyConsumed,
+        StdpackConsumed, SpeE3Consumed, AppsEntConsumed, CombinedArbitrageSeats.
+    #>
+    param(
+        [AllowEmptyCollection()][AllowNull()]
+        [object[]]$SubscribedSkus,
+        $SkuData = $null
+    )
+
+    $entPattern = 'SPE_E[35]|SPE_F|M365_F1|ENTERPRISEPACK|ENTERPRISEPREMIUM|ENTERPRISEWITHSCAL|STANDARDPACK|DESKLESSPACK|OFFICESUBSCRIPTION'
+    $premiumSuites = if ($SkuData -and $SkuData.ContainsKey('PremiumSuites')) { @($SkuData.PremiumSuites) } else { @() }
+    # Single Business-family pattern for BOTH the family flag and the 300-cap seat count.
+    # '^MICROSOFT_365_ ?BUSINESS' covers the EEA no-Teams variants including the
+    # space-bearing 'Microsoft_365_ Business_...' spelling present in M365SkuData.json.
+    $bizPattern = '^SPB$|^O365_BUSINESS|^SMB_BUSINESS|^MICROSOFT_BUSINESS|^M365_BUSINESS|^MICROSOFT_365_ ?BUSINESS|^Office_365_w/o_Teams_Bundle_Business'
+    # M365 E3 family for the combined-arbitrage seat count (exact partnumbers, from
+    # M365SkuData.json premiumSuites/suiteIncludes).
+    $e3FamilySeats = @('SPE_E3', 'MICROSOFT365_E3', 'Microsoft_365_E3_(no_Teams)', 'O365_w/o Teams Bundle_M3')
+
+    $hasEnterprise = $false
+    $hasBusiness = $false
+    [int]$bizConsumed = 0
+    [int]$stdpackConsumed = 0
+    [int]$speE3Consumed = 0
+    [int]$appsEntConsumed = 0
+
+    foreach ($sub in @($SubscribedSkus)) {
+        if (-not $sub -or [int]$sub.ConsumedUnits -le 0) { continue }
+        $pn = [string]$sub.SkuPartNumber
+        if ($pn -match $entPattern -or ($premiumSuites -contains $pn)) { $hasEnterprise = $true }
+        if ($pn -match $bizPattern) {
+            $hasBusiness = $true
+            $bizConsumed += [int]$sub.ConsumedUnits
+        }
+        if ($pn -eq 'STANDARDPACK')       { $stdpackConsumed += [int]$sub.ConsumedUnits }
+        if ($pn -in $e3FamilySeats)       { $speE3Consumed   += [int]$sub.ConsumedUnits }
+        if ($pn -eq 'OFFICESUBSCRIPTION') { $appsEntConsumed += [int]$sub.ConsumedUnits }
+    }
+
+    $family = if ($hasEnterprise -and -not $hasBusiness) { 'Enterprise' }
+              elseif ($hasBusiness -and -not $hasEnterprise) { 'Business' }
+              else { 'Mixed' }
+
+    return @{
+        TenantFamily           = $family
+        BizFamilyConsumed      = $bizConsumed
+        StdpackConsumed        = $stdpackConsumed
+        SpeE3Consumed          = $speE3Consumed
+        AppsEntConsumed        = $appsEntConsumed
+        CombinedArbitrageSeats = ($bizConsumed + $stdpackConsumed + $speE3Consumed + $appsEntConsumed)
+    }
+}
+
 function Get-CpcFamilyFloorPrice {
     <#
     .SYNOPSIS
@@ -1427,6 +1506,7 @@ Export-ModuleMember -Function @(
     'Get-SkuMonthlyPrice',
     'Get-CpcFamilyFloorPrice',
     'Get-StandaloneAppsSkus',
+    'Get-TenantFamilyInfo',
     'Test-PbiPremiumCapacitySku',
     'Test-HasPstnEvidence',
     'Get-ComplianceNettingAddon',
