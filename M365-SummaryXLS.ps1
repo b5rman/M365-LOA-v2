@@ -94,11 +94,48 @@ $tabCategoryMap = [ordered]@{
     'Admin Review'       = @('Admin Review', 'Dormant Admin Review')
     'Dormant'            = @('Dormant', 'Stale Sign-In')
     'Disabled Account'   = @('Disabled Account', 'Disabled Shared Mailbox')
-    'Shared Mailbox'     = @('Shared Mailbox', 'Shared Mailbox Compliance')
+    # 'Shared Mailbox Candidate' included to match ExcelWriter's '^Shared Mailbox' prefix
+    # intent -- the rebuild list omitting it silently dropped candidate rows from the tab
+    # (pre-existing 2->1 shrink observed on the 20260713_162658 reference run).
+    'Shared Mailbox'     = @('Shared Mailbox', 'Shared Mailbox Compliance', 'Shared Mailbox Candidate')
     'Automation Account' = @('Automation Account')
     'Never Signed In'    = @('Never Signed In')
     'Compliance Gap'     = @('Compliance Gap')
     'Stale Sign-In'      = @('Stale Sign-In')
+}
+
+# Tag-based tab membership (2026-07-13 tag-based counting sweep): the category column
+# only holds each user's PRIMARY category, so a finding whose primary slot went to a
+# higher-priority scenario vanished from its tab -- a real run's Compliance Gap tab
+# showed 36 of 46 users carrying compliance-gap findings. A row joins a tab when its
+# primary category matches (above) OR it carries any of the tab's structured tags from
+# the 'All Tags' column (union -- current members never drop out).
+$tabTagMap = @{
+    'Admin Review'       = @('ADMIN_REVIEW', 'DORMANT_ADMIN')
+    'Dormant'            = @('DORMANT', 'STALE_SIGNIN')
+    'Disabled Account'   = @('DISABLED_ACCOUNT', 'DISABLED_ACCOUNT_REVIEW', 'DISABLED_SHARED_MAILBOX')
+    'Shared Mailbox'     = @('SHARED_MAILBOX', 'SHARED_MAILBOX_HOLD', 'SHARED_MBX_CANDIDATE')
+    'Automation Account' = @('AUTOMATION_ACCOUNT')
+    'Never Signed In'    = @('NEVER_SIGNED_IN')
+    'Compliance Gap'     = @('COMPLIANCE_GAP', 'PIM_COMPLIANCE', 'RISK_CA_COMPLIANCE', 'CA_COMPLIANCE', 'MDO_COMPLIANCE', 'CA_MDO_COMBINED')
+    'Stale Sign-In'      = @('STALE_SIGNIN')
+}
+
+# Shared row-membership test for both passes (Pass 1 reads cell text, Pass 2 reads
+# Import-Excel PSObjects -- both hand this the category string + raw All Tags string).
+function Test-LoaTabRowMatch {
+    param(
+        [string]$Category,
+        [string]$AllTags,
+        [System.Collections.Generic.HashSet[string]]$MatchCats,
+        [string[]]$MatchTags
+    )
+    if ($MatchCats.Contains($Category)) { return $true }
+    if (-not $AllTags -or -not $MatchTags -or $MatchTags.Count -eq 0) { return $false }
+    foreach ($t in ($AllTags -split ';\s*')) {
+        if ($MatchTags -contains $t.Trim()) { return $true }
+    }
+    return $false
 }
 
 $tabColors = @{
@@ -240,9 +277,11 @@ $userReport = $pkg.Workbook.Worksheets['User Report']
 if ($userReport -and $userReport.Dimension) {
     $urLastRow = $userReport.Dimension.End.Row
     $urLastCol = $userReport.Dimension.End.Column
-    $urCatCol = -1
+    $urCatCol = -1; $urTagsCol = -1
     for ($c = 1; $c -le $urLastCol; $c++) {
-        if ($userReport.Cells[1, $c].Text -eq 'Assessment Category') { $urCatCol = $c; break }
+        $h = $userReport.Cells[1, $c].Text
+        if ($h -eq 'Assessment Category') { $urCatCol = $c }
+        if ($h -eq 'All Tags') { $urTagsCol = $c }
     }
 
     if ($urCatCol -gt 0) {
@@ -252,10 +291,12 @@ if ($userReport -and $userReport.Dimension) {
 
             $matchCats = [System.Collections.Generic.HashSet[string]]::new(
                 [string[]]$tabCategoryMap[$tabName], [System.StringComparer]::OrdinalIgnoreCase)
+            $matchTags = [string[]]$(if ($tabTagMap.Contains($tabName)) { $tabTagMap[$tabName] } else { @() })
 
             $matchCount = 0
             for ($r = 2; $r -le $urLastRow; $r++) {
-                if ($matchCats.Contains($userReport.Cells[$r, $urCatCol].Text)) { $matchCount++ }
+                $rowTags = if ($urTagsCol -gt 0) { $userReport.Cells[$r, $urTagsCol].Text } else { '' }
+                if (Test-LoaTabRowMatch -Category $userReport.Cells[$r, $urCatCol].Text -AllTags $rowTags -MatchCats $matchCats -MatchTags $matchTags) { $matchCount++ }
             }
 
             $oldCount = if ($existingTab.Dimension) { $existingTab.Dimension.End.Row - 1 } else { 0 }
@@ -403,8 +444,11 @@ if ($tabRebuildData.Count -gt 0) {
         $info = $tabRebuildData[$tabName]
         $matchCats = [System.Collections.Generic.HashSet[string]]::new(
             [string[]]$tabCategoryMap[$tabName], [System.StringComparer]::OrdinalIgnoreCase)
+        $matchTags = [string[]]$(if ($tabTagMap.Contains($tabName)) { $tabTagMap[$tabName] } else { @() })
 
-        $filtered = @($allUsers | Where-Object { $matchCats.Contains($_.'Assessment Category') })
+        $filtered = @($allUsers | Where-Object {
+            Test-LoaTabRowMatch -Category "$($_.'Assessment Category')" -AllTags "$($_.'All Tags')" -MatchCats $matchCats -MatchTags $matchTags
+        })
 
         if ($filtered.Count -eq 0) { continue }
 

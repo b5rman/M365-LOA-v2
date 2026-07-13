@@ -342,50 +342,63 @@ $skuData = @($skuRollup.Values | Sort-Object Waste -Descending | Select-Object -
 
 # ── Quick-win category tiles ──────────────────────────────────────────────────
 # CatKey  : regex applied to per-user 'Recommendation Category' field
-# RecKey  : regex applied to per-user 'Recommendation' text (catches cross-category findings)
 # Tile count and savings are ALWAYS computed from per-row matching (same users shown on click)
+# TagKey (2026-07-13 tag-based counting sweep): each tile lists the structured tags
+# (from the 'All Tags' CSV column) whose carriers belong on it. Tile USER counts =
+# primary-category matches + tag carriers whose primary went elsewhere (a demoted
+# GUEST_REVIEW at priority 125 previously made this tile read 0 of 2 on a real run).
+# SAVINGS stay primary-only (single-booking across tiles). TagKey replaces the old
+# RecKey prose regexes -- 9 of 10 matched NOTHING after the advisory-tone rewrite
+# removed the ALL-CAPS markers from rec text (same root cause as the Sprint 1 .txt
+# fix); the 10th ('NEVER SIGNED IN') case-insensitively matched unrelated prose.
+# Dead tiles removed: 'Add-On Usage Review' / 'Right-Sizing Opportunities' -- no
+# scenario emits their categories and no tag maps to them.
 $tileDefs = @(
     # ── Tier 1: License review (full license cost reclaimable) ───────────────
-    [PSCustomObject]@{ Label='Dormant Accounts';       Desc='No sign-in >30 days';             CatKey='^dormant$';                        RecKey='';                    Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Disabled Accounts';      Desc='Sign-in blocked';                  CatKey='^disabled';                        RecKey='';                    Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Never Signed In';        Desc='No interactive sign-in on record'; CatKey='never.signed';                     RecKey='NEVER SIGNED IN';     Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Zero M365 Usage';        Desc='No app activity in period';        CatKey='no.activity|zero.*usage';          RecKey='NO ACTIVITY detected'; Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Admin Review';           Desc='Admin with productivity license';  CatKey='^admin review$';                   RecKey='';                    Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Shared Mailbox';         Desc='Licensed shared mailbox, review'; CatKey='^shared.mailbox$';              RecKey='';                    Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Shared Mailbox Candidate'; Desc='Distribution-style mailbox'; CatKey='^shared.mailbox.candidate$'; RecKey=''; Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Guest w/ Paid Licenses'; Desc='B2B guest holding a paid license'; CatKey='guest';                            RecKey='';                    Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Automation Accounts';    Desc='Service/automation account';       CatKey='^automation.account$';             RecKey='';                    Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Dormant Admin Accounts'; Desc='Admin with no sign-in detected';   CatKey='dormant.admin';                    RecKey='';                    Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Dormant Cloud PC';       Desc='0 hours connected in 90 days';     CatKey='^dormant.cloud.pc$';               RecKey='(^|\| )DORMANT CLOUD PC';  Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Cloud PC Review';        Desc='< 10 hrs connected in 90 days';    CatKey='^cloud.pc.review$';                RecKey='(^|\| )CLOUD PC REVIEW';   Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Unused Add-Ons';           Desc='No activation detected';          CatKey='^inactive.add-on$|^visio|^project|^power.bi.pro|^pbi.ppu'; RecKey=''; Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Add-On Usage Review';          Desc='Web-only, verify usage';          CatKey='^inactive.add-on.review$';                         RecKey=''; Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Right-Sizing Opportunities'; Desc='Desktop unused, web/mobile only'; CatKey='^premium.add-on.review$';                          RecKey=''; Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Copilot Reclaim';        Desc='Zero usage & zero readiness';      CatKey='^copilot.reclaim$';               RecKey='(^|\| )COPILOT RECLAIM';     Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Expensive Cold Storage'; Desc='Inactive account, data-heavy';            CatKey='expensive.cold';                  RecKey='EXPENSIVE COLD';       Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Background Sync Only';   Desc='Sync traffic, no user interaction';        CatKey='background.sync';        RecKey='BACKGROUND SYNC';      Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Dormant Accounts';       Desc='No sign-in >30 days';             CatKey='^dormant$';                        TagKey=@('DORMANT');                Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Disabled Accounts';      Desc='Sign-in blocked';                  CatKey='^disabled';                        TagKey=@('DISABLED_ACCOUNT','DISABLED_ACCOUNT_REVIEW','DISABLED_SHARED_MAILBOX'); Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Never Signed In';        Desc='No interactive sign-in on record'; CatKey='never.signed';                     TagKey=@('NEVER_SIGNED_IN');        Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Zero M365 Usage';        Desc='No app activity in period';        CatKey='no.activity|zero.*usage';          TagKey=@('NO_ACTIVITY');            Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Admin Review';           Desc='Admin with productivity license';  CatKey='^admin review$';                   TagKey=@('ADMIN_REVIEW');           Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Shared Mailbox';         Desc='Licensed shared mailbox, review'; CatKey='^shared.mailbox$';              TagKey=@('SHARED_MAILBOX','SHARED_MAILBOX_HOLD'); Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Shared Mailbox Candidate'; Desc='Distribution-style mailbox'; CatKey='^shared.mailbox.candidate$'; TagKey=@('SHARED_MBX_CANDIDATE'); Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Guest w/ Paid Licenses'; Desc='B2B guest holding a paid license'; CatKey='guest';                            TagKey=@('GUEST_REVIEW');           Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Automation Accounts';    Desc='Service/automation account';       CatKey='^automation.account$';             TagKey=@('AUTOMATION_ACCOUNT');     Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Dormant Admin Accounts'; Desc='Admin with no sign-in detected';   CatKey='dormant.admin';                    TagKey=@('DORMANT_ADMIN');          Color='#3ddad7'; Tier=1 }
+    # CPC_DORMANT/CPC_NEVER_SIGNED_IN keep 150's default category 'Cloud PC Review', so
+    # this tile is tag-driven (its old '^dormant.cloud.pc$' CatKey matched no category).
+    [PSCustomObject]@{ Label='Dormant Cloud PC';       Desc='0 hours connected in 90 days';     CatKey='';                                 TagKey=@('CPC_DORMANT','CPC_NEVER_SIGNED_IN'); Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Cloud PC Review';        Desc='< 10 hrs connected in 90 days';    CatKey='^cloud.pc.review$';                TagKey=@('CPC_LOW_USAGE');          Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Unused Add-Ons';           Desc='No activation detected';          CatKey='^shelfware$';                     TagKey=@('INACTIVE_ADDON');         Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Copilot Reclaim';        Desc='Zero usage & zero readiness';      CatKey='^copilot.reclaim$';               TagKey=@('COPILOT_RECLAIM');        Color='#3ddad7'; Tier=1 }
+    # COLD_STORAGE/BACKGROUND_SYNC keep 050's default category 'No Activity' -- tag-driven.
+    [PSCustomObject]@{ Label='Expensive Cold Storage'; Desc='Inactive account, data-heavy';            CatKey='';                          TagKey=@('COLD_STORAGE');           Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Background Sync Only';   Desc='Sync traffic, no user interaction';        CatKey='';                         TagKey=@('BACKGROUND_SYNC');        Color='#3ddad7'; Tier=1 }
 
     # ── Tier 2: Right-sizing (partial savings via downgrade/swap) ────────────
-    [PSCustomObject]@{ Label='Duplicate Coverage';     Desc='Standalone covered by suite';      CatKey='^duplicate.coverage$';             RecKey='';                    Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Duplicate Review';       Desc='Possible duplicate, needs review'; CatKey='^duplicate.review$';               RecKey='';                    Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Duplicate Assignment';    Desc='Same license via multiple paths';  CatKey='duplicate.assignment';             RecKey='';                    Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Standalone Licenses';    Desc='Standalone included in suite';     CatKey='standalone';                       RecKey='';                    Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Inactive Teams Entitlement';       Desc='Suite bundles Teams, no usage';    CatKey='inactive.teams.entitlement';                 RecKey='';                    Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Inactive Audio Conferencing';         Desc='E5 with no calling/conferencing';  CatKey='inactive.audio.conferencing';                         RecKey='';                    Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Bundle Opportunity';      Desc='Standalone apps cheaper as suite'; CatKey='bundle.opportunity';               RecKey='';                    Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Web-Only Mailbox'; Desc='Web-only usage, <2 GB mailbox';  CatKey='web-only.mailbox';                   RecKey='EXCHANGE KIOSK';       Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Forwarding Mailbox Review'; Desc='Mailbox forwarding all mail';    CatKey='forwarding.mailbox.review';        RecKey='FORWARDING MAILBOX';   Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Copilot At Risk';        Desc='Zero usage, active in M365';       CatKey='copilot.watchlist';            RecKey='(^|\| )COPILOT WATCHLIST';   Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Duplicate Coverage';     Desc='Standalone covered by suite';      CatKey='^duplicate.coverage$';             TagKey=@('DUPLICATE');              Color='#ffd166'; Tier=2 }
+    # DUPLICATE_REVIEW keeps 070's default category 'Duplicate Coverage' -- tag-driven.
+    [PSCustomObject]@{ Label='Duplicate Review';       Desc='Possible duplicate, needs review'; CatKey='';                                 TagKey=@('DUPLICATE_REVIEW','DUPLICATE_NOTE'); Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Duplicate Assignment';    Desc='Same license via multiple paths';  CatKey='^overlapping.license$';           TagKey=@('OVERLAPPING','LICENSE_ERROR'); Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Standalone Licenses';    Desc='Standalone included in suite';     CatKey='standalone';                       TagKey=@('STANDALONE_APPS');        Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Inactive Teams Entitlement';       Desc='Suite bundles Teams, no usage';    CatKey='^teams.unbundling$';      TagKey=@('TEAMS_UNBUNDLING');       Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Inactive Audio Conferencing';         Desc='E5 with no calling/conferencing';  CatKey='inactive.audio.conferencing';  TagKey=@('AUDIO_CONF_SHELFWARE'); Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Bundle Opportunity';      Desc='Standalone apps cheaper as suite'; CatKey='bundle.opportunity';               TagKey=@('BUNDLE_OPPORTUNITY');     Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Web-Only Mailbox'; Desc='Web-only usage, <2 GB mailbox';  CatKey='^exchange.kiosk.candidate$';         TagKey=@('EXO_KIOSK');              Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Forwarding Mailbox Review'; Desc='Mailbox forwarding all mail';    CatKey='^forwarding.mailbox$';            TagKey=@('FORWARDING_MAILBOX');     Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Copilot At Risk';        Desc='Zero usage, active in M365';       CatKey='^copilot.at.risk$';            TagKey=@('COPILOT_WATCHLIST');      Color='#ffd166'; Tier=2 }
 
     # ── Tier 3: Compliance & review (no direct savings) ──────────────────────
-    [PSCustomObject]@{ Label='Licensing Compliance';      Desc='Missing CA/MDO entitlement';        CatKey='licensing.compliance|compliance.gap'; RecKey='';                  Color='#ff9f80'; Tier=3 }
-    [PSCustomObject]@{ Label='Compliance Posture Review'; Desc='E5 Purview underutilized';         CatKey='^compliance.posture';               RecKey='';                    Color='#ff9f80'; Tier=3 }
-    [PSCustomObject]@{ Label='Shared Mailbox Gap'; Desc='Unlicensed; policy gap';      CatKey='^shared.mailbox.compliance$';       RecKey='';                    Color='#ff9f80'; Tier=3 }
-    [PSCustomObject]@{ Label='Data Gap';               Desc='Unknown SKU, incomplete analysis'; CatKey='data.gap';                         RecKey='';                    Color='#ff9f80'; Tier=3 }
-    [PSCustomObject]@{ Label='Mailbox Storage Warning'; Desc='Mailbox near capacity limit';     CatKey='mailbox.storage';                  RecKey='';                    Color='#ff9f80'; Tier=3 }
-    [PSCustomObject]@{ Label='Unlicensed With Data';   Desc='No license but has mailbox data';  CatKey='unlicensed.with.data';             RecKey='';                    Color='#ff9f80'; Tier=3 }
-    [PSCustomObject]@{ Label='Free License Overlap';    Desc='Self-service trial/free licenses'; CatKey='free.license';                     RecKey='';                    Color='#ff9f80'; Tier=3 }
-    [PSCustomObject]@{ Label='Windows License Review';  Desc='Windows E3/E5 with no sign-in';    CatKey='windows.license';                  RecKey='';                    Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Licensing Compliance';      Desc='Missing CA/MDO entitlement';        CatKey='licensing.compliance|compliance.gap'; TagKey=@('COMPLIANCE_GAP','PIM_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE'); Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Compliance Posture Review'; Desc='E5 Purview underutilized';         CatKey='^compliance.posture';               TagKey=@('PURVIEW_UNDERUTILIZED','PURVIEW_DLP_OVERLAP','PURVIEW_DLP_SCOPE','PURVIEW_DLP_EXCLUDED'); Color='#ff9f80'; Tier=3 }
+    # Shares 110's tags with 'Licensing Compliance' -- category-only on purpose (the
+    # category override is the only thing distinguishing the shared-mailbox variant).
+    [PSCustomObject]@{ Label='Shared Mailbox Gap'; Desc='Unlicensed; policy gap';      CatKey='^shared.mailbox.compliance$';       TagKey=@();                         Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Data Gap';               Desc='Unknown SKU, incomplete analysis'; CatKey='data.gap';                         TagKey=@('DATA_GAP');               Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Mailbox Storage Warning'; Desc='Mailbox near capacity limit';     CatKey='mailbox.storage';                  TagKey=@('MAILBOX_STORAGE');        Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Unlicensed With Data';   Desc='No license but has mailbox data';  CatKey='^unlicensed.data.risk$|^inactive.mailbox$'; TagKey=@('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE'); Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Free License Overlap';    Desc='Self-service trial/free licenses'; CatKey='^viral.cleanup$';                 TagKey=@('VIRAL_CLEANUP');          Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Windows License Review';  Desc='Windows E3/E5 with no activation';    CatKey='^windows.license.waste$';      TagKey=@('WINDOWS_WASTE');          Color='#ff9f80'; Tier=3 }
 )
 
 # ── Dynamic tile generation: catch any category not covered by a well-known tile ─
@@ -504,6 +517,36 @@ $liveCategories = @($rows | ForEach-Object { $_.'Recommendation Category' } |
 $hasTierCol = ($rows.Count -gt 0 -and $null -ne $rows[0].PSObject.Properties['Recommendation Tier'])
 $_tierColor = @{ 1 = '#3ddad7'; 2 = '#ffd166'; 3 = '#ff9f80' }
 
+# Per-row tag index (from the structured 'All Tags' column, same source as the tag
+# bubbles): tag -> rows carrying it. Powers tile tag-membership below.
+$_tagToRows = @{}
+foreach ($_r in $rows) {
+    $_at = $_r.'All Tags'
+    if (-not $_at) { continue }
+    if ($_skipCats.Contains($_r.'Recommendation Category')) { continue }
+    foreach ($_t in ($_at -split ';\s*')) {
+        $_tt = $_t.Trim()
+        if (-not $_tt) { continue }
+        if (-not $_tagToRows.ContainsKey($_tt)) { $_tagToRows[$_tt] = [System.Collections.Generic.List[object]]::new() }
+        $_tagToRows[$_tt].Add($_r)
+    }
+}
+
+# Empirical first-tag map: for rows where a tag is FIRST in All Tags, the row's primary
+# category is that tag's category (OutputWriter emits tags in scenario-priority order).
+# Used to hand each category auto-tile the tags that belong to it.
+$_catToFirstTags = @{}
+foreach ($_r in $rows) {
+    $_at = $_r.'All Tags'
+    if (-not $_at) { continue }
+    $_first = (($_at -split ';\s*')[0]).Trim()
+    if (-not $_first) { continue }
+    $_c = $_r.'Recommendation Category'
+    if (-not $_c -or $_skipCats.Contains($_c)) { continue }
+    if (-not $_catToFirstTags.ContainsKey($_c)) { $_catToFirstTags[$_c] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+    [void]$_catToFirstTags[$_c].Add($_first)
+}
+
 foreach ($cat in $liveCategories) {
     $covered = $false
     foreach ($def in $tileDefs) {
@@ -523,7 +566,7 @@ foreach ($cat in $liveCategories) {
             Label  = $cat
             Desc   = if ($_autoTileDesc.ContainsKey($cat)) { $_autoTileDesc[$cat] } else { 'Auto-detected category' }
             CatKey = '^' + [regex]::Escape($cat) + '$'
-            RecKey = ''
+            TagKey = @(if ($_catToFirstTags.ContainsKey($cat)) { $_catToFirstTags[$cat] })
             Color  = $_tierColor[$autoTier]
             Tier   = $autoTier
         }
@@ -531,13 +574,48 @@ foreach ($cat in $liveCategories) {
     }
 }
 
+# ── Tag tiles: findings whose tag NEVER wins the primary slot get no category
+# auto-tile (liveCategories is primary-only), which made whole finding classes
+# invisible in the grid (a real run had 40 BIZ_DOWNGRADE carriers, all demoted --
+# no tile anywhere). For each live tag not claimed by any tile's TagKey: attach it
+# to a tile whose label equals the tag's TagDisplay label when one exists, else
+# create a tag-driven tile (users by tag, savings 0 -- no primary rows exist).
+$_claimedTags = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($def in $tileDefs) {
+    if ($def.PSObject.Properties['TagKey']) { foreach ($_t in @($def.TagKey)) { [void]$_claimedTags.Add($_t) } }
+}
+foreach ($_tag in ($_tagToRows.Keys | Sort-Object)) {
+    if ($_claimedTags.Contains($_tag)) { continue }
+    $_lbl = if ($_tagDisplayMap.ContainsKey($_tag)) { $_tagDisplayMap[$_tag] } else { $_tag }
+    $_attached = $false
+    foreach ($def in $tileDefs) {
+        if ($def.Label -ieq $_lbl) {
+            $def.TagKey = @(@($def.TagKey) + $_tag)
+            $_attached = $true; break
+        }
+    }
+    if (-not $_attached) {
+        $tileDefs += [PSCustomObject]@{
+            Label  = $_lbl
+            Desc   = if ($_autoTileDesc.ContainsKey($_lbl)) { $_autoTileDesc[$_lbl] } else { 'Secondary findings (another category won the primary slot)' }
+            CatKey = ''
+            TagKey = @($_tag)
+            Color  = $_tierColor[2]
+            Tier   = 2
+        }
+        Write-Host "    + Tag-tile: $_lbl [$_tag]" -ForegroundColor DarkGray
+    }
+    [void]$_claimedTags.Add($_tag)
+}
+
 $tileData = @($tileDefs | ForEach-Object {
     $def = $_
 
-    # Per-row matching: CatKey matches by primary category (for savings),
-    # RecKey matches by recommendation text (for display only — no savings).
-    # This ensures each user's savings appear in exactly one tile while
-    # secondary findings remain visible in drill-down.
+    # Per-row matching: CatKey matches by primary category (drives savings); TagKey
+    # adds carriers of the tile's tags whose primary went to another tile (display
+    # membership only -- no savings). Replaces the retired RecKey prose matching.
+    # Each user's savings appear in exactly one tile while secondary findings stay
+    # visible in the grid and drill-down.
     $primaryMatched = @($rows | Where-Object {
         $cat = $_.'Recommendation Category'
         if ($_skipCats.Contains($cat)) { return $false }
@@ -545,15 +623,19 @@ $tileData = @($tileDefs | ForEach-Object {
         return $false
     })
     $secondaryMatched = @()
-    if ($def.RecKey) {
+    $defTags = @(if ($def.PSObject.Properties['TagKey']) { $def.TagKey })
+    if ($defTags.Count -gt 0) {
         $primaryUpns = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($pm in $primaryMatched) { [void]$primaryUpns.Add($pm.'User Principal Name') }
-        $secondaryMatched = @($rows | Where-Object {
-            $cat = $_.'Recommendation Category'
-            if ($_skipCats.Contains($cat)) { return $false }
-            if ($primaryUpns.Contains($_.'User Principal Name')) { return $false }
-            if ($_.'Recommendation' -match $def.RecKey) { return $true }
-            return $false
+        $secondarySeen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $secondaryMatched = @(foreach ($_t in $defTags) {
+            if (-not $_tagToRows.ContainsKey($_t)) { continue }
+            foreach ($_r in $_tagToRows[$_t]) {
+                $_u = $_r.'User Principal Name'
+                if ($primaryUpns.Contains($_u)) { continue }
+                if (-not $secondarySeen.Add($_u)) { continue }
+                $_r
+            }
         })
     }
     $matched = @($primaryMatched) + @($secondaryMatched)
@@ -569,7 +651,7 @@ $tileData = @($tileDefs | ForEach-Object {
         desc    = $def.Desc
         color   = $def.Color
         key     = $def.CatKey
-        recKey  = $def.RecKey
+        tags    = $defTags
         users   = $matched.Count
         savings = [math]::Round($tileAmount, 0)
         tier    = if ($def.PSObject.Properties['Tier']) { $def.Tier } else { 2 }
@@ -595,7 +677,7 @@ $poolTile = [PSCustomObject]@{
     desc    = 'Licenses not assigned to any user'
     color   = '#3ddad7'
     key     = ''
-    recKey  = ''
+    tags    = @()
     users   = $unassignedSKUs
     savings = [math]::Round($unassignedWaste, 0)
     tier    = 1
@@ -1868,7 +1950,8 @@ let activeTileIdx = -1;
 function clickTile(idx) {
   const t = TILES[idx];
   if (!t.users && !t.savings) return;
-  if (!t.key && !t.recKey) { activeTileIdx = -1; showPoolModal(); return; }
+  // Only the pool tile has neither a category key nor tags; tag-driven tiles have key=''.
+  if (!t.key && !(t.tags && t.tags.length)) { activeTileIdx = -1; showPoolModal(); return; }
   showTileModal(idx);
 }
 
@@ -1881,12 +1964,17 @@ function showTileModal(idx) {
   activeTileIdx = idx;
   clearBackState();
   const t = TILES[idx];
-  const tileRx    = t.key    ? new RegExp(t.key, 'i')    : null;
-  const tileRecRx = t.recKey ? new RegExp(t.recKey, 'i') : null;
-  const matched = USERS.filter(u =>
-    (tileRx && tileRx.test(u.Category)) ||
-    (tileRecRx && tileRecRx.test(u.Rec||''))
-  ).sort((a,b) => b.Savings - a.Savings);
+  const tileRx   = t.key ? new RegExp(t.key, 'i') : null;
+  const tileTags = (t.tags && t.tags.length) ? t.tags : null;
+  // Category match (primary members) OR structured-tag match (carriers whose primary
+  // went to another tile) -- mirrors the PS-side tile counting, replaces the retired
+  // RecKey prose matching (dead since the advisory-tone rewrite).
+  const matched = USERS.filter(u => {
+    if (tileRx && tileRx.test(u.Category)) return true;
+    if (!tileTags) return false;
+    const uTags = Array.isArray(u.RawTags) ? u.RawTags : (u.RawTags ? [u.RawTags] : []);
+    return uTags.some(x => tileTags.indexOf(String(x).trim()) >= 0);
+  }).sort((a,b) => b.Savings - a.Savings);
   tileModalUsers = matched;
   const totalSav = matched.reduce((s,u) => s + u.Savings, 0);
   const totalComp = matched.reduce((s,u) => s + (u.CompCost||0), 0);

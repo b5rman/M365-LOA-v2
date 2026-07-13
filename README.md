@@ -543,7 +543,29 @@ App registration\
 
 ## Version
 
-Current: **v0.9.25**
+Current: **v0.9.26**
+
+### v0.9.26 — Findings no longer vanish from customer deliverables when another finding outranks them
+
+Each user's row carries one *primary* assessment category (the highest-priority finding) plus
+the full list of finding tags. Several customer-facing surfaces counted only by primary
+category, so a finding on a user who also had a higher-priority finding silently disappeared
+from that surface: on a real audit run, the dashboard's Guest tile read 0 while 2 licensed
+guests existed, a 40-user Business Standard downgrade class had no tile at all, the Excel
+assessment's Compliance Gap tab listed 36 of 46 affected users, and the executive summary's
+Business Premium Inversion row read 0 of 23. Four surfaces now count *users* from the
+structured tag data (the same source the per-user tag bubbles already use), while every euro
+figure and the Tier 1/Tier 2 subtotals deliberately stay primary-based so savings are still
+booked exactly once and the reconciliation identity (Tier 1 + Tier 2 + Other + Pool = total
+potential) is unchanged — verified to the cent against a reference run. In detail: the
+executive summary's user counts switch to tag-based counting and gain a previously missing
+Teams Phone / Calling Plan row; the HTML dashboard's tiles add tag-based membership (replacing
+a dead text-matching fallback), repair several stale tile-to-category mappings, and generate
+tiles for finding classes that never win the primary slot; the Excel assessment's category
+tabs admit rows by tag as well as by primary category (and no longer drop Shared Mailbox
+Candidate rows the source workbook included); and the text/Word summary's "Shared mailboxes"
+inventory line now states how many are licensed, so the inventory count and the finding count
+visibly reconcile across documents.
 
 ### v0.9.25 — Business-family downgrade suggestions now respect the 300-seat cap everywhere they appear
 
