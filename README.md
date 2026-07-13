@@ -543,7 +543,23 @@ App registration\
 
 ## Version
 
-Current: **v0.9.26**
+Current: **v0.9.27**
+
+### v0.9.27 — Copilot adoption trend collection fixed (Graph rejects JSON for this report)
+
+The Copilot Adoption tab's trend chart never appeared on real audit runs: the tenant-level
+trend report request failed with a 400 Bad Request on every run since the feature shipped. A
+live diagnostic against the tenant found the cause — the v1.0 Copilot report endpoints serve
+this report as CSV only, rejecting our `$format=application/json` request with "JSON format
+is not supported" (Microsoft's own documentation example shows the JSON form, but the service
+does not honor it yet). The trend download now uses the same download-and-detect pattern as
+the per-user Copilot report that always worked: it requests the report without a format
+parameter, accepts the CSV the service actually returns, and still recognizes a JSON body
+automatically should Microsoft enable it later. Verified live: the same tenant that failed on
+every prior run now returns the full 90-day adoption history. Additionally, any future Graph
+rejection of this report is now self-diagnosing — the audit log records the service's actual
+error explanation instead of only a bare status code, which is what left this failure
+unexplained across two runs.
 
 ### v0.9.26 — Findings no longer vanish from customer deliverables when another finding outranks them
 
