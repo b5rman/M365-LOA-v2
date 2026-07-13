@@ -199,29 +199,79 @@ Describe 'Hide-GraphSecret (log redaction, Sprint 4 T5)' {
 }
 
 Describe 'Get-CopilotAdoptionTrend' {
-    It 'Flattens a successful response into one row per day with the real API field names' {
-        Mock Invoke-GraphWithRetry -ModuleName GraphCollection {
-            @{ value = @(
-                @{
-                    reportRefreshDate = '2026-07-20'
-                    reportPeriod      = 7
-                    adoptionByDate    = @(
-                        @{
-                            reportDate = '2026-07-20'
-                            anyAppEnabledUsers = 500; anyAppActiveUsers = 120
-                            microsoftTeamsEnabledUsers = 500; microsoftTeamsActiveUsers = 80
-                            wordEnabledUsers = 500; wordActiveUsers = 10
-                            powerPointEnabledUsers = 500; powerPointActiveUsers = 5
-                            outlookEnabledUsers = 500; outlookActiveUsers = 20
-                            excelEnabledUsers = 500; excelActiveUsers = 8
-                            oneNoteEnabledUsers = 500; oneNoteActiveUsers = 2
-                            loopEnabledUsers = 500; loopActiveUsers = 1
-                            copilotChatEnabledUsers = 500; copilotChatActiveUsers = 45
-                        }
-                    )
-                }
-            ) }
-        }
+    # 2026-07-13 400-fix: the v1.0 copilot endpoints serve CSV ONLY -- requesting
+    # $format=application/json is rejected with 400 "JSON format is not supported"
+    # (probe-verified against a live tenant; Learn's JSON example is ahead of the
+    # service). The function now mirrors getMicrosoft365CopilotUsageUserDetail's
+    # download-to-file + JSON-vs-CSV sniff, so mocks write fixture text to the
+    # -OutputFilePath the function passes.
+
+    BeforeEach {
+        # Real header row captured from a live tenant download (2026-07-13).
+        $script:trendCsvHeader = 'Report Refresh Date,Report Date,Microsoft Teams Enabled Users,Microsoft Teams Active Users,Word Enabled Users,Word Active Users,PowerPoint Enabled Users,PowerPoint Active Users,Outlook Enabled Users,Outlook Active Users,Excel Enabled Users,Excel Active Users,OneNote Enabled Users,OneNote Active Users,Loop Enabled Users,Loop Active Users,Any App Enabled Users,Any App Active Users,Copilot Chat Enabled Users,Copilot Chat Active Users,Report Period'
+    }
+
+    It 'Parses the CSV the v1.0 endpoint actually serves, mapping headers to the TrendRows columns' {
+        # Rows arrive NEWEST-FIRST from the service (live-verified) -- ascending sort expected.
+        $csv = $script:trendCsvHeader + "`n" +
+               "2026-07-11,2026-07-11,55,1,55,0,55,0,55,0,55,0,55,0,55,0,55,2,55,1,90`n" +
+               "2026-07-11,2026-07-10,55,5,55,1,55,1,55,6,55,2,55,0,55,2,55,16,55,10,90`n"
+        Mock Invoke-GraphWithRetry -ModuleName GraphCollection { param($Method, $Uri, $OutputFilePath) Set-Content -Path $OutputFilePath -Value $csv -NoNewline }
+        Mock Write-Log  -ModuleName GraphCollection {}
+        Mock Write-Host -ModuleName GraphCollection {}
+
+        $r = Get-CopilotAdoptionTrend -ReportPeriod 'D90'
+        $r.TrendLoaded | Should -BeTrue
+        $r.TrendRows.Count | Should -Be 2
+        # Ascending by date after the newest-first service order
+        $r.TrendRows[0].'Report Date' | Should -Be '10/07/2026'
+        $r.TrendRows[1].'Report Date' | Should -Be '11/07/2026'
+        $row = $r.TrendRows[0]
+        $row.'Any App Enabled Users'     | Should -Be 55
+        $row.'Any App Active Users'      | Should -Be 16
+        $row.'Teams Enabled Users'       | Should -Be 55   # mapped from 'Microsoft Teams Enabled Users'
+        $row.'Teams Active Users'        | Should -Be 5
+        $row.'Outlook Active Users'      | Should -Be 6
+        $row.'Copilot Chat Active Users' | Should -Be 10
+        # Service-only columns are not part of the TrendRows contract
+        $row.PSObject.Properties.Name | Should -Not -Contain 'Report Refresh Date'
+        $row.PSObject.Properties.Name | Should -Not -Contain 'Report Period'
+    }
+
+    It 'Handles a UTF-8 BOM on the downloaded CSV' {
+        $csv = [char]0xFEFF + $script:trendCsvHeader + "`n" +
+               "2026-07-11,2026-07-11,55,1,55,0,55,0,55,0,55,0,55,0,55,0,55,2,55,1,90`n"
+        Mock Invoke-GraphWithRetry -ModuleName GraphCollection { param($Method, $Uri, $OutputFilePath) Set-Content -Path $OutputFilePath -Value $csv -NoNewline }
+        Mock Write-Log  -ModuleName GraphCollection {}
+        Mock Write-Host -ModuleName GraphCollection {}
+        $r = Get-CopilotAdoptionTrend -ReportPeriod 'D90'
+        $r.TrendLoaded | Should -BeTrue
+        $r.TrendRows.Count | Should -Be 1
+        $r.TrendRows[0].'Any App Enabled Users' | Should -Be 55
+    }
+
+    It 'Still parses a JSON body if the service starts honoring JSON (sniff branch, real API field names)' {
+        $json = @{ value = @(
+            @{
+                reportRefreshDate = '2026-07-20'
+                reportPeriod      = 7
+                adoptionByDate    = @(
+                    @{
+                        reportDate = '2026-07-20'
+                        anyAppEnabledUsers = 500; anyAppActiveUsers = 120
+                        microsoftTeamsEnabledUsers = 500; microsoftTeamsActiveUsers = 80
+                        wordEnabledUsers = 500; wordActiveUsers = 10
+                        powerPointEnabledUsers = 500; powerPointActiveUsers = 5
+                        outlookEnabledUsers = 500; outlookActiveUsers = 20
+                        excelEnabledUsers = 500; excelActiveUsers = 8
+                        oneNoteEnabledUsers = 500; oneNoteActiveUsers = 2
+                        loopEnabledUsers = 500; loopActiveUsers = 1
+                        copilotChatEnabledUsers = 500; copilotChatActiveUsers = 45
+                    }
+                )
+            }
+        ) } | ConvertTo-Json -Depth 6
+        Mock Invoke-GraphWithRetry -ModuleName GraphCollection { param($Method, $Uri, $OutputFilePath) Set-Content -Path $OutputFilePath -Value $json -NoNewline }
         Mock Write-Log  -ModuleName GraphCollection {}
         Mock Write-Host -ModuleName GraphCollection {}
 
@@ -236,34 +286,19 @@ Describe 'Get-CopilotAdoptionTrend' {
         $row.'Copilot Chat Active Users'  | Should -Be 45
     }
 
-    It 'Calls the v1.0 copilot/reports endpoint, not the beta reports namespace' {
+    It 'Calls the v1.0 copilot/reports endpoint WITHOUT $format (the service rejects JSON with 400)' {
         $script:capturedUri = $null
-        Mock Invoke-GraphWithRetry -ModuleName GraphCollection { param($Method, $Uri) $script:capturedUri = $Uri; @{ value = @() } }
+        Mock Invoke-GraphWithRetry -ModuleName GraphCollection { param($Method, $Uri, $OutputFilePath) $script:capturedUri = $Uri; Set-Content -Path $OutputFilePath -Value $script:trendCsvHeader -NoNewline }
         Mock Write-Log  -ModuleName GraphCollection {}
         Mock Write-Host -ModuleName GraphCollection {}
         Get-CopilotAdoptionTrend -ReportPeriod 'D90' | Out-Null
         $script:capturedUri | Should -BeLike 'https://graph.microsoft.com/v1.0/copilot/reports/getMicrosoft365CopilotUserCountTrend*'
         $script:capturedUri | Should -Not -BeLike '*beta*'
+        $script:capturedUri | Should -Not -BeLike '*format*'
     }
 
-    It 'Sorts rows ascending by date even when the API returns them out of order' {
-        Mock Invoke-GraphWithRetry -ModuleName GraphCollection {
-            @{ value = @(
-                @{ adoptionByDate = @(
-                    @{ reportDate = '2026-07-22'; anyAppEnabledUsers = 1; anyAppActiveUsers = 1 }
-                    @{ reportDate = '2026-07-20'; anyAppEnabledUsers = 1; anyAppActiveUsers = 1 }
-                    @{ reportDate = '2026-07-21'; anyAppEnabledUsers = 1; anyAppActiveUsers = 1 }
-                ) }
-            ) }
-        }
-        Mock Write-Log  -ModuleName GraphCollection {}
-        Mock Write-Host -ModuleName GraphCollection {}
-        $r = Get-CopilotAdoptionTrend -ReportPeriod 'D7'
-        @($r.TrendRows | ForEach-Object { $_.'Report Date' }) | Should -Be @('20/07/2026', '21/07/2026', '22/07/2026')
-    }
-
-    It 'Returns TrendLoaded=true with zero rows when the tenant has no adoption data yet (empty, not failed)' {
-        Mock Invoke-GraphWithRetry -ModuleName GraphCollection { @{ value = @(@{ adoptionByDate = @() }) } }
+    It 'Returns TrendLoaded=true with zero rows when the tenant has no adoption data yet (header-only CSV: empty, not failed)' {
+        Mock Invoke-GraphWithRetry -ModuleName GraphCollection { param($Method, $Uri, $OutputFilePath) Set-Content -Path $OutputFilePath -Value $script:trendCsvHeader -NoNewline }
         Mock Write-Log  -ModuleName GraphCollection {}
         Mock Write-Host -ModuleName GraphCollection {}
         $r = Get-CopilotAdoptionTrend -ReportPeriod 'D7'
@@ -282,4 +317,23 @@ Describe 'Get-CopilotAdoptionTrend' {
         $warns.Count | Should -Be 1
         $warns[0] | Should -BeLike '*Copilot adoption trend*'
     }
+
+    It 'Logs the Graph error response body when the failure carries ErrorDetails (self-diagnosing rejections)' {
+        # The original 400 was undiagnosable because only the status code was logged; the
+        # cause ("JSON format is not supported") sat unread in ErrorDetails.Message.
+        Mock Invoke-GraphWithRetry -ModuleName GraphCollection {
+            $ex = [System.Exception]::new('Response status code does not indicate success: BadRequest (Bad Request).')
+            $er = [System.Management.Automation.ErrorRecord]::new($ex, 'GraphBadRequest', [System.Management.Automation.ErrorCategory]::InvalidOperation, $null)
+            $er.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('{"error":{"code":"UnknownError","message":"JSON format is not supported."}}')
+            throw $er
+        }
+        $script:loggedTrendMsgs = @()
+        Mock Write-Log  -ModuleName GraphCollection { param($Message) $script:loggedTrendMsgs += @($Message) }
+        Mock Write-Host -ModuleName GraphCollection {}
+        $warns = [System.Collections.Generic.List[string]]::new()
+        $r = Get-CopilotAdoptionTrend -ReportPeriod 'D90' -SkippedWarnings $warns
+        $r.TrendLoaded | Should -BeFalse
+        (@($script:loggedTrendMsgs) -join "`n") | Should -BeLike '*JSON format is not supported*'
+    }
 }
+

@@ -409,45 +409,102 @@ function Get-CopilotAdoptionTrend {
         [System.Collections.Generic.List[string]]$SkippedWarnings
     )
 
+    # dd/MM/yyyy display date from an ISO report date, tolerant of unparseable input.
+    function ConvertTo-TrendDateDisplay([string]$IsoDate) {
+        try {
+            [datetime]::Parse($IsoDate, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind).ToString('dd/MM/yyyy')
+        } catch { $IsoDate }
+    }
+
+    $trendTempFile = $null
     try {
         Write-Host "  Downloading Copilot adoption trend ..." -ForegroundColor DarkGreen
-        $trendUri = "https://graph.microsoft.com/v1.0/copilot/reports/getMicrosoft365CopilotUserCountTrend(period='$ReportPeriod')?`$format=application/json"
-        $trendResponse = Invoke-GraphWithRetry -Method GET -Uri $trendUri
+        # The v1.0 copilot endpoints serve this report as CSV ONLY -- requesting
+        # $format=application/json is rejected with 400 "JSON format is not supported"
+        # (probe-verified against a live tenant 2026-07-13; the Learn page's JSON example
+        # is ahead of the service). Mirror the working getMicrosoft365CopilotUsageUserDetail
+        # pattern above: no $format, download to a temp file, then sniff JSON-vs-CSV so a
+        # future service-side JSON rollout keeps working without another code change.
+        $trendTempFile = Join-Path $env:TEMP "copilotTrend_$((Get-Date).ToString('yyyyMMdd_HHmmss')).csv"
+        $trendUri = "https://graph.microsoft.com/v1.0/copilot/reports/getMicrosoft365CopilotUserCountTrend(period='$ReportPeriod')"
+        Invoke-GraphWithRetry -Method GET -Uri $trendUri -OutputFilePath $trendTempFile
 
-        $periodEntry = @($trendResponse.value) | Select-Object -First 1
-        $byDate = if ($periodEntry) { @($periodEntry.adoptionByDate) | Where-Object { $_ } | Sort-Object reportDate } else { @() }
+        $trendRaw = [System.IO.File]::ReadAllText($trendTempFile)
+        if ($trendRaw.Length -gt 0 -and $trendRaw[0] -eq [char]0xFEFF) { $trendRaw = $trendRaw.Substring(1) }
+        Remove-Item $trendTempFile -Force -ErrorAction SilentlyContinue
 
-        $trendRows = @(foreach ($day in $byDate) {
-            $reportDateDisplay = try {
-                [datetime]::Parse($day.reportDate, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind).ToString('dd/MM/yyyy')
-            } catch { $day.reportDate }
-            [PSCustomObject]@{
-                'Report Date'                = $reportDateDisplay
-                'Any App Enabled Users'      = [int]$day.anyAppEnabledUsers
-                'Any App Active Users'       = [int]$day.anyAppActiveUsers
-                'Teams Enabled Users'        = [int]$day.microsoftTeamsEnabledUsers
-                'Teams Active Users'         = [int]$day.microsoftTeamsActiveUsers
-                'Word Enabled Users'         = [int]$day.wordEnabledUsers
-                'Word Active Users'          = [int]$day.wordActiveUsers
-                'Excel Enabled Users'        = [int]$day.excelEnabledUsers
-                'Excel Active Users'         = [int]$day.excelActiveUsers
-                'PowerPoint Enabled Users'   = [int]$day.powerPointEnabledUsers
-                'PowerPoint Active Users'    = [int]$day.powerPointActiveUsers
-                'Outlook Enabled Users'      = [int]$day.outlookEnabledUsers
-                'Outlook Active Users'       = [int]$day.outlookActiveUsers
-                'OneNote Enabled Users'      = [int]$day.oneNoteEnabledUsers
-                'OneNote Active Users'       = [int]$day.oneNoteActiveUsers
-                'Loop Enabled Users'         = [int]$day.loopEnabledUsers
-                'Loop Active Users'          = [int]$day.loopActiveUsers
-                'Copilot Chat Enabled Users' = [int]$day.copilotChatEnabledUsers
-                'Copilot Chat Active Users'  = [int]$day.copilotChatActiveUsers
-            }
-        })
+        $trendRows = @()
+        $trendTrimmed = $trendRaw.TrimStart()
+        if ($trendTrimmed.Length -gt 0 -and $trendTrimmed[0] -eq '{') {
+            # JSON body (camelCase API field names, nested value[0].adoptionByDate)
+            $trendResponse = ConvertFrom-Json $trendRaw
+            $periodEntry = @($trendResponse.value) | Select-Object -First 1
+            $byDate = if ($periodEntry) { @($periodEntry.adoptionByDate) | Where-Object { $_ } | Sort-Object reportDate } else { @() }
+            $trendRows = @(foreach ($day in $byDate) {
+                [PSCustomObject]@{
+                    'Report Date'                = ConvertTo-TrendDateDisplay $day.reportDate
+                    'Any App Enabled Users'      = [int]$day.anyAppEnabledUsers
+                    'Any App Active Users'       = [int]$day.anyAppActiveUsers
+                    'Teams Enabled Users'        = [int]$day.microsoftTeamsEnabledUsers
+                    'Teams Active Users'         = [int]$day.microsoftTeamsActiveUsers
+                    'Word Enabled Users'         = [int]$day.wordEnabledUsers
+                    'Word Active Users'          = [int]$day.wordActiveUsers
+                    'Excel Enabled Users'        = [int]$day.excelEnabledUsers
+                    'Excel Active Users'         = [int]$day.excelActiveUsers
+                    'PowerPoint Enabled Users'   = [int]$day.powerPointEnabledUsers
+                    'PowerPoint Active Users'    = [int]$day.powerPointActiveUsers
+                    'Outlook Enabled Users'      = [int]$day.outlookEnabledUsers
+                    'Outlook Active Users'       = [int]$day.outlookActiveUsers
+                    'OneNote Enabled Users'      = [int]$day.oneNoteEnabledUsers
+                    'OneNote Active Users'       = [int]$day.oneNoteActiveUsers
+                    'Loop Enabled Users'         = [int]$day.loopEnabledUsers
+                    'Loop Active Users'          = [int]$day.loopActiveUsers
+                    'Copilot Chat Enabled Users' = [int]$day.copilotChatEnabledUsers
+                    'Copilot Chat Active Users'  = [int]$day.copilotChatActiveUsers
+                }
+            })
+        } else {
+            # CSV body ('Report Refresh Date,Report Date,Microsoft Teams Enabled Users,...'
+            # -- live-captured header). Rows arrive NEWEST-FIRST; ISO dates sort
+            # lexicographically == chronologically, so a plain string sort suffices.
+            # 'Report Refresh Date' / 'Report Period' are service metadata, not part of
+            # the TrendRows contract.
+            $csvDays = @($trendRaw | ConvertFrom-Csv) | Where-Object { $_.'Report Date' } | Sort-Object 'Report Date'
+            $trendRows = @(foreach ($day in $csvDays) {
+                [PSCustomObject]@{
+                    'Report Date'                = ConvertTo-TrendDateDisplay $day.'Report Date'
+                    'Any App Enabled Users'      = [int]$day.'Any App Enabled Users'
+                    'Any App Active Users'       = [int]$day.'Any App Active Users'
+                    'Teams Enabled Users'        = [int]$day.'Microsoft Teams Enabled Users'
+                    'Teams Active Users'         = [int]$day.'Microsoft Teams Active Users'
+                    'Word Enabled Users'         = [int]$day.'Word Enabled Users'
+                    'Word Active Users'          = [int]$day.'Word Active Users'
+                    'Excel Enabled Users'        = [int]$day.'Excel Enabled Users'
+                    'Excel Active Users'         = [int]$day.'Excel Active Users'
+                    'PowerPoint Enabled Users'   = [int]$day.'PowerPoint Enabled Users'
+                    'PowerPoint Active Users'    = [int]$day.'PowerPoint Active Users'
+                    'Outlook Enabled Users'      = [int]$day.'Outlook Enabled Users'
+                    'Outlook Active Users'       = [int]$day.'Outlook Active Users'
+                    'OneNote Enabled Users'      = [int]$day.'OneNote Enabled Users'
+                    'OneNote Active Users'       = [int]$day.'OneNote Active Users'
+                    'Loop Enabled Users'         = [int]$day.'Loop Enabled Users'
+                    'Loop Active Users'          = [int]$day.'Loop Active Users'
+                    'Copilot Chat Enabled Users' = [int]$day.'Copilot Chat Enabled Users'
+                    'Copilot Chat Active Users'  = [int]$day.'Copilot Chat Active Users'
+                }
+            })
+        }
 
         Write-Host "    getMicrosoft365CopilotUserCountTrend : $($trendRows.Count) day(s)" -ForegroundColor DarkGreen
         return @{ TrendRows = $trendRows; TrendLoaded = $true }
     } catch {
-        Write-Log "Copilot adoption trend download failed" -Level WARN -ErrorRecord $_
+        if ($trendTempFile) { Remove-Item $trendTempFile -Force -ErrorAction SilentlyContinue }
+        # Include the Graph error response body when present: the original 400 sat
+        # undiagnosed for two runs because only the status code was logged while the
+        # actual cause ("JSON format is not supported") was in ErrorDetails.Message.
+        $trendErrBody = if ($_.ErrorDetails -and $_.ErrorDetails.Message) { Hide-GraphSecret $_.ErrorDetails.Message } else { $null }
+        $trendErrSuffix = if ($trendErrBody) { " -- Graph error body: $trendErrBody" } else { "" }
+        Write-Log "Copilot adoption trend download failed$trendErrSuffix" -Level WARN -ErrorRecord $_
         Write-Host "    Copilot adoption trend unavailable: $($_.Exception.Message)" -ForegroundColor Yellow
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Copilot adoption trend - $($_.Exception.Message)") }
         return @{ TrendRows = @(); TrendLoaded = $false }
