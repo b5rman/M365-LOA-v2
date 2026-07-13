@@ -1581,6 +1581,12 @@ function renderCopilotTrendChart() {
   if (!box) return;
   if (!COPILOT_TREND || COPILOT_TREND.length < 2) { box.innerHTML = ''; return; }
 
+  // Trend data is tenant-wide and independent of current per-user Copilot holders --
+  // unhide the tab even when renderCopilotRoi() found zero current holders (e.g. every
+  // Copilot license was removed since the last snapshot but adoption history remains).
+  const tabBtn = document.getElementById('copilot-tab-btn');
+  if (tabBtn) tabBtn.style.display = '';
+
   const data = COPILOT_TREND;
   const n = data.length;
   const W = 760, H = 220, padL = 44, padR = 16, padT = 16, padB = 26;
