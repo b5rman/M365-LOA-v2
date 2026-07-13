@@ -686,7 +686,9 @@ function renderUnplanned() {
 // ---- Package detail modal ------------------------------------------------------
 // Shared renderer: works for phase packages (savings) and compliance-lane
 // packages (investment). The pool package reuses the user table as SKU rows
-// by design: UPN=partnumber, Name=friendly name, Dept='N unassigned seat(s)'.
+// by design: UPN=partnumber (identity only -- rowKey/sort/progress tracking,
+// not rendered), Name=friendly name, Dept='N seat(s)' (table header carries
+// "Unassigned" once instead of repeating it per row).
 // State for the second-level user-detail view (back navigation re-renders the package).
 var _modalPkg = null, _modalIsComp = false, _modalUsers = [];
 
@@ -749,11 +751,13 @@ function renderPackageModal(p, isCompliance) {
     h += '<div id="modal-progress" class="pkg-progress"></div>';
     // Pool keeps Seats + per-SKU savings (meaningful, no drill-down); the user table
     // shows Name + UPN, plus a cross-tile hint when the user also appears elsewhere.
+    // Part number dropped (2026-07-13, Bruno ask) -- SKU friendly Name is enough for
+    // this audience; "unassigned" moves to the column header instead of every row.
     if (isPool) {
-      h += '<table class="modal-table"><thead><tr><th class="chk-cell"></th><th>Name</th><th>Part number</th><th>Seats</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
+      h += '<table class="modal-table"><thead><tr><th class="chk-cell"></th><th>Name</th><th>Unassigned seats</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
       users.forEach(function(u, ui) {
         var rk = rowKey(p, isCompliance, u), done = progIsDone(rk);
-        h += '<tr' + (done ? ' class="done"' : '') + '>' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
+        h += '<tr' + (done ? ' class="done"' : '') + '>' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
       });
     } else {
       // The cross-tile column is always the OPPOSITE lane (a user has at most one

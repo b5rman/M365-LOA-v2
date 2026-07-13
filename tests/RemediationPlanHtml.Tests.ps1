@@ -208,6 +208,12 @@ Describe 'M365-RemediationPlan.ps1 -- modal and anonymization' {
         $script:html3 | Should -BeLike '*Prerequisites*'
         $script:html3 | Should -BeLike '*Verification*'
     }
+    It 'Pool SKU modal table drops the Part number column; "Unassigned" lives on the header once' {
+        # 2026-07-13, Bruno ask: the per-row "N unassigned seat(s)" text repeated the
+        # word on every row and the partnumber column added noise for this audience.
+        $script:html3 | Should -Not -BeLike '*<th>Part number</th>*'
+        $script:html3 | Should -BeLike '*<th>Unassigned seats</th>*'
+    }
     It 'Ships the demo anonymization toggle' {
         $script:html3 | Should -BeLike '*DEMO_Anonymize*'
     }
