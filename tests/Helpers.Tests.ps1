@@ -1167,9 +1167,11 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
     # (Corporate agreement, 1-Year term, billed per Month, qty 1 -- confirmed as our
     # basis by cross-checking two independently Bruno-confirmed prices, SPB and
     # VISIOCLIENT, both of which track List Price rather than the CSP's wholesale Buy
-    # Price). A few SKUs stay on their PR #21 provisional value because no matching
-    # offer was found in the CSP list under any wording tried -- see the dedicated
-    # 'still provisional' test below; do not silently 'fix' those without new data.
+    # Price). SPE_E5_NOPSTNCONF has no matching offer in the CSP list under any
+    # wording tried -- Bruno confirmed its PR #21 value directly instead (see its
+    # dedicated test below). Microsoft_365_E3_(no_Teams)/Microsoft_365_E5_(no_Teams)
+    # likewise had no standard catalog offer (only a bespoke-looking "... Custom"
+    # variant) -- Bruno also confirmed those directly (2026-07-13).
     BeforeAll {
         $repoRoot = Split-Path $PSScriptRoot -Parent
         $script:prices = (Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue).MonthlyPrices
@@ -1261,17 +1263,27 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
         $script:prices['WIN10_VDA_E3'] | Should -Not -Be $script:prices['WIN10_PRO_ENT_SUB']
     }
 
-    It 'Still provisional -- no matching CSP offer found under any wording, keep PR #21''s %-derived value' {
+    It 'SPE_E5_NOPSTNCONF -- no matching CSP offer found under any wording; Bruno confirmed the PR #21 %-derived value directly' {
         # Exhaustively searched the CSP list (exact product name, broad regex across
         # every Offer name, and a scan for the value itself) -- none turned up a
-        # standalone, non-EEA "Microsoft 365 E5 without Audio Conferencing" or
-        # "Microsoft 365 E3/E5 (no Teams)" catalog offer (only a "... Custom" variant
-        # exists for the latter two, which looks like bespoke/negotiated pricing, not a
-        # standard list rate comparable to the rest of this file -- deliberately not
-        # used). Do not "fix" these without a genuine new source.
-        $script:prices['SPE_E5_NOPSTNCONF']            | Should -Be ([decimal]54.60)
-        $script:prices['Microsoft_365_E3_(no_Teams)']  | Should -Be ([decimal]33.70)
-        $script:prices['Microsoft_365_E5_(no_Teams)']  | Should -Be ([decimal]53.75)
+        # standalone, non-EEA "Microsoft 365 E5 without Audio Conferencing" catalog
+        # offer. Bruno confirmed 54.60/mo is correct as-is (2026-07-13) even though no
+        # CSP row backs it, so this stays a direct confirmation, not a CSP cross-check.
+        $script:prices['SPE_E5_NOPSTNCONF'] | Should -Be ([decimal]54.60)
+    }
+
+    It 'Microsoft 365 E3/E5 (no Teams), non-EEA -- Bruno-confirmed prices (2026-07-13)' {
+        # No standard catalog offer exists for either in the CSP export -- only a
+        # "... Custom" variant, which reads as bespoke/negotiated pricing rather than a
+        # comparable list rate. Bruno confirmed these directly instead:
+        # Microsoft_365_E3_(no_Teams) = 36.43 (matches the Custom offer's Month-to-Month
+        # term rate, not the 1-Year term rate used everywhere else in this file --
+        # accepted as authoritative since it's a direct confirmation, not re-derived).
+        # Microsoft_365_E5_(no_Teams) = same as its EEA sibling
+        # (O365_w/o_Teams_Bundle_M5, 53.25) -- Bruno confirmed the two price identically.
+        $script:prices['Microsoft_365_E3_(no_Teams)'] | Should -Be ([decimal]36.43)
+        $script:prices['Microsoft_365_E5_(no_Teams)']  | Should -Be ([decimal]53.25)
+        $script:prices['Microsoft_365_E5_(no_Teams)']  | Should -Be $script:prices['O365_w/o_Teams_Bundle_M5']
     }
 
     It 'SKUs outside the announcement are unchanged (guards against fat-fingering neighbors)' {

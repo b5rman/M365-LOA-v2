@@ -6581,12 +6581,14 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
 
     It 'RC4: no-Teams M365 E3 holder is compared to the no-Teams M365 E5 counterpart' {
         $ctx = New-BaseUserContext
-        $ctx.SkuList = @('Microsoft_365_E3_(no_Teams)', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE')  # 33.70+12.10+10.40=56.20
+        $ctx.SkuList = @('Microsoft_365_E3_(no_Teams)', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE')
         $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
         $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
         $rec | Should -Not -BeNullOrEmpty
-        # Microsoft 365 E5 (no Teams) 53.75 -> (56.20-53.75)*12 = 29.40
-        $rec.Savings | Should -Be 29.40
+        # Live-price-map expression so a future price sweep recomputes this automatically.
+        $stack = (Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)') + (Get-SkuMonthlyPrice 'POWER_BI_PRO') + (Get-SkuMonthlyPrice 'INFORMATION_PROTECTION_COMPLIANCE')
+        $expected = [math]::Round(($stack - (Get-SkuMonthlyPrice 'Microsoft_365_E5_(no_Teams)')) * 12, 2)
+        $rec.Savings | Should -Be $expected
         $rec.Text | Should -Match 'Microsoft 365 E5 \(no Teams\)'
     }
 
