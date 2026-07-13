@@ -466,3 +466,39 @@ Describe 'Review 2026-07 -- Build-UserRow hardening (S8 NoActRightsizeSave, S10 
         $row.'All Tags'       | Should -Be 'DORMANT; EXO_KIOSK'
     }
 }
+
+Describe 'Export-CopilotTrendCsv' {
+    BeforeAll {
+        $script:trendRows = @(
+            [PSCustomObject]@{ 'Report Date' = '20/07/2026'; 'Any App Enabled Users' = 500; 'Any App Active Users' = 120 }
+            [PSCustomObject]@{ 'Report Date' = '21/07/2026'; 'Any App Enabled Users' = 500; 'Any App Active Users' = 130 }
+        )
+    }
+
+    It 'Creates CSV file at expected path with one row per day' {
+        $outFolder = Join-Path $TestDrive 'trend-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $ts = '20260329_120000'
+        $path = Export-CopilotTrendCsv -TrendRows $script:trendRows -OutputFolder $outFolder -Timestamp $ts
+        $path | Should -Not -BeNullOrEmpty
+        Test-Path $path | Should -BeTrue
+        $path | Should -BeLike "*M365_CopilotTrend_${ts}.csv"
+        @(Import-Csv $path).Count | Should -Be 2
+    }
+
+    It 'CSV has no BOM (first bytes are NOT EF BB BF)' {
+        $outFolder = Join-Path $TestDrive 'trend-bom-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $path = Export-CopilotTrendCsv -TrendRows $script:trendRows -OutputFolder $outFolder -Timestamp '20260329_120001'
+        $bytes = [System.IO.File]::ReadAllBytes($path)
+        $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+        $hasBom | Should -BeFalse
+    }
+
+    It 'Writes nothing and returns $null when TrendRows is empty (failed/unavailable collection)' {
+        $outFolder = Join-Path $TestDrive 'trend-empty-test'
+        $result = Export-CopilotTrendCsv -TrendRows @() -OutputFolder $outFolder -Timestamp '20260329_120002'
+        $result | Should -BeNullOrEmpty
+        (Get-ChildItem $outFolder -Filter '*.csv' -ErrorAction SilentlyContinue) | Should -BeNullOrEmpty
+    }
+}

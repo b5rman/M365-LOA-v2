@@ -575,6 +575,10 @@ if ($SkuInventoryData.GroupLicenseInventory -and $SkuInventoryData.GroupLicenseI
 # 5d. Service Plan Detail CSV
 Export-ServicePlanDetailCsv -SkuInventoryData $SkuInventoryData -OutputFolder $OutputFolder -Timestamp $ts
 
+# 5d-bis. Copilot Adoption Trend CSV (tenant-level, only written when the trend
+# collection succeeded and returned at least one day of data)
+Export-CopilotTrendCsv -TrendRows @($Reports.copilotTrend) -OutputFolder $OutputFolder -Timestamp $ts
+
 # 5e. Executive Summary CSV
 Write-Host "`n[11/12] Generating executive summary ..." -ForegroundColor Cyan
 $summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $SkuInventoryData `

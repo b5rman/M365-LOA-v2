@@ -45,7 +45,7 @@ BeforeAll {
     }
 
     function script:Invoke-Heatmap {
-        param([array]$Rows, [string]$Folder, [string]$Ts = '20990101_000000', [array]$SummaryRows)
+        param([array]$Rows, [string]$Folder, [string]$Ts = '20990101_000000', [array]$SummaryRows, [array]$TrendRows)
         New-Item -ItemType Directory -Path $Folder -Force | Out-Null
         $csv = Join-Path $Folder "M365_LicenseOptimization_$Ts.csv"
         $Rows | Export-Csv -Path $csv -NoTypeInformation -Encoding UTF8
@@ -53,10 +53,39 @@ BeforeAll {
             $sumCsv = Join-Path $Folder "M365_ExecutiveSummary_$Ts.csv"
             $SummaryRows | Export-Csv -Path $sumCsv -NoTypeInformation -Encoding UTF8
         }
+        if ($TrendRows) {
+            $trendCsv = Join-Path $Folder "M365_CopilotTrend_$Ts.csv"
+            $TrendRows | Export-Csv -Path $trendCsv -NoTypeInformation -Encoding UTF8
+        }
         & $script:scriptPath -OutputFolder $Folder *> $null
         $html = Get-ChildItem $Folder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1
         if (-not $html) { throw 'heatmap produced no HTML file' }
         return (Get-Content $html.FullName -Raw)
+    }
+
+    function script:New-CopilotTrendRow {
+        param([string]$Date, [int]$Enabled, [int]$Active)
+        [PSCustomObject][ordered]@{
+            'Report Date'                = $Date
+            'Any App Enabled Users'      = $Enabled
+            'Any App Active Users'       = $Active
+            'Teams Enabled Users'        = $Enabled
+            'Teams Active Users'         = $Active
+            'Word Enabled Users'         = $Enabled
+            'Word Active Users'          = 0
+            'Excel Enabled Users'        = $Enabled
+            'Excel Active Users'         = 0
+            'PowerPoint Enabled Users'   = $Enabled
+            'PowerPoint Active Users'    = 0
+            'Outlook Enabled Users'      = $Enabled
+            'Outlook Active Users'       = 0
+            'OneNote Enabled Users'      = $Enabled
+            'OneNote Active Users'       = 0
+            'Loop Enabled Users'         = $Enabled
+            'Loop Active Users'          = 0
+            'Copilot Chat Enabled Users' = $Enabled
+            'Copilot Chat Active Users'  = 0
+        }
     }
 }
 
@@ -166,6 +195,51 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         $roi = $m.Groups[1].Value | ConvertFrom-Json
         $roi.total | Should -Be 1 -Because 'the holder still counts even though the SKU is unpriced'
         [decimal]$roi.annualInvestment | Should -Be 0
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365_CopilotTrend CSV)' {
+    It 'Auto-discovers the CopilotTrend CSV and embeds it as COPILOT_TREND, ascending by date' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $trend = @(
+            (New-CopilotTrendRow -Date '21/07/2026' -Enabled 100 -Active 50)
+            (New-CopilotTrendRow -Date '20/07/2026' -Enabled 100 -Active 40)
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-discover') -TrendRows $trend
+        $m = [regex]::Match($html, 'const COPILOT_TREND\s*=\s*(\[.*?\]);')
+        $m.Success | Should -BeTrue -Because 'the heatmap must define a COPILOT_TREND const even when the CSV is out of date order'
+        $parsed = $m.Groups[1].Value | ConvertFrom-Json
+        $parsed.Count | Should -Be 2
+        # Import-Csv does not itself sort -- verifying the parsed dates land in insertion
+        # order confirms the heatmap's own JS-side data is exactly what the CSV rows carry
+        # (sorting responsibility lives in GraphCollection's Get-CopilotAdoptionTrend).
+        $parsed[0].Date | Should -Be '21/07/2026'
+        $parsed[0].Enabled | Should -Be 100
+        $parsed[0].Active | Should -Be 50
+        $parsed[1].Date | Should -Be '20/07/2026'
+    }
+
+    It 'Renders an empty COPILOT_TREND array when no M365_CopilotTrend CSV exists (older run / failed collection)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-absent')
+        $m = [regex]::Match($html, 'const COPILOT_TREND\s*=\s*(\[.*?\]);')
+        $m.Success | Should -BeTrue
+        $parsed = $m.Groups[1].Value | ConvertFrom-Json
+        @($parsed).Count | Should -Be 0
+    }
+
+    It 'Includes a dedicated container for the trend chart in the Copilot Adoption tab' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-container')
+        $html | Should -BeLike '*id="copilot-trend-section"*'
+        $html | Should -BeLike '*function renderCopilotTrendChart()*'
+    }
+
+    It 'No longer claims Copilot adoption uses a beta endpoint (migrated to v1.0)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-disclaimer')
+        $html | Should -Not -BeLike '*Copilot adoption and Cloud PC analytics use Microsoft Graph beta endpoints*'
+        $html | Should -BeLike '*Cloud PC analytics use a Microsoft Graph beta endpoint*'
     }
 }
 

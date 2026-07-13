@@ -86,7 +86,7 @@
                 # Workload readiness: is this user actively using M365 base apps?
                 $workloadReady = $ctx.HasAnyActivity
 
-                # Was Copilot usage actually measured this run? The beta Copilot report can
+                # Was Copilot usage actually measured this run? The Copilot report can
                 # fail to download (CopilotData token withheld by Get-AvailableDataTokens); when
                 # it does, $copilotRow is null and $copilotActive stays false -- indistinguishable
                 # from genuine non-use. The RECLAIM branch must not assert confirmed-zero usage
@@ -129,7 +129,7 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_WATCHLIST'; $rec.Category = 'Copilot At Risk'
                     # RC2 (finding #34): mirrors the RECLAIM branch's own $copilotMeasured
-                    # check above -- when the beta Copilot report failed to download, "zero
+                    # check above -- when the Copilot report failed to download, "zero
                     # Copilot activity" is unmeasured, not confirmed, so a genuinely active
                     # Copilot user must not be asserted a non-adopter/training candidate.
                     if ($copilotMeasured) {

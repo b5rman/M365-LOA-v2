@@ -197,3 +197,89 @@ Describe 'Hide-GraphSecret (log redaction, Sprint 4 T5)' {
         }
     }
 }
+
+Describe 'Get-CopilotAdoptionTrend' {
+    It 'Flattens a successful response into one row per day with the real API field names' {
+        Mock Invoke-GraphWithRetry -ModuleName GraphCollection {
+            @{ value = @(
+                @{
+                    reportRefreshDate = '2026-07-20'
+                    reportPeriod      = 7
+                    adoptionByDate    = @(
+                        @{
+                            reportDate = '2026-07-20'
+                            anyAppEnabledUsers = 500; anyAppActiveUsers = 120
+                            microsoftTeamsEnabledUsers = 500; microsoftTeamsActiveUsers = 80
+                            wordEnabledUsers = 500; wordActiveUsers = 10
+                            powerPointEnabledUsers = 500; powerPointActiveUsers = 5
+                            outlookEnabledUsers = 500; outlookActiveUsers = 20
+                            excelEnabledUsers = 500; excelActiveUsers = 8
+                            oneNoteEnabledUsers = 500; oneNoteActiveUsers = 2
+                            loopEnabledUsers = 500; loopActiveUsers = 1
+                            copilotChatEnabledUsers = 500; copilotChatActiveUsers = 45
+                        }
+                    )
+                }
+            ) }
+        }
+        Mock Write-Log  -ModuleName GraphCollection {}
+        Mock Write-Host -ModuleName GraphCollection {}
+
+        $r = Get-CopilotAdoptionTrend -ReportPeriod 'D7'
+        $r.TrendLoaded | Should -BeTrue
+        $r.TrendRows.Count | Should -Be 1
+        $row = $r.TrendRows[0]
+        $row.'Report Date'                | Should -Be '20/07/2026'
+        $row.'Any App Enabled Users'      | Should -Be 500
+        $row.'Any App Active Users'       | Should -Be 120
+        $row.'Teams Active Users'         | Should -Be 80
+        $row.'Copilot Chat Active Users'  | Should -Be 45
+    }
+
+    It 'Calls the v1.0 copilot/reports endpoint, not the beta reports namespace' {
+        $script:capturedUri = $null
+        Mock Invoke-GraphWithRetry -ModuleName GraphCollection { param($Method, $Uri) $script:capturedUri = $Uri; @{ value = @() } }
+        Mock Write-Log  -ModuleName GraphCollection {}
+        Mock Write-Host -ModuleName GraphCollection {}
+        Get-CopilotAdoptionTrend -ReportPeriod 'D90' | Out-Null
+        $script:capturedUri | Should -BeLike 'https://graph.microsoft.com/v1.0/copilot/reports/getMicrosoft365CopilotUserCountTrend*'
+        $script:capturedUri | Should -Not -BeLike '*beta*'
+    }
+
+    It 'Sorts rows ascending by date even when the API returns them out of order' {
+        Mock Invoke-GraphWithRetry -ModuleName GraphCollection {
+            @{ value = @(
+                @{ adoptionByDate = @(
+                    @{ reportDate = '2026-07-22'; anyAppEnabledUsers = 1; anyAppActiveUsers = 1 }
+                    @{ reportDate = '2026-07-20'; anyAppEnabledUsers = 1; anyAppActiveUsers = 1 }
+                    @{ reportDate = '2026-07-21'; anyAppEnabledUsers = 1; anyAppActiveUsers = 1 }
+                ) }
+            ) }
+        }
+        Mock Write-Log  -ModuleName GraphCollection {}
+        Mock Write-Host -ModuleName GraphCollection {}
+        $r = Get-CopilotAdoptionTrend -ReportPeriod 'D7'
+        @($r.TrendRows | ForEach-Object { $_.'Report Date' }) | Should -Be @('20/07/2026', '21/07/2026', '22/07/2026')
+    }
+
+    It 'Returns TrendLoaded=true with zero rows when the tenant has no adoption data yet (empty, not failed)' {
+        Mock Invoke-GraphWithRetry -ModuleName GraphCollection { @{ value = @(@{ adoptionByDate = @() }) } }
+        Mock Write-Log  -ModuleName GraphCollection {}
+        Mock Write-Host -ModuleName GraphCollection {}
+        $r = Get-CopilotAdoptionTrend -ReportPeriod 'D7'
+        $r.TrendLoaded | Should -BeTrue
+        $r.TrendRows.Count | Should -Be 0
+    }
+
+    It 'Soft-fails on a download error: TrendLoaded=false, empty rows, warning recorded' {
+        Mock Invoke-GraphWithRetry -ModuleName GraphCollection { throw 'simulated 403' }
+        Mock Write-Log  -ModuleName GraphCollection {}
+        Mock Write-Host -ModuleName GraphCollection {}
+        $warns = [System.Collections.Generic.List[string]]::new()
+        $r = Get-CopilotAdoptionTrend -ReportPeriod 'D30' -SkippedWarnings $warns
+        $r.TrendLoaded | Should -BeFalse
+        $r.TrendRows.Count | Should -Be 0
+        $warns.Count | Should -Be 1
+        $warns[0] | Should -BeLike '*Copilot adoption trend*'
+    }
+}

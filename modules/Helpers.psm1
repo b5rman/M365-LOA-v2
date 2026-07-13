@@ -360,7 +360,7 @@ function Get-CopilotActiveApps {
     <#
     .SYNOPSIS
         Single source of truth for which Copilot-in-app surfaces a user shows activity in,
-        from the beta Copilot usage report row.
+        from the Copilot usage report row.
     .DESCRIPTION
         100-CopilotAdoption.ps1 had its own regex-based extraction of this same data
         (stripping ' Copilot Last Activity Date' / 'Microsoft ' off the column name), which
@@ -372,7 +372,7 @@ function Get-CopilotActiveApps {
         'Copilot Active Apps' CSV column -- extracted here as the canonical version so both
         call sites share one implementation instead of drifting.
     .PARAMETER CopilotUsage
-        The user's row from the beta Copilot usage report (ctx.CopilotUsage), or $null.
+        The user's row from the Copilot usage report (ctx.CopilotUsage), or $null.
     .OUTPUTS
         string[] of clean app names (Teams, Word, Excel, PowerPoint, Outlook, OneNote, Loop,
         Chat), in report-column order, limited to apps with a non-empty last-activity date.
@@ -1403,8 +1403,9 @@ function Get-AvailableDataTokens {
         } else {
             Write-Log "Activations report download failed -- ActivationsData withheld from scenario gating (activation-dependent scenarios will be skipped)" -Level WARN
         }
-        # CopilotData is NOT a DependsOn gate (the beta Copilot report is volatile -- gating
-        # would silently drop ALL Copilot scenarios on a failed download). It only tells
+        # CopilotData is NOT a DependsOn gate (the Copilot report can still fail to
+        # download on a given run -- gating would silently drop ALL Copilot scenarios
+        # on a failed download). It only tells
         # 100-CopilotAdoption whether Copilot usage was actually measured, so COPILOT_RECLAIM
         # demotes to Review/savings=0 instead of asserting confirmed-zero usage. (audit #8)
         if ($ReportLoadStatus['copilotUsage'] -eq $true) {
