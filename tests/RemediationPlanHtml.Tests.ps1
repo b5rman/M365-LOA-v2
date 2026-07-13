@@ -148,10 +148,38 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike "*indexOf('UNASSIGNED_POOL') < 0*"
     }
     It 'REMPLAN Totals.UserCount is a distinct real-people count (excludes pool, includes compliance-only)' {
-        # Fixture: Alice (savings only) + Bob (savings + compliance) = 2 real people,
-        # plus 1 pool SKU row (SPE_E3) that must NOT be counted as a user.
-        $m = [regex]::Match($script:html, 'const REMPLAN\s*=\s*(\{.*\});')
+        # Dedicated fixture (not the shared 2-user one, whose Bob carries BOTH a
+        # savings and a compliance tag -- that combination only proves cross-lane
+        # dedup, not that a genuinely compliance-only member is counted at all).
+        # Carol here has ONLY a compliance tag and zero savings, so this test
+        # actually discriminates "includes compliance-only" from "no double-count".
+        $folder = Join-Path $TestDrive 'usercount-compliance-only'
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        @(
+            [PSCustomObject]@{
+                'User Principal Name' = 'a@contoso.com'; 'Display Name' = 'Alice'; 'Department' = 'Sales'
+                'All Tags' = 'DISABLED_ACCOUNT'
+                'Estimated Annual Savings (EUR)' = '500'; 'Estimated Compliance Cost (EUR)' = '0'
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'c@contoso.com'; 'Display Name' = 'Carol'; 'Department' = 'IT'
+                'All Tags' = 'CA_COMPLIANCE'
+                'Estimated Annual Savings (EUR)' = '0'; 'Estimated Compliance Cost (EUR)' = '74'
+            }
+        ) | Export-Csv -Path (Join-Path $folder 'M365_LicenseOptimization_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
+        @(
+            [PSCustomObject]@{
+                'SkuPartNumber' = 'SPE_E3'; 'Friendly Name' = 'Microsoft 365 E3'; 'AppliesTo' = 'User'
+                'Total' = 100; 'ConsumedUnits' = 95; 'Available' = 5
+                'Monthly Unit Price (EUR)' = '33.10'
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+        ) | Export-Csv -Path (Join-Path $folder 'M365_SkuInventory_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
+        $html = Invoke-Renderer -Folder $folder
+        $m = [regex]::Match($html, 'const REMPLAN\s*=\s*(\{.*\});')
         $plan = $m.Groups[1].Value | ConvertFrom-Json
+        # Alice (savings only) + Carol (compliance only) = 2 real people, plus the
+        # 1 pool SKU row (SPE_E3) that must NOT be counted as a user.
         $plan.Totals.UserCount | Should -Be 2
     }
 }

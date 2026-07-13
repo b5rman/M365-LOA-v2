@@ -515,6 +515,16 @@ Describe 'Build-RemediationPlan -- Totals.UserCount is a distinct real-people co
         # entry, undercounting the headline "N users" figure.
         $plan.Totals.UserCount | Should -Be 2
     }
+
+    It 'Does not double-count a single blank-UPN row that lands in both the savings and compliance lanes' {
+        # Regression guard: an earlier draft computed the blank-UPN placeholder key by
+        # separately re-walking $pkgAcc.Values and $compAcc.Values after the fact, so a
+        # row present in BOTH accumulators (same underlying $userObj reference) got a
+        # different placeholder from each walk and was counted as two people.
+        $rows = @( (New-Row3 '' 'DISABLED_ACCOUNT;CA_COMPLIANCE' '500' '150') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData3 -Config $script:cfg3
+        $plan.Totals.UserCount | Should -Be 1
+    }
 }
 
 Describe 'RemediationActions coverage lockstep' {
