@@ -6558,12 +6558,15 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
 
     It 'RC4: Office 365 E3 (ENTERPRISEPACK) holder is compared to Office 365 E5, not the pricier M365 E5, and fires SUITE_INVERSION' {
         $ctx = New-BaseUserContext
-        $ctx.SkuList = @('ENTERPRISEPACK', 'MCOEV', 'POWER_BI_PRO')   # 26.22 + 8.70 + 12.10 = 47.02
+        $ctx.SkuList = @('ENTERPRISEPACK', 'MCOEV', 'POWER_BI_PRO')
         $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
         $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
         $rec | Should -Not -BeNullOrEmpty
-        # Office 365 E5 (ENTERPRISEPREMIUM 41.47) bundles both add-ons -> (47.02-41.47)*12 = 66.60
-        $rec.Savings | Should -Be 66.60
+        # Office 365 E5 (ENTERPRISEPREMIUM) bundles both add-ons -- live-price-map
+        # expression so a future CSP price sweep recomputes this automatically.
+        $stack = (Get-SkuMonthlyPrice 'ENTERPRISEPACK') + (Get-SkuMonthlyPrice 'MCOEV') + (Get-SkuMonthlyPrice 'POWER_BI_PRO')
+        $expected = [math]::Round(($stack - (Get-SkuMonthlyPrice 'ENTERPRISEPREMIUM')) * 12, 2)
+        $rec.Savings | Should -Be $expected
         ($results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }) | Should -BeNullOrEmpty
         $rec.Text | Should -Match 'Office 365 E5'
         $rec.Text | Should -Not -Match 'not cheaper'
@@ -6587,13 +6590,17 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
         $rec.Text | Should -Match 'Microsoft 365 E5 \(no Teams\)'
     }
 
-    It 'RC4 byte-stability: M365 E3 (SPE_E3) still compares to full M365 E5 (57.96)' {
+    It 'RC4 byte-stability: M365 E3 (SPE_E3) still compares to full M365 E5' {
         $ctx = New-BaseUserContext
-        $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE')   # 37.69+12.10+10.40=60.19
+        $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE')
         $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
         $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -Be 26.76   # (60.19-57.96)*12 -- locks the target to full M365 E5, not a no-Teams basis
+        # Locks the target to full M365 E5, not a no-Teams basis -- live-price-map
+        # expression so a future CSP price sweep recomputes this automatically.
+        $stack = (Get-SkuMonthlyPrice 'SPE_E3') + (Get-SkuMonthlyPrice 'POWER_BI_PRO') + (Get-SkuMonthlyPrice 'INFORMATION_PROTECTION_COMPLIANCE')
+        $expected = [math]::Round(($stack - (Get-SkuMonthlyPrice 'SPE_E5')) * 12, 2)
+        $rec.Savings | Should -Be $expected
         $rec.Text | Should -Match 'Microsoft 365 E5'
         $rec.Text | Should -Not -Match 'no Teams'
     }
@@ -14957,8 +14964,10 @@ Describe 'External-review money batch (2026-07-12) -- double-claim fixes' {
             $results = Invoke-Scenarios -Scenarios @($script:xr090) -Context $ctx -TenantContext $script:xrTenant
             $rec = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
             $rec.Count | Should -Be 1
-            # MICROSOFT365_E5 57.96 -> Microsoft_365_E5_(no_Teams) 53.75 = 4.21/mo = 50.52/yr
-            $rec[0].Savings | Should -Be ([decimal]50.52)
+            # MICROSOFT365_E5 -> Microsoft_365_E5_(no_Teams) -- live-price-map expression
+            # so a future CSP price sweep recomputes this automatically.
+            $expected = [math]::Round(((Get-SkuMonthlyPrice 'MICROSOFT365_E5') - (Get-SkuMonthlyPrice 'Microsoft_365_E5_(no_Teams)')) * 12, 2)
+            $rec[0].Savings | Should -Be $expected
         }
         It '090 carries the Teams Phone caveat for MICROSOFT365_E5 (aliases to SPE_E5, PhoneSystem-bearing) when no PSTN log exists' {
             # RC6 ord 30 protection must extend to this partnumber: it bundles MCOEV, so

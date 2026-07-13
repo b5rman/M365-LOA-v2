@@ -1159,24 +1159,28 @@ Describe 'Get-DuplicateNameLookup' {
     }
 }
 
-Describe 'M365SkuPricing.csv -- July 2026 CSP price increases' {
-    # Microsoft's December 4, 2025 announcement raised commercial list prices effective
-    # July 1, 2026. Per Bruno's decision (2026-07-06) the EUR rows carry the announced
-    # USD percentage increases applied to the prior EUR values (2-decimal, midpoint
-    # away-from-zero) until the real CSP EUR list lands (tracked follow-up). These pins
-    # protect the CSV against accidental edits AND document which % each family got.
+Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
+    # PR #21 (2026-07-06) applied Microsoft's announced USD percentage increases to the
+    # prior EUR rows as PROVISIONAL prices, pending "the real CSP EUR list" (its own
+    # tracked follow-up). Bruno supplied that real list on 2026-07-13
+    # (xSP_pricelist_July_27512.xlsx); these pins now assert the real CSP List Price
+    # (Corporate agreement, 1-Year term, billed per Month, qty 1 -- confirmed as our
+    # basis by cross-checking two independently Bruno-confirmed prices, SPB and
+    # VISIOCLIENT, both of which track List Price rather than the CSP's wholesale Buy
+    # Price). A few SKUs stay on their PR #21 provisional value because no matching
+    # offer was found in the CSP list under any wording tried -- see the dedicated
+    # 'still provisional' test below; do not silently 'fix' those without new data.
     BeforeAll {
         $repoRoot = Split-Path $PSScriptRoot -Parent
         $script:prices = (Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue).MonthlyPrices
     }
 
-    It 'Enterprise suites carry the July 2026 increases (O365 E3 +13%, O365 E5 +8%, M365 E3 +8%, M365 E5 +5%)' {
-        $script:prices['ENTERPRISEPACK']               | Should -Be ([decimal]26.22)
-        $script:prices['ENTERPRISEPREMIUM']            | Should -Be ([decimal]41.47)
-        $script:prices['ENTERPRISEPREMIUM_NOPSTNCONF'] | Should -Be ([decimal]41.47)
-        $script:prices['SPE_E3']                       | Should -Be ([decimal]37.69)
-        $script:prices['SPE_E5']                       | Should -Be ([decimal]57.96)
-        $script:prices['SPE_E5_NOPSTNCONF']            | Should -Be ([decimal]54.60)
+    It 'Enterprise suites carry the real CSP List Price' {
+        $script:prices['ENTERPRISEPACK']               | Should -Be ([decimal]27.58)
+        $script:prices['ENTERPRISEPREMIUM']            | Should -Be ([decimal]43.49)
+        $script:prices['ENTERPRISEPREMIUM_NOPSTNCONF'] | Should -Be ([decimal]43.49)
+        $script:prices['SPE_E3']                       | Should -Be ([decimal]39.67)
+        $script:prices['SPE_E5']                       | Should -Be ([decimal]61.04)
     }
 
     It 'Enterprise alias rows stay in lockstep with their canonical rows' {
@@ -1184,28 +1188,37 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price increases' {
         $script:prices['MICROSOFT365_E5'] | Should -Be $script:prices['SPE_E5']
     }
 
-    It 'No-Teams enterprise variants carry their own announced percentages (+14%/+10%/+11%/+6%)' {
-        $script:prices['O365_w/o_Teams_Bundle_E3']    | Should -Be ([decimal]21.49)
-        $script:prices['O365_w/o_Teams_Bundle_E5']    | Should -Be ([decimal]34.10)
-        $script:prices['Microsoft_365_E3_(no_Teams)'] | Should -Be ([decimal]33.70)
-        $script:prices['Microsoft_365_E5_(no_Teams)'] | Should -Be ([decimal]53.75)
+    It 'No-Teams enterprise variants carry the real CSP List Price' {
+        $script:prices['O365_w/o_Teams_Bundle_E3'] | Should -Be ([decimal]19.79)
+        $script:prices['O365_w/o_Teams_Bundle_E5'] | Should -Be ([decimal]35.71)
+        # O365_w/o_Teams_Bundle_M5 ("Microsoft 365 E5 EEA (no Teams)") had no price row
+        # at all before this reconciliation -- added new.
+        $script:prices['O365_w/o_Teams_Bundle_M5'] | Should -Be ([decimal]53.25)
+        # A new distinctly-priced SKU found during the sweep, not part of PR #21's
+        # original scope: "Microsoft 365 E5 EEA (no Teams) without Audio Conferencing"
+        # prices identically to its with-audio-conferencing sibling above -- the CSP
+        # list shows no discount for dropping Audio Conferencing on either the O365 or
+        # M365 no-Teams EEA bundles (see ENTERPRISEPREMIUM vs ENTERPRISEPREMIUM_NOPSTNCONF
+        # above, which are likewise identical).
+        $script:prices['Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'] | Should -Be ([decimal]53.25)
     }
 
-    It 'Frontline suites carry the July 2026 increases (F1 +33%, F3 +25%, no-Teams +43%/+29%)' {
-        $script:prices['M365_F1']                          | Should -Be ([decimal]2.53)
-        $script:prices['SPE_F1']                           | Should -Be ([decimal]10.83)
-        $script:prices['Microsoft_365_F1_EEA_(no_Teams)']  | Should -Be ([decimal]3.09)
-        $script:prices['Microsoft_365_F3_EEA_(no_Teams)']  | Should -Be ([decimal]9.97)
+    It 'Frontline suites carry the real CSP List Price' {
+        $script:prices['M365_F1']                          | Should -Be ([decimal]2.73)
+        $script:prices['SPE_F1']                           | Should -Be ([decimal]9.09)
+        $script:prices['Microsoft_365_F1_EEA_(no_Teams)']  | Should -Be ([decimal]2.27)
+        $script:prices['Microsoft_365_F3_EEA_(no_Teams)']  | Should -Be ([decimal]8.12)
         # M365_F1_COMM is the same product on a different channel partnumber
-        # (planCapabilityAliases maps it to M365_F1) -- moves with the F1 increase.
-        $script:prices['M365_F1_COMM']                     | Should -Be ([decimal]2.50)
+        # (planCapabilityAliases maps it to M365_F1) -- same List Price as M365_F1.
+        $script:prices['M365_F1_COMM']                     | Should -Be ([decimal]2.73)
     }
 
-    It 'Business suites carry the July 2026 increases (Basic +16%, Standard +12%, Premium unchanged)' {
-        $script:prices['M365_BUSINESS_BASIC']    | Should -Be ([decimal]6.03)
-        $script:prices['M365_BUSINESS_STANDARD'] | Should -Be ([decimal]12.10)
+    It 'Business suites carry the real CSP List Price (Premium/SPB untouched -- not part of the July 2026 announcement)' {
+        $script:prices['M365_BUSINESS_BASIC']    | Should -Be ([decimal]6.37)
+        $script:prices['M365_BUSINESS_STANDARD'] | Should -Be ([decimal]12.74)
         $script:prices['SPB']                    | Should -Be ([decimal]19.10)
-        $script:prices['Microsoft_365_Business_Basic_EEA_(no_Teams)']  | Should -Be ([decimal]5.74)
+        $script:prices['Microsoft_365_Business_Basic_EEA_(no_Teams)']  | Should -Be ([decimal]4.90)
+        # Untouched by this reconciliation -- not one of the SKUs PR #21 originally priced.
         $script:prices['MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS']     | Should -Be ([decimal]10.83)
     }
 
@@ -1213,24 +1226,52 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price increases' {
         $script:prices['O365_BUSINESS_ESSENTIALS'] | Should -Be $script:prices['M365_BUSINESS_BASIC']
         $script:prices['SMB_BUSINESS_ESSENTIALS']  | Should -Be $script:prices['M365_BUSINESS_BASIC']
         $script:prices['O365_BUSINESS_PREMIUM']    | Should -Be $script:prices['M365_BUSINESS_STANDARD']
-        $script:prices['SMB_BUSINESS_PREMIUM']     | Should -Be $script:prices['M365_BUSINESS_STANDARD']
+        # SMB_BUSINESS_PREMIUM ("Microsoft 365 Business Standard - Prepaid Legacy" per
+        # Microsoft's own licensing-service-plan-reference, despite the misleading
+        # "PREMIUM" token in the partnumber -- confirmed against Learn, not SPB) has no
+        # matching Corporate/1-Year/per-Month offer of its own (prepaid-legacy uses a
+        # different billing structure) -- deliberately left aliased to Business
+        # Standard's price, unchanged by this reconciliation.
+        $script:prices['SMB_BUSINESS_PREMIUM'] | Should -Be ([decimal]12.10)
     }
 
-    It 'Apps SKUs carry the July 2026 increases (Apps for Business +21%, Apps for enterprise +17%)' {
-        $script:prices['O365_BUSINESS']      | Should -Be ([decimal]11.50)
-        $script:prices['SMB_BUSINESS']       | Should -Be ([decimal]11.50)
-        $script:prices['OFFICESUBSCRIPTION'] | Should -Be ([decimal]15.44)
+    It 'Apps SKUs carry the real CSP List Price' {
+        $script:prices['O365_BUSINESS']      | Should -Be ([decimal]11.55)
+        $script:prices['SMB_BUSINESS']       | Should -Be ([decimal]11.55)
+        $script:prices['OFFICESUBSCRIPTION'] | Should -Be ([decimal]16.17)
     }
 
-    It 'Security and identity standalones carry the July 2026 increases (EMS +13%/+10%, Entra +16%/+11%, Windows +15%/+9%)' {
-        $script:prices['EMS']               | Should -Be ([decimal]10.40)
-        $script:prices['EMSPREMIUM']        | Should -Be ([decimal]15.62)
-        $script:prices['AAD_PREMIUM']       | Should -Be ([decimal]6.03)
-        $script:prices['AAD_PREMIUM_P2']    | Should -Be ([decimal]8.66)
-        $script:prices['WIN10_PRO_ENT_SUB'] | Should -Be ([decimal]7.02)
-        # VDA (device) rows assumed to move with the announced user-SKU percentages.
-        $script:prices['WIN10_VDA_E3']      | Should -Be ([decimal]12.88)
-        $script:prices['WIN10_VDA_E5']      | Should -Be ([decimal]12.10)
+    It 'Security and identity standalones carry the real CSP List Price' {
+        $script:prices['EMS']               | Should -Be ([decimal]10.92)
+        $script:prices['EMSPREMIUM']        | Should -Be ([decimal]16.38)
+        $script:prices['AAD_PREMIUM']       | Should -Be ([decimal]6.41)
+        $script:prices['AAD_PREMIUM_P2']    | Should -Be ([decimal]9.14)
+        $script:prices['WIN10_PRO_ENT_SUB'] | Should -Be ([decimal]6.93)
+    }
+
+    It 'WIN10_VDA_E3 uses its OWN distinct CSP offer, not the per-user WIN10_PRO_ENT_SUB price' {
+        # PR #21 assumed the per-device VDA row moved with the same announced
+        # percentage as the per-user row (no VDA-specific offer was known at the time).
+        # The real CSP list has a genuinely separate, more expensive offer for VDA
+        # ("Windows 10/11 Enterprise E3 VDA", List 15.12) distinct from the per-user
+        # "Windows 10/11 Enterprise E3" (List 6.93) -- confirms these were never meant
+        # to track together.
+        $script:prices['WIN10_VDA_E3'] | Should -Be ([decimal]15.12)
+        $script:prices['WIN10_VDA_E5'] | Should -Be ([decimal]13.55)
+        $script:prices['WIN10_VDA_E3'] | Should -Not -Be $script:prices['WIN10_PRO_ENT_SUB']
+    }
+
+    It 'Still provisional -- no matching CSP offer found under any wording, keep PR #21''s %-derived value' {
+        # Exhaustively searched the CSP list (exact product name, broad regex across
+        # every Offer name, and a scan for the value itself) -- none turned up a
+        # standalone, non-EEA "Microsoft 365 E5 without Audio Conferencing" or
+        # "Microsoft 365 E3/E5 (no Teams)" catalog offer (only a "... Custom" variant
+        # exists for the latter two, which looks like bespoke/negotiated pricing, not a
+        # standard list rate comparable to the rest of this file -- deliberately not
+        # used). Do not "fix" these without a genuine new source.
+        $script:prices['SPE_E5_NOPSTNCONF']            | Should -Be ([decimal]54.60)
+        $script:prices['Microsoft_365_E3_(no_Teams)']  | Should -Be ([decimal]33.70)
+        $script:prices['Microsoft_365_E5_(no_Teams)']  | Should -Be ([decimal]53.75)
     }
 
     It 'SKUs outside the announcement are unchanged (guards against fat-fingering neighbors)' {
