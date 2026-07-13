@@ -135,6 +135,18 @@ function Build-RemediationPlan {
     $compAcc = @{}   # same shape, ComplianceCostEUR instead of SavingsEUR
     $unplanned = @{} # tag -> @{ Users; SavingsEUR; ComplianceCostEUR }
 
+    # Distinct real people with at least one action (savings package OR compliance
+    # package) -- computed once per row, here, rather than by re-walking $pkgAcc/
+    # $compAcc afterward. A row that lands in BOTH lanes (its $userObj is the SAME
+    # reference added to both accumulators) must only be counted once; deciding
+    # membership per-row (not per-accumulator-entry) is what guarantees that. A
+    # blank UPN (malformed export / trimmed fixture -- real Build-UserRow output
+    # always populates it) has no reliable identity to dedupe on, so it gets a key
+    # unique to THIS row rather than colliding with, or double-counting against,
+    # any other blank-UPN row.
+    $distinctUsers = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $rowOrdinal = 0
+
     # Precompute lane membership once -- avoids per-row reflection lookups over $actions.
     # $hygieneActions = savings-lane actions whose scenario ALWAYS yields Savings=0
     # (review/cleanup actions flagged "Hygiene": true in the JSON, e.g. DEVICE_ACCOUNT
@@ -153,6 +165,7 @@ function Build-RemediationPlan {
     }
 
     foreach ($row in $UserRows) {
+        $rowOrdinal++
         $tags = @("$($row.'All Tags')" -split '\s*;\s*' | Where-Object { $_ })
         if ($tags.Count -eq 0) { continue }
         $savings = ConvertTo-RemDecimal $row.'Estimated Annual Savings (EUR)'
@@ -193,6 +206,11 @@ function Build-RemediationPlan {
             $savTag = $savMapped | Select-Object -First 1
         }
         $compTag = $tags | Where-Object { $compActions.Contains($_) } | Select-Object -First 1
+
+        if ($savTag -or $compTag) {
+            $rowUpn = "$($userObj.UPN)".Trim()
+            [void]$distinctUsers.Add($(if ($rowUpn) { $rowUpn } else { "<blank-upn-$rowOrdinal>" }))
+        }
 
         if ($savTag) {
             $def = $actions[$savTag]
@@ -329,7 +347,12 @@ function Build-RemediationPlan {
 
     $totSav   = [decimal](($phases | ForEach-Object { $_.Packages } | Measure-Object -Property SavingsEUR -Sum).Sum + 0)
     $totHours = [decimal](($phases | ForEach-Object { $_.Packages } | Measure-Object -Property EffortHours -Sum).Sum + 0)
-    $totUsers = [int](($phases | ForEach-Object { $_.Packages } | Measure-Object -Property UserCount -Sum).Sum + 0)
+    # $distinctUsers (built above, once per row) is NOT a sum of package UserCount,
+    # which would count the pool package's unassigned-SKU rows as "users" and would
+    # miss users whose only action is in the compliance lane -- it's pool-free by
+    # construction (the pool package is built separately, below) and a row landing
+    # in both lanes is only ever added once (decided per-row, not per-accumulator).
+    $totUsers = $distinctUsers.Count
     $totComp  = [decimal](($compliance | Measure-Object -Property ComplianceCostEUR -Sum).Sum + 0)
 
     return @{

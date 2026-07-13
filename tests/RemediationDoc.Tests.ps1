@@ -19,12 +19,12 @@ BeforeAll {
             }
             [PSCustomObject]@{
                 'User Principal Name' = 'b@contoso.com'; 'Display Name' = 'Bob'; 'Department' = 'IT'
-                'All Tags' = 'DORMANT;CA_COMPLIANCE'
-                'Estimated Annual Savings (EUR)' = '300'
+                'All Tags' = 'CA_COMPLIANCE'
+                'Estimated Annual Savings (EUR)' = '0'
                 'Estimated Compliance Cost (EUR)' = '74'
                 'Assigned Licenses' = 'Office 365 E1'
                 'Annual License Cost (EUR)' = '300'
-                'Recommendation' = 'No interactive sign-in for 95 days.'
+                'Recommendation' = 'Covered by a Conditional Access policy requiring Entra ID P1.'
             }
         ) | Export-Csv -Path (Join-Path $Folder "M365_LicenseOptimization_$Ts.csv") -NoTypeInformation -Encoding UTF8
         @(
@@ -65,6 +65,16 @@ Describe 'M365-RemediationDoc.ps1 -- payload generation' {
         $p = (Get-Content $script:payloadPath -Raw) | ConvertFrom-Json
         $pool = $p.plan.Phases[0].Packages | Where-Object { $_.Tags -contains 'UNASSIGNED_POOL' }
         $pool.DeadlineDate | Should -Be '27/06/2099'
+    }
+
+    It 'Payload Totals.UserCount is a distinct real-people count (excludes pool, includes compliance-only)' {
+        # Fixture: Alice (savings only) + Bob (compliance only, zero savings) = 2 real
+        # people, plus 1 pool SKU row (SPE_E3) that must NOT be counted as a user --
+        # this feeds the docx "recoverable license spend across N users" headline.
+        # Bob has NO mapped savings tag, so this genuinely discriminates "includes
+        # compliance-only members" from mere cross-lane dedup.
+        $p = (Get-Content $script:payloadPath -Raw) | ConvertFrom-Json
+        $p.plan.Totals.UserCount | Should -Be 2
     }
 
     It 'Strips the per-user detail arrays from the payload (docx tables are package-level)' {

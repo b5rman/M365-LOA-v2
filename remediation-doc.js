@@ -305,8 +305,12 @@ children.push(dataTable(
   ['Phase', 'Packages', 'Users', 'Recoverable EUR/yr'],
   phases.map(ph => {
     const pkgs = asArray(ph.Packages);
-    const phSav = pkgs.reduce((a, p) => a + num(p.SavingsEUR), 0);
-    const phUsr = pkgs.reduce((a, p) => a + num(p.UserCount), 0);
+    // Sum of ALREADY-ROUNDED per-row euro figures, not round(sum(raw)) -- so the
+    // subtotal cell always equals what a reader gets by adding up the visible rows
+    // in the per-phase detail table below (whole-euro display, per docx convention).
+    const phSav = pkgs.reduce((a, p) => a + Math.round(num(p.SavingsEUR)), 0);
+    // Pool package rows are unassigned SKUs, not people -- exclude from "Users".
+    const phUsr = pkgs.reduce((a, p) => a + (asArray(p.Tags).includes('UNASSIGNED_POOL') ? 0 : num(p.UserCount)), 0);
     return [PHASE_TITLES[num(ph.Number)] || ('Phase ' + ph.Number), pkgs.length, phUsr, fmtEur(phSav)];
   }),
   [4400, 1200, 1100, 2660]
@@ -357,8 +361,10 @@ for (const ph of phases) {
     continue;
   }
 
-  const phSav = pkgs.reduce((a, p) => a + num(p.SavingsEUR), 0);
-  const phUsr = pkgs.reduce((a, p) => a + num(p.UserCount), 0);
+  // Sum of ALREADY-ROUNDED per-row euro figures so this subtotal matches the sum
+  // of the whole-euro figures shown in the table below it.
+  const phSav = pkgs.reduce((a, p) => a + Math.round(num(p.SavingsEUR)), 0);
+  const phUsr = pkgs.reduce((a, p) => a + (asArray(p.Tags).includes('UNASSIGNED_POOL') ? 0 : num(p.UserCount)), 0);
   children.push(para([
     txt('Phase subtotal: ', { bold: true, size: 20 }),
     txt(fmtEur(phSav) + '/yr recoverable', { bold: true, color: PURPLE, size: 20 }),
@@ -407,13 +413,17 @@ if (unplanned.length > 0) {
   children.push(para('The assessment flagged the findings below with a savings or compliance value, but no remediation action is mapped for them yet. They are listed here so that no money figure can silently vanish from this proposal -- review them with EASI to decide whether a remediation package should be defined.', { color: GREY, size: 18 }));
 
   children.push(dataTable(
-    ['Tag', 'Users', 'EUR/yr'],
+    // Savings and compliance cost kept in separate columns -- merging them into
+    // one figure would contradict the "these amounts are never mixed" statement
+    // in the Compliance section above, and either lane can be zero on a given row.
+    ['Tag', 'Users', 'Savings EUR/yr', 'Compliance EUR/yr'],
     unplanned.map(u => [
       u.Tag,
       num(u.Users),
-      fmtEur(num(u.SavingsEUR) + num(u.ComplianceCostEUR))
+      fmtEur(num(u.SavingsEUR)),
+      fmtEur(num(u.ComplianceCostEUR))
     ]),
-    [5200, 1500, 2660]
+    [4000, 1000, 2180, 2180]
   ));
 }
 
