@@ -396,3 +396,94 @@ Describe 'M365-Heatmap.ps1 -- Copilot Active assessment card (rendered, not skip
         $html | Should -BeLike '*COPILOT_ACTIVE*'
     }
 }
+
+# ================================================================
+# Tag-based tile counting sweep (2026-07-13): tiles counted users by
+# primary category + a RecKey prose regex; 9 of 10 RecKeys matched
+# nothing after the advisory-tone rewrite, so a finding whose primary
+# slot went to a higher-priority scenario vanished from its tile (the
+# Guest tile read 0 while 2 licensed guests existed on a real run).
+# ================================================================
+
+Describe 'M365-Heatmap.ps1 -- tag-based tile membership' {
+
+    function script:Get-Tiles([string]$Html) {
+        $m = [regex]::Match($Html, 'const TILES\s*=\s*(\[.*?\]);')
+        $m.Success | Should -BeTrue
+        return ($m.Groups[1].Value | ConvertFrom-Json)
+    }
+
+    It 'Guest tile counts a demoted GUEST_REVIEW carrier; savings stay with the primary tile' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'guest@ext.com' -Name 'Guest' -Category 'Dormant' -AllTags 'DORMANT; GUEST_REVIEW' -Savings '104' -Tier '1')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'tile-guest')
+        $tiles = Get-Tiles $html
+        $guestTile = $tiles | Where-Object { $_.label -eq 'Guest w/ Paid Licenses' }
+        $guestTile.users | Should -Be 1
+        [decimal]$guestTile.savings | Should -Be 0 -Because 'the euros are booked once, under the Dormant primary tile'
+        $dormantTile = $tiles | Where-Object { $_.label -eq 'Dormant Accounts' }
+        [decimal]$dormantTile.savings | Should -Be 104
+    }
+
+    It 'Creates a tag tile for a finding class that never wins the primary slot (40-user Business Downgrade class)' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'bd1@c.com' -Name 'One' -Category 'Security Gap' -AllTags 'SECURITY_GAP; BIZ_DOWNGRADE' -Savings '70' -Tier '3')
+            (New-HeatmapUserRow -Upn 'bd2@c.com' -Name 'Two' -Category 'Security Gap' -AllTags 'SECURITY_GAP; BIZ_DOWNGRADE' -Savings '70' -Tier '3')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'tile-tagtile')
+        $tiles = Get-Tiles $html
+        # 'Business Downgrade' never appears as a primary category, so no category
+        # auto-tile exists -- the tag pass must still surface the finding class.
+        $bdTile = $tiles | Where-Object { $_.label -eq 'Business Downgrade' }
+        $bdTile | Should -Not -BeNullOrEmpty -Because 'a demoted-only finding class must not vanish from the grid'
+        $bdTile.users | Should -Be 2
+        [decimal]$bdTile.savings | Should -Be 0
+    }
+
+    It 'A demoted tag attaches to an existing tile via its TagDisplay label instead of duplicating it' {
+        # DUPLICATE_NOTE has TagDisplay label 'Duplicate Review' -- it must join the
+        # predefined 'Duplicate Review' tile, not spawn a second tile with the same name.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'dn@c.com' -Name 'Dup' -Category 'Duplicate Coverage' -AllTags 'DUPLICATE; DUPLICATE_NOTE' -Savings '20' -Tier '2')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'tile-attach')
+        $tiles = Get-Tiles $html
+        @($tiles | Where-Object { $_.label -eq 'Duplicate Review' }).Count | Should -Be 1
+    }
+
+    It 'Fixed stale CatKey: a Copilot At Risk primary row lands on the predefined tile, no duplicate auto-tile' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'w@c.com' -Name 'Watch' -Category 'Copilot At Risk' -AllTags 'COPILOT_WATCHLIST' -Savings '0' -Tier '2')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'tile-watchlist')
+        $tiles = Get-Tiles $html
+        $carTiles = @($tiles | Where-Object { $_.label -eq 'Copilot At Risk' })
+        $carTiles.Count | Should -Be 1 -Because 'the old copilot.watchlist CatKey matched nothing, spawning an auto-tile duplicate'
+        $carTiles[0].users | Should -Be 1
+    }
+
+    It 'Tile JSON carries tags[] and no recKey; the modal matches on RawTags' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10' -Tier '1')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'tile-schema')
+        $tiles = Get-Tiles $html
+        $dormantTile = $tiles | Where-Object { $_.label -eq 'Dormant Accounts' }
+        @($dormantTile.tags) | Should -Contain 'DORMANT'
+        $dormantTile.PSObject.Properties.Name | Should -Not -Contain 'recKey'
+        $html | Should -BeLike '*u.RawTags*'
+        # The dead ALL-CAPS prose regexes are gone from the tile pipeline
+        $html | Should -Not -BeLike "*RecKey='NO ACTIVITY detected'*"
+    }
+
+    It 'Removed dead tiles do not render (no scenario emits their categories, no tag maps to them)' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10' -Tier '1')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'tile-dead')
+        $tiles = Get-Tiles $html
+        @($tiles | Where-Object { $_.label -eq 'Add-On Usage Review' }).Count | Should -Be 0
+        @($tiles | Where-Object { $_.label -eq 'Right-Sizing Opportunities' }).Count | Should -Be 0
+    }
+}

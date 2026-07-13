@@ -202,17 +202,30 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 1" "Dormant Accounts (no sign-in >$InactiveSignInDays days)" (& $catCount "Dormant") (& $catSavings "Dormant") ""
     & $addRow "Tier 1" "Disabled Accounts (sign-in blocked)" (& $catCount "Disabled Account") (& $catSavings "Disabled Account") ""
     & $addRow "Tier 1" "Zero M365 Usage (no app activity in period)" (& $catCount "No Activity") (& $catSavings "No Activity") ""
-    & $addRow "Tier 1" "Unused Premium Add-Ons (Visio/Project/PBI Pro)" (& $catCount "Shelfware") (& $catSavings "Shelfware") ""
+    # Tag-based Users sweep (2026-07-13): the Users column of every row whose scenario
+    # can LOSE the primary-category contest (priority > ~50, or emitted alongside
+    # higher-priority findings) counts DISTINCT users via $tagCount -- a real run showed
+    # GUEST_REVIEW (priority 125) reading 0 of 2 and BIZ_DOWNGRADE (145) 0 of 40. The
+    # MONEY columns deliberately stay $catSavings (primary-partition): a demoted user's
+    # euros are booked once under their primary row, with OTHER SAVINGS reconciling the
+    # remainder -- switching money to tags would double-book across display rows (the
+    # PR #31 Copilot precedent). Never-demoted high-priority rows (Dormant/Disabled/
+    # Never Signed In/No Activity/Shared Mailbox/Automation/Non-Human Premium) keep
+    # $catCount, where tag- and primary-based counts are identical by construction.
+    & $addRow "Tier 1" "Unused Premium Add-Ons (Visio/Project/PBI Pro)" (& $tagCount @('INACTIVE_ADDON')) (& $catSavings "Shelfware") ""
     & $addRow "Tier 1" "Copilot Reclaim (zero usage & zero readiness)" (& $catCount "Copilot Reclaim") (& $catSavings "Copilot Reclaim") ""
     & $addRow "Tier 1" "Copilot At Risk (zero usage, active in M365)" (& $catCount "Copilot At Risk") (& $catSavings "Copilot At Risk") ""
     & $addRow "Tier 1" "Shared Mailbox (no license needed under 50 GB)" (& $catCount "Shared Mailbox") (& $catSavings "Shared Mailbox") ""
     & $addRow "Tier 1" "Never Signed In (no Entra sign-in record)" (& $catCount "Never Signed In") (& $catSavings "Never Signed In") ""
     & $addRow "Tier 1" "Shared Mailbox Candidate (UserMailbox acting as group endpoint)" (& $catCount "Shared Mailbox Candidate") (& $catSavings "Shared Mailbox Candidate") ""
     & $addRow "Tier 1" "Automation Account (service-account UPN pattern or non-interactive auth)" (& $catCount "Automation Account") (& $catSavings "Automation Account") ""
-    & $addRow "Tier 1" "Guest Users with Paid Licenses" (& $catCount "Guest Account Review") (& $catSavings "Guest Account Review") ""
+    & $addRow "Tier 1" "Guest Users with Paid Licenses" (& $tagCount @('GUEST_REVIEW')) (& $catSavings "Guest Account Review") ""
     & $addRow "Tier 1" "Non-Human Premium (shared/room on premium suite)" (& $catCount "Non-Human Account Review") (& $catSavings "Non-Human Account Review") ""
-    & $addRow "Tier 1" "Duplicate Licenses (standalone included in suite)" ((& $catCount "Duplicate Coverage") + (& $catCount "Overlapping License")) ((& $catSavings "Duplicate Coverage") + (& $catSavings "Overlapping License")) ""
-    & $addRow "Tier 1" "Exchange Shelfware (standalone EXO, zero email)" (& $catCount "Exchange Shelfware") (& $catSavings "Exchange Shelfware") ""
+    # LICENSE_ERROR deliberately excluded: it shares 115's default category (the old
+    # catCount incidentally counted it here) but a failed assignment is not a duplicate
+    # license -- it has its own "License Assignment Errors" row in the Admin section.
+    & $addRow "Tier 1" "Duplicate Licenses (standalone included in suite)" (& $tagCount @('DUPLICATE','DUPLICATE_REVIEW','OVERLAPPING')) ((& $catSavings "Duplicate Coverage") + (& $catSavings "Overlapping License")) ""
+    & $addRow "Tier 1" "Exchange Shelfware (standalone EXO, zero email)" (& $tagCount @('EXO_SHELFWARE')) (& $catSavings "Exchange Shelfware") ""
 
     # Note: "Copilot At Risk" is intentionally excluded from the Tier 1 subtotal.
     # It is advisory only (savings=0 by design), matching v0.7 behavior.
@@ -242,30 +255,37 @@ function Build-ExecutiveSummary {
     }
 
     # -- Tier 2 --
-    & $addRow "Tier 2" "E3/E5 to Frontline F1/F3 (web/mobile only users)" (& $catCount "Frontline Right-Sizing") (& $catSavings "Frontline Right-Sizing") ""
-    & $addRow "Tier 2" "Business Standard to Basic (no desktop apps used)" (& $catCount "Business Downgrade") (& $catSavings "Business Downgrade") ""
-    & $addRow "Tier 2" "Exchange Plan 2 to Plan 1 (mailbox under 50 GB)" (& $catCount "EXO Right-Sizing") (& $catSavings "EXO Right-Sizing") ""
-    & $addRow "Tier 2" "E3 + Add-Ons to E5 Upgrade (cheaper as E5)" (& $catCount "Suite Inversion") (& $catSavings "Suite Inversion") ""
-    & $addRow "Tier 2" "O365+EMS+Windows to M365 Bundle (cheaper combined)" (& $catCount "Bundle Consolidation") (& $catSavings "Bundle Consolidation") ""
+    & $addRow "Tier 2" "E3/E5 to Frontline F1/F3 (web/mobile only users)" (& $tagCount @('FRONTLINE','FRONTLINE_RESCUE','FRONTLINE_BLOCKED')) (& $catSavings "Frontline Right-Sizing") ""
+    & $addRow "Tier 2" "Business Standard to Basic (no desktop apps used)" (& $tagCount @('BIZ_DOWNGRADE','BIZ_BASIC_REVIEW')) (& $catSavings "Business Downgrade") ""
+    & $addRow "Tier 2" "Exchange Plan 2 to Plan 1 (mailbox under 50 GB)" (& $tagCount @('EXO_RIGHTSIZE')) (& $catSavings "EXO Right-Sizing") ""
+    & $addRow "Tier 2" "E3 + Add-Ons to E5 Upgrade (cheaper as E5)" (& $tagCount @('SUITE_INVERSION','E5_CONSOLIDATION')) (& $catSavings "Suite Inversion") ""
+    & $addRow "Tier 2" "O365+EMS+Windows to M365 Bundle (cheaper combined)" (& $tagCount @('BUNDLE')) (& $catSavings "Bundle Consolidation") ""
     & $addRow "Tier 2" "O365 E1 to Business Basic (same features, lower cost)" (& $tagCount @('E1_TO_BASIC')) (& $tagSavings @('E1_TO_BASIC')) ""
-    & $addRow "Tier 2" "Inactive Audio Conferencing (0 calls/meetings)" (& $catCount "Inactive Audio Conferencing") (& $catSavings "Inactive Audio Conferencing") ""
+    & $addRow "Tier 2" "Inactive Audio Conferencing (0 calls/meetings)" (& $tagCount @('AUDIO_CONF_SHELFWARE')) (& $catSavings "Inactive Audio Conferencing") ""
+    # Teams Phone / Calling Plan row (2026-07-13): 105/106 findings previously had NO exec
+    # row at all (22 users on the run that surfaced it). Money = primary-partition sum over
+    # both scenarios' categories, same convention as every sibling row.
+    & $addRow "Tier 2" "Teams Phone / Calling Plan Review (unused or oversized PSTN)" (& $tagCount @('TEAMS_PHONE','TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE','PSTN_RIGHTSIZE')) ((& $catSavings "Teams Phone Review") + (& $catSavings "Calling Plan Right-Sizing")) ""
     & $addRow "Tier 2" "Web-Only Mailbox (EXO Plan 1, <2 GB)" (& $tagCount @('EXO_KIOSK')) (& $catSavings "Exchange Kiosk Candidate") ""
     & $addRow "Tier 2" "E3 to E1 (web/mobile only, mailbox <50 GB)" (& $tagCount @('E3_TO_E1')) (& $tagSavings @('E3_TO_E1')) ""
     & $addRow "Tier 2" "M365 E3 to Business Premium (<300 seats, cheaper)" (& $tagCount @('E3_TO_BP')) (& $tagSavings @('E3_TO_BP')) ""
-    & $addRow "Tier 2" "F3 to F1 (empty mailbox & OneDrive)" (& $catCount "F3 to F1 Review") (& $catSavings "F3 to F1 Review") ""
+    & $addRow "Tier 2" "F3 to F1 (empty mailbox & OneDrive)" (& $tagCount @('F3_TO_F1')) (& $catSavings "F3 to F1 Review") ""
     & $addRow "Tier 2" "Never Activated (license assigned, zero activations)" (& $tagCount @('NEVER_ACTIVATED')) (& $catSavings "Never Activated") ""
     & $addRow "Tier 2" "Apps Enterprise to Apps Business (under 300-seat cap)" (& $tagCount @('APPS_ARBITRAGE')) (& $tagSavings @('APPS_ARBITRAGE')) ""
     & $addRow "Tier 2" "Standalone Desktop Apps (web/mobile only)" (& $tagCount @('STANDALONE_APPS')) "" ""
-    & $addRow "Tier 2" "Bundle Consolidation (a la carte -> suite)" (& $catCount "Bundle Opportunity") (& $catSavings "Bundle Opportunity") ""
-    & $addRow "Tier 2" "Business Premium Inversion (Standard + add-ons)" (& $catCount "Frankenstein Suite") (& $catSavings "Frankenstein Suite") ""
+    & $addRow "Tier 2" "Bundle Consolidation (a la carte -> suite)" (& $tagCount @('BUNDLE_OPPORTUNITY')) (& $catSavings "Bundle Opportunity") ""
+    & $addRow "Tier 2" "Business Premium Inversion (Standard + add-ons)" (& $tagCount @('FRANKENSTEIN','FRANKENSTEIN_FRONTLINE','FRANKENSTEIN_BUNDLE','BIZ_PREMIUM_INVERSION')) (& $catSavings "Frankenstein Suite") ""
     & $addRow "Tier 2" "Windows License Waste (no Windows activation)" (& $tagCount @('WINDOWS_WASTE')) "" ""
-    & $addRow "Tier 2" "E5 Voice Review (0 PSTN calls)" (& $catCount "E5 Voice Review") (& $catSavings "E5 Voice Review") ""
-    & $addRow "Tier 2" "Teams Unbundling (zero Teams activity on bundled suite)" (& $catCount "Teams Unbundling") (& $catSavings "Teams Unbundling") ""
-    & $addRow "Tier 2" "Device Account / Stale Intune device reclaim" (& $catCount "Device Account Review") (& $catSavings "Device Account Review") ""
-    & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $catCount "Admin Review") (& $catSavings "Admin Review") ""
+    & $addRow "Tier 2" "E5 Voice Review (0 PSTN calls)" (& $tagCount @('E5_VOICE')) (& $catSavings "E5 Voice Review") ""
+    & $addRow "Tier 2" "Teams Unbundling (zero Teams activity on bundled suite)" (& $tagCount @('TEAMS_UNBUNDLING')) (& $catSavings "Teams Unbundling") ""
+    # 226-IntuneDeviceStale's tags carry category 'Intune Shelfware', so the old
+    # catCount('Device Account Review') never counted the stale-device half of this
+    # row's own title; the tag set finally matches what the label claims.
+    & $addRow "Tier 2" "Device Account / Stale Intune device reclaim" (& $tagCount @('DEVICE_ACCOUNT','INTUNE_DEVICE_STALE','INTUNE_DEVICE_NEVER_SYNCED')) (& $catSavings "Device Account Review") ""
+    & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $tagCount @('ADMIN_REVIEW')) (& $catSavings "Admin Review") ""
     & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $tagCount @('FORWARDING_MAILBOX')) (& $catSavings "Forwarding Mailbox") ""
-    & $addRow "Tier 2" "Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)" (& $catCount "Non-Human Add-On") (& $catSavings "Non-Human Add-On") ""
-    & $addRow "Tier 2" "Stale Sign-In (workload activity but no recent sign-in)" (& $catCount "Stale Sign-In") (& $catSavings "Stale Sign-In") ""
+    & $addRow "Tier 2" "Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)" (& $tagCount @('NON_HUMAN_ADDON')) (& $catSavings "Non-Human Add-On") ""
+    & $addRow "Tier 2" "Stale Sign-In (workload activity but no recent sign-in)" (& $tagCount @('STALE_SIGNIN')) (& $catSavings "Stale Sign-In") ""
 
     # 'Compliance Gap' is excluded from the Tier 2 subtotal: it is a Tier 3 category
     # (compliance-cost focus) and any savings on those rows come from secondary recs --
@@ -309,7 +329,7 @@ function Build-ExecutiveSummary {
     # -- Tenant-Level --
     & $addRow "Tenant" "Overlapping Assignments (same SKU via direct + group)" (& $tagCount @('OVERLAPPING')) "" ""
     & $addRow "Tenant" "Intune Entitlement Unused (0 enrolled devices)" (& $tagCount @('INTUNE_SHELFWARE')) "" ""
-    & $addRow "Tenant" "Inactive Teams Entitlement (Without Teams SKU)" (& $catCount "Teams Unbundling") (& $catSavings "Teams Unbundling") ""
+    & $addRow "Tenant" "Inactive Teams Entitlement (Without Teams SKU)" (& $tagCount @('TEAMS_UNBUNDLING')) (& $catSavings "Teams Unbundling") ""
 
     # -- Teams Rooms Basic vs Pro optimization --
     $teamsRoomsProSkus   = @('Microsoft_Teams_Rooms_Pro','MEETING_ROOM','MTR_PREM')
@@ -402,9 +422,15 @@ function Build-ExecutiveSummary {
     & $addRow "Risk" "Unlicensed Data Risk (orphaned mailbox/OneDrive)" (& $tagCount @('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE')) "" ""
 
     # -- Admin/Compliance --
-    & $addRow "Admin" "Licensing Compliance Gap (Total)" ((& $catCount "Compliance Gap") + (& $catCount "Licensing Compliance Gap")) "" ""
+    # Tag-based: 110's tags survive whatever category override the rec carries (e.g.
+    # 'Shared Mailbox Compliance') AND count users whose primary went to a lower-number
+    # scenario -- a real run showed 10 of 46 compliance-gap holders missing here.
+    # FRONTLINE_COMPLIANCE (082) and CPC_PREREQUISITE (150) carry category 'Licensing
+    # Compliance Gap', which the old catCount version counted -- they must stay in the
+    # total (self-review catch: the first draft dropped both).
+    & $addRow "Admin" "Licensing Compliance Gap (Total)" (& $tagCount @('COMPLIANCE_GAP','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','FRONTLINE_COMPLIANCE','CPC_PREREQUISITE')) "" ""
     & $addRow "Admin" "License Assignment Errors" (& $tagCount @('LICENSE_ERROR')) "" ""
-    & $addRow "Admin" "Admin Review (productivity SKU on admin-only)" (& $catCount "Admin Review") "" ""
+    & $addRow "Admin" "Admin Review (productivity SKU on admin-only)" (& $tagCount @('ADMIN_REVIEW')) "" ""
 
     # -- Security Posture --
     $secNone = @($UserRows | Where-Object { $_.'Security Coverage' -eq 'None' -and $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
@@ -764,6 +790,11 @@ function Export-OptimizationSummaryText {
     # ── Account counters ──
     $adminCount = @($UserRows | Where-Object { $_.'Admin Roles' -and $_.'Admin Roles' -ne '' }).Count
     $sharedMbxCount = @($UserRows | Where-Object { $_.'Mailbox Type' -eq 'SharedMailbox' }).Count
+    # Licensed subset shown alongside the inventory total (2026-07-13): the docx rendered
+    # "Shared mailboxes: 3" while the xlsx/heatmap/exec CSV showed the 1 LICENSED finding --
+    # both correct on different bases, but a customer cross-reading the deliverables can't
+    # tell that without the basis on the line.
+    $sharedMbxLicensed = @($UserRows | Where-Object { $_.'Mailbox Type' -eq 'SharedMailbox' -and $_.'Assigned Licenses' -ne '[UNLICENSED]' -and $_.'Assigned Licenses' -ne '[NOT IN DIRECTORY]' }).Count
     $litHoldCount = @($UserRows | Where-Object { $_.'Litigation Hold' -eq $true -or $_.'Litigation Hold' -eq 'True' }).Count
     $roomCount = @($UserRows | Where-Object { $_.'Mailbox Type' -in @('RoomMailbox','EquipmentMailbox') }).Count
     $guestCount = @($UserRows | Where-Object { $_.'User Type' -eq 'Guest' }).Count
@@ -1019,7 +1050,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Unlicensed users             : $unlicensed")
     [void]$sb.AppendLine("  Admin accounts               : $adminCount   <- should only have Entra ID P1/P2")
     [void]$sb.AppendLine("  Guest users with licenses    : $guestsLicensed <- verify if guests need paid licenses")
-    [void]$sb.AppendLine("  Shared mailboxes             : $sharedMbxCount    <- may not need a license (under 50 GB)")
+    [void]$sb.AppendLine("  Shared mailboxes             : $sharedMbxCount ($sharedMbxLicensed licensed) <- licensed ones may not need a license (under 50 GB)")
     [void]$sb.AppendLine("  Litigation Hold (active)     : $litHoldCount <- review whether the account can be deleted to trigger free Inactive Mailbox conversion")
     [void]$sb.AppendLine("  Inactive mailboxes (free)    : $inactiveMailboxCount <- unlicensed + litigation hold = free archival for eDiscovery")
     [void]$sb.AppendLine("  Room/Equipment mailboxes     : $roomCount <- only need a Room license")

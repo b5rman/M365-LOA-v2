@@ -834,3 +834,173 @@ Describe 'Subscription alerts -- no fabricated day counts, no zero-seat noise' {
         $subRow.'Pct of Spend' | Should -Match '^-\d+d$'
     }
 }
+
+# ================================================================
+# Tag-based Users counting sweep (2026-07-13) -- primary-category-only
+# counters chronically undercounted rows whose scenario priority is too
+# low to win the primary slot (GUEST_REVIEW at 125 read 0 of 2 on a real
+# run; BIZ_DOWNGRADE at 145 read 0 of 40). The Users column of demotable
+# rows switches to $tagCount; MONEY columns and the Tier 1/2 subtotals
+# stay primary-based (the reconciliation partition -- PR #27/#31 locks).
+# ================================================================
+
+Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)' {
+
+    It 'Guest row counts a GUEST_REVIEW user whose primary went to a higher-priority finding' {
+        $rows = @(
+            (New-MockUserRow -UPN 'guest1@ext.com' -UserType 'Guest' -AnnualCost 104 -Savings 104 -Category 'Dormant' -Tags 'DORMANT; GUEST_REVIEW')
+            (New-MockUserRow -UPN 'guest2@ext.com' -UserType 'Guest' -AnnualCost 104 -Savings 104 -Category 'Stale Sign-In' -Tags 'STALE_SIGNIN; GUEST_REVIEW')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $guestRow = $result | Where-Object { $_.Category -eq 'Guest Users with Paid Licenses' }
+        $guestRow.Users | Should -Be 2
+    }
+
+    It 'Guest row money stays primary-based (demoted user euros belong to their primary row)' {
+        # The euros of a Dormant-primary guest are booked under Dormant -- the Guest row
+        # showing them too would double-book across Tier 1 display rows.
+        $rows = @(
+            (New-MockUserRow -UPN 'guest1@ext.com' -UserType 'Guest' -AnnualCost 104 -Savings 104 -Category 'Dormant' -Tags 'DORMANT; GUEST_REVIEW')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $guestRow = $result | Where-Object { $_.Category -eq 'Guest Users with Paid Licenses' }
+        $guestRow.Users | Should -Be 1
+        [decimal]$guestRow.'Annual Amount (EUR)' | Should -Be ([decimal]0)
+        $dormantRow = $result | Where-Object { $_.Category -like 'Dormant Accounts*' }
+        [decimal]$dormantRow.'Annual Amount (EUR)' | Should -Be ([decimal]104)
+    }
+
+    It 'Business Downgrade row counts demoted BIZ_DOWNGRADE / BIZ_BASIC_REVIEW users' {
+        $rows = @(
+            (New-MockUserRow -UPN 'bd1@c.com' -AnnualCost 150 -Savings 70 -Category 'Security Gap' -Tags 'SECURITY_GAP; BIZ_DOWNGRADE')
+            (New-MockUserRow -UPN 'bd2@c.com' -AnnualCost 150 -Savings 0 -Category 'Compliance Gap' -Tags 'CA_COMPLIANCE; BIZ_BASIC_REVIEW')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $bdRow = $result | Where-Object { $_.Category -like 'Business Standard to Basic*' }
+        $bdRow.Users | Should -Be 2
+    }
+
+    It 'Business Premium Inversion row counts all 195 variants via tags (incl. demoted)' {
+        $rows = @(
+            (New-MockUserRow -UPN 'bpi@c.com' -AnnualCost 300 -Savings 50 -Category 'Security Gap' -Tags 'SECURITY_GAP; BIZ_PREMIUM_INVERSION')
+            (New-MockUserRow -UPN 'ff@c.com' -AnnualCost 120 -Savings 30 -Category 'Frankenstein Suite' -Tags 'FRANKENSTEIN_FRONTLINE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $bpiRow = $result | Where-Object { $_.Category -like 'Business Premium Inversion*' }
+        $bpiRow.Users | Should -Be 2
+    }
+
+    It 'Teams Unbundling row counts demoted TEAMS_UNBUNDLING users' {
+        $rows = @(
+            (New-MockUserRow -UPN 'tu1@c.com' -AnnualCost 400 -Savings 88 -Category 'Teams Unbundling' -Tags 'TEAMS_UNBUNDLING')
+            (New-MockUserRow -UPN 'tu2@c.com' -AnnualCost 400 -Savings 88 -Category 'Admin Review' -Tags 'ADMIN_REVIEW; TEAMS_UNBUNDLING')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $tuRow = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Teams Unbundling*' }
+        $tuRow.Users | Should -Be 2
+    }
+
+    It 'Device Account row counts INTUNE_DEVICE_STALE users its title always claimed (226 carries category Intune Shelfware)' {
+        $rows = @(
+            (New-MockUserRow -UPN 'kiosk@c.com' -AnnualCost 22 -Savings 0 -Category 'Device Account Review' -Tags 'DEVICE_ACCOUNT')
+            (New-MockUserRow -UPN 'stale@c.com' -AnnualCost 22 -Savings 22 -Category 'Intune Shelfware' -Tags 'INTUNE_DEVICE_STALE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $daRow = $result | Where-Object { $_.Category -like 'Device Account*' }
+        $daRow.Users | Should -Be 2
+    }
+
+    It 'Emits a Teams Phone / Calling Plan row counting all 105/106 tags' {
+        $rows = @(
+            (New-MockUserRow -UPN 'tp1@c.com' -AnnualCost 104 -Savings 0 -Category 'Teams Phone Review' -Tags 'TEAMS_PHONE')
+            (New-MockUserRow -UPN 'tp2@c.com' -AnnualCost 104 -Savings 74 -Category 'Dormant' -Tags 'DORMANT; TEAMS_PHONE_RIGHTSIZE')
+            (New-MockUserRow -UPN 'tp3@c.com' -AnnualCost 250 -Savings 124 -Category 'Calling Plan Right-Sizing' -Tags 'PSTN_RIGHTSIZE')
+            (New-MockUserRow -UPN 'tp4@c.com' -AnnualCost 104 -Savings 104 -Category 'Teams Phone Review' -Tags 'CALLING_PLAN_SHELFWARE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $tpRow = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Teams Phone*' }
+        $tpRow | Should -Not -BeNullOrEmpty
+        $tpRow.Users | Should -Be 4
+        # Money = primary-based sum over the two 105/106 categories only (tp1 0 + tp3 124 + tp4 104)
+        [decimal]$tpRow.'Annual Amount (EUR)' | Should -Be ([decimal]228)
+    }
+
+    It 'Admin-section Compliance Gap total counts demoted compliance tags' {
+        $rows = @(
+            (New-MockUserRow -UPN 'cg1@c.com' -AnnualCost 96 -Category 'Compliance Gap' -Tags 'RISK_CA_COMPLIANCE')
+            (New-MockUserRow -UPN 'cg2@c.com' -AnnualCost 96 -Category 'Security Gap' -Tags 'SECURITY_GAP; RISK_CA_COMPLIANCE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $cgRow = $result | Where-Object { $_.Tier -eq 'Admin' -and $_.Category -like 'Licensing Compliance Gap*' }
+        $cgRow.Users | Should -Be 2
+    }
+
+    It 'Compliance Gap total keeps FRONTLINE_COMPLIANCE and CPC_PREREQUISITE holders (self-review catch)' {
+        # 082/150 carry category 'Licensing Compliance Gap' under their OWN tags -- the old
+        # catCount counted them via the category, so the tag list must include both.
+        $rows = @(
+            (New-MockUserRow -UPN 'fc@c.com' -AnnualCost 96 -Category 'Licensing Compliance Gap' -Tags 'FRONTLINE_COMPLIANCE')
+            (New-MockUserRow -UPN 'cp@c.com' -AnnualCost 500 -Category 'Licensing Compliance Gap' -Tags 'CPC_PREREQUISITE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $cgRow = $result | Where-Object { $_.Tier -eq 'Admin' -and $_.Category -like 'Licensing Compliance Gap*' }
+        $cgRow.Users | Should -Be 2
+    }
+
+    It 'LICENSE_ERROR-only users count in License Assignment Errors, deliberately NOT in Duplicate Licenses' {
+        # 115's LICENSE_ERROR shares the scenario-default 'Overlapping License' category, so
+        # the old catCount incidentally counted a failed assignment as a "Duplicate License".
+        # The tag switch makes the exclusion deliberate: the finding has its own Admin row.
+        $rows = @(
+            (New-MockUserRow -UPN 'err@c.com' -AnnualCost 96 -Category 'Overlapping License' -Tags 'LICENSE_ERROR')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $dupRow = $result | Where-Object { $_.Category -like 'Duplicate Licenses*' }
+        $dupRow.Users | Should -Be 0
+        $errRow = $result | Where-Object { $_.Category -like 'License Assignment Errors*' }
+        $errRow.Users | Should -Be 1
+    }
+
+    It 'Tier 1 and Tier 2 subtotals stay primary-based when tags are demoted (reconciliation lock)' {
+        # A Security-Gap-primary user carrying BIZ_DOWNGRADE must contribute savings to
+        # neither tier subtotal via the Business Downgrade row -- only via OTHER SAVINGS.
+        $rows = @(
+            (New-MockUserRow -UPN 'bd1@c.com' -AnnualCost 150 -Savings 70 -Category 'Security Gap' -Tags 'SECURITY_GAP; BIZ_DOWNGRADE')
+            (New-MockUserRow -UPN 'd1@c.com' -AnnualCost 104 -Savings 104 -Category 'Dormant' -Tags 'DORMANT')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $t1 = $result | Where-Object { $_.Category -eq 'TIER 1 SUBTOTAL' }
+        [decimal]$t1.'Annual Amount (EUR)' | Should -Be ([decimal]104)
+        $potential = $result | Where-Object { $_.Category -eq 'Estimated Optimization Potential' }
+        [decimal]$potential.'Annual Amount (EUR)' | Should -Be ([decimal]174)
+    }
+}
+
+Describe 'ACCOUNT & ROLE FLAGS inventory lines carry their basis (2026-07-13)' {
+
+    It 'Shared mailboxes line shows total AND licensed count so deliverables visibly reconcile' {
+        # docx said "Shared mailboxes: 3" (inventory) while xlsx/heatmap/exec showed 1
+        # (licensed finding) -- both correct, different bases. The line now carries both.
+        $rows = @(
+            (New-MockUserRow -UPN 'sm1@c.com' -MailboxType 'SharedMailbox' -Licenses 'STANDARDPACK' -AnnualCost 104 -Savings 104 -Category 'Shared Mailbox' -Tags 'SHARED_MAILBOX')
+            (New-MockUserRow -UPN 'sm2@c.com' -MailboxType 'SharedMailbox' -Licenses '[UNLICENSED]' -Category 'Unlicensed')
+            (New-MockUserRow -UPN 'sm3@c.com' -MailboxType 'SharedMailbox' -Licenses '[UNLICENSED]' -Category 'Unlicensed')
+        )
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary `
+            -OutputFolder $TestDrive -Timestamp 'BASIS01' -SkuInventoryData @{} -SubscribedSkus @()
+        $content = Get-Content $outPath -Raw
+        $content | Should -Match 'Shared mailboxes\s+: 3 \(1 licensed\)'
+    }
+
+    It 'All-unlicensed shared mailboxes render (0 licensed) without a false finding implication' {
+        $rows = @(
+            (New-MockUserRow -UPN 'sm2@c.com' -MailboxType 'SharedMailbox' -Licenses '[UNLICENSED]' -Category 'Unlicensed')
+        )
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary `
+            -OutputFolder $TestDrive -Timestamp 'BASIS02' -SkuInventoryData @{} -SubscribedSkus @()
+        $content = Get-Content $outPath -Raw
+        $content | Should -Match 'Shared mailboxes\s+: 1 \(0 licensed\)'
+    }
+}
