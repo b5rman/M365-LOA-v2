@@ -543,7 +543,20 @@ App registration\
 
 ## Version
 
-Current: **v0.9.28**
+Current: **v0.9.29**
+
+### v0.9.29 — Copilot trend tiles open a full graph modal per app
+
+The Copilot Adoption tab's trend section no longer renders one large tenant-wide chart inline.
+The section now shows the KPI strip plus a grid of clickable tiles — a leading **All Copilot
+apps** tile for the tenant-wide series, followed by one tile per Copilot surface — and
+clicking any tile opens the full trend graph for that series in a modal (bold 7-day rolling
+average, faint daily line, date axis, hover tooltip with exact per-day values).
+
+A deliberate scaling choice makes the per-app graphs readable: the tenant-wide graph keeps
+the enabled-seats ceiling as a dashed reference line, while a per-app graph scales to its own
+series — an app averaging half a user per day would otherwise render as a flat line squashed
+under a 55-seat ceiling — and states the enabled seat count as text instead.
 
 ### v0.9.28 — Copilot adoption trend chart tells the full adoption story
 
