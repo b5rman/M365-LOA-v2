@@ -408,6 +408,13 @@ Describe 'Build-RemediationPlan -- unassigned pool package' {
         $pool.UserCount | Should -Be 1   # one contributing SKU
     }
 
+    It 'Pool SKU row seat text omits "unassigned" (moved to the modal column header, 2026-07-13)' {
+        $sku = @( (New-SkuRow 'SPE_E3' 'Microsoft 365 E3' 5 '33.10') )
+        $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2
+        $pool = ($plan.Phases | Where-Object Number -eq 1).Packages | Where-Object { $_.Tags -contains 'UNASSIGNED_POOL' }
+        $pool.Users[0].Dept | Should -Be '5 seat(s)'
+    }
+
     It 'Filters free, zero-price, and AppliesTo=Company SKUs (mirrors exec-summary pool rule)' {
         $sku = @(
             (New-SkuRow 'FLOW_FREE' 'Power Automate Free' 50 '0')

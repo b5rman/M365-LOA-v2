@@ -277,7 +277,8 @@ function Build-RemediationPlan {
             if ("$($s.'AppliesTo')" -eq 'Company') { continue }
             $skuSave = [decimal]($avail * $price * 12)
             $poolSavings += $skuSave
-            $poolSkus.Add(@{ UPN = "$($s.'SkuPartNumber')"; Name = "$($s.'Friendly Name')"; Dept = "$avail unassigned seat(s)"; SavingsEUR = $skuSave })
+            # "unassigned" lives on the modal's column header now, not every row (2026-07-13, Bruno ask)
+            $poolSkus.Add(@{ UPN = "$($s.'SkuPartNumber')"; Name = "$($s.'Friendly Name')"; Dept = "$avail seat(s)"; SavingsEUR = $skuSave })
             if ("$($s.'Subscription Status')" -eq 'Enabled' -and "$($s.'Next Lifecycle Date')") {
                 $dt = [datetime]::MinValue
                 if ([datetime]::TryParseExact("$($s.'Next Lifecycle Date')", 'dd/MM/yyyy',
