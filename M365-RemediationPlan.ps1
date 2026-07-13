@@ -557,16 +557,11 @@ function updateModalProgress() {
 // reintroduce hour or payback figures here.
 function asArray(x) { return x == null ? [] : (Array.isArray(x) ? x : [x]); }
 
+// Whole-euro, de-DE grouping -- matches remediation-doc.js's fmtEur and the
+// heatmap's fmtEur (both round; cents-precision reads as false accuracy on a
+// customer-facing deliverable). parseFloat + isNaN guard: a malformed field
+// must render 0 -- not the string 'NaN'.
 function fmtEur(n) {
-  // de-DE grouping to match generate-report.js euro formatting (1.234,56).
-  // parseFloat + isNaN guard: a malformed field must render 0,00 -- not the string 'NaN'.
-  var v = parseFloat(n);
-  return (isNaN(v) ? 0 : v).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-// Rounded whole-euro variant for the headline KPI tiles (e.g. 49.280,84 -> 49.281).
-// de-DE grouping kept for consistency; cards/modals/tables still use fmtEur (cents).
-function fmtEur0(n) {
   var v = parseFloat(n);
   return (isNaN(v) ? 0 : Math.round(v)).toLocaleString('de-DE', { maximumFractionDigits: 0 });
 }
@@ -588,9 +583,9 @@ function renderKpis() {
   pkgCount += asArray(REMPLAN.ComplianceLane).length;
   var comp = Number(t.ComplianceCostEUR) || 0;
   var h = '';
-  h += '<div class="kpi good"><div class="label">Recoverable</div><div class="value">' + fmtEur0(t.SavingsEUR) + ' &#8364;</div><div class="sub">annual licence savings</div></div>';
+  h += '<div class="kpi good"><div class="label">Recoverable</div><div class="value">' + fmtEur(t.SavingsEUR) + ' &#8364;</div><div class="sub">annual licence savings</div></div>';
   h += '<div class="kpi"><div class="label">Remediation actions</div><div class="value">' + pkgCount + '</div><div class="sub">across savings &amp; compliance</div></div>';
-  h += '<div class="kpi comp"><div class="label">Compliance</div><div class="value">' + fmtEur0(comp) + ' &#8364;</div><div class="sub">annual cost to close gaps</div></div>';
+  h += '<div class="kpi comp"><div class="label">Compliance</div><div class="value">' + fmtEur(comp) + ' &#8364;</div><div class="sub">annual cost to close gaps</div></div>';
   h += '<div class="kpi"><div class="label">Users in scope</div><div class="value">' + Number(t.UserCount || 0) + '</div><div class="sub">with at least one action</div></div>';
   document.getElementById('kpis').innerHTML = h;
 }
