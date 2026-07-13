@@ -111,6 +111,17 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         # The internal rate must still never appear anywhere in the page
         $script:html | Should -Not -BeLike '*HourlyRate*'
     }
+    It 'Rounds all euro amounts to whole numbers (no cents precision)' {
+        # fmtEur used to render 2-decimal cents (e.g. 49.269,08) everywhere except the
+        # two headline KPI tiles, which used a separate rounding fmtEur0 helper --
+        # inconsistent with the heatmap's fmtEur and remediation-doc.js's fmtEur, which
+        # both round every euro figure on the customer-facing deliverables. Consolidated
+        # onto one rounding fmtEur; fmtEur0 must not exist as a separate function.
+        $script:html | Should -BeLike '*function fmtEur(n)*'
+        $script:html | Should -Not -BeLike '*function fmtEur0*'
+        $script:html | Should -Not -BeLike '*minimumFractionDigits: 2*'
+        $script:html | Should -BeLike "*Math.round(v)).toLocaleString('de-DE'*"
+    }
     It 'Has a compliance lane framed as de-risk (not savings)' {
         $script:html | Should -BeLike '*comp-col*'
         # Lane column header + modal label carry the de-risk framing (the KPI
