@@ -64,27 +64,29 @@ BeforeAll {
     }
 
     function script:New-CopilotTrendRow {
-        param([string]$Date, [int]$Enabled, [int]$Active)
+        param([string]$Date, [int]$Enabled, [int]$Active,
+              [int]$Teams = 0, [int]$Chat = 0, [int]$Outlook = 0, [int]$Loop = 0,
+              [int]$Word = 0, [int]$Excel = 0, [int]$PowerPoint = 0, [int]$OneNote = 0)
         [PSCustomObject][ordered]@{
             'Report Date'                = $Date
             'Any App Enabled Users'      = $Enabled
             'Any App Active Users'       = $Active
             'Teams Enabled Users'        = $Enabled
-            'Teams Active Users'         = $Active
+            'Teams Active Users'         = $Teams
             'Word Enabled Users'         = $Enabled
-            'Word Active Users'          = 0
+            'Word Active Users'          = $Word
             'Excel Enabled Users'        = $Enabled
-            'Excel Active Users'         = 0
+            'Excel Active Users'         = $Excel
             'PowerPoint Enabled Users'   = $Enabled
-            'PowerPoint Active Users'    = 0
+            'PowerPoint Active Users'    = $PowerPoint
             'Outlook Enabled Users'      = $Enabled
-            'Outlook Active Users'       = 0
+            'Outlook Active Users'       = $Outlook
             'OneNote Enabled Users'      = $Enabled
-            'OneNote Active Users'       = 0
+            'OneNote Active Users'       = $OneNote
             'Loop Enabled Users'         = $Enabled
-            'Loop Active Users'          = 0
+            'Loop Active Users'          = $Loop
             'Copilot Chat Enabled Users' = $Enabled
-            'Copilot Chat Active Users'  = 0
+            'Copilot Chat Active Users'  = $Chat
         }
     }
 }
@@ -262,6 +264,79 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
 
         $fnBody = [regex]::Match($html, 'function renderCopilotTrendChart\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
         $fnBody | Should -Match "getElementById\('copilot-tab-btn'\)" -Because 'the trend renderer must not rely solely on renderCopilotRoi() to unhide the tab'
+    }
+
+    It 'Embeds per-app active series (Teams/Chat/Outlook/etc.) in COPILOT_TREND rows' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        # Every app gets a DISTINCT non-zero value so a transposed column mapping
+        # cannot pass by coincidentally matching a 0 default.
+        $trend = @(
+            (New-CopilotTrendRow -Date '20/07/2026' -Enabled 100 -Active 40 -Teams 12 -Chat 20 -Outlook 5 -Word 1 -Loop 3 -Excel 7 -PowerPoint 2 -OneNote 9)
+            (New-CopilotTrendRow -Date '21/07/2026' -Enabled 100 -Active 50 -Teams 15 -Chat 25 -Outlook 6 -Word 2 -Excel 4 -Loop 8 -PowerPoint 11 -OneNote 13)
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-perapp') -TrendRows $trend
+        $m = [regex]::Match($html, 'const COPILOT_TREND\s*=\s*(\[.*?\]);')
+        $m.Success | Should -BeTrue
+        $parsed = $m.Groups[1].Value | ConvertFrom-Json
+        $parsed[0].Teams      | Should -Be 12
+        $parsed[0].Chat       | Should -Be 20 -Because "the 'Copilot Chat Active Users' column maps to the compact Chat key"
+        $parsed[0].Outlook    | Should -Be 5
+        $parsed[0].Loop       | Should -Be 3
+        $parsed[0].Word       | Should -Be 1
+        $parsed[0].Excel      | Should -Be 7
+        $parsed[0].PowerPoint | Should -Be 2
+        $parsed[0].OneNote    | Should -Be 9
+        $parsed[1].Excel      | Should -Be 4
+        $parsed[1].PowerPoint | Should -Be 11
+        $parsed[1].OneNote    | Should -Be 13
+    }
+
+    It 'Omits per-app keys entirely when the trend CSV lacks per-app columns (unmeasured, not zero)' {
+        # An older-schema CSV without per-app columns must not embed per-app zeros --
+        # the JS per-app section hides instead of claiming confirmed-zero usage.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $trend = @(
+            [PSCustomObject][ordered]@{ 'Report Date' = '20/07/2026'; 'Any App Enabled Users' = 100; 'Any App Active Users' = 40 }
+            [PSCustomObject][ordered]@{ 'Report Date' = '21/07/2026'; 'Any App Enabled Users' = 100; 'Any App Active Users' = 50 }
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-oldschema') -TrendRows $trend
+        $m = [regex]::Match($html, 'const COPILOT_TREND\s*=\s*(\[.*?\]);')
+        $m.Success | Should -BeTrue
+        $parsed = $m.Groups[1].Value | ConvertFrom-Json
+        $parsed.Count | Should -Be 2
+        $parsed[0].Enabled | Should -Be 100
+        $parsed[0].Active  | Should -Be 40
+        @($parsed[0].PSObject.Properties.Name) | Should -Not -Contain 'Teams'
+        @($parsed[0].PSObject.Properties.Name) | Should -Not -Contain 'Chat'
+    }
+
+    It 'Renders the detailed trend chart: KPI strip, 7-day rolling average, hover tooltip, per-app grid' {
+        # NOTE: this Pester suite has no JS execution harness (documented convention), so
+        # these are source-presence assertions on the embedded JS. The -TrendRows fixture
+        # (8 days, > the rolling window) at least ensures the runtime path renderers
+        # consume real embedded data rather than an empty COPILOT_TREND array.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $trend = @(1..8 | ForEach-Object {
+            New-CopilotTrendRow -Date ('{0:d2}/07/2026' -f $_) -Enabled 50 -Active (10 + $_) -Teams $_ -Chat (2 * $_)
+        })
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-detail') -TrendRows $trend
+        $html | Should -BeLike '*function trendRolling7*' -Because 'the sawtooth needs a 7-day rolling average'
+        $html | Should -BeLike '*Active (7-day avg)*'
+        $html | Should -BeLike '*id="cp-trend-tip"*' -Because 'hover tooltip with exact per-day values'
+        $html | Should -BeLike '*id="cp-trend-apps"*' -Because 'the per-app adoption grid is the main detail Bruno asked for'
+        $html | Should -BeLike '*Weekday avg*'
+        $html | Should -BeLike '*Peak day*'
+        $html | Should -BeLike '*Enabled seats*'
+    }
+
+    It 'Guards the per-app grid on data presence and drops the misleading single-day Latest headline' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-guard')
+        $fnBody = [regex]::Match($html, 'function renderCopilotTrendChart\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'hasApps' -Because 'per-app section must hide on an older-schema embed rather than render false zeros'
+        # The old headline showed one arbitrary day ("Latest: 2 active of 55") -- a Sunday
+        # value read as 4% adoption. The KPI strip replaces it with windowed averages.
+        $fnBody | Should -Not -Match 'Latest:'
     }
 }
 
