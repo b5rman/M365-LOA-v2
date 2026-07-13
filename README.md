@@ -543,7 +543,32 @@ App registration\
 
 ## Version
 
-Current: **v0.9.27**
+Current: **v0.9.28**
+
+### v0.9.28 — Copilot adoption trend chart tells the full adoption story
+
+The trend chart on the heatmap's Copilot Adoption tab previously showed only two raw lines —
+daily active users (a sawtooth dominated by the weekday/weekend cycle) and enabled seats —
+with a headline that quoted a single arbitrary day (on one tenant that day was a Sunday,
+reading as 4% adoption when the weekday average was 27%). The chart now presents:
+
+- **A KPI strip** with windowed figures instead of one day's value: enabled seats with growth
+  since the start of the trend history, average daily active users in the most recent window
+  versus the first window of the same length (up to 30 days each, shorter on tenants with less
+  trend history — the cards label the real window), the peak day, and the weekday-versus-weekend
+  average that explains the sawtooth.
+- **A smoothed main chart**: a bold 7-day rolling average as the readable adoption signal,
+  with the raw daily line kept faintly behind it, the enabled-seats ceiling, date labels on
+  the horizontal axis, and a hover tooltip showing the exact values for any day.
+- **A per-app adoption grid**: one card per Copilot surface (Copilot Chat, Teams, Outlook,
+  Word, Excel, PowerPoint, Loop, OneNote), sorted by recent usage, each with its average
+  daily active users over the recent window, its peak, its trend direction, and a sparkline
+  on a shared scale — so an app with near-zero adoption visibly reads as near-zero next to
+  the apps that carry usage.
+
+The per-app series are embedded only when the trend CSV actually carries per-app columns; a
+report produced by an older collector hides the per-app grid rather than presenting
+unmeasured data as confirmed zeros.
 
 ### v0.9.27 — Copilot adoption trend collection fixed (Graph rejects JSON for this report)
 
