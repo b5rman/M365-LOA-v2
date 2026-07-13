@@ -441,6 +441,82 @@ Describe 'Build-RemediationPlan -- unassigned pool package' {
     }
 }
 
+Describe 'Build-RemediationPlan -- Totals.UserCount is a distinct real-people count' {
+    BeforeAll {
+        $script:actionData3 = Import-RemediationActions -Path $script:actionsPath
+        $script:cfg3 = @{ HourlyRateEUR = [decimal]125 }
+        function script:New-Row3 {
+            param($UPN, $Tags, $Savings = '0', $Comp = '0')
+            [PSCustomObject]@{
+                'User Principal Name' = $UPN; 'Display Name' = $UPN.Split('@')[0]; 'Department' = 'IT'
+                'All Tags' = $Tags
+                'Estimated Annual Savings (EUR)' = $Savings
+                'Estimated Compliance Cost (EUR)' = $Comp
+            }
+        }
+        function script:New-SkuRow3 {
+            param($Part, $Friendly, $Avail, $Price)
+            [PSCustomObject]@{
+                'SkuPartNumber' = $Part; 'Friendly Name' = $Friendly; 'AppliesTo' = 'User'
+                'Total' = 100; 'ConsumedUnits' = (100 - $Avail); 'Available' = $Avail
+                'Monthly Unit Price (EUR)' = $Price
+                'Next Lifecycle Date' = ''; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+        }
+    }
+
+    It 'Excludes pool package unassigned-SKU rows -- they are SKUs, not people' {
+        $rows = @( (New-Row3 'a@c.com' 'DISABLED_ACCOUNT' '500') )
+        $skus = @( (New-SkuRow3 'SPE_E3' 'Microsoft 365 E3' 5 '33.10'), (New-SkuRow3 'SPB' 'Business Premium' 3 '19.10') )
+        $plan = Build-RemediationPlan -UserRows $rows -SkuRows $skus -ActionData $script:actionData3 -Config $script:cfg3
+        # 1 real user + 2 pool SKU pseudo-rows -- the old sum-of-UserCount bug would read 3
+        $plan.Totals.UserCount | Should -Be 1
+    }
+
+    It 'Includes a user whose ONLY action is in the compliance lane' {
+        $rows = @( (New-Row3 'a@c.com' 'CA_COMPLIANCE' '0' '150') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData3 -Config $script:cfg3
+        # The old sum-across-savings-packages-only bug would read 0
+        $plan.Totals.UserCount | Should -Be 1
+    }
+
+    It 'Counts a user once even when they hold both a savings package and an independent compliance package' {
+        $rows = @( (New-Row3 'a@c.com' 'DISABLED_ACCOUNT;CA_COMPLIANCE' '500' '150') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData3 -Config $script:cfg3
+        $plan.Totals.UserCount | Should -Be 1
+    }
+
+    It 'Sums to the correct total across a mixed population (savings-only, compliance-only, both, and pool)' {
+        # Deliberately sized so the OLD buggy sum-of-package-UserCount cannot
+        # coincidentally match the correct distinct count: 2 savings-package members
+        # (a, c) + 3 pool SKUs = 5 (old, wrong) vs. the correct distinct union
+        # {a, b, c} = 3 (new) -- 5 != 3, so this fixture actually discriminates.
+        $rows = @(
+            (New-Row3 'a@c.com' 'DISABLED_ACCOUNT' '500'),               # savings only
+            (New-Row3 'b@c.com' 'CA_COMPLIANCE' '0' '150'),              # compliance only
+            (New-Row3 'c@c.com' 'DORMANT;PIM_COMPLIANCE' '300' '90')     # both
+        )
+        $skus = @(
+            (New-SkuRow3 'SPE_E3' 'Microsoft 365 E3' 5 '33.10')          # pool -- must not count
+            (New-SkuRow3 'SPB' 'Business Premium' 3 '19.10')
+            (New-SkuRow3 'STANDARDPACK' 'Office 365 E1' 2 '8.70')
+        )
+        $plan = Build-RemediationPlan -UserRows $rows -SkuRows $skus -ActionData $script:actionData3 -Config $script:cfg3
+        $plan.Totals.UserCount | Should -Be 3
+    }
+
+    It 'Does not collapse two different blank-UPN rows into one person (real exports always populate UPN; this guards a malformed/trimmed CSV)' {
+        $rows = @(
+            (New-Row3 '' 'DISABLED_ACCOUNT' '500'),
+            (New-Row3 '' 'DORMANT' '300')
+        )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData3 -Config $script:cfg3
+        # A naive HashSet keyed on raw UPN would collapse both blank UPNs into one
+        # entry, undercounting the headline "N users" figure.
+        $plan.Totals.UserCount | Should -Be 2
+    }
+}
+
 Describe 'RemediationActions coverage lockstep' {
     It 'Covers every remediation-relevant tag from the spec phase rules' {
         $data = Import-RemediationActions -Path $script:actionsPath

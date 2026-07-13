@@ -628,7 +628,12 @@ function renderPhases() {
   phases.forEach(function(ph, pi) {
     var pkgs = asArray(ph.Packages);
     var sav = 0, usr = 0;
-    pkgs.forEach(function(p) { sav += Number(p.SavingsEUR) || 0; usr += Number(p.UserCount) || 0; });
+    pkgs.forEach(function(p) {
+      sav += Number(p.SavingsEUR) || 0;
+      // Pool package rows are unassigned SKUs, not people -- exclude from the
+      // phase's "N user(s)" subtotal (its own card already labels them "SKU(s)").
+      if (asArray(p.Tags).indexOf('UNASSIGNED_POOL') < 0) { usr += Number(p.UserCount) || 0; }
+    });
     h += '<div class="phase-col"><h2>' + escHtml(PHASE_TITLES[pi] || ('Phase ' + (pi + 1))) + '</h2>';
     h += '<div class="phase-sub">' + fmtEur(sav) + ' &#8364;/yr &middot; ' + usr + ' user(s)</div>';
     if (pkgs.length === 0) {
@@ -916,7 +921,7 @@ function renderUserModal(u) {
     : '<p><span class="text-muted">not recorded in this export</span></p>';
   h += '<div class="modal-section"><div class="m-label">Assigned licenses</div>' + licHtml + '</div>';
   h += '<div class="modal-section"><div class="m-label">Annual license cost</div><p>' + fmtEur(u.AnnualCostEUR) + ' &#8364;/yr</p></div>';
-  if (Number(u.SavingsEUR) > 0) {
+  if (!_modalIsComp && Number(u.SavingsEUR) > 0) {
     h += '<div class="modal-section"><div class="m-label">Savings attributed to this package</div><p>' + fmtEur(u.SavingsEUR) + ' &#8364;/yr</p></div>';
   }
   if (DEMO_applied) {

@@ -67,6 +67,14 @@ Describe 'M365-RemediationDoc.ps1 -- payload generation' {
         $pool.DeadlineDate | Should -Be '27/06/2099'
     }
 
+    It 'Payload Totals.UserCount is a distinct real-people count (excludes pool, includes compliance-only)' {
+        # Fixture: Alice (savings only) + Bob (savings + compliance) = 2 real people,
+        # plus 1 pool SKU row (SPE_E3) that must NOT be counted as a user -- this feeds
+        # the docx "recoverable license spend across N users" headline directly.
+        $p = (Get-Content $script:payloadPath -Raw) | ConvertFrom-Json
+        $p.plan.Totals.UserCount | Should -Be 2
+    }
+
     It 'Strips the per-user detail arrays from the payload (docx tables are package-level)' {
         # Users[] bloats the payload and the proposal does not print user lists --
         # only UserCount matters. The engine output keeps them; the payload drops them.

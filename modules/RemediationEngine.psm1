@@ -329,7 +329,31 @@ function Build-RemediationPlan {
 
     $totSav   = [decimal](($phases | ForEach-Object { $_.Packages } | Measure-Object -Property SavingsEUR -Sum).Sum + 0)
     $totHours = [decimal](($phases | ForEach-Object { $_.Packages } | Measure-Object -Property EffortHours -Sum).Sum + 0)
-    $totUsers = [int](($phases | ForEach-Object { $_.Packages } | Measure-Object -Property UserCount -Sum).Sum + 0)
+    # Distinct real people with at least one action (savings package OR compliance
+    # package) -- NOT a sum of package UserCount, which would count the pool
+    # package's unassigned-SKU rows as "users" and would miss users whose only
+    # action is in the compliance lane. $pkgAcc/$compAcc are the raw per-user
+    # accumulators built before the pool package exists, so this is pool-free by
+    # construction.
+    $distinctUsers = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    # A blank UPN (malformed export / trimmed fixture -- real Build-UserRow output
+    # always populates it) has no reliable identity to dedupe on. Give each such
+    # occurrence its own unique key rather than letting two different unidentified
+    # users collapse into one and silently undercount the headline "N users" figure.
+    $blankUpnOrdinal = 0
+    foreach ($acc in $pkgAcc.Values) {
+        foreach ($u in $acc.Users) {
+            $upn = "$($u.UPN)".Trim()
+            if ($upn) { [void]$distinctUsers.Add($upn) } else { $blankUpnOrdinal++; [void]$distinctUsers.Add("<blank-upn-$blankUpnOrdinal>") }
+        }
+    }
+    foreach ($acc in $compAcc.Values) {
+        foreach ($u in $acc.Users) {
+            $upn = "$($u.UPN)".Trim()
+            if ($upn) { [void]$distinctUsers.Add($upn) } else { $blankUpnOrdinal++; [void]$distinctUsers.Add("<blank-upn-$blankUpnOrdinal>") }
+        }
+    }
+    $totUsers = $distinctUsers.Count
     $totComp  = [decimal](($compliance | Measure-Object -Property ComplianceCostEUR -Sum).Sum + 0)
 
     return @{

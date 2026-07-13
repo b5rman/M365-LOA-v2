@@ -141,6 +141,19 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
     It 'Renders empty phases as already-optimized rather than hiding them' {
         $script:html | Should -BeLike '*already optimized*'
     }
+    It 'Phase subtotal excludes the pool package''s unassigned-SKU rows from the "N user(s)" count' {
+        # UNASSIGNED_POOL rows are SKUs, not people -- summing them into the phase's
+        # "N user(s)" subtotal inflated the headcount (the pkg-card unit label already
+        # correctly distinguishes 'SKU(s)' vs 'user(s)' per-card; this is the rollup fix).
+        $script:html | Should -BeLike "*indexOf('UNASSIGNED_POOL') < 0*"
+    }
+    It 'REMPLAN Totals.UserCount is a distinct real-people count (excludes pool, includes compliance-only)' {
+        # Fixture: Alice (savings only) + Bob (savings + compliance) = 2 real people,
+        # plus 1 pool SKU row (SPE_E3) that must NOT be counted as a user.
+        $m = [regex]::Match($script:html, 'const REMPLAN\s*=\s*(\{.*\});')
+        $plan = $m.Groups[1].Value | ConvertFrom-Json
+        $plan.Totals.UserCount | Should -Be 2
+    }
 }
 
 Describe 'M365-RemediationPlan.ps1 -- modal and anonymization' {
@@ -158,6 +171,13 @@ Describe 'M365-RemediationPlan.ps1 -- modal and anonymization' {
     }
     It 'Ships the demo anonymization toggle' {
         $script:html3 | Should -BeLike '*DEMO_Anonymize*'
+    }
+    It 'Compliance-modal user drill-down does not claim savings booked in a different package' {
+        # A user's savings live in exactly one savings package (single-claimant rule);
+        # the compliance lane is independent. A compliance package member must not show
+        # "Savings attributed to this package" for money that belongs to their savings
+        # package (or to Unplanned) -- the modal must gate that block on !_modalIsComp.
+        $script:html3 | Should -BeLike '*!_modalIsComp && Number(u.SavingsEUR)*'
     }
 }
 
