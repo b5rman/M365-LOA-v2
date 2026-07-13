@@ -106,6 +106,15 @@ if ($groupsCsv) {
     Write-Host "  Loaded $($groupRows.Count) licensing group(s)" -ForegroundColor Gray
 }
 
+# ── Auto-discover Copilot Adoption Trend CSV ─────────────────────────────────
+$copilotTrendRows = @()
+$copilotTrendCsv = @(Get-ChildItem -Path (Split-Path $ReportCsv) -Filter "M365_CopilotTrend_*.csv" -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending)
+if ($copilotTrendCsv) {
+    $copilotTrendRows = @(Import-Csv -Path $copilotTrendCsv[0].FullName -Encoding UTF8)
+    Write-Host "  Loaded $($copilotTrendRows.Count) day(s) of Copilot adoption trend" -ForegroundColor Gray
+}
+
 # ── Auto-discover SKU Inventory CSV (for group table context) ────────────────
 $skuInvLookup = @{}
 $skuInvCsv = @(Get-ChildItem -Path (Split-Path $ReportCsv) -Filter "M365_SkuInventory_*.csv" -ErrorAction SilentlyContinue |
@@ -123,7 +132,7 @@ if ($skuInvCsv) {
 
 # ── Disclaimer text (hardcoded — not tenant-specific) ────────────────────────
 $disclaimer1 = 'All cost figures are indicative estimates based on public Microsoft list prices. — Actual costs may differ due to EA/CSP/volume pricing.'
-$disclaimer2 = 'Copilot adoption and Cloud PC analytics use Microsoft Graph beta endpoints. — Data may be incomplete or unavailable on some tenants.'
+$disclaimer2 = 'Cloud PC analytics use a Microsoft Graph beta endpoint. — Data may be incomplete or unavailable on some tenants.'
 $disclaimer3 = 'All findings are advisory. — Validate each assessment with the affected user or team before making license changes.'
 $disclaimer4 = 'Usage data is based on the last 90 days of Microsoft 365 activity reports. — Users on leave or seasonal workers may appear as dormant or inactive in the assessment.'
 
@@ -817,6 +826,16 @@ $cpHolderJs = @($copilotHolders | ForEach-Object {
 })
 $jsCpHolders = To-JsonString $cpHolderJs
 
+# ── Copilot adoption trend (tenant-wide daily enabled/active users) ─────────
+$copilotTrendJs = @($copilotTrendRows | ForEach-Object {
+    [PSCustomObject]@{
+        Date    = $_.'Report Date'
+        Enabled = [int]($_.'Any App Enabled Users' -replace '\D','')
+        Active  = [int]($_.'Any App Active Users' -replace '\D','')
+    }
+})
+$jsCopilotTrend = To-JsonString $copilotTrendJs
+
 # ── Copilot annual investment (real cost, not a hardcoded per-seat guess) ────
 # KEEP-IN-SYNC: canonical productivity/business Copilot SKU set mirrors
 # Helpers.psm1's $copilotProductivitySkus/$copilotBusinessSkus. This script
@@ -1309,6 +1328,7 @@ $(if ($kpiCompCost -gt 0) {
 <!-- TAB 7: COPILOT ADOPTION & ROI -->
 <div class="panel" id="panel-7">
   <div id="copilot-roi-section"></div>
+  <div id="copilot-trend-section"></div>
 </div>
 
 <script>
@@ -1323,6 +1343,7 @@ const SUB_ALERTS = $jsSubAlerts;
 const DEPTS      = $jsDepts;
 const COPILOT_ROI = $jsCopilotRoi;
 const CP_HOLDERS  = $jsCpHolders;
+const COPILOT_TREND = $jsCopilotTrend;
 const TAG_DISPLAY_LABELS = $jsTagDisplayLabels;
 const TAG_LABEL_STYLE_MAP = $jsTagLabelStyleMap;
 "@
@@ -1547,6 +1568,65 @@ function renderCopilotRoi() {
         <div style="font-size:12px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.4px;margin-bottom:12px">App Penetration (across ${d.total} holders)</div>
         ${appBars}
       </div>
+    </div>
+  </div>`;
+}
+
+// ── Copilot Adoption Trend Chart ─────────────────────────────────────────────
+// Tenant-wide daily enabled vs active Copilot user counts (COPILOT_TREND, from
+// M365_CopilotTrend_*.csv -- absent on older runs or a tenant/permission gap,
+// in which case the section renders nothing rather than an empty chart shell).
+function renderCopilotTrendChart() {
+  const box = document.getElementById('copilot-trend-section');
+  if (!box) return;
+  if (!COPILOT_TREND || COPILOT_TREND.length < 2) { box.innerHTML = ''; return; }
+
+  // Trend data is tenant-wide and independent of current per-user Copilot holders --
+  // unhide the tab even when renderCopilotRoi() found zero current holders (e.g. every
+  // Copilot license was removed since the last snapshot but adoption history remains).
+  const tabBtn = document.getElementById('copilot-tab-btn');
+  if (tabBtn) tabBtn.style.display = '';
+
+  const data = COPILOT_TREND;
+  const n = data.length;
+  const W = 760, H = 220, padL = 44, padR = 16, padT = 16, padB = 26;
+  const innerW = W - padL - padR, innerH = H - padT - padB;
+  const maxVal = Math.max(1, ...data.map(d => Number(d.Enabled) || 0), ...data.map(d => Number(d.Active) || 0));
+  const xFor = i => padL + (n === 1 ? innerW / 2 : (i / (n - 1)) * innerW);
+  const yFor = v => padT + innerH - ((Number(v) || 0) / maxVal) * innerH;
+  const ptsFor = key => data.map((d, i) => xFor(i) + ',' + yFor(d[key])).join(' ');
+
+  // Gridlines + y-axis labels at 0% / 50% / 100% of the max observed value
+  let gridSvg = '';
+  [0, 0.5, 1].forEach(frac => {
+    const y = padT + innerH - frac * innerH;
+    const val = Math.round(maxVal * frac);
+    gridSvg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="rgba(255,255,255,.07)" stroke-width="1"/>';
+    gridSvg += '<text x="' + (padL - 8) + '" y="' + (y + 4) + '" text-anchor="end" font-size="10" fill="#6a6a8e" font-family="JetBrains Mono, monospace">' + val + '</text>';
+  });
+
+  const firstDate = escHtml(data[0].Date || '');
+  const lastDate  = escHtml(data[n - 1].Date || '');
+  const latest = data[n - 1];
+  const latestAdoptionPct = latest.Enabled > 0 ? Math.round((Number(latest.Active) || 0) / latest.Enabled * 100) : 0;
+
+  box.innerHTML = `<div class="card" style="margin-top:16px">
+    <h3 style="color:var(--p-teal)">Copilot Adoption Trend
+      <span style="font-size:12px;font-weight:400;color:#6a6a8e;margin-left:8px">${firstDate} &rarr; ${lastDate} &bull; ${data.length} day(s)</span>
+    </h3>
+    <div style="font-size:12px;color:var(--text-secondary);margin:6px 0 4px">
+      Latest: <span style="font-family:'JetBrains Mono',monospace;font-weight:600;color:var(--text-primary)">${latest.Active}</span> active
+      of <span style="font-family:'JetBrains Mono',monospace;font-weight:600;color:var(--text-primary)">${latest.Enabled}</span> enabled
+      (${latestAdoptionPct}%)
+    </div>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" style="width:100%;height:auto;display:block">
+      ${gridSvg}
+      <polyline points="${ptsFor('Enabled')}" fill="none" stroke="#6a6a8e" stroke-width="2" stroke-dasharray="4 3"/>
+      <polyline points="${ptsFor('Active')}" fill="none" stroke="#3ddad7" stroke-width="2.5"/>
+    </svg>
+    <div style="display:flex;gap:20px;font-size:12px;margin-top:8px">
+      <span><span style="display:inline-block;width:10px;height:10px;background:#3ddad7;border-radius:2px;margin-right:6px"></span>Active users</span>
+      <span><span style="display:inline-block;width:10px;height:10px;background:#6a6a8e;border-radius:2px;margin-right:6px"></span>Enabled users</span>
     </div>
   </div>`;
 }
@@ -1903,6 +1983,8 @@ let capSortCol = 'sav', capSortAsc = false;
   renderSubAlerts();
   // Render Copilot ROI
   renderCopilotRoi();
+  // Render Copilot adoption trend chart
+  renderCopilotTrendChart();
 })();
 
 function sortTable(col) {

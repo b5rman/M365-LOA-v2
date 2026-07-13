@@ -506,4 +506,43 @@ function Export-ServicePlanDetailCsv {
     return $csvPath
 }
 
-Export-ModuleMember -Function Build-UserRow, Export-LicenseOptimizationCsv, Export-SkuInventoryCsv, Export-LicenseGroupsCsv, Export-ServicePlanDetailCsv
+function Export-CopilotTrendCsv {
+    <#
+    .SYNOPSIS
+        Writes the M365_CopilotTrend CSV -- one row per day of tenant-wide Copilot
+        adoption (enabled/active users) from GraphCollection's Get-CopilotAdoptionTrend.
+    .DESCRIPTION
+        Tenant-level, not per-user -- unlike the other Export-*Csv functions in this
+        module, TrendRows already arrive as the exact CSV rows (built in
+        GraphCollection.psm1). Writes nothing and returns $null when TrendRows is
+        empty, so the heatmap's auto-discovery (which globs for the newest matching
+        file) simply finds no file on a run where the trend collection failed or a
+        tenant has no adoption data yet -- distinguishing "no file" from "empty file"
+        is not needed downstream, so an empty result is skipped rather than written.
+    .PARAMETER TrendRows
+        Array of PSCustomObject day-rows from Get-CopilotAdoptionTrend's TrendRows.
+    .PARAMETER OutputFolder
+        Output directory path.
+    .PARAMETER Timestamp
+        Timestamp string for filename.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][array]$TrendRows,
+        [Parameter(Mandatory)][string]$OutputFolder,
+        [Parameter()][string]$Timestamp = (Get-Date -Format 'yyyyMMdd_HHmmss')
+    )
+
+    if (-not $TrendRows -or $TrendRows.Count -eq 0) {
+        Write-Log "No Copilot adoption trend data - skipping CopilotTrend CSV"
+        return $null
+    }
+
+    $csvPath = Join-Path $OutputFolder "M365_CopilotTrend_$Timestamp.csv"
+    (ConvertTo-CsvSafeRows -Rows $TrendRows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
+    Write-Log "M365_CopilotTrend CSV written: $($TrendRows.Count) day(s) -> $csvPath"
+    Write-Host "  M365_CopilotTrend: $($TrendRows.Count) day(s) -> $csvPath" -ForegroundColor Green
+    return $csvPath
+}
+
+Export-ModuleMember -Function Build-UserRow, Export-LicenseOptimizationCsv, Export-SkuInventoryCsv, Export-LicenseGroupsCsv, Export-ServicePlanDetailCsv, Export-CopilotTrendCsv

@@ -98,7 +98,7 @@ function Get-PstnData {
         skipped-data warning, and returns PstnDataLoaded=$false with an empty profile so
         the orchestrator withholds the 'PstnData' token and scenario 106 is skipped
         (rather than reading missing data as "zero international calls" and mis-flagging).
-        Mirrors the beta Copilot report's soft-fail pattern in GraphCollection.psm1.
+        Mirrors the Copilot usage report's soft-fail pattern in GraphCollection.psm1.
     #>
     [CmdletBinding()]
     param(

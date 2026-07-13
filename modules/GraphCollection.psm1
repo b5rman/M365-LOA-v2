@@ -15,8 +15,9 @@ function Hide-GraphSecret {
 function Get-GraphReports {
     <#
     .SYNOPSIS
-        Downloads all 11 Graph usage reports (parallel with sequential fallback)
-        and the beta Copilot report. Returns raw report data arrays plus a
+        Downloads all 11 Graph usage reports (parallel with sequential fallback),
+        the Copilot usage detail report (v1.0), and the tenant-level Copilot
+        adoption trend. Returns raw report data arrays plus a
         'ReportLoadStatus' hashtable (report var name -> $true downloaded OK /
         $false download failed) so callers can tell failure apart from empty.
     .PARAMETER ReportPeriod
@@ -288,14 +289,16 @@ function Get-GraphReports {
         if ($null -eq $reportResults[$key]) { $reportResults[$key] = @() }
     }
 
-    # ── Copilot usage report (beta) ──
+    # ── Copilot usage report (v1.0 GA — migrated off the beta endpoint; response
+    # schema is identical field-for-field, verified against Microsoft's copilot
+    # extensibility API docs) ──
     $copilotUsageDetail = @()
     $copilotUsageLoaded = $false
     $copilotTempFile = $null
     try {
-        Write-Host "  Downloading Copilot usage report (beta) ..." -ForegroundColor DarkGreen
+        Write-Host "  Downloading Copilot usage report ..." -ForegroundColor DarkGreen
         $copilotTempFile = Join-Path $env:TEMP "copilotUsageDetail_$((Get-Date).ToString('yyyyMMdd_HHmmss')).csv"
-        $copilotUri = "https://graph.microsoft.com/beta/reports/getMicrosoft365CopilotUsageUserDetail(period='$ReportPeriod')"
+        $copilotUri = "https://graph.microsoft.com/v1.0/copilot/reports/getMicrosoft365CopilotUsageUserDetail(period='$ReportPeriod')"
         Invoke-GraphWithRetry -Method GET -Uri $copilotUri -OutputFilePath $copilotTempFile
         $copilotRaw = [System.IO.File]::ReadAllText($copilotTempFile)
         if ($copilotRaw.Length -gt 0 -and $copilotRaw[0] -eq [char]0xFEFF) { $copilotRaw = $copilotRaw.Substring(1) }
@@ -355,14 +358,20 @@ function Get-GraphReports {
         Write-Host "    getMicrosoft365CopilotUsageUserDetail : $(@($copilotUsageDetail).Count) rows" -ForegroundColor DarkGreen
     } catch {
         if ($copilotTempFile) { Remove-Item $copilotTempFile -Force -ErrorAction SilentlyContinue }
-        Write-Log "Copilot usage report download failed (beta API)" -Level WARN -ErrorRecord $_
-        Write-Host "    Copilot usage report unavailable (beta API): $($_.Exception.Message)" -ForegroundColor Yellow
-        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Copilot usage report (beta) - $($_.Exception.Message)") }
+        Write-Log "Copilot usage report download failed" -Level WARN -ErrorRecord $_
+        Write-Host "    Copilot usage report unavailable: $($_.Exception.Message)" -ForegroundColor Yellow
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Copilot usage report - $($_.Exception.Message)") }
     }
 
     $reportResults["copilotUsage"] = $copilotUsageDetail
     $reportResults["copilotUsageLoaded"] = $copilotUsageLoaded
     $reportLoadStatus["copilotUsage"] = $copilotUsageLoaded
+
+    # ── Copilot adoption trend (tenant-level daily aggregate, NOT per-user) ──
+    $copilotTrend = Get-CopilotAdoptionTrend -ReportPeriod $ReportPeriod -SkippedWarnings $SkippedWarnings
+    $reportResults["copilotTrend"] = $copilotTrend.TrendRows
+    $reportResults["copilotTrendLoaded"] = $copilotTrend.TrendLoaded
+    $reportLoadStatus["copilotTrend"] = $copilotTrend.TrendLoaded
 
     # Per-report download status for the orchestrator's AvailableData gate
     # (Get-AvailableDataTokens) -- lets downstream consumers distinguish a failed
@@ -370,6 +379,79 @@ function Get-GraphReports {
     $reportResults["ReportLoadStatus"] = $reportLoadStatus
 
     return $reportResults
+}
+
+function Get-CopilotAdoptionTrend {
+    <#
+    .SYNOPSIS
+        Downloads the tenant-level Microsoft 365 Copilot adoption trend (daily
+        enabled/active user counts, tenant-wide and per-app) and flattens it into
+        one row per day.
+    .DESCRIPTION
+        GET v1.0/copilot/reports/getMicrosoft365CopilotUserCountTrend(period=...) --
+        a tenant-wide aggregate, distinct from getMicrosoft365CopilotUsageUserDetail
+        (per-user). Soft-fails the same way the per-user Copilot report does: a
+        download/permission failure returns TrendLoaded=$false and an empty row set
+        rather than throwing, so callers can simply omit the trend chart on a run
+        where this call fails.
+    .PARAMETER ReportPeriod
+        D7, D30, D90, or D180.
+    .PARAMETER SkippedWarnings
+        Reference to the skipped-data warnings list for reporting failures.
+    .OUTPUTS
+        Hashtable: @{ TrendRows = [PSCustomObject[]]; TrendLoaded = [bool] }.
+        TrendRows is sorted ascending by date, one row per day.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$ReportPeriod,
+        [System.Collections.Generic.List[string]]$SkippedWarnings
+    )
+
+    try {
+        Write-Host "  Downloading Copilot adoption trend ..." -ForegroundColor DarkGreen
+        $trendUri = "https://graph.microsoft.com/v1.0/copilot/reports/getMicrosoft365CopilotUserCountTrend(period='$ReportPeriod')?`$format=application/json"
+        $trendResponse = Invoke-GraphWithRetry -Method GET -Uri $trendUri
+
+        $periodEntry = @($trendResponse.value) | Select-Object -First 1
+        $byDate = if ($periodEntry) { @($periodEntry.adoptionByDate) | Where-Object { $_ } | Sort-Object reportDate } else { @() }
+
+        $trendRows = @(foreach ($day in $byDate) {
+            $reportDateDisplay = try {
+                [datetime]::Parse($day.reportDate, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind).ToString('dd/MM/yyyy')
+            } catch { $day.reportDate }
+            [PSCustomObject]@{
+                'Report Date'                = $reportDateDisplay
+                'Any App Enabled Users'      = [int]$day.anyAppEnabledUsers
+                'Any App Active Users'       = [int]$day.anyAppActiveUsers
+                'Teams Enabled Users'        = [int]$day.microsoftTeamsEnabledUsers
+                'Teams Active Users'         = [int]$day.microsoftTeamsActiveUsers
+                'Word Enabled Users'         = [int]$day.wordEnabledUsers
+                'Word Active Users'          = [int]$day.wordActiveUsers
+                'Excel Enabled Users'        = [int]$day.excelEnabledUsers
+                'Excel Active Users'         = [int]$day.excelActiveUsers
+                'PowerPoint Enabled Users'   = [int]$day.powerPointEnabledUsers
+                'PowerPoint Active Users'    = [int]$day.powerPointActiveUsers
+                'Outlook Enabled Users'      = [int]$day.outlookEnabledUsers
+                'Outlook Active Users'       = [int]$day.outlookActiveUsers
+                'OneNote Enabled Users'      = [int]$day.oneNoteEnabledUsers
+                'OneNote Active Users'       = [int]$day.oneNoteActiveUsers
+                'Loop Enabled Users'         = [int]$day.loopEnabledUsers
+                'Loop Active Users'          = [int]$day.loopActiveUsers
+                'Copilot Chat Enabled Users' = [int]$day.copilotChatEnabledUsers
+                'Copilot Chat Active Users'  = [int]$day.copilotChatActiveUsers
+            }
+        })
+
+        Write-Host "    getMicrosoft365CopilotUserCountTrend : $($trendRows.Count) day(s)" -ForegroundColor DarkGreen
+        return @{ TrendRows = $trendRows; TrendLoaded = $true }
+    } catch {
+        Write-Log "Copilot adoption trend download failed" -Level WARN -ErrorRecord $_
+        Write-Host "    Copilot adoption trend unavailable: $($_.Exception.Message)" -ForegroundColor Yellow
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Copilot adoption trend - $($_.Exception.Message)") }
+        return @{ TrendRows = @(); TrendLoaded = $false }
+    }
 }
 
 function Get-RowActivityScore {
@@ -533,4 +615,4 @@ function Build-ReportLookups {
     return $lookups
 }
 
-Export-ModuleMember -Function Get-GraphReports, Build-UPNLookup, Build-ReportLookups
+Export-ModuleMember -Function Get-GraphReports, Build-UPNLookup, Build-ReportLookups, Get-CopilotAdoptionTrend
