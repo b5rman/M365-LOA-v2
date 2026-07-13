@@ -338,6 +338,23 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
         # value read as 4% adoption. The KPI strip replaces it with windowed averages.
         $fnBody | Should -Not -Match 'Latest:'
     }
+
+    It 'Opens the full trend graph in a per-tile modal instead of an inline page chart' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $trend = @(1..8 | ForEach-Object {
+            New-CopilotTrendRow -Date ('{0:d2}/07/2026' -f $_) -Enabled 50 -Active (10 + $_) -Teams $_ -Chat (2 * $_)
+        })
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-modal') -TrendRows $trend
+        $html | Should -BeLike '*function showCopilotTrendModal*'
+        $html | Should -BeLike '*All Copilot apps*' -Because 'the tenant-wide series stays reachable via its own tile'
+        $fnBody = [regex]::Match($html, 'function renderCopilotTrendChart\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'showCopilotTrendModal' -Because 'tiles must be wired to open the graph modal'
+        $fnBody | Should -Not -Match 'cp-trend-svg' -Because 'the big chart is no longer rendered inline on the page'
+        # Per-app modal must scale to its own series -- the enabled-seats ceiling would
+        # squash a 2-user app line flat -- while the ALL graph keeps the dashed ceiling.
+        $modalBody = [regex]::Match($html, 'function showCopilotTrendModal\(appKey\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $modalBody | Should -Match 'isAll \? Math\.max\(1, \.\.\.enabled, \.\.\.series\) : Math\.max\(1, \.\.\.series\)'
+    }
 }
 
 Describe 'M365-Heatmap.ps1 -- Parse-Decimal negative-European handling (audit #10)' {
