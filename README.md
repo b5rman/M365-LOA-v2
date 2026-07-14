@@ -543,7 +543,21 @@ App registration\
 
 ## Version
 
-Current: **v0.9.29**
+Current: **v0.9.30**
+
+### v0.9.30 — Light/dark theme toggle for the HTML reports
+
+Both interactive HTML deliverables (the optimization heatmap and the remediation plan) now
+carry a light/dark theme toggle in the header. On first open the report follows the viewer's
+operating-system colour preference; toggling flips the whole page instantly and the choice is
+remembered per browser via localStorage, with a pre-paint step that avoids a flash of the
+wrong theme. Every surface (cards, tables, tiles, chart gridlines and sparklines, and the
+header with its logo) is driven through CSS variables so both themes stay legible, and dark
+mode is unchanged from before.
+
+The Copilot Adoption trend tiles were also restyled to reuse the Overview tab's KPI and
+dashboard-tile styling for a consistent look across the report, with taller gradient-filled
+sparklines.
 
 ### v0.9.29 — Copilot trend tiles open a full graph modal per app
 
