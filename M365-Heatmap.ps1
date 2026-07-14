@@ -1036,17 +1036,35 @@ $html = @"
   --pink-dim:rgba(239,110,167,.12);--pink-glow:rgba(239,110,167,.25);
   --peach-dim:rgba(255,159,128,.12);--steel-dim:rgba(91,137,182,.12);
   --text-primary:#eeeef5;--text-secondary:#9898b8;--text-dim:#6a6a8e;
+  /* Semantic tokens for what used to be hardcoded (values = original dark look) */
+  --overlay-hover:rgba(255,255,255,.03);--overlay-row:rgba(255,255,255,.04);
+  --overlay-soft:rgba(255,255,255,.06);--overlay-grid:rgba(255,255,255,.07);
+  --overlay-med:rgba(255,255,255,.08);--overlay-strong:rgba(255,255,255,.25);
+  --shadow-sm:rgba(0,0,0,.2);--shadow-md:rgba(0,0,0,.35);
+  --teal-faint:rgba(61,218,215,.28);--logo-filter:brightness(0) invert(1);
 }
+/* Light theme: viewer toggles data-theme on <html>; overrides the dark tokens above */
+:root[data-theme="light"]{
+  --p-dark-navy:#eef0f7;--navy-surface:#ffffff;--navy-card:#ffffff;--navy-border:#e1e4ef;
+  --text-primary:#1b1d2b;--text-secondary:#54586e;--text-dim:#8a8ea6;
+  --p-teal:#0e9c99;--purple-glow:rgba(72,52,154,.12);--teal-dim:rgba(14,156,153,.10);
+  --overlay-hover:rgba(20,22,45,.03);--overlay-row:rgba(20,22,45,.06);
+  --overlay-soft:rgba(20,22,45,.05);--overlay-grid:rgba(20,22,45,.10);
+  --overlay-med:rgba(20,22,45,.10);--overlay-strong:rgba(20,22,45,.30);
+  --shadow-sm:rgba(30,35,80,.08);--shadow-md:rgba(30,35,80,.14);
+  --teal-faint:rgba(14,156,153,.28);--logo-filter:none;
+}
+html{color-scheme:light dark}
 *{box-sizing:border-box;margin:0;padding:0}
 /* Styled scrollbars */
 *::-webkit-scrollbar{width:8px;height:8px}
-*::-webkit-scrollbar-track{background:rgba(255,255,255,.03);border-radius:4px}
+*::-webkit-scrollbar-track{background:var(--overlay-hover);border-radius:4px}
 *::-webkit-scrollbar-thumb{background:rgba(61,218,215,.25);border-radius:4px}
 *::-webkit-scrollbar-thumb:hover{background:rgba(61,218,215,.4)}
-*{scrollbar-width:thin;scrollbar-color:rgba(61,218,215,.25) rgba(255,255,255,.03)}
-body{font-family:'Sora',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--p-dark-navy);color:var(--text-primary);font-size:14px;line-height:1.6}
+*{scrollbar-width:thin;scrollbar-color:rgba(61,218,215,.25) var(--overlay-hover)}
+body{font-family:'Sora',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--p-dark-navy);color:var(--text-primary);font-size:14px;line-height:1.6;transition:background .2s ease,color .2s ease}
 body::after{content:'';position:fixed;inset:0;pointer-events:none;z-index:9999;opacity:.025;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");background-size:128px 128px}
-header{position:relative;background:var(--navy-surface);color:#fff;padding:32px 32px 24px;overflow:hidden}
+header{position:relative;background:var(--navy-surface);color:var(--text-primary);padding:32px 32px 24px;overflow:hidden}
 header::before{content:'';position:absolute;inset:0;background:radial-gradient(ellipse 700px 500px at 25% 20%,var(--purple-glow) 0%,transparent 70%),radial-gradient(ellipse 500px 400px at 75% 70%,rgba(61,218,215,.08) 0%,transparent 70%),radial-gradient(ellipse 400px 300px at 50% 90%,rgba(239,110,167,.05) 0%,transparent 70%);pointer-events:none}
 header h1{font-family:'Sora',sans-serif;font-size:24px;font-weight:700;letter-spacing:.3px;position:relative}
 header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:relative}
@@ -1069,22 +1087,22 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
 .panel.active{display:block}
 h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-teal);margin-bottom:4px}
 .section-desc{font-size:12px;color:var(--text-dim);margin-bottom:20px}
-.card{background:var(--navy-card);border:1px solid var(--navy-border);border-radius:12px;padding:20px;margin-bottom:20px;box-shadow:0 4px 20px rgba(0,0,0,.2)}
+.card{background:var(--navy-card);border:1px solid var(--navy-border);border-radius:12px;padding:20px;margin-bottom:20px;box-shadow:0 4px 20px var(--shadow-sm)}
 .card h3{font-size:14px;font-weight:600;margin-bottom:14px;color:var(--text-primary)}
 /* Dashboard tiles */
 .dash-section-title{font-family:'Sora',sans-serif;font-size:15px;font-weight:600;color:var(--p-teal);margin-bottom:16px;padding-top:4px}
 .bd-row{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--navy-border)}
-.bd-row:hover{background:rgba(255,255,255,.03);border-radius:4px}
+.bd-row:hover{background:var(--overlay-hover);border-radius:4px}
 .bd-label{width:180px;font-size:13px;color:var(--text-secondary);flex-shrink:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bd-track{flex:1;height:22px;background:rgba(255,255,255,.06);border-radius:4px;overflow:hidden}
+.bd-track{flex:1;height:22px;background:var(--overlay-soft);border-radius:4px;overflow:hidden}
 .bd-fill{height:100%;border-radius:4px;transition:width .3s ease}
 .bd-amt{width:90px;text-align:right;font-size:13px;font-weight:600;color:var(--text-primary);font-family:'JetBrains Mono',monospace;flex-shrink:0}
 .tier-legend{font-size:12px;font-weight:400;color:var(--text-secondary);margin-left:auto;display:flex;align-items:center;white-space:nowrap}
 .tier-dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle;margin-right:5px}
 .dt-tier-dot{position:absolute;top:8px;right:14px;width:8px;height:8px;border-radius:50%;opacity:.85}
 .dash-tiles-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-bottom:24px}
-.dash-tile{background:var(--navy-card);border:1px solid var(--navy-border);border-radius:12px;padding:20px 22px;cursor:pointer;transition:all .18s;border-top:4px solid transparent;box-shadow:0 2px 10px rgba(0,0,0,.2);position:relative;overflow:hidden}
-.dash-tile:hover{transform:translateY(-3px);box-shadow:0 8px 28px rgba(0,0,0,.35);border-color:rgba(255,255,255,.08)}
+.dash-tile{background:var(--navy-card);border:1px solid var(--navy-border);border-radius:12px;padding:20px 22px;cursor:pointer;transition:all .18s;border-top:4px solid transparent;box-shadow:0 2px 10px var(--shadow-sm);position:relative;overflow:hidden}
+.dash-tile:hover{transform:translateY(-3px);box-shadow:0 8px 28px var(--shadow-md);border-color:var(--overlay-med)}
 .dash-tile.dt-active{box-shadow:0 8px 32px rgba(0,0,0,.4)}
 .dash-tile.dt-zero{opacity:.35}
 .dash-tile .dt-label{font-size:13px;font-weight:600;margin-bottom:3px;color:var(--text-primary)}
@@ -1094,14 +1112,20 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .dash-tile .dt-bar{height:3px;border-radius:2px;margin-top:14px;opacity:.35}
 /* Small tile cards (legacy, kept for compat) */
 .tiles-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:24px}
-.tile-card{background:var(--navy-card);border:1px solid var(--navy-border);border-radius:10px;padding:16px 18px;cursor:pointer;transition:all .18s;border-left:4px solid transparent;box-shadow:0 2px 8px rgba(0,0,0,.2);position:relative}
+.tile-card{background:var(--navy-card);border:1px solid var(--navy-border);border-radius:10px;padding:16px 18px;cursor:pointer;transition:all .18s;border-left:4px solid transparent;box-shadow:0 2px 8px var(--shadow-sm);position:relative}
 .tile-card:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(0,0,0,.3)}
-.tile-card.t-active{box-shadow:0 6px 24px rgba(0,0,0,.35)}
+.tile-card.t-active{box-shadow:0 6px 24px var(--shadow-md)}
 .tile-card .t-label{font-size:12px;font-weight:600;margin-bottom:2px;color:var(--text-primary)}
 .tile-card .t-desc{font-size:11px;color:var(--text-dim);margin-bottom:10px}
 .tile-card .t-count{font-family:'JetBrains Mono',monospace;font-size:26px;font-weight:700;line-height:1.1}
 .tile-card .t-savings{font-size:12px;font-weight:500;margin-top:3px;opacity:.85}
 .tile-card .t-zero{opacity:.35}
+/* Copilot adoption trend: tiles reuse .kpi (strip) and .dash-tile (sparklines) for consistency */
+.cpt-tile .ct-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.cpt-tile .ct-value{font-size:16px;font-weight:700;font-family:'JetBrains Mono',monospace;color:var(--p-teal);flex-shrink:0}
+.cpt-tile.cpt-muted{opacity:.5}
+.cpt-tile.cpt-muted .ct-value{color:var(--text-dim)}
+.cpt-tile svg{width:100%;display:block;margin:10px 0 2px;overflow:visible}
 /* User table */
 .tbl-wrap{overflow-x:auto;overflow-y:auto;max-height:calc(100vh - 220px)}
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -1109,7 +1133,7 @@ th{background:var(--navy-surface);color:var(--text-secondary);font-weight:600;pa
 th:hover{background:var(--purple-dim)}
 th .sort-icon{font-size:10px;margin-left:4px;opacity:.4}
 th.sorted .sort-icon{opacity:1}
-td{padding:9px 12px;border-bottom:1px solid rgba(255,255,255,.04);vertical-align:middle;color:var(--text-primary)}
+td{padding:9px 12px;border-bottom:1px solid var(--overlay-row);vertical-align:middle;color:var(--text-primary)}
 tr.clickable-row{cursor:pointer}
 tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 .savings-cell{font-family:'JetBrains Mono',monospace;font-weight:600;border-radius:4px;padding:3px 8px;display:inline-block;font-size:12px}
@@ -1118,7 +1142,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 /* SKU bars */
 .sku-row{display:flex;align-items:center;gap:12px;margin-bottom:10px}
 .sku-name{width:220px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0;color:var(--text-secondary)}
-.sku-bar-wrap{flex:1;background:rgba(255,255,255,.06);border-radius:4px;height:22px;overflow:hidden;position:relative}
+.sku-bar-wrap{flex:1;background:var(--overlay-soft);border-radius:4px;height:22px;overflow:hidden;position:relative}
 .sku-bar{height:100%;border-radius:4px;display:flex;align-items:center;padding-left:8px;font-size:11px;font-weight:600;color:#fff;transition:width .6s ease}
 .sku-amount{width:90px;font-size:12px;font-weight:600;text-align:right;flex-shrink:0;font-family:'JetBrains Mono',monospace}
 .sku-users{width:60px;font-size:11px;color:var(--text-dim);text-align:right;flex-shrink:0}
@@ -1134,7 +1158,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 .modal-overlay.open{display:flex}
 .modal-box{background:var(--navy-card);border:1px solid var(--navy-border);border-radius:14px;padding:28px 32px;max-width:1800px;width:96%;max-height:92vh;overflow-y:auto;position:relative;box-shadow:0 24px 80px rgba(0,0,0,.5)}
 .modal-close{position:absolute;top:14px;right:18px;border:none;background:none;font-size:22px;cursor:pointer;color:var(--text-dim);line-height:1;padding:2px 6px;border-radius:4px}
-.modal-close:hover{background:rgba(255,255,255,.08);color:var(--text-primary)}
+.modal-close:hover{background:var(--overlay-med);color:var(--text-primary)}
 .modal-field{margin-bottom:14px}
 .modal-field .mf-label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-dim);margin-bottom:3px;font-weight:600}
 .modal-field .mf-value{font-size:13px;color:var(--text-primary);line-height:1.5}
@@ -1187,6 +1211,14 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 </style>
 </head>
 <body>
+<!-- Pre-paint theme boot: apply saved choice, else follow OS, before first paint -->
+<script>
+(function(){try{
+  var t=localStorage.getItem('loaTheme');
+  if(!t){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';}
+  if(t==='light'){document.documentElement.setAttribute('data-theme','light');}
+}catch(e){}})();
+</script>
 
 <!-- ── Modal ─────────────────────────────────────────────────────────────── -->
 <div class="modal-overlay" id="modal-overlay" onclick="if(event.target===this)closeModal()">
@@ -1256,9 +1288,9 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 </div>
 
 <header>
-<img src="data:image/png;base64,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" alt="EASI" style="position:absolute;top:34px;right:32px;height:22px;z-index:1;filter:brightness(0) invert(1);opacity:.8">
-  <h1><span style="background:linear-gradient(135deg,#3ddad7,#8b7ed8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">M365 License Optimization Assessment</span></h1>
-  <p>$(if ($tenantDisplayName) { "$tenantDisplayName &mdash; " })$reportDate <button class="info-btn" onclick="showWelcome()" data-tip="Understanding The Assessment" style="margin-left:12px">&#x1F4A1; How It Works</button> <button class="info-btn" onclick="showTileGuide()" data-tip="Assessment Guide">&#x1F4CB; Guide</button></p>
+<img src="data:image/png;base64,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" alt="EASI" style="position:absolute;top:34px;right:32px;height:22px;z-index:1;filter:var(--logo-filter);opacity:.8">
+  <h1><span style="background:linear-gradient(135deg,var(--p-teal),#8b7ed8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">M365 License Optimization Assessment</span></h1>
+  <p>$(if ($tenantDisplayName) { "$tenantDisplayName &mdash; " })$reportDate <button class="info-btn" onclick="showWelcome()" data-tip="Understanding The Assessment" style="margin-left:12px">&#x1F4A1; How It Works</button> <button class="info-btn" onclick="showTileGuide()" data-tip="Assessment Guide">&#x1F4CB; Guide</button> <button type="button" class="info-btn" id="theme-toggle" onclick="toggleTheme()" data-tip="Toggle light / dark theme">&#x1F319; Theme</button></p>
   <div class="kpis">
     <div class="kpi" title="All users analyzed during the audit: licensed users, shared/room mailboxes, and unlicensed accounts targeted by security policies (CA, MDO, PIM).&#10;&#10;Assessment scope includes: license optimization, Conditional Access, Defender for Office 365, PIM, DLP policy coverage, Purview compliance posture, and Copilot adoption.">
       <div class="label">Users in Scope</div>
@@ -1297,7 +1329,7 @@ $(if ($kpiCompCost -gt 0) {
   <button class="tab-btn"        onclick="showTab(2)">&#128176; Assessments by User</button>
   <button class="tab-btn"        onclick="showTab(3)">&#128230; Assessments by SKU</button>
   <button class="tab-btn"        onclick="showTab(4)">&#128274; License Groups</button>
-  <button class="tab-btn"        onclick="showTab(5)"><span style="color:#fff">&#9776;</span> Workload Usage Matrix</button>
+  <button class="tab-btn"        onclick="showTab(5)"><span style="color:inherit">&#9776;</span> Workload Usage Matrix</button>
   <button class="tab-btn"        onclick="showTab(6)" id="sub-alerts-tab-btn" style="display:none"><span style="color:#d94070">&#9888;</span> Subscription Alerts</button>
   <button class="tab-btn"        onclick="showTab(7)" id="copilot-tab-btn" style="display:none">&#129302; Copilot Adoption</button>
 </div>
@@ -1384,7 +1416,7 @@ $(if ($kpiCompCost -gt 0) {
         <tbody id="group-tbody"></tbody>
       </table>
     </div>
-    <p style="font-size:11px;color:#6a6a8e;margin-top:10px" id="group-empty"></p>
+    <p style="font-size:11px;color:var(--text-dim);margin-top:10px" id="group-empty"></p>
   </div>
 </div>
 
@@ -1397,13 +1429,13 @@ $(if ($kpiCompCost -gt 0) {
         <input type="text" id="cap-filter" placeholder="Filter by name / UPN" oninput="renderCapMatrix()" style="max-width:300px">
       </div>
     </div>
-    <div style="font-size:11px;color:#6a6a8e;margin-bottom:8px">
+    <div style="font-size:11px;color:var(--text-dim);margin-bottom:8px">
       <span style="display:inline-block;width:10px;height:10px;background:#ffd166;border-radius:3px;vertical-align:middle"></span> Low &nbsp;
       <span style="display:inline-block;width:10px;height:10px;background:#ef6ea7;border-radius:3px;vertical-align:middle"></span> Unused &nbsp;
       <span style="display:inline-block;width:10px;height:10px;background:#5b89b6;border-radius:3px;vertical-align:middle"></span> No license &nbsp;
       <span style="display:inline-block;width:10px;height:10px;background:rgba(61,218,215,.20);border-radius:3px;vertical-align:middle"></span> Medium &nbsp;
       <span style="display:inline-block;width:10px;height:10px;background:rgba(61,218,215,.35);border-radius:3px;vertical-align:middle"></span> High &nbsp;
-      <span style="display:inline-block;width:10px;height:10px;background:rgba(255,255,255,.06);border-radius:3px;vertical-align:middle;border:1px solid #2a2a55"></span> N/A
+      <span style="display:inline-block;width:10px;height:10px;background:var(--overlay-soft);border-radius:3px;vertical-align:middle;border:1px solid var(--navy-border)"></span> N/A
     </div>
     <div class="tbl-wrap">
       <table class="cap-table" id="cap-table">
@@ -1424,7 +1456,7 @@ $(if ($kpiCompCost -gt 0) {
         <tbody id="cap-tbody"></tbody>
       </table>
     </div>
-    <p style="font-size:11px;color:#6a6a8e;margin-top:10px">Showing all users with assessments by potential savings.</p>
+    <p style="font-size:11px;color:var(--text-dim);margin-top:10px">Showing all users with assessments by potential savings.</p>
   </div>
 </div>
 
@@ -1440,6 +1472,22 @@ $(if ($kpiCompCost -gt 0) {
 </div>
 
 <script>
+// ── Theme toggle: flip data-theme on <html>, persist, sync button label ──
+function toggleTheme(){
+  var isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  var next = isLight ? 'dark' : 'light';
+  if (next === 'light') { document.documentElement.setAttribute('data-theme','light'); }
+  else { document.documentElement.removeAttribute('data-theme'); }
+  try { localStorage.setItem('loaTheme', next); } catch (e) {}
+  updateThemeLabel();
+}
+function updateThemeLabel(){
+  var b = document.getElementById('theme-toggle'); if (!b) return;
+  var isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  b.textContent = (isLight ? String.fromCodePoint(0x2600, 0xFE0F) : String.fromCodePoint(0x1F319)) + ' Theme';
+}
+document.addEventListener('DOMContentLoaded', updateThemeLabel);
+
 const USERS     = $jsTopUsers;
 const SKUS      = $jsSkuData;
 const TILES     = $jsTileData;
@@ -1466,15 +1514,15 @@ function showTab(idx) {
 
 // ── Color helpers ─────────────────────────────────────────────────────────────
 function savingsColor(val, max) {
-  if (max === 0) return 'rgba(255,255,255,.06)';
+  if (max === 0) return 'var(--overlay-soft)';
   return '#3ddad7';
 }
 function savingsTextColor(val, max) {
-  if (max === 0) return '#6a6a8e';
+  if (max === 0) return 'var(--text-dim)';
   return '#0a1628';
 }
 function capCellUser(prov, used, intensity) {
-  if (!prov && !used) return { bg:'rgba(255,255,255,.06)', text:'#6a6a8e', label:'N/A' };
+  if (!prov && !used) return { bg:'var(--overlay-soft)', text:'var(--text-dim)', label:'N/A' };
   if (prov && used) {
     const lbl = intensity || 'Active';
     if (lbl === 'High')   return { bg:'rgba(61,218,215,.35)',  text:'#3ddad7', label:'High' };
@@ -1494,7 +1542,7 @@ function escHtml(s) {
 }
 function admBadge(level) {
   if (!level) return '';
-  const c = level === 'High' ? '#ff9f80' : '#6a6a8e';
+  const c = level === 'High' ? '#ff9f80' : 'var(--text-dim)';
   const t = level === 'High' ? 'High-privilege admin' : 'Low-privilege admin';
   return ' <span data-tip="'+escHtml(t)+'" style="display:inline-block;font-size:9px;font-weight:700;color:'+c+';border:1px solid '+c+';border-radius:3px;padding:0 3px;vertical-align:middle;margin-left:4px">admin</span>';
 }
@@ -1509,7 +1557,7 @@ function renderCatBadge(category) {
       }
     }
   }
-  const s = renderCatBadge._colorCache[category] || { bg:'rgba(72,52,154,.15)', text:'#9898b8' };
+  const s = renderCatBadge._colorCache[category] || { bg:'rgba(72,52,154,.15)', text:'var(--text-secondary)' };
   return '<span style="display:inline-block;background:'+s.bg+';color:'+s.text+';font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;letter-spacing:0.3px;white-space:nowrap">'+escHtml(category)+'</span>';
 }
 function renderTags(tags, maxTags) {
@@ -1529,7 +1577,7 @@ function renderTags(tags, maxTags) {
   const overflow = arr.length - limit;
   // Render with identical style to assessment card label badges
   let html = visible.map(t => {
-    const s = renderTags._colorCache[t] || { bg:'rgba(72,52,154,.15)', text:'#9898b8', border:'#48349a' };
+    const s = renderTags._colorCache[t] || { bg:'rgba(72,52,154,.15)', text:'var(--text-secondary)', border:'#48349a' };
     return '<span style="display:inline-block;background:'+s.bg+';color:'+s.text+';font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;margin-left:4px;letter-spacing:0.3px;white-space:nowrap">'+escHtml(t)+'</span>';
   }).join('');
   // Overflow count hidden in tables for clean presentation; full tags visible in user detail modal
@@ -1567,7 +1615,7 @@ function renderSubAlerts() {
     const isWarn   = s.status === 'Warning';
     const isTrial  = !!s.trial;
     const isInfo   = isInfoRow(s);
-    const color    = isInfo ? '#6a6a8e' : isLocked ? '#e63946' : isExp ? '#ef6ea7' : isWarn ? '#ff9f80' : '#3ddad7';
+    const color    = isInfo ? 'var(--text-dim)' : isLocked ? '#e63946' : isExp ? '#ef6ea7' : isWarn ? '#ff9f80' : '#3ddad7';
     const bgColor  = isInfo ? 'rgba(106,106,142,.08)' : isLocked ? 'rgba(230,57,70,.10)' : isExp ? 'rgba(239,110,167,.10)' : isWarn ? 'rgba(255,159,128,.10)' : 'rgba(61,218,215,.08)';
     const badge    = isInfo ? 'Renewal' : isLocked ? 'Locked Out' : isExp ? (hasDate && s.days < 0 ? 'Expired' : 'Suspended') : isWarn ? 'Warning' : isTrial ? 'Trial' : 'Expiring';
     const daysAbs  = Math.abs(s.days || 0);
@@ -1591,10 +1639,10 @@ function renderSubAlerts() {
     ? `${warnAlerts.length} SKU(s) require attention`
     : 'no subscriptions require attention';
   const infoBlock = infoAlerts.length
-    ? `<div style="margin-top:14px"><div style="font-size:11px;font-weight:600;color:#6a6a8e;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Upcoming auto-renewals (${infoAlerts.length}) -- plan seat reductions before these dates</div>${infoRows}</div>`
+    ? `<div style="margin-top:14px"><div style="font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Upcoming auto-renewals (${infoAlerts.length}) -- plan seat reductions before these dates</div>${infoRows}</div>`
     : '';
   box.innerHTML = `<div class="card" style="margin-bottom:20px">
-    <h3 style="color:var(--p-pink)">Subscription Alerts <span style="font-size:12px;font-weight:400;color:#6a6a8e;margin-left:8px">${headerNote}</span></h3>
+    <h3 style="color:var(--p-pink)">Subscription Alerts <span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">${headerNote}</span></h3>
     <div style="margin-top:12px">${warnRows || '<div style="font-size:13px;color:var(--text-secondary);padding:4px 14px">No expiring, trial, or suspended subscriptions detected.</div>'}</div>
     ${infoBlock}
   </div>`;
@@ -1638,7 +1686,7 @@ function renderCopilotRoi() {
 
   // Pipeline donut-like summary
   const segments = [
-    {label:'Active',count:d.active,color:'#3ddad7'},
+    {label:'Active',count:d.active,color:'var(--p-teal)'},
     {label:'Watchlist',count:d.watchlist,color:'#ff9f80'},
     {label:'Reclaim',count:d.reclaim,color:'#ef6ea7'}
   ].filter(s => s.count > 0);
@@ -1647,7 +1695,7 @@ function renderCopilotRoi() {
       <div style="width:14px;height:14px;border-radius:50%;background:${s.color};flex-shrink:0"></div>
       <span style="font-size:13px;min-width:80px">${s.label}</span>
       <span style="font-family:'JetBrains Mono',monospace;font-weight:600;font-size:15px">${s.count}</span>
-      <span style="font-size:11px;color:#6a6a8e">(${d.total>0?Math.round(s.count/d.total*100):0}%)</span>
+      <span style="font-size:11px;color:var(--text-dim)">(${d.total>0?Math.round(s.count/d.total*100):0}%)</span>
     </div>`
   ).join('');
 
@@ -1657,7 +1705,7 @@ function renderCopilotRoi() {
 
   box.innerHTML = `<div class="card">
     <h3 style="color:var(--p-teal)">Copilot Adoption &amp; ROI
-      <span style="font-size:12px;font-weight:400;color:#6a6a8e;margin-left:8px">${d.total} license holders</span>
+      <span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">${d.total} license holders</span>
     </h3>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px">
       <div>
@@ -1710,7 +1758,7 @@ function trendFmt1(v) {
 function trendDirBadge(recent, earlier) {
   if (recent > earlier * 1.05) return { sym: '&#9650;', col: '#7bd88f' };
   if (recent < earlier * 0.95) return { sym: '&#9660;', col: '#ff8a65' };
-  return { sym: '&#8594;', col: '#9898b8' };
+  return { sym: '&#8594;', col: 'var(--text-secondary)' };
 }
 // Shared by the tile grid and the per-tile graph modal; 'ALL' is the pseudo-key
 // for the tenant-wide Any App series (always present in the embed).
@@ -1757,10 +1805,10 @@ function renderCopilotTrendChart() {
   });
   const dir = trendDirBadge(avgLast, avgFirst);
   const kpi = (label, val, sub, subCol) =>
-    '<div style="background:#181835;border:1px solid #2a2a55;border-radius:8px;padding:10px 14px;flex:1;min-width:140px">'
-    + '<div style="font-size:10px;color:#9898b8;text-transform:uppercase;letter-spacing:.06em">' + label + '</div>'
-    + '<div style="font-size:19px;font-weight:700;font-family:\'JetBrains Mono\',monospace;color:var(--text-primary);margin-top:2px">' + val + '</div>'
-    + (sub ? '<div style="font-size:11px;color:' + (subCol || '#6a6a8e') + ';margin-top:2px">' + sub + '</div>' : '')
+    '<div class="kpi">'
+    + '<div class="label">' + label + '</div>'
+    + '<div class="value">' + val + '</div>'
+    + (sub ? '<div class="sub"' + (subCol ? ' style="color:' + subCol + '"' : '') + '>' + sub + '</div>' : '')
     + '</div>';
   let kpiHtml = kpi('Enabled seats', enabledNow,
       enabledDelta !== 0 ? ((enabledDelta > 0 ? '+' : '') + enabledDelta + ' since ' + escHtml(data[0].Date || '')) : ('unchanged since ' + escHtml(data[0].Date || '')));
@@ -1792,33 +1840,43 @@ function renderCopilotTrendChart() {
   // looking as busy as the top app.
   const ordered = [tileStats[0]].concat(tileStats.slice(1).sort((a, b) => b.avgLast - a.avgLast));
   const sharedMax = Math.max(1, ...ordered.map(s => Math.max(...s.s7)));
-  const SW = 150, SH = 34;
-  let tilesHtml = '<div style="font-size:12px;font-weight:600;color:var(--text-secondary);margin:14px 0 2px">Daily active users' + (hasApps ? ' per app' : '') + ' &mdash; click a tile for the full trend graph</div>'
-    + '<div style="font-size:11px;color:#6a6a8e;margin-bottom:10px">Average distinct users active per day over the last ' + win + ' day(s); sparklines show the 7-day average on a shared scale.</div>'
-    + '<div id="cp-trend-apps" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px">';
+  const SW = 150, SH = 48;
+  // Shared gradient for the sparkline area wash; one hidden defs block feeds
+  // every tile (SVG url(#) references resolve document-wide).
+  let tilesHtml = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>'
+    + '<linearGradient id="cpt-spark-fill" x1="0" y1="0" x2="0" y2="1">'
+    + '<stop offset="0%" style="stop-color:var(--p-teal)" stop-opacity=".25"/>'
+    + '<stop offset="100%" style="stop-color:var(--p-teal)" stop-opacity="0"/>'
+    + '</linearGradient></defs></svg>'
+    + '<div style="font-size:12px;font-weight:600;color:var(--text-secondary);margin:14px 0 2px">Daily active users' + (hasApps ? ' per app' : '') + ' &mdash; click a tile for the full trend graph</div>'
+    + '<div style="font-size:11px;color:var(--text-dim);margin-bottom:10px">Average distinct users active per day over the last ' + win + ' day(s); sparklines show the 7-day average on a shared scale.</div>'
+    + '<div id="cp-trend-apps" class="dash-tiles-grid">';
   ordered.forEach(s => {
     const d2 = trendDirBadge(s.avgLast, s.avgFirst);
     const muted = s.peak === 0;
-    const pts = s.s7.map((v, i) => (n === 1 ? SW / 2 : (i / (n - 1)) * SW) + ',' + (SH - 2 - (v / sharedMax) * (SH - 4))).join(' ');
-    tilesHtml += '<div onclick="showCopilotTrendModal(\'' + s.key + '\')" data-tip="Click for the full trend graph"'
-      + ' onmouseover="this.style.borderColor=\'#3ddad7\'" onmouseout="this.style.borderColor=\'#2a2a55\'"'
-      + ' style="background:#181835;border:1px solid #2a2a55;border-radius:8px;padding:10px 12px;cursor:pointer'
-      + (muted ? ';opacity:.55' : '') + '">'
-      + '<div style="display:flex;justify-content:space-between;align-items:baseline">'
-      + '<span style="font-size:12px;font-weight:600;color:var(--text-primary)">' + s.label + '</span>'
-      + '<span style="font-size:15px;font-weight:700;font-family:\'JetBrains Mono\',monospace;color:' + (muted ? '#6a6a8e' : '#3ddad7') + '">' + trendFmt1(s.avgLast) + '</span>'
+    const xy = s.s7.map((v, i) => [n === 1 ? SW / 2 : (i / (n - 1)) * SW, SH - 3 - (v / sharedMax) * (SH - 6)]);
+    const pts = xy.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+    const last = xy[xy.length - 1];
+    tilesHtml += '<div class="dash-tile cpt-tile' + (muted ? ' cpt-muted' : '') + '" style="border-top-color:#5b89b6" onclick="showCopilotTrendModal(\'' + s.key + '\')" data-tip="Click for the full trend graph">'
+      + '<div class="dt-label ct-head">'
+      + '<span>' + s.label + '</span>'
+      + '<span class="ct-value">' + trendFmt1(s.avgLast) + '</span>'
       + '</div>'
-      + '<svg viewBox="0 0 ' + SW + ' ' + SH + '" preserveAspectRatio="none" style="width:100%;height:' + SH + 'px;display:block;margin:4px 0">'
-      + '<polyline points="' + pts + '" fill="none" stroke="' + (muted ? '#6a6a8e' : '#3ddad7') + '" stroke-width="1.5"/></svg>'
-      + '<div style="font-size:10px;color:#6a6a8e">peak ' + s.peak + ' &bull; <span style="color:' + d2.col + '">' + d2.sym + '</span> from ' + trendFmt1(s.avgFirst) + '</div>'
+      + '<svg viewBox="0 0 ' + SW + ' ' + SH + '" preserveAspectRatio="none" style="height:' + SH + 'px">'
+      + (muted ? '' : '<polygon points="0,' + SH + ' ' + pts + ' ' + SW + ',' + SH + '" fill="url(#cpt-spark-fill)"/>')
+      + '<polyline points="' + pts + '" fill="none" style="stroke:' + (muted ? 'var(--text-dim)' : 'var(--p-teal)') + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>'
+      + (muted ? '' : '<circle cx="' + last[0].toFixed(1) + '" cy="' + last[1].toFixed(1) + '" r="2.5" style="fill:var(--p-teal);stroke:var(--navy-card)" stroke-width="1.5"/>')
+      + '</svg>'
+      + '<div class="dt-desc" style="margin:8px 0 0">peak ' + s.peak + ' &bull; <span style="color:' + d2.col + '">' + d2.sym + '</span> from ' + trendFmt1(s.avgFirst) + '</div>'
+      + '<div class="dt-bar" style="background:#5b89b6"></div>'
       + '</div>';
   });
   tilesHtml += '</div>';
 
   box.innerHTML = '<div class="card" style="margin-top:16px">'
     + '<h3 style="color:var(--p-teal)">Copilot Adoption Trend'
-    + '<span style="font-size:12px;font-weight:400;color:#6a6a8e;margin-left:8px">' + firstDate + ' &rarr; ' + lastDate + ' &bull; ' + n + ' day(s)</span></h3>'
-    + '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 4px">' + kpiHtml + '</div>'
+    + '<span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + firstDate + ' &rarr; ' + lastDate + ' &bull; ' + n + ' day(s)</span></h3>'
+    + '<div class="kpis" style="margin:14px 0 4px">' + kpiHtml + '</div>'
     + tilesHtml
     + '</div>';
 }
@@ -1857,14 +1915,14 @@ function showCopilotTrendModal(appKey) {
   let gridSvg = '';
   [0, 0.5, 1].forEach(frac => {
     const y = padT + innerH - frac * innerH;
-    gridSvg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="rgba(255,255,255,.07)" stroke-width="1"/>';
-    gridSvg += '<text x="' + (padL - 8) + '" y="' + (y + 4) + '" text-anchor="end" font-size="10" fill="#6a6a8e" font-family="JetBrains Mono, monospace">' + Math.round(maxVal * frac) + '</text>';
+    gridSvg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" style="stroke:var(--overlay-grid)" stroke-width="1"/>';
+    gridSvg += '<text x="' + (padL - 8) + '" y="' + (y + 4) + '" text-anchor="end" font-size="10" style="fill:var(--text-dim)" font-family="JetBrains Mono, monospace">' + Math.round(maxVal * frac) + '</text>';
   });
   // X-axis date ticks (about four across the window, deduped for short windows)
   const tickIdx = [...new Set([0, Math.round((n - 1) / 3), Math.round((n - 1) * 2 / 3), n - 1])];
   tickIdx.forEach(i => {
     const anchor = i === 0 ? 'start' : (i === n - 1 ? 'end' : 'middle');
-    gridSvg += '<text x="' + xFor(i) + '" y="' + (H - 8) + '" text-anchor="' + anchor + '" font-size="9" fill="#6a6a8e" font-family="JetBrains Mono, monospace">' + escHtml(data[i].Date || '') + '</text>';
+    gridSvg += '<text x="' + xFor(i) + '" y="' + (H - 8) + '" text-anchor="' + anchor + '" font-size="9" style="fill:var(--text-dim)" font-family="JetBrains Mono, monospace">' + escHtml(data[i].Date || '') + '</text>';
   });
 
   const statLine = 'Avg <b style="color:var(--text-primary)">' + trendFmt1(avgLast) + '</b>/day over the last ' + win + 'd'
@@ -1872,27 +1930,27 @@ function showCopilotTrendModal(appKey) {
     + ' &bull; peak <b style="color:var(--text-primary)">' + series[peakIdx] + '</b> on ' + escHtml(data[peakIdx].Date || '')
     + ' &bull; ' + enabled[n - 1] + ' enabled seat(s)';
 
-  let legend = '<span><span style="display:inline-block;width:14px;height:3px;background:#3ddad7;border-radius:2px;margin-right:6px;vertical-align:middle"></span>Active (7-day avg)</span>'
-    + '<span><span style="display:inline-block;width:14px;height:3px;background:rgba(61,218,215,.35);border-radius:2px;margin-right:6px;vertical-align:middle"></span>Active (daily)</span>';
+  let legend = '<span><span style="display:inline-block;width:14px;height:3px;background:var(--p-teal);border-radius:2px;margin-right:6px;vertical-align:middle"></span>Active (7-day avg)</span>'
+    + '<span><span style="display:inline-block;width:14px;height:3px;background:var(--teal-faint);border-radius:2px;margin-right:6px;vertical-align:middle"></span>Active (daily)</span>';
   if (isAll) {
-    legend += '<span><span style="display:inline-block;width:14px;height:3px;background:#6a6a8e;border-radius:2px;margin-right:6px;vertical-align:middle"></span>Enabled users</span>';
+    legend += '<span><span style="display:inline-block;width:14px;height:3px;background:var(--text-dim);border-radius:2px;margin-right:6px;vertical-align:middle"></span>Enabled users</span>';
   }
 
   clearBackState();
   document.getElementById('modal-content').innerHTML =
     '<h2 style="color:var(--p-teal);margin-bottom:4px">' + appDef.label + ' &mdash; Daily Active Users</h2>'
     + '<div style="color:var(--text-secondary);font-size:13px;margin-bottom:4px">' + firstDate + ' &rarr; ' + lastDate + ' &bull; ' + n + ' day(s)</div>'
-    + '<div style="font-size:12px;color:#9898b8;margin-bottom:12px">' + statLine + '</div>'
+    + '<div style="font-size:12px;color:var(--text-secondary);margin-bottom:12px">' + statLine + '</div>'
     + '<div style="position:relative">'
     + '<svg id="cp-trend-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" style="width:100%;height:auto;display:block">'
     + gridSvg
-    + (isAll ? '<polyline points="' + ptsOf(enabled) + '" fill="none" stroke="#6a6a8e" stroke-width="2" stroke-dasharray="4 3"/>' : '')
-    + '<polyline points="' + ptsOf(series) + '" fill="none" stroke="rgba(61,218,215,.28)" stroke-width="1.5"/>'
-    + '<polyline points="' + ptsOf(avg7) + '" fill="none" stroke="#3ddad7" stroke-width="2.5"/>'
-    + '<line id="cp-trend-guide" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + innerH) + '" stroke="rgba(255,255,255,.25)" stroke-width="1" style="display:none"/>'
-    + '<circle id="cp-trend-dot" r="3.5" fill="#3ddad7" style="display:none"/>'
+    + (isAll ? '<polyline points="' + ptsOf(enabled) + '" fill="none" style="stroke:var(--text-dim)" stroke-width="2" stroke-dasharray="4 3"/>' : '')
+    + '<polyline points="' + ptsOf(series) + '" fill="none" style="stroke:var(--teal-faint)" stroke-width="1.5"/>'
+    + '<polyline points="' + ptsOf(avg7) + '" fill="none" style="stroke:var(--p-teal)" stroke-width="2.5"/>'
+    + '<line id="cp-trend-guide" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + innerH) + '" stroke-width="1" style="stroke:var(--overlay-strong);display:none"/>'
+    + '<circle id="cp-trend-dot" r="3.5" style="fill:var(--p-teal);display:none"/>'
     + '</svg>'
-    + '<div id="cp-trend-tip" style="display:none;position:absolute;top:6px;left:0;background:#181835;border:1px solid #2a2a55;border-radius:6px;padding:8px 10px;font-size:11px;color:var(--text-secondary);pointer-events:none;white-space:nowrap;z-index:5"></div>'
+    + '<div id="cp-trend-tip" style="display:none;position:absolute;top:6px;left:0;background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:6px;padding:8px 10px;font-size:11px;color:var(--text-secondary);pointer-events:none;white-space:nowrap;z-index:5"></div>'
     + '</div>'
     + '<div style="display:flex;gap:20px;font-size:12px;margin-top:8px;flex-wrap:wrap">' + legend + '</div>';
   document.getElementById('modal-overlay').classList.add('open');
@@ -1930,16 +1988,16 @@ function showCopilotAppGap(appName) {
   const displayName = appName === 'Chat' ? 'Copilot Chat' : appName;
   let html = '<h2 style="color:var(--p-teal);margin-bottom:4px">No Copilot ' + escHtml(displayName) + ' Activity</h2>';
   html += '<div style="color:var(--text-secondary);font-size:13px;margin-bottom:16px">' + notUsing.length + ' of ' + CP_HOLDERS.length + ' Copilot holder(s) have no Copilot ' + escHtml(displayName) + ' activity in D90</div>';
-  html += '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#181835;border-bottom:1px solid #2a2a55"><th style="text-align:left;padding:10px 12px;font-weight:600;color:#9898b8">Name</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:#9898b8">Department</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:#9898b8">Active In</th></tr></thead><tbody>';
+  html += '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)"><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Name</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Department</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Active In</th></tr></thead><tbody>';
   notUsing.sort((a,b) => (a.Name||'').localeCompare(b.Name||'')).forEach(u => {
-    const activeIn = u.CpApps ? escHtml(u.CpApps).replace(/;\s*/g, ' - ') : '<span style="color:#6a6a8e">None</span>';
+    const activeIn = u.CpApps ? escHtml(u.CpApps).replace(/;\s*/g, ' - ') : '<span style="color:var(--text-dim)">None</span>';
     const hasDetail = USERS.some(x => x.UPN === u.UPN);
     const click = hasDetail ? 'onclick="showCopilotUserDetail(' + escHtml(JSON.stringify(u.UPN||'')) + ')"' : '';
     const cursor = hasDetail ? 'cursor:pointer' : 'cursor:default';
-    html += '<tr style="border-bottom:1px solid rgba(255,255,255,.04);' + cursor + '" ' + (hasDetail ? 'data-tip="Click for full assessment"' : '') + ' ' + click + '>'
+    html += '<tr style="border-bottom:1px solid var(--overlay-row);' + cursor + '" ' + (hasDetail ? 'data-tip="Click for full assessment"' : '') + ' ' + click + '>'
       + '<td style="padding:10px 12px">' + escHtml(u.Name||u.UPN) + admBadge(u.AdminPriv) + '</td>'
       + '<td style="padding:10px 12px">' + escHtml(u.Dept||'') + '</td>'
-      + '<td style="padding:10px 12px;font-size:11px;color:#9898b8">' + activeIn + '</td>'
+      + '<td style="padding:10px 12px;font-size:11px;color:var(--text-secondary)">' + activeIn + '</td>'
       + '</tr>';
   });
   html += '</tbody></table>';
@@ -2023,14 +2081,14 @@ const REC_LABEL_COLORS = {
   'INACTIVE ADD-ON':      { border:'#8b7ed8', bg:'rgba(139,126,216,.12)', text:'#8b7ed8' },
   'INACTIVE ADD-ON REVIEW': { border:'#8b7ed8', bg:'rgba(139,126,216,.12)', text:'#8b7ed8' },
   // Muted — data / info
-  'DATA GAP':             { border:'#6a6a8e', bg:'rgba(106,106,142,.12)', text:'#6a6a8e' },
+  'DATA GAP':             { border:'var(--text-dim)', bg:'rgba(106,106,142,.12)', text:'var(--text-dim)' },
 };
 function getLabelStyle(label) {
   const uc = label.toUpperCase();
   for (const [k,v] of Object.entries(REC_LABEL_COLORS)) { if (uc === k) return v; }
   // Partial match for compound labels like "DUPLICATE COVERAGE"
   for (const [k,v] of Object.entries(REC_LABEL_COLORS)) { if (uc.startsWith(k)) return v; }
-  return { border:'#48349a', bg:'rgba(72,52,154,.15)', text:'#9898b8' };
+  return { border:'#48349a', bg:'rgba(72,52,154,.15)', text:'var(--text-secondary)' };
 }
 function styleNotes(html) {
   // Style NOTE:, SECURITY:, CAUTION:, IMPORTANT: as colored callout blocks
@@ -2047,7 +2105,7 @@ function styleNotes(html) {
 // Generated from PowerShell to cover all tags.
 // TAG_LABEL_STYLE_MAP is declared in the interpolated section above
 function getTagLabelStyle(tag) {
-  return TAG_LABEL_STYLE_MAP[tag] || { border:'#48349a', bg:'rgba(72,52,154,.15)', text:'#9898b8' };
+  return TAG_LABEL_STYLE_MAP[tag] || { border:'#48349a', bg:'rgba(72,52,154,.15)', text:'var(--text-secondary)' };
 }
 // Render a segment body for readability. Single-sentence bodies render inline
 // (verbatim). Multi-sentence bodies become a bulleted list -- each sentence is a
@@ -2080,7 +2138,7 @@ function formatRecBody(body) {
   return out;
 }
 function formatRec(raw, tags) {
-  if (!raw) return '<span style="color:#6a6a8e">No assessment text available.</span>';
+  if (!raw) return '<span style="color:var(--text-dim)">No assessment text available.</span>';
   const parts = raw.split(' | ').filter(p => p.trim());
   const tagArr = Array.isArray(tags) ? tags : (tags ? [tags] : []);
   if (parts.length === 0) return escHtml(raw);
@@ -2102,16 +2160,16 @@ function formatRec(raw, tags) {
       // Tag-based label rendering
       const label = TAG_DISPLAY_LABELS[tag] || tag.replace(/_/g, ' ');
       const ls = getTagLabelStyle(tag);
-      return '<li style="margin-bottom:12px;padding:8px 10px;background:#181835;border-radius:6px;border-left:3px solid ' + ls.border + '">'
+      return '<li style="margin-bottom:12px;padding:8px 10px;background:var(--navy-surface);border-radius:6px;border-left:3px solid ' + ls.border + '">'
         + '<span style="display:inline-block;background:' + ls.bg + ';color:' + ls.text + ';font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;margin-bottom:4px;letter-spacing:0.3px">' + escHtml(label) + '</span>'
-        + '<br><span style="color:#9898b8;line-height:1.6;font-size:12.5px">' + bodyHtml + '</span>'
+        + '<br><span style="color:var(--text-secondary);line-height:1.6;font-size:12.5px">' + bodyHtml + '</span>'
         + amountHtml
         + '</li>';
     }
 
     // Fallback: no tag available, render as plain card
-    return '<li style="margin-bottom:12px;padding:8px 10px;background:#181835;border-radius:6px;border-left:3px solid #5b89b6">'
-      + '<span style="color:#9898b8;line-height:1.6;font-size:12.5px">' + bodyHtml + '</span>'
+    return '<li style="margin-bottom:12px;padding:8px 10px;background:var(--navy-surface);border-radius:6px;border-left:3px solid #5b89b6">'
+      + '<span style="color:var(--text-secondary);line-height:1.6;font-size:12.5px">' + bodyHtml + '</span>'
       + amountHtml
       + '</li>';
   }).filter(x => x);
@@ -2130,8 +2188,8 @@ function renderDashboard() {
       <span class="dt-tier-dot" style="background:transparent;font-size:12px">${sym}</span>
       <div class="dt-label">${escHtml(t.label)}</div>
       <div class="dt-desc">${escHtml(t.desc)}</div>
-      <div class="dt-count" style="color:${hasData ? '#3ddad7' : '#6a6a8e'}">${t.users}</div>
-      <div class="dt-savings" style="color:${hasData ? '#3ddad7' : '#6a6a8e'}">${t.savings > 0 ? fmtEur(t.savings)+'/yr' : '\u2014'}</div>
+      <div class="dt-count" style="color:${hasData ? '#3ddad7' : 'var(--text-dim)'}">${t.users}</div>
+      <div class="dt-savings" style="color:${hasData ? '#3ddad7' : 'var(--text-dim)'}">${t.savings > 0 ? fmtEur(t.savings)+'/yr' : '\u2014'}</div>
       <div class="dt-bar" style="background:${accent}"></div>
     </div>`;
   }).join('');
@@ -2188,33 +2246,33 @@ function showTileModal(idx) {
   const totalSav = matched.reduce((s,u) => s + u.Savings, 0);
   const totalComp = matched.reduce((s,u) => s + (u.CompCost||0), 0);
   const tableRows = matched.map((u, i) =>
-    `<tr style="border-bottom:1px solid rgba(255,255,255,.04);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
-      <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:#6a6a8e">${escHtml(u.UPN||'')}</div></td>
+    `<tr style="border-bottom:1px solid var(--overlay-row);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
+      <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:var(--text-dim)">${escHtml(u.UPN||'')}</div></td>
       <td style="padding:10px 12px">${escHtml(u.Dept||'')}</td>
       <td style="padding:10px 12px">${renderCatBadge(u.Category)}${renderTags(u.Tags)}</td>
       <td style="padding:10px 12px;text-align:right">${fmtEur(u.Cost)}</td>
-      <td style="padding:10px 12px;text-align:right;font-weight:600;color:#3ddad7">${fmtEur(u.Savings)}</td>
+      <td style="padding:10px 12px;text-align:right;font-weight:600;color:var(--p-teal)">${fmtEur(u.Savings)}</td>
       <td style="padding:10px 12px;text-align:right;color:var(--p-peach);font-weight:600">${u.CompCost > 0 ? fmtEur(u.CompCost) : ''}</td>
     </tr>`
   ).join('');
   document.getElementById('modal-content').innerHTML = `
-    <h2 style="font-size:17px;color:#3ddad7;margin-bottom:16px">${escHtml(t.label)}</h2>
+    <h2 style="font-size:17px;color:var(--p-teal);margin-bottom:16px">${escHtml(t.label)}</h2>
     <table style="width:100%;border-collapse:collapse;font-size:13px">
       <thead>
-        <tr style="background:#181835;border-bottom:1px solid #2a2a55">
-          <th style="text-align:left;padding:10px 12px;font-weight:600;color:#9898b8">User</th>
-          <th style="text-align:left;padding:10px 12px;font-weight:600;color:#9898b8">Department</th>
-          <th style="text-align:left;padding:10px 12px;font-weight:600;color:#9898b8">Category</th>
-          <th style="text-align:right;padding:10px 12px;font-weight:600;color:#9898b8">Annual Cost</th>
-          <th style="text-align:right;padding:10px 12px;font-weight:600;color:#9898b8">Savings/yr</th>
+        <tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)">
+          <th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">User</th>
+          <th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Department</th>
+          <th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Category</th>
+          <th style="text-align:right;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Annual Cost</th>
+          <th style="text-align:right;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Savings/yr</th>
           <th style="text-align:right;padding:10px 12px;font-weight:600;color:var(--p-peach)">Cost/yr</th>
         </tr>
       </thead>
-      <tbody>${tableRows || '<tr><td colspan="6" style="padding:16px;text-align:center;color:#6a6a8e">No matching users found</td></tr>'}</tbody>
+      <tbody>${tableRows || '<tr><td colspan="6" style="padding:16px;text-align:center;color:var(--text-dim)">No matching users found</td></tr>'}</tbody>
     </table>
-    ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:#3ddad7">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
+    ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
     ${totalComp > 0 ? `<div style="margin-top:4px;text-align:right;font-size:13px;font-weight:700;color:var(--p-peach)">Total potential compliance cost: ${fmtEur(totalComp)}/yr</div>` : ''}
-    <div style="margin-top:8px;font-size:11px;color:#6a6a8e">Click any row to view the full assessment.</div>`;
+    <div style="margin-top:8px;font-size:11px;color:var(--text-dim)">Click any row to view the full assessment.</div>`;
   document.getElementById('modal-overlay').classList.add('open');
 }
 
@@ -2229,24 +2287,24 @@ function showPoolModal() {
   const rows = POOL_SKUS.filter(s => s.waste > 0);
   const total = rows.reduce((s,r) => s + r.waste, 0);
   const tableRows = rows.map(s =>
-    `<tr style="border-bottom:1px solid rgba(255,255,255,.04)">
+    `<tr style="border-bottom:1px solid var(--overlay-row)">
       <td style="padding:10px 12px;font-weight:500">${escHtml(s.sku)}</td>
-      <td style="padding:10px 12px;text-align:right;color:#9898b8">${s.unassigned.toLocaleString()}</td>
+      <td style="padding:10px 12px;text-align:right;color:var(--text-secondary)">${s.unassigned.toLocaleString()}</td>
       <td style="padding:10px 12px;text-align:right;font-weight:600;color:#ef6ea7">${fmtEur(s.waste)}/yr</td>
     </tr>`
   ).join('');
   document.getElementById('modal-content').innerHTML = `
-    <h2 style="font-size:17px;color:#9898b8;margin-bottom:4px">Unassigned Licenses</h2>
-    <div style="font-size:12px;color:#6a6a8e;margin-bottom:16px">Paid licenses in the tenant pool with unassigned seats generating waste</div>
+    <h2 style="font-size:17px;color:var(--text-secondary);margin-bottom:4px">Unassigned Licenses</h2>
+    <div style="font-size:12px;color:var(--text-dim);margin-bottom:16px">Paid licenses in the tenant pool with unassigned seats generating waste</div>
     <table style="width:100%;border-collapse:collapse;font-size:13px">
       <thead>
-        <tr style="background:#181835;border-bottom:1px solid #2a2a55">
-          <th style="text-align:left;padding:10px 12px;font-weight:600;color:#9898b8">License SKU</th>
-          <th style="text-align:right;padding:10px 12px;font-weight:600;color:#9898b8">Unassigned Seats</th>
-          <th style="text-align:right;padding:10px 12px;font-weight:600;color:#9898b8">Annual Waste</th>
+        <tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)">
+          <th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">License SKU</th>
+          <th style="text-align:right;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Unassigned Seats</th>
+          <th style="text-align:right;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Annual Waste</th>
         </tr>
       </thead>
-      <tbody>${tableRows || '<tr><td colspan="3" style="padding:16px;text-align:center;color:#6a6a8e">No unassigned license waste found</td></tr>'}</tbody>
+      <tbody>${tableRows || '<tr><td colspan="3" style="padding:16px;text-align:center;color:var(--text-dim)">No unassigned license waste found</td></tr>'}</tbody>
     </table>
     ${rows.length > 1 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:#ef6ea7">Total: ${fmtEur(total)}/yr</div>` : ''}`;
   document.getElementById('modal-overlay').classList.add('open');
@@ -2315,14 +2373,14 @@ function renderUserTable() {
     const bg = savingsColor(u.Savings, maxSav);
     const tc = savingsTextColor(u.Savings, maxSav);
     return `<tr class="clickable-row" onclick="showUserModal(${i})">
-      <td><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:#6a6a8e">${escHtml(u.UPN||'')}</div></td>
+      <td><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:var(--text-dim)">${escHtml(u.UPN||'')}</div></td>
       <td>${escHtml(u.Dept||'')}</td>
       <td><span class="savings-cell" style="background:${bg};color:${tc}">${fmtEur(u.Savings)}</span></td>
       <td>${u.CompCost > 0 ? `<span class="compcost-cell">${fmtEur(u.CompCost)}</span>` : ''}</td>
-      <td style="font-size:11px;color:#9898b8;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" data-tip="${escHtml(u.Licenses||'')}">${escHtml((u.Licenses||'').replace(/;/g,', '))}</td>
+      <td style="font-size:11px;color:var(--text-secondary);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" data-tip="${escHtml(u.Licenses||'')}">${escHtml((u.Licenses||'').replace(/;/g,', '))}</td>
       <td>${renderCatBadge(u.Category)}${renderTags(u.Tags)}</td>
     </tr>`;
-  }).join('') || '<tr><td colspan="6" style="text-align:center;padding:20px;color:#6a6a8e">No matching users</td></tr>';
+  }).join('') || '<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--text-dim)">No matching users</td></tr>';
 }
 
 // ── Modal ─────────────────────────────────────────────────────────────────────
@@ -2341,8 +2399,8 @@ function showUserDetail(u) {
   const mc = document.getElementById('modal-content');
   const mb = document.getElementById('modal-box');
   mc.innerHTML = `
-    <h2 style="font-size:17px;color:#3ddad7;margin-bottom:4px">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</h2>
-    <div style="font-size:12px;color:#6a6a8e;margin-bottom:16px">${escHtml(u.UPN||'')}</div>
+    <h2 style="font-size:17px;color:var(--p-teal);margin-bottom:4px">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</h2>
+    <div style="font-size:12px;color:var(--text-dim);margin-bottom:16px">${escHtml(u.UPN||'')}</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px">
       <div class="modal-field">
         <div class="mf-label">Department</div>
@@ -2358,7 +2416,7 @@ function showUserDetail(u) {
       </div>
       <div class="modal-field">
         <div class="mf-label">Est. Potential Savings/yr</div>
-        <div class="mf-value" style="font-weight:700;color:#3ddad7">${fmtEur(u.Savings)}</div>
+        <div class="mf-value" style="font-weight:700;color:var(--p-teal)">${fmtEur(u.Savings)}</div>
       </div>
       ${u.CompCost > 0 ? `<div class="modal-field"></div><div class="modal-field">
         <div class="mf-label">Est. Potential Compliance Cost/yr</div>
@@ -2410,7 +2468,7 @@ const CAT_COLORS = {
   // Longer/more-specific keys MUST come before shorter ones
   // because catColor() uses .includes() which is a substring match.
   // Palette: teal #3ddad7, gold #ffd166, peach #ff9f80, pink #ef6ea7,
-  //          navy #5b89b6, muted #6a6a8e, plus tinted variants per category.
+  //          navy #5b89b6, muted var(--text-dim), plus tinted variants per category.
   'dormant admin':        '#ef6ea7',       // pink
   'dormant cloud':        '#d94070',       // deep pink
   'stale sign-in':        '#ff9f80',       // peach
@@ -2435,7 +2493,7 @@ const CAT_COLORS = {
   'e5 data':              '#5b89b6',       // navy
   'a la carte':           '#ff8a65',       // warm peach
   'frontline':            '#3ddad7',       // teal
-  'data gap':             '#6a6a8e',       // muted
+  'data gap':             'var(--text-dim)',       // muted
   'mailbox storage':      '#ffb380',       // light peach
   'viral license':        '#d94070',       // deep pink
   'windows license':      '#ffd166',       // soft purple
@@ -2455,7 +2513,7 @@ const CAT_COLORS = {
   'automation':           '#2ec4b6',       // deep teal
   'admin review':         '#5b89b6',       // navy
   'admin':                '#5b89b6',       // navy
-  'default':              '#6a6a8e'        // muted
+  'default':              'var(--text-dim)'        // muted
 };
 
 function catColor(catName) {
@@ -2485,12 +2543,12 @@ function showSkuCatModal(skuIdx, segIdx) {
       const p = poolMatch[0];
       document.getElementById('modal-content').innerHTML = `
         <h3 style="margin-bottom:4px">${escHtml(skuName)} \u2014 Unassigned Seats</h3>
-        <p style="color:#6a6a8e;margin-bottom:16px">${p.unassigned} unassigned seat(s) \u2022 Annual waste: ${fmtEur(p.waste)}/yr</p>
-        <p style="font-size:13px;color:#9898b8">These are paid license seats in the tenant pool that are not assigned to any user. Consider reducing the subscription quantity at renewal or assigning them to users who need them.</p>`;
+        <p style="color:var(--text-dim);margin-bottom:16px">${p.unassigned} unassigned seat(s) \u2022 Annual waste: ${fmtEur(p.waste)}/yr</p>
+        <p style="font-size:13px;color:var(--text-secondary)">These are paid license seats in the tenant pool that are not assigned to any user. Consider reducing the subscription quantity at renewal or assigning them to users who need them.</p>`;
     } else {
       document.getElementById('modal-content').innerHTML = `
         <h3 style="margin-bottom:4px">${escHtml(skuName)} \u2014 Unassigned Seats</h3>
-        <p style="color:#6a6a8e">No detailed pool data available for this SKU.</p>`;
+        <p style="color:var(--text-dim)">No detailed pool data available for this SKU.</p>`;
     }
     const mb = document.getElementById('modal-box');
     mb.dataset.backSku = skuIdx;
@@ -2513,21 +2571,21 @@ function showSkuCatModal(skuIdx, segIdx) {
   const totalSav = matched.reduce((sum,u) => sum + u.Savings, 0);
   const totalComp = matched.reduce((sum,u) => sum + (u.CompCost||0), 0);
   const tableRows = matched.map((u, i) =>
-    `<tr style="border-bottom:1px solid rgba(255,255,255,.04);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
-      <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:#6a6a8e">${escHtml(u.UPN||'')}</div></td>
+    `<tr style="border-bottom:1px solid var(--overlay-row);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
+      <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:var(--text-dim)">${escHtml(u.UPN||'')}</div></td>
       <td style="padding:10px 12px">${escHtml(u.Dept||'')}</td>
       <td style="padding:10px 12px">${renderCatBadge(u.Category)}${renderTags(u.Tags)}</td>
       <td style="padding:10px 12px;text-align:right">${fmtEur(u.Cost)}</td>
-      <td style="padding:10px 12px;text-align:right;font-weight:600;color:#3ddad7">${fmtEur(u.Savings)}</td>
+      <td style="padding:10px 12px;text-align:right;font-weight:600;color:var(--p-teal)">${fmtEur(u.Savings)}</td>
       <td style="padding:10px 12px;text-align:right;color:var(--p-peach);font-weight:600">${u.CompCost > 0 ? fmtEur(u.CompCost) : ''}</td>
     </tr>`
   ).join('');
   const color = catColor(catName);
   document.getElementById('modal-content').innerHTML = `
     <h3 style="margin-bottom:4px">${escHtml(skuName)}</h3>
-    <p style="color:#6a6a8e;margin-bottom:16px"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${color};vertical-align:middle;margin-right:4px"></span>${escHtml(catName)} \u2022 ${matched.length} user(s)</p>
+    <p style="color:var(--text-dim);margin-bottom:16px"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${color};vertical-align:middle;margin-right:4px"></span>${escHtml(catName)} \u2022 ${matched.length} user(s)</p>
     <table style="width:100%;border-collapse:collapse;font-size:13px">
-      <thead><tr style="background:#181835;font-size:12px;color:#9898b8">
+      <thead><tr style="background:var(--navy-surface);font-size:12px;color:var(--text-secondary)">
         <th style="text-align:left;padding:8px 12px">User</th>
         <th style="text-align:left;padding:8px 12px">Department</th>
         <th style="text-align:left;padding:8px 12px">Category</th>
@@ -2535,9 +2593,9 @@ function showSkuCatModal(skuIdx, segIdx) {
         <th style="text-align:right;padding:8px 12px">Potential Savings</th>
         <th style="text-align:right;padding:8px 12px;color:var(--p-peach)">Cost/yr</th>
       </tr></thead>
-      <tbody>${tableRows || '<tr><td colspan="6" style="padding:16px;text-align:center;color:#6a6a8e">No matching users found</td></tr>'}</tbody>
+      <tbody>${tableRows || '<tr><td colspan="6" style="padding:16px;text-align:center;color:var(--text-dim)">No matching users found</td></tr>'}</tbody>
     </table>
-    ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:#3ddad7">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
+    ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
     ${totalComp > 0 ? `<div style="margin-top:4px;text-align:right;font-size:13px;font-weight:700;color:var(--p-peach)">Total potential compliance cost: ${fmtEur(totalComp)}/yr</div>` : ''}`;
   const mb = document.getElementById('modal-box');
   mb.dataset.backSku = skuIdx;
@@ -2558,21 +2616,21 @@ function showSkuModal(skuIdx) {
   const totalSav = matched.reduce((sum,u) => sum + u.Savings, 0);
   const totalComp = matched.reduce((sum,u) => sum + (u.CompCost||0), 0);
   const tableRows = matched.map((u, i) =>
-    `<tr style="border-bottom:1px solid rgba(255,255,255,.04);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
-      <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:#6a6a8e">${escHtml(u.UPN||'')}</div></td>
+    `<tr style="border-bottom:1px solid var(--overlay-row);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
+      <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:var(--text-dim)">${escHtml(u.UPN||'')}</div></td>
       <td style="padding:10px 12px">${escHtml(u.Dept||'')}</td>
       <td style="padding:10px 12px">${renderCatBadge(u.Category)}${renderTags(u.Tags)}</td>
       <td style="padding:10px 12px;text-align:right">${fmtEur(u.Cost)}</td>
-      <td style="padding:10px 12px;text-align:right;font-weight:600;color:#3ddad7">${fmtEur(u.Savings)}</td>
+      <td style="padding:10px 12px;text-align:right;font-weight:600;color:var(--p-teal)">${fmtEur(u.Savings)}</td>
       <td style="padding:10px 12px;text-align:right;color:var(--p-peach);font-weight:600">${u.CompCost > 0 ? fmtEur(u.CompCost) : ''}</td>
     </tr>`
   ).join('');
   const mc = document.getElementById('modal-content');
   mc.innerHTML = `
     <h3 style="margin-bottom:4px">${escHtml(skuName)}</h3>
-    <p style="color:#6a6a8e;margin-bottom:16px">${matched.length} user(s) with assessments</p>
+    <p style="color:var(--text-dim);margin-bottom:16px">${matched.length} user(s) with assessments</p>
     <table style="width:100%;border-collapse:collapse">
-      <thead><tr style="background:#181835;font-size:12px;color:#9898b8">
+      <thead><tr style="background:var(--navy-surface);font-size:12px;color:var(--text-secondary)">
         <th style="text-align:left;padding:8px 12px">User</th>
         <th style="text-align:left;padding:8px 12px">Department</th>
         <th style="text-align:left;padding:8px 12px">Category</th>
@@ -2582,7 +2640,7 @@ function showSkuModal(skuIdx) {
       </tr></thead>
       <tbody>${tableRows}</tbody>
     </table>
-    ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:#3ddad7">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
+    ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
     ${totalComp > 0 ? `<div style="margin-top:4px;text-align:right;font-size:13px;font-weight:700;color:var(--p-peach)">Total potential compliance cost: ${fmtEur(totalComp)}/yr</div>` : ''}`;
   // Set up back navigation from user detail
   const mb = document.getElementById('modal-box');
@@ -2612,7 +2670,7 @@ function renderSkuChart() {
   const legendHtml = '<div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:18px">' +
     legendCats.map(c => {
       const color = c === 'Unassigned' ? '#ced4da' : catColor(c);
-      return `<span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:#9898b8"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${color}"></span>${escHtml(c)}</span>`;
+      return `<span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--text-secondary)"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${color}"></span>${escHtml(c)}</span>`;
     }).join('') +
     '</div>';
 
@@ -2664,7 +2722,7 @@ function renderCapMatrix() {
   const tbody = document.getElementById('cap-tbody');
   const capArr = Array.isArray(CAP_USERS) ? CAP_USERS : (CAP_USERS ? [CAP_USERS] : []);
   if (!capArr.length) {
-    tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;padding:20px;color:#6a6a8e">No data</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;padding:20px;color:var(--text-dim)">No data</td></tr>';
     return;
   }
   const q = (document.getElementById('cap-filter').value || '').toLowerCase();
@@ -2686,13 +2744,13 @@ function renderCapMatrix() {
       return `<td><span class="cap-cell" style="background:${c.bg};color:${c.text}">${c.label}</span></td>`;
     }).join('');
     return `<tr class="clickable-row" onclick="showCapUserModal(${idx})">
-      <td class="user-name"><div style="font-weight:500;white-space:nowrap">${escHtml(u.n||u.upn||'')}${admBadge(u.adm)}</div><div style="font-size:10px;color:#6a6a8e;white-space:nowrap">${escHtml(u.upn||'')}</div></td>
+      <td class="user-name"><div style="font-weight:500;white-space:nowrap">${escHtml(u.n||u.upn||'')}${admBadge(u.adm)}</div><div style="font-size:10px;color:var(--text-dim);white-space:nowrap">${escHtml(u.upn||'')}</div></td>
       <td><span class="savings-cell" style="background:${bg};color:${tc}">${fmtEur(u.sav||0)}</span></td>
       <td>${u.comp > 0 ? `<span class="compcost-cell">${fmtEur(u.comp)}</span>` : ''}</td>
       ${cells}
       <td style="text-align:left">${renderCatBadge(u.cat)}${renderTags(u.tags)}</td>
     </tr>`;
-  }).join('') || '<tr><td colspan="10" style="text-align:center;padding:20px;color:#6a6a8e">No matching users</td></tr>';
+  }).join('') || '<tr><td colspan="10" style="text-align:center;padding:20px;color:var(--text-dim)">No matching users</td></tr>';
 }
 
 function showCapUserModal(idx) {
@@ -2726,14 +2784,14 @@ function renderGroupTable() {
     return '<span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:500;background:'+bg+';color:'+col+'">'+escHtml(t)+'</span>';
   };
   const skuBadges = s => (s||'').split('; ').map(sku =>
-    '<span style="display:inline-block;padding:1px 6px;border-radius:3px;font-size:11px;background:rgba(255,255,255,.06);color:#9898b8;margin:1px 2px">'+escHtml(sku.trim())+'</span>'
+    '<span style="display:inline-block;padding:1px 6px;border-radius:3px;font-size:11px;background:var(--overlay-soft);color:var(--text-secondary);margin:1px 2px">'+escHtml(sku.trim())+'</span>'
   ).join(' ');
   tbody.innerHTML = filtered.map(g =>
     '<tr><td style="text-align:left;font-weight:500">'+escHtml(g.name)+'</td>'
     +'<td>'+typeBadge(g.type)+'</td>'
     +'<td style="text-align:center;font-weight:600">'+(g.members < 0 ? '?' : g.members)+'</td>'
     +'<td style="text-align:center">'+(g.directOnly > 0 ? g.directOnly : g.directOnly === 0 ? '0' : '')+'</td>'
-    +'<td style="text-align:center;color:#9898b8">'+escHtml(g.skuSeats||'')+'</td>'
+    +'<td style="text-align:center;color:var(--text-secondary)">'+escHtml(g.skuSeats||'')+'</td>'
     +'<td style="text-align:left">'+skuBadges(g.skus)+'</td></tr>'
   ).join('');
 }
@@ -2847,14 +2905,14 @@ function showTileGuide() {
     'Duplicate Person Review':'Display name matches another licensed account in the tenant. Common names can coincidentally match, so verify before acting — but this can also indicate a rehire, name change, or a leftover account from a role transition worth consolidating.'
   };
   let html = '<div style="width:100%;text-align:left">';
-  html += '<h2 style="color:#3ddad7;margin-bottom:4px">Assessment Guide</h2>';
-  html += '<p style="color:#6a6a8e;font-size:13px;margin-bottom:20px">Understanding tiles, categories, and visual indicators.</p>';
-  html += '<div style="background:rgba(61,218,215,.06);border:1px solid rgba(61,218,215,.15);border-radius:8px;padding:12px 16px;margin-bottom:20px;font-size:13px;color:#9898b8;line-height:1.6"><span style="margin-right:6px">\u2139\uFE0F</span>Each user is assigned one primary assessment category, but may appear in multiple tiles. Tiles represent assessment lenses \u2014 A single user can have overlapping findings (e.g., dormant AND holding a duplicate license). Tile counts may therefore overlap and will not sum to the total number of assessed users.</div>';
+  html += '<h2 style="color:var(--p-teal);margin-bottom:4px">Assessment Guide</h2>';
+  html += '<p style="color:var(--text-dim);font-size:13px;margin-bottom:20px">Understanding tiles, categories, and visual indicators.</p>';
+  html += '<div style="background:rgba(61,218,215,.06);border:1px solid rgba(61,218,215,.15);border-radius:8px;padding:12px 16px;margin-bottom:20px;font-size:13px;color:var(--text-secondary);line-height:1.6"><span style="margin-right:6px">\u2139\uFE0F</span>Each user is assigned one primary assessment category, but may appear in multiple tiles. Tiles represent assessment lenses \u2014 A single user can have overlapping findings (e.g., dormant AND holding a duplicate license). Tile counts may therefore overlap and will not sum to the total number of assessed users.</div>';
   html += '<div style="margin-bottom:24px">';
-  html += '<h3 style="color:#6a6a8e;font-size:14px;margin-bottom:8px">\uD83D\uDD22 How Tiering Works</h3>';
-  html += '<div style="font-size:13px;color:#9898b8;line-height:1.7">';
+  html += '<h3 style="color:var(--text-dim);font-size:14px;margin-bottom:8px">\uD83D\uDD22 How Tiering Works</h3>';
+  html += '<div style="font-size:13px;color:var(--text-secondary);line-height:1.7">';
   html += '<p style="margin:0 0 10px">Every assessment finding is assigned to one of three tiers based on the type of action it represents:</p>';
-  html += '<p style="margin:0 0 6px"><span style="color:#3ddad7;font-weight:600">\u2702\uFE0F Tier 1 \u2014 Quick Wins:</span> Findings where the full license cost may be reclaimable. These typically involve disabled, dormant, or inactive accounts where the license appears to serve no current purpose.</p>';
+  html += '<p style="margin:0 0 6px"><span style="color:var(--p-teal);font-weight:600">\u2702\uFE0F Tier 1 \u2014 Quick Wins:</span> Findings where the full license cost may be reclaimable. These typically involve disabled, dormant, or inactive accounts where the license appears to serve no current purpose.</p>';
   html += '<p style="margin:0 0 6px"><span style="color:#8b7ed8;font-weight:600">\u2696\uFE0F Tier 2 \u2014 Right-Sizing:</span> Findings where a cheaper license may provide equivalent functionality. The user is active but their usage pattern suggests a lighter SKU could meet their needs, resulting in partial savings.</p>';
   html += '<p style="margin:0 0 10px"><span style="color:#ff9f80;font-weight:600">\u26A0\uFE0F Tier 3 \u2014 Compliance & Review:</span> Findings related to security policy compliance, licensing gaps, or informational observations. These may require additional investment rather than producing savings.</p>';
   html += '<p style="margin:0 0 6px">Each user is assigned one <strong style="color:#ccc">primary category</strong> based on the highest-priority finding. However, a user may have multiple findings across different tiers \u2014 for example, a dormant account (Tier 1) that is also targeted by CA policies (Tier 3). All findings are visible when you click on a user, but the primary category determines which tile the user appears under first.</p>';
@@ -2864,14 +2922,14 @@ function showTileGuide() {
     if (!items.length) return;
     html += '<div style="margin-bottom:20px">';
     html += '<h3 style="color:'+tierColor[tier]+';font-size:15px;margin-bottom:2px"><span style="margin-right:6px">'+tierSymbol[tier]+'</span>'+tierLabel[tier]+'</h3>';
-    html += '<p style="color:#6a6a8e;font-size:12px;margin:0 0 10px 16px">'+tierAction[tier]+'</p>';
+    html += '<p style="color:var(--text-dim);font-size:12px;margin:0 0 10px 16px">'+tierAction[tier]+'</p>';
     html += '<table style="width:100%;border-collapse:collapse;font-size:13px">';
-    html += '<tr style="color:#6a6a8e;border-bottom:1px solid rgba(255,255,255,.08)"><th style="text-align:left;padding:6px 8px;font-weight:600;width:18%;position:static">Category</th><th style="text-align:left;padding:6px 8px;font-weight:600;width:20%;position:static">What it Detects</th><th style="text-align:left;padding:6px 8px;font-weight:600;width:62%;position:static">Considerations</th></tr>';
+    html += '<tr style="color:var(--text-dim);border-bottom:1px solid var(--overlay-med)"><th style="text-align:left;padding:6px 8px;font-weight:600;width:18%;position:static">Category</th><th style="text-align:left;padding:6px 8px;font-weight:600;width:20%;position:static">What it Detects</th><th style="text-align:left;padding:6px 8px;font-weight:600;width:62%;position:static">Considerations</th></tr>';
     html += '';
     items.forEach(t => {
       const action = actionMap[t.label] || t.desc;
-      html += '<tr style="border-bottom:1px solid rgba(255,255,255,.04)">';
-      html += '<td style="padding:6px 8px;white-space:nowrap;color:#3ddad7">'+escHtml(t.label)+'</td>';
+      html += '<tr style="border-bottom:1px solid var(--overlay-row)">';
+      html += '<td style="padding:6px 8px;white-space:nowrap;color:var(--p-teal)">'+escHtml(t.label)+'</td>';
       html += '<td style="padding:6px 8px;color:#ccc">'+escHtml(t.desc)+'</td>';
       html += '<td style="padding:6px 8px;color:#999;font-size:12px">'+escHtml(action)+'</td>';
       html += '</tr>';
@@ -2879,20 +2937,20 @@ function showTileGuide() {
     html += '</table></div>';
   });
   html += '</div>';
-  html += '<div style="margin-top:24px;padding-top:16px;border-top:1px solid rgba(255,255,255,.08)">';
-  html += '<h3 style="color:#6a6a8e;font-size:14px;margin-bottom:8px">\uD83D\uDD12 Admin Badges</h3>';
+  html += '<div style="margin-top:24px;padding-top:16px;border-top:1px solid var(--overlay-med)">';
+  html += '<h3 style="color:var(--text-dim);font-size:14px;margin-bottom:8px">\uD83D\uDD12 Admin Badges</h3>';
   html += '<table style="width:100%;border-collapse:collapse;font-size:13px">';
   html += '<tr><td style="padding:4px 8px;width:120px"><span style="display:inline-block;font-size:9px;font-weight:700;border:1px solid #ff9f80;color:#ff9f80;border-radius:3px;padding:0 3px">admin</span></td><td style="padding:4px 8px;color:#999">High-privilege admin role (Global Admin, Security Admin, Exchange Admin, etc.)</td></tr>';
-  html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;font-size:9px;font-weight:700;border:1px solid #6a6a8e;color:#6a6a8e;border-radius:3px;padding:0 3px">admin</span></td><td style="padding:4px 8px;color:#999">Low-privilege admin role (read-only or limited scope).</td></tr>';
+  html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;font-size:9px;font-weight:700;border:1px solid var(--text-dim);color:var(--text-dim);border-radius:3px;padding:0 3px">admin</span></td><td style="padding:4px 8px;color:#999">Low-privilege admin role (read-only or limited scope).</td></tr>';
   html += '</table></div>';
-  html += '<div style="margin-top:24px;padding-top:16px;border-top:1px solid rgba(255,255,255,.08)">';
-  html += '<h3 style="color:#6a6a8e;font-size:14px;margin-bottom:8px">\uD83D\uDCCA Workload Usage Matrix</h3>';
+  html += '<div style="margin-top:24px;padding-top:16px;border-top:1px solid var(--overlay-med)">';
+  html += '<h3 style="color:var(--text-dim);font-size:14px;margin-bottom:8px">\uD83D\uDCCA Workload Usage Matrix</h3>';
   html += '<table style="width:100%;border-collapse:collapse;font-size:13px">';
-  html += '<tr><td style="padding:4px 8px;width:120px"><span style="display:inline-block;background:rgba(61,218,215,.45);color:#3ddad7;border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">High</span></td><td style="padding:4px 8px;color:#999">Provisioned and actively used with high intensity in the last 90 days.</td></tr>';
-  html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(61,218,215,.22);color:#3ddad7;border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Medium</span></td><td style="padding:4px 8px;color:#999">Provisioned and used, but with moderate activity levels.</td></tr>';
+  html += '<tr><td style="padding:4px 8px;width:120px"><span style="display:inline-block;background:rgba(61,218,215,.45);color:var(--p-teal);border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">High</span></td><td style="padding:4px 8px;color:#999">Provisioned and actively used with high intensity in the last 90 days.</td></tr>';
+  html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(61,218,215,.22);color:var(--p-teal);border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Medium</span></td><td style="padding:4px 8px;color:#999">Provisioned and used, but with moderate activity levels.</td></tr>';
   html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(255,209,102,.25);color:#ffd166;border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Low</span></td><td style="padding:4px 8px;color:#999">Provisioned with minimal activity detected. Review whether the workload is still needed.</td></tr>';
   html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(239,110,167,.25);color:#ef6ea7;border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Unused</span></td><td style="padding:4px 8px;color:#999">Provisioned but zero activity in the last 90 days. License cost with no usage.</td></tr>';
-  html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(255,255,255,.06);color:#6a6a8e;border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">N/A</span></td><td style="padding:4px 8px;color:#999">Workload not provisioned for this user.</td></tr>';
+  html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:var(--overlay-soft);color:var(--text-dim);border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">N/A</span></td><td style="padding:4px 8px;color:#999">Workload not provisioned for this user.</td></tr>';
   html += '</table></div>';
   html += '</div>';
   document.getElementById('modal-content').innerHTML = html;
