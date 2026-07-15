@@ -1863,6 +1863,49 @@ function renderCopilotHero() {
   const typicalPct = (stats && stats.enabledNow > 0) ? Math.round(stats.avgLast / stats.enabledNow * 100) : null;
   const isWideShallow = canVerdict && everPct >= 80 && typicalPct !== null && typicalPct < 30;
 
+  // Ordered, mutually exclusive verdict buckets beyond the single wide-shallow
+  // pattern above -- first match wins. Every threshold is a round, principled cutoff
+  // (25%/30%/50%/80%), not tuned to one reference tenant, and every claim below is
+  // something the available inputs literally support -- no per-app or per-day claims
+  // (this function has no per-app data; see Zone 3 for that).
+  //
+  // Level (current state) is checked before trend (direction): the most actionable
+  // fact on a snapshot dashboard is WHERE adoption stands today, not which way it's
+  // moving. Healthy is checked before Low reach even though their gates read from
+  // different sources (typicalPct from the trend report, everPct from the per-user
+  // usage snapshot) -- a seat active today was necessarily active at some point in
+  // the last window, so typicalPct>=50 implies everPct>=50 in essentially every real
+  // case; this ordering only matters for the rare edge of heavy mid-window seat churn.
+  //
+  // Low reach is DELIBERATELY gated on d.total alone (not the full canVerdict floor):
+  // everPct/d.active/d.total come entirely from the per-user usage snapshot, a
+  // different, independently-collected report from the trend endpoint that backs
+  // typicalPct/canVerdict -- the trend collector has its own failure history (PR #67:
+  // silently 400ing for weeks) and requiring its 14-day history to unlock the single
+  // most actionable Copilot finding (majority-unused licenses) would silently
+  // suppress it on exactly the runs most likely to lack trend history, like a
+  // tenant's first-ever audit.
+  const canVerdictReach = d.total >= 5;
+  const isHealthy = canVerdict && typicalPct !== null && typicalPct >= 50;
+  const isLowReach = canVerdictReach && everPct < 50;
+
+  // Trend only fires in the remaining zone where level alone (Healthy/Wide-shallow/
+  // Low-reach) doesn't already tell a clear story. 25% relative change between the
+  // first and last 30-day window average (win caps at 30 regardless of how long the
+  // trend history is -- a long -ReportPeriod D180 run's middle months are not
+  // reflected here) is large enough to read as a real move, not day-to-day sawtooth
+  // noise. A magnitude floor (mirrors renderCopilotMatrix's own SIGNAL_MIN
+  // convention) additionally guards against a 1-to-2-user blip reading as a
+  // "meaningful" trend just because its RELATIVE change is large.
+  const HERO_SIGNAL_MIN = 2.0; // mirrors renderCopilotMatrix's own SIGNAL_MIN convention (function-local there too)
+  const trendBase = stats ? stats.avgFirst : 0;
+  const trendMagnitudeOk = !!stats && Math.max(trendBase, stats.avgLast) >= HERO_SIGNAL_MIN;
+  const trendChange = canVerdict && trendMagnitudeOk
+    ? (trendBase > 0 ? (stats.avgLast - trendBase) / trendBase : (stats.avgLast > 0 ? Infinity : 0))
+    : 0;
+  const isGrowing = canVerdict && trendMagnitudeOk && trendChange >= 0.25;
+  const isDeclining = canVerdict && trendMagnitudeOk && trendBase > 0 && trendChange <= -0.25;
+
   let kpiHtml = kpi('Ever used (' + COPILOT_PERIOD_LABEL + ')', everPct + '%', d.active + ' of ' + d.total + ' touched it once');
   if (stats && stats.enabledNow > 0) {
     const enabledDelta = stats.enabledNow - stats.enabledFirst;
@@ -1885,10 +1928,26 @@ function renderCopilotHero() {
       + peakWeekKpi;
   }
 
-  const verdictTitle = isWideShallow ? 'Wide reach, <span class="cp-em">shallow daily depth</span>' : 'Copilot adoption at a glance';
-  const verdictSub = isWideShallow
-    ? 'Almost every seat has tried Copilot, but real daily use is concentrated in a few apps and varies by day.'
-    : 'How Copilot license holders are using it, day to day.';
+  let verdictTitle, verdictSub;
+  if (isHealthy) {
+    verdictTitle = 'Strong, <span class="cp-em">everyday adoption</span>';
+    verdictSub = 'Most enabled seats are actively using Copilot on a typical day, not just trying it once.';
+  } else if (isWideShallow) {
+    verdictTitle = 'Wide reach, <span class="cp-em">shallow daily depth</span>';
+    verdictSub = 'Almost every seat has tried Copilot at least once, but only a minority are still using it on a typical day.';
+  } else if (isLowReach) {
+    verdictTitle = 'Fewer than half have <span class="cp-em">ever used it</span>';
+    verdictSub = 'Most Copilot licenses in this tenant show no recorded use at all in the last ' + COPILOT_PERIOD_LABEL + '.';
+  } else if (isGrowing) {
+    verdictTitle = 'Adoption is <span class="cp-em">trending up</span>';
+    verdictSub = 'Daily active use in the recent window is meaningfully higher than earlier in the period.';
+  } else if (isDeclining) {
+    verdictTitle = 'Adoption is <span class="cp-em">trending down</span>';
+    verdictSub = 'Daily active use in the recent window is meaningfully lower than earlier in the period.';
+  } else {
+    verdictTitle = 'Copilot adoption at a glance';
+    verdictSub = 'How Copilot license holders are using it, day to day.';
+  }
 
   const segments = [
     { label: 'Active', count: d.active, color: 'var(--p-teal)' },
