@@ -1800,6 +1800,13 @@ function copilotTrendStats() {
   const roll7 = trendRolling7(active);
   let peakWeekIdx = -1;
   for (let i = 6; i < n; i++) {
+    // Skip a window with zero enabled seats -- a tenant that enabled Copilot
+    // mid-window has a genuine "not yet provisioned" stretch at the start, and
+    // every window ties at roll7=0 when there's no activity anywhere yet; without
+    // this floor the pre-provisioning period wins by default and "Peak week"
+    // renders a misleading 0%-of-seats figure for a week with no seats to measure
+    // (cubic PR #73 follow-up catch).
+    if (trendAvg(enabled.slice(i - 6, i + 1)) <= 0) continue;
     if (peakWeekIdx === -1 || roll7[i] > roll7[peakWeekIdx]) peakWeekIdx = i;
   }
   let peakWeekStartIdx = -1, peakWeekAvg = 0, peakWeekEnabledAvg = 0, peakWeekPct = 0;

@@ -504,6 +504,21 @@ Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
         $statsBody | Should -Match 'trendAvg\(enabled\.slice\(peakWeekStartIdx, peakWeekIdx \+ 1\)\)' -Because 'peakWeekPct must divide by the peak week''s own enabled-seat average, not enabledNow'
     }
 
+    It 'Skips zero-enabled-seat windows when selecting the peak week (cubic PR #73 follow-up)' {
+        # A tenant that enabled Copilot mid-window has a genuine "not yet provisioned"
+        # stretch at the start of the trend (Enabled=0). Every 7-day window is tied at
+        # roll7=0 when the tenant has zero activity throughout, so without a seat-count
+        # floor the FIRST eligible window wins by default -- landing the "Peak week" KPI
+        # on the pre-provisioning period and rendering an honest-looking but misleading
+        # "0% of seats" for a week that had no seats to measure at all. The candidate
+        # loop must skip any window whose own average enabled-seat count is <= 0.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-peakweek-zeroseat')
+        $statsBody = [regex]::Match($html, 'function copilotTrendStats\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $statsBody | Should -Match 'trendAvg\(enabled\.slice\(i - 6, i \+ 1\)\)' -Because 'each candidate window''s own enabled-seat average must be checked before it can win'
+        $statsBody | Should -Match '(?s)trendAvg\(enabled\.slice\(i - 6, i \+ 1\)\)[^;]*<= 0' -Because 'a window with zero enabled seats (not yet provisioned) must never be selected as the peak week'
+    }
+
     It 'Pins the D6 verdict-confidence thresholds literally' {
         # The "Wide reach, shallow daily depth" verdict fires only past ALL four
         # guards; this Pester suite has no JS harness (documented convention), so the
