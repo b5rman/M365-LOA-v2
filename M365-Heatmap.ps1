@@ -1897,6 +1897,71 @@ function renderCopilotTrendChart() {
   });
 }
 
+// ── Zone 3: App Penetration & Daily Depth matrix ─────────────────────────────
+// TREND_APPS (defined above) is the single source of truth for the 8-app list --
+// reach comes from COPILOT_ROI.apps (always present when there are holders), depth
+// from trendSeriesFor(key) (only meaningful once COPILOT_TREND carries per-app columns).
+function renderCopilotMatrix() {
+  const box = document.getElementById('copilot-matrix-section');
+  if (!box || !COPILOT_ROI || COPILOT_ROI.total === 0) return;
+  const d = COPILOT_ROI;
+  const stats = copilotTrendStats();
+  const hasDepth = !!stats && TREND_APPS.every(a => stats.data[0][a.key] !== undefined);
+  const win = hasDepth ? stats.win : 0;
+  // avg/day at/above which a depth sparkline carries real daily signal (D2/W4): below
+  // this a bar still shows its reach and depth number, just no near-flat squiggle.
+  const SIGNAL_MIN = 2.0;
+
+  const rowsData = TREND_APPS.map(a => ({
+    key: a.key,
+    label: a.label,
+    reach: d.apps[a.key] || 0,
+    depthAvg: hasDepth ? trendAvg(trendSeriesFor(a.key).slice(-win)) : null
+  })).sort((x, y) => y.reach - x.reach);
+
+  let gradientDefs = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>'
+    + '<linearGradient id="cpt-spark-fill" x1="0" y1="0" x2="0" y2="1">'
+    + '<stop offset="0%" style="stop-color:var(--p-teal)" stop-opacity=".25"/>'
+    + '<stop offset="100%" style="stop-color:var(--p-teal)" stop-opacity="0"/>'
+    + '</linearGradient></defs></svg>';
+
+  const microSparkline = (series) => {
+    const s7 = trendRolling7(series);
+    const mx = Math.max(1, ...s7);
+    const SW = 100, SH = 28;
+    const xy = s7.map((v, i) => [s7.length === 1 ? SW / 2 : (i / (s7.length - 1)) * SW, SH - 2 - (v / mx) * (SH - 4)]);
+    const pts = xy.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+    return '<svg viewBox="0 0 ' + SW + ' ' + SH + '" preserveAspectRatio="none">'
+      + '<polygon points="0,' + SH + ' ' + pts + ' ' + SW + ',' + SH + '" fill="url(#cpt-spark-fill)"/>'
+      + '<polyline points="' + pts + '" fill="none" style="stroke:var(--p-teal)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>'
+      + '</svg>';
+  };
+
+  const rowsHtml = rowsData.map(r => {
+    const w = d.total > 0 ? Math.round(r.reach / d.total * 100) : 0;
+    const notUsing = d.total - r.reach;
+    const hasSignal = hasDepth && r.depthAvg >= SIGNAL_MIN;
+    const depthCell = !hasDepth ? '<span class="cp-nodata">not measured</span>' : (trendFmt1(r.depthAvg) + '<span class="cp-unit">/day</span>');
+    const sparkCell = !hasDepth ? '' : (hasSignal
+      ? '<span onclick="event.stopPropagation();showCopilotTrendModal(' + escHtml(JSON.stringify(r.key)) + ')" data-tip="Click for the full ' + escHtml(r.label) + ' trend" style="cursor:pointer;display:block">' + microSparkline(trendSeriesFor(r.key)) + '</span>'
+      : '<span class="cp-nodata">no daily signal</span>');
+    const rowClick = notUsing > 0 ? ' onclick="showCopilotAppGap(' + escHtml(JSON.stringify(r.key)) + ')" style="cursor:pointer" data-tip="' + notUsing + ' holder(s) with no ' + escHtml(r.label) + ' activity &mdash; click to view"' : '';
+    return '<div class="cp-mx-row"' + rowClick + '>'
+      + '<div class="cp-mx-app">' + escHtml(r.label) + '</div>'
+      + '<div class="cp-mx-reach"><div class="bd-track"><div class="bd-fill" style="width:' + w + '%;background:linear-gradient(90deg,var(--p-purple),var(--p-teal))"></div></div><div class="cp-mx-reachn">' + r.reach + '/' + d.total + '</div></div>'
+      + '<div class="cp-mx-depthn">' + depthCell + '</div>'
+      + '<div class="cp-mx-spark">' + sparkCell + '</div>'
+      + '</div>';
+  }).join('');
+
+  box.innerHTML = '<div class="card">'
+    + '<h3>App Penetration &amp; Daily Depth<span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">across ' + d.total + ' holder(s)</span></h3>'
+    + '<div class="cp-eyebrow" style="margin:8px 0 10px">A long reach bar next to a small depth number is the finding: tried once, not sticky.</div>'
+    + gradientDefs
+    + '<div class="cp-mx-head"><div>App</div><div>Penetration &mdash; ever used, 90d</div><div style="text-align:right">Depth &mdash; avg/day</div><div>7-day trend</div></div>'
+    + rowsHtml
+    + '</div>';
+}
 
 // Full trend graph for one tile in a modal: bold 7-day average + faint daily line,
 // date ticks, hover tooltip. The tenant-wide ('ALL') graph keeps the enabled-seats

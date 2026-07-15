@@ -406,6 +406,67 @@ Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
     }
 }
 
+Describe 'M365-Heatmap.ps1 -- Copilot App Penetration & Daily Depth matrix (Zone 3)' {
+    It 'Keeps all 8 App Penetration bars, with reach bar width matching the /total label (D2/W5 fix)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'matrix-bars')
+        $html | Should -BeLike '*id="copilot-matrix-section"*'
+        $html | Should -BeLike '*function renderCopilotMatrix()*'
+        $html | Should -BeLike '*renderCopilotMatrix();*' -Because 'the bootstrap IIFE must call the new renderer'
+        $fnBody = [regex]::Match($html, 'function renderCopilotMatrix\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'TREND_APPS\.map' -Because 'TREND_APPS is the single source of truth for the 8-app list -- no separate/duplicated app list'
+        $fnBody | Should -Match 'r\.reach / d\.total \* 100' -Because 'W5 fix: bar width must equal holders/total, not holders/maxApp'
+        $fnBody | Should -Not -Match 'Math\.max\(\.\.\.appList\.map' -Because 'the old top-app-scaled bar width is gone'
+    }
+
+    It 'Uses CSS variables for the reach bar gradient, not the pre-existing hardcoded hex (light-theme fix)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'matrix-theming')
+        $fnBody = [regex]::Match($html, 'function renderCopilotMatrix\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'var\(--p-purple\),var\(--p-teal\)' -Because 'hardcoded #48349a/#3ddad7 does not adapt in light theme'
+        $fnBody | Should -Not -Match '#48349a'
+    }
+
+    It 'Shows a micro-sparkline only for apps carrying real daily signal, "not measured" when depth is unmeasured (W4/RC2 discipline)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'matrix-signal')
+        $fnBody = [regex]::Match($html, 'function renderCopilotMatrix\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'SIGNAL_MIN' -Because 'a fixed avg/day floor decides whether a sparkline carries real signal'
+        $fnBody | Should -Match 'not measured' -Because 'RC2 discipline: unmeasured depth must not render as a confirmed zero'
+        $fnBody | Should -Match 'no daily signal'
+    }
+
+    It 'Wires each row to the who-is-not-using drill-down, and signal rows to the per-app trend modal' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'matrix-wiring')
+        $fnBody = [regex]::Match($html, 'function renderCopilotMatrix\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'showCopilotAppGap' -Because 'row click still reaches the existing who-is-not-using drill-down'
+        $fnBody | Should -Match 'showCopilotTrendModal' -Because 'the sparkline is the new entry point into the per-app deep-dive (old tiles are gone)'
+        $fnBody | Should -Match 'stopPropagation' -Because 'the sparkline click must not also fire the row-level showCopilotAppGap'
+    }
+
+    It 'Does not render depth-only apps with a false zero when the trend embed lacks per-app columns' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $trend = @(
+            [PSCustomObject][ordered]@{ 'Report Date' = '20/07/2026'; 'Any App Enabled Users' = 55; 'Any App Active Users' = 13 }
+            [PSCustomObject][ordered]@{ 'Report Date' = '21/07/2026'; 'Any App Enabled Users' = 55; 'Any App Active Users' = 14 }
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'matrix-oldschema') -TrendRows $trend
+        $fnBody = [regex]::Match($html, 'function renderCopilotMatrix\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'hasDepth' -Because 'the reach column must still render (from COPILOT_ROI.apps) even when depth is unavailable'
+    }
+
+    It 'Leaves the deep-dive modal''s per-app-vs-ALL scaling logic untouched (D3: modal keeps the full ceiling view)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $trend = @(1..8 | ForEach-Object { New-CopilotTrendRow -Date ('{0:d2}/07/2026' -f $_) -Enabled 50 -Active (10 + $_) -Teams $_ -Chat (2 * $_) })
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'modal-untouched') -TrendRows $trend
+        $html | Should -BeLike '*function showCopilotTrendModal*'
+        $html | Should -BeLike '*All Copilot apps*'
+        $modalBody = [regex]::Match($html, 'function showCopilotTrendModal\(appKey\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $modalBody | Should -Match 'isAll \? Math\.max\(1, \.\.\.enabled, \.\.\.series\) : Math\.max\(1, \.\.\.series\)' -Because 'the ALL view keeps the enabled ceiling to scale; per-app views scale to their own series'
+    }
+}
+
 Describe 'M365-Heatmap.ps1 -- Parse-Decimal negative-European handling (audit #10)' {
     It 'Parses a negative European amount correctly (no 100x error) in the headline KPI' {
         # -114,96 must parse as -114.96, not -11496. With a +500 row the headline nets to 385.
