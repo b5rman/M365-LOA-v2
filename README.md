@@ -543,7 +543,24 @@ App registration\
 
 ## Version
 
-Current: **v0.9.30**
+Current: **v0.9.31**
+
+### v0.9.31 — Copilot Adoption tab redesigned: honest verdict, inline trend, reach+depth matrix
+
+The Copilot Adoption tab now leads with a hero verdict band stating the honest headline —
+**"active on a typical day"** — directly beside the softer "ever used" figure, so the two no
+longer read as one flattering stat. The 90-day trend chart is inline on the page again (no
+longer hidden behind a per-app tile click introduced in v0.9.29): it scales to the real daily
+activity so the line reads clearly, with the enabled-seat count shown as an "owned vs. used"
+callout instead of a chart line, and weekend day-columns shaded so the weekday/weekend
+sawtooth reads as explained rather than random noise. The App Penetration bars are unchanged
+in place — all 8 apps, same styling — now paired with a daily-depth column and a signal-gated
+sparkline, resolving the previous tab's contradiction between the penetration bars (breadth)
+and the separate per-app tile grid (depth): a long reach bar next to a small depth number is
+now the finding itself ("tried once, not sticky"), not a confusing mismatch. The full 90-day
+history and per-app deep-dive remain one click away via the retained modal. Also fixes a
+pre-existing bug where the App Penetration bar color was hardcoded instead of theme-aware, so
+it now adapts correctly in light mode.
 
 ### v0.9.30 — Light/dark theme toggle for the HTML reports
 
