@@ -30,6 +30,11 @@
 .PARAMETER HtmlOutput
     Path for the generated HTML file.
 
+.PARAMETER ReportPeriod
+    The audit's Graph report window token (e.g. D30/D90/D180), matching M365-LOA-v08.ps1's own -ReportPeriod.
+    Drives the Copilot Adoption tab's window labels (e.g. "Ever used (30d)") so they never claim 90d on a
+    non-default run. Defaults to D90 (this script's historical implicit assumption).
+
 .EXAMPLE
     .\M365-Heatmap.ps1
     .\M365-Heatmap.ps1 -OutputFolder "C:\Reports\Contoso"
@@ -40,7 +45,8 @@ param(
     [string]$OutputFolder = ".\output",
     [string]$ReportCsv   = "",
     [string]$SummaryCsv  = "",
-    [string]$HtmlOutput  = ""
+    [string]$HtmlOutput  = "",
+    [string]$ReportPeriod = "D90"
 )
 
 Set-StrictMode -Version 2
@@ -1026,6 +1032,12 @@ $skuInventoryJs = @($skuInvRows | ForEach-Object {
 })
 $jsSkuInventory = To-JsonString $skuInventoryJs
 
+# ── Copilot Adoption tab window label -- derived from the audit's real -ReportPeriod
+# (KEEP-IN-SYNC with OutputWriter.psm1's $cpcPeriodLabel, the established idiom for this
+# exact problem class in this repo) so "Ever used (Nd)" etc. never claims 90d on a
+# non-default run. Falls back to 90d for an unrecognized token, matching that idiom.
+$copilotPeriodLabel = if ($ReportPeriod -match '^[Dd](\d+)$') { "$($Matches[1])d" } else { "90d" }
+
 $jsTopUsers  = To-JsonString $topUsers
 $jsSkuData   = To-JsonString $skuJs
 $jsTileData  = To-JsonString $tileData
@@ -1562,6 +1574,7 @@ const GROUPS    = $jsGroups;
 const ALL_CATS  = $jsAllCats;
 const SUB_ALERTS = $jsSubAlerts;
 const SKU_INVENTORY = $jsSkuInventory;
+const COPILOT_PERIOD_LABEL = '$copilotPeriodLabel';
 const DEPTS      = $jsDepts;
 const COPILOT_ROI = $jsCopilotRoi;
 const CP_HOLDERS  = $jsCpHolders;
@@ -1850,7 +1863,7 @@ function renderCopilotHero() {
   const typicalPct = (stats && stats.enabledNow > 0) ? Math.round(stats.avgLast / stats.enabledNow * 100) : null;
   const isWideShallow = canVerdict && everPct >= 80 && typicalPct !== null && typicalPct < 30;
 
-  let kpiHtml = kpi('Ever used (90d)', everPct + '%', d.active + ' of ' + d.total + ' touched it once');
+  let kpiHtml = kpi('Ever used (' + COPILOT_PERIOD_LABEL + ')', everPct + '%', d.active + ' of ' + d.total + ' touched it once');
   if (stats && stats.enabledNow > 0) {
     const enabledDelta = stats.enabledNow - stats.enabledFirst;
     // Peak week renders only when a true 7-day window exists (n>=7) -- a window
@@ -2111,7 +2124,7 @@ function renderCopilotMatrix() {
   box.innerHTML = '<div class="card">'
     + '<h3>App Penetration &amp; Daily Depth<span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">across ' + d.total + ' holder(s)</span></h3>'
     + gradientDefs
-    + '<div class="cp-mx-head"><div>App</div><div>Penetration &mdash; ever used, 90d</div><div style="text-align:right">Depth &mdash; avg/day</div><div>7-day trend</div></div>'
+    + '<div class="cp-mx-head"><div>App</div><div>Penetration &mdash; ever used, ' + COPILOT_PERIOD_LABEL + '</div><div style="text-align:right">Depth &mdash; avg/day</div><div>7-day trend</div></div>'
     + rowsHtml
     + '</div>';
 }
@@ -2222,7 +2235,7 @@ function showCopilotAppGap(appName) {
   clearBackState();
   const displayName = appName === 'Chat' ? 'Copilot Chat' : appName;
   let html = '<h2 style="color:var(--p-teal);margin-bottom:4px">No Copilot ' + escHtml(displayName) + ' Activity</h2>';
-  html += '<div style="color:var(--text-secondary);font-size:13px;margin-bottom:16px">' + notUsing.length + ' of ' + CP_HOLDERS.length + ' Copilot holder(s) have no Copilot ' + escHtml(displayName) + ' activity in D90</div>';
+  html += '<div style="color:var(--text-secondary);font-size:13px;margin-bottom:16px">' + notUsing.length + ' of ' + CP_HOLDERS.length + ' Copilot holder(s) have no Copilot ' + escHtml(displayName) + ' activity in ' + COPILOT_PERIOD_LABEL + '</div>';
   html += '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)"><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Name</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Department</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Active In</th></tr></thead><tbody>';
   notUsing.sort((a,b) => (a.Name||'').localeCompare(b.Name||'')).forEach(u => {
     const activeIn = u.CpApps ? escHtml(u.CpApps).replace(/;\s*/g, ' - ') : '<span style="color:var(--text-dim)">None</span>';

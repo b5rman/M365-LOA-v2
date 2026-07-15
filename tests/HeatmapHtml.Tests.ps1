@@ -45,7 +45,7 @@ BeforeAll {
     }
 
     function script:Invoke-Heatmap {
-        param([array]$Rows, [string]$Folder, [string]$Ts = '20990101_000000', [array]$SummaryRows, [array]$TrendRows, [array]$SkuInvRows)
+        param([array]$Rows, [string]$Folder, [string]$Ts = '20990101_000000', [array]$SummaryRows, [array]$TrendRows, [array]$SkuInvRows, [string]$ReportPeriod)
         New-Item -ItemType Directory -Path $Folder -Force | Out-Null
         $csv = Join-Path $Folder "M365_LicenseOptimization_$Ts.csv"
         $Rows | Export-Csv -Path $csv -NoTypeInformation -Encoding UTF8
@@ -61,7 +61,11 @@ BeforeAll {
             $skuCsv = Join-Path $Folder "M365_SkuInventory_$Ts.csv"
             $SkuInvRows | Export-Csv -Path $skuCsv -NoTypeInformation -Encoding UTF8
         }
-        & $script:scriptPath -OutputFolder $Folder *> $null
+        if ($ReportPeriod) {
+            & $script:scriptPath -OutputFolder $Folder -ReportPeriod $ReportPeriod *> $null
+        } else {
+            & $script:scriptPath -OutputFolder $Folder *> $null
+        }
         $html = Get-ChildItem $Folder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1
         if (-not $html) { throw 'heatmap produced no HTML file' }
         return (Get-Content $html.FullName -Raw)
@@ -451,7 +455,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
         $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
         $fnBody | Should -Match 'Active on a typical day' -Because 'the honest daily-utilization number must be the focal KPI'
         $fnBody | Should -Match "(?s)kpi\('Active on a typical day'.*?'good'\)" -Because 'D4: the focal number renders in the report''s teal "good" treatment'
-        $fnBody | Should -Match 'Ever used \(90d\)' -Because 'the softer breadth figure stays visible, just demoted'
+        $fnBody | Should -Match "Ever used \(' \+ COPILOT_PERIOD_LABEL \+ '\)" -Because 'the softer breadth figure stays visible, just demoted, labeled with the real -ReportPeriod not a hardcoded 90d'
         $fnBody | Should -Match 'Peak week' -Because 'weekday/weekend collapse was replaced with the tenant''s own best 7-day stretch (irrelevant/misleading for shift-work tenants, per Bruno)'
         $fnBody | Should -Match "(?s)kpi\('Peak week'.*?'good'\)" -Because 'Peak week is an aspirational ceiling stat, not a warning -- it uses .kpi.good like the typical-day KPI, not .kpi.alert'
     }
@@ -904,5 +908,38 @@ Describe 'M365-Heatmap.ps1 -- License Inventory (Licenses & Subscriptions tab)' 
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'inv-absent')
         # [] is a wildcard character class, so pin via literal Contains instead of -BeLike
         $html.Contains('const SKU_INVENTORY = []') | Should -BeTrue
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- Copilot period labels follow the real -ReportPeriod (not hardcoded 90d/D90)' {
+    It 'Renders "90d"/"D90" for the default D90 period across all three window-labeled sites' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'period-default')
+        $heroBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $heroBody | Should -Match "Ever used \(' \+ COPILOT_PERIOD_LABEL \+ '\)" -Because 'the hero KPI label must be built from the real period, not the literal string 90d'
+        $matrixBody = [regex]::Match($html, 'function renderCopilotMatrix\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $matrixBody | Should -Match 'ever used, ''\s*\+\s*COPILOT_PERIOD_LABEL' -Because 'the matrix header must use the real period'
+        $html | Should -BeLike "*const COPILOT_PERIOD_LABEL = '90d';*"
+    }
+
+    It 'Renders "30d" (not 90d) throughout when the audit ran with -ReportPeriod D30' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'period-d30') -ReportPeriod 'D30'
+        $html | Should -BeLike "*const COPILOT_PERIOD_LABEL = '30d';*"
+        $html | Should -Not -BeLike '*const COPILOT_PERIOD_LABEL = ''90d'';*'
+    }
+
+    It 'Falls back to "90d" for an unrecognized -ReportPeriod value (never a garbage label)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'period-garbage') -ReportPeriod 'lifetime'
+        $html | Should -BeLike "*const COPILOT_PERIOD_LABEL = '90d';*"
+    }
+
+    It 'The app-gap modal uses the real period label, not a hardcoded D90 token' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'period-modal') -ReportPeriod 'D30'
+        $html | Should -Not -BeLike '*activity in D90*' -Because 'the literal D90 token must not survive on a D30 run'
+        $fnBody = [regex]::Match($html, 'function showCopilotAppGap\([^)]*\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'COPILOT_PERIOD_LABEL' -Because 'the modal must reference the real period, not a literal token'
     }
 }
