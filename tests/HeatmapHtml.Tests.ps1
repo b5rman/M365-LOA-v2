@@ -230,13 +230,26 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
         @($parsed).Count | Should -Be 0
     }
 
-    It 'Defines dedicated containers for all three Copilot Adoption zones' {
+    It 'Defines dedicated containers for all three Copilot Adoption zones, matrix above trend' {
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-container')
         $html | Should -BeLike '*id="copilot-hero-section"*'
         $html | Should -BeLike '*id="copilot-trend-section"*'
         $html | Should -BeLike '*id="copilot-matrix-section"*'
         $html | Should -BeLike '*function renderCopilotTrendChart()*'
+        # Tab refinements (2026-07-15): App Penetration & Daily Depth sits ABOVE the
+        # 90-day trend chart -- pin the container order (hero -> matrix -> trend).
+        $heroIdx   = $html.IndexOf('id="copilot-hero-section"')
+        $matrixIdx = $html.IndexOf('id="copilot-matrix-section"')
+        $trendIdx  = $html.IndexOf('id="copilot-trend-section"')
+        $heroIdx   | Should -BeLessThan $matrixIdx
+        $matrixIdx | Should -BeLessThan $trendIdx
+    }
+
+    It 'Matrix no longer renders the "tried once, not sticky" subtitle' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-container2')
+        $html | Should -Not -BeLike '*tried once, not sticky*'
     }
 
     It 'No longer claims Copilot adoption uses a beta endpoint (migrated to v1.0)' {

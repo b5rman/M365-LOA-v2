@@ -1489,8 +1489,8 @@ $(if ($kpiCompCost -gt 0) {
 <!-- TAB 7: COPILOT ADOPTION & ROI -->
 <div class="panel" id="panel-7">
   <div id="copilot-hero-section"></div>
-  <div id="copilot-trend-section"></div>
   <div id="copilot-matrix-section"></div>
+  <div id="copilot-trend-section"></div>
 </div>
 
 <script>
@@ -1990,7 +1990,6 @@ function renderCopilotMatrix() {
 
   box.innerHTML = '<div class="card">'
     + '<h3>App Penetration &amp; Daily Depth<span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">across ' + d.total + ' holder(s)</span></h3>'
-    + '<div class="cp-eyebrow" style="margin:8px 0 10px">A long reach bar next to a small depth number is the finding: tried once, not sticky.</div>'
     + gradientDefs
     + '<div class="cp-mx-head"><div>App</div><div>Penetration &mdash; ever used, 90d</div><div style="text-align:right">Depth &mdash; avg/day</div><div>7-day trend</div></div>'
     + rowsHtml
