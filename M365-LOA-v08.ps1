@@ -626,7 +626,7 @@ if (-not $NoHeatmap) {
     if (Test-Path $heatmapScript) {
         Write-Host "  Generating heatmap dashboard ..." -ForegroundColor DarkGreen
         try {
-            & $heatmapScript -OutputFolder $OutputFolder
+            & $heatmapScript -OutputFolder $OutputFolder -ReportPeriod $ReportPeriod
             Write-Log "Heatmap generated successfully"
         } catch {
             Write-Log "Heatmap generation failed" -Level WARN -ErrorRecord $_

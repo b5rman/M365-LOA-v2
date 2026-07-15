@@ -45,7 +45,7 @@ BeforeAll {
     }
 
     function script:Invoke-Heatmap {
-        param([array]$Rows, [string]$Folder, [string]$Ts = '20990101_000000', [array]$SummaryRows, [array]$TrendRows, [array]$SkuInvRows)
+        param([array]$Rows, [string]$Folder, [string]$Ts = '20990101_000000', [array]$SummaryRows, [array]$TrendRows, [array]$SkuInvRows, [string]$ReportPeriod)
         New-Item -ItemType Directory -Path $Folder -Force | Out-Null
         $csv = Join-Path $Folder "M365_LicenseOptimization_$Ts.csv"
         $Rows | Export-Csv -Path $csv -NoTypeInformation -Encoding UTF8
@@ -61,7 +61,11 @@ BeforeAll {
             $skuCsv = Join-Path $Folder "M365_SkuInventory_$Ts.csv"
             $SkuInvRows | Export-Csv -Path $skuCsv -NoTypeInformation -Encoding UTF8
         }
-        & $script:scriptPath -OutputFolder $Folder *> $null
+        if ($ReportPeriod) {
+            & $script:scriptPath -OutputFolder $Folder -ReportPeriod $ReportPeriod *> $null
+        } else {
+            & $script:scriptPath -OutputFolder $Folder *> $null
+        }
         $html = Get-ChildItem $Folder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1
         if (-not $html) { throw 'heatmap produced no HTML file' }
         return (Get-Content $html.FullName -Raw)
@@ -451,7 +455,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
         $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
         $fnBody | Should -Match 'Active on a typical day' -Because 'the honest daily-utilization number must be the focal KPI'
         $fnBody | Should -Match "(?s)kpi\('Active on a typical day'.*?'good'\)" -Because 'D4: the focal number renders in the report''s teal "good" treatment'
-        $fnBody | Should -Match 'Ever used \(90d\)' -Because 'the softer breadth figure stays visible, just demoted'
+        $fnBody | Should -Match "Ever used \(' \+ COPILOT_PERIOD_LABEL \+ '\)" -Because 'the softer breadth figure stays visible, just demoted, labeled with the real -ReportPeriod not a hardcoded 90d'
         $fnBody | Should -Match 'Peak week' -Because 'weekday/weekend collapse was replaced with the tenant''s own best 7-day stretch (irrelevant/misleading for shift-work tenants, per Bruno)'
         $fnBody | Should -Match "(?s)kpi\('Peak week'.*?'good'\)" -Because 'Peak week is an aspirational ceiling stat, not a warning -- it uses .kpi.good like the typical-day KPI, not .kpi.alert'
     }
@@ -904,5 +908,169 @@ Describe 'M365-Heatmap.ps1 -- License Inventory (Licenses & Subscriptions tab)' 
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'inv-absent')
         # [] is a wildcard character class, so pin via literal Contains instead of -BeLike
         $html.Contains('const SKU_INVENTORY = []') | Should -BeTrue
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- Copilot period labels follow the real -ReportPeriod (not hardcoded 90d/D90)' {
+    It 'Renders "90d"/"D90" for the default D90 period across all three window-labeled sites' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'period-default')
+        $heroBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $heroBody | Should -Match "Ever used \(' \+ COPILOT_PERIOD_LABEL \+ '\)" -Because 'the hero KPI label must be built from the real period, not the literal string 90d'
+        $matrixBody = [regex]::Match($html, 'function renderCopilotMatrix\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $matrixBody | Should -Match 'ever used, ''\s*\+\s*COPILOT_PERIOD_LABEL' -Because 'the matrix header must use the real period'
+        $html | Should -BeLike "*const COPILOT_PERIOD_LABEL = '90d';*"
+    }
+
+    It 'Renders "30d" (not 90d) throughout when the audit ran with -ReportPeriod D30' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'period-d30') -ReportPeriod 'D30'
+        $html | Should -BeLike "*const COPILOT_PERIOD_LABEL = '30d';*"
+        $html | Should -Not -BeLike '*const COPILOT_PERIOD_LABEL = ''90d'';*'
+    }
+
+    It 'Falls back to "90d" for an unrecognized -ReportPeriod value (never a garbage label)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'period-garbage') -ReportPeriod 'lifetime'
+        $html | Should -BeLike "*const COPILOT_PERIOD_LABEL = '90d';*"
+    }
+
+    It 'The app-gap modal uses the real period label, not a hardcoded D90 token' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'period-modal') -ReportPeriod 'D30'
+        $html | Should -Not -BeLike '*activity in D90*' -Because 'the literal D90 token must not survive on a D30 run'
+        $fnBody = [regex]::Match($html, 'function showCopilotAppGap\([^)]*\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'COPILOT_PERIOD_LABEL' -Because 'the modal must reference the real period, not a literal token'
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- expanded hero verdict (beyond the single wide-shallow pattern)' {
+    It 'Defines all four new verdict branches with their exact copy' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'verdict-branches')
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match "Strong, <span class=.cp-em.>everyday adoption</span>" -Because 'Healthy branch headline'
+        $fnBody | Should -Match "Fewer than half have <span class=.cp-em.>ever used it</span>" -Because 'Low-reach branch headline'
+        $fnBody | Should -Match "Adoption is <span class=.cp-em.>trending up</span>" -Because 'Growing branch headline'
+        $fnBody | Should -Match "Adoption is <span class=.cp-em.>trending down</span>" -Because 'Declining branch headline'
+        # Original wide-shallow branch preserved unchanged in name/gate
+        $fnBody | Should -Match 'isWideShallow = canVerdict && everPct >= 80 && typicalPct !== null && typicalPct < 30'
+    }
+
+    It 'Removes the unverified per-app concentration claim from the wide-shallow branch' {
+        # The original copy asserted "concentrated in a few apps" -- data this function
+        # never inspects (per-app breakdown only exists in Zone 3/renderCopilotMatrix).
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'verdict-noapp')
+        $html | Should -Not -BeLike '*concentrated in a few apps*'
+    }
+
+    It 'Uses round, principled thresholds (50% Healthy floor, 50% Low-reach ceiling, 25% trend change)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'verdict-thresholds')
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'isHealthy = canVerdict && typicalPct !== null && typicalPct >= 50'
+        $fnBody | Should -Match 'isLowReach = canVerdictReach && d\.measured && everPct < 50' -Because 'also requires the usage report to have been measured (cubic PR #74 follow-up)'
+        $fnBody | Should -Match 'trendChange >= 0\.25'
+        $fnBody | Should -Match 'trendChange <= -0\.25'
+    }
+
+    It 'Low-reach is decoupled from the trend-history floor (fires even when trend data is thin/absent)' {
+        # everPct/d.total/d.active come entirely from the per-user usage snapshot, a
+        # DIFFERENT report from the one backing typicalPct/canVerdict -- the trend
+        # collector has its own independent failure history (PR #67: silently 400ing
+        # for weeks). Gating the single most actionable Copilot finding (majority-
+        # unused licenses) behind trend-report history would suppress it on exactly
+        # the runs most likely to lack that history, like a tenant's first-ever audit.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'verdict-lowreach-decoupled')
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'canVerdictReach = d\.total >= 5' -Because 'Low-reach must use its own gate, independent of stats/trend availability'
+        $fnBody | Should -Not -Match 'isLowReach = canVerdict &&' -Because 'Low-reach must NOT require the full trend-history-dependent canVerdict floor'
+    }
+
+    It 'Low-reach names the real -ReportPeriod window, not a hardcoded 90 days' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'verdict-lowreach-period')
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match "in the last ' \+ COPILOT_PERIOD_LABEL" -Because 'the low-reach copy must not hardcode 90 days like the field it was designed to avoid repeating'
+        $fnBody | Should -Not -Match 'show no recorded use at all in the last 90 days' -Because 'no hardcoded 90-day literal'
+    }
+
+    It 'Guards trend branches with an absolute-magnitude floor (a 1-2 user blip must not read as a meaningful trend)' {
+        # Mirrors renderCopilotMatrix's own SIGNAL_MIN=2.0 convention for the identical
+        # problem class: a purely RELATIVE change (e.g. 1 -> 2 users = +100%) must not
+        # alone qualify as a "meaningful" trend worth a headline claim.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'verdict-trend-magnitude')
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'HERO_SIGNAL_MIN = 2\.0'
+        $fnBody | Should -Match 'trendMagnitudeOk = !!stats && Math\.max\(trendBase, stats\.avgLast\) >= HERO_SIGNAL_MIN'
+        $fnBody | Should -Match 'isGrowing = canVerdict && trendMagnitudeOk && trendChange >= 0\.25'
+        $fnBody | Should -Match 'isDeclining = canVerdict && trendMagnitudeOk && trendBase > 0 && trendChange <= -0\.25'
+    }
+
+    It 'Guards trend calculation against divide-by-zero (a zero first-window base must not throw or produce NaN)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'verdict-trend-divzero')
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'trendBase > 0 \? \(stats\.avgLast - trendBase\) / trendBase : \(stats\.avgLast > 0 \? Infinity : 0\)' -Because 'a zero base with zero avgLast must resolve to 0 (no real trend), not NaN'
+    }
+
+    It 'Preserves the neutral fallback and the existing n>=14/total>=5 confidence floor for the level branches' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $trend = @(1..5 | ForEach-Object { New-CopilotTrendRow -Date ('0{0}/07/2026' -f $_) -Enabled 55 -Active 45 })
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'verdict-neutral-floor') -TrendRows $trend
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'Copilot adoption at a glance' -Because 'a 5-day window must still fall back to neutral even though 45/55=82% would trip isHealthy''s 50% floor'
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- Copilot verdict correctness (cubic PR #74 follow-up)' {
+    It 'typicalPct divides by the enabled-seat average over the SAME trailing window, not the last day''s count' {
+        # Same denominator-discipline bug class as the earlier peakPct/peakWeekPct fixes:
+        # avgLast is a WINDOWED average of active users; dividing it by enabledNow (a
+        # single day's count) silently mis-states the percentage whenever seat count
+        # changed across the window -- which can incorrectly trip/miss the new 50%
+        # Healthy threshold (cubic catch).
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'typicalpct-denominator')
+        $statsBody = [regex]::Match($html, 'function copilotTrendStats\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $statsBody | Should -Match 'enabledAvgLast\s*=\s*trendAvg\(enabled\.slice\(-win\)\)' -Because 'the stats helper must expose the SAME-window enabled-seat average'
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'stats\.avgLast / stats\.enabledAvgLast' -Because 'typicalPct must divide by the windowed enabled average, not enabledNow'
+        $fnBody | Should -Not -Match 'stats\.avgLast / stats\.enabledNow' -Because 'the old mismatched-window denominator must be gone'
+    }
+
+    It 'The "Active on a typical day" KPI displays the same windowed seat average it computed the percentage from' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'typicalpct-display')
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match "Math\.round\(stats\.enabledAvgLast\) \+ ' seats" -Because 'the displayed "X of Y seats" ratio must match the percentage it visually sits next to, not silently disagree with it'
+    }
+
+    It 'Low-reach is suppressed when the Copilot usage report was unmeasured this run (RC2 discipline: unmeasured must not read as confirmed non-adoption)' {
+        # A failed Copilot usage download makes every holder's $copilotActive false --
+        # indistinguishable from genuine non-use -- which without a guard would make
+        # everPct read near-0% and confidently assert "Fewer than half have ever used
+        # it" on data that was never actually measured (cubic P1 catch, the exact RC2
+        # bug class 100-CopilotAdoption.ps1 already guards against for its OWN text).
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Licenses 'Microsoft_365_Copilot' `
+                -Recommendation 'Microsoft 365 Copilot (26,00 EUR/mo) assigned and zero M365 workload activity, but the Copilot usage report was unavailable this run -- Copilot activity could not be measured. Verify Copilot usage before reclaiming. Annual cost: 312,00 EUR')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'lowreach-unmeasured')
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'isLowReach = canVerdictReach && d\.measured && everPct < 50' -Because 'Low-reach must require the tenant-wide Copilot usage report to have actually been measured'
+        $html | Should -BeLike '*"measured":false*' -Because 'the PS side must detect the unmeasured-usage signature text and embed it as false'
+    }
+
+    It 'Low-reach still fires normally when Copilot usage genuinely was measured (no false suppression)' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Licenses 'Microsoft_365_Copilot' `
+                -Recommendation 'Microsoft 365 Copilot (26,00 EUR/mo) assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Savings: 26,00 EUR/mo (312,00 EUR/yr).')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'lowreach-measured')
+        $html | Should -BeLike '*"measured":true*'
     }
 }

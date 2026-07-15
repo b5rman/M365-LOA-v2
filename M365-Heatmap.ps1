@@ -30,6 +30,11 @@
 .PARAMETER HtmlOutput
     Path for the generated HTML file.
 
+.PARAMETER ReportPeriod
+    The audit's Graph report window token (e.g. D30/D90/D180), matching M365-LOA-v08.ps1's own -ReportPeriod.
+    Drives the Copilot Adoption tab's window labels (e.g. "Ever used (30d)") so they never claim 90d on a
+    non-default run. Defaults to D90 (this script's historical implicit assumption).
+
 .EXAMPLE
     .\M365-Heatmap.ps1
     .\M365-Heatmap.ps1 -OutputFolder "C:\Reports\Contoso"
@@ -40,7 +45,8 @@ param(
     [string]$OutputFolder = ".\output",
     [string]$ReportCsv   = "",
     [string]$SummaryCsv  = "",
-    [string]$HtmlOutput  = ""
+    [string]$HtmlOutput  = "",
+    [string]$ReportPeriod = "D90"
 )
 
 Set-StrictMode -Version 2
@@ -992,6 +998,17 @@ foreach ($ch in $copilotHolders) {
     }
 }
 
+# Was the Copilot usage report actually measured this run? A failed download makes
+# every holder's per-user usage row absent, which reads identically to genuine zero
+# usage (100-CopilotAdoption.ps1's own $copilotMeasured gate exists for exactly this
+# -- audit #8). The heatmap is a standalone CSV-reading post-processor with no access
+# to $tenant.AvailableData, so it detects the failure via that scenario's own unique
+# fallback wording, which fires tenant-wide whenever the report was unavailable
+# (RECLAIM's unmeasured branch): a false here must not let the hero verdict assert a
+# confident "majority unused" finding on data that was never actually collected
+# (cubic PR #74 catch).
+$copilotUsageMeasured = -not (@($copilotHolders) | Where-Object { $_.'Recommendation' -match 'Copilot usage report was unavailable this run' } | Select-Object -First 1)
+
 $copilotRoiData = [PSCustomObject]@{
     total     = $copilotHolders.Count
     active    = if ($copilotRoi.ContainsKey('Active Users (Copilot usage detected)')) { [int]$copilotRoi['Active Users (Copilot usage detected)'] } else { 0 }
@@ -999,6 +1016,7 @@ $copilotRoiData = [PSCustomObject]@{
     reclaim   = if ($copilotRoi.ContainsKey('Reclaim (zero Copilot, zero M365)'))    { [int]$copilotRoi['Reclaim (zero Copilot, zero M365)'] }    else { 0 }
     annualInvestment = $copilotAnnualInvestment
     apps      = $cpAppStats
+    measured  = $copilotUsageMeasured
 }
 
 # ── License Inventory rows (complete estate for the Licenses & Subscriptions tab) ──
@@ -1025,6 +1043,12 @@ $skuInventoryJs = @($skuInvRows | ForEach-Object {
     }
 })
 $jsSkuInventory = To-JsonString $skuInventoryJs
+
+# ── Copilot Adoption tab window label -- derived from the audit's real -ReportPeriod
+# (KEEP-IN-SYNC with OutputWriter.psm1's $cpcPeriodLabel, the established idiom for this
+# exact problem class in this repo) so "Ever used (Nd)" etc. never claims 90d on a
+# non-default run. Falls back to 90d for an unrecognized token, matching that idiom.
+$copilotPeriodLabel = if ($ReportPeriod -match '^[Dd](\d+)$') { "$($Matches[1])d" } else { "90d" }
 
 $jsTopUsers  = To-JsonString $topUsers
 $jsSkuData   = To-JsonString $skuJs
@@ -1562,6 +1586,7 @@ const GROUPS    = $jsGroups;
 const ALL_CATS  = $jsAllCats;
 const SUB_ALERTS = $jsSubAlerts;
 const SKU_INVENTORY = $jsSkuInventory;
+const COPILOT_PERIOD_LABEL = '$copilotPeriodLabel';
 const DEPTS      = $jsDepts;
 const COPILOT_ROI = $jsCopilotRoi;
 const CP_HOLDERS  = $jsCpHolders;
@@ -1782,6 +1807,12 @@ function copilotTrendStats() {
   const avgLast = trendAvg(active.slice(-win));
   const avgFirst = trendAvg(active.slice(0, win));
   const enabledNow = enabled[n - 1], enabledFirst = enabled[0];
+  // Same-window enabled-seat average, paired with avgLast for the "typical day"
+  // percentage -- dividing a WINDOWED active average by a single day's enabled
+  // count (enabledNow) silently mis-states the figure whenever seat count changed
+  // across the window (same denominator-discipline bug class as the peakPct/
+  // peakWeekPct fixes below; cubic PR #74 catch).
+  const enabledAvgLast = trendAvg(enabled.slice(-win));
   let peakIdx = 0;
   active.forEach((v, i) => { if (v > active[peakIdx]) peakIdx = i; });
   const peak = active[peakIdx];
@@ -1820,7 +1851,7 @@ function copilotTrendStats() {
     peakWeekPct = peakWeekEnabledAvg > 0 ? Math.round(peakWeekAvg / peakWeekEnabledAvg * 100) : 0;
   }
   return {
-    data, n, active, enabled, win, avgLast, avgFirst, enabledNow, enabledFirst,
+    data, n, active, enabled, win, avgLast, avgFirst, enabledNow, enabledFirst, enabledAvgLast,
     peakIdx, peak, peakPct,
     peakWeekIdx, peakWeekStartIdx, peakWeekAvg, peakWeekEnabledAvg, peakWeekPct
   };
@@ -1847,10 +1878,66 @@ function renderCopilotHero() {
   // D6: only assert a directional verdict with enough history (n>=14) and enough
   // holders (total>=5) that the underlying percentages aren't single-digit noise.
   const canVerdict = !!stats && stats.n >= 14 && d.total >= 5;
-  const typicalPct = (stats && stats.enabledNow > 0) ? Math.round(stats.avgLast / stats.enabledNow * 100) : null;
+  // Divide by the SAME-window enabled-seat average (enabledAvgLast), not enabledNow
+  // (a single day's count) -- avgLast is itself a windowed average, and mismatching
+  // the two bases silently mis-states the percentage whenever seat count changed
+  // across the window (same denominator-discipline bug class as peakPct/peakWeekPct
+  // below; cubic PR #74 catch).
+  const typicalPct = (stats && stats.enabledAvgLast > 0) ? Math.round(stats.avgLast / stats.enabledAvgLast * 100) : null;
   const isWideShallow = canVerdict && everPct >= 80 && typicalPct !== null && typicalPct < 30;
 
-  let kpiHtml = kpi('Ever used (90d)', everPct + '%', d.active + ' of ' + d.total + ' touched it once');
+  // Ordered, mutually exclusive verdict buckets beyond the single wide-shallow
+  // pattern above -- first match wins. Every threshold is a round, principled cutoff
+  // (25%/30%/50%/80%), not tuned to one reference tenant, and every claim below is
+  // something the available inputs literally support -- no per-app or per-day claims
+  // (this function has no per-app data; see Zone 3 for that).
+  //
+  // Level (current state) is checked before trend (direction): the most actionable
+  // fact on a snapshot dashboard is WHERE adoption stands today, not which way it's
+  // moving. Healthy is checked before Low reach even though their gates read from
+  // different sources (typicalPct from the trend report, everPct from the per-user
+  // usage snapshot) -- a seat active today was necessarily active at some point in
+  // the last window, so typicalPct>=50 implies everPct>=50 in essentially every real
+  // case; this ordering only matters for the rare edge of heavy mid-window seat churn.
+  //
+  // Low reach is DELIBERATELY gated on d.total alone (not the full canVerdict floor):
+  // everPct/d.active/d.total come entirely from the per-user usage snapshot, a
+  // different, independently-collected report from the trend endpoint that backs
+  // typicalPct/canVerdict -- the trend collector has its own failure history (PR #67:
+  // silently 400ing for weeks) and requiring its 14-day history to unlock the single
+  // most actionable Copilot finding (majority-unused licenses) would silently
+  // suppress it on exactly the runs most likely to lack trend history, like a
+  // tenant's first-ever audit.
+  //
+  // It ALSO requires d.measured: a failed Copilot usage download makes every
+  // holder's own usage row absent, reading identically to genuine zero usage --
+  // without this guard a totally unmeasured tenant would confidently render
+  // "Fewer than half have ever used it" on data that was never actually collected
+  // (the same RC2 discipline 100-CopilotAdoption.ps1 already applies to its own
+  // COPILOT_RECLAIM text; cubic PR #74 catch).
+  const canVerdictReach = d.total >= 5;
+  const isHealthy = canVerdict && typicalPct !== null && typicalPct >= 50;
+  const isLowReach = canVerdictReach && d.measured && everPct < 50;
+
+  // Trend only fires in the remaining zone where level alone (Healthy/Wide-shallow/
+  // Low-reach) doesn't already tell a clear story. 25% relative change between the
+  // first and last "win"-day window average (win = min(30, floor(n/2)) -- up to 30
+  // days, shorter on a report under 60 days, e.g. 15 days on a D30 run; capped at 30
+  // regardless of how long the trend history is, so a long -ReportPeriod D180 run's
+  // middle months are not reflected here) is large enough to read as a real move,
+  // not day-to-day sawtooth noise. A magnitude floor (mirrors renderCopilotMatrix's
+  // own SIGNAL_MIN convention) additionally guards against a 1-to-2-user blip reading as a
+  // "meaningful" trend just because its RELATIVE change is large.
+  const HERO_SIGNAL_MIN = 2.0; // mirrors renderCopilotMatrix's own SIGNAL_MIN convention (function-local there too)
+  const trendBase = stats ? stats.avgFirst : 0;
+  const trendMagnitudeOk = !!stats && Math.max(trendBase, stats.avgLast) >= HERO_SIGNAL_MIN;
+  const trendChange = canVerdict && trendMagnitudeOk
+    ? (trendBase > 0 ? (stats.avgLast - trendBase) / trendBase : (stats.avgLast > 0 ? Infinity : 0))
+    : 0;
+  const isGrowing = canVerdict && trendMagnitudeOk && trendChange >= 0.25;
+  const isDeclining = canVerdict && trendMagnitudeOk && trendBase > 0 && trendChange <= -0.25;
+
+  let kpiHtml = kpi('Ever used (' + COPILOT_PERIOD_LABEL + ')', everPct + '%', d.active + ' of ' + d.total + ' touched it once');
   if (stats && stats.enabledNow > 0) {
     const enabledDelta = stats.enabledNow - stats.enabledFirst;
     // Peak week renders only when a true 7-day window exists (n>=7) -- a window
@@ -1864,7 +1951,7 @@ function renderCopilotHero() {
         stats.peakWeekPct + '% of seats avg &middot; ' + startDate + '&ndash;' + endDate, 'good');
     }
     kpiHtml = kpi('Active on a typical day', typicalPct + '%',
-        Math.round(stats.avgLast) + ' of ' + stats.enabledNow + ' seats &middot; ~' + stats.peakPct + '% on the peak day', 'good')
+        Math.round(stats.avgLast) + ' of ' + Math.round(stats.enabledAvgLast) + ' seats &middot; ~' + stats.peakPct + '% on the peak day', 'good')
       + kpiHtml
       + kpi('Enabled seats', stats.enabledNow,
         (enabledDelta === 0 ? 'unchanged' : (enabledDelta > 0 ? '+' + enabledDelta : String(enabledDelta))) + ' since ' + escHtml(stats.data[0].Date || ''))
@@ -1872,10 +1959,26 @@ function renderCopilotHero() {
       + peakWeekKpi;
   }
 
-  const verdictTitle = isWideShallow ? 'Wide reach, <span class="cp-em">shallow daily depth</span>' : 'Copilot adoption at a glance';
-  const verdictSub = isWideShallow
-    ? 'Almost every seat has tried Copilot, but real daily use is concentrated in a few apps and varies by day.'
-    : 'How Copilot license holders are using it, day to day.';
+  let verdictTitle, verdictSub;
+  if (isHealthy) {
+    verdictTitle = 'Strong, <span class="cp-em">everyday adoption</span>';
+    verdictSub = 'Most enabled seats are actively using Copilot on a typical day, not just trying it once.';
+  } else if (isWideShallow) {
+    verdictTitle = 'Wide reach, <span class="cp-em">shallow daily depth</span>';
+    verdictSub = 'Almost every seat has tried Copilot at least once, but only a minority are still using it on a typical day.';
+  } else if (isLowReach) {
+    verdictTitle = 'Fewer than half have <span class="cp-em">ever used it</span>';
+    verdictSub = 'Most Copilot licenses in this tenant show no recorded use at all in the last ' + COPILOT_PERIOD_LABEL + '.';
+  } else if (isGrowing) {
+    verdictTitle = 'Adoption is <span class="cp-em">trending up</span>';
+    verdictSub = 'Daily active use in the recent window is meaningfully higher than earlier in the period.';
+  } else if (isDeclining) {
+    verdictTitle = 'Adoption is <span class="cp-em">trending down</span>';
+    verdictSub = 'Daily active use in the recent window is meaningfully lower than earlier in the period.';
+  } else {
+    verdictTitle = 'Copilot adoption at a glance';
+    verdictSub = 'How Copilot license holders are using it, day to day.';
+  }
 
   const segments = [
     { label: 'Active', count: d.active, color: 'var(--p-teal)' },
@@ -2111,7 +2214,7 @@ function renderCopilotMatrix() {
   box.innerHTML = '<div class="card">'
     + '<h3>App Penetration &amp; Daily Depth<span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">across ' + d.total + ' holder(s)</span></h3>'
     + gradientDefs
-    + '<div class="cp-mx-head"><div>App</div><div>Penetration &mdash; ever used, 90d</div><div style="text-align:right">Depth &mdash; avg/day</div><div>7-day trend</div></div>'
+    + '<div class="cp-mx-head"><div>App</div><div>Penetration &mdash; ever used, ' + COPILOT_PERIOD_LABEL + '</div><div style="text-align:right">Depth &mdash; avg/day</div><div>7-day trend</div></div>'
     + rowsHtml
     + '</div>';
 }
@@ -2222,7 +2325,7 @@ function showCopilotAppGap(appName) {
   clearBackState();
   const displayName = appName === 'Chat' ? 'Copilot Chat' : appName;
   let html = '<h2 style="color:var(--p-teal);margin-bottom:4px">No Copilot ' + escHtml(displayName) + ' Activity</h2>';
-  html += '<div style="color:var(--text-secondary);font-size:13px;margin-bottom:16px">' + notUsing.length + ' of ' + CP_HOLDERS.length + ' Copilot holder(s) have no Copilot ' + escHtml(displayName) + ' activity in D90</div>';
+  html += '<div style="color:var(--text-secondary);font-size:13px;margin-bottom:16px">' + notUsing.length + ' of ' + CP_HOLDERS.length + ' Copilot holder(s) have no Copilot ' + escHtml(displayName) + ' activity in ' + COPILOT_PERIOD_LABEL + '</div>';
   html += '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)"><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Name</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Department</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Active In</th></tr></thead><tbody>';
   notUsing.sort((a,b) => (a.Name||'').localeCompare(b.Name||'')).forEach(u => {
     const activeIn = u.CpApps ? escHtml(u.CpApps).replace(/;\s*/g, ' - ') : '<span style="color:var(--text-dim)">None</span>';
