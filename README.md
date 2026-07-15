@@ -556,7 +556,8 @@ The one-line verdict at the top of the tab previously recognized only one adopti
 It now also recognizes strong, everyday adoption; broadly low reach (the license is largely
 unused — the single most actionable Copilot finding a tenant can have, and one that now stays
 hedged rather than asserted if the underlying usage data couldn't be measured this run); and
-usage trending up or down between the first and last 30 days of the audit window. The existing
+usage trending up or down between the first and last windows of up to 30 days each (shorter for
+a report shorter than 60 days — a D30 run compares two 15-day windows). The existing
 wide-reach/shallow-depth wording was also corrected to no longer claim usage is "concentrated
 in a few apps" — a detail this summary card doesn't measure — and the "active on a typical day"
 percentage now compares against the seat count averaged over that same window, rather than

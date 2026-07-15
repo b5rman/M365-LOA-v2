@@ -1921,11 +1921,12 @@ function renderCopilotHero() {
 
   // Trend only fires in the remaining zone where level alone (Healthy/Wide-shallow/
   // Low-reach) doesn't already tell a clear story. 25% relative change between the
-  // first and last 30-day window average (win caps at 30 regardless of how long the
-  // trend history is -- a long -ReportPeriod D180 run's middle months are not
-  // reflected here) is large enough to read as a real move, not day-to-day sawtooth
-  // noise. A magnitude floor (mirrors renderCopilotMatrix's own SIGNAL_MIN
-  // convention) additionally guards against a 1-to-2-user blip reading as a
+  // first and last "win"-day window average (win = min(30, floor(n/2)) -- up to 30
+  // days, shorter on a report under 60 days, e.g. 15 days on a D30 run; capped at 30
+  // regardless of how long the trend history is, so a long -ReportPeriod D180 run's
+  // middle months are not reflected here) is large enough to read as a real move,
+  // not day-to-day sawtooth noise. A magnitude floor (mirrors renderCopilotMatrix's
+  // own SIGNAL_MIN convention) additionally guards against a 1-to-2-user blip reading as a
   // "meaningful" trend just because its RELATIVE change is large.
   const HERO_SIGNAL_MIN = 2.0; // mirrors renderCopilotMatrix's own SIGNAL_MIN convention (function-local there too)
   const trendBase = stats ? stats.avgFirst : 0;
