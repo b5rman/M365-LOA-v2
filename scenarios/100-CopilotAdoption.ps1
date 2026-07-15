@@ -98,10 +98,21 @@
                     # non-human account -- do not re-assess or re-book it here.
                 } elseif ($copilotActive) {
                     # ACTIVE - informational trail
+                    # ctx field keeps the plain sorted name join (class field back-compat;
+                    # OutputWriter's 'Copilot Active Apps' CSV column has its own call).
                     $ctx.CopilotActiveApps = ($copilotActiveApps | Sort-Object) -join ", "
+                    # rec.Text carries recency per app (the per-app last-activity dates were
+                    # previously fetched but discarded) -- most recent first, unparseable
+                    # dates render as bare app names last (no fabricated "today").
+                    $recencyDetail = @(Get-CopilotActiveApps -CopilotUsage $copilotRow -WithRecency)
+                    $annotated = ($recencyDetail | Sort-Object -Stable { if ($null -eq $_.DaysAgo) { [int]::MaxValue } else { $_.DaysAgo } } | ForEach-Object {
+                        if ($null -eq $_.DaysAgo) { $_.App }
+                        elseif ($_.DaysAgo -eq 0)  { "$($_.App) (today)" }
+                        else                       { "$($_.App) ($($_.DaysAgo)d ago)" }
+                    }) -join ", "
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_ACTIVE'; $rec.Category = 'Copilot Active'
-                    $rec.Text = "$copilotVariant license assigned, active in: $($ctx.CopilotActiveApps). Monitor adoption depth for ROI."
+                    $rec.Text = "$copilotVariant license assigned, active in: $annotated. Monitor adoption depth for ROI."
                     $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 } elseif (-not $workloadReady) {

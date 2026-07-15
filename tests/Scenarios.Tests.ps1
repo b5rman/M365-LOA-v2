@@ -1515,6 +1515,45 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
         $active.Text | Should -Match 'Chat'
     }
 
+    It 'COPILOT_ACTIVE annotates each app with recency, most recent first (ctx field unchanged)' {
+        # Copilot tab refinements (2026-07-15): the per-app last-activity dates were
+        # already fetched but discarded after a non-empty check -- rec.Text now carries
+        # them as recency annotations. Relative fixture dates keep the day math
+        # deterministic at any time of day (date-only strings parse to midnight UTC,
+        # so floor(Now - date) is exactly N for AddDays(-N)).
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.HasAnyActivity = $true
+        $ctx.CopilotUsage = [PSCustomObject]@{
+            'Excel Copilot Last Activity Date'            = [datetime]::UtcNow.AddDays(-85).ToString('yyyy-MM-dd')
+            'Microsoft Teams Copilot Last Activity Date'  = [datetime]::UtcNow.AddDays(-3).ToString('yyyy-MM-dd')
+            'Copilot Chat Last Activity Date'             = [datetime]::UtcNow.ToString('yyyy-MM-dd')
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario100) -Context $ctx -TenantContext $script:tenant
+        $active = $results | Where-Object { $_.Tag -eq 'COPILOT_ACTIVE' }
+        $active | Should -Not -BeNullOrEmpty
+        $active.Text | Should -Match ([regex]::Escape('active in: Chat (today), Teams (3d ago), Excel (85d ago)'))
+        # Class field contract unchanged: plain sorted name join (heatmap/CSV back-compat)
+        $ctx.CopilotActiveApps | Should -Be 'Chat, Excel, Teams'
+    }
+
+    It 'COPILOT_ACTIVE renders an unparseable activity date as a bare app name, listed last' {
+        # RC2 discipline: an unreadable date must not masquerade as "today" -- the app
+        # still counts as active (non-empty cell) but gets no fabricated recency claim.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.HasAnyActivity = $true
+        $ctx.CopilotUsage = [PSCustomObject]@{
+            'Word Copilot Last Activity Date'             = 'not-a-date'
+            'Microsoft Teams Copilot Last Activity Date'  = [datetime]::UtcNow.AddDays(-2).ToString('yyyy-MM-dd')
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario100) -Context $ctx -TenantContext $script:tenant
+        $active = $results | Where-Object { $_.Tag -eq 'COPILOT_ACTIVE' }
+        $active | Should -Not -BeNullOrEmpty
+        $active.Text | Should -Match ([regex]::Escape('active in: Teams (2d ago), Word.'))
+        $active.Text | Should -Not -Match ([regex]::Escape('Word ('))
+    }
+
     It 'COPILOT_SECURITY next to M365 E5 carries the packaging-2026 inclusion advisory (savings stay 0)' {
         # From August 2026 M365 E5 includes Security Copilot. The standalone remains
         # SCU-metered, so this stays an informational note -- never a savings claim.

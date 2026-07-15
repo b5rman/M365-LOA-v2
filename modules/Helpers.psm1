@@ -373,23 +373,62 @@ function Get-CopilotActiveApps {
         call sites share one implementation instead of drifting.
     .PARAMETER CopilotUsage
         The user's row from the Copilot usage report (ctx.CopilotUsage), or $null.
+    .PARAMETER WithRecency
+        When set, returns PSCustomObject[] of @{App; DaysAgo} instead of plain names.
+        DaysAgo = whole days between the app's last-activity date and -Now (floored,
+        clamped to 0 for a future-dated row -- clock skew must never read negative);
+        $null when the date exists but is unparseable (an unreadable date must not
+        masquerade as "today"). Sorting is the caller's presentation choice.
+    .PARAMETER Now
+        Injectable clock for DaysAgo math (default [datetime]::UtcNow) -- test hook,
+        mirrors Build-UserContext's injectable $Now.
     .OUTPUTS
-        string[] of clean app names (Teams, Word, Excel, PowerPoint, Outlook, OneNote, Loop,
-        Chat), in report-column order, limited to apps with a non-empty last-activity date.
-        Empty array when CopilotUsage is $null/absent.
+        Default: string[] of clean app names (Teams, Word, Excel, PowerPoint, Outlook,
+        OneNote, Loop, Chat), in report-column order, limited to apps with a non-empty
+        last-activity date. Empty array when CopilotUsage is $null/absent.
+        With -WithRecency: PSCustomObject[] of @{App; DaysAgo} for the same apps, same order.
     #>
-    param($CopilotUsage)
-    $apps = [System.Collections.Generic.List[string]]::new()
-    if (-not $CopilotUsage) { return $apps.ToArray() }
-    if ($CopilotUsage.'Microsoft Teams Copilot Last Activity Date') { [void]$apps.Add('Teams') }
-    if ($CopilotUsage.'Word Copilot Last Activity Date')            { [void]$apps.Add('Word') }
-    if ($CopilotUsage.'Excel Copilot Last Activity Date')           { [void]$apps.Add('Excel') }
-    if ($CopilotUsage.'PowerPoint Copilot Last Activity Date')      { [void]$apps.Add('PowerPoint') }
-    if ($CopilotUsage.'Outlook Copilot Last Activity Date')         { [void]$apps.Add('Outlook') }
-    if ($CopilotUsage.'OneNote Copilot Last Activity Date')         { [void]$apps.Add('OneNote') }
-    if ($CopilotUsage.'Loop Copilot Last Activity Date')            { [void]$apps.Add('Loop') }
-    if ($CopilotUsage.'Copilot Chat Last Activity Date')            { [void]$apps.Add('Chat') }
-    return $apps.ToArray()
+    param(
+        $CopilotUsage,
+        [switch]$WithRecency,
+        [datetime]$Now = [datetime]::UtcNow
+    )
+    # Report-column order is the contract (OutputWriter joins the plain list verbatim
+    # into the 'Copilot Active Apps' CSV column, which the heatmap regex-parses).
+    $appColumns = @(
+        @{ App = 'Teams';      Column = 'Microsoft Teams Copilot Last Activity Date' }
+        @{ App = 'Word';       Column = 'Word Copilot Last Activity Date' }
+        @{ App = 'Excel';      Column = 'Excel Copilot Last Activity Date' }
+        @{ App = 'PowerPoint'; Column = 'PowerPoint Copilot Last Activity Date' }
+        @{ App = 'Outlook';    Column = 'Outlook Copilot Last Activity Date' }
+        @{ App = 'OneNote';    Column = 'OneNote Copilot Last Activity Date' }
+        @{ App = 'Loop';       Column = 'Loop Copilot Last Activity Date' }
+        @{ App = 'Chat';       Column = 'Copilot Chat Last Activity Date' }
+    )
+    if (-not $WithRecency) {
+        $apps = [System.Collections.Generic.List[string]]::new()
+        if (-not $CopilotUsage) { return $apps.ToArray() }
+        foreach ($entry in $appColumns) {
+            if ($CopilotUsage.($entry.Column)) { [void]$apps.Add($entry.App) }
+        }
+        return $apps.ToArray()
+    }
+    $detail = [System.Collections.Generic.List[object]]::new()
+    if (-not $CopilotUsage) { return $detail.ToArray() }
+    foreach ($entry in $appColumns) {
+        $rawDate = $CopilotUsage.($entry.Column)
+        if (-not $rawDate) { continue }
+        $daysAgo = $null
+        $parsed = [datetime]::MinValue
+        if ([datetime]::TryParse([string]$rawDate,
+                [System.Globalization.CultureInfo]::InvariantCulture,
+                ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal),
+                [ref]$parsed)) {
+            $daysAgo = [int][math]::Max(0, [math]::Floor(($Now.ToUniversalTime() - $parsed).TotalDays))
+        }
+        [void]$detail.Add([PSCustomObject]@{ App = $entry.App; DaysAgo = $daysAgo })
+    }
+    return $detail.ToArray()
 }
 
 function Get-TenantFamilyInfo {

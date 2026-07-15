@@ -1730,4 +1730,45 @@ Describe 'Get-CopilotActiveApps (Copilot Adoption tab click-fix follow-up, 2026-
         $apps | Should -Be @('Chat')
         $apps | Should -Not -Contain 'Copilot Chat Last Activity Date'
     }
+
+    It '-WithRecency returns App + DaysAgo objects in report-column order (injectable -Now)' {
+        $cu = [PSCustomObject]@{
+            'Microsoft Teams Copilot Last Activity Date' = '2026-07-12'
+            'Excel Copilot Last Activity Date'           = '2026-06-01'
+            'Copilot Chat Last Activity Date'            = '2026-07-15'
+        }
+        $now = [datetime]::new(2026, 7, 15, 10, 0, 0, [System.DateTimeKind]::Utc)
+        $detail = @(Get-CopilotActiveApps -CopilotUsage $cu -WithRecency -Now $now)
+        $detail.Count | Should -Be 3
+        # Report-column order preserved (sorting is the caller's presentation choice)
+        $detail[0].App | Should -Be 'Teams';  $detail[0].DaysAgo | Should -Be 3
+        $detail[1].App | Should -Be 'Excel';  $detail[1].DaysAgo | Should -Be 44
+        $detail[2].App | Should -Be 'Chat';   $detail[2].DaysAgo | Should -Be 0
+    }
+
+    It '-WithRecency returns DaysAgo $null (not a fake 0) for an unparseable activity date' {
+        $cu = [PSCustomObject]@{ 'Word Copilot Last Activity Date' = 'not-a-date' }
+        $now = [datetime]::new(2026, 7, 15, 0, 0, 0, [System.DateTimeKind]::Utc)
+        $detail = @(Get-CopilotActiveApps -CopilotUsage $cu -WithRecency -Now $now)
+        $detail.Count | Should -Be 1
+        $detail[0].App | Should -Be 'Word'
+        $detail[0].DaysAgo | Should -BeNullOrEmpty -Because 'an unreadable date must not masquerade as "today"'
+    }
+
+    It '-WithRecency clamps a future-dated activity (clock skew) to 0, never negative' {
+        $cu = [PSCustomObject]@{ 'Loop Copilot Last Activity Date' = '2026-07-16' }
+        $now = [datetime]::new(2026, 7, 15, 0, 0, 0, [System.DateTimeKind]::Utc)
+        $detail = @(Get-CopilotActiveApps -CopilotUsage $cu -WithRecency -Now $now)
+        $detail[0].DaysAgo | Should -Be 0
+    }
+
+    It 'Without -WithRecency the plain string[] contract is unchanged (CSV column consumers)' {
+        $cu = [PSCustomObject]@{
+            'Microsoft Teams Copilot Last Activity Date' = '2026-07-12'
+            'Copilot Chat Last Activity Date'            = '2026-07-15'
+        }
+        $apps = Get-CopilotActiveApps -CopilotUsage $cu
+        $apps | Should -Be @('Teams', 'Chat')
+        $apps[0] | Should -BeOfType [string] -Because 'OutputWriter joins these directly into the CSV column'
+    }
 }
