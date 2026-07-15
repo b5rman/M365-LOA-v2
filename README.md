@@ -554,10 +554,14 @@ so a 30-day or 180-day run shows the correct window instead of a hardcoded "90d"
 The one-line verdict at the top of the tab previously recognized only one adoption pattern
 ("Wide reach, shallow daily depth") and fell back to a generic sentence for every other tenant.
 It now also recognizes strong, everyday adoption; broadly low reach (the license is largely
-unused — the single most actionable Copilot finding a tenant can have); and usage trending up
-or down over the audit window. The existing wide-reach/shallow-depth wording was also corrected
-to no longer claim usage is "concentrated in a few apps" — a detail this summary card doesn't
-measure.
+unused — the single most actionable Copilot finding a tenant can have, and one that now stays
+hedged rather than asserted if the underlying usage data couldn't be measured this run); and
+usage trending up or down between the first and last 30 days of the audit window. The existing
+wide-reach/shallow-depth wording was also corrected to no longer claim usage is "concentrated
+in a few apps" — a detail this summary card doesn't measure — and the "active on a typical day"
+percentage now compares against the seat count averaged over that same window, rather than
+against today's seat count alone, so the figure stays accurate for a tenant whose seat count
+changed during the audit.
 
 ### v0.9.32 — License Inventory view, recency-annotated Copilot assessments, Copilot tab layout tweaks
 

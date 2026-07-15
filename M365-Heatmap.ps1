@@ -998,6 +998,17 @@ foreach ($ch in $copilotHolders) {
     }
 }
 
+# Was the Copilot usage report actually measured this run? A failed download makes
+# every holder's per-user usage row absent, which reads identically to genuine zero
+# usage (100-CopilotAdoption.ps1's own $copilotMeasured gate exists for exactly this
+# -- audit #8). The heatmap is a standalone CSV-reading post-processor with no access
+# to $tenant.AvailableData, so it detects the failure via that scenario's own unique
+# fallback wording, which fires tenant-wide whenever the report was unavailable
+# (RECLAIM's unmeasured branch): a false here must not let the hero verdict assert a
+# confident "majority unused" finding on data that was never actually collected
+# (cubic PR #74 catch).
+$copilotUsageMeasured = -not (@($copilotHolders) | Where-Object { $_.'Recommendation' -match 'Copilot usage report was unavailable this run' } | Select-Object -First 1)
+
 $copilotRoiData = [PSCustomObject]@{
     total     = $copilotHolders.Count
     active    = if ($copilotRoi.ContainsKey('Active Users (Copilot usage detected)')) { [int]$copilotRoi['Active Users (Copilot usage detected)'] } else { 0 }
@@ -1005,6 +1016,7 @@ $copilotRoiData = [PSCustomObject]@{
     reclaim   = if ($copilotRoi.ContainsKey('Reclaim (zero Copilot, zero M365)'))    { [int]$copilotRoi['Reclaim (zero Copilot, zero M365)'] }    else { 0 }
     annualInvestment = $copilotAnnualInvestment
     apps      = $cpAppStats
+    measured  = $copilotUsageMeasured
 }
 
 # ── License Inventory rows (complete estate for the Licenses & Subscriptions tab) ──
@@ -1795,6 +1807,12 @@ function copilotTrendStats() {
   const avgLast = trendAvg(active.slice(-win));
   const avgFirst = trendAvg(active.slice(0, win));
   const enabledNow = enabled[n - 1], enabledFirst = enabled[0];
+  // Same-window enabled-seat average, paired with avgLast for the "typical day"
+  // percentage -- dividing a WINDOWED active average by a single day's enabled
+  // count (enabledNow) silently mis-states the figure whenever seat count changed
+  // across the window (same denominator-discipline bug class as the peakPct/
+  // peakWeekPct fixes below; cubic PR #74 catch).
+  const enabledAvgLast = trendAvg(enabled.slice(-win));
   let peakIdx = 0;
   active.forEach((v, i) => { if (v > active[peakIdx]) peakIdx = i; });
   const peak = active[peakIdx];
@@ -1833,7 +1851,7 @@ function copilotTrendStats() {
     peakWeekPct = peakWeekEnabledAvg > 0 ? Math.round(peakWeekAvg / peakWeekEnabledAvg * 100) : 0;
   }
   return {
-    data, n, active, enabled, win, avgLast, avgFirst, enabledNow, enabledFirst,
+    data, n, active, enabled, win, avgLast, avgFirst, enabledNow, enabledFirst, enabledAvgLast,
     peakIdx, peak, peakPct,
     peakWeekIdx, peakWeekStartIdx, peakWeekAvg, peakWeekEnabledAvg, peakWeekPct
   };
@@ -1860,7 +1878,12 @@ function renderCopilotHero() {
   // D6: only assert a directional verdict with enough history (n>=14) and enough
   // holders (total>=5) that the underlying percentages aren't single-digit noise.
   const canVerdict = !!stats && stats.n >= 14 && d.total >= 5;
-  const typicalPct = (stats && stats.enabledNow > 0) ? Math.round(stats.avgLast / stats.enabledNow * 100) : null;
+  // Divide by the SAME-window enabled-seat average (enabledAvgLast), not enabledNow
+  // (a single day's count) -- avgLast is itself a windowed average, and mismatching
+  // the two bases silently mis-states the percentage whenever seat count changed
+  // across the window (same denominator-discipline bug class as peakPct/peakWeekPct
+  // below; cubic PR #74 catch).
+  const typicalPct = (stats && stats.enabledAvgLast > 0) ? Math.round(stats.avgLast / stats.enabledAvgLast * 100) : null;
   const isWideShallow = canVerdict && everPct >= 80 && typicalPct !== null && typicalPct < 30;
 
   // Ordered, mutually exclusive verdict buckets beyond the single wide-shallow
@@ -1885,9 +1908,16 @@ function renderCopilotHero() {
   // most actionable Copilot finding (majority-unused licenses) would silently
   // suppress it on exactly the runs most likely to lack trend history, like a
   // tenant's first-ever audit.
+  //
+  // It ALSO requires d.measured: a failed Copilot usage download makes every
+  // holder's own usage row absent, reading identically to genuine zero usage --
+  // without this guard a totally unmeasured tenant would confidently render
+  // "Fewer than half have ever used it" on data that was never actually collected
+  // (the same RC2 discipline 100-CopilotAdoption.ps1 already applies to its own
+  // COPILOT_RECLAIM text; cubic PR #74 catch).
   const canVerdictReach = d.total >= 5;
   const isHealthy = canVerdict && typicalPct !== null && typicalPct >= 50;
-  const isLowReach = canVerdictReach && everPct < 50;
+  const isLowReach = canVerdictReach && d.measured && everPct < 50;
 
   // Trend only fires in the remaining zone where level alone (Healthy/Wide-shallow/
   // Low-reach) doesn't already tell a clear story. 25% relative change between the
@@ -1920,7 +1950,7 @@ function renderCopilotHero() {
         stats.peakWeekPct + '% of seats avg &middot; ' + startDate + '&ndash;' + endDate, 'good');
     }
     kpiHtml = kpi('Active on a typical day', typicalPct + '%',
-        Math.round(stats.avgLast) + ' of ' + stats.enabledNow + ' seats &middot; ~' + stats.peakPct + '% on the peak day', 'good')
+        Math.round(stats.avgLast) + ' of ' + Math.round(stats.enabledAvgLast) + ' seats &middot; ~' + stats.peakPct + '% on the peak day', 'good')
       + kpiHtml
       + kpi('Enabled seats', stats.enabledNow,
         (enabledDelta === 0 ? 'unchanged' : (enabledDelta > 0 ? '+' + enabledDelta : String(enabledDelta))) + ' since ' + escHtml(stats.data[0].Date || ''))
