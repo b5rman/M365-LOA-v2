@@ -420,7 +420,9 @@ Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'SPE_E5; Microsoft_365_Copilot')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-euro')
         $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
-        $fnBody | Should -Match "typeof d\.annualInvestment === 'number'" -Because 'D5: must not render EUR0 as a real price when annualInvestment is unpriced/absent'
+        # Both clauses required: typeof alone lets an all-unpriced tenant's
+        # annualInvestment=0 render as a fake "EUR0" price (Codex catch, PR #72).
+        $fnBody | Should -Match "typeof d\.annualInvestment === 'number' && d\.annualInvestment > 0" -Because 'D5: EUR0 from an unpriced tenant must hide the line, not render as a measured price'
     }
 
     It 'Guards divide-by-zero when no weekend day falls inside the trend window' {

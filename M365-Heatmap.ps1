@@ -1764,9 +1764,11 @@ function renderCopilotHero() {
   const pipeHtml = segments.map(s =>
     '<div class="cp-seg"><span class="cp-dot" style="background:' + s.color + '"></span>' + s.label + ' <b style="font-family:\'JetBrains Mono\',monospace">' + s.count + '</b></div>'
   ).join('');
-  // typeof-check (D5): a genuine EUR0 (every holder on an unpriced Copilot SKU) must
-  // stay hidden, not render as a real EUR0 investment figure.
-  const euroHtml = (typeof d.annualInvestment === 'number')
+  // D5 guard: the line renders only for a REAL priced investment. annualInvestment
+  // is 0 (not absent) when every holder sits on an unpriced Copilot SKU -- the
+  // typeof-check alone would render a fake "EUR0" as if it were a measured price,
+  // so an explicit > 0 gate hides the unpriced case (Codex review catch on PR #72).
+  const euroHtml = (typeof d.annualInvestment === 'number' && d.annualInvestment > 0)
     ? '<div class="cp-euro">Annual investment <b>' + fmtEur(d.annualInvestment) + '</b>&nbsp;&middot;&nbsp;Cost per active user <b>' + (d.active > 0 ? fmtEur(Math.round(d.annualInvestment / d.active)) + '/yr' : '&mdash;') + '</b></div>'
     : '';
 
