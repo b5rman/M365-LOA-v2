@@ -1120,12 +1120,33 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .tile-card .t-count{font-family:'JetBrains Mono',monospace;font-size:26px;font-weight:700;line-height:1.1}
 .tile-card .t-savings{font-size:12px;font-weight:500;margin-top:3px;opacity:.85}
 .tile-card .t-zero{opacity:.35}
-/* Copilot adoption trend: tiles reuse .kpi (strip) and .dash-tile (sparklines) for consistency */
-.cpt-tile .ct-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
-.cpt-tile .ct-value{font-size:16px;font-weight:700;font-family:'JetBrains Mono',monospace;color:var(--p-teal);flex-shrink:0}
-.cpt-tile.cpt-muted{opacity:.5}
-.cpt-tile.cpt-muted .ct-value{color:var(--text-dim)}
-.cpt-tile svg{width:100%;display:block;margin:10px 0 2px;overflow:visible}
+/* Copilot Adoption tab: hero verdict band (Zone 1) reuses .kpi/.kpi.good/.kpi.alert;
+   App Penetration & Daily Depth matrix (Zone 3) reuses .bd-track/.bd-fill inside its own .cp-mx-* grid rows */
+.cp-eyebrow{font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px}
+.cp-verdict{font-family:'Sora',sans-serif;font-size:21px;font-weight:700;margin:4px 0 3px;letter-spacing:-.2px}
+.cp-verdict .cp-em{color:var(--p-teal)}
+.cp-verdict-sub{font-size:13px;color:var(--text-secondary)}
+.cp-pipefoot{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--navy-border);font-size:12px;color:var(--text-secondary)}
+.cp-seg{display:flex;align-items:center;gap:7px}
+.cp-dot{width:11px;height:11px;border-radius:50%;flex-shrink:0}
+.cp-euro{margin-left:auto}
+.cp-euro b{font-family:'JetBrains Mono',monospace;color:var(--text-primary)}
+.cp-idle-callout{font-size:12px;color:var(--text-secondary);margin-top:10px}
+.cp-idle-callout b{font-family:'JetBrains Mono',monospace;color:var(--text-primary)}
+.cp-idle-link{color:var(--p-teal);cursor:pointer;margin-left:6px}
+.cp-idle-link:hover{text-decoration:underline}
+.cp-mx-head{display:grid;grid-template-columns:140px 1fr 90px 130px;gap:16px;align-items:end;font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--text-dim);padding-bottom:8px;border-bottom:1px solid var(--navy-border)}
+.cp-mx-row{display:grid;grid-template-columns:140px 1fr 90px 130px;gap:16px;align-items:center;padding:10px 0;border-bottom:1px solid var(--overlay-hover)}
+.cp-mx-row:hover{background:var(--overlay-hover)}
+.cp-mx-app{font-size:13px;color:var(--text-primary)}
+.cp-mx-reach{display:flex;align-items:center;gap:10px}
+.cp-mx-reach .bd-track{flex:1;height:11px}
+.cp-mx-reachn{font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text-secondary);min-width:56px;text-align:right}
+.cp-mx-depthn{font-family:'JetBrains Mono',monospace;font-size:16px;font-weight:700;color:var(--text-primary);text-align:right}
+.cp-unit{font-size:11px;color:var(--text-dim);font-weight:400}
+.cp-mx-spark{cursor:default}
+.cp-mx-spark svg{width:100%;height:28px;display:block}
+.cp-nodata{color:var(--text-dim);font-size:11px;font-style:italic}
 /* User table */
 .tbl-wrap{overflow-x:auto;overflow-y:auto;max-height:calc(100vh - 220px)}
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -1467,8 +1488,9 @@ $(if ($kpiCompCost -gt 0) {
 
 <!-- TAB 7: COPILOT ADOPTION & ROI -->
 <div class="panel" id="panel-7">
-  <div id="copilot-roi-section"></div>
+  <div id="copilot-hero-section"></div>
   <div id="copilot-trend-section"></div>
+  <div id="copilot-matrix-section"></div>
 </div>
 
 <script>
@@ -1648,96 +1670,118 @@ function renderSubAlerts() {
   </div>`;
 }
 
-// ── Copilot ROI Section ──────────────────────────────────────────────────────
-function renderCopilotRoi() {
-  const box = document.getElementById('copilot-roi-section');
+// ── Copilot Adoption tab: shared trend-derived stats (consumed by all three zones) ──
+// "Active" = distinct users with >=1 Copilot action that day; the raw daily series
+// carries a strong weekday/weekend sawtooth, so callers use the windowed averages
+// (avgLast/avgFirst) and the weekday/weekend split, not a single day's value.
+function copilotTrendStats() {
+  if (!COPILOT_TREND || COPILOT_TREND.length < 2) return null;
+  const data = COPILOT_TREND;
+  const n = data.length;
+  const active = data.map(d => Number(d.Active) || 0);
+  const enabled = data.map(d => Number(d.Enabled) || 0);
+  const win = Math.max(1, Math.min(30, Math.floor(n / 2)));
+  const avgLast = trendAvg(active.slice(-win));
+  const avgFirst = trendAvg(active.slice(0, win));
+  const enabledNow = enabled[n - 1], enabledFirst = enabled[0];
+  let peakIdx = 0;
+  active.forEach((v, i) => { if (v > active[peakIdx]) peakIdx = i; });
+  const peak = active[peakIdx];
+  // Percentage against the PEAK DAY's own enabled count, not the last day's --
+  // on a tenant whose seat count changed over the window the two differ, and
+  // dividing by enabledNow silently mis-states the figure (review fix).
+  const enabledAtPeak = enabled[peakIdx];
+  const peakPct = enabledAtPeak > 0 ? Math.round(peak / enabledAtPeak * 100) : 0;
+  const wd = [], we = [];
+  data.forEach((d, i) => {
+    const dt = trendParseDate(d.Date);
+    if (!dt) return;
+    (dt.getDay() === 0 || dt.getDay() === 6 ? we : wd).push(active[i]);
+  });
+  // wdCount/weCount let callers distinguish "window contains no weekday/weekend
+  // days" (unmeasured) from a genuinely-measured zero average (RC2 discipline).
+  return { data, n, active, enabled, win, avgLast, avgFirst, enabledNow, enabledFirst, peakIdx, peak, peakPct, wdAvg: trendAvg(wd), weAvg: trendAvg(we), wdCount: wd.length, weCount: we.length };
+}
+
+// ── Zone 1: hero verdict band ───────────────────────────────────────────────────────────────────────────────────
+function renderCopilotHero() {
+  const box = document.getElementById('copilot-hero-section');
   if (!box || !COPILOT_ROI || COPILOT_ROI.total === 0) return;
   const d = COPILOT_ROI;
-  const adoptionPct = d.total > 0 ? Math.round(d.active / d.total * 100) : 0;
-  // annualInvestment is computed PS-side from real per-holder Copilot SKU pricing
-  // (M365-Heatmap.ps1's $copilotAnnualInvestment). typeof-check (not ||) so a
-  // genuine €0 (e.g. every holder on an unpriced Copilot SKU) renders as €0
-  // instead of falling back -- only an absent field (older HTML pre-dating this
-  // computation) falls back to the €26/mo placeholder.
-  const totalInvest = (typeof d.annualInvestment === 'number') ? d.annualInvestment : d.total * 312;
-  // App adoption bars
-  const apps = d.apps || {};
-  const appList = [
-    {name:'Teams',l:apps.Teams||0},{name:'Outlook',l:apps.Outlook||0},
-    {name:'Word',l:apps.Word||0},{name:'Excel',l:apps.Excel||0},
-    {name:'PowerPoint',l:apps.PowerPoint||0},{name:'OneNote',l:apps.OneNote||0},
-    {name:'Copilot Chat',l:apps.Chat||0},{name:'Loop',l:apps.Loop||0}
-  ].sort((a,b) => b.l - a.l);
-  const maxApp = Math.max(...appList.map(a => a.l), 1);
-  const appBars = appList.map(a => {
-    const pct = Math.round(a.l / d.total * 100);
-    const w   = Math.round(a.l / maxApp * 100);
-    const notUsing = d.total - a.l;
-    const appKey = a.name === 'Copilot Chat' ? 'Chat' : a.name;
-    const clk = notUsing > 0 ? "showCopilotAppGap(" + escHtml(JSON.stringify(appKey)) + ")" : '';
-    const cur = notUsing > 0 ? 'pointer' : 'default';
-    const ttl = notUsing > 0 ? notUsing + ' user(s) with no ' + escHtml(a.name) + ' activity \u2014 click to view' : 'All holders active';
-    return '<div class="bd-row" style="cursor:' + cur + '" onclick="' + clk + '" data-tip="' + escHtml(ttl) + '">'
-      + '<div class="bd-label">' + a.name + '</div>'
-      + '<div class="bd-track"><div class="bd-fill" style="width:' + w + '%;background:linear-gradient(90deg,#48349a,#3ddad7)"></div></div>'
-      + '<div class="bd-amt">' + a.l + '/' + d.total + '</div>'
-      + '</div>';
-  }).join('');
+  const everPct = Math.round(d.active / d.total * 100);
+  const stats = copilotTrendStats();
 
-  // Pipeline donut-like summary
-  const segments = [
-    {label:'Active',count:d.active,color:'var(--p-teal)'},
-    {label:'Watchlist',count:d.watchlist,color:'#ff9f80'},
-    {label:'Reclaim',count:d.reclaim,color:'#ef6ea7'}
-  ].filter(s => s.count > 0);
-  const segHtml = segments.map(s =>
-    `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-      <div style="width:14px;height:14px;border-radius:50%;background:${s.color};flex-shrink:0"></div>
-      <span style="font-size:13px;min-width:80px">${s.label}</span>
-      <span style="font-family:'JetBrains Mono',monospace;font-weight:600;font-size:15px">${s.count}</span>
-      <span style="font-size:11px;color:var(--text-dim)">(${d.total>0?Math.round(s.count/d.total*100):0}%)</span>
-    </div>`
-  ).join('');
-
-  // Show the Copilot tab button
   const tabBtn = document.getElementById('copilot-tab-btn');
   if (tabBtn) tabBtn.style.display = '';
 
-  box.innerHTML = `<div class="card">
-    <h3 style="color:var(--p-teal)">Copilot Adoption &amp; ROI
-      <span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">${d.total} license holders</span>
-    </h3>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px">
-      <div>
-        <div style="font-size:12px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.4px;margin-bottom:12px">Adoption Pipeline</div>
-        <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:14px">
-          <span style="font-family:'JetBrains Mono',monospace;font-size:36px;font-weight:700;color:var(--p-teal)">${adoptionPct}%</span>
-          <span style="font-size:12px;color:var(--text-secondary)">adoption rate</span>
-        </div>
-        ${segHtml}
-        <div style="margin-top:14px;padding:10px 14px;background:rgba(61,218,215,.06);border-radius:8px;font-size:12px;color:var(--text-secondary)">
-          Annual investment: <span style="font-family:'JetBrains Mono',monospace;font-weight:600;color:var(--text-primary)">${fmtEur(totalInvest)}</span>
-          &nbsp;&bull;&nbsp;Cost per active user: <span style="font-family:'JetBrains Mono',monospace;font-weight:600;color:var(--text-primary)">${d.active>0?fmtEur(Math.round(totalInvest/d.active)):'\u2014'}/yr</span>
-        </div>
-      </div>
-      <div>
-        <div style="font-size:12px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.4px;margin-bottom:12px">App Penetration (across ${d.total} holders)</div>
-        ${appBars}
-      </div>
-    </div>
-  </div>`;
+  const kpi = (label, val, sub, mod) =>
+    '<div class="kpi' + (mod ? ' ' + mod : '') + '">'
+    + '<div class="label">' + label + '</div>'
+    + '<div class="value">' + val + '</div>'
+    + (sub ? '<div class="sub">' + sub + '</div>' : '')
+    + '</div>';
+
+  // D6: only assert a directional verdict with enough history (n>=14) and enough
+  // holders (total>=5) that the underlying percentages aren't single-digit noise.
+  const canVerdict = !!stats && stats.n >= 14 && d.total >= 5;
+  const typicalPct = (stats && stats.enabledNow > 0) ? Math.round(stats.avgLast / stats.enabledNow * 100) : null;
+  const isWideShallow = canVerdict && everPct >= 80 && typicalPct !== null && typicalPct < 30;
+
+  let kpiHtml = kpi('Ever used (90d)', everPct + '%', d.active + ' of ' + d.total + ' touched it once');
+  if (stats && stats.enabledNow > 0) {
+    const enabledDelta = stats.enabledNow - stats.enabledFirst;
+    // Weekend KPI renders only when the window contains BOTH weekday and weekend
+    // days -- a window missing either side must not fabricate a "0.0 weekday" or
+    // "no weekend activity recorded" average that was never measured (RC2
+    // discipline; cubic review catch on the weekday half). A measured zero
+    // (both day-kinds present, weekend active all zero) still renders honestly.
+    let weekendKpi = '';
+    if (stats.weCount > 0 && stats.wdCount > 0) {
+      const collapse = stats.weAvg > 0 ? trendFmt1(stats.wdAvg / stats.weAvg) + '&times;' : '&mdash;';
+      const collapseSub = stats.weAvg > 0
+        ? (trendFmt1(stats.wdAvg) + ' weekday / ' + trendFmt1(stats.weAvg) + ' weekend')
+        : 'no weekend activity recorded';
+      weekendKpi = kpi('Weekend collapse', collapse, collapseSub, 'alert');
+    }
+    kpiHtml = kpi('Active on a typical day', typicalPct + '%',
+        Math.round(stats.avgLast) + ' of ' + stats.enabledNow + ' seats &middot; ~' + stats.peakPct + '% on the peak day', 'good')
+      + kpiHtml
+      + kpi('Enabled seats', stats.enabledNow,
+        (enabledDelta === 0 ? 'unchanged' : (enabledDelta > 0 ? '+' + enabledDelta : String(enabledDelta))) + ' since ' + escHtml(stats.data[0].Date || ''))
+      + kpi('Peak day', stats.peak, stats.peakPct + '% of enabled &middot; ' + escHtml(stats.data[stats.peakIdx].Date || ''))
+      + weekendKpi;
+  }
+
+  const verdictTitle = isWideShallow ? 'Wide reach, <span class="cp-em">shallow daily depth</span>' : 'Copilot adoption at a glance';
+  const verdictSub = isWideShallow
+    ? 'Almost every seat has tried Copilot, but real daily use is concentrated in a few apps and varies by day.'
+    : 'How Copilot license holders are using it, day to day.';
+
+  const segments = [
+    { label: 'Active', count: d.active, color: 'var(--p-teal)' },
+    { label: 'Watchlist', count: d.watchlist, color: 'var(--p-peach)' },
+    { label: 'Reclaim', count: d.reclaim, color: 'var(--p-pink)' }
+  ].filter(s => s.count > 0);
+  const pipeHtml = segments.map(s =>
+    '<div class="cp-seg"><span class="cp-dot" style="background:' + s.color + '"></span>' + s.label + ' <b style="font-family:\'JetBrains Mono\',monospace">' + s.count + '</b></div>'
+  ).join('');
+  // D5 guard: the line renders only for a REAL priced investment. annualInvestment
+  // is 0 (not absent) when every holder sits on an unpriced Copilot SKU -- the
+  // typeof-check alone would render a fake "EUR0" as if it were a measured price,
+  // so an explicit > 0 gate hides the unpriced case (Codex review catch on PR #72).
+  const euroHtml = (typeof d.annualInvestment === 'number' && d.annualInvestment > 0)
+    ? '<div class="cp-euro">Annual investment <b>' + fmtEur(d.annualInvestment) + '</b>&nbsp;&middot;&nbsp;Cost per active user <b>' + (d.active > 0 ? fmtEur(Math.round(d.annualInvestment / d.active)) + '/yr' : '&mdash;') + '</b></div>'
+    : '';
+
+  box.innerHTML = '<div class="card">'
+    + '<div class="cp-eyebrow">Copilot Adoption &mdash; the one-line verdict</div>'
+    + '<div class="cp-verdict">' + verdictTitle + '</div>'
+    + '<div class="cp-verdict-sub">' + verdictSub + '</div>'
+    + '<div class="kpis" style="margin-top:14px">' + kpiHtml + '</div>'
+    + '<div class="cp-pipefoot">' + pipeHtml + euroHtml + '</div>'
+    + '</div>';
 }
 
-// ── Copilot Adoption Trend Chart ─────────────────────────────────────────────
-// Tenant-wide daily enabled vs active Copilot user counts (COPILOT_TREND, from
-// M365_CopilotTrend_*.csv -- absent on older runs or a tenant/permission gap,
-// in which case the section renders nothing rather than an empty chart shell).
-// "Active" = distinct users with at least one Copilot action that day, so the
-// raw daily line carries a strong weekday/weekend sawtooth -- the 7-day rolling
-// average is the readable adoption signal, and the KPI strip uses windowed
-// averages instead of a single arbitrary day (a Sunday "latest" value once read
-// as 4% adoption on a tenant averaging 27% on weekdays). Per-app series are
-// present only when the embed carried per-app columns (older embeds hide the grid).
 function trendRolling7(vals) {
   return vals.map(function (_, i) {
     var slice = vals.slice(Math.max(0, i - 6), i + 1);
@@ -1760,7 +1804,7 @@ function trendDirBadge(recent, earlier) {
   if (recent < earlier * 0.95) return { sym: '&#9660;', col: '#ff8a65' };
   return { sym: '&#8594;', col: 'var(--text-secondary)' };
 }
-// Shared by the tile grid and the per-tile graph modal; 'ALL' is the pseudo-key
+// Shared by the Zone 3 matrix and the deep-dive graph modal; 'ALL' is the pseudo-key
 // for the tenant-wide Any App series (always present in the embed).
 const TREND_APPS = [
   { key: 'Chat', label: 'Copilot Chat' }, { key: 'Teams', label: 'Teams' },
@@ -1773,111 +1817,183 @@ function trendSeriesFor(appKey) {
   return COPILOT_TREND.map(d => Number(d[appKey]) || 0);
 }
 
+// ── Zone 2: promoted 90-day trend (always visible; the deep-dive modal below is
+// opt-in detail, not the only way to see the chart -- this reverses PR #69's
+// "hide the chart behind a per-app tile click" decision per explicit request) ──
 function renderCopilotTrendChart() {
   const box = document.getElementById('copilot-trend-section');
   if (!box) return;
-  if (!COPILOT_TREND || COPILOT_TREND.length < 2) { box.innerHTML = ''; return; }
+  const stats = copilotTrendStats();
+  if (!stats) { box.innerHTML = ''; return; }
 
-  // Trend data is tenant-wide and independent of current per-user Copilot holders --
-  // unhide the tab even when renderCopilotRoi() found zero current holders (e.g. every
-  // Copilot license was removed since the last snapshot but adoption history remains).
   const tabBtn = document.getElementById('copilot-tab-btn');
   if (tabBtn) tabBtn.style.display = '';
 
-  const data = COPILOT_TREND;
-  const n = data.length;
-  const active  = data.map(d => Number(d.Active) || 0);
-  const enabled = data.map(d => Number(d.Enabled) || 0);
+  const { data, n, active, peak, peakIdx, peakPct, enabledNow, avgLast } = stats;
+  const a7 = trendRolling7(active);
+  const firstDate = escHtml(data[0].Date || '');
+  const lastDate = escHtml(data[n - 1].Date || '');
 
-  // ── KPIs: recent-window vs first-window averages, peak, weekday split ──
-  const win = Math.max(1, Math.min(30, Math.floor(n / 2)));
-  const avgFirst = trendAvg(active.slice(0, win));
-  const avgLast  = trendAvg(active.slice(-win));
-  const enabledNow = enabled[n - 1], enabledDelta = enabledNow - enabled[0];
-  let peakIdx = 0;
-  active.forEach((v, i) => { if (v > active[peakIdx]) peakIdx = i; });
-  const peakPct = enabled[peakIdx] > 0 ? Math.round(active[peakIdx] / enabled[peakIdx] * 100) : 0;
-  const wd = [], we = [];
+  const W = 760, H = 260, padL = 44, padR = 16, padT = 16, padB = 26;
+  const innerW = W - padL - padR, innerH = H - padT - padB;
+  // D3: scaled to the active series only -- the enabled ceiling is stated as a KPI
+  // in the hero band and as the idle-seats callout below, not drawn on this axis.
+  const maxVal = Math.max(1, ...active) * 1.12;
+  const xFor = i => padL + (n === 1 ? innerW / 2 : (i / (n - 1)) * innerW);
+  const yFor = v => padT + innerH - ((Number(v) || 0) / maxVal) * innerH;
+  const ptsOf = arr => arr.map((v, i) => xFor(i) + ',' + yFor(v)).join(' ');
+
+  let bandsSvg = '';
   data.forEach((d, i) => {
     const dt = trendParseDate(d.Date);
-    if (!dt) return;
-    (dt.getDay() === 0 || dt.getDay() === 6 ? we : wd).push(active[i]);
+    if (!dt || (dt.getDay() === 0 || dt.getDay() === 6) === false) return;
+    const x0 = i > 0 ? xFor(i - 0.5) : padL;
+    const x1 = i < n - 1 ? xFor(i + 0.5) : (W - padR);
+    bandsSvg += '<rect x="' + x0.toFixed(1) + '" y="' + padT + '" width="' + Math.max(0, x1 - x0).toFixed(1) + '" height="' + innerH + '" style="fill:var(--overlay-soft)"/>';
   });
-  const dir = trendDirBadge(avgLast, avgFirst);
-  const kpi = (label, val, sub, subCol) =>
-    '<div class="kpi">'
-    + '<div class="label">' + label + '</div>'
-    + '<div class="value">' + val + '</div>'
-    + (sub ? '<div class="sub"' + (subCol ? ' style="color:' + subCol + '"' : '') + '>' + sub + '</div>' : '')
+
+  let gridSvg = '';
+  [0, 0.5, 1].forEach(frac => {
+    const y = padT + innerH - frac * innerH;
+    gridSvg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" style="stroke:var(--overlay-grid)" stroke-width="1"/>';
+    gridSvg += '<text x="' + (padL - 8) + '" y="' + (y + 4) + '" text-anchor="end" font-size="10" style="fill:var(--text-dim)" font-family="JetBrains Mono, monospace">' + Math.round(maxVal * frac) + '</text>';
+  });
+  const tickIdx = [...new Set([0, Math.round((n - 1) / 3), Math.round((n - 1) * 2 / 3), n - 1])];
+  tickIdx.forEach(i => {
+    const anchor = i === 0 ? 'start' : (i === n - 1 ? 'end' : 'middle');
+    gridSvg += '<text x="' + xFor(i) + '" y="' + (H - 8) + '" text-anchor="' + anchor + '" font-size="9" style="fill:var(--text-dim)" font-family="JetBrains Mono, monospace">' + escHtml(data[i].Date || '') + '</text>';
+  });
+
+  // Peak label flips anchor near the chart edges (same fix the x-axis date
+  // ticks above already carry) so it can't clip outside the SVG viewBox when
+  // the peak lands on the first/last day of the window.
+  const peakNearLeft = xFor(peakIdx) < padL + 90;
+  const peakAnchor = peakNearLeft ? 'start' : 'end';
+  const peakLblX = peakNearLeft ? xFor(peakIdx) + 6 : xFor(peakIdx) - 6;
+  const peakSvg = '<circle cx="' + xFor(peakIdx).toFixed(1) + '" cy="' + yFor(peak).toFixed(1) + '" r="4" style="fill:var(--p-teal);stroke:var(--navy-card)" stroke-width="2"/>'
+    + '<text x="' + peakLblX.toFixed(1) + '" y="' + (yFor(peak) - 9).toFixed(1) + '" text-anchor="' + peakAnchor + '" font-size="10" style="fill:var(--text-primary)" font-family="JetBrains Mono, monospace">peak ' + peak + ' (' + peakPct + '%)</text>';
+
+  // Inline-chart element ids are namespaced (cp-trend-inline-*) so they can never
+  // collide with the untouched deep-dive modal's own cp-trend-* hover elements --
+  // both can exist in the DOM at once when the modal has been opened.
+  const chartSvg = '<svg id="cp-trend-inline-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" style="width:100%;height:auto;display:block">'
+    + bandsSvg + gridSvg
+    + '<polyline points="' + ptsOf(active) + '" fill="none" style="stroke:var(--teal-faint)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>'
+    + '<polyline points="' + ptsOf(a7) + '" fill="none" style="stroke:var(--p-teal)" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>'
+    + peakSvg
+    + '<line id="cp-trend-inline-guide" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + innerH) + '" stroke-width="1" style="stroke:var(--overlay-strong);display:none"/>'
+    + '<circle id="cp-trend-inline-dot" r="3.5" style="fill:var(--p-teal);display:none"/>'
+    + '</svg>';
+
+  const idle = Math.max(0, enabledNow - Math.round(avgLast));
+  const idleCallout = '<div class="cp-idle-callout"><b>' + enabledNow + '</b> owned &middot; <b>' + Math.round(avgLast) + '</b> used on a typical day &middot; <b>~' + idle + '</b> idle'
+    + '<span class="cp-idle-link" onclick="showCopilotTrendModal(\'ALL\')" data-tip="See the full 90-day history, including the enabled-seat ceiling drawn to scale">Full history &amp; per-app breakdown &rarr;</span></div>';
+
+  box.innerHTML = '<div class="card">'
+    + '<h3>Daily Active Users &mdash; 90-day trend'
+    + '<span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + firstDate + ' &rarr; ' + lastDate + ' &bull; ' + n + ' day(s)</span></h3>'
+    + '<div class="cp-eyebrow" style="margin:8px 0 4px">Bold line = 7-day average &middot; faint line = raw daily &middot; shaded columns = weekends</div>'
+    + '<div style="position:relative">'
+    + chartSvg
+    + '<div id="cp-trend-inline-tip" style="display:none;position:absolute;top:6px;left:0;background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:6px;padding:8px 10px;font-size:11px;color:var(--text-secondary);pointer-events:none;white-space:nowrap;z-index:5"></div>'
+    + '</div>'
+    + idleCallout
     + '</div>';
-  let kpiHtml = kpi('Enabled seats', enabledNow,
-      enabledDelta !== 0 ? ((enabledDelta > 0 ? '+' : '') + enabledDelta + ' since ' + escHtml(data[0].Date || '')) : ('unchanged since ' + escHtml(data[0].Date || '')));
-  kpiHtml += kpi('Avg active / day &bull; last ' + win + 'd', trendFmt1(avgLast),
-      dir.sym + ' from ' + trendFmt1(avgFirst) + ' in the first ' + win + 'd', dir.col);
-  kpiHtml += kpi('Peak day', active[peakIdx],
-      peakPct + '% of enabled &bull; ' + escHtml(data[peakIdx].Date || ''));
-  if (wd.length && we.length) {
-    kpiHtml += kpi('Weekday avg / weekend avg', trendFmt1(trendAvg(wd)) + ' / ' + trendFmt1(trendAvg(we)),
-        'active users per day');
-  }
 
-  const firstDate = escHtml(data[0].Date || '');
-  const lastDate  = escHtml(data[n - 1].Date || '');
-
-  // ── Clickable tile per app: sparkline summary, full graph opens in a modal ──
-  // The tenant-wide 'All Copilot apps' tile always renders; per-app tiles only
-  // when the embed carries per-app series (older embeds hide them rather than
-  // rendering unmeasured data as confirmed zeros).
-  const hasApps = TREND_APPS.every(a => data[0][a.key] !== undefined);
-  const tileStats = [{ key: 'ALL', label: 'All Copilot apps' }].concat(hasApps ? TREND_APPS : []).map(t => {
-    const series = trendSeriesFor(t.key);
-    return { key: t.key, label: t.label, s7: trendRolling7(series),
-             avgLast: trendAvg(series.slice(-win)), avgFirst: trendAvg(series.slice(0, win)),
-             peak: Math.max(...series) };
+  const svgEl = document.getElementById('cp-trend-inline-svg');
+  const tipEl = document.getElementById('cp-trend-inline-tip');
+  const guideEl = document.getElementById('cp-trend-inline-guide');
+  const dotEl = document.getElementById('cp-trend-inline-dot');
+  svgEl.addEventListener('mousemove', ev => {
+    const r = svgEl.getBoundingClientRect();
+    if (!r.width) return;
+    let i = Math.round(((ev.clientX - r.left) / r.width * W - padL) / innerW * (n - 1));
+    i = Math.max(0, Math.min(n - 1, i));
+    guideEl.setAttribute('x1', xFor(i)); guideEl.setAttribute('x2', xFor(i)); guideEl.style.display = '';
+    dotEl.setAttribute('cx', xFor(i)); dotEl.setAttribute('cy', yFor(active[i])); dotEl.style.display = '';
+    tipEl.innerHTML = '<b style="color:var(--text-primary)">' + escHtml(data[i].Date || '') + '</b>'
+      + '<br>Active: ' + active[i]
+      + '<br>7-day avg: ' + trendFmt1(a7[i]);
+    tipEl.style.display = 'block';
+    const px = xFor(i) / W * r.width;
+    tipEl.style.left = Math.max(0, Math.min(r.width - tipEl.offsetWidth - 4, px + 12)) + 'px';
   });
-  // All-apps tile stays first; per-app tiles sort by recent usage. Shared sparkline
-  // scale: a near-zero app renders near-flat instead of being auto-scaled into
-  // looking as busy as the top app.
-  const ordered = [tileStats[0]].concat(tileStats.slice(1).sort((a, b) => b.avgLast - a.avgLast));
-  const sharedMax = Math.max(1, ...ordered.map(s => Math.max(...s.s7)));
-  const SW = 150, SH = 48;
-  // Shared gradient for the sparkline area wash; one hidden defs block feeds
-  // every tile (SVG url(#) references resolve document-wide).
-  let tilesHtml = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>'
+  svgEl.addEventListener('mouseleave', () => {
+    tipEl.style.display = 'none'; guideEl.style.display = 'none'; dotEl.style.display = 'none';
+  });
+}
+
+// ── Zone 3: App Penetration & Daily Depth matrix ─────────────────────────────
+// TREND_APPS (defined above) is the single source of truth for the 8-app list --
+// reach comes from COPILOT_ROI.apps (always present when there are holders), depth
+// from trendSeriesFor(key) (only meaningful once COPILOT_TREND carries per-app columns).
+function renderCopilotMatrix() {
+  const box = document.getElementById('copilot-matrix-section');
+  if (!box || !COPILOT_ROI || COPILOT_ROI.total === 0) return;
+  const d = COPILOT_ROI;
+  // apps guard mirrors the retired renderCopilotRoi's own `d.apps || {}` --
+  // unreachable today (the PS side always emits apps) but kept for parity.
+  const apps = d.apps || {};
+  const stats = copilotTrendStats();
+  const hasDepth = !!stats && TREND_APPS.every(a => stats.data[0][a.key] !== undefined);
+  const win = hasDepth ? stats.win : 0;
+  // avg/day at/above which a depth sparkline carries real daily signal (D2/W4): below
+  // this a bar still shows its reach and depth number, just no near-flat squiggle.
+  const SIGNAL_MIN = 2.0;
+
+  const rowsData = TREND_APPS.map(a => ({
+    key: a.key,
+    label: a.label,
+    reach: apps[a.key] || 0,
+    depthAvg: hasDepth ? trendAvg(trendSeriesFor(a.key).slice(-win)) : null
+  })).sort((x, y) => y.reach - x.reach);
+
+  let gradientDefs = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>'
     + '<linearGradient id="cpt-spark-fill" x1="0" y1="0" x2="0" y2="1">'
     + '<stop offset="0%" style="stop-color:var(--p-teal)" stop-opacity=".25"/>'
     + '<stop offset="100%" style="stop-color:var(--p-teal)" stop-opacity="0"/>'
-    + '</linearGradient></defs></svg>'
-    + '<div style="font-size:12px;font-weight:600;color:var(--text-secondary);margin:14px 0 2px">Daily active users' + (hasApps ? ' per app' : '') + ' &mdash; click a tile for the full trend graph</div>'
-    + '<div style="font-size:11px;color:var(--text-dim);margin-bottom:10px">Average distinct users active per day over the last ' + win + ' day(s); sparklines show the 7-day average on a shared scale.</div>'
-    + '<div id="cp-trend-apps" class="dash-tiles-grid">';
-  ordered.forEach(s => {
-    const d2 = trendDirBadge(s.avgLast, s.avgFirst);
-    const muted = s.peak === 0;
-    const xy = s.s7.map((v, i) => [n === 1 ? SW / 2 : (i / (n - 1)) * SW, SH - 3 - (v / sharedMax) * (SH - 6)]);
-    const pts = xy.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
-    const last = xy[xy.length - 1];
-    tilesHtml += '<div class="dash-tile cpt-tile' + (muted ? ' cpt-muted' : '') + '" style="border-top-color:#5b89b6" onclick="showCopilotTrendModal(\'' + s.key + '\')" data-tip="Click for the full trend graph">'
-      + '<div class="dt-label ct-head">'
-      + '<span>' + s.label + '</span>'
-      + '<span class="ct-value">' + trendFmt1(s.avgLast) + '</span>'
-      + '</div>'
-      + '<svg viewBox="0 0 ' + SW + ' ' + SH + '" preserveAspectRatio="none" style="height:' + SH + 'px">'
-      + (muted ? '' : '<polygon points="0,' + SH + ' ' + pts + ' ' + SW + ',' + SH + '" fill="url(#cpt-spark-fill)"/>')
-      + '<polyline points="' + pts + '" fill="none" style="stroke:' + (muted ? 'var(--text-dim)' : 'var(--p-teal)') + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>'
-      + (muted ? '' : '<circle cx="' + last[0].toFixed(1) + '" cy="' + last[1].toFixed(1) + '" r="2.5" style="fill:var(--p-teal);stroke:var(--navy-card)" stroke-width="1.5"/>')
-      + '</svg>'
-      + '<div class="dt-desc" style="margin:8px 0 0">peak ' + s.peak + ' &bull; <span style="color:' + d2.col + '">' + d2.sym + '</span> from ' + trendFmt1(s.avgFirst) + '</div>'
-      + '<div class="dt-bar" style="background:#5b89b6"></div>'
-      + '</div>';
-  });
-  tilesHtml += '</div>';
+    + '</linearGradient></defs></svg>';
 
-  box.innerHTML = '<div class="card" style="margin-top:16px">'
-    + '<h3 style="color:var(--p-teal)">Copilot Adoption Trend'
-    + '<span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + firstDate + ' &rarr; ' + lastDate + ' &bull; ' + n + ' day(s)</span></h3>'
-    + '<div class="kpis" style="margin:14px 0 4px">' + kpiHtml + '</div>'
-    + tilesHtml
+  // One shared y-scale across every rendered sparkline so a 3/day app doesn't
+  // autoscale into looking as busy as the 8/day leader -- same principle the
+  // retired tile grid documented for its own shared scale.
+  const signalSeries = hasDepth ? rowsData.filter(r => r.depthAvg >= SIGNAL_MIN).map(r => trendRolling7(trendSeriesFor(r.key))) : [];
+  const sharedSparkMax = Math.max(1, ...signalSeries.map(s7 => Math.max(...s7)));
+
+  const microSparkline = (series) => {
+    const s7 = trendRolling7(series);
+    const SW = 100, SH = 28;
+    const xy = s7.map((v, i) => [s7.length === 1 ? SW / 2 : (i / (s7.length - 1)) * SW, SH - 2 - (v / sharedSparkMax) * (SH - 4)]);
+    const pts = xy.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+    return '<svg viewBox="0 0 ' + SW + ' ' + SH + '" preserveAspectRatio="none">'
+      + '<polygon points="0,' + SH + ' ' + pts + ' ' + SW + ',' + SH + '" fill="url(#cpt-spark-fill)"/>'
+      + '<polyline points="' + pts + '" fill="none" style="stroke:var(--p-teal)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>'
+      + '</svg>';
+  };
+
+  const rowsHtml = rowsData.map(r => {
+    const w = d.total > 0 ? Math.round(r.reach / d.total * 100) : 0;
+    const notUsing = d.total - r.reach;
+    const hasSignal = hasDepth && r.depthAvg >= SIGNAL_MIN;
+    const depthCell = !hasDepth ? '<span class="cp-nodata">not measured</span>' : (trendFmt1(r.depthAvg) + '<span class="cp-unit">/day</span>');
+    const sparkCell = !hasDepth ? '' : (hasSignal
+      ? '<span onclick="event.stopPropagation();showCopilotTrendModal(' + escHtml(JSON.stringify(r.key)) + ')" data-tip="Click for the full ' + escHtml(r.label) + ' trend" style="cursor:pointer;display:block">' + microSparkline(trendSeriesFor(r.key)) + '</span>'
+      : '<span class="cp-nodata">no daily signal</span>');
+    const rowClick = notUsing > 0 ? ' onclick="showCopilotAppGap(' + escHtml(JSON.stringify(r.key)) + ')" style="cursor:pointer" data-tip="' + notUsing + ' holder(s) with no ' + escHtml(r.label) + ' activity &mdash; click to view"' : '';
+    return '<div class="cp-mx-row"' + rowClick + '>'
+      + '<div class="cp-mx-app">' + escHtml(r.label) + '</div>'
+      + '<div class="cp-mx-reach"><div class="bd-track"><div class="bd-fill" style="width:' + w + '%;background:linear-gradient(90deg,var(--p-purple),var(--p-teal))"></div></div><div class="cp-mx-reachn">' + r.reach + '/' + d.total + '</div></div>'
+      + '<div class="cp-mx-depthn">' + depthCell + '</div>'
+      + '<div class="cp-mx-spark">' + sparkCell + '</div>'
+      + '</div>';
+  }).join('');
+
+  box.innerHTML = '<div class="card">'
+    + '<h3>App Penetration &amp; Daily Depth<span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">across ' + d.total + ' holder(s)</span></h3>'
+    + '<div class="cp-eyebrow" style="margin:8px 0 10px">A long reach bar next to a small depth number is the finding: tried once, not sticky.</div>'
+    + gradientDefs
+    + '<div class="cp-mx-head"><div>App</div><div>Penetration &mdash; ever used, 90d</div><div style="text-align:right">Depth &mdash; avg/day</div><div>7-day trend</div></div>'
+    + rowsHtml
     + '</div>';
 }
 
@@ -2336,10 +2452,12 @@ let capSortCol = 'sav', capSortAsc = false;
   }
   // Render subscription alerts
   renderSubAlerts();
-  // Render Copilot ROI
-  renderCopilotRoi();
-  // Render Copilot adoption trend chart
+  // Render Copilot adoption hero (Zone 1)
+  renderCopilotHero();
+  // Render Copilot adoption trend chart (Zone 2)
   renderCopilotTrendChart();
+  // Render Copilot App Penetration & Daily Depth matrix (Zone 3)
+  renderCopilotMatrix();
 })();
 
 function sortTable(col) {
