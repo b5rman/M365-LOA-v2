@@ -357,6 +357,54 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
     }
 }
 
+Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
+    It 'Defines a dedicated hero container and renderer, called from the bootstrap IIFE' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-container')
+        $html | Should -BeLike '*id="copilot-hero-section"*'
+        $html | Should -BeLike '*function renderCopilotHero()*'
+        $html | Should -BeLike '*renderCopilotHero();*' -Because 'the bootstrap IIFE must call the new renderer'
+    }
+
+    It 'Leads with the honest typical-day utilization KPI beside the softer ever-used figure' {
+        # 55 enabled, 13 active on average over the trailing window -> ~24% typical-day,
+        # deliberately adjacent to the 96%-style "ever used" figure so neither reads alone.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $trend = @(1..20 | ForEach-Object {
+            New-CopilotTrendRow -Date ('{0:d2}/07/2026' -f $_) -Enabled 55 -Active 13
+        })
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-kpi') -TrendRows $trend
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'Active on a typical day' -Because 'the honest daily-utilization number must be the focal KPI'
+        $fnBody | Should -Match "(?s)kpi\('Active on a typical day'.*?'good'\)" -Because 'D4: the focal number renders in the report''s teal "good" treatment'
+        $fnBody | Should -Match 'Ever used \(90d\)' -Because 'the softer breadth figure stays visible, just demoted'
+        $fnBody | Should -Match 'Weekend collapse' -Because 'D4: weekday/weekend collapse is the alert-styled KPI'
+        $fnBody | Should -Match "'alert'" -Because 'D4: Weekend collapse uses .kpi.alert'
+    }
+
+    It 'Falls back to neutral verdict wording on thin trend history (D6 guard: n < 14)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $trend = @(1..5 | ForEach-Object { New-CopilotTrendRow -Date ('0{0}/07/2026' -f $_) -Enabled 55 -Active 45 })
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-thin') -TrendRows $trend
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'Copilot adoption at a glance' -Because 'a 5-day window must not assert a confident verdict even though 45/55=82% would otherwise trip the wide-reach threshold'
+    }
+
+    It 'Guards the euro idle-spend line on a real priced investment, not a typeof-unsafe truthy check (D5)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'SPE_E5; Microsoft_365_Copilot')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-euro')
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match "typeof d\.annualInvestment === 'number'" -Because 'D5: must not render EUR0 as a real price when annualInvestment is unpriced/absent'
+    }
+
+    It 'Guards divide-by-zero when no weekend day falls inside the trend window' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-weekend-guard')
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'weAvg > 0' -Because 'a zero weekend average must not produce Infinity/NaN in the Weekend collapse KPI'
+    }
+}
+
 Describe 'M365-Heatmap.ps1 -- Parse-Decimal negative-European handling (audit #10)' {
     It 'Parses a negative European amount correctly (no 100x error) in the headline KPI' {
         # -114,96 must parse as -114.96, not -11496. With a +500 row the headline nets to 385.
