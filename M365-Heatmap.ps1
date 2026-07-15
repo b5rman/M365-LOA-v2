@@ -1769,15 +1769,33 @@ function copilotTrendStats() {
   // dividing by enabledNow silently mis-states the figure (review fix).
   const enabledAtPeak = enabled[peakIdx];
   const peakPct = enabledAtPeak > 0 ? Math.round(peak / enabledAtPeak * 100) : 0;
-  const wd = [], we = [];
-  data.forEach((d, i) => {
-    const dt = trendParseDate(d.Date);
-    if (!dt) return;
-    (dt.getDay() === 0 || dt.getDay() === 6 ? we : wd).push(active[i]);
-  });
-  // wdCount/weCount let callers distinguish "window contains no weekday/weekend
-  // days" (unmeasured) from a genuinely-measured zero average (RC2 discipline).
-  return { data, n, active, enabled, win, avgLast, avgFirst, enabledNow, enabledFirst, peakIdx, peak, peakPct, wdAvg: trendAvg(wd), weAvg: trendAvg(we), wdCount: wd.length, weCount: we.length };
+  // Peak week: the tenant's own best FULL 7-day stretch -- an aspirational
+  // "ceiling you've already proven you can hit" contrast to the "typical day"
+  // baseline (replaces the old weekday/weekend collapse KPI, which was
+  // structurally irrelevant/misleading for shift-work and non-Sat/Sun-weekend
+  // tenants). Only i>=6 is eligible so a partial window at the very start can
+  // never win. trendRolling7 is a hoisted function declaration (defined later
+  // in this file), so calling it here is safe.
+  const roll7 = trendRolling7(active);
+  let peakWeekIdx = -1;
+  for (let i = 6; i < n; i++) {
+    if (peakWeekIdx === -1 || roll7[i] > roll7[peakWeekIdx]) peakWeekIdx = i;
+  }
+  let peakWeekStartIdx = -1, peakWeekAvg = 0, peakWeekEnabledAvg = 0, peakWeekPct = 0;
+  if (peakWeekIdx !== -1) {
+    peakWeekStartIdx = peakWeekIdx - 6;
+    peakWeekAvg = roll7[peakWeekIdx];
+    // Same denominator discipline as peakPct above: average enabled seats over
+    // THIS week, not enabledNow -- seat count can drift across a 7-day window
+    // just as easily as across the whole trend.
+    peakWeekEnabledAvg = trendAvg(enabled.slice(peakWeekStartIdx, peakWeekIdx + 1));
+    peakWeekPct = peakWeekEnabledAvg > 0 ? Math.round(peakWeekAvg / peakWeekEnabledAvg * 100) : 0;
+  }
+  return {
+    data, n, active, enabled, win, avgLast, avgFirst, enabledNow, enabledFirst,
+    peakIdx, peak, peakPct,
+    peakWeekIdx, peakWeekStartIdx, peakWeekAvg, peakWeekEnabledAvg, peakWeekPct
+  };
 }
 
 // ── Zone 1: hero verdict band ───────────────────────────────────────────────────────────────────────────────────
@@ -1807,18 +1825,15 @@ function renderCopilotHero() {
   let kpiHtml = kpi('Ever used (90d)', everPct + '%', d.active + ' of ' + d.total + ' touched it once');
   if (stats && stats.enabledNow > 0) {
     const enabledDelta = stats.enabledNow - stats.enabledFirst;
-    // Weekend KPI renders only when the window contains BOTH weekday and weekend
-    // days -- a window missing either side must not fabricate a "0.0 weekday" or
-    // "no weekend activity recorded" average that was never measured (RC2
-    // discipline; cubic review catch on the weekday half). A measured zero
-    // (both day-kinds present, weekend active all zero) still renders honestly.
-    let weekendKpi = '';
-    if (stats.weCount > 0 && stats.wdCount > 0) {
-      const collapse = stats.weAvg > 0 ? trendFmt1(stats.wdAvg / stats.weAvg) + '&times;' : '&mdash;';
-      const collapseSub = stats.weAvg > 0
-        ? (trendFmt1(stats.wdAvg) + ' weekday / ' + trendFmt1(stats.weAvg) + ' weekend')
-        : 'no weekend activity recorded';
-      weekendKpi = kpi('Weekend collapse', collapse, collapseSub, 'alert');
+    // Peak week renders only when a true 7-day window exists (n>=7) -- a window
+    // shorter than that must not fabricate a "week" out of 2-6 samples (RC2
+    // discipline, same idiom as the weekday/weekend KPI it replaces).
+    let peakWeekKpi = '';
+    if (stats.peakWeekIdx !== -1) {
+      const startDate = escHtml(stats.data[stats.peakWeekStartIdx].Date || '');
+      const endDate = escHtml(stats.data[stats.peakWeekIdx].Date || '');
+      peakWeekKpi = kpi('Peak week', trendFmt1(stats.peakWeekAvg),
+        stats.peakWeekPct + '% of seats avg &middot; ' + startDate + '&ndash;' + endDate, 'good');
     }
     kpiHtml = kpi('Active on a typical day', typicalPct + '%',
         Math.round(stats.avgLast) + ' of ' + stats.enabledNow + ' seats &middot; ~' + stats.peakPct + '% on the peak day', 'good')
@@ -1826,7 +1841,7 @@ function renderCopilotHero() {
       + kpi('Enabled seats', stats.enabledNow,
         (enabledDelta === 0 ? 'unchanged' : (enabledDelta > 0 ? '+' + enabledDelta : String(enabledDelta))) + ' since ' + escHtml(stats.data[0].Date || ''))
       + kpi('Peak day', stats.peak, stats.peakPct + '% of enabled &middot; ' + escHtml(stats.data[stats.peakIdx].Date || ''))
-      + weekendKpi;
+      + peakWeekKpi;
   }
 
   const verdictTitle = isWideShallow ? 'Wide reach, <span class="cp-em">shallow daily depth</span>' : 'Copilot adoption at a glance';

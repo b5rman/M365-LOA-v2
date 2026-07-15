@@ -452,8 +452,8 @@ Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
         $fnBody | Should -Match 'Active on a typical day' -Because 'the honest daily-utilization number must be the focal KPI'
         $fnBody | Should -Match "(?s)kpi\('Active on a typical day'.*?'good'\)" -Because 'D4: the focal number renders in the report''s teal "good" treatment'
         $fnBody | Should -Match 'Ever used \(90d\)' -Because 'the softer breadth figure stays visible, just demoted'
-        $fnBody | Should -Match 'Weekend collapse' -Because 'D4: weekday/weekend collapse is the alert-styled KPI'
-        $fnBody | Should -Match "'alert'" -Because 'D4: Weekend collapse uses .kpi.alert'
+        $fnBody | Should -Match 'Peak week' -Because 'weekday/weekend collapse was replaced with the tenant''s own best 7-day stretch (irrelevant/misleading for shift-work tenants, per Bruno)'
+        $fnBody | Should -Match "(?s)kpi\('Peak week'.*?'good'\)" -Because 'Peak week is an aspirational ceiling stat, not a warning -- it uses .kpi.good like the typical-day KPI, not .kpi.alert'
     }
 
     It 'Falls back to neutral verdict wording on thin trend history (D6 guard: n < 14)' {
@@ -473,23 +473,35 @@ Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
         $fnBody | Should -Match "typeof d\.annualInvestment === 'number' && d\.annualInvestment > 0" -Because 'D5: EUR0 from an unpriced tenant must hide the line, not render as a measured price'
     }
 
-    It 'Guards divide-by-zero when no weekend day falls inside the trend window' {
+    It 'Guards divide-by-zero when the peak week has zero enabled seats' {
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
-        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-weekend-guard')
-        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
-        $fnBody | Should -Match 'weAvg > 0' -Because 'a zero weekend average must not produce Infinity/NaN in the Weekend collapse KPI'
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-peakweek-guard')
+        $statsBody = [regex]::Match($html, 'function copilotTrendStats\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $statsBody | Should -Match 'peakWeekEnabledAvg > 0' -Because 'a zero enabled-seat average across the peak week must not produce Infinity/NaN'
     }
 
-    It 'Hides the Weekend collapse KPI unless the window contains BOTH weekday and weekend days (unmeasured is not zero)' {
-        # RC2 discipline, both directions: "no weekend activity recorded" may only
-        # render when weekend days were actually measured, and a weekend-only partial
-        # window must not fabricate a "0.0 weekday" average either (cubic catch).
+    It 'Hides the Peak week KPI unless a true 7-day window exists (n < 7 must not fabricate a "week")' {
+        # RC2 discipline: a 2-6 day trend window has no genuine full week in it --
+        # the KPI must stay absent (unmeasured), not show a partial-window average
+        # dressed up as a week.
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
-        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-weekend-honesty')
+        $trend = @(1..5 | ForEach-Object { New-CopilotTrendRow -Date ('0{0}/07/2026' -f $_) -Enabled 55 -Active 20 })
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-peakweek-short') -TrendRows $trend
         $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
-        $fnBody | Should -Match 'weCount > 0 && stats\.wdCount > 0' -Because 'the KPI must be gated on both day-kinds actually existing in the window'
+        $fnBody | Should -Match 'peakWeekIdx !== -1' -Because 'the KPI must be gated on a real 7-day window existing (n>=7), not the retired weekday/weekend day-count gate'
         $statsBody = [regex]::Match($html, 'function copilotTrendStats\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
-        $statsBody | Should -Match 'wdCount: wd\.length, weCount: we\.length' -Because 'the stats helper must expose both day-kind counts for the gate'
+        $statsBody | Should -Match 'peakWeekIdx, peakWeekStartIdx, peakWeekAvg, peakWeekEnabledAvg, peakWeekPct' -Because 'the stats helper must expose the peak-week fields for the gate'
+        $statsBody | Should -Not -Match 'wdCount|weCount|wdAvg|weAvg' -Because 'the retired weekday/weekend day-bucketing fields must be fully removed, not left dead'
+    }
+
+    It 'Computes the peak-week percentage against that week''s own average enabled seats (same denominator discipline as peak day)' {
+        # Mirrors the peak-day denominator-swap fix above: dividing by enabledNow
+        # (the LAST day's seat count) instead of the peak week's own average would
+        # silently mis-state the figure on a tenant whose seat count drifted.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-peakweek-denominator')
+        $statsBody = [regex]::Match($html, 'function copilotTrendStats\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $statsBody | Should -Match 'trendAvg\(enabled\.slice\(peakWeekStartIdx, peakWeekIdx \+ 1\)\)' -Because 'peakWeekPct must divide by the peak week''s own enabled-seat average, not enabledNow'
     }
 
     It 'Pins the D6 verdict-confidence thresholds literally' {
