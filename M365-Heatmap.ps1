@@ -116,10 +116,26 @@ if ($copilotTrendCsv) {
 }
 
 # ── Auto-discover SKU Inventory CSV (group table context + License Inventory tab) ──
+# Prefer the SAME RUN as the selected $ReportCsv (matched by its timestamp token) --
+# a multi-run output folder holds every past run's CSVs, so picking blindly by
+# LastWriteTime can pair a historical/explicit -ReportCsv with a NEWER run's SKU
+# inventory (cubic PR #73 review: this became consequential once the License
+# Inventory tab started rendering the whole estate + headline cost figures, not
+# just a low-visibility group-table lookup). Same idiom as AssessmentDoc's
+# Resolve-RunFile -- fall back to newest-by-time only when the exact match is absent.
 $skuInvLookup = @{}
 $skuInvRows = @()
-$skuInvCsv = @(Get-ChildItem -Path (Split-Path $ReportCsv) -Filter "M365_SkuInventory_*.csv" -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending)
+$_reportRunToken = [System.IO.Path]::GetFileNameWithoutExtension($ReportCsv) -replace '^M365_LicenseOptimization_', ''
+$_reportFolder = Split-Path $ReportCsv
+$_skuInvExactPath = Join-Path $_reportFolder "M365_SkuInventory_$_reportRunToken.csv"
+$skuInvCsv = if (Test-Path $_skuInvExactPath) {
+    @(Get-Item $_skuInvExactPath)
+} else {
+    $_fallback = @(Get-ChildItem -Path $_reportFolder -Filter "M365_SkuInventory_*.csv" -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending)
+    if ($_fallback) { Write-Host "  WARN: no SKU inventory CSV matches report run '$_reportRunToken' -- falling back to the newest one in the folder" -ForegroundColor Yellow }
+    $_fallback
+}
 if ($skuInvCsv) {
     $skuInvRows = @(Import-Csv -Path $skuInvCsv[0].FullName -Encoding UTF8)
     foreach ($si in $skuInvRows) {
@@ -1708,7 +1724,12 @@ function renderSkuInventory() {
   // (renderSubAlerts early-returns on zero alerts, so it can't be the only unhider).
   const tabBtn = document.getElementById('sub-alerts-tab-btn');
   if (tabBtn) tabBtn.style.display = '';
-  const paid = SKU_INVENTORY.filter(s => s.price > 0).sort((a, b) => b.annual - a.annual);
+  // price>0 is a catalog list-price lookup, not evidence of real spend -- a trial
+  // subscription (e.g. an E5 trial) can carry a real price without being billed
+  // yet, so it gets its own bucket instead of inflating the paid-seat headline
+  // and hypothetical annual-cost sum (cubic PR #73 review catch).
+  const paid = SKU_INVENTORY.filter(s => s.price > 0 && !s.trial).sort((a, b) => b.annual - a.annual);
+  const trialPriced = SKU_INVENTORY.filter(s => s.price > 0 && s.trial).sort((a, b) => b.annual - a.annual);
   const free = SKU_INVENTORY.filter(s => !(s.price > 0)).sort((a, b) => b.consumed - a.consumed);
   // Unit price keeps 2 decimals (a per-seat rate, matching the pricing CSV);
   // annual totals use the dashboard-wide whole-euro fmtEur.
@@ -1734,14 +1755,14 @@ function renderSkuInventory() {
   };
   const paidConsumed = paid.reduce((a, s) => a + s.consumed, 0);
   const paidTotal = paid.reduce((a, s) => a + s.total, 0);
-  const freeHeader = free.length
-    ? '<tr><td colspan="7" style="text-align:left;font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em;padding-top:14px">Free &amp; unpriced (' + free.length + ')</td></tr>'
-    : '';
+  const sectionHeader = (label, count) => '<tr><td colspan="7" style="text-align:left;font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em;padding-top:14px">' + label + ' (' + count + ')</td></tr>';
+  const trialHeader = trialPriced.length ? sectionHeader('Trial (not yet billed)', trialPriced.length) : '';
+  const freeHeader = free.length ? sectionHeader('Free &amp; unpriced', free.length) : '';
   box.innerHTML = '<div class="card">'
     + '<h3>License Inventory <span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + SKU_INVENTORY.length + ' license type(s) — ' + paidConsumed + ' of ' + paidTotal + ' paid seats in use</span></h3>'
     + '<div class="tbl-wrap" style="margin-top:12px"><table>'
     + '<thead><tr><th style="text-align:left">License</th><th>Assigned / Total</th><th>Available</th><th>Utilization</th><th>&euro;/mo per seat</th><th>&euro;/yr assigned</th><th style="text-align:left">Status</th></tr></thead>'
-    + '<tbody>' + paid.map(rowHtml).join('') + freeHeader + free.map(rowHtml).join('') + '</tbody>'
+    + '<tbody>' + paid.map(rowHtml).join('') + trialHeader + trialPriced.map(rowHtml).join('') + freeHeader + free.map(rowHtml).join('') + '</tbody>'
     + '</table></div>'
     + '<p style="font-size:11px;color:var(--text-dim);margin-top:10px">Assigned-seat annual cost at list price. Unassigned paid seats also appear in the Pool Waste tile on the Overview tab.</p>'
     + '</div>';

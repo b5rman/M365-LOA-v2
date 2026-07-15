@@ -858,6 +858,22 @@ Describe 'M365-Heatmap.ps1 -- License Inventory (Licenses & Subscriptions tab)' 
         $fnBody | Should -BeLike '*escHtml(*'
     }
 
+    It 'Excludes trial SKUs from the "paid seats in use" headline and paid bucket (cubic PR #73 catch)' {
+        # A trial subscription (e.g. an E5 trial) can carry a real catalog price in
+        # M365SkuPricing.csv even though Microsoft isn't billing it yet -- price>0 is
+        # a list-price lookup, not evidence of real spend. Counting it as "paid" would
+        # overstate both the paid-seat headline and the hypothetical annual-cost sum.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT')
+        $inv = @((New-SkuInventoryRow -Sku 'SPE_E5' -Name 'Microsoft 365 E5' -Total 10 -Consumed 5 -Price '48,50' -Annual '2910,00' -IsTrial 'True'))
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'inv-trial') -SkuInvRows $inv
+        $fnBody = [regex]::Match($html, 'function renderSkuInventory\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Not -BeNullOrEmpty
+        # The paid-bucket filter must exclude trial rows, not just check price>0
+        $fnBody | Should -BeLike '*s.price > 0 && !s.trial*'
+        $fnBody | Should -Not -BeLike '*Free &amp; unpriced (1)*' -Because 'a priced trial SKU is neither ordinary paid nor free -- it needs its own bucket, not silent misclassification'
+        $fnBody | Should -BeLike '*Trial*'
+    }
+
     It 'Unhides the tab when inventory rows exist even with zero subscription alerts' {
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT')
         $inv = @((New-SkuInventoryRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Price '33,20' -Annual '1000,00'))
