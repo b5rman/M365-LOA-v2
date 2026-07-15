@@ -248,10 +248,10 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
 
     It 'Unhides the Copilot tab from within renderCopilotTrendChart itself (CodeRabbit: trend data can exist with zero current holders)' {
         # No 'Copilot Active'/COPILOT_ACTIVE row at all -- COPILOT_ROI.total is 0, so
-        # renderCopilotRoi() never unhides #copilot-tab-btn. Historical trend data (e.g. every
+        # renderCopilotHero() never unhides #copilot-tab-btn. Historical trend data (e.g. every
         # Copilot license was removed since the last snapshot) must still be reachable, so
         # renderCopilotTrendChart() must unhide the tab on its own rather than depending on
-        # renderCopilotRoi() having already done it.
+        # renderCopilotHero() having already done it.
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT')
         $trend = @(
             (New-CopilotTrendRow -Date '20/07/2026' -Enabled 100 -Active 40)
@@ -265,7 +265,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
         @($trendMatch.Groups[1].Value | ConvertFrom-Json).Count | Should -Be 2 -Because 'trend history exists despite zero current holders'
 
         $fnBody = [regex]::Match($html, 'function renderCopilotTrendChart\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
-        $fnBody | Should -Match "getElementById\('copilot-tab-btn'\)" -Because 'the trend renderer must not rely solely on renderCopilotRoi() to unhide the tab'
+        $fnBody | Should -Match "getElementById\('copilot-tab-btn'\)" -Because 'the trend renderer must not rely solely on renderCopilotHero() to unhide the tab'
     }
 
     It 'Embeds per-app active series (Teams/Chat/Outlook/etc.) in COPILOT_TREND rows' {
