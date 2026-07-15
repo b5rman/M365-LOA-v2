@@ -1698,9 +1698,9 @@ function copilotTrendStats() {
     if (!dt) return;
     (dt.getDay() === 0 || dt.getDay() === 6 ? we : wd).push(active[i]);
   });
-  // weCount lets callers distinguish "window contains no weekend days" (unmeasured)
-  // from a genuinely-measured zero weekend average (RC2 discipline).
-  return { data, n, active, enabled, win, avgLast, avgFirst, enabledNow, enabledFirst, peakIdx, peak, peakPct, wdAvg: trendAvg(wd), weAvg: trendAvg(we), weCount: we.length };
+  // wdCount/weCount let callers distinguish "window contains no weekday/weekend
+  // days" (unmeasured) from a genuinely-measured zero average (RC2 discipline).
+  return { data, n, active, enabled, win, avgLast, avgFirst, enabledNow, enabledFirst, peakIdx, peak, peakPct, wdAvg: trendAvg(wd), weAvg: trendAvg(we), wdCount: wd.length, weCount: we.length };
 }
 
 // ── Zone 1: hero verdict band ───────────────────────────────────────────────────────────────────────────────────
@@ -1730,12 +1730,13 @@ function renderCopilotHero() {
   let kpiHtml = kpi('Ever used (90d)', everPct + '%', d.active + ' of ' + d.total + ' touched it once');
   if (stats && stats.enabledNow > 0) {
     const enabledDelta = stats.enabledNow - stats.enabledFirst;
-    // Weekend KPI renders only when the window actually CONTAINS weekend days
-    // (weCount > 0) -- a window with none must not assert "no weekend activity
-    // recorded" as if it were a measured zero (RC2 discipline). A measured zero
-    // (weekend days present, all zero active) still renders honestly.
+    // Weekend KPI renders only when the window contains BOTH weekday and weekend
+    // days -- a window missing either side must not fabricate a "0.0 weekday" or
+    // "no weekend activity recorded" average that was never measured (RC2
+    // discipline; cubic review catch on the weekday half). A measured zero
+    // (both day-kinds present, weekend active all zero) still renders honestly.
     let weekendKpi = '';
-    if (stats.weCount > 0) {
+    if (stats.weCount > 0 && stats.wdCount > 0) {
       const collapse = stats.weAvg > 0 ? trendFmt1(stats.wdAvg / stats.weAvg) + '&times;' : '&mdash;';
       const collapseSub = stats.weAvg > 0
         ? (trendFmt1(stats.wdAvg) + ' weekday / ' + trendFmt1(stats.weAvg) + ' weekend')

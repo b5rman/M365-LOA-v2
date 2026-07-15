@@ -432,15 +432,16 @@ Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
         $fnBody | Should -Match 'weAvg > 0' -Because 'a zero weekend average must not produce Infinity/NaN in the Weekend collapse KPI'
     }
 
-    It 'Hides the Weekend collapse KPI entirely when the window contains no weekend days (unmeasured is not zero)' {
-        # RC2 discipline: "no weekend activity recorded" may only render when weekend
-        # days were actually measured (weCount > 0) and their average is genuinely zero.
+    It 'Hides the Weekend collapse KPI unless the window contains BOTH weekday and weekend days (unmeasured is not zero)' {
+        # RC2 discipline, both directions: "no weekend activity recorded" may only
+        # render when weekend days were actually measured, and a weekend-only partial
+        # window must not fabricate a "0.0 weekday" average either (cubic catch).
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-weekend-honesty')
         $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
-        $fnBody | Should -Match 'weCount > 0' -Because 'the KPI must be gated on weekend days actually existing in the window'
+        $fnBody | Should -Match 'weCount > 0 && stats\.wdCount > 0' -Because 'the KPI must be gated on both day-kinds actually existing in the window'
         $statsBody = [regex]::Match($html, 'function copilotTrendStats\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
-        $statsBody | Should -Match 'weCount: we\.length' -Because 'the stats helper must expose the weekend-day count for the gate'
+        $statsBody | Should -Match 'wdCount: wd\.length, weCount: we\.length' -Because 'the stats helper must expose both day-kind counts for the gate'
     }
 
     It 'Pins the D6 verdict-confidence thresholds literally' {
