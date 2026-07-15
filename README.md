@@ -543,7 +543,25 @@ App registration\
 
 ## Version
 
-Current: **v0.9.31**
+Current: **v0.9.32**
+
+### v0.9.32 — License Inventory view, recency-annotated Copilot assessments, Copilot tab layout tweaks
+
+The dashboard now shows the complete license estate, not only the exceptions. The former
+Subscription Alerts tab is relabeled **Licenses & Subscriptions**: alerts stay on top, and a
+new License Inventory table below lists every owned SKU with assigned/total/available seats,
+a utilization bar, per-seat monthly price, assigned-seat annual cost, and Trial / status /
+renewal chips — paid licenses first by annual cost, free and unpriced SKUs grouped below.
+The tab now appears whenever inventory data exists, so the report answers "what do we
+actually own" without opening the raw CSV.
+
+Copilot Active assessments now state per-app recency instead of a flat app list — "active
+in: Chat (today), Teams (3d ago), Excel (85d ago)", most recent first — using the per-app
+last-activity dates the collector already fetched. An activity date that cannot be parsed
+renders as a bare app name rather than a fabricated "today".
+
+On the Copilot Adoption tab, the App Penetration & Daily Depth matrix now sits above the
+90-day trend chart, and the matrix subtitle line was removed.
 
 ### v0.9.31 — Copilot Adoption tab redesigned: honest verdict, inline trend, reach+depth matrix
 
