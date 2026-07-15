@@ -45,7 +45,7 @@ BeforeAll {
     }
 
     function script:Invoke-Heatmap {
-        param([array]$Rows, [string]$Folder, [string]$Ts = '20990101_000000', [array]$SummaryRows, [array]$TrendRows)
+        param([array]$Rows, [string]$Folder, [string]$Ts = '20990101_000000', [array]$SummaryRows, [array]$TrendRows, [array]$SkuInvRows)
         New-Item -ItemType Directory -Path $Folder -Force | Out-Null
         $csv = Join-Path $Folder "M365_LicenseOptimization_$Ts.csv"
         $Rows | Export-Csv -Path $csv -NoTypeInformation -Encoding UTF8
@@ -57,10 +57,45 @@ BeforeAll {
             $trendCsv = Join-Path $Folder "M365_CopilotTrend_$Ts.csv"
             $TrendRows | Export-Csv -Path $trendCsv -NoTypeInformation -Encoding UTF8
         }
+        if ($SkuInvRows) {
+            $skuCsv = Join-Path $Folder "M365_SkuInventory_$Ts.csv"
+            $SkuInvRows | Export-Csv -Path $skuCsv -NoTypeInformation -Encoding UTF8
+        }
         & $script:scriptPath -OutputFolder $Folder *> $null
         $html = Get-ChildItem $Folder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1
         if (-not $html) { throw 'heatmap produced no HTML file' }
         return (Get-Content $html.FullName -Raw)
+    }
+
+    # Mirrors Export-SkuInventoryCsv's column contract (OutputWriter.psm1) -- the
+    # heatmap runs under StrictMode, so fixture rows carry every column it reads.
+    function script:New-SkuInventoryRow {
+        param(
+            [string]$Sku, [string]$Name, [int]$Total = 10, [int]$Consumed = 5,
+            [string]$Price = '0', [string]$Annual = '0', [string]$Status = 'Enabled',
+            [string]$Renew = '', [string]$IsTrial = 'False', [string]$CapabilityStatus = 'Enabled'
+        )
+        [PSCustomObject][ordered]@{
+            'SkuPartNumber'            = $Sku
+            'Friendly Name'            = $Name
+            'SkuId'                    = '00000000-0000-0000-0000-000000000000'
+            'AppliesTo'                = 'User'
+            'CapabilityStatus'         = $CapabilityStatus
+            'Total'                    = $Total
+            'Warning'                  = 0
+            'Suspended'                = 0
+            'ConsumedUnits'            = $Consumed
+            'Available'                = ($Total - $Consumed)
+            'Monthly Unit Price (EUR)' = $Price
+            'Annual Total Cost (EUR)'  = $Annual
+            'Subscription Status'      = $Status
+            'Next Lifecycle Date'      = $Renew
+            'Days Until Expiry'        = ''
+            'Is Trial'                 = $IsTrial
+            'Cloud State'              = ''
+            'Capacity Utilization %'   = if ($Total -gt 0) { [math]::Round(($Consumed / $Total) * 100, 1) } else { '' }
+            'Pricing Known'            = ([decimal]($Price -replace ',', '.') -gt 0)
+        }
     }
 
     function script:New-CopilotTrendRow {
@@ -230,13 +265,26 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
         @($parsed).Count | Should -Be 0
     }
 
-    It 'Defines dedicated containers for all three Copilot Adoption zones' {
+    It 'Defines dedicated containers for all three Copilot Adoption zones, matrix above trend' {
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-container')
         $html | Should -BeLike '*id="copilot-hero-section"*'
         $html | Should -BeLike '*id="copilot-trend-section"*'
         $html | Should -BeLike '*id="copilot-matrix-section"*'
         $html | Should -BeLike '*function renderCopilotTrendChart()*'
+        # Tab refinements (2026-07-15): App Penetration & Daily Depth sits ABOVE the
+        # 90-day trend chart -- pin the container order (hero -> matrix -> trend).
+        $heroIdx   = $html.IndexOf('id="copilot-hero-section"')
+        $matrixIdx = $html.IndexOf('id="copilot-matrix-section"')
+        $trendIdx  = $html.IndexOf('id="copilot-trend-section"')
+        $heroIdx   | Should -BeLessThan $matrixIdx
+        $matrixIdx | Should -BeLessThan $trendIdx
+    }
+
+    It 'Matrix no longer renders the "tried once, not sticky" subtitle' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-container2')
+        $html | Should -Not -BeLike '*tried once, not sticky*'
     }
 
     It 'No longer claims Copilot adoption uses a beta endpoint (migrated to v1.0)' {
@@ -404,8 +452,8 @@ Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
         $fnBody | Should -Match 'Active on a typical day' -Because 'the honest daily-utilization number must be the focal KPI'
         $fnBody | Should -Match "(?s)kpi\('Active on a typical day'.*?'good'\)" -Because 'D4: the focal number renders in the report''s teal "good" treatment'
         $fnBody | Should -Match 'Ever used \(90d\)' -Because 'the softer breadth figure stays visible, just demoted'
-        $fnBody | Should -Match 'Weekend collapse' -Because 'D4: weekday/weekend collapse is the alert-styled KPI'
-        $fnBody | Should -Match "'alert'" -Because 'D4: Weekend collapse uses .kpi.alert'
+        $fnBody | Should -Match 'Peak week' -Because 'weekday/weekend collapse was replaced with the tenant''s own best 7-day stretch (irrelevant/misleading for shift-work tenants, per Bruno)'
+        $fnBody | Should -Match "(?s)kpi\('Peak week'.*?'good'\)" -Because 'Peak week is an aspirational ceiling stat, not a warning -- it uses .kpi.good like the typical-day KPI, not .kpi.alert'
     }
 
     It 'Falls back to neutral verdict wording on thin trend history (D6 guard: n < 14)' {
@@ -425,23 +473,50 @@ Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
         $fnBody | Should -Match "typeof d\.annualInvestment === 'number' && d\.annualInvestment > 0" -Because 'D5: EUR0 from an unpriced tenant must hide the line, not render as a measured price'
     }
 
-    It 'Guards divide-by-zero when no weekend day falls inside the trend window' {
+    It 'Guards divide-by-zero when the peak week has zero enabled seats' {
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
-        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-weekend-guard')
-        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
-        $fnBody | Should -Match 'weAvg > 0' -Because 'a zero weekend average must not produce Infinity/NaN in the Weekend collapse KPI'
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-peakweek-guard')
+        $statsBody = [regex]::Match($html, 'function copilotTrendStats\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $statsBody | Should -Match 'peakWeekEnabledAvg > 0' -Because 'a zero enabled-seat average across the peak week must not produce Infinity/NaN'
     }
 
-    It 'Hides the Weekend collapse KPI unless the window contains BOTH weekday and weekend days (unmeasured is not zero)' {
-        # RC2 discipline, both directions: "no weekend activity recorded" may only
-        # render when weekend days were actually measured, and a weekend-only partial
-        # window must not fabricate a "0.0 weekday" average either (cubic catch).
+    It 'Hides the Peak week KPI unless a true 7-day window exists (n < 7 must not fabricate a "week")' {
+        # RC2 discipline: a 2-6 day trend window has no genuine full week in it --
+        # the KPI must stay absent (unmeasured), not show a partial-window average
+        # dressed up as a week.
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
-        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-weekend-honesty')
+        $trend = @(1..5 | ForEach-Object { New-CopilotTrendRow -Date ('0{0}/07/2026' -f $_) -Enabled 55 -Active 20 })
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-peakweek-short') -TrendRows $trend
         $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
-        $fnBody | Should -Match 'weCount > 0 && stats\.wdCount > 0' -Because 'the KPI must be gated on both day-kinds actually existing in the window'
+        $fnBody | Should -Match 'peakWeekIdx !== -1' -Because 'the KPI must be gated on a real 7-day window existing (n>=7), not the retired weekday/weekend day-count gate'
         $statsBody = [regex]::Match($html, 'function copilotTrendStats\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
-        $statsBody | Should -Match 'wdCount: wd\.length, weCount: we\.length' -Because 'the stats helper must expose both day-kind counts for the gate'
+        $statsBody | Should -Match 'peakWeekIdx, peakWeekStartIdx, peakWeekAvg, peakWeekEnabledAvg, peakWeekPct' -Because 'the stats helper must expose the peak-week fields for the gate'
+        $statsBody | Should -Not -Match 'wdCount|weCount|wdAvg|weAvg' -Because 'the retired weekday/weekend day-bucketing fields must be fully removed, not left dead'
+    }
+
+    It 'Computes the peak-week percentage against that week''s own average enabled seats (same denominator discipline as peak day)' {
+        # Mirrors the peak-day denominator-swap fix above: dividing by enabledNow
+        # (the LAST day's seat count) instead of the peak week's own average would
+        # silently mis-state the figure on a tenant whose seat count drifted.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-peakweek-denominator')
+        $statsBody = [regex]::Match($html, 'function copilotTrendStats\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $statsBody | Should -Match 'trendAvg\(enabled\.slice\(peakWeekStartIdx, peakWeekIdx \+ 1\)\)' -Because 'peakWeekPct must divide by the peak week''s own enabled-seat average, not enabledNow'
+    }
+
+    It 'Skips zero-enabled-seat windows when selecting the peak week (cubic PR #73 follow-up)' {
+        # A tenant that enabled Copilot mid-window has a genuine "not yet provisioned"
+        # stretch at the start of the trend (Enabled=0). Every 7-day window is tied at
+        # roll7=0 when the tenant has zero activity throughout, so without a seat-count
+        # floor the FIRST eligible window wins by default -- landing the "Peak week" KPI
+        # on the pre-provisioning period and rendering an honest-looking but misleading
+        # "0% of seats" for a week that had no seats to measure at all. The candidate
+        # loop must skip any window whose own average enabled-seat count is <= 0.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-peakweek-zeroseat')
+        $statsBody = [regex]::Match($html, 'function copilotTrendStats\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $statsBody | Should -Match 'trendAvg\(enabled\.slice\(i - 6, i \+ 1\)\)' -Because 'each candidate window''s own enabled-seat average must be checked before it can win'
+        $statsBody | Should -Match '(?s)trendAvg\(enabled\.slice\(i - 6, i \+ 1\)\)[^;]*<= 0' -Because 'a window with zero enabled seats (not yet provisioned) must never be selected as the peak week'
     }
 
     It 'Pins the D6 verdict-confidence thresholds literally' {
@@ -755,5 +830,79 @@ Describe 'M365-Heatmap.ps1 -- tag-based tile membership' {
         $tiles = Get-Tiles $html
         @($tiles | Where-Object { $_.label -eq 'Add-On Usage Review' }).Count | Should -Be 0
         @($tiles | Where-Object { $_.label -eq 'Right-Sizing Opportunities' }).Count | Should -Be 0
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- License Inventory (Licenses & Subscriptions tab)' {
+    It 'Embeds SKU_INVENTORY from the SkuInventory CSV and renders it on the relabeled tab' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT' -Savings '100')
+        $inv = @(
+            (New-SkuInventoryRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Total 100 -Consumed 80 -Price '33,20' -Annual '31872,00'),
+            (New-SkuInventoryRow -Sku 'FLOW_FREE' -Name 'Microsoft Power Automate Free' -Total 10000 -Consumed 42)
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'inv-embed') -SkuInvRows $inv
+        # Const embedded with parsed numerics (Parse-Decimal on the European price string)
+        $html | Should -BeLike '*const SKU_INVENTORY =*'
+        $html | Should -BeLike '*"sku":"SPE_E3"*'
+        $html | Should -BeLike '*"total":100*'
+        $html | Should -BeLike '*"consumed":80*'
+        $html | Should -BeLike '*"price":33.2*'
+        $html | Should -BeLike '*"annual":31872*'
+        # Render function exists, is invoked, and targets its own container
+        $html | Should -BeLike '*function renderSkuInventory()*'
+        $html | Should -BeLike '*renderSkuInventory();*'
+        $html | Should -BeLike '*id="sku-inventory-section"*'
+        # Tab relabeled: complete estate + alerts now share the surface
+        $html | Should -BeLike '*Licenses &amp; Subscriptions*'
+        $html | Should -Not -BeLike '*>&#9888;</span> Subscription Alerts</button>*'
+    }
+
+    It 'Splits paid SKUs (annual-cost sorted) from free/unpriced SKUs in the render logic' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT')
+        $inv = @((New-SkuInventoryRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Price '33,20' -Annual '1000,00'))
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'inv-split') -SkuInvRows $inv
+        # Source-presence pins (this suite has no JS harness by convention): the paid
+        # filter, the annual-cost sort, and the free-section subheading must all exist
+        # inside renderSkuInventory's body.
+        $fnBody = [regex]::Match($html, 'function renderSkuInventory\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Not -BeNullOrEmpty
+        $fnBody | Should -BeLike '*s.price > 0*'
+        $fnBody | Should -BeLike '*b.annual - a.annual*'
+        $fnBody | Should -BeLike '*Free &amp; unpriced*'
+        # XSS: names/statuses flow through escHtml before hitting innerHTML
+        $fnBody | Should -BeLike '*escHtml(*'
+    }
+
+    It 'Excludes trial SKUs from the "paid seats in use" headline and paid bucket (cubic PR #73 catch)' {
+        # A trial subscription (e.g. an E5 trial) can carry a real catalog price in
+        # M365SkuPricing.csv even though Microsoft isn't billing it yet -- price>0 is
+        # a list-price lookup, not evidence of real spend. Counting it as "paid" would
+        # overstate both the paid-seat headline and the hypothetical annual-cost sum.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT')
+        $inv = @((New-SkuInventoryRow -Sku 'SPE_E5' -Name 'Microsoft 365 E5' -Total 10 -Consumed 5 -Price '48,50' -Annual '2910,00' -IsTrial 'True'))
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'inv-trial') -SkuInvRows $inv
+        $fnBody = [regex]::Match($html, 'function renderSkuInventory\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Not -BeNullOrEmpty
+        # The paid-bucket filter must exclude trial rows, not just check price>0
+        $fnBody | Should -BeLike '*s.price > 0 && !s.trial*'
+        $fnBody | Should -Not -BeLike '*Free &amp; unpriced (1)*' -Because 'a priced trial SKU is neither ordinary paid nor free -- it needs its own bucket, not silent misclassification'
+        $fnBody | Should -BeLike '*Trial*'
+    }
+
+    It 'Unhides the tab when inventory rows exist even with zero subscription alerts' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT')
+        $inv = @((New-SkuInventoryRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Price '33,20' -Annual '1000,00'))
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'inv-tab') -SkuInvRows $inv
+        # renderSkuInventory must unhide sub-alerts-tab-btn itself (renderSubAlerts
+        # early-returns when SUB_ALERTS is empty, so it can no longer be the only unhider)
+        $fnBody = [regex]::Match($html, 'function renderSkuInventory\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -BeLike '*sub-alerts-tab-btn*'
+    }
+
+    It 'Stays graceful when no SkuInventory CSV exists (empty const, no crash)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'inv-absent')
+        # [] is a wildcard character class, so pin via literal Contains instead of -BeLike
+        $html.Contains('const SKU_INVENTORY = []') | Should -BeTrue
     }
 }

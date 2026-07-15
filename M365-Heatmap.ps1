@@ -115,10 +115,27 @@ if ($copilotTrendCsv) {
     Write-Host "  Loaded $($copilotTrendRows.Count) day(s) of Copilot adoption trend" -ForegroundColor Gray
 }
 
-# ── Auto-discover SKU Inventory CSV (for group table context) ────────────────
+# ── Auto-discover SKU Inventory CSV (group table context + License Inventory tab) ──
+# Prefer the SAME RUN as the selected $ReportCsv (matched by its timestamp token) --
+# a multi-run output folder holds every past run's CSVs, so picking blindly by
+# LastWriteTime can pair a historical/explicit -ReportCsv with a NEWER run's SKU
+# inventory (cubic PR #73 review: this became consequential once the License
+# Inventory tab started rendering the whole estate + headline cost figures, not
+# just a low-visibility group-table lookup). Same idiom as AssessmentDoc's
+# Resolve-RunFile -- fall back to newest-by-time only when the exact match is absent.
 $skuInvLookup = @{}
-$skuInvCsv = @(Get-ChildItem -Path (Split-Path $ReportCsv) -Filter "M365_SkuInventory_*.csv" -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending)
+$skuInvRows = @()
+$_reportRunToken = [System.IO.Path]::GetFileNameWithoutExtension($ReportCsv) -replace '^M365_LicenseOptimization_', ''
+$_reportFolder = Split-Path $ReportCsv
+$_skuInvExactPath = Join-Path $_reportFolder "M365_SkuInventory_$_reportRunToken.csv"
+$skuInvCsv = if (Test-Path $_skuInvExactPath) {
+    @(Get-Item $_skuInvExactPath)
+} else {
+    $_fallback = @(Get-ChildItem -Path $_reportFolder -Filter "M365_SkuInventory_*.csv" -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending)
+    if ($_fallback) { Write-Host "  WARN: no SKU inventory CSV matches report run '$_reportRunToken' -- falling back to the newest one in the folder" -ForegroundColor Yellow }
+    $_fallback
+}
 if ($skuInvCsv) {
     $skuInvRows = @(Import-Csv -Path $skuInvCsv[0].FullName -Encoding UTF8)
     foreach ($si in $skuInvRows) {
@@ -984,6 +1001,31 @@ $copilotRoiData = [PSCustomObject]@{
     apps      = $cpAppStats
 }
 
+# ── License Inventory rows (complete estate for the Licenses & Subscriptions tab) ──
+# Unlike SUB_ALERTS (exceptions) and POOL_SKUS (waste>0 only), this carries EVERY
+# SKU row so the dashboard can answer "what do we actually own". Seat parses are
+# sign-aware ('[^-\d]', not '\D' -- PR #30 lesson: '\D' strips a leading minus and
+# silently flips an oversubscribed SKU's negative Available count).
+$skuInventoryJs = @($skuInvRows | ForEach-Object {
+    $_totRaw = "$($_.'Total')" -replace '[^-\d]',''
+    $_conRaw = "$($_.'ConsumedUnits')" -replace '[^-\d]',''
+    $_avaRaw = "$($_.'Available')" -replace '[^-\d]',''
+    [PSCustomObject]@{
+        sku       = "$($_.'SkuPartNumber')"
+        name      = "$($_.'Friendly Name')"
+        total     = if ($_totRaw -match '\d') { [int]$_totRaw } else { 0 }
+        consumed  = if ($_conRaw -match '\d') { [int]$_conRaw } else { 0 }
+        available = if ($_avaRaw -match '\d') { [int]$_avaRaw } else { 0 }
+        price     = Parse-Decimal "$($_.'Monthly Unit Price (EUR)')"
+        annual    = Parse-Decimal "$($_.'Annual Total Cost (EUR)')"
+        status    = "$($_.'Subscription Status')"
+        renew     = "$($_.'Next Lifecycle Date')"
+        trial     = ("$($_.'Is Trial')" -eq 'True')
+        capState  = "$($_.'CapabilityStatus')"
+    }
+})
+$jsSkuInventory = To-JsonString $skuInventoryJs
+
 $jsTopUsers  = To-JsonString $topUsers
 $jsSkuData   = To-JsonString $skuJs
 $jsTileData  = To-JsonString $tileData
@@ -1351,7 +1393,7 @@ $(if ($kpiCompCost -gt 0) {
   <button class="tab-btn"        onclick="showTab(3)">&#128230; Assessments by SKU</button>
   <button class="tab-btn"        onclick="showTab(4)">&#128274; License Groups</button>
   <button class="tab-btn"        onclick="showTab(5)"><span style="color:inherit">&#9776;</span> Workload Usage Matrix</button>
-  <button class="tab-btn"        onclick="showTab(6)" id="sub-alerts-tab-btn" style="display:none"><span style="color:#d94070">&#9888;</span> Subscription Alerts</button>
+  <button class="tab-btn"        onclick="showTab(6)" id="sub-alerts-tab-btn" style="display:none">&#128179; Licenses &amp; Subscriptions</button>
   <button class="tab-btn"        onclick="showTab(7)" id="copilot-tab-btn" style="display:none">&#129302; Copilot Adoption</button>
 </div>
 
@@ -1481,16 +1523,17 @@ $(if ($kpiCompCost -gt 0) {
   </div>
 </div>
 
-<!-- TAB 6: SUBSCRIPTION ALERTS -->
+<!-- TAB 6: LICENSES & SUBSCRIPTIONS (alerts on top, complete inventory below) -->
 <div class="panel" id="panel-6">
   <div id="sub-alerts-section"></div>
+  <div id="sku-inventory-section"></div>
 </div>
 
 <!-- TAB 7: COPILOT ADOPTION & ROI -->
 <div class="panel" id="panel-7">
   <div id="copilot-hero-section"></div>
-  <div id="copilot-trend-section"></div>
   <div id="copilot-matrix-section"></div>
+  <div id="copilot-trend-section"></div>
 </div>
 
 <script>
@@ -1518,6 +1561,7 @@ const POOL_SKUS = $jsPoolSkus;
 const GROUPS    = $jsGroups;
 const ALL_CATS  = $jsAllCats;
 const SUB_ALERTS = $jsSubAlerts;
+const SKU_INVENTORY = $jsSkuInventory;
 const DEPTS      = $jsDepts;
 const COPILOT_ROI = $jsCopilotRoi;
 const CP_HOLDERS  = $jsCpHolders;
@@ -1670,6 +1714,60 @@ function renderSubAlerts() {
   </div>`;
 }
 
+// ── License Inventory (complete estate -- unlike SUB_ALERTS/POOL_SKUS this shows
+//    EVERY owned SKU, so the dashboard answers "what do we actually own", not just
+//    "what needs attention"). Paid SKUs first by annual cost, free/unpriced below. ──
+function renderSkuInventory() {
+  const box = document.getElementById('sku-inventory-section');
+  if (!box || !SKU_INVENTORY || !SKU_INVENTORY.length) return;
+  // This tab hosts alerts + inventory; unhide it whenever inventory exists
+  // (renderSubAlerts early-returns on zero alerts, so it can't be the only unhider).
+  const tabBtn = document.getElementById('sub-alerts-tab-btn');
+  if (tabBtn) tabBtn.style.display = '';
+  // price>0 is a catalog list-price lookup, not evidence of real spend -- a trial
+  // subscription (e.g. an E5 trial) can carry a real price without being billed
+  // yet, so it gets its own bucket instead of inflating the paid-seat headline
+  // and hypothetical annual-cost sum (cubic PR #73 review catch).
+  const paid = SKU_INVENTORY.filter(s => s.price > 0 && !s.trial).sort((a, b) => b.annual - a.annual);
+  const trialPriced = SKU_INVENTORY.filter(s => s.price > 0 && s.trial).sort((a, b) => b.annual - a.annual);
+  const free = SKU_INVENTORY.filter(s => !(s.price > 0)).sort((a, b) => b.consumed - a.consumed);
+  // Unit price keeps 2 decimals (a per-seat rate, matching the pricing CSV);
+  // annual totals use the dashboard-wide whole-euro fmtEur.
+  const fmtEur2 = v => '€' + Number(v).toLocaleString('en-GB', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const rowHtml = s => {
+    const utilPct = s.total > 0 ? Math.round(s.consumed / s.total * 100) : 0;
+    const barW = Math.max(0, Math.min(100, utilPct));
+    const availColor = s.available < 0 ? '#e63946' : s.available > 0 ? 'var(--p-teal)' : 'var(--text-dim)';
+    const chips = [];
+    if (s.trial) chips.push('<span style="color:#ffd166;font-weight:600;font-size:10px;text-transform:uppercase">Trial</span>');
+    if (s.status && s.status !== 'Enabled') chips.push('<span style="color:#ef6ea7;font-weight:600;font-size:10px;text-transform:uppercase">' + escHtml(s.status) + '</span>');
+    if (s.capState && s.capState !== 'Enabled' && s.capState !== s.status) chips.push('<span style="color:#ff9f80;font-size:10px;text-transform:uppercase">' + escHtml(s.capState) + '</span>');
+    if (s.renew) chips.push('<span style="color:var(--text-dim);font-size:11px">renews ' + escHtml(s.renew) + '</span>');
+    return '<tr>'
+      + '<td style="text-align:left">' + escHtml(s.name) + '<div style="font-size:10px;color:var(--text-dim)">' + escHtml(s.sku) + '</div></td>'
+      + '<td style="white-space:nowrap">' + s.consumed + ' / ' + s.total + '</td>'
+      + '<td style="color:' + availColor + ';font-weight:600">' + s.available + '</td>'
+      + '<td><div class="bd-track" style="min-width:90px"><div class="bd-fill" style="width:' + barW + '%;background:linear-gradient(90deg,var(--p-purple),var(--p-teal))"></div></div><div style="font-size:10px;color:var(--text-dim)">' + utilPct + '%</div></td>'
+      + '<td style="white-space:nowrap">' + (s.price > 0 ? fmtEur2(s.price) : '—') + '</td>'
+      + '<td style="white-space:nowrap">' + (s.annual > 0 ? fmtEur(s.annual) : '—') + '</td>'
+      + '<td style="text-align:left">' + (chips.join(' ') || '') + '</td>'
+      + '</tr>';
+  };
+  const paidConsumed = paid.reduce((a, s) => a + s.consumed, 0);
+  const paidTotal = paid.reduce((a, s) => a + s.total, 0);
+  const sectionHeader = (label, count) => '<tr><td colspan="7" style="text-align:left;font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em;padding-top:14px">' + label + ' (' + count + ')</td></tr>';
+  const trialHeader = trialPriced.length ? sectionHeader('Trial (not yet billed)', trialPriced.length) : '';
+  const freeHeader = free.length ? sectionHeader('Free &amp; unpriced', free.length) : '';
+  box.innerHTML = '<div class="card">'
+    + '<h3>License Inventory <span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + SKU_INVENTORY.length + ' license type(s) — ' + paidConsumed + ' of ' + paidTotal + ' paid seats in use</span></h3>'
+    + '<div class="tbl-wrap" style="margin-top:12px"><table>'
+    + '<thead><tr><th style="text-align:left">License</th><th>Assigned / Total</th><th>Available</th><th>Utilization</th><th>&euro;/mo per seat</th><th>&euro;/yr assigned</th><th style="text-align:left">Status</th></tr></thead>'
+    + '<tbody>' + paid.map(rowHtml).join('') + trialHeader + trialPriced.map(rowHtml).join('') + freeHeader + free.map(rowHtml).join('') + '</tbody>'
+    + '</table></div>'
+    + '<p style="font-size:11px;color:var(--text-dim);margin-top:10px">Assigned-seat annual cost at list price. Unassigned paid seats also appear in the Pool Waste tile on the Overview tab.</p>'
+    + '</div>';
+}
+
 // ── Copilot Adoption tab: shared trend-derived stats (consumed by all three zones) ──
 // "Active" = distinct users with >=1 Copilot action that day; the raw daily series
 // carries a strong weekday/weekend sawtooth, so callers use the windowed averages
@@ -1692,15 +1790,40 @@ function copilotTrendStats() {
   // dividing by enabledNow silently mis-states the figure (review fix).
   const enabledAtPeak = enabled[peakIdx];
   const peakPct = enabledAtPeak > 0 ? Math.round(peak / enabledAtPeak * 100) : 0;
-  const wd = [], we = [];
-  data.forEach((d, i) => {
-    const dt = trendParseDate(d.Date);
-    if (!dt) return;
-    (dt.getDay() === 0 || dt.getDay() === 6 ? we : wd).push(active[i]);
-  });
-  // wdCount/weCount let callers distinguish "window contains no weekday/weekend
-  // days" (unmeasured) from a genuinely-measured zero average (RC2 discipline).
-  return { data, n, active, enabled, win, avgLast, avgFirst, enabledNow, enabledFirst, peakIdx, peak, peakPct, wdAvg: trendAvg(wd), weAvg: trendAvg(we), wdCount: wd.length, weCount: we.length };
+  // Peak week: the tenant's own best FULL 7-day stretch -- an aspirational
+  // "ceiling you've already proven you can hit" contrast to the "typical day"
+  // baseline (replaces the old weekday/weekend collapse KPI, which was
+  // structurally irrelevant/misleading for shift-work and non-Sat/Sun-weekend
+  // tenants). Only i>=6 is eligible so a partial window at the very start can
+  // never win. trendRolling7 is a hoisted function declaration (defined later
+  // in this file), so calling it here is safe.
+  const roll7 = trendRolling7(active);
+  let peakWeekIdx = -1;
+  for (let i = 6; i < n; i++) {
+    // Skip a window with zero enabled seats -- a tenant that enabled Copilot
+    // mid-window has a genuine "not yet provisioned" stretch at the start, and
+    // every window ties at roll7=0 when there's no activity anywhere yet; without
+    // this floor the pre-provisioning period wins by default and "Peak week"
+    // renders a misleading 0%-of-seats figure for a week with no seats to measure
+    // (cubic PR #73 follow-up catch).
+    if (trendAvg(enabled.slice(i - 6, i + 1)) <= 0) continue;
+    if (peakWeekIdx === -1 || roll7[i] > roll7[peakWeekIdx]) peakWeekIdx = i;
+  }
+  let peakWeekStartIdx = -1, peakWeekAvg = 0, peakWeekEnabledAvg = 0, peakWeekPct = 0;
+  if (peakWeekIdx !== -1) {
+    peakWeekStartIdx = peakWeekIdx - 6;
+    peakWeekAvg = roll7[peakWeekIdx];
+    // Same denominator discipline as peakPct above: average enabled seats over
+    // THIS week, not enabledNow -- seat count can drift across a 7-day window
+    // just as easily as across the whole trend.
+    peakWeekEnabledAvg = trendAvg(enabled.slice(peakWeekStartIdx, peakWeekIdx + 1));
+    peakWeekPct = peakWeekEnabledAvg > 0 ? Math.round(peakWeekAvg / peakWeekEnabledAvg * 100) : 0;
+  }
+  return {
+    data, n, active, enabled, win, avgLast, avgFirst, enabledNow, enabledFirst,
+    peakIdx, peak, peakPct,
+    peakWeekIdx, peakWeekStartIdx, peakWeekAvg, peakWeekEnabledAvg, peakWeekPct
+  };
 }
 
 // ── Zone 1: hero verdict band ───────────────────────────────────────────────────────────────────────────────────
@@ -1730,18 +1853,15 @@ function renderCopilotHero() {
   let kpiHtml = kpi('Ever used (90d)', everPct + '%', d.active + ' of ' + d.total + ' touched it once');
   if (stats && stats.enabledNow > 0) {
     const enabledDelta = stats.enabledNow - stats.enabledFirst;
-    // Weekend KPI renders only when the window contains BOTH weekday and weekend
-    // days -- a window missing either side must not fabricate a "0.0 weekday" or
-    // "no weekend activity recorded" average that was never measured (RC2
-    // discipline; cubic review catch on the weekday half). A measured zero
-    // (both day-kinds present, weekend active all zero) still renders honestly.
-    let weekendKpi = '';
-    if (stats.weCount > 0 && stats.wdCount > 0) {
-      const collapse = stats.weAvg > 0 ? trendFmt1(stats.wdAvg / stats.weAvg) + '&times;' : '&mdash;';
-      const collapseSub = stats.weAvg > 0
-        ? (trendFmt1(stats.wdAvg) + ' weekday / ' + trendFmt1(stats.weAvg) + ' weekend')
-        : 'no weekend activity recorded';
-      weekendKpi = kpi('Weekend collapse', collapse, collapseSub, 'alert');
+    // Peak week renders only when a true 7-day window exists (n>=7) -- a window
+    // shorter than that must not fabricate a "week" out of 2-6 samples (RC2
+    // discipline, same idiom as the weekday/weekend KPI it replaces).
+    let peakWeekKpi = '';
+    if (stats.peakWeekIdx !== -1) {
+      const startDate = escHtml(stats.data[stats.peakWeekStartIdx].Date || '');
+      const endDate = escHtml(stats.data[stats.peakWeekIdx].Date || '');
+      peakWeekKpi = kpi('Peak week', trendFmt1(stats.peakWeekAvg),
+        stats.peakWeekPct + '% of seats avg &middot; ' + startDate + '&ndash;' + endDate, 'good');
     }
     kpiHtml = kpi('Active on a typical day', typicalPct + '%',
         Math.round(stats.avgLast) + ' of ' + stats.enabledNow + ' seats &middot; ~' + stats.peakPct + '% on the peak day', 'good')
@@ -1749,7 +1869,7 @@ function renderCopilotHero() {
       + kpi('Enabled seats', stats.enabledNow,
         (enabledDelta === 0 ? 'unchanged' : (enabledDelta > 0 ? '+' + enabledDelta : String(enabledDelta))) + ' since ' + escHtml(stats.data[0].Date || ''))
       + kpi('Peak day', stats.peak, stats.peakPct + '% of enabled &middot; ' + escHtml(stats.data[stats.peakIdx].Date || ''))
-      + weekendKpi;
+      + peakWeekKpi;
   }
 
   const verdictTitle = isWideShallow ? 'Wide reach, <span class="cp-em">shallow daily depth</span>' : 'Copilot adoption at a glance';
@@ -1990,7 +2110,6 @@ function renderCopilotMatrix() {
 
   box.innerHTML = '<div class="card">'
     + '<h3>App Penetration &amp; Daily Depth<span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">across ' + d.total + ' holder(s)</span></h3>'
-    + '<div class="cp-eyebrow" style="margin:8px 0 10px">A long reach bar next to a small depth number is the finding: tried once, not sticky.</div>'
     + gradientDefs
     + '<div class="cp-mx-head"><div>App</div><div>Penetration &mdash; ever used, 90d</div><div style="text-align:right">Depth &mdash; avg/day</div><div>7-day trend</div></div>'
     + rowsHtml
@@ -2450,8 +2569,9 @@ let capSortCol = 'sav', capSortAsc = false;
       dSel.appendChild(o);
     });
   }
-  // Render subscription alerts
+  // Render subscription alerts + complete license inventory (same tab)
   renderSubAlerts();
+  renderSkuInventory();
   // Render Copilot adoption hero (Zone 1)
   renderCopilotHero();
   // Render Copilot adoption trend chart (Zone 2)
