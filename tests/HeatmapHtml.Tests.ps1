@@ -323,11 +323,36 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
         })
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-detail') -TrendRows $trend
         $html | Should -BeLike '*function trendRolling7*' -Because 'the sawtooth needs a 7-day rolling average'
-        $html | Should -BeLike '*Active (7-day avg)*'
-        $html | Should -BeLike '*id="cp-trend-tip"*' -Because 'hover tooltip with exact per-day values'
+        # Scoped to the inline renderer's own body -- a whole-document check would be
+        # trivially satisfied by the untouched deep-dive modal (review fix).
         $fnBody = [regex]::Match($html, 'function renderCopilotTrendChart\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
-        $fnBody | Should -Match 'cp-trend-svg' -Because 'D3/W3: the chart is inline on the page again, not hidden behind a click'
+        $fnBody | Should -Match '7-day average' -Because 'the inline chart carries its own bold-line legend text'
+        $fnBody | Should -Match 'cp-trend-inline-tip' -Because 'hover tooltip with exact per-day values, namespaced away from the modal''s own cp-trend-tip'
+        $fnBody | Should -Match 'cp-trend-inline-svg' -Because 'D3/W3: the chart is inline on the page again, not hidden behind a click'
+        $fnBody | Should -Not -Match "'cp-trend-svg'" -Because 'the inline chart must not reuse the modal''s element ids -- both can coexist in the DOM once the modal has been opened'
         $fnBody | Should -Not -Match 'Latest:' -Because 'a single-day headline was the original bug this tab exists to fix'
+    }
+
+    It 'Computes the peak-day percentage against the peak day''s own enabled count (review fix: denominator swap)' {
+        # On a tenant whose seat count changed across the window, peak/enabledNow
+        # silently mis-states the figure shown in the hero KPI AND the chart label.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-peakpct')
+        $statsBody = [regex]::Match($html, 'function copilotTrendStats\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $statsBody | Should -Match 'enabled\[peakIdx\]' -Because 'the percentage must use the peak day''s own enabled count'
+        $statsBody | Should -Not -Match 'peak / enabledNow' -Because 'the last day''s seat count is the wrong denominator when seats changed over the window'
+    }
+
+    It 'Defines every shared trend helper exactly once (splice-regression guard)' {
+        # A text-splice during this branch''s development once deleted this exact block;
+        # pin each symbol''s presence AND uniqueness so a repeat cannot pass silently.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-helpers')
+        foreach ($sym in @('function trendRolling7', 'function trendAvg', 'function trendParseDate',
+                           'function trendFmt1', 'function trendDirBadge', 'const TREND_APPS',
+                           'function trendSeriesFor', 'function copilotTrendStats')) {
+            ([regex]::Matches($html, [regex]::Escape($sym))).Count | Should -Be 1 -Because "$sym must exist exactly once -- neither deleted nor duplicated"
+        }
     }
 
     It 'Scales the promoted chart to the active-data max with no enabled-seat ceiling line (D3)' {
@@ -404,6 +429,33 @@ Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
         $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
         $fnBody | Should -Match 'weAvg > 0' -Because 'a zero weekend average must not produce Infinity/NaN in the Weekend collapse KPI'
     }
+
+    It 'Hides the Weekend collapse KPI entirely when the window contains no weekend days (unmeasured is not zero)' {
+        # RC2 discipline: "no weekend activity recorded" may only render when weekend
+        # days were actually measured (weCount > 0) and their average is genuinely zero.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-weekend-honesty')
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'weCount > 0' -Because 'the KPI must be gated on weekend days actually existing in the window'
+        $statsBody = [regex]::Match($html, 'function copilotTrendStats\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $statsBody | Should -Match 'weCount: we\.length' -Because 'the stats helper must expose the weekend-day count for the gate'
+    }
+
+    It 'Pins the D6 verdict-confidence thresholds literally' {
+        # The "Wide reach, shallow daily depth" verdict fires only past ALL four
+        # guards; this Pester suite has no JS harness (documented convention), so the
+        # thresholds are pinned as source literals -- a changed/inverted comparison
+        # fails here even though the runtime branch can't be executed in tests.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-thresholds')
+        $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'stats\.n >= 14' -Because 'D6: no confident verdict on fewer than 14 trend days'
+        $fnBody | Should -Match 'd\.total >= 5' -Because 'D6: no confident verdict on fewer than 5 holders'
+        $fnBody | Should -Match 'everPct >= 80' -Because 'D6: wide-reach threshold'
+        $fnBody | Should -Match 'typicalPct !== null && typicalPct < 30' -Because 'D6: shallow-depth threshold, null-guarded'
+        $fnBody | Should -Match 'Wide reach' -Because 'the positive verdict branch must exist'
+        $fnBody | Should -Match 'Copilot adoption at a glance' -Because 'the neutral fallback branch must exist'
+    }
 }
 
 Describe 'M365-Heatmap.ps1 -- Copilot App Penetration & Daily Depth matrix (Zone 3)' {
@@ -434,6 +486,19 @@ Describe 'M365-Heatmap.ps1 -- Copilot App Penetration & Daily Depth matrix (Zone
         $fnBody | Should -Match 'SIGNAL_MIN' -Because 'a fixed avg/day floor decides whether a sparkline carries real signal'
         $fnBody | Should -Match 'not measured' -Because 'RC2 discipline: unmeasured depth must not render as a confirmed zero'
         $fnBody | Should -Match 'no daily signal'
+        $fnBody | Should -Match 'apps\[a\.key\]' -Because 'reach reads through the guarded apps binding, not raw d.apps (review fix)'
+        $fnBody | Should -Match 'd\.apps \|\| \{\}' -Because 'parity with the retired renderer''s own defensive guard'
+    }
+
+    It 'Renders every matrix sparkline on one shared y-scale, not per-row autoscale (review fix)' {
+        # Per-row autoscale would make a 3/day app look as busy as the 8/day leader --
+        # the exact misleading-comparison problem the retired tile grid documented
+        # and solved with a shared max.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'matrix-sharedscale')
+        $fnBody = [regex]::Match($html, 'function renderCopilotMatrix\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'sharedSparkMax' -Because 'all rendered sparklines must share one maximum'
+        $fnBody | Should -Not -Match 'const mx = Math\.max\(1, \.\.\.s7\)' -Because 'the per-row autoscale is the misleading pattern being replaced'
     }
 
     It 'Wires each row to the who-is-not-using drill-down, and signal rows to the per-app trend modal' {
