@@ -45,7 +45,7 @@ BeforeAll {
     }
 
     function script:Invoke-Heatmap {
-        param([array]$Rows, [string]$Folder, [string]$Ts = '20990101_000000', [array]$SummaryRows, [array]$TrendRows)
+        param([array]$Rows, [string]$Folder, [string]$Ts = '20990101_000000', [array]$SummaryRows, [array]$TrendRows, [array]$SkuInvRows)
         New-Item -ItemType Directory -Path $Folder -Force | Out-Null
         $csv = Join-Path $Folder "M365_LicenseOptimization_$Ts.csv"
         $Rows | Export-Csv -Path $csv -NoTypeInformation -Encoding UTF8
@@ -57,10 +57,45 @@ BeforeAll {
             $trendCsv = Join-Path $Folder "M365_CopilotTrend_$Ts.csv"
             $TrendRows | Export-Csv -Path $trendCsv -NoTypeInformation -Encoding UTF8
         }
+        if ($SkuInvRows) {
+            $skuCsv = Join-Path $Folder "M365_SkuInventory_$Ts.csv"
+            $SkuInvRows | Export-Csv -Path $skuCsv -NoTypeInformation -Encoding UTF8
+        }
         & $script:scriptPath -OutputFolder $Folder *> $null
         $html = Get-ChildItem $Folder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1
         if (-not $html) { throw 'heatmap produced no HTML file' }
         return (Get-Content $html.FullName -Raw)
+    }
+
+    # Mirrors Export-SkuInventoryCsv's column contract (OutputWriter.psm1) -- the
+    # heatmap runs under StrictMode, so fixture rows carry every column it reads.
+    function script:New-SkuInventoryRow {
+        param(
+            [string]$Sku, [string]$Name, [int]$Total = 10, [int]$Consumed = 5,
+            [string]$Price = '0', [string]$Annual = '0', [string]$Status = 'Enabled',
+            [string]$Renew = '', [string]$IsTrial = 'False', [string]$CapabilityStatus = 'Enabled'
+        )
+        [PSCustomObject][ordered]@{
+            'SkuPartNumber'            = $Sku
+            'Friendly Name'            = $Name
+            'SkuId'                    = '00000000-0000-0000-0000-000000000000'
+            'AppliesTo'                = 'User'
+            'CapabilityStatus'         = $CapabilityStatus
+            'Total'                    = $Total
+            'Warning'                  = 0
+            'Suspended'                = 0
+            'ConsumedUnits'            = $Consumed
+            'Available'                = ($Total - $Consumed)
+            'Monthly Unit Price (EUR)' = $Price
+            'Annual Total Cost (EUR)'  = $Annual
+            'Subscription Status'      = $Status
+            'Next Lifecycle Date'      = $Renew
+            'Days Until Expiry'        = ''
+            'Is Trial'                 = $IsTrial
+            'Cloud State'              = ''
+            'Capacity Utilization %'   = if ($Total -gt 0) { [math]::Round(($Consumed / $Total) * 100, 1) } else { '' }
+            'Pricing Known'            = ([decimal]($Price -replace ',', '.') -gt 0)
+        }
     }
 
     function script:New-CopilotTrendRow {
@@ -768,5 +803,63 @@ Describe 'M365-Heatmap.ps1 -- tag-based tile membership' {
         $tiles = Get-Tiles $html
         @($tiles | Where-Object { $_.label -eq 'Add-On Usage Review' }).Count | Should -Be 0
         @($tiles | Where-Object { $_.label -eq 'Right-Sizing Opportunities' }).Count | Should -Be 0
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- License Inventory (Licenses & Subscriptions tab)' {
+    It 'Embeds SKU_INVENTORY from the SkuInventory CSV and renders it on the relabeled tab' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT' -Savings '100')
+        $inv = @(
+            (New-SkuInventoryRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Total 100 -Consumed 80 -Price '33,20' -Annual '31872,00'),
+            (New-SkuInventoryRow -Sku 'FLOW_FREE' -Name 'Microsoft Power Automate Free' -Total 10000 -Consumed 42)
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'inv-embed') -SkuInvRows $inv
+        # Const embedded with parsed numerics (Parse-Decimal on the European price string)
+        $html | Should -BeLike '*const SKU_INVENTORY =*'
+        $html | Should -BeLike '*"sku":"SPE_E3"*'
+        $html | Should -BeLike '*"total":100*'
+        $html | Should -BeLike '*"consumed":80*'
+        $html | Should -BeLike '*"price":33.2*'
+        $html | Should -BeLike '*"annual":31872*'
+        # Render function exists, is invoked, and targets its own container
+        $html | Should -BeLike '*function renderSkuInventory()*'
+        $html | Should -BeLike '*renderSkuInventory();*'
+        $html | Should -BeLike '*id="sku-inventory-section"*'
+        # Tab relabeled: complete estate + alerts now share the surface
+        $html | Should -BeLike '*Licenses &amp; Subscriptions*'
+        $html | Should -Not -BeLike '*>&#9888;</span> Subscription Alerts</button>*'
+    }
+
+    It 'Splits paid SKUs (annual-cost sorted) from free/unpriced SKUs in the render logic' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT')
+        $inv = @((New-SkuInventoryRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Price '33,20' -Annual '1000,00'))
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'inv-split') -SkuInvRows $inv
+        # Source-presence pins (this suite has no JS harness by convention): the paid
+        # filter, the annual-cost sort, and the free-section subheading must all exist
+        # inside renderSkuInventory's body.
+        $fnBody = [regex]::Match($html, 'function renderSkuInventory\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Not -BeNullOrEmpty
+        $fnBody | Should -BeLike '*s.price > 0*'
+        $fnBody | Should -BeLike '*b.annual - a.annual*'
+        $fnBody | Should -BeLike '*Free &amp; unpriced*'
+        # XSS: names/statuses flow through escHtml before hitting innerHTML
+        $fnBody | Should -BeLike '*escHtml(*'
+    }
+
+    It 'Unhides the tab when inventory rows exist even with zero subscription alerts' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT')
+        $inv = @((New-SkuInventoryRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Price '33,20' -Annual '1000,00'))
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'inv-tab') -SkuInvRows $inv
+        # renderSkuInventory must unhide sub-alerts-tab-btn itself (renderSubAlerts
+        # early-returns when SUB_ALERTS is empty, so it can no longer be the only unhider)
+        $fnBody = [regex]::Match($html, 'function renderSkuInventory\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -BeLike '*sub-alerts-tab-btn*'
+    }
+
+    It 'Stays graceful when no SkuInventory CSV exists (empty const, no crash)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'inv-absent')
+        # [] is a wildcard character class, so pin via literal Contains instead of -BeLike
+        $html.Contains('const SKU_INVENTORY = []') | Should -BeTrue
     }
 }

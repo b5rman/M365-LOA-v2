@@ -115,8 +115,9 @@ if ($copilotTrendCsv) {
     Write-Host "  Loaded $($copilotTrendRows.Count) day(s) of Copilot adoption trend" -ForegroundColor Gray
 }
 
-# ── Auto-discover SKU Inventory CSV (for group table context) ────────────────
+# ── Auto-discover SKU Inventory CSV (group table context + License Inventory tab) ──
 $skuInvLookup = @{}
+$skuInvRows = @()
 $skuInvCsv = @(Get-ChildItem -Path (Split-Path $ReportCsv) -Filter "M365_SkuInventory_*.csv" -ErrorAction SilentlyContinue |
     Sort-Object LastWriteTime -Descending)
 if ($skuInvCsv) {
@@ -984,6 +985,31 @@ $copilotRoiData = [PSCustomObject]@{
     apps      = $cpAppStats
 }
 
+# ── License Inventory rows (complete estate for the Licenses & Subscriptions tab) ──
+# Unlike SUB_ALERTS (exceptions) and POOL_SKUS (waste>0 only), this carries EVERY
+# SKU row so the dashboard can answer "what do we actually own". Seat parses are
+# sign-aware ('[^-\d]', not '\D' -- PR #30 lesson: '\D' strips a leading minus and
+# silently flips an oversubscribed SKU's negative Available count).
+$skuInventoryJs = @($skuInvRows | ForEach-Object {
+    $_totRaw = "$($_.'Total')" -replace '[^-\d]',''
+    $_conRaw = "$($_.'ConsumedUnits')" -replace '[^-\d]',''
+    $_avaRaw = "$($_.'Available')" -replace '[^-\d]',''
+    [PSCustomObject]@{
+        sku       = "$($_.'SkuPartNumber')"
+        name      = "$($_.'Friendly Name')"
+        total     = if ($_totRaw -match '\d') { [int]$_totRaw } else { 0 }
+        consumed  = if ($_conRaw -match '\d') { [int]$_conRaw } else { 0 }
+        available = if ($_avaRaw -match '\d') { [int]$_avaRaw } else { 0 }
+        price     = Parse-Decimal "$($_.'Monthly Unit Price (EUR)')"
+        annual    = Parse-Decimal "$($_.'Annual Total Cost (EUR)')"
+        status    = "$($_.'Subscription Status')"
+        renew     = "$($_.'Next Lifecycle Date')"
+        trial     = ("$($_.'Is Trial')" -eq 'True')
+        capState  = "$($_.'CapabilityStatus')"
+    }
+})
+$jsSkuInventory = To-JsonString $skuInventoryJs
+
 $jsTopUsers  = To-JsonString $topUsers
 $jsSkuData   = To-JsonString $skuJs
 $jsTileData  = To-JsonString $tileData
@@ -1351,7 +1377,7 @@ $(if ($kpiCompCost -gt 0) {
   <button class="tab-btn"        onclick="showTab(3)">&#128230; Assessments by SKU</button>
   <button class="tab-btn"        onclick="showTab(4)">&#128274; License Groups</button>
   <button class="tab-btn"        onclick="showTab(5)"><span style="color:inherit">&#9776;</span> Workload Usage Matrix</button>
-  <button class="tab-btn"        onclick="showTab(6)" id="sub-alerts-tab-btn" style="display:none"><span style="color:#d94070">&#9888;</span> Subscription Alerts</button>
+  <button class="tab-btn"        onclick="showTab(6)" id="sub-alerts-tab-btn" style="display:none">&#128179; Licenses &amp; Subscriptions</button>
   <button class="tab-btn"        onclick="showTab(7)" id="copilot-tab-btn" style="display:none">&#129302; Copilot Adoption</button>
 </div>
 
@@ -1481,9 +1507,10 @@ $(if ($kpiCompCost -gt 0) {
   </div>
 </div>
 
-<!-- TAB 6: SUBSCRIPTION ALERTS -->
+<!-- TAB 6: LICENSES & SUBSCRIPTIONS (alerts on top, complete inventory below) -->
 <div class="panel" id="panel-6">
   <div id="sub-alerts-section"></div>
+  <div id="sku-inventory-section"></div>
 </div>
 
 <!-- TAB 7: COPILOT ADOPTION & ROI -->
@@ -1518,6 +1545,7 @@ const POOL_SKUS = $jsPoolSkus;
 const GROUPS    = $jsGroups;
 const ALL_CATS  = $jsAllCats;
 const SUB_ALERTS = $jsSubAlerts;
+const SKU_INVENTORY = $jsSkuInventory;
 const DEPTS      = $jsDepts;
 const COPILOT_ROI = $jsCopilotRoi;
 const CP_HOLDERS  = $jsCpHolders;
@@ -1668,6 +1696,55 @@ function renderSubAlerts() {
     <div style="margin-top:12px">${warnRows || '<div style="font-size:13px;color:var(--text-secondary);padding:4px 14px">No expiring, trial, or suspended subscriptions detected.</div>'}</div>
     ${infoBlock}
   </div>`;
+}
+
+// ── License Inventory (complete estate -- unlike SUB_ALERTS/POOL_SKUS this shows
+//    EVERY owned SKU, so the dashboard answers "what do we actually own", not just
+//    "what needs attention"). Paid SKUs first by annual cost, free/unpriced below. ──
+function renderSkuInventory() {
+  const box = document.getElementById('sku-inventory-section');
+  if (!box || !SKU_INVENTORY || !SKU_INVENTORY.length) return;
+  // This tab hosts alerts + inventory; unhide it whenever inventory exists
+  // (renderSubAlerts early-returns on zero alerts, so it can't be the only unhider).
+  const tabBtn = document.getElementById('sub-alerts-tab-btn');
+  if (tabBtn) tabBtn.style.display = '';
+  const paid = SKU_INVENTORY.filter(s => s.price > 0).sort((a, b) => b.annual - a.annual);
+  const free = SKU_INVENTORY.filter(s => !(s.price > 0)).sort((a, b) => b.consumed - a.consumed);
+  // Unit price keeps 2 decimals (a per-seat rate, matching the pricing CSV);
+  // annual totals use the dashboard-wide whole-euro fmtEur.
+  const fmtEur2 = v => '€' + Number(v).toLocaleString('en-GB', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const rowHtml = s => {
+    const utilPct = s.total > 0 ? Math.round(s.consumed / s.total * 100) : 0;
+    const barW = Math.max(0, Math.min(100, utilPct));
+    const availColor = s.available < 0 ? '#e63946' : s.available > 0 ? 'var(--p-teal)' : 'var(--text-dim)';
+    const chips = [];
+    if (s.trial) chips.push('<span style="color:#ffd166;font-weight:600;font-size:10px;text-transform:uppercase">Trial</span>');
+    if (s.status && s.status !== 'Enabled') chips.push('<span style="color:#ef6ea7;font-weight:600;font-size:10px;text-transform:uppercase">' + escHtml(s.status) + '</span>');
+    if (s.capState && s.capState !== 'Enabled' && s.capState !== s.status) chips.push('<span style="color:#ff9f80;font-size:10px;text-transform:uppercase">' + escHtml(s.capState) + '</span>');
+    if (s.renew) chips.push('<span style="color:var(--text-dim);font-size:11px">renews ' + escHtml(s.renew) + '</span>');
+    return '<tr>'
+      + '<td style="text-align:left">' + escHtml(s.name) + '<div style="font-size:10px;color:var(--text-dim)">' + escHtml(s.sku) + '</div></td>'
+      + '<td style="white-space:nowrap">' + s.consumed + ' / ' + s.total + '</td>'
+      + '<td style="color:' + availColor + ';font-weight:600">' + s.available + '</td>'
+      + '<td><div class="bd-track" style="min-width:90px"><div class="bd-fill" style="width:' + barW + '%;background:linear-gradient(90deg,var(--p-purple),var(--p-teal))"></div></div><div style="font-size:10px;color:var(--text-dim)">' + utilPct + '%</div></td>'
+      + '<td style="white-space:nowrap">' + (s.price > 0 ? fmtEur2(s.price) : '—') + '</td>'
+      + '<td style="white-space:nowrap">' + (s.annual > 0 ? fmtEur(s.annual) : '—') + '</td>'
+      + '<td style="text-align:left">' + (chips.join(' ') || '') + '</td>'
+      + '</tr>';
+  };
+  const paidConsumed = paid.reduce((a, s) => a + s.consumed, 0);
+  const paidTotal = paid.reduce((a, s) => a + s.total, 0);
+  const freeHeader = free.length
+    ? '<tr><td colspan="7" style="text-align:left;font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em;padding-top:14px">Free &amp; unpriced (' + free.length + ')</td></tr>'
+    : '';
+  box.innerHTML = '<div class="card">'
+    + '<h3>License Inventory <span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + SKU_INVENTORY.length + ' license type(s) — ' + paidConsumed + ' of ' + paidTotal + ' paid seats in use</span></h3>'
+    + '<div class="tbl-wrap" style="margin-top:12px"><table>'
+    + '<thead><tr><th style="text-align:left">License</th><th>Assigned / Total</th><th>Available</th><th>Utilization</th><th>&euro;/mo per seat</th><th>&euro;/yr assigned</th><th style="text-align:left">Status</th></tr></thead>'
+    + '<tbody>' + paid.map(rowHtml).join('') + freeHeader + free.map(rowHtml).join('') + '</tbody>'
+    + '</table></div>'
+    + '<p style="font-size:11px;color:var(--text-dim);margin-top:10px">Assigned-seat annual cost at list price. Unassigned paid seats also appear in the Pool Waste tile on the Overview tab.</p>'
+    + '</div>';
 }
 
 // ── Copilot Adoption tab: shared trend-derived stats (consumed by all three zones) ──
@@ -2449,8 +2526,9 @@ let capSortCol = 'sav', capSortAsc = false;
       dSel.appendChild(o);
     });
   }
-  // Render subscription alerts
+  // Render subscription alerts + complete license inventory (same tab)
   renderSubAlerts();
+  renderSkuInventory();
   // Render Copilot adoption hero (Zone 1)
   renderCopilotHero();
   // Render Copilot adoption trend chart (Zone 2)
