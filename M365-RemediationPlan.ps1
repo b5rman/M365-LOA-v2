@@ -314,6 +314,22 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .xt-bub{display:inline-block;padding:2px 9px;border-radius:20px;font-size:10px;font-weight:600;font-family:'Sora',sans-serif;letter-spacing:.2px;cursor:help}
 .xt-bub.done{background:rgba(95,220,138,.16);color:#5fdc8a}
 .xt-bub.open{background:var(--overlay-soft);color:var(--text-dim)}
+/* ---- Per-tile CSV export button (sits in the affected-users label row) ------- */
+.csv-btn{float:right;text-transform:none;letter-spacing:0;margin-top:-4px}
+/* ---- Global user search ------------------------------------------------------- */
+.user-search{margin-bottom:16px}
+#user-search-input{width:100%;max-width:480px;padding:9px 14px;border-radius:8px;border:1px solid var(--navy-border);background:var(--navy-card);color:var(--text-primary);font-size:13px;font-family:'Sora',sans-serif}
+#user-search-input:focus{outline:none;border-color:var(--p-teal)}
+#user-search-input::placeholder{color:var(--text-dim)}
+#user-search-results{max-width:860px}
+.us-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:7px 10px;border-bottom:1px solid var(--overlay-soft);font-size:13px}
+.us-name{font-weight:600;color:var(--text-primary)}
+.us-upn{font-family:'JetBrains Mono',monospace;font-size:11.5px;color:var(--text-dim)}
+.us-tiles{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.us-tile{cursor:pointer;padding:3px 9px;border-radius:12px;font-size:11.5px;border:1px solid var(--navy-border);background:var(--navy-surface);color:var(--text-secondary);transition:all .12s}
+.us-tile:hover{border-color:var(--p-teal);color:var(--text-primary)}
+.us-tile .xt-bub{cursor:pointer;margin-left:4px}
+.us-none{padding:8px 10px;color:var(--text-dim);font-size:12.5px}
 /* "How it works" header button + guide modal (matches the heatmap info-btn look) */
 .info-btn{background:none;border:1px solid var(--navy-border);border-radius:6px;padding:4px 10px;font-size:12px;color:var(--text-secondary);cursor:pointer;margin-left:8px;vertical-align:middle;font-family:'Sora',sans-serif}
 .info-btn:hover{border-color:var(--p-teal);color:var(--p-teal)}
@@ -348,6 +364,7 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 </header>
 
 <main>
+  <div id="usersearch"></div>
   <div id="progresstoolbar"></div>
   <div id="phases"></div>
   $unplannedMarker
@@ -548,7 +565,7 @@ function progImportFile(file) {
       if (!done) { window.alert('No progress data found in that file.'); return; }
       Object.keys(done).forEach(function(k) { if (done[k]) PROGRESS[k] = true; });
       progSave();
-      renderPhases(); renderProgressToolbar();
+      renderPhases(); renderProgressToolbar(); refreshUserSearch();
       if (_modalPkg && isModalOpen()) renderPackageModal(_modalPkg, _modalIsComp);
     } catch (e) { window.alert('That file is not a valid progress export.'); }
   };
@@ -557,7 +574,7 @@ function progImportFile(file) {
 function progReset() {
   if (!window.confirm('Clear all "addressed" marks for this report? This cannot be undone.')) return;
   PROGRESS = {}; progSave();
-  renderPhases(); renderProgressToolbar();
+  renderPhases(); renderProgressToolbar(); refreshUserSearch();
   if (_modalPkg && isModalOpen()) renderPackageModal(_modalPkg, _modalIsComp);
 }
 function updateModalProgress() {
@@ -588,6 +605,81 @@ function updateModalProgress() {
     if (inp && inp.files && inp.files[0]) { progImportFile(inp.files[0]); inp.value = ''; }
   });
 })();
+
+// ---- Per-tile CSV export ---------------------------------------------------------
+// Exports the OPEN package's affected-user list (exactly what the modal shows,
+// including the current addressed/open checkbox state) as a worklist snapshot the
+// client can hand to whoever executes the changes. Semicolon delimiter + UTF-8 BOM:
+// European Excel opens comma-CSVs as one column and mangles accents without the
+// BOM. Money is exported as whole-euro plain integers (no locale grouping, no
+// cents) -- sidesteps the dot-vs-comma decimal ambiguity entirely and matches the
+// dashboard's own whole-euro fmtEur display convention.
+function csvCell(v) {
+  var s = v == null ? '' : String(v);
+  // Formula-injection guard -- ConvertTo-CsvSafeValue (Helpers.psm1) parity:
+  // a leading = or @ or control char is always neutralized with a leading quote;
+  // a leading + or - only when the value does NOT parse as a number.
+  if (/^[=@\x00-\x1F]/.test(s)) { s = "'" + s; }
+  else if (/^[+-]/.test(s) && !isFinite(Number(s))) { s = "'" + s; }
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+function csvDownload(filename, rows) {
+  try {
+    var body = rows.map(function(r) { return r.map(csvCell).join(';'); }).join('\r\n');
+    var blob = new Blob([String.fromCharCode(0xFEFF) + body], { type: 'text/csv;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a); a.click();
+    setTimeout(function() { URL.revokeObjectURL(url); if (a.parentNode) a.parentNode.removeChild(a); }, 0);
+  } catch (e) { window.alert('Could not export a CSV in this browser.'); }
+}
+// The cross-tile bubble as plain text for the CSV's "other track" column.
+function crossTileText(u, currentKey) {
+  if (!USER_OCCUR) buildUserOccur();
+  var occ = USER_OCCUR[userKeyOf(u)] || [];
+  for (var i = 0; i < occ.length; i++) {
+    if (occ[i].key !== currentKey) { return PROGRESS[occ[i].key] ? 'done' : 'open'; }
+  }
+  return '';
+}
+function pkgCsvExport() {
+  if (DEMO_applied) return;   // demo is throwaway -- anonymized data must not leave the page as a file
+  if (!_modalPkg) return;
+  var p = _modalPkg, isComp = _modalIsComp;
+  var isPool = asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0;
+  var rows = [];
+  if (isPool) {
+    rows.push(['SKU', 'Unassigned seats', 'Annual savings (EUR)', 'Addressed']);
+    _modalUsers.forEach(function(u) {
+      var rk = rowKey(p, isComp, u);
+      rows.push([u.Name, u.Dept, Math.round(Number(u.SavingsEUR) || 0), progIsDone(rk) ? 'yes' : 'no']);
+    });
+  } else {
+    var otherLane = isComp ? 'Savings track' : 'Compliance track';
+    var head = ['Name', 'UPN', 'Department', 'Assigned licenses', 'Annual license cost (EUR)'];
+    // Attributed savings only in the savings lane -- a compliance package must not
+    // export a user's savings booked in a different package (single-claimant rule,
+    // same gate the modal drill-down enforces via !_modalIsComp).
+    if (!isComp) { head.push('Attributed savings (EUR)'); }
+    head.push('Addressed', otherLane);
+    rows.push(head);
+    _modalUsers.forEach(function(u) {
+      var rk = rowKey(p, isComp, u);
+      var r = [u.Name, u.UPN, u.Dept, u.Licenses, Math.round(Number(u.AnnualCostEUR) || 0)];
+      if (!isComp) { r.push(Math.round(Number(u.SavingsEUR) || 0)); }
+      r.push(progIsDone(rk) ? 'yes' : 'no', crossTileText(u, rk));
+      rows.push(r);
+    });
+  }
+  // Filename: action slug + run stamp only -- never the tenant name (the file may
+  // be forwarded outside the org; PROGRESS_KEY's run-stamp segment is not
+  // tenant-identifying, mirroring the demo-key reasoning).
+  var stamp = String(PROGRESS_KEY).split('::').pop();
+  var slug = String(p.Action || 'package').replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^_+|_+$/g, '') || 'package';
+  csvDownload('M365_Remediation_' + slug + '_' + stamp + '.csv', rows);
+}
 
 // ---- Formatting helpers --------------------------------------------------------
 // This dashboard intentionally renders NO effort hours or payback bands. The engine
@@ -787,7 +879,10 @@ function renderPackageModal(p, isCompliance) {
     return '<td class="chk-cell"><span class="row-chk' + (done ? ' done' : '') + '" data-chk="1" data-u="' + ui + '" role="checkbox" aria-checked="' + (done ? 'true' : 'false') + '" title="Mark addressed"></span></td>';
   }
   if (users.length > 0) {
-    h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isPool ? ' -- tick when trued down' : ' -- click a row for detail, tick the box when addressed') + '</div>';
+    // Export CSV: index-free data- attribute, delegated handler (XSS posture).
+    // Hidden in demo mode -- anonymized data must not leave the page as a file.
+    var csvBtn = DEMO_applied ? '' : '<button type="button" class="prog-btn csv-btn" data-csv="1" title="Download this list as a semicolon-delimited CSV for Excel">Export CSV</button>';
+    h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isPool ? ' -- tick when trued down' : ' -- click a row for detail, tick the box when addressed') + csvBtn + '</div>';
     h += '<div id="modal-progress" class="pkg-progress"></div>';
     // Pool keeps Seats + per-SKU savings (meaningful, no drill-down); the user table
     // shows Name + UPN, plus a cross-tile hint when the user also appears elsewhere.
@@ -998,9 +1093,12 @@ document.getElementById('modal-content').addEventListener('click', function(e) {
       updateModalProgress();
       renderPhases();
       renderProgressToolbar();
+      refreshUserSearch();
     }
     return;
   }
+  var csv = e.target.closest('[data-csv]');
+  if (csv) { pkgCsvExport(); return; }
   var back = e.target.closest('[data-back]');
   if (back) { e.preventDefault(); if (_modalPkg && isModalOpen()) renderPackageModal(_modalPkg, _modalIsComp); return; }
   var row = e.target.closest('tr.u-row');
@@ -1041,7 +1139,15 @@ var DEMO_nameIndex = 0;
 function DEMO_GetCharacterName(key) {
   key = String(key || '').trim();
   if (!Object.prototype.hasOwnProperty.call(DEMO_nameMap, key)) {
-    DEMO_nameMap[key] = DEMO_CHARACTER_NAMES[DEMO_nameIndex % DEMO_CHARACTER_NAMES.length];
+    // Once the 40-name pool has cycled, a bare modulo would hand the 41st distinct
+    // user the SAME name (and, since UPN is derived from it, the same fake UPN) as
+    // the 1st -- silently merging two real people into one demo identity everywhere
+    // that identity is used as a key (user search, cross-tile tracking). A wrap
+    // suffix keeps every returned identity unique while the base 40 names stay
+    // exactly as before (cubic P2, PR #76 review).
+    var base = DEMO_CHARACTER_NAMES[DEMO_nameIndex % DEMO_CHARACTER_NAMES.length];
+    var wrap = Math.floor(DEMO_nameIndex / DEMO_CHARACTER_NAMES.length);
+    DEMO_nameMap[key] = wrap > 0 ? (base + ' ' + (wrap + 1)) : base;
     DEMO_nameIndex++;
   }
   return DEMO_nameMap[key];
@@ -1076,13 +1182,102 @@ function DEMO_Anonymize() {
   // Demo is throwaway: never show or persist real progress under fake names.
   PROGRESS = {};
   USER_OCCUR = null;   // UPNs were rewritten -- rebuild the cross-tile index on next render
-  // Re-render after anonymization
+  SEARCH_INDEX = null; // same invalidation for the user-search index (rebuilds anonymized)
+  // Re-render after anonymization (renderUserSearch also resets the input +
+  // results, so no pre-anonymization names can linger in a rendered result list)
   document.getElementById('modal-root').classList.remove('open');
   renderKpis();
   renderPhases();
   renderUnplanned();
   renderProgressToolbar();
+  renderUserSearch();
 }
+
+// ---- Global user search ----------------------------------------------------------
+// Type a name or UPN, see every tile that user sits in (with its done/open state),
+// click a tile to open that package. The index is built lazily from REMPLAN -- so
+// it reflects the demo-anonymized names under ?demo=1 -- and invalidated whenever
+// the underlying data is rewritten (DEMO_Anonymize sets it null, like USER_OCCUR).
+var SEARCH_INDEX = null;
+var _searchMatches = [];
+function buildSearchIndex() {
+  SEARCH_INDEX = [];
+  var byUser = {};
+  function add(p, phaseIdx, pkgIdx, compIdx, isComp) {
+    if (asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0) return;   // pool rows are SKUs, not users
+    asArray(p.Users).forEach(function(u) {
+      var id = userKeyOf(u);
+      if (!id) return;
+      if (!byUser[id]) {
+        byUser[id] = { name: String(u.Name || ''), upn: String(u.UPN || ''), tiles: [] };
+        SEARCH_INDEX.push(byUser[id]);
+      }
+      byUser[id].tiles.push({ phaseIdx: phaseIdx, pkgIdx: pkgIdx, compIdx: compIdx, isComp: isComp, label: String(p.Action || ''), key: rowKey(p, isComp, u) });
+    });
+  }
+  asArray(REMPLAN.Phases).forEach(function(ph, pi) { asArray(ph.Packages).forEach(function(p, ki) { add(p, pi, ki, -1, false); }); });
+  asArray(REMPLAN.ComplianceLane).forEach(function(p, ci) { add(p, -1, -1, ci, true); });
+}
+function renderUserSearch() {
+  var el = document.getElementById('usersearch');
+  if (!el) return;
+  el.innerHTML = '<div class="user-search">'
+    + '<input type="text" id="user-search-input" placeholder="Find a user by name or UPN..." autocomplete="off" aria-label="Find a user by name or UPN">'
+    + '<div id="user-search-results"></div></div>';
+}
+// Re-runs the CURRENT query so open search-result badges reflect PROGRESS after it
+// changes elsewhere (checkbox toggle, import, reset) -- without this the panel kept
+// showing a stale done/open state until the user re-typed the query (cubic P2, PR #76
+// review). No-ops when the search box is empty/absent (nothing rendered to refresh).
+function refreshUserSearch() {
+  var input = document.getElementById('user-search-input');
+  if (input && input.value) { runUserSearch(input.value); }
+}
+function runUserSearch(q) {
+  var box = document.getElementById('user-search-results');
+  if (!box) return;
+  q = String(q || '').trim().toLowerCase();
+  _searchMatches = [];
+  if (q.length < 2) { box.innerHTML = ''; return; }
+  if (!SEARCH_INDEX) buildSearchIndex();
+  var MAX_RESULTS = 20;
+  for (var i = 0; i < SEARCH_INDEX.length && _searchMatches.length < MAX_RESULTS; i++) {
+    var u = SEARCH_INDEX[i];
+    if (u.name.toLowerCase().indexOf(q) >= 0 || u.upn.toLowerCase().indexOf(q) >= 0) { _searchMatches.push(u); }
+  }
+  if (_searchMatches.length === 0) { box.innerHTML = '<div class="us-none">No user matches.</div>'; return; }
+  // Result rows: names/UPNs through escHtml; tile chips carry index-only data-
+  // attributes (heatmap XSS posture -- no user data in handlers or attributes).
+  var h = '';
+  _searchMatches.forEach(function(u, si) {
+    var tiles = u.tiles.map(function(t, ti) {
+      var done = !!PROGRESS[t.key];
+      return '<span class="us-tile" data-si="' + si + '" data-ti="' + ti + '" role="button" tabindex="0" title="' + (t.isComp ? 'Compliance' : 'Savings') + ' -- open this package">'
+        + escHtml(t.label) + '<span class="xt-bub ' + (done ? 'done' : 'open') + '">' + (done ? 'done' : 'open') + '</span></span>';
+    }).join('');
+    h += '<div class="us-row"><span class="us-name">' + escHtml(u.name) + '</span><span class="us-upn">' + escHtml(u.upn) + '</span><span class="us-tiles">' + tiles + '</span></div>';
+  });
+  box.innerHTML = h;
+}
+(function() {
+  var root = document.getElementById('usersearch');
+  if (!root) return;
+  root.addEventListener('input', function(e) {
+    if (e.target && e.target.id === 'user-search-input') { runUserSearch(e.target.value); }
+  });
+  root.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape' && e.target && e.target.id === 'user-search-input') { e.target.value = ''; runUserSearch(''); }
+  });
+  root.addEventListener('click', function(e) {
+    var tile = e.target.closest('[data-si]');
+    if (!tile) return;
+    var u = _searchMatches[parseInt(tile.getAttribute('data-si'), 10)];
+    if (!u) return;
+    var t = u.tiles[parseInt(tile.getAttribute('data-ti'), 10)];
+    if (!t) return;
+    if (t.isComp) { showComplianceModal(t.compIdx); } else { showPackageModal(t.phaseIdx, t.pkgIdx); }
+  });
+})();
 
 // ---- "How it works" guide (orientation; opens in the shared modal) -------------
 function showHowItWorks() {
@@ -1134,6 +1329,7 @@ renderKpis();
 renderPhases();
 renderUnplanned();
 renderProgressToolbar();
+renderUserSearch();
 
 // Auto-open the guide on first visit (once per browser; skipped in demo mode so it
 // never lands in a presentation screenshot). Mirrors the heatmap welcome behaviour:
