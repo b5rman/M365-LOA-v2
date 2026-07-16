@@ -45,7 +45,11 @@
                 $watch = [Recommendation]::new()
                 $watch.Tag        = 'ONBOARDING_WATCH'
                 $watch.Category   = 'Onboarding Watch'
-                $watch.Priority   = 274   # informational band (270-285), never outranks money findings
+                # 9999, NOT the 270-285 informational band (cubic P2): at 274 the watch
+                # outranked co-fired findings in the 275-285 band for the primary-category
+                # slot (e.g. a hypothetical EXO_SHELFWARE at 275 -- now also suppressed via
+                # the mirrored deference guards, but the priority must not rely on that).
+                $watch.Priority   = 9999
                 $watch.Text       = "Account was created $createdDays days ago (created $($ctx.AccountCreatedDate)) and has not signed in yet. This is likely onboarding lag rather than license waste -- review whether the rollout for this account is on track. The account will be assessed for reclaim once it is 60+ days old. Annual license cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
                 $watch.Savings    = 0
                 $watch.Confidence = 'Review'

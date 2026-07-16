@@ -29,7 +29,7 @@
         # base DORMANT tag for those sub-cases (they "win over base"), so checking only
         # DORMANT would miss them and let this scenario fire a redundant rec on an
         # account 040 already fully explained.
-        if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('DORMANT') -or
+        if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DORMANT_ADMIN') -or
             $priorResults.ContainsKey('AUTOMATION_ACCOUNT')) { return $null }

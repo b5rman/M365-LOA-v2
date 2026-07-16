@@ -49,7 +49,7 @@
         # calling-plan euros are never double-claimed.
         if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('DORMANT_ADMIN') -or
             $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
-            $priorResults.ContainsKey('BACKGROUND_SYNC') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('BACKGROUND_SYNC') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('CALLING_PLAN_SHELFWARE')) { return $null }
 
         # Per-user PSTN profile (keyed by UPN). Absent => no PSTN calls at all => that is

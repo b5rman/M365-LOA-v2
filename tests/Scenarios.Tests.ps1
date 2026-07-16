@@ -3055,6 +3055,37 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
             $results.Count | Should -Be 0
         }
+
+        It 'ONBOARDING_WATCH suppresses downstream money findings exactly like NEVER_SIGNED_IN does (cubic P2: EXO_SHELFWARE co-fired full reclaim on a 33-day-old account)' {
+            # 275-StandaloneExoShelfware defers to NEVER_SIGNED_IN, but the watch band emits
+            # ONBOARDING_WATCH instead -- without the mirrored guard, a 30-59d standalone-EXO
+            # account with zero email got a Tier-1 full-cost reclaim co-fire (OutputWriter's
+            # Tier-1 override books full AnnualCost) under a savings-free watch primary.
+            $s275 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-06-12'
+            $ctx.DaysSinceAccountCreated = 33
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.LicenseFriendly = 'Exchange Online (Plan 1)'
+            $ctx.AnnualCost = 48.72
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.EmailRead = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext, $s275) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1
+            ($results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }).Count | Should -Be 0 -Because 'a graced account must not receive full-reclaim money findings any more than a NEVER_SIGNED_IN one would'
+        }
+
+        It 'ONBOARDING_WATCH sits above the whole informational band so it never wins primary over a co-fired finding (cubic P2)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-06-12'
+            $ctx.DaysSinceAccountCreated = 33
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' } | Select-Object -First 1
+            $rec.Priority | Should -Be 9999 -Because 'at 274 it outranked co-fired findings in the 275-285 band for the primary category slot'
+        }
     }
 }
 

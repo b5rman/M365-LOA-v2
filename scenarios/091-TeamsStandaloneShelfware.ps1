@@ -19,7 +19,7 @@
         # is already flagged for removal (same suppression list as 090-TeamsUnbundling;
         # DORMANT_ADMIN and AUTOMATION_ACCOUNT are emitted by 040 INSTEAD OF plain
         # DORMANT for those sub-cases, so checking DORMANT alone misses them).
-        if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+        if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or

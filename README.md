@@ -553,10 +553,12 @@ which was easy to misread as involving the Microsoft Defender Suite for
 Business Premium add-on (a product that *requires* a Business Premium base and
 cannot sit on Basic/Standard — a fact the same users' assessment cards state
 in a different context). The step and prerequisite now name what the package
-actually consolidates: standalone SKUs that Business Premium already includes
-(Entra ID P1, MDO P1, Intune) stacked next to Business Standard, and
-explicitly distinguish them from the Defender Suite for Business Premium
-add-on.
+actually consolidates: standalone SKUs that Business Premium already covers
+(Entra ID P1, Intune) stacked next to Business Standard — and the step
+explicitly retains any uncovered add-ons the per-user assessment names as
+separate cost on top of Business Premium (the E5-grade Defender Suite /
+Purview Suite for Business bundles), matching the scenario's own coverage
+logic.
 
 ### v0.9.41 — Never Signed In: new-account grace period + Onboarding Watch
 
