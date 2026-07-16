@@ -419,6 +419,33 @@ Describe 'M365-RemediationPlan.ps1 -- global user search' {
         $fn = [regex]::Match($script:html8, 'function DEMO_Anonymize\(\)\s*\{[\s\S]*?\n\}').Value
         $fn | Should -BeLike '*SEARCH_INDEX = null*'
     }
+    It 'DEMO_GetCharacterName stays unique once the 40-name pool wraps (cubic P2, PR #76 review)' {
+        # Flat modulo cycling (DEMO_CHARACTER_NAMES[DEMO_nameIndex % length]) hands the
+        # 41st distinct user the SAME name+UPN as the 1st -- buildSearchIndex() keys
+        # search results by userKeyOf() (Name/UPN), so two different real people would
+        # silently merge into one search result showing both their packages. A tenant
+        # with 40+ distinct remediation-package members is not an edge case (the real
+        # reference tenant clears this in a single package). The fix must vary the
+        # returned identity itself (both Name and the derived UPN are lowercased from
+        # it) once the pool has been cycled through more than once.
+        $fn = [regex]::Match($script:html8, 'function DEMO_GetCharacterName\([\s\S]*?\n\}').Value
+        $fn | Should -Not -BeNullOrEmpty
+        $fn | Should -BeLike '*Math.floor(DEMO_nameIndex*'
+    }
+    It 'Search result badges refresh after progress changes (checkbox toggle, import, reset) (cubic P2, PR #76 review)' {
+        # progToggle (row checkbox in the modal), progImportFile, and progReset all
+        # mutate PROGRESS and re-render the phase cards + toolbar, but none of them
+        # re-ran the active search query -- an open search result panel kept showing
+        # stale done/open badges after the underlying state changed.
+        $script:html8 | Should -BeLike '*function refreshUserSearch*'
+        # modal checkbox toggle site
+        $toggleSite = [regex]::Match($script:html8, "progToggle\(k\);[\s\S]{0,400}").Value
+        $toggleSite | Should -BeLike '*refreshUserSearch();*'
+        $importFn = [regex]::Match($script:html8, 'function progImportFile\([\s\S]*?\n\}').Value
+        $importFn | Should -BeLike '*refreshUserSearch();*'
+        $resetFn = [regex]::Match($script:html8, 'function progReset\([\s\S]*?\n\}').Value
+        $resetFn | Should -BeLike '*refreshUserSearch();*'
+    }
 }
 
 Describe 'Shared formatRec render helpers stay byte-identical across heatmap + remediation dashboard' {

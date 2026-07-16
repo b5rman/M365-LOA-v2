@@ -565,7 +565,7 @@ function progImportFile(file) {
       if (!done) { window.alert('No progress data found in that file.'); return; }
       Object.keys(done).forEach(function(k) { if (done[k]) PROGRESS[k] = true; });
       progSave();
-      renderPhases(); renderProgressToolbar();
+      renderPhases(); renderProgressToolbar(); refreshUserSearch();
       if (_modalPkg && isModalOpen()) renderPackageModal(_modalPkg, _modalIsComp);
     } catch (e) { window.alert('That file is not a valid progress export.'); }
   };
@@ -574,7 +574,7 @@ function progImportFile(file) {
 function progReset() {
   if (!window.confirm('Clear all "addressed" marks for this report? This cannot be undone.')) return;
   PROGRESS = {}; progSave();
-  renderPhases(); renderProgressToolbar();
+  renderPhases(); renderProgressToolbar(); refreshUserSearch();
   if (_modalPkg && isModalOpen()) renderPackageModal(_modalPkg, _modalIsComp);
 }
 function updateModalProgress() {
@@ -1093,6 +1093,7 @@ document.getElementById('modal-content').addEventListener('click', function(e) {
       updateModalProgress();
       renderPhases();
       renderProgressToolbar();
+      refreshUserSearch();
     }
     return;
   }
@@ -1138,7 +1139,15 @@ var DEMO_nameIndex = 0;
 function DEMO_GetCharacterName(key) {
   key = String(key || '').trim();
   if (!Object.prototype.hasOwnProperty.call(DEMO_nameMap, key)) {
-    DEMO_nameMap[key] = DEMO_CHARACTER_NAMES[DEMO_nameIndex % DEMO_CHARACTER_NAMES.length];
+    // Once the 40-name pool has cycled, a bare modulo would hand the 41st distinct
+    // user the SAME name (and, since UPN is derived from it, the same fake UPN) as
+    // the 1st -- silently merging two real people into one demo identity everywhere
+    // that identity is used as a key (user search, cross-tile tracking). A wrap
+    // suffix keeps every returned identity unique while the base 40 names stay
+    // exactly as before (cubic P2, PR #76 review).
+    var base = DEMO_CHARACTER_NAMES[DEMO_nameIndex % DEMO_CHARACTER_NAMES.length];
+    var wrap = Math.floor(DEMO_nameIndex / DEMO_CHARACTER_NAMES.length);
+    DEMO_nameMap[key] = wrap > 0 ? (base + ' ' + (wrap + 1)) : base;
     DEMO_nameIndex++;
   }
   return DEMO_nameMap[key];
@@ -1215,6 +1224,14 @@ function renderUserSearch() {
   el.innerHTML = '<div class="user-search">'
     + '<input type="text" id="user-search-input" placeholder="Find a user by name or UPN..." autocomplete="off" aria-label="Find a user by name or UPN">'
     + '<div id="user-search-results"></div></div>';
+}
+// Re-runs the CURRENT query so open search-result badges reflect PROGRESS after it
+// changes elsewhere (checkbox toggle, import, reset) -- without this the panel kept
+// showing a stale done/open state until the user re-typed the query (cubic P2, PR #76
+// review). No-ops when the search box is empty/absent (nothing rendered to refresh).
+function refreshUserSearch() {
+  var input = document.getElementById('user-search-input');
+  if (input && input.value) { runUserSearch(input.value); }
 }
 function runUserSearch(q) {
   var box = document.getElementById('user-search-results');
