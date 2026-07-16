@@ -315,7 +315,7 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .xt-bub.done{background:rgba(95,220,138,.16);color:#5fdc8a}
 .xt-bub.open{background:var(--overlay-soft);color:var(--text-dim)}
 /* ---- Per-tile CSV export button (sits in the affected-users label row) ------- */
-.csv-btn{float:right;text-transform:none;letter-spacing:0;margin-top:-4px}
+.csv-btn{text-transform:none;letter-spacing:0}
 /* ---- Global user search ------------------------------------------------------- */
 .user-search{margin-bottom:16px}
 #user-search-input{width:100%;max-width:480px;padding:9px 14px;border-radius:8px;border:1px solid var(--navy-border);background:var(--navy-card);color:var(--text-primary);font-size:13px;font-family:'Sora',sans-serif}
@@ -831,6 +831,15 @@ function renderPackageModal(p, isCompliance) {
   var isPool = asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0;
   var h = '<h3>' + escHtml(p.Action) + '</h3>';
 
+  // Affected users sorted A->Z by display name (case-insensitive). Pool SKU rows
+  // are not users -- they stay biggest-reclaim-first. Computed up front (rather
+  // than down by the affected-users table) so the meta row below can place the
+  // Export CSV button, which depends on it having rows.
+  var users = asArray(p.Users).slice().sort(isPool
+    ? function(a, b) { return (Number(b.SavingsEUR) || 0) - (Number(a.SavingsEUR) || 0); }
+    : function(a, b) { return String(a.Name || a.UPN || '').localeCompare(String(b.Name || b.UPN || ''), undefined, { sensitivity: 'base' }); });
+  _modalUsers = users;
+
   // Meta row -- savings/investment, risk (no effort/payback: scoped separately)
   h += '<div class="modal-meta">';
   if (isCompliance) {
@@ -841,6 +850,13 @@ function renderPackageModal(p, isCompliance) {
     h += '<span class="text-muted">no direct savings</span>';
   }
   h += riskChip(p.RiskClass);
+  // Export CSV sits right next to the risk chip (Bruno ask, 2026-07-16 -- was
+  // down by the affected-users label). Index-free data- attribute, delegated
+  // handler (XSS posture). Hidden in demo mode -- anonymized data must not
+  // leave the page as a file.
+  if (users.length > 0 && !DEMO_applied) {
+    h += '<button type="button" class="prog-btn csv-btn" data-csv="1" title="Download this list as a semicolon-delimited CSV for Excel">Export CSV</button>';
+  }
   if (p.DeadlineDate) h += '<span class="chip chip-deadline">true-down before ' + escHtml(p.DeadlineDate) + '</span>';
   h += '</div>';
 
@@ -866,23 +882,14 @@ function renderPackageModal(p, isCompliance) {
     h += '<div class="verify-box"><strong>Verification</strong> -- Ask per user: ' + escHtml(p.VerificationQuestion) + '</div>';
   }
 
-  // Affected users sorted A->Z by display name (case-insensitive). Pool SKU rows
-  // are not users -- they stay biggest-reclaim-first.
-  var users = asArray(p.Users).slice().sort(isPool
-    ? function(a, b) { return (Number(b.SavingsEUR) || 0) - (Number(a.SavingsEUR) || 0); }
-    : function(a, b) { return String(a.Name || a.UPN || '').localeCompare(String(b.Name || b.UPN || ''), undefined, { sensitivity: 'base' }); });
   // Every affected row is checkable (auto-saved). Pool rows are SKUs -- still
   // checkable ("trued this SKU down") but no per-user detail drill-down.
-  _modalUsers = users;
   // chkTd: index-only data- attributes (no user data in the DOM -- XSS posture).
   function chkTd(ui, done) {
     return '<td class="chk-cell"><span class="row-chk' + (done ? ' done' : '') + '" data-chk="1" data-u="' + ui + '" role="checkbox" aria-checked="' + (done ? 'true' : 'false') + '" title="Mark addressed"></span></td>';
   }
   if (users.length > 0) {
-    // Export CSV: index-free data- attribute, delegated handler (XSS posture).
-    // Hidden in demo mode -- anonymized data must not leave the page as a file.
-    var csvBtn = DEMO_applied ? '' : '<button type="button" class="prog-btn csv-btn" data-csv="1" title="Download this list as a semicolon-delimited CSV for Excel">Export CSV</button>';
-    h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isPool ? ' -- tick when trued down' : ' -- click a row for detail, tick the box when addressed') + csvBtn + '</div>';
+    h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isPool ? ' -- tick when trued down' : ' -- click a row for detail, tick the box when addressed') + '</div>';
     h += '<div id="modal-progress" class="pkg-progress"></div>';
     // Pool keeps Seats + per-SKU savings (meaningful, no drill-down); the user table
     // shows Name + UPN, plus a cross-tile hint when the user also appears elsewhere.

@@ -543,7 +543,12 @@ App registration\
 
 ## Version
 
-Current: **v0.9.35**
+Current: **v0.9.36**
+
+### v0.9.36 — Remediation plan: Export CSV button moved next to the risk chip
+
+The Export CSV button in each remediation package modal now sits directly next to
+the risk chip in the header, instead of down by the affected-users table.
 
 ### v0.9.35 — Remediation plan: per-package CSV export and a global user search
 

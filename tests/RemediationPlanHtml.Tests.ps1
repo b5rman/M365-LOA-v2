@@ -365,6 +365,27 @@ Describe 'M365-RemediationPlan.ps1 -- per-tile CSV export' {
         $script:html7 | Should -BeLike '*data-csv="1"*'
         $script:html7 | Should -BeLike '*Export CSV*'
     }
+    It 'Places the Export CSV button in the meta row, next to the risk chip (Bruno ask, 2026-07-16)' {
+        # Was originally on the "Affected users (N)..." label line, further down the
+        # modal; moved up into .modal-meta right after riskChip() so it sits beside
+        # the risk chip instead of buried by the affected-users table.
+        $fn = [regex]::Match($script:html7, 'function renderPackageModal\([\s\S]*?\n\}').Value
+        $metaIdx = $fn.IndexOf('modal-meta')
+        $riskIdx = $fn.IndexOf('riskChip(p.RiskClass)')
+        $csvIdx = $fn.IndexOf('data-csv="1"')
+        $labelIdx = $fn.IndexOf("'Affected SKUs' : 'Affected users'")
+        $metaIdx | Should -BeGreaterThan -1
+        $riskIdx | Should -BeGreaterThan -1
+        $csvIdx | Should -BeGreaterThan -1
+        $labelIdx | Should -BeGreaterThan -1
+        # order: modal-meta opens -> risk chip -> CSV button -> (later) affected-users label
+        $riskIdx | Should -BeGreaterThan $metaIdx
+        $csvIdx | Should -BeGreaterThan $riskIdx
+        $csvIdx | Should -BeLessThan $labelIdx
+        # the affected-users label line itself no longer builds/embeds the button
+        $labelLine = [regex]::Match($fn, "h \+= '<div class=.modal-section.>.*Affected users.*'[\s\S]{0,120}").Value
+        $labelLine | Should -Not -BeLike '*csv*'
+    }
     It 'Guards CSV cells against formula injection with ConvertTo-CsvSafeValue parity (numeric +/- exemption)' {
         # Leading = @ or a control char is always neutralized; a leading + or - only
         # when the value does NOT parse as a number -- mirrors Helpers.psm1 semantics
