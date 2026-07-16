@@ -543,7 +543,23 @@ App registration\
 
 ## Version
 
-Current: **v0.9.33**
+Current: **v0.9.35**
+
+### v0.9.35 — Remediation plan: per-package CSV export and a global user search
+
+Each work package in the remediation dashboard now has an **Export CSV** button that
+downloads the affected-user list — name, UPN, assigned licenses, annual cost, attributed
+savings (savings lane only), the current addressed/open checklist state, and the user's
+status in the other track — as a worklist snapshot to hand to whoever executes the
+changes. The file uses a semicolon delimiter with a UTF-8 byte-order mark so European
+Excel opens it correctly on double-click, exports money as whole euros, and neutralizes
+spreadsheet formula injection the same way the audit's own CSV writers do. The unassigned-
+license pool package exports its SKU rows the same way. The button is hidden in demo mode:
+anonymized data never leaves the page as a file.
+
+A **search box** above the phase columns finds any user by name or UPN and shows every
+work package they appear in, with a done/open badge per package; clicking a result opens
+that package directly. In demo mode the search operates on the anonymized names.
 
 ### v0.9.33 — Copilot Adoption tab: window labels follow the real audit period, richer one-line verdict
 

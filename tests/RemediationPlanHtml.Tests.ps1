@@ -1,4 +1,4 @@
-# RemediationPlanHtml.Tests.ps1 -- smoke tests for the M365-RemediationPlan.ps1 renderer.
+﻿# RemediationPlanHtml.Tests.ps1 -- smoke tests for the M365-RemediationPlan.ps1 renderer.
 # Fixture-driven: tiny CSVs in TestDrive (must NOT depend on the gitignored output/ folder).
 BeforeAll {
     $script:scriptPath = "$PSScriptRoot\..\M365-RemediationPlan.ps1"
@@ -345,6 +345,79 @@ Describe 'M365-RemediationPlan.ps1 -- demo-mode PROGRESS_KEY privacy fix (Batch 
     It 'progLoad/progSave/progImportFile read/write via ACTIVE_PROGRESS_KEY, not the raw PROGRESS_KEY const' {
         $script:html6 | Should -BeLike '*localStorage.getItem(ACTIVE_PROGRESS_KEY)*'
         $script:html6 | Should -BeLike '*localStorage.setItem(ACTIVE_PROGRESS_KEY*'
+    }
+}
+
+Describe 'M365-RemediationPlan.ps1 -- per-tile CSV export' {
+    BeforeAll {
+        $script:html7 = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'csvexport'))
+    }
+    It 'Ships the CSV export module: semicolon delimiter + UTF-8 BOM (European Excel double-click convention)' {
+        $script:html7 | Should -BeLike '*function pkgCsvExport*'
+        $script:html7 | Should -BeLike '*function csvDownload*'
+        $script:html7 | Should -BeLike "*join(';')*"
+        # BOM built via the ASCII-safe fromCharCode idiom (repo convention: no raw
+        # Unicode in PS sources; matches the file's own String.fromCodePoint usage)
+        $script:html7 | Should -BeLike '*String.fromCharCode(0xFEFF)*'
+        $script:html7 | Should -BeLike '*text/csv;charset=utf-8*'
+    }
+    It 'Renders the Export CSV button in the package modal via a data- attribute (no inline handler, no user data)' {
+        $script:html7 | Should -BeLike '*data-csv="1"*'
+        $script:html7 | Should -BeLike '*Export CSV*'
+    }
+    It 'Guards CSV cells against formula injection with ConvertTo-CsvSafeValue parity (numeric +/- exemption)' {
+        # Leading = @ or a control char is always neutralized; a leading + or - only
+        # when the value does NOT parse as a number -- mirrors Helpers.psm1 semantics
+        # so a negative money figure survives as a number but '=HYPERLINK(...)' cannot
+        # execute when the client opens the export in Excel.
+        $script:html7 | Should -BeLike '*function csvCell*'
+        $script:html7 | Should -BeLike '*!isFinite(Number(*'
+        # embedded double quotes are doubled inside the always-quoted cell
+        $script:html7 | Should -BeLike '*replace(/"/g*'
+    }
+    It 'pkgCsvExport no-ops in demo mode (anonymized data must not leave the page as a file)' {
+        $m = [regex]::Match($script:html7, 'function pkgCsvExport\(\)\s*\{\s*if \(DEMO_applied\) return;')
+        $m.Success | Should -BeTrue -Because 'the demo guard must sit immediately after the signature, mirroring progExport'
+    }
+    It 'Compliance-lane CSV omits the attributed-savings column (single-claimant rule, PR #59 parity)' {
+        # A compliance package must not export a user''s savings booked in a different
+        # (savings) package -- same rule the modal drill-down already enforces.
+        $fn = [regex]::Match($script:html7, 'function pkgCsvExport\(\)\s*\{[\s\S]*?\n\}').Value
+        $fn | Should -BeLike "*if (!isComp)*Attributed savings (EUR)*"
+    }
+    It 'Exports whole-euro plain integers (no locale grouping in the file, no cents)' {
+        $fn = [regex]::Match($script:html7, 'function pkgCsvExport\(\)\s*\{[\s\S]*?\n\}').Value
+        $fn | Should -BeLike '*Math.round(Number(u.SavingsEUR)*'
+        $fn | Should -Not -BeLike "*toLocaleString*"
+    }
+}
+
+Describe 'M365-RemediationPlan.ps1 -- global user search' {
+    BeforeAll {
+        $script:html8 = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'usersearch'))
+    }
+    It 'Ships the search box container and renderer' {
+        $script:html8 | Should -BeLike '*id="usersearch"*'
+        $script:html8 | Should -BeLike '*function renderUserSearch*'
+        $script:html8 | Should -BeLike '*id="user-search-input"*'
+    }
+    It 'Builds a lazily-invalidated index over both lanes, excluding pool SKU rows (not users)' {
+        $script:html8 | Should -BeLike '*function buildSearchIndex*'
+        $fn = [regex]::Match($script:html8, 'function buildSearchIndex\(\)\s*\{[\s\S]*?\n\}').Value
+        $fn | Should -BeLike "*indexOf('UNASSIGNED_POOL') >= 0) return*"
+        $fn | Should -BeLike '*REMPLAN.ComplianceLane*'
+    }
+    It 'Search results open the owning package modal via index-only data attributes (XSS posture)' {
+        $script:html8 | Should -BeLike '*data-si=*'
+        $script:html8 | Should -BeLike '*data-ti=*'
+        # result rows carry escHtml-ed names, never raw interpolation into handlers
+        $fn = [regex]::Match($script:html8, 'function runUserSearch\([\s\S]*?\n\}').Value
+        $fn | Should -BeLike '*escHtml(u.name)*'
+        $fn | Should -BeLike '*escHtml(u.upn)*'
+    }
+    It 'DEMO_Anonymize invalidates the search index (rebuilt from the anonymized data on next use)' {
+        $fn = [regex]::Match($script:html8, 'function DEMO_Anonymize\(\)\s*\{[\s\S]*?\n\}').Value
+        $fn | Should -BeLike '*SEARCH_INDEX = null*'
     }
 }
 
