@@ -169,6 +169,16 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
         $cpTile | Should -Not -BeNullOrEmpty -Because 'Copilot-Active rows must surface as a tile'
         [decimal]$cpTile.savings | Should -Be 234 -Because 'the secondary savings must be traceable in the tile'
     }
+
+    It 'Header date shows month + year only, no day-of-month (Bruno, 2026-07-16: "15 Jul 2026" -> "July 2026")' {
+        $rows = @((New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500'))
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'header-date')
+        $monthNames = 'January|February|March|April|May|June|July|August|September|October|November|December'
+        $html | Should -Match "(?:$monthNames) \d{4}" -Because 'the header must render a full "Month yyyy" string'
+        # Must NOT still carry a leading day number (the old "dd MMM yyyy" shape) anywhere
+        # near a month abbreviation -- e.g. "15 Jul 2026" or "5 Jul 2026".
+        $html | Should -Not -Match '\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}\b'
+    }
 }
 
 Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardcoded per-seat guess)' {

@@ -1061,7 +1061,7 @@ $jsSubAlerts = To-JsonString $subAlerts
 $jsDepts     = To-JsonString $allDepts
 $jsCopilotRoi = To-JsonString $copilotRoiData
 
-$reportDate = (Get-Item $ReportCsv).LastWriteTime.ToString("dd MMM yyyy")
+$reportDate = (Get-Item $ReportCsv).LastWriteTime.ToString("MMMM yyyy")
 $genDate    = (Get-Date).ToString("dd MMM yyyy HH:mm")
 
 # ── Pre-build JS variables for HTML template ─────────────────────────────────
