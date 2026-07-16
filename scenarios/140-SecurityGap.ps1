@@ -25,6 +25,19 @@
         $hasAnyDefenderCap = ($userCaps.MdoP1 -or $userCaps.MdoP2 -or $userCaps.MdeP1 -or $userCaps.MdeP2OrBusiness)
         $hasFlwDefender = @($ctx.SkuList | Where-Object { $_ -in $tenant.SkuData.FlwDefenderSkus }).Count -gt 0
 
+        # 2026-07-16: fork labeling / broken-premise guard. A security-investment ask on an
+        # account already flagged for removal contradicts that removal's own premise -- this
+        # is not a savings-vs-compliance route CHOICE (there is no user left to protect if the
+        # reclaim goes through), so this prepends a retention condition rather than presenting
+        # the upgrade as an unconditional recommendation. All seven keys land in priorResults
+        # before Priority 140 evaluates (030=30, 040=40, 050=50).
+        $dormancyGapNote = if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('DORMANT_ADMIN') -or
+            $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
+            $priorResults.ContainsKey('BACKGROUND_SYNC') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('ONBOARDING_WATCH')) {
+            "This account is separately flagged inactive -- the options below apply only if the account is retained. "
+        } else { "" }
+
         # SECURITY_GAP ("no protection at all") is only meaningful when the user's stack
         # doesn't already deliver full Defender coverage -- gated on $hasFullDefenderStack.
         # DEFENDER_REVIEW (below) is evaluated independently of this gate -- see its comment
@@ -44,7 +57,7 @@
                 # it alone would still have the email half of the stated gap (no endpoint OR
                 # email threat protection) wide open. Now names the email-side standalone
                 # remedy (MDO P1) alongside it so both halves of the gap have a path.
-                $rec.Text = "$bizSku includes no endpoint or email threat protection. Options: (1) upgrade to Microsoft 365 Business Premium (adds Defender for Business, MDO P1, Intune, Entra ID P1), or (2) add standalone Defender for Business for the endpoint side plus standalone MDO P1 for the email side (Defender for Business alone covers endpoint only, not email). Note: the Microsoft Defender Suite for Business Premium add-on (Entra P2, Defender for Identity, Endpoint P2, MDO P2, Cloud Apps) requires Business Premium as the base license, so option (1) is the prerequisite for that upgrade path."
+                $rec.Text = "$dormancyGapNote$bizSku includes no endpoint or email threat protection. Options: (1) upgrade to Microsoft 365 Business Premium (adds Defender for Business, MDO P1, Intune, Entra ID P1), or (2) add standalone Defender for Business for the endpoint side plus standalone MDO P1 for the email side (Defender for Business alone covers endpoint only, not email). Note: the Microsoft Defender Suite for Business Premium add-on (Entra P2, Defender for Identity, Endpoint P2, MDO P2, Cloud Apps) requires Business Premium as the base license, so option (1) is the prerequisite for that upgrade path."
                 $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
                 $results.Add($rec)
             }

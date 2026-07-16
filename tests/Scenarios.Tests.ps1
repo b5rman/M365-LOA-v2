@@ -2190,6 +2190,36 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario140) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
+
+    It 'SECURITY_GAP prepends a retention condition when a dormancy tag co-fired (chained Invoke-Scenarios call)' {
+        # SkuList + Capabilities copied verbatim from the already-passing test 'Fires
+        # SECURITY_GAP for Business Standard with no Defender' (Scenarios.Tests.ps1 ~line
+        # 2146) -- note Capabilities is a plain HASHTABLE there, not a PSCustomObject (140's
+        # code reads $ctx.Capabilities.MdoP1 etc. via property access, which works on both,
+        # but hashtable matches the established test convention in this Describe block).
+        # 040's DORMANT gate (scenarios/040-Dormant.ps1:16-22) needs only IsDormant=$true;
+        # every other gate (IsRoomOrEquipment/IsAccountEnabled/IsSharedMailbox/IsLicensed)
+        # is satisfied by New-BaseUserContext's defaults.
+        $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.IsDormant = $true
+        $ctx.Capabilities = @{ MdoP1=$false; MdoP2=$false; MdeP1=$false; MdeP2OrBusiness=$false; Mdi=$false; MdcApps=$false }
+        $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario140) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 1 -Because 'DORMANT must actually fire for this test to prove anything'
+        $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire (same fixture as the already-passing SECURITY_GAP test) for the wording assertion below to mean anything'
+        $r.Text | Should -BeLike 'This account is separately flagged inactive*'
+    }
+    It 'SECURITY_GAP does not prepend the retention condition when no dormancy tag co-fired' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.Capabilities = @{ MdoP1=$false; MdoP2=$false; MdeP1=$false; MdeP2OrBusiness=$false; Mdi=$false; MdcApps=$false }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario140) -Context $ctx -TenantContext $script:tenant
+        $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire for this test to prove anything'
+        $r.Text | Should -Not -BeLike 'This account is separately flagged inactive*'
+    }
 }
 
 # ============================================================
@@ -2261,6 +2291,27 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
         $std = $script:minimalSkuData.MonthlyPrices['M365_BUSINESS_STANDARD']
         $basic = $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS']
         $rec.Savings | Should -Be ([math]::Round(($std - $basic) * 12, 2))
+    }
+
+    It 'BIZ_DOWNGRADE labels the SECURITY_GAP fork when co-fired (chained Invoke-Scenarios call)' {
+        # M365_BUSINESS_STANDARD is verified present in BOTH modules/Helpers.psm1's
+        # $businessNoSecurity (140's gate, Helpers.psm1:1098) AND $businessStandardSkus
+        # (145's gate, Helpers.psm1:1122). The UsesDesktop/UsesWeb/M365App combo below is
+        # copied verbatim from the already-passing test 'RC6 byte-stability: with-Teams
+        # M365 Business Standard still targets with-Teams Business Basic' (Scenarios.Tests.ps1
+        # ~line 2253), which confirms this exact fixture fires real BIZ_DOWNGRADE savings.
+        $scenario140 = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.Capabilities = @{ MdoP1=$false; MdoP2=$false; MdeP1=$false; MdeP2OrBusiness=$false; Mdi=$false; MdcApps=$false }
+        $results = Invoke-Scenarios -Scenarios @($scenario140, $script:scenario145) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }).Count | Should -Be 1 -Because 'SECURITY_GAP must actually fire for this test to prove anything'
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'BIZ_DOWNGRADE must actually fire (not BIZ_BASIC_REVIEW) for the wording assertions below to mean anything'
+        $r.Text | Should -BeLike '*cost-reduction route*'
+        $r.Text | Should -BeLike '*compliance route*'
     }
 }
 
@@ -4832,6 +4883,29 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite' {
         } finally {
             $script:minimalSkuData.MonthlyPrices['INTUNE_A'] = $originalIntuneAPrice
         }
+    }
+
+    It 'BIZ_PREMIUM_INVERSION labels the BIZ_DOWNGRADE fork when co-fired (chained Invoke-Scenarios call)' {
+        # SkuList combo verified against the already-passing test 'Fires BIZ_PREMIUM_INVERSION
+        # when Business Standard + Intune + Entra meets or exceeds Business Premium price'
+        # (Scenarios.Tests.ps1 ~line 7452): O365_BUSINESS_PREMIUM (12.10) + INTUNE_A (6.90) +
+        # AAD_PREMIUM (6.03) = 25.03 >= SPB (19.10) -> BIZ_PREMIUM_INVERSION fires with
+        # Savings > 0. O365_BUSINESS_PREMIUM is ALSO the exact SKU the 145 Describe's own
+        # first test ('Fires BIZ_DOWNGRADE for Business Standard web-only user') uses (it is
+        # $script:minimalSkuData.BusinessStandardSkus[0]) -- both scenarios read the same
+        # ctx.SkuList membership check independently, so the extra INTUNE_A/AAD_PREMIUM
+        # entries do not interfere with 145's own gate.
+        $scenario145b = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A', 'AAD_PREMIUM')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($scenario145b, $script:scenario195) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }).Count | Should -Be 1 -Because 'BIZ_DOWNGRADE must actually fire for this test to prove anything'
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'BIZ_PREMIUM_INVERSION must actually fire for the wording assertions below to mean anything'
+        $r.Text | Should -BeLike '*Business Standard is kept*'
+        $r.Text | Should -BeLike '*downgrade to Business Basic*'
     }
 }
 
