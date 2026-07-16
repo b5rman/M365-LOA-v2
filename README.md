@@ -550,8 +550,9 @@ Current: **v0.9.37**
 The user search box that previously sat above the phase columns on the main
 dashboard page is gone. Instead, every package modal (savings, compliance, and
 the unassigned-license pool) now has its own filter field that narrows that
-package's affected-user or affected-SKU list by name or UPN as you type. The
-Export CSV button always exports the full list regardless of an active filter.
+package's affected-user list by name or UPN, or affected-SKU list by friendly
+name, as you type. The Export CSV button always exports the full list
+regardless of an active filter.
 
 ### v0.9.36 — Remediation plan: Export CSV button moved next to the risk chip
 
