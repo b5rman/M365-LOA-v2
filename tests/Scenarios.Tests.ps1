@@ -3122,6 +3122,59 @@ Describe 'Scenario evaluation -- 040-Dormant extended' {
         $stale.Savings | Should -Be 0
         $stale.Priority | Should -Be 45
     }
+
+    # --- STALE_SIGNIN channel parenthetical names its SOURCE (2026-07-16) ---
+    # UsesDesktop/Web/Mobile cover ONLY the five Office apps (M365 Apps usage report);
+    # TeamsUses* is the Teams client (Teams device usage report). A Teams-only user
+    # (real case: Teams on Windows + browser, zero Office apps) previously rendered an
+    # unqualified "desktop app usage, web app usage" that read like Office desktop.
+    It 'STALE_SIGNIN names Teams as the source when only the Teams client drove the channel' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 50
+        $ctx.HasAnyActivity = $true; $ctx.TeamsTotal = 110
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $true; $ctx.TeamsUsesWeb = $true; $ctx.TeamsUsesMobile = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040ext) -Context $ctx -TenantContext $script:tenant
+        $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+        $stale.Text | Should -Match 'desktop app usage: Teams'
+        $stale.Text | Should -Match 'web app usage: Teams'
+        $stale.Text | Should -Not -Match 'mobile app usage'
+        $stale.Text | Should -Not -Match 'desktop app usage: Office'
+    }
+
+    It 'STALE_SIGNIN names both sources when Office apps and Teams drove the same channel' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 50
+        $ctx.HasAnyActivity = $true; $ctx.EmailSend = 20
+        $ctx.UsesDesktop = $true; $ctx.TeamsUsesDesktop = $true
+        $ctx.UsesWeb = $true; $ctx.TeamsUsesWeb = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040ext) -Context $ctx -TenantContext $script:tenant
+        $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+        $stale.Text | Should -Match 'desktop app usage: Office apps and Teams'
+        $stale.Text | Should -Match 'web app usage: Office apps'
+    }
+
+    It 'STALE_SIGNIN cites the last non-interactive sign-in as the token-refresh evidence' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 50
+        $ctx.HasAnyActivity = $true; $ctx.TeamsTotal = 110
+        $ctx.LastNonInteractiveSignIn = '2026-07-14'
+        $ctx.DaysSinceNonInteractive = 2
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040ext) -Context $ctx -TenantContext $script:tenant
+        $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+        $stale.Text | Should -Match 'Last non-interactive sign-in: 2026-07-14 \(2 days ago\)'
+        $stale.Text | Should -Match 'background token refreshes'
+    }
+
+    It 'STALE_SIGNIN omits the non-interactive note when no such sign-in was recorded' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 50
+        $ctx.HasAnyActivity = $true; $ctx.TeamsTotal = 110
+        $ctx.LastNonInteractiveSignIn = ''
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040ext) -Context $ctx -TenantContext $script:tenant
+        $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+        $stale.Text | Should -Not -Match 'non-interactive sign-in'
+    }
 }
 
 # ============================================================

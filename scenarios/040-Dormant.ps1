@@ -60,12 +60,27 @@
         # has a defined variable in either branch (STALE_SIGNIN never assigns it).
         $baseRec = $null
         if ($hasInteractiveActivity) {
-            # Build specific activity details
+            # Build specific activity details, naming the SOURCE per channel: a bare
+            # "desktop app usage" reads like Office desktop, but the two signals come from
+            # independent reports -- UsesDesktop/Web/Mobile cover ONLY the five Office apps
+            # (M365 Apps usage report), TeamsUses* is the Teams client (Teams device usage
+            # report) -- and a Teams-only user on Windows + browser previously rendered an
+            # unqualified "desktop app usage, web app usage".
             $activityDetails = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) { [void]$activityDetails.Add("desktop app usage") }
-            if ($ctx.UsesWeb -or $ctx.TeamsUsesWeb) { [void]$activityDetails.Add("web app usage") }
-            if ($ctx.UsesMobile -or $ctx.TeamsUsesMobile) { [void]$activityDetails.Add("mobile app usage") }
-            $activityStr = if ($activityDetails.Count -gt 0) { " ($($activityDetails -join ', '))" } else { "" }
+            if ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) {
+                $src = @(if ($ctx.UsesDesktop) { 'Office apps' }; if ($ctx.TeamsUsesDesktop) { 'Teams' })
+                [void]$activityDetails.Add("desktop app usage: $($src -join ' and ')")
+            }
+            if ($ctx.UsesWeb -or $ctx.TeamsUsesWeb) {
+                $src = @(if ($ctx.UsesWeb) { 'Office apps' }; if ($ctx.TeamsUsesWeb) { 'Teams' })
+                [void]$activityDetails.Add("web app usage: $($src -join ' and ')")
+            }
+            if ($ctx.UsesMobile -or $ctx.TeamsUsesMobile) {
+                $src = @(if ($ctx.UsesMobile) { 'Office apps' }; if ($ctx.TeamsUsesMobile) { 'Teams' })
+                [void]$activityDetails.Add("mobile app usage: $($src -join ' and ')")
+            }
+            # Channels join on ';' -- each entry now carries its own ':' source list
+            $activityStr = if ($activityDetails.Count -gt 0) { " ($($activityDetails -join '; '))" } else { "" }
             # Stale sign-in but workload activity detected
             $rec = [Recommendation]::new()
             $rec.Tag        = 'STALE_SIGNIN'
@@ -73,7 +88,14 @@
             $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
             # Full workload summary for consultant reference
             $wlSummary = " Workload activity (last ${rpDays}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
-            $rec.Text       = "No interactive sign-in for $daysSinceSignIn days, however M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary Review whether sign-in hygiene needs attention before considering any license changes."
+            # Evidence that explains the finding: an active user with no interactive
+            # sign-in is riding on background token refreshes / device SSO -- show the
+            # non-interactive trail so the card is self-explanatory (the truly-dormant
+            # branch below already cites it; this branch did not).
+            $staleNiNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
+                " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago) -- background token refreshes keep this account working without an interactive prompt."
+            } else { "" }
+            $rec.Text       = "No interactive sign-in for $daysSinceSignIn days, however M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary$staleNiNote Review whether sign-in hygiene needs attention before considering any license changes."
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 2

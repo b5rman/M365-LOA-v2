@@ -130,6 +130,22 @@ function Build-RemediationPlan {
     $overhead = [int]$ActionData.Settings.ConfirmationOverheadMin
     $rate     = [decimal]$Config.HourlyRateEUR
 
+    # EXO-verified state for the hold/archive prerequisites. UserContext.psm1 stamps
+    # 'EXOConfig' into every user's 'Missing Data Sources' column when Exchange Online
+    # was not connected during the audit (LkpMailboxType empty), so one sighting is
+    # authoritative for the whole run. Several RemediationActions.json prerequisites
+    # claim "(already verified by the audit ...)" -- on a run where EXO never connected
+    # that claim is false (IsLitigationHold silently reads $false for everyone), so the
+    # whole parenthetical swaps to an explicit could-not-be-verified instruction. Rows
+    # without the column (trimmed CSVs) keep the verified wording (back-compat idiom).
+    $exoVerified = $true
+    foreach ($r in $UserRows) {
+        if ($r.PSObject.Properties['Missing Data Sources'] -and "$($r.'Missing Data Sources')" -match 'EXOConfig') {
+            $exoVerified = $false
+            break
+        }
+    }
+
     # Accumulators keyed by "<Phase>|<Action>" so same-Action tags merge
     $pkgAcc  = @{}   # key -> @{ Def; Phase; Tags(HashSet); Users(List) ; SavingsEUR }
     $compAcc = @{}   # same shape, ComplianceCostEUR instead of SavingsEUR
@@ -318,12 +334,22 @@ function Build-RemediationPlan {
         $ovh = if (-not $isCompliance -and [int]$def.Phase -eq 2) { $overhead } else { 0 }
         $hours = Get-PackageEffortHours -ActionDef $def -UserCount $acc.Users.Count -ConfirmationOverheadMin $ovh
         $sav = if ($isCompliance) { [decimal]0 } else { $acc.SavingsEUR }
+        $prereqs = @($def.Prerequisites)
+        if (-not $exoVerified) {
+            # Swap the whole verified-claim parenthetical, not just a phrase inside it --
+            # trailing clauses ("hold-bound users are flagged Review...", "excluded from
+            # this package") describe guards that never fired on a no-EXO run.
+            $prereqs = @($prereqs | ForEach-Object {
+                "$_" -replace '\(already verified by the audit[^)]*\)',
+                    '(could not be verified -- Exchange Online data was not collected during this audit; check manually before acting)'
+            })
+        }
         [PSCustomObject]@{
             Action = "$($def.Action)"
             Tags   = @($acc.Tags)
             Phase  = [int]$def.Phase
             RiskClass = "$($def.RiskClass)"
-            Prerequisites = @($def.Prerequisites)
+            Prerequisites = $prereqs
             Steps  = "$($def.Steps)"
             VerificationQuestion = if ($def.PSObject.Properties['VerificationQuestion']) { "$($def.VerificationQuestion)" } else { '' }
             Users  = @($acc.Users)
