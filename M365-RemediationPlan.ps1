@@ -317,7 +317,7 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 /* ---- Per-tile CSV export button (sits in the affected-users label row) ------- */
 .csv-btn{text-transform:none;letter-spacing:0}
 /* ---- Per-package filter (inside each modal's affected-users/SKUs table) ------- */
-.modal-filter-input{width:100%;max-width:360px;margin:8px 0 2px;padding:7px 12px;border-radius:8px;border:1px solid var(--navy-border);background:var(--navy-card);color:var(--text-primary);font-size:12.5px;font-family:'Sora',sans-serif}
+.modal-filter-input{display:block;width:100%;max-width:360px;margin:8px auto 2px;padding:7px 12px;border-radius:8px;border:1px solid var(--navy-border);background:var(--navy-card);color:var(--text-primary);font-size:12.5px;font-family:'Sora',sans-serif}
 .modal-filter-input:focus{outline:none;border-color:var(--p-teal)}
 .modal-filter-input::placeholder{color:var(--text-dim)}
 /* "How it works" header button + guide modal (matches the heatmap info-btn look) */
@@ -462,6 +462,14 @@ function pkgKeys(p, isComp) { return asArray(p.Users).map(function(u){ return ro
 function progCount(keys) { var d = 0; for (var i = 0; i < keys.length; i++) { if (PROGRESS[keys[i]]) d++; } return d; }
 function progIsDone(k) { return !!PROGRESS[k]; }
 function progToggle(k) { if (PROGRESS[k]) { delete PROGRESS[k]; } else { PROGRESS[k] = true; } progSave(); }
+// Sets every key in one bulk operation and saves ONCE -- used by the header
+// select-all checkbox so ticking/unticking N rows doesn't trigger N separate
+// localStorage writes (unlike calling progToggle in a loop, which would also
+// flip each key independently rather than driving them all to the same state).
+function progSetMany(keys, done) {
+  keys.forEach(function(k) { if (done) { PROGRESS[k] = true; } else { delete PROGRESS[k]; } });
+  progSave();
+}
 // Cross-tile awareness: a user can sit in one savings tile AND one compliance tile
 // (the engine adds to both lanes independently). Progress is tracked per tile (per
 // task), but we surface a hint so the consultant knows the same person still has an
@@ -877,6 +885,11 @@ function renderPackageModal(p, isCompliance) {
   function chkTd(ui, done) {
     return '<td class="chk-cell"><span class="row-chk' + (done ? ' done' : '') + '" data-chk="1" data-u="' + ui + '" role="checkbox" aria-checked="' + (done ? 'true' : 'false') + '" title="Mark addressed"></span></td>';
   }
+  // Select-all header checkbox: same custom row-chk widget, styled identically
+  // to the per-row ones so it reads as native to the table, not a mismatched
+  // native <input type=checkbox>. Its checked state is set after the table is
+  // in the DOM (updateSelectAllState(), called at the end of this function).
+  var selectAllTh = '<th class="chk-cell"><span class="row-chk" id="modal-select-all" data-chk-all="1" role="checkbox" aria-checked="false" title="Select / deselect all"></span></th>';
   if (users.length > 0) {
     h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isPool ? ' -- tick when trued down' : ' -- click a row for detail, tick the box when addressed') + '</div>';
     // Per-package filter (Bruno, 2026-07-16: "put the search field in every tile
@@ -890,7 +903,7 @@ function renderPackageModal(p, isCompliance) {
     // Part number dropped (2026-07-13, Bruno ask) -- SKU friendly Name is enough for
     // this audience; "unassigned" moves to the column header instead of every row.
     if (isPool) {
-      h += '<table class="modal-table"><thead><tr><th class="chk-cell"></th><th>Name</th><th>Unassigned seats</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
+      h += '<table class="modal-table"><thead><tr>' + selectAllTh + '<th>Name</th><th>Unassigned seats</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
       users.forEach(function(u, ui) {
         var rk = rowKey(p, isCompliance, u), done = progIsDone(rk);
         h += '<tr' + (done ? ' class="done"' : '') + '>' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
@@ -899,7 +912,7 @@ function renderPackageModal(p, isCompliance) {
       // The cross-tile column is always the OPPOSITE lane (a user has at most one
       // savings + one compliance tile), so name it after that lane directly.
       var otherLane = isCompliance ? 'Savings' : 'Compliance';
-      h += '<table class="modal-table"><thead><tr><th class="chk-cell"></th><th>Name</th><th>UPN</th><th class="xt-cell" title="Status in the ' + otherLane + ' track">' + otherLane + '</th></tr></thead><tbody>';
+      h += '<table class="modal-table"><thead><tr>' + selectAllTh + '<th>Name</th><th>UPN</th><th class="xt-cell" title="Status in the ' + otherLane + ' track">' + otherLane + '</th></tr></thead><tbody>';
       users.forEach(function(u, ui) {
         var rk = rowKey(p, isCompliance, u), done = progIsDone(rk);
         h += '<tr class="u-row' + (done ? ' done' : '') + '" data-u="' + ui + '">' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td class="xt-cell">' + crossTileHint(u, rk) + '</td></tr>';
@@ -911,6 +924,7 @@ function renderPackageModal(p, isCompliance) {
   document.getElementById('modal-content').innerHTML = h;
   document.getElementById('modal-root').classList.add('open');
   updateModalProgress();
+  updateSelectAllState();
 }
 
 // ---- Heatmap assessment renderer (formatRec pipeline) ---------------------------
@@ -1079,6 +1093,10 @@ function showUserModal(ui) { renderUserModal(_modalUsers[ui]); }
 // Delegated clicks INSIDE the modal: user-row drill-down + back navigation.
 // Indices only in data- attributes (heatmap XSS posture).
 document.getElementById('modal-content').addEventListener('click', function(e) {
+  // Select-all header checkbox -- checked before the per-row [data-chk] check
+  // since it also matches the generic '.row-chk' shape.
+  var chkAll = e.target.closest('[data-chk-all]');
+  if (chkAll) { toggleAllVisible(); return; }
   // Row checkmark toggle -- runs before the row drill-down so ticking the box
   // never opens the detail view. Auto-saves and refreshes card/modal/toolbar counts.
   var chk = e.target.closest('[data-chk]');
@@ -1094,6 +1112,7 @@ document.getElementById('modal-content').addEventListener('click', function(e) {
       updateModalProgress();
       renderPhases();
       renderProgressToolbar();
+      updateSelectAllState();
     }
     return;
   }
@@ -1203,6 +1222,50 @@ function filterModalRows(q) {
   rows.forEach(function(tr) {
     tr.style.display = (!q || tr.textContent.toLowerCase().indexOf(q) >= 0) ? '' : 'none';
   });
+  updateSelectAllState();   // filtering changes which rows count toward "all done"
+}
+function visibleModalRows() {
+  return [].slice.call(document.querySelectorAll('#modal-content .modal-table tbody tr'))
+    .filter(function(tr) { return tr.style.display !== 'none'; });
+}
+// Header checkbox reflects whether every currently VISIBLE row is done -- not
+// every row in the package, so it stays meaningful while a filter is active.
+function updateSelectAllState() {
+  var all = document.getElementById('modal-select-all');
+  if (!all) return;
+  var rows = visibleModalRows();
+  var allDone = rows.length > 0 && rows.every(function(tr) {
+    var c = tr.querySelector('[data-chk]'); return c && c.classList.contains('done');
+  });
+  all.classList.toggle('done', allDone);
+  all.setAttribute('aria-checked', allDone ? 'true' : 'false');
+}
+// Select/deselect every VISIBLE row (respects an active filter -- a hidden row
+// is neither shown nor addressable, so it must not be silently toggled along
+// with it). Toggle-all semantics: if not everything visible is done yet, this
+// marks the rest done; if everything visible is already done, this clears all
+// of them -- matching the header checkbox's own displayed state.
+function toggleAllVisible() {
+  if (!_modalPkg) return;
+  var rows = visibleModalRows();
+  if (rows.length === 0) return;
+  var keys = rows.map(function(tr) {
+    var chk = tr.querySelector('[data-chk]');
+    var u = _modalUsers[parseInt(chk.getAttribute('data-u'), 10)];
+    return rowKey(_modalPkg, _modalIsComp, u);
+  });
+  var target = !keys.every(function(k) { return progIsDone(k); });
+  progSetMany(keys, target);
+  rows.forEach(function(tr) {
+    var chk = tr.querySelector('[data-chk]');
+    chk.classList.toggle('done', target);
+    chk.setAttribute('aria-checked', target ? 'true' : 'false');
+    tr.classList.toggle('done', target);
+  });
+  updateModalProgress();
+  renderPhases();
+  renderProgressToolbar();
+  updateSelectAllState();
 }
 // Delegated 'input' listener on the stable #modal-content parent -- the filter
 // input itself is rebuilt on every renderPackageModal() call (innerHTML swap), so

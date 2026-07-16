@@ -469,6 +469,65 @@ Describe 'M365-RemediationPlan.ps1 -- per-package filter' {
         # a leftover refreshUserSearch() reference would throw ReferenceError at runtime.
         $script:html8 | Should -Not -BeLike '*refreshUserSearch*'
     }
+    It 'Filter input is horizontally centered, not left-aligned (Bruno, 2026-07-16: "center the upn search field")' {
+        $rule = [regex]::Match($script:html8, '\.modal-filter-input\{[^}]*\}').Value
+        $rule | Should -Not -BeNullOrEmpty
+        $rule | Should -BeLike '*display:block*' -Because 'margin:auto only centers a block-level element'
+        $rule | Should -BeLike '*margin:8px auto 2px*'
+    }
+}
+
+Describe 'M365-RemediationPlan.ps1 -- select all (per-package)' {
+    BeforeAll {
+        $script:html9 = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'selectall'))
+    }
+    It 'Renders a select-all checkbox in the table header, left of the Name column, same widget as per-row checkboxes' {
+        $script:html9 | Should -BeLike '*data-chk-all="1"*'
+        $script:html9 | Should -BeLike '*id="modal-select-all"*'
+        $script:html9 | Should -BeLike '*class="row-chk" id="modal-select-all"*' -Because 'reuses the existing per-row checkbox widget/style, not a native <input>'
+        # Present in BOTH table-header builds (pool + user), immediately before <th>Name</th>
+        $fn = [regex]::Match($script:html9, 'function renderPackageModal\([\s\S]*?\n\}').Value
+        ([regex]::Matches($fn, [regex]::Escape('selectAllTh') + "[^;]*Name")).Count | Should -Be 2 -Because 'both the pool and user table headers must place it before the Name column'
+    }
+    It 'toggleAllVisible only affects VISIBLE (unfiltered) rows and bulk-saves once via progSetMany' {
+        $script:html9 | Should -BeLike '*function toggleAllVisible*'
+        $script:html9 | Should -BeLike '*function progSetMany*'
+        $fn = [regex]::Match($script:html9, 'function toggleAllVisible\([\s\S]*?\n\}').Value
+        $fn | Should -BeLike '*visibleModalRows()*' -Because 'a row hidden by the filter must not be silently toggled along with it'
+        $fn | Should -BeLike '*progSetMany(*'
+        $fn | Should -Not -BeLike '*progToggle(*' -Because 'bulk-set must drive every row to ONE target state, not flip each independently'
+        # progSetMany itself must save exactly once (outside any loop), not once per key
+        $psFn = [regex]::Match($script:html9, 'function progSetMany\([\s\S]*?\n\}').Value
+        ([regex]::Matches($psFn, 'progSave\(\)')).Count | Should -Be 1
+    }
+    It 'Header checkbox reflects whether all VISIBLE rows are done, refreshed on filter/toggle' {
+        $script:html9 | Should -BeLike '*function updateSelectAllState*'
+        $fn = [regex]::Match($script:html9, 'function updateSelectAllState\([\s\S]*?\n\}').Value
+        $fn | Should -BeLike '*visibleModalRows()*'
+        # Called after filtering (so it stays meaningful under an active filter)...
+        $filterFn = [regex]::Match($script:html9, 'function filterModalRows\([\s\S]*?\n\}').Value
+        $filterFn | Should -BeLike '*updateSelectAllState();*'
+        # ...after a single-row toggle...
+        $toggleSite = [regex]::Match($script:html9, "progToggle\(k\);[\s\S]{0,400}").Value
+        $toggleSite | Should -BeLike '*updateSelectAllState();*'
+        # ...and once on initial modal open (existing PROGRESS state, not just fresh ticks)
+        $renderFn = [regex]::Match($script:html9, 'function renderPackageModal\([\s\S]*?\n\}').Value
+        $renderFn | Should -BeLike '*updateSelectAllState();*'
+    }
+    It 'Select-all click is handled before the generic per-row [data-chk] handler (both share the row-chk shape)' {
+        # Anchor to the SPECIFIC #modal-content listener -- the file has several
+        # "addEventListener('click', function(e) {" sites (overlay, toolbar, phases
+        # grid); an unanchored match would grab the wrong one.
+        $anchor = "getElementById('modal-content').addEventListener('click', function(e) {"
+        $start = $script:html9.IndexOf($anchor)
+        $start | Should -BeGreaterThan -1
+        $handler = $script:html9.Substring($start, 700)
+        $allIdx = $handler.IndexOf('data-chk-all')
+        $rowIdx = $handler.IndexOf("closest('[data-chk]')")
+        $allIdx | Should -BeGreaterThan -1
+        $rowIdx | Should -BeGreaterThan -1
+        $allIdx | Should -BeLessThan $rowIdx -Because 'data-chk-all must be checked first, or its click would also match the looser [data-chk] selector'
+    }
 }
 
 Describe 'Shared formatRec render helpers stay byte-identical across heatmap + remediation dashboard' {
