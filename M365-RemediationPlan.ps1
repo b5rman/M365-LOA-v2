@@ -120,11 +120,11 @@ $config      = Get-EngagementConfig -ScriptRoot $PSScriptRoot
 $plan        = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config
 
 # ── Format report date from run timestamp ───────────────────────────────────────
-# 'dd MMM yyyy' to match the assessment heatmap header subtitle (default culture,
-# same as M365-Heatmap.ps1's $reportDate).
+# 'MMMM yyyy' (month + year only, no day) to match the assessment heatmap header
+# subtitle -- same as M365-Heatmap.ps1's $reportDate.
 $reportDate = $runStamp
 if ($runStamp -match '^(\d{8})_') {
-    try { $reportDate = [datetime]::ParseExact($Matches[1], 'yyyyMMdd', $null).ToString('dd MMM yyyy') } catch { }
+    try { $reportDate = [datetime]::ParseExact($Matches[1], 'yyyyMMdd', $null).ToString('MMMM yyyy') } catch { }
 }
 
 # ── Output path ─────────────────────────────────────────────────────────────────

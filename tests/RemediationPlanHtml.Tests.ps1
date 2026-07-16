@@ -83,6 +83,14 @@ Describe 'M365-RemediationPlan.ps1 -- scaffold' {
         $empty = Join-Path $TestDrive 'empty'; New-Item -ItemType Directory $empty -Force | Out-Null
         { & $script:scriptPath -OutputFolder $empty -TenantName 'X' *> $null } | Should -Throw '*LicenseOptimization*'
     }
+
+    It 'Header date shows month + year only, no day-of-month (Bruno, 2026-07-16: "15 Jul 2026" -> "July 2026")' {
+        # Default fixture run-stamp is 20990101_000000 -- deterministic exact match.
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'run5')
+        $html = Invoke-Renderer -Folder $folder
+        $html | Should -BeLike '*January 2099*'
+        $html | Should -Not -Match '\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}\b'
+    }
 }
 
 Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {

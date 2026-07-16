@@ -543,7 +543,14 @@ App registration\
 
 ## Version
 
-Current: **v0.9.37**
+Current: **v0.9.38**
+
+### v0.9.38 — Dashboard headers show month + year only
+
+The heatmap and remediation plan header subtitle previously showed the full
+report date (e.g. "15 Jul 2026"). It now shows just the month and year (e.g.
+"July 2026"), matching how the report period is meant to read on a
+customer-facing deliverable.
 
 ### v0.9.37 — Remediation plan: per-package filter replaces the main-page search
 
