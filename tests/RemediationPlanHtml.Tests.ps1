@@ -413,59 +413,53 @@ Describe 'M365-RemediationPlan.ps1 -- per-tile CSV export' {
     }
 }
 
-Describe 'M365-RemediationPlan.ps1 -- global user search' {
+Describe 'M365-RemediationPlan.ps1 -- per-package filter' {
     BeforeAll {
         $script:html8 = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'usersearch'))
     }
-    It 'Ships the search box container and renderer' {
-        $script:html8 | Should -BeLike '*id="usersearch"*'
-        $script:html8 | Should -BeLike '*function renderUserSearch*'
-        $script:html8 | Should -BeLike '*id="user-search-input"*'
+    It 'Does NOT ship a main-page search box (Bruno, 2026-07-16: "not on the main page")' {
+        $script:html8 | Should -Not -BeLike '*id="usersearch"*'
+        $script:html8 | Should -Not -BeLike '*function renderUserSearch*'
+        $script:html8 | Should -Not -BeLike '*id="user-search-input"*'
+        # the whole cross-package index machinery is gone with it
+        $script:html8 | Should -Not -BeLike '*function buildSearchIndex*'
+        $script:html8 | Should -Not -BeLike '*SEARCH_INDEX*'
     }
-    It 'Builds a lazily-invalidated index over both lanes, excluding pool SKU rows (not users)' {
-        $script:html8 | Should -BeLike '*function buildSearchIndex*'
-        $fn = [regex]::Match($script:html8, 'function buildSearchIndex\(\)\s*\{[\s\S]*?\n\}').Value
-        $fn | Should -BeLike "*indexOf('UNASSIGNED_POOL') >= 0) return*"
-        $fn | Should -BeLike '*REMPLAN.ComplianceLane*'
+    It 'Ships a filter input inside the package modal, gated on affected rows existing' {
+        $script:html8 | Should -BeLike '*data-modal-filter="1"*'
+        $script:html8 | Should -BeLike '*class="modal-filter-input"*'
+        $fn = [regex]::Match($script:html8, 'function renderPackageModal\([\s\S]*?\n\}').Value
+        $fn | Should -BeLike '*if (users.length > 0) {*data-modal-filter*'
     }
-    It 'Search results open the owning package modal via index-only data attributes (XSS posture)' {
-        $script:html8 | Should -BeLike '*data-si=*'
-        $script:html8 | Should -BeLike '*data-ti=*'
-        # result rows carry escHtml-ed names, never raw interpolation into handlers
-        $fn = [regex]::Match($script:html8, 'function runUserSearch\([\s\S]*?\n\}').Value
-        $fn | Should -BeLike '*escHtml(u.name)*'
-        $fn | Should -BeLike '*escHtml(u.upn)*'
+    It 'Filters by matching each row''s visible text via a delegated input listener (no re-render, checkbox state untouched)' {
+        $script:html8 | Should -BeLike '*function filterModalRows*'
+        $fn = [regex]::Match($script:html8, 'function filterModalRows\([\s\S]*?\n\}').Value
+        $fn | Should -BeLike '*tr.textContent.toLowerCase()*'
+        $fn | Should -BeLike "*tr.style.display*"
+        # delegated from the stable #modal-content parent, not the (re-rendered) input itself
+        $script:html8 | Should -BeLike "*getElementById('modal-content').addEventListener('input'*"
     }
-    It 'DEMO_Anonymize invalidates the search index (rebuilt from the anonymized data on next use)' {
-        $fn = [regex]::Match($script:html8, 'function DEMO_Anonymize\(\)\s*\{[\s\S]*?\n\}').Value
-        $fn | Should -BeLike '*SEARCH_INDEX = null*'
+    It 'Works on both the affected-users table and the pool''s affected-SKUs table (same .modal-table selector)' {
+        $fn = [regex]::Match($script:html8, 'function filterModalRows\([\s\S]*?\n\}').Value
+        $fn | Should -BeLike '*.modal-table*'
+        $fn | Should -Not -BeLike '*isPool*' -Because 'the filter selector is table-class-based, not branched per package type'
     }
-    It 'DEMO_GetCharacterName stays unique once the 40-name pool wraps (cubic P2, PR #76 review)' {
+    It 'DEMO_GetCharacterName stays unique once the 40-name pool wraps (cubic P2, PR #76 review -- unaffected by the search removal)' {
         # Flat modulo cycling (DEMO_CHARACTER_NAMES[DEMO_nameIndex % length]) hands the
-        # 41st distinct user the SAME name+UPN as the 1st -- buildSearchIndex() keys
-        # search results by userKeyOf() (Name/UPN), so two different real people would
-        # silently merge into one search result showing both their packages. A tenant
-        # with 40+ distinct remediation-package members is not an edge case (the real
-        # reference tenant clears this in a single package). The fix must vary the
-        # returned identity itself (both Name and the derived UPN are lowercased from
-        # it) once the pool has been cycled through more than once.
+        # 41st distinct user the SAME name+UPN as the 1st. A tenant with 40+ distinct
+        # remediation-package members is not an edge case (the real reference tenant
+        # clears this in a single package). The fix must vary the returned identity
+        # itself (both Name and the derived UPN are lowercased from it) once the pool
+        # has cycled through more than once.
         $fn = [regex]::Match($script:html8, 'function DEMO_GetCharacterName\([\s\S]*?\n\}').Value
         $fn | Should -Not -BeNullOrEmpty
         $fn | Should -BeLike '*Math.floor(DEMO_nameIndex*'
     }
-    It 'Search result badges refresh after progress changes (checkbox toggle, import, reset) (cubic P2, PR #76 review)' {
-        # progToggle (row checkbox in the modal), progImportFile, and progReset all
-        # mutate PROGRESS and re-render the phase cards + toolbar, but none of them
-        # re-ran the active search query -- an open search result panel kept showing
-        # stale done/open badges after the underlying state changed.
-        $script:html8 | Should -BeLike '*function refreshUserSearch*'
-        # modal checkbox toggle site
-        $toggleSite = [regex]::Match($script:html8, "progToggle\(k\);[\s\S]{0,400}").Value
-        $toggleSite | Should -BeLike '*refreshUserSearch();*'
-        $importFn = [regex]::Match($script:html8, 'function progImportFile\([\s\S]*?\n\}').Value
-        $importFn | Should -BeLike '*refreshUserSearch();*'
-        $resetFn = [regex]::Match($script:html8, 'function progReset\([\s\S]*?\n\}').Value
-        $resetFn | Should -BeLike '*refreshUserSearch();*'
+    It 'No orphaned refreshUserSearch calls remain at the three PROGRESS-mutation sites' {
+        # The per-tile filter is a pure DOM show/hide with no PROGRESS-derived state
+        # (unlike the old cross-package search badges), so it needs no refresh call --
+        # a leftover refreshUserSearch() reference would throw ReferenceError at runtime.
+        $script:html8 | Should -Not -BeLike '*refreshUserSearch*'
     }
 }
 
