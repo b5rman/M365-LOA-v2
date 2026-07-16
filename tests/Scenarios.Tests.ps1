@@ -499,7 +499,11 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Tier | Should -Be 1
+        # 2026-07-16 twin fix: was Tier 1, which made OutputWriter's Tier-1 override book
+        # the FULL AnnualCost (114.96) in the CSV instead of the netted figure this rec's
+        # own prose and Savings promise -- the exact RC1 class (010's MDO-swap branch,
+        # 125's alt-stack branch, 030's activity branch were all reclassified for this).
+        $rec.Tier | Should -Be 2 -Because 'a rec whose prose promises a NETTED figure must be Tier 2 or OutputWriter books full AnnualCost (RC1 convention)'
         # Net savings = 114.96 - (1.73 * 12) = 114.96 - 20.76 = 94.20
         # Use explicit [decimal] in the comparison to avoid double-precision FP drift
         # (PowerShell numeric literals default to [double]).
@@ -541,6 +545,26 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx.EmailReceive = 1500   # high inbound, would otherwise match group-receive shape
         $ctx.MailboxSizeMB = 4800
         $ctx.IsLitigationHold = $true   # the guard under test
+        $ctx.HasAnyActivity = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0
+    }
+
+    It 'Does NOT fire SHARED_MBX_CANDIDATE when an archive is active (2026-07-16: archive requires the license)' {
+        # Converting to a shared mailbox and removing the license disables the in-place
+        # archive -- same guard class 010/020/050/130 already apply to their own
+        # license-removal paths. Gate added alongside 030's new twin branch.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 279
+        $ctx.AnnualCost = 114.96
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 1053
+        $ctx.MailboxSizeMB = 3934.4
+        $ctx.ArchiveStatus = 'Active'   # the guard under test
         $ctx.HasAnyActivity = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
         ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0
@@ -2672,6 +2696,148 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -Be 0
             $rec.Tier | Should -Be 2 -Because 'Tier 1 would make OutputWriter silently override Savings=0 to the full EUR457.20 annual cost'
+        }
+    }
+
+    Context 'Shared-mailbox-candidate enrichment (Bruno, 2026-07-16: receive-only never-signed-in mailbox)' {
+        # Real-tenant sample: "Apple ID" account -- Office 365 E1, no interactive sign-in
+        # on record ever, 0 sent / 10 received / Teams 0 / OneDrive 0 / SharePoint 0.
+        # The activity-detected branch correctly named "receive-only mail flow" as the
+        # cause but never offered the action it implies: conversion to a free shared
+        # mailbox (with a standalone MDO P1 add-on where MDO coverage must remain).
+
+        It 'Part A: receive-only UserMailbox below conversion thresholds gets the shared-mailbox option in text (Savings stays 0/Review)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.AnnualCost = 104.40
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 10
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'conversion to a shared mailbox'
+            $rec.Text | Should -Match 'free under 50 GB'
+            $rec.Text | Should -Match '104[.,]40' -Because 'the conditional reclaim figure belongs in prose, not the savings column (RC1 house pattern; separator is culture-dependent)'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+        }
+
+        It 'Part A: MDO-covered receive-only mailbox names the standalone MDO P1 requirement and the netted figure in prose' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.AnnualCost = 104.40
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 10
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoPolicyCoverage = 'AntiPhish:Default'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Defender for O365 P1'
+            # 104.40 - (1.73 * 12 = 20.76) = 83.64 netted, in prose only (separator is culture-dependent)
+            $rec.Text | Should -Match '83[.,]64'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'Part A: no conversion option when the mailbox is on litigation hold' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 10
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.IsLitigationHold = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'shared mailbox' -Because 'license removal on a held mailbox triggers the 30-day destruction timer (same guard class as 010/020/040)'
+        }
+
+        It 'Part A: no conversion option when an archive is active (archive requires the license)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 10
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.ArchiveStatus = 'Active'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'shared mailbox'
+        }
+
+        It 'Part A: no conversion option without a confirmed UserMailbox (MailboxType is EXO-sourced; empty means unverified)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 10
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'shared mailbox'
+        }
+
+        It 'Part B: full conversion-threshold match (receive>100, size>100MB) emits SHARED_MBX_CANDIDATE with full savings, replacing the generic rec' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Category | Should -Be 'Shared Mailbox Candidate'
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+            $rec.Savings | Should -Be 114.96
+            $rec.Text | Should -Match 'no interactive sign-in on record'
+            $rec.Text | Should -Match 'candidate for conversion to a shared mailbox'
+            ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 0 -Because 'the specific conversion rec replaces the generic activity-detected rec (mirrors 040''s sub-tag replacement)'
+        }
+
+        It 'Part B: MDO-covered match books the NETTED figure at Tier 2 (OutputWriter''s Tier-1 override would inflate it to full cost)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoPolicyCoverage = 'AntiPhish:Default'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            # 114.96 - 20.76 = 94.20 exactly ([decimal] comparison avoids FP drift)
+            $rec.Savings | Should -Be ([decimal]94.20)
+            $rec.Tier | Should -Be 2 -Because 'a rec whose prose promises a NETTED figure must be Tier 2 or OutputWriter books full AnnualCost (RC1 convention)'
+            $rec.Text | Should -Match 'Defender for O365 P1'
+        }
+
+        It 'Part B: admin accounts are excluded from the conversion rec' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $true
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0
         }
     }
 }

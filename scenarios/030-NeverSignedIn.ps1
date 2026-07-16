@@ -84,6 +84,78 @@
             $activityStr = $activityDetails -join ', '
             # Full workload summary for consultant reference
             $wlSummary = " Workload activity (last ${rpd}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
+
+            # -- Shared-mailbox-candidate shape (2026-07-16, real-tenant "Apple ID" finding) --
+            # A never-signed-in account whose ONLY activity is receiving mail (0 sent, N
+            # received, zero Teams/OneDrive/SharePoint, no app usage) behaves like a
+            # receive-only endpoint: the realistic action is conversion to a shared mailbox
+            # (free under 50 GB, SMTP preserved), not just "review account usage".
+            # MailboxType is EXO-sourced (SkuInventory populates LkpMailboxType only when
+            # EXO connected), so 'UserMailbox' here also guarantees IsLitigationHold /
+            # ArchiveStatus reflect real data, not -SkipEXO defaults.
+            # Blockers (same guard classes as 010/020/040): litigation hold (license removal
+            # starts the 30-day destruction timer), active/provisioned archive (archive
+            # requires the license), mailbox at/over the 50 GB unlicensed cap.
+            $isReceiveOnlyShape = ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and
+                                   $ctx.TeamsTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
+                                   -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
+                                   $ctx.MailboxType -eq 'UserMailbox' -and
+                                   -not $ctx.IsAdmin -and
+                                   -not $ctx.IsLitigationHold -and
+                                   -not ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') -and
+                                   [decimal]$ctx.MailboxSizeMB -lt 51200)
+            $mdoP1Cost   = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+            $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
+
+            if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100) {
+                # Full conversion thresholds met (mirrors 040-Dormant's SHARED_MBX_CANDIDATE
+                # gates: meaningful inbound flow + retained content) -- emit the specific
+                # conversion rec INSTEAD of the generic activity rec, exactly as 040's
+                # sub-tag replaces its base DORMANT rec. 030 and 040 are mutually exclusive
+                # (no sign-in record vs. dormant-with-record), so the shared Priority 42 and
+                # tag never collide on one user.
+                $mbDisplay = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }
+                $rec = [Recommendation]::new()
+                $rec.Tag      = 'SHARED_MBX_CANDIDATE'
+                $rec.Category = 'Shared Mailbox Candidate'
+                $rec.Priority = 42
+                if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
+                    # [decimal] floor-at-zero rather than [math]::Max(0, ...) -- the int 0
+                    # literal would bind Math.Max(Int32,Int32) and truncate the decimal.
+                    $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
+                    $netSavings = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr."
+                    $rec.Savings    = $netSavings
+                    $rec.Confidence = 'High'
+                    # Tier 2: NETTED figure -- OutputWriter's Tier-1 override would replace
+                    # it with full AnnualCost in the CSV (RC1 convention; 040's twin branch
+                    # fixed the same way 2026-07-16).
+                    $rec.Tier       = 2
+                } else {
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
+                    $rec.Savings    = $ctx.AnnualCost
+                    $rec.Confidence = 'High'
+                    # Tier 1: Savings == full AnnualCost, so the override is numerically neutral.
+                    $rec.Tier       = 1
+                }
+                $results.Add($rec)
+                return $results.ToArray()
+            }
+
+            # Below the conversion thresholds (or shape not fully confirmed): keep the
+            # hedged generic rec, but when the receive-only shape holds, name the
+            # conversion option in prose -- figures stay OUT of the savings column
+            # (RC1 house pattern: an unconfirmed premise is prose money, not booked money).
+            $sharedMbxNote = ""
+            if ($isReceiveOnlyShape -and $ctx.AnnualCost -gt 0) {
+                $sharedMbxNote = " The receive-only profile (0 sent, $([int]$ctx.EmailReceive) received, no other workload activity) matches a mailbox used only to receive mail -- consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr)."
+                if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
+                    $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
+                    $netProse = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
+                    $sharedMbxNote += " Note: the mailbox is in MDO policy scope -- a converted shared mailbox keeps that protection only with a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr), netting approximately $([char]0x20AC)$($netProse.ToString('N2'))/yr."
+                }
+            }
+
             $rec = [Recommendation]::new()
             # RC7 ordinal 17: signInActivity does NOT age out on any retention clock (per
             # Microsoft Learn, and per this same file's own corrected comment on the flat
@@ -91,7 +163,7 @@
             # sign-in record are non-interactive access (SMTP AUTH, delegated or app-only
             # access) or receive-only mail flow, neither of which requires an interactive
             # sign-in at all.
-            $rec.Text = "No interactive sign-in on record, however activity was detected in $reportPeriod ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in. Review account usage.$wlSummary"
+            $rec.Text = "No interactive sign-in on record, however activity was detected in $reportPeriod ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in.$sharedMbxNote Review account usage.$wlSummary"
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             # Real-tenant audit finding (2026-07-12): this branch deliberately books

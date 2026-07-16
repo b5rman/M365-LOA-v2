@@ -237,9 +237,14 @@
             $ctx.MailboxType -eq 'UserMailbox' -and
             -not $ctx.IsAdmin -and
             -not $ctx.IsLitigationHold -and
+            -not ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') -and
             $ctx.EmailSend -eq 0 -and
             [int]$ctx.EmailReceive -gt 100 -and
             [decimal]$ctx.MailboxSizeMB -gt 100) {
+            # Archive gate (2026-07-16, added alongside 030's twin branch): converting to a
+            # shared mailbox and removing the license disables an in-place archive -- same
+            # guard class 010/020/050/130 apply to their own license-removal paths (two-field
+            # check per RC3: HasArchiveMailbox OR ArchiveStatus=='Active').
             $hasSubTag = $true
             # Use explicit [decimal] to avoid double-precision FP drift on the subtraction
             # downstream (114.96 - 20.76 must equal 94.20 exactly, not 93.999...).
@@ -250,7 +255,6 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag      = 'SHARED_MBX_CANDIDATE'
             $rec2.Category = 'Shared Mailbox Candidate'
-            $rec2.Tier     = 1
             $rec2.Priority = 42
             if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
                 # Use [decimal] floor-at-zero rather than [math]::Max(0, ...) -- the
@@ -261,10 +265,17 @@
                 $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr."
                 $rec2.Savings    = $netSavings
                 $rec2.Confidence = 'High'
+                # Tier 2, NOT 1 (2026-07-16 fix): this branch books a NETTED figure --
+                # OutputWriter's Tier-1 override would silently replace it with the full
+                # AnnualCost in the CSV, contradicting the prose (RC1 convention; same
+                # reclassification as 010's MDO-swap and 125's alt-stack branches).
+                $rec2.Tier       = 2
             } else {
                 $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
                 $rec2.Savings    = $ctx.AnnualCost
                 $rec2.Confidence = 'High'
+                # Tier 1: Savings == full AnnualCost here, so the override is numerically neutral.
+                $rec2.Tier       = 1
             }
             $results.Add($rec2)
         }

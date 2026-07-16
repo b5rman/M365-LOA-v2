@@ -543,7 +543,31 @@ App registration\
 
 ## Version
 
-Current: **v0.9.39**
+Current: **v0.9.40**
+
+### v0.9.40 — Receive-only never-signed-in mailboxes get the shared-mailbox conversion option
+
+A licensed account with no interactive sign-in on record whose only measured
+activity is receiving mail (0 sent, N received, zero Teams/OneDrive/SharePoint,
+no app usage) behaves like a receive-only endpoint — the assessment previously
+named "receive-only mail flow" as the cause but never offered the action it
+implies. The Never Signed In assessment now surfaces conversion to a shared
+mailbox (free under 50 GB, primary SMTP and aliases preserved) with the
+conditional reclaim figure in prose, and — when the mailbox sits in Defender
+for Office 365 policy scope — the standalone MDO P1 add-on required to keep
+that protection, with the netted figure. When the account also meets the full
+conversion thresholds the Dormant scenario already uses (over 100 received,
+over 100 MB retained), it gets the same Shared Mailbox Candidate finding with
+booked savings that dormant accounts get — a never-signed-in account is an even
+stronger conversion signal, so only dormant users receiving it was a gap.
+Guards mirror the established license-removal classes: litigation hold, active
+or provisioned archive, the 50 GB unlicensed cap, and admin accounts are all
+excluded, and the mailbox shape must be Exchange-verified. Two fixes landed
+alongside: the Dormant scenario's MDO-covered Shared Mailbox Candidate finding
+now reports its netted savings figure correctly in the CSV (it previously
+booked the full license cost, contradicting its own text), and its conversion
+gate now also skips mailboxes with an in-place archive (removing the license
+would disable the archive).
 
 ### v0.9.39 — Remediation plan: centered filter + select-all checkbox
 
