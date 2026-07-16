@@ -543,7 +543,16 @@ App registration\
 
 ## Version
 
-Current: **v0.9.38**
+Current: **v0.9.39**
+
+### v0.9.39 — Remediation plan: centered filter + select-all checkbox
+
+The per-package filter field is now horizontally centered inside the modal
+instead of hugging the left edge. Every package modal also gains a select-all
+checkbox in the table header, to the left of the Name column: it ticks or
+clears every currently visible row in one click (respecting an active filter
+— a row hidden by the filter is left untouched), and its own checked state
+reflects whether everything currently visible has been addressed.
 
 ### v0.9.38 — Dashboard headers show month + year only
 
