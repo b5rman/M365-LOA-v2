@@ -2116,11 +2116,11 @@ function renderCopilotTrendChart() {
     + '<h3>Daily Active Users &mdash; 90-day trend'
     + '<span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + firstDate + ' &rarr; ' + lastDate + ' &bull; ' + n + ' day(s)</span></h3>'
     + '<div class="cp-eyebrow" style="margin:8px 0 4px">Bold line = 7-day average &middot; faint line = raw daily &middot; shaded columns = weekends</div>'
+    + idleCallout
     + '<div style="position:relative">'
     + chartSvg
     + '<div id="cp-trend-inline-tip" style="display:none;position:absolute;top:6px;left:0;background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:6px;padding:8px 10px;font-size:11px;color:var(--text-secondary);pointer-events:none;white-space:nowrap;z-index:5"></div>'
     + '</div>'
-    + idleCallout
     + '</div>';
 
   const svgEl = document.getElementById('cp-trend-inline-svg');
