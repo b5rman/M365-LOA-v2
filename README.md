@@ -543,7 +543,44 @@ App registration\
 
 ## Version
 
-Current: **v0.9.42**
+Current: **v0.9.44**
+
+### v0.9.44 — Stale Sign-In assessments name the activity source and the token-refresh evidence
+
+The Stale Sign-In finding (no interactive sign-in beyond the threshold, but
+real M365 workload activity in the window) listed its detected channels as a
+bare "(desktop app usage, web app usage)" — which reads like Office desktop,
+even when both signals came from the Teams client alone (the two sources are
+independent reports: the M365 Apps usage report covers only the five Office
+apps, the Teams device usage report covers the Teams client — a real
+Teams-only user on Windows + browser surfaced the ambiguity). The
+parenthetical now names the source per channel: "(desktop app usage: Teams;
+web app usage: Teams)", or "Office apps and Teams" where both apply. The
+assessment also now cites the last non-interactive sign-in ("2026-06-30 (15
+days ago) -- background token refreshes keep this account working without an
+interactive prompt") — the evidence that explains why an actively-working
+user appears in a sign-in hygiene review: their access rides on long-lived
+tokens / device SSO rather than interactive sign-ins. The truly-dormant
+branch already cited this; the Stale Sign-In branch did not.
+
+### v0.9.43 — Remediation plan: hold prerequisites state what the audit verified
+
+Several remediation packages carried a "No litigation hold on the mailbox --
+verify per user before unlicensing" prerequisite, phrased as if the audit had
+never looked — when in fact every emitting assessment checks the mailbox's
+litigation-hold status from Exchange Online. The prerequisites now state the
+fact: "(already verified by the audit ...)", with each package's own detail —
+dormant/zero-activity/automation/admin packages note that hold-bound users are
+flagged Review-confidence in their assessment and should retain the license;
+the shared-mailbox package notes hold-bound mailboxes are reported in a
+separate package; the zero-activity Exchange package notes affected mailboxes
+are excluded entirely. The wording is dynamic: on a run where Exchange Online
+data was not collected (the hold status genuinely could not be checked), the
+same prerequisites render "(could not be verified -- Exchange Online data was
+not collected during this audit; check manually before acting)" instead, in
+both the remediation dashboard and the Word proposal. The execution steps keep
+their "verify no litigation hold" action as an execution-time re-check — a
+hold placed after the audit ran would not appear in a point-in-time report.
 
 ### v0.9.42 — Remediation plan: Business Premium consolidation step names its add-ons
 
