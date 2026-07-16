@@ -12339,6 +12339,27 @@ Describe 'PR3 -- new scenarios: Teams standalone shelfware + duplicate person (2
             $r[0].Text | Should -BeLike '*other.jane@contoso.com*'
             $r[0].Text | Should -BeLike '*Common names can coincidentally match*'
         }
+        It 'Admin account gets the deliberate-pairing note naming its own pairing directly' {
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'admjane@contoso.com'
+            $ctx.IsAdmin = $true
+            $results = Invoke-Scenarios -Scenarios @($script:r273) -Context $ctx -TenantContext $script:pr3Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -BeLike '*your own deliberate admin/productivity account pairing*'
+            $r[0].Text | Should -BeLike '*recommended practice*'
+        }
+        It 'Non-admin account gets the generic pairing hedge, not the admin-specific wording' {
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'jane@contoso.com'
+            $ctx.IsAdmin = $false
+            $results = Invoke-Scenarios -Scenarios @($script:r273) -Context $ctx -TenantContext $script:pr3Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -BeLike '*deliberate admin/user pairing for the same person*'
+            $r[0].Text | Should -BeLike '*recommended practice*'
+            $r[0].Text | Should -Not -BeLike '*your own deliberate admin/productivity account pairing*'
+        }
         It 'Does not fire when DuplicateCandidateUpns is empty' {
             $ctx = New-BaseUserContext
             $ctx.DuplicateCandidateUpns = ''
