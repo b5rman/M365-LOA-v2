@@ -728,3 +728,80 @@ Describe 'RemediationActions coverage lockstep -- derived from live scenario emi
         $data.Actions.ContainsKey('CPC_DORMANT')         | Should -BeTrue
     }
 }
+
+Describe 'Build-RemediationPlan -- hold-verification prerequisite state (dynamic EXO wording)' {
+    BeforeAll {
+        $script:actionsPath = "$PSScriptRoot\..\remediation\RemediationActions.json"
+        $script:actionData  = Import-RemediationActions -Path $script:actionsPath
+        $script:cfg         = @{ HourlyRateEUR = [decimal]125 }
+        # Row factory with an optional Missing Data Sources column, mirroring the
+        # real LicenseOptimization CSV (UserContext.psm1 writes 'EXOConfig' into it
+        # for EVERY user when Exchange Online was not connected during the run).
+        function script:New-HoldRow {
+            param($UPN, $Tags, $Savings = '0', $Missing = '')
+            [PSCustomObject]@{
+                'User Principal Name' = $UPN; 'Display Name' = $UPN.Split('@')[0]; 'Department' = 'IT'
+                'All Tags' = $Tags
+                'Estimated Annual Savings (EUR)' = $Savings
+                'Estimated Compliance Cost (EUR)' = '0'
+                'Missing Data Sources' = $Missing
+            }
+        }
+    }
+
+    It 'JSON: every hold-check prerequisite carries the swappable verified literal' {
+        # The engine's could-not-be-verified swap keys on this exact opening literal --
+        # a reworded entry that drops it silently loses the degraded-run honesty.
+        foreach ($tag in @('DORMANT','NO_ACTIVITY','AUTOMATION_ACCOUNT','DORMANT_ADMIN','SHARED_MAILBOX','EXO_SHELFWARE','SHARED_MBX_CANDIDATE','DISABLED_ACCOUNT')) {
+            ($script:actionData.Actions[$tag].Prerequisites -join ' | ') |
+                Should -Match '\(already verified by the audit' -Because "$tag must carry the swappable literal"
+        }
+    }
+
+    It 'EXO data present: prerequisites keep the verified-by-the-audit wording' {
+        $rows = @( (New-HoldRow 'a@c.com' 'DORMANT' '500' '') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim dormant-user licenses' })
+        ($pkg.Prerequisites -join ' | ') | Should -Match 'already verified by the audit'
+        ($pkg.Prerequisites -join ' | ') | Should -Not -Match 'could not be verified'
+    }
+
+    It 'EXO data absent (EXOConfig in Missing Data Sources): wording swaps to could-not-be-verified' {
+        $rows = @( (New-HoldRow 'a@c.com' 'DORMANT' '500' 'MailboxUsage; EXOConfig') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim dormant-user licenses' })
+        ($pkg.Prerequisites -join ' | ') | Should -Match 'could not be verified'
+        ($pkg.Prerequisites -join ' | ') | Should -Not -Match 'already verified by the audit'
+    }
+
+    It 'A single EXOConfig row flips the wording for every package in the plan' {
+        # EXOConfig is a tenant-level condition (LkpMailboxType empty = stamped on all
+        # users), so one sighting is authoritative for the whole run.
+        $rows = @(
+            (New-HoldRow 'a@c.com' 'DORMANT' '500' 'EXOConfig'),
+            (New-HoldRow 'b@c.com' 'SHARED_MAILBOX' '120' '')
+        )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $shared = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Unlicense active shared mailboxes' })
+        ($shared.Prerequisites -join ' | ') | Should -Match 'could not be verified'
+    }
+
+    It 'Rows without the Missing Data Sources column (trimmed CSV) are treated as verified (back-compat)' {
+        $rows = @( [PSCustomObject]@{
+            'User Principal Name' = 'a@c.com'; 'Display Name' = 'a'; 'Department' = 'IT'
+            'All Tags' = 'DORMANT'
+            'Estimated Annual Savings (EUR)' = '500'
+            'Estimated Compliance Cost (EUR)' = '0'
+        } )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim dormant-user licenses' })
+        ($pkg.Prerequisites -join ' | ') | Should -Match 'already verified by the audit'
+    }
+
+    It 'Non-hold prerequisites survive the swap verbatim' {
+        $rows = @( (New-HoldRow 'a@c.com' 'DORMANT' '500' 'EXOConfig') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim dormant-user licenses' })
+        $pkg.Prerequisites | Should -Contain 'Manager confirmation per user'
+    }
+}
