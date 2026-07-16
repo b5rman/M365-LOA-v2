@@ -5534,6 +5534,32 @@ Describe 'Scenario evaluation -- 105-TeamsPhone' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario105) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
+
+    It 'Appends a resource-line caveat when NEVER_SIGNED_IN co-fired (chained Invoke-Scenarios call)' {
+        # Verified fixture: New-BaseUserContext defaults IsDormant=$false, IsAccountEnabled=
+        # $true, IsSharedMailbox/IsRoomOrEquipment=$false, IsLicensed=$true, SignInDataLoaded=
+        # $true -- 030's gate only needs LastSignIn cleared and a >=60-day creation date to
+        # reach the real NEVER_SIGNED_IN branch (not the 30-59-day ONBOARDING_WATCH tier).
+        $scenario030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $ctx.LastSignIn = ''
+        $ctx.DaysSinceAccountCreated = 200
+        $results = Invoke-Scenarios -Scenarios @($scenario030, $script:scenario105) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1 -Because 'NEVER_SIGNED_IN must actually fire for this test to prove anything'
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -BeLike '*separately flagged inactive*'
+        $r.Text | Should -BeLike '*shared or resource line*'
+    }
+    It 'Omits the resource-line caveat when no dormancy tag co-fired' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario105) -Context $ctx -TenantContext $script:tenant
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Not -BeLike '*separately flagged inactive*'
+    }
 }
 
 # ============================================================
