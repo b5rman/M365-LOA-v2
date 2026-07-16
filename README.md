@@ -543,7 +543,13 @@ App registration\
 
 ## Version
 
-Current: **v0.9.33**
+Current: **v0.9.34**
+
+### v0.9.34 — Copilot Adoption tab: trend chart callout moved above the chart
+
+The "N owned · N used on a typical day · ~N idle" summary line under the Copilot Adoption
+tab's 90-day trend chart now appears directly under the chart's subtitle, ahead of the chart
+itself, so the headline numbers are visible before scrolling past the graph.
 
 ### v0.9.33 — Copilot Adoption tab: window labels follow the real audit period, richer one-line verdict
 
