@@ -107,16 +107,39 @@
             # Blockers (same guard classes as 010/020/040): litigation hold (license removal
             # starts the 30-day destruction timer), active/provisioned archive (archive
             # requires the license), mailbox at/over the 50 GB unlicensed cap.
+            # Shape first, blockers second (mirrors 040's structure after cubic's P1 on the
+            # first draft): archive / 50 GB-cap blockers get a named blocked variant at the
+            # full-threshold tier rather than a silent fallback.
             $isReceiveOnlyShape = ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and
                                    $ctx.TeamsTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
                                    -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
                                    $ctx.MailboxType -eq 'UserMailbox' -and
                                    -not $ctx.IsAdmin -and
-                                   -not $ctx.IsLitigationHold -and
-                                   -not ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') -and
-                                   [decimal]$ctx.MailboxSizeMB -lt 51200)
+                                   -not $ctx.IsLitigationHold)
+            $rcvArchiveBlocked = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
+            $rcvOversize = [decimal]$ctx.MailboxSizeMB -ge 51200
             $mdoP1Cost   = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
             $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
+
+            if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100 -and
+                ($rcvArchiveBlocked -or $rcvOversize)) {
+                # Blocked variant (twin of 040's): the conversion opportunity exists but the
+                # free path does not -- name the blocker, keep money in prose (RC1).
+                $mbDisplay = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }
+                $blockerParts = [System.Collections.Generic.List[string]]::new()
+                if ($rcvArchiveBlocked) { [void]$blockerParts.Add("the mailbox has an in-place archive (an unlicensed shared mailbox cannot keep an archive)") }
+                if ($rcvOversize) { [void]$blockerParts.Add("the mailbox is at or over the 50 GB unlicensed shared-mailbox cap") }
+                $rec = [Recommendation]::new()
+                $rec.Tag      = 'SHARED_MBX_CANDIDATE'
+                $rec.Category = 'Shared Mailbox Candidate'
+                $rec.Priority = 42
+                $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Options: review whether the retained content is still required (if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr), or convert while retaining an Exchange Online Plan 2 (or Plan 1 + Archiving add-on) license to keep the archive/capacity entitlement."
+                $rec.Savings    = 0
+                $rec.Confidence = 'Review'
+                $rec.Tier       = 2
+                $results.Add($rec)
+                return $results.ToArray()
+            }
 
             if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100) {
                 # Full conversion thresholds met (mirrors 040-Dormant's SHARED_MBX_CANDIDATE
@@ -158,7 +181,7 @@
             # conversion option in prose -- figures stay OUT of the savings column
             # (RC1 house pattern: an unconfirmed premise is prose money, not booked money).
             $sharedMbxNote = ""
-            if ($isReceiveOnlyShape -and $ctx.AnnualCost -gt 0) {
+            if ($isReceiveOnlyShape -and -not $rcvArchiveBlocked -and -not $rcvOversize -and $ctx.AnnualCost -gt 0) {
                 $sharedMbxNote = " The receive-only profile (0 sent, $([int]$ctx.EmailReceive) received, no other workload activity) matches a mailbox used only to receive mail -- consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr)."
                 if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
                     $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)

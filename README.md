@@ -572,14 +572,19 @@ conversion thresholds the Dormant scenario already uses (over 100 received,
 over 100 MB retained), it gets the same Shared Mailbox Candidate finding with
 booked savings that dormant accounts get — a never-signed-in account is an even
 stronger conversion signal, so only dormant users receiving it was a gap.
-Guards mirror the established license-removal classes: litigation hold, active
-or provisioned archive, the 50 GB unlicensed cap, and admin accounts are all
-excluded, and the mailbox shape must be Exchange-verified. Two fixes landed
-alongside: the Dormant scenario's MDO-covered Shared Mailbox Candidate finding
+Guards mirror the established license-removal classes: litigation hold and
+admin accounts are excluded, and the mailbox shape must be Exchange-verified.
+A mailbox that matches the conversion shape but carries an in-place archive
+or sits at/over the 50 GB unlicensed shared-mailbox cap gets a blocked-variant
+assessment that names the blocker and presents the retain-a-license option
+(Exchange Online Plan 2, or Plan 1 + Archiving) instead of the free-conversion
+path — never a silent full-cost reclaim. Two fixes landed alongside in the
+Dormant scenario's own Shared Mailbox Candidate finding: the MDO-covered leg
 now reports its netted savings figure correctly in the CSV (it previously
-booked the full license cost, contradicting its own text), and its conversion
-gate now also skips mailboxes with an in-place archive (removing the license
-would disable the archive).
+booked the full license cost, contradicting its own text), and archived or
+over-cap mailboxes get the same blocked-variant treatment there (the old gate
+had no archive check and no 50 GB upper bound, so a 60 GB mailbox could be
+told conversion was "free under 50 GB").
 
 ### v0.9.39 — Remediation plan: centered filter + select-all checkbox
 

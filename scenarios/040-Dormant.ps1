@@ -233,18 +233,46 @@
         # without this guard a workload-active user (Teams/OD usage, receive-only mailbox
         # shape) would get a contradictory SHARED_MBX_CANDIDATE conversion rec with full
         # AnnualCost savings on top of the STALE_SIGNIN hygiene-review rec.
-        if (-not $hasSubTag -and -not $hasInteractiveActivity -and
+        # Shape first, blockers second (2026-07-16, restructured after cubic's P1 on the
+        # first draft): a plain archive gate inside the if-condition silently dropped an
+        # archived distribution-shape mailbox into the generic DORMANT fallback -- Tier 1,
+        # full savings, High confidence, no archive mention. The blocked variant below
+        # names the blocker instead (010's DISABLED_SHARED_MAILBOX archive/size-branch
+        # precedent). Archive is the RC3 two-field check; the 50 GB cap closes a
+        # pre-existing gap (the gate had no upper bound, so a 60 GB mailbox got "free
+        # under 50 GB" advice -- unlicensed shared mailboxes are capped at 50 GB).
+        $sharedMbxShape = (-not $hasSubTag -and -not $hasInteractiveActivity -and
             $ctx.MailboxType -eq 'UserMailbox' -and
             -not $ctx.IsAdmin -and
             -not $ctx.IsLitigationHold -and
-            -not ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') -and
             $ctx.EmailSend -eq 0 -and
             [int]$ctx.EmailReceive -gt 100 -and
-            [decimal]$ctx.MailboxSizeMB -gt 100) {
-            # Archive gate (2026-07-16, added alongside 030's twin branch): converting to a
-            # shared mailbox and removing the license disables an in-place archive -- same
-            # guard class 010/020/050/130 apply to their own license-removal paths (two-field
-            # check per RC3: HasArchiveMailbox OR ArchiveStatus=='Active').
+            [decimal]$ctx.MailboxSizeMB -gt 100)
+        $sharedMbxArchiveBlocked = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
+        $sharedMbxOversize = [decimal]$ctx.MailboxSizeMB -ge 51200
+
+        if ($sharedMbxShape -and ($sharedMbxArchiveBlocked -or $sharedMbxOversize)) {
+            # Blocked variant: the conversion opportunity exists but the free path does not.
+            # Savings=0/Review -- the realistic net depends on whether the archive/content
+            # must be retained (RC1: an unconfirmed premise is prose money, not booked money).
+            $hasSubTag = $true
+            $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+            $mbDisplay = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }
+            $blockerParts = [System.Collections.Generic.List[string]]::new()
+            if ($sharedMbxArchiveBlocked) { [void]$blockerParts.Add("the mailbox has an in-place archive (an unlicensed shared mailbox cannot keep an archive)") }
+            if ($sharedMbxOversize) { [void]$blockerParts.Add("the mailbox is at or over the 50 GB unlicensed shared-mailbox cap") }
+            $rec2 = [Recommendation]::new()
+            $rec2.Tag      = 'SHARED_MBX_CANDIDATE'
+            $rec2.Category = 'Shared Mailbox Candidate'
+            $rec2.Priority = 42
+            $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Options: review whether the retained content is still required (if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr), or convert while retaining an Exchange Online Plan 2 (or Plan 1 + Archiving add-on) license to keep the archive/capacity entitlement."
+            $rec2.Savings    = 0
+            $rec2.Confidence = 'Review'
+            $rec2.Tier       = 2
+            $results.Add($rec2)
+        }
+
+        if ($sharedMbxShape -and -not $sharedMbxArchiveBlocked -and -not $sharedMbxOversize) {
             $hasSubTag = $true
             # Use explicit [decimal] to avoid double-precision FP drift on the subtraction
             # downstream (114.96 - 20.76 must equal 94.20 exactly, not 93.999...).

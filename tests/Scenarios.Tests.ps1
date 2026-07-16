@@ -550,10 +550,13 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0
     }
 
-    It 'Does NOT fire SHARED_MBX_CANDIDATE when an archive is active (2026-07-16: archive requires the license)' {
-        # Converting to a shared mailbox and removing the license disables the in-place
-        # archive -- same guard class 010/020/050/130 already apply to their own
-        # license-removal paths. Gate added alongside 030's new twin branch.
+    It 'Fires the BLOCKED SHARED_MBX_CANDIDATE variant (Savings=0/Review) when an archive is active (2026-07-16, cubic P1 on the silent-fallback draft)' {
+        # Converting to an unlicensed shared mailbox disables the in-place archive -- same
+        # guard class 010/020/050/130 already apply. A silent gate here would drop the
+        # mailbox into the generic DORMANT fallback (Tier 1, full savings, High, no archive
+        # mention) -- cubic's P1 catch on the first draft. The blocked variant names the
+        # blocker and presents the retain-a-license option instead (010's
+        # DISABLED_SHARED_MAILBOX archive-branch precedent).
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 279
@@ -564,10 +567,42 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx.EmailSend = 0
         $ctx.EmailReceive = 1053
         $ctx.MailboxSizeMB = 3934.4
-        $ctx.ArchiveStatus = 'Active'   # the guard under test
+        $ctx.ArchiveStatus = 'Active'   # the blocker under test
         $ctx.HasAnyActivity = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
-        ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+        $rec.Text | Should -Match 'archive'
+        $rec.Text | Should -Not -Match 'free under 50 GB' -Because 'the free-conversion claim does not hold for an archived mailbox'
+        ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0 -Because 'the blocked variant replaces the generic base rec, which carries no archive warning'
+    }
+
+    It 'Fires the BLOCKED SHARED_MBX_CANDIDATE variant for a mailbox at/over the 50 GB unlicensed cap (pre-existing gap: gate had no upper bound)' {
+        # The original gate only required size > 100 MB -- a 60 GB distribution-shape
+        # mailbox got "free under 50 GB" conversion advice at full savings, factually
+        # wrong (unlicensed shared mailboxes are capped at 50 GB).
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 279
+        $ctx.AnnualCost = 114.96
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 1053
+        $ctx.MailboxSizeMB = 61440   # 60 GB
+        $ctx.HasAnyActivity = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+        $rec.Text | Should -Match '50 GB'
+        $rec.Text | Should -Not -Match 'free under 50 GB'
     }
 
     It 'Fires STALE_SIGNIN (not DORMANT) when interactive activity exists despite no sign-in' {
@@ -2825,6 +2860,27 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec.Savings | Should -Be ([decimal]94.20)
             $rec.Tier | Should -Be 2 -Because 'a rec whose prose promises a NETTED figure must be Tier 2 or OutputWriter books full AnnualCost (RC1 convention)'
             $rec.Text | Should -Match 'Defender for O365 P1'
+        }
+
+        It 'Part B: archive-blocked match fires the BLOCKED variant (Savings=0/Review) instead of silently falling back (twin of 040''s cubic-P1 fix)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.ArchiveStatus = 'Active'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+            $rec.Text | Should -Match 'archive'
+            $rec.Text | Should -Not -Match 'free under 50 GB'
         }
 
         It 'Part B: admin accounts are excluded from the conversion rec' {
