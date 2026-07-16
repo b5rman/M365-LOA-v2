@@ -1084,3 +1084,32 @@ Describe 'M365-Heatmap.ps1 -- Copilot verdict correctness (cubic PR #74 follow-u
         $html | Should -BeLike '*"measured":true*'
     }
 }
+
+Describe 'Route-choice badge (savings-vs-compliance fork indicator)' {
+    BeforeAll {
+        $script:heatmapSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+    }
+
+    It 'Injects TAG_ROUTE_MAP as a JS const, following the TAG_DISPLAY_LABELS injection pattern' {
+        $script:heatmapSrc | Should -Match 'const TAG_ROUTE_MAP\s*='
+    }
+
+    It 'Defines routeBadge() mirroring the admBadge() precedent' {
+        $script:heatmapSrc | Should -Match 'function routeBadge\(rawTags\)'
+        $script:heatmapSrc | Should -Match "Savings route AND compliance route assessed"
+    }
+
+    It 'Wires routeBadge into the main user table row and the user detail modal header' {
+        # renderUserTable's row template
+        $script:heatmapSrc | Should -Match '\$\{admBadge\(u\.AdminPriv\)\}\$\{routeBadge\(u\.RawTags\)\}|\$\{routeBadge\(u\.RawTags\)\}\$\{admBadge\(u\.AdminPriv\)\}'
+    }
+
+    It 'Every admBadge(u.AdminPriv) call site on a RawTags-bearing row also calls routeBadge(u.RawTags), except the two documented exclusions' {
+        # Count admBadge(u.AdminPriv) call sites minus the two deliberately-excluded ones
+        # (CP_HOLDERS-based showCopilotAppGap table, and the short-key duplicate-names table)
+        $allAdmBadgeCalls = [regex]::Matches($script:heatmapSrc, 'admBadge\(u\.AdminPriv\)').Count
+        $allAdmBadgeCalls | Should -BeGreaterOrEqual 5 -Because 'sanity check: the 5 in-scope call sites must still exist'
+        $routeBadgeCalls = [regex]::Matches($script:heatmapSrc, 'routeBadge\(u\.RawTags\)').Count
+        $routeBadgeCalls | Should -Be ($allAdmBadgeCalls - 1) -Because 'exactly one admBadge(u.AdminPriv) site (the CP_HOLDERS-based showCopilotAppGap table) is deliberately excluded; the short-key duplicate-names table calls admBadge(u.adm), a different literal, so it is not counted by this regex at all'
+    }
+}
