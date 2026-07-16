@@ -398,6 +398,24 @@ Describe 'Build-UserContext' {
         }
     }
 
+    Context 'DaysSinceAccountCreated floor semantics (cubic P3 on 030''s 60-day grace gate, 2026-07-16)' {
+        It 'Floors partial days instead of rounding (an account 59.7 days old must read 59, not 60)' {
+            # PowerShell's [int] cast on a double ROUNDS (banker's rounding) -- an account
+            # created 59.5-59.99 days ago read as 60 and left 030's <60 grace window up to
+            # ~12 hours early. "N days old" must mean N FULL elapsed days.
+            $now = [datetime]::new(2026, 7, 16, 12, 0, 0, [System.DateTimeKind]::Utc)
+            $ski = New-MockSkuInventoryData
+            $ski.LkpUserObj['user@contoso.com'] = [PSCustomObject]@{
+                DisplayName = 'Test User'; Department = 'IT'; UserType = 'Member'; AccountEnabled = $true
+                CreatedDateTime = $now.AddDays(-59.7).ToString('o')
+            }
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds) -Now $now
+            $ctx.DaysSinceAccountCreated | Should -Be 59
+        }
+    }
+
     Context 'CreatedDateTime parse failure logging (Batch 3 fix)' {
         It 'Logs a WARN naming the UPN and the bad raw value, and still degrades gracefully' {
             $ski = New-MockSkuInventoryData
