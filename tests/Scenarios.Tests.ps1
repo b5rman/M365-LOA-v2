@@ -577,6 +577,8 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $rec.Tier | Should -Be 2
         $rec.Text | Should -Match 'archive'
         $rec.Text | Should -Not -Match 'free under 50 GB' -Because 'the free-conversion claim does not hold for an archived mailbox'
+        # Archive-only case: Plan 1 + Archiving IS a sufficient retained license
+        $rec.Text | Should -Match 'Plan 1 \+ Archiving'
         ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0 -Because 'the blocked variant replaces the generic base rec, which carries no archive warning'
     }
 
@@ -603,6 +605,35 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $rec.Tier | Should -Be 2
         $rec.Text | Should -Match '50 GB'
         $rec.Text | Should -Not -Match 'free under 50 GB'
+        # cubic P2 (2026-07-16): Plan 1 + Archiving does NOT raise the 50 GB primary cap --
+        # only Plan 2 does. An oversize mailbox must never be offered Plan 1 + Archiving.
+        $rec.Text | Should -Match 'Plan 2'
+        $rec.Text | Should -Not -Match 'Plan 1 \+ Archiving' -Because 'Plan 1 + Archiving is insufficient for an over-50 GB primary mailbox (010''s RC7-corrected fact)'
+    }
+
+    It 'BLOCKED variant on an MDO-scoped mailbox nets the standalone MDO P1 in its reclaim prose (cubic P2: full-cost claim ignored the MDO entitlement)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 279
+        $ctx.AnnualCost = 114.96
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 1053
+        $ctx.MailboxSizeMB = 3934.4
+        $ctx.ArchiveStatus = 'Active'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoPolicyCoverage = 'AntiPhish:Default'
+        $ctx.HasAnyActivity = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        # 114.96 - 20.76 = 94.20 netted figure must appear in prose alongside the MDO option
+        $rec.Text | Should -Match '94[.,]20'
+        $rec.Text | Should -Match 'Defender for O365 P1'
+        $rec.Text | Should -Match 'MDO policy scope'
     }
 
     It 'Fires STALE_SIGNIN (not DORMANT) when interactive activity exists despite no sign-in' {
@@ -2883,6 +2914,43 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec.Text | Should -Not -Match 'free under 50 GB'
         }
 
+        It 'Part B: oversize blocked variant offers Plan 2 only, never Plan 1 + Archiving (cubic P2 twin of 040''s fix)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 61440   # 60 GB
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Plan 2'
+            $rec.Text | Should -Not -Match 'Plan 1 \+ Archiving' -Because 'Plan 1 + Archiving is insufficient for an over-50 GB primary mailbox'
+        }
+
+        It 'Part B: MDO-scoped blocked variant nets the standalone MDO P1 in its reclaim prose (cubic P2 twin of 040''s fix)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.ArchiveStatus = 'Active'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoPolicyCoverage = 'AntiPhish:Default'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match '94[.,]20'
+            $rec.Text | Should -Match 'Defender for O365 P1'
+        }
+
         It 'Part B: admin accounts are excluded from the conversion rec' {
             $ctx = New-BaseUserContext
             $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
@@ -2900,19 +2968,51 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
     Context 'New-account grace period (Bruno, 2026-07-16: 33 days is too recent to flag as never used)' {
         # Real-tenant trigger: a 31-account bulk-provisioning batch (all created
         # 2026-06-12, all Entra ID P1 only) was flagged at full reclaim 33 days later.
-        # An account under 60 days old with no sign-in yet is normal onboarding lag.
+        # Three bands: <30d fully suppressed, 30-59d = ONBOARDING_WATCH (savings-0
+        # informational -- pure suppression would make a stalling provisioning wave
+        # invisible between audit runs), 60+d = normal assessment.
 
-        It 'Suppresses NEVER_SIGNED_IN entirely for an account under 60 days old (real-tenant repro: 33 days)' {
+        It 'Fires ONBOARDING_WATCH (savings 0) for an account 30-59 days old (real-tenant repro: 33 days)' {
             $ctx = New-BaseUserContext
             $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
             $ctx.AccountCreatedDate = '2026-06-12'
             $ctx.DaysSinceAccountCreated = 33
+            $ctx.AnnualCost = 76.92
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Category | Should -Be 'Onboarding Watch'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+            $rec.Text | Should -Match '33 days ago'
+            $rec.Text | Should -Match 'onboarding lag'
+            $rec.Text | Should -Match '60\+ days old'
+            ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 0
+        }
+
+        It 'Fully suppresses under 30 days old (provisioning lag is expected -- any finding is noise)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-06-17'
+            $ctx.DaysSinceAccountCreated = 29
             $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
             $results.Count | Should -Be 0
         }
 
-        It 'Fires normally at exactly 60 days old (grace boundary)' {
+        It 'Watch band starts at exactly 30 days (boundary)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-06-16'
+            $ctx.DaysSinceAccountCreated = 30
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1
+        }
+
+        It 'Fires the normal assessment at exactly 60 days old (watch band ends)' {
             $ctx = New-BaseUserContext
             $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
@@ -2920,19 +3020,21 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx.DaysSinceAccountCreated = 60
             $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
             ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1
+            ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 0
         }
 
-        It 'Suppresses at 59 days old (grace boundary)' {
+        It 'Watch band still applies at 59 days old (boundary)' {
             $ctx = New-BaseUserContext
             $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
             $ctx.AccountCreatedDate = '2026-05-17'
             $ctx.DaysSinceAccountCreated = 59
             $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
-            $results.Count | Should -Be 0
+            ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1
+            ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 0
         }
 
-        It 'Still fires when the creation date is unknown (grace only applies to a KNOWN young age)' {
+        It 'Still fires the normal assessment when the creation date is unknown (bands only apply to a KNOWN young age)' {
             $ctx = New-BaseUserContext
             $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
             $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
@@ -2940,9 +3042,10 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $ctx.DaysSinceAccountCreated = ''
             $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
             ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1
+            ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 0
         }
 
-        It 'Grace also suppresses the AUTOMATION_ACCOUNT pattern branch (a weeks-old service account may be mid-deployment)' {
+        It 'Bands also cover the AUTOMATION_ACCOUNT pattern branch (a weeks-old service account may be mid-deployment)' {
             $ctx = New-BaseUserContext
             $ctx.UPN = 'svc_newthing@contoso.com'
             $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''

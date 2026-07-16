@@ -142,6 +142,8 @@ function Get-LoaTagDisplay {
         'BIZ_PURVIEW_REVIEW'   = 'Purview Add-On Review'
         'DUPLICATE_NOTE'       = 'Duplicate Review'
         'LICENSE_ERROR'        = 'License Error'
+        # 2026-07-16: 030's 30-59-day new-account watch tier (savings-0 informational)
+        'ONBOARDING_WATCH'     = 'Onboarding Watch'
         # Scenario-level fallback tags (used when a rec path leaves rec.Tag unset)
         'COPILOT'              = 'Copilot Adoption'
         'CLOUD_PC'             = 'Cloud PC Review'
@@ -230,6 +232,7 @@ function Get-LoaTagDisplay {
         'E3_TO_BP'='purple'; 'BIZ_PREMIUM_INVERSION'='purple'
         'BIZ_PURVIEW_WASTE'='steel'; 'BIZ_PURVIEW_REVIEW'='steel'
         'LICENSE_ERROR'='peach'
+        'ONBOARDING_WATCH'='gold'
         'COPILOT'='dteal'; 'CLOUD_PC'='gold'; 'STORAGE_WARNING'='pink'
     }
 

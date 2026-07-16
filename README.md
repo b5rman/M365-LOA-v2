@@ -543,19 +543,44 @@ App registration\
 
 ## Version
 
-Current: **v0.9.41**
+Current: **v0.9.42**
 
-### v0.9.41 — Never Signed In: 60-day new-account grace period
+### v0.9.42 — Remediation plan: Business Premium consolidation step names its add-ons
+
+The "Consolidate add-ons to Business Premium" package's step read "map the
+Business Standard + security add-on stack to Microsoft 365 Business Premium",
+which was easy to misread as involving the Microsoft Defender Suite for
+Business Premium add-on (a product that *requires* a Business Premium base and
+cannot sit on Basic/Standard — a fact the same users' assessment cards state
+in a different context). The step and prerequisite now name what the package
+actually consolidates: standalone SKUs that Business Premium already includes
+(Entra ID P1, MDO P1, Intune) stacked next to Business Standard, and
+explicitly distinguish them from the Defender Suite for Business Premium
+add-on.
+
+### v0.9.41 — Never Signed In: new-account grace period + Onboarding Watch
 
 An account under 60 days old with no sign-in yet is normal onboarding lag,
 not license waste — but the Never Signed In assessment flagged it at full
 reclaim (the triggering real case: a 31-account bulk-provisioning batch, all
-created the same day, flagged 33 days later). Accounts younger than 60 days
-are now skipped entirely (all branches, including the automation-account
-pattern — a weeks-old service account may still be mid-deployment) and picked
-up by the next audit run once they cross the threshold. The grace only
-applies when the account's creation date is actually known; an unknown
-creation date keeps the existing ambiguous-wording treatment.
+created the same day, flagged 33 days later). Three age bands now apply, to
+every branch including the automation-account pattern (a weeks-old service
+account may still be mid-deployment):
+
+- **Under 30 days**: no finding at all — provisioning lag is expected.
+- **30–59 days**: a new savings-free **Onboarding Watch** finding (own
+  heatmap tile) — a month of provisioned-but-untouched licenses is worth a
+  "is the rollout on track?" conversation while there is still time to true
+  down, and pure suppression would make a stalling provisioning wave
+  invisible between audit runs. It never books savings and never enters the
+  remediation plan; it is a watch list, not a work list.
+- **60+ days**: the full Never Signed In assessment, unchanged.
+
+The bands only apply when the account's creation date is actually known; an
+unknown creation date keeps the existing ambiguous-wording treatment. The
+day count itself now floors partial days instead of rounding (an account
+59.5 days old previously read as 60 and left the grace window half a day
+early).
 
 ### v0.9.40 — Receive-only never-signed-in mailboxes get the shared-mailbox conversion option
 
@@ -576,9 +601,15 @@ Guards mirror the established license-removal classes: litigation hold and
 admin accounts are excluded, and the mailbox shape must be Exchange-verified.
 A mailbox that matches the conversion shape but carries an in-place archive
 or sits at/over the 50 GB unlicensed shared-mailbox cap gets a blocked-variant
-assessment that names the blocker and presents the retain-a-license option
-(Exchange Online Plan 2, or Plan 1 + Archiving) instead of the free-conversion
-path — never a silent full-cost reclaim. Two fixes landed alongside in the
+assessment that names the blocker and presents a blocker-specific
+retain-a-license option instead of the free-conversion path — never a silent
+full-cost reclaim. The retained license depends on the blocker: an archive
+alone can be kept with Exchange Online Plan 2 or Plan 1 + Archiving, but an
+over-50 GB primary mailbox requires Plan 2 (Plan 1 + Archiving adds archive
+capacity only and does not raise the 50 GB primary cap). When the mailbox is
+in Defender for Office 365 policy scope, the reclaim figures are presented
+MDO-aware (keep a standalone MDO P1 for the netted figure, or exclude from
+MDO scope for the full figure) rather than as an unconditional full cost. Two fixes landed alongside in the
 Dormant scenario's own Shared Mailbox Candidate finding: the MDO-covered leg
 now reports its netted savings figure correctly in the CSV (it previously
 booked the full license cost, contradicting its own text), and archived or

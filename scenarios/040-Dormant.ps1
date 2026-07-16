@@ -255,17 +255,42 @@
             # Blocked variant: the conversion opportunity exists but the free path does not.
             # Savings=0/Review -- the realistic net depends on whether the archive/content
             # must be retained (RC1: an unconfirmed premise is prose money, not booked money).
+            # cubic P2 x2 (2026-07-16): (a) the retained license is blocker-specific -- Plan 1
+            # + Archiving adds ARCHIVE capacity only and does NOT raise the 50 GB primary cap
+            # (010's RC7-corrected fact: the 50->100 GB shared-mailbox bump is tied to Plan 2
+            # or an E3/E5 suite), so an oversize mailbox is only ever offered Plan 2; (b) an
+            # MDO-scoped mailbox cannot free the FULL cost -- mirror the unblocked branch's
+            # MDO-aware alternatives (keep standalone MDO P1 = netted figure, or exclude from
+            # MDO scope = full figure).
             $hasSubTag = $true
             $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
             $mbDisplay = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }
             $blockerParts = [System.Collections.Generic.List[string]]::new()
             if ($sharedMbxArchiveBlocked) { [void]$blockerParts.Add("the mailbox has an in-place archive (an unlicensed shared mailbox cannot keep an archive)") }
             if ($sharedMbxOversize) { [void]$blockerParts.Add("the mailbox is at or over the 50 GB unlicensed shared-mailbox cap") }
+            $retainedLicense = if ($sharedMbxOversize -and $sharedMbxArchiveBlocked) {
+                "an Exchange Online Plan 2 license to keep both the archive and the primary-mailbox capacity entitlement (Plan 1 plus the Archiving add-on does not raise the 50 GB primary cap)"
+            } elseif ($sharedMbxOversize) {
+                "an Exchange Online Plan 2 license to keep the primary-mailbox capacity entitlement (Plan 1 plus the Archiving add-on does not raise the 50 GB primary cap)"
+            } else {
+                "an Exchange Online Plan 2 (or Plan 1 + Archiving add-on) license to keep the archive entitlement"
+            }
+            $mdoP1CostB   = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+            $mdoP1AnnualB = [math]::Round($mdoP1CostB * 12, 2)
+            if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1AnnualB -gt 0) {
+                $rawNetB = [math]::Round($ctx.AnnualCost - $mdoP1AnnualB, 2)
+                $netB = if ($rawNetB -lt [decimal]0) { [decimal]0 } else { $rawNetB }
+                $reclaimOption = "if not, conversion while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1AnnualB.ToString('N2'))/yr, so the MDO policy remains enforceable) would free approximately $([char]0x20AC)$($netB.ToString('N2'))/yr, or excluding the mailbox from MDO policy scope would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                $mdoRetainNote = " Note: the retain-an-Exchange-license path also requires a standalone Defender for O365 P1 add-on while the mailbox remains in MDO policy scope."
+            } else {
+                $reclaimOption = "if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                $mdoRetainNote = ""
+            }
             $rec2 = [Recommendation]::new()
             $rec2.Tag      = 'SHARED_MBX_CANDIDATE'
             $rec2.Category = 'Shared Mailbox Candidate'
             $rec2.Priority = 42
-            $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Options: review whether the retained content is still required (if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr), or convert while retaining an Exchange Online Plan 2 (or Plan 1 + Archiving add-on) license to keep the archive/capacity entitlement."
+            $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Options: review whether the retained content is still required ($reclaimOption), or convert while retaining $retainedLicense.$mdoRetainNote"
             $rec2.Savings    = 0
             $rec2.Confidence = 'Review'
             $rec2.Tier       = 2

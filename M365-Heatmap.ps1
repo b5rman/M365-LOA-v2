@@ -381,6 +381,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Dormant Accounts';       Desc='No sign-in >30 days';             CatKey='^dormant$';                        TagKey=@('DORMANT');                Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Disabled Accounts';      Desc='Sign-in blocked';                  CatKey='^disabled';                        TagKey=@('DISABLED_ACCOUNT','DISABLED_ACCOUNT_REVIEW','DISABLED_SHARED_MAILBOX'); Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Never Signed In';        Desc='No interactive sign-in on record'; CatKey='never.signed';                     TagKey=@('NEVER_SIGNED_IN');        Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Onboarding Watch';       Desc='New account (30-59d), no sign-in yet'; CatKey='^onboarding.watch$';           TagKey=@('ONBOARDING_WATCH');       Color='#5b89b6'; Tier=2 }
     [PSCustomObject]@{ Label='Zero M365 Usage';        Desc='No app activity in period';        CatKey='no.activity|zero.*usage';          TagKey=@('NO_ACTIVITY');            Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Admin Review';           Desc='Admin with productivity license';  CatKey='^admin review$';                   TagKey=@('ADMIN_REVIEW');           Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Shared Mailbox';         Desc='Licensed shared mailbox, review'; CatKey='^shared.mailbox$';              TagKey=@('SHARED_MAILBOX','SHARED_MAILBOX_HOLD'); Color='#3ddad7'; Tier=1 }
@@ -3169,6 +3170,7 @@ function showTileGuide() {
     'Dormant Accounts':'Review whether the license is still needed. Full annual cost may be reclaimable.',
     'Disabled Accounts':'If no litigation hold is in place, the license can typically be removed to reduce costs. Warning: User mailboxes on litigation hold do NOT auto-convert to free Inactive Mailboxes when unlicensed. Shared mailboxes on litigation hold require an active Exchange Plan 2 (or Plan 1 + Archive add-on) license.',
     'Never Signed In':'Verify the account purpose. If no longer needed, the license can be reassigned.',
+    'Onboarding Watch':'New account (30-59 days old) that has not signed in yet -- likely onboarding lag, not license waste. Check with the provisioning owner whether the rollout is on track; a stalled batch can often be trued down before the seats age into shelfware. Accounts under 30 days are not flagged at all; at 60+ days the account gets the full Never Signed In assessment.',
     'Zero M365 Usage':'Licensed but no workload activity detected. Review whether the account is still in use.',
     'Admin Review':'Admin accounts typically require only identity and security SKUs, not full productivity suites.',
     'Shared Mailbox':'Shared mailboxes under 50 GB do not require a user license unless MDO policy coverage is needed.',

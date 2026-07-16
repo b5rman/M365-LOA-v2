@@ -27,12 +27,32 @@
         # no sign-in yet is normal onboarding lag, not license waste -- the triggering
         # real-tenant case was a 31-account bulk-provisioning batch (all created the same
         # day, all Entra ID P1 only, 33 days before the run) flagged at full reclaim.
-        # Applies to every branch incl. the AUTOMATION_ACCOUNT pattern (a weeks-old service
-        # account may still be mid-deployment); the next audit run picks the account up
-        # once it crosses 60 days. Only suppresses when the creation date is actually
-        # known -- an unknown date keeps the existing ambiguous-wording treatment.
-        # (Sibling precedent: 271-NeverActivated's 14-day license-assignment grace.)
-        if ("$($ctx.DaysSinceAccountCreated)" -match '^\d+$' -and [int]$ctx.DaysSinceAccountCreated -lt 60) { return $null }
+        # Three bands, applying to every branch incl. the AUTOMATION_ACCOUNT pattern (a
+        # weeks-old service account may still be mid-deployment):
+        #   - under 30 days: fully suppressed -- provisioning lag is expected, any finding
+        #     is noise (sibling precedent: 271-NeverActivated's 14-day grace)
+        #   - 30-59 days: ONBOARDING_WATCH, a savings-0 informational finding -- a month
+        #     of provisioned-but-untouched licenses is worth a "is the rollout on track?"
+        #     conversation while there is still time to true down, and pure suppression
+        #     would make the account invisible ('No Findings') between audit runs
+        #   - 60+ days: normal Never Signed In assessment below
+        # Only applies when the creation date is actually known -- an unknown date keeps
+        # the existing ambiguous-wording treatment.
+        if ("$($ctx.DaysSinceAccountCreated)" -match '^\d+$') {
+            $createdDays = [int]$ctx.DaysSinceAccountCreated
+            if ($createdDays -lt 30) { return $null }
+            if ($createdDays -lt 60) {
+                $watch = [Recommendation]::new()
+                $watch.Tag        = 'ONBOARDING_WATCH'
+                $watch.Category   = 'Onboarding Watch'
+                $watch.Priority   = 274   # informational band (270-285), never outranks money findings
+                $watch.Text       = "Account was created $createdDays days ago (created $($ctx.AccountCreatedDate)) and has not signed in yet. This is likely onboarding lag rather than license waste -- review whether the rollout for this account is on track. The account will be assessed for reclaim once it is 60+ days old. Annual license cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                $watch.Savings    = 0
+                $watch.Confidence = 'Review'
+                $watch.Tier       = 2
+                return @($watch)
+            }
+        }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
@@ -125,15 +145,35 @@
                 ($rcvArchiveBlocked -or $rcvOversize)) {
                 # Blocked variant (twin of 040's): the conversion opportunity exists but the
                 # free path does not -- name the blocker, keep money in prose (RC1).
+                # cubic P2 x2 (2026-07-16, twins of 040's fix): the retained license is
+                # blocker-specific (Plan 1 + Archiving does not raise the 50 GB primary cap;
+                # oversize gets Plan 2 only), and an MDO-scoped mailbox gets the MDO-aware
+                # reclaim alternatives instead of an overstated full-cost figure.
                 $mbDisplay = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }
                 $blockerParts = [System.Collections.Generic.List[string]]::new()
                 if ($rcvArchiveBlocked) { [void]$blockerParts.Add("the mailbox has an in-place archive (an unlicensed shared mailbox cannot keep an archive)") }
                 if ($rcvOversize) { [void]$blockerParts.Add("the mailbox is at or over the 50 GB unlicensed shared-mailbox cap") }
+                $retainedLicense = if ($rcvOversize -and $rcvArchiveBlocked) {
+                    "an Exchange Online Plan 2 license to keep both the archive and the primary-mailbox capacity entitlement (Plan 1 plus the Archiving add-on does not raise the 50 GB primary cap)"
+                } elseif ($rcvOversize) {
+                    "an Exchange Online Plan 2 license to keep the primary-mailbox capacity entitlement (Plan 1 plus the Archiving add-on does not raise the 50 GB primary cap)"
+                } else {
+                    "an Exchange Online Plan 2 (or Plan 1 + Archiving add-on) license to keep the archive entitlement"
+                }
+                if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
+                    $rawNetB = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
+                    $netB = if ($rawNetB -lt [decimal]0) { [decimal]0 } else { $rawNetB }
+                    $reclaimOption = "if not, conversion while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr, so the MDO policy remains enforceable) would free approximately $([char]0x20AC)$($netB.ToString('N2'))/yr, or excluding the mailbox from MDO policy scope would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                    $mdoRetainNote = " Note: the retain-an-Exchange-license path also requires a standalone Defender for O365 P1 add-on while the mailbox remains in MDO policy scope."
+                } else {
+                    $reclaimOption = "if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                    $mdoRetainNote = ""
+                }
                 $rec = [Recommendation]::new()
                 $rec.Tag      = 'SHARED_MBX_CANDIDATE'
                 $rec.Category = 'Shared Mailbox Candidate'
                 $rec.Priority = 42
-                $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Options: review whether the retained content is still required (if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr), or convert while retaining an Exchange Online Plan 2 (or Plan 1 + Archiving add-on) license to keep the archive/capacity entitlement."
+                $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Options: review whether the retained content is still required ($reclaimOption), or convert while retaining $retainedLicense.$mdoRetainNote"
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2
