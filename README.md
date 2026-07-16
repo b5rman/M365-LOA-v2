@@ -543,7 +543,48 @@ App registration\
 
 ## Version
 
-Current: **v0.9.44**
+Current: **v0.9.45**
+
+### v0.9.45 — Route coherence: fixed contradictions, labeled alternatives, added a route-decision badge
+
+This tool presents both a cost-reduction ("savings") route and a
+compliance-investment route per user — by design, both stay visible and
+neither is ever suppressed. Reviewing real assessment cards surfaced two
+places where that design read as the tool disagreeing with itself, plus a
+request for a way to spot users where a genuine decision is needed.
+
+**Two genuine defects, fixed:**
+- **Duplicate Person Review** flagged deliberate admin/productivity account
+  pairs (e.g. `jsmith` / `admjsmith`) as a possible duplicate to consolidate
+  — exactly the separation Admin Review recommends as good practice, not a
+  problem. The assessment now recognizes the pattern: the admin account
+  names the likely pairing directly, the non-admin side gets a matching
+  hedge (it cannot see the paired account's own admin status).
+- **Teams Phone Review**'s "no calling plan detected" finding said nothing
+  when the same account was separately flagged inactive (never signed in,
+  dormant, etc.) — a working phone number nobody signs into is a resource-
+  or shared-line pattern, and that fact is a safety gate on any reclaim, not
+  a footnote. The card now surfaces it explicitly before any license action.
+
+**Three route forks, labeled (not suppressed):** Business Downgrade names
+the Security Gap finding as the alternative route when both fire on the
+same user; the Business Premium consolidation notes that its math assumes
+the Business Standard downgrade route was *not* taken; and a Security Gap
+finding on an account already flagged for removal now states its options
+apply only if the account is retained. All three are wording-only —
+savings figures, tiers, and confidence levels are unchanged, and neither
+option is ever hidden.
+
+**Route-decision badge (heatmap):** a new chip — matching the existing
+admin-privilege chip's visual style — now marks users who carry both a
+real savings-route finding and a real compliance-route finding
+simultaneously (67 of 3336 rows on the reference tenant), making the users
+who need an explicit savings-vs-compliance decision from the customer
+findable at a glance rather than requiring a card-by-card read. The
+classification (savings/compliance/informational) is derived from each
+finding's remediation tier and cross-checked against the remediation
+plan's own action catalogue, so the two deliverables can never disagree
+about which route a finding belongs to.
 
 ### v0.9.44 — Stale Sign-In assessments name the activity source and the token-refresh evidence
 
