@@ -561,6 +561,12 @@ A **search box** above the phase columns finds any user by name or UPN and shows
 work package they appear in, with a done/open badge per package; clicking a result opens
 that package directly. In demo mode the search operates on the anonymized names.
 
+### v0.9.34 — Copilot Adoption tab: trend chart callout moved above the chart
+
+The "N owned · N used on a typical day · ~N idle" summary line under the Copilot Adoption
+tab's 90-day trend chart now appears directly under the chart's subtitle, ahead of the chart
+itself, so the headline numbers are visible before scrolling past the graph.
+
 ### v0.9.33 — Copilot Adoption tab: window labels follow the real audit period, richer one-line verdict
 
 The Copilot Adoption tab's window labels ("Ever used (90d)" and similar) previously assumed
