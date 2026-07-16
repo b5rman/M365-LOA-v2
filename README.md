@@ -543,7 +543,21 @@ App registration\
 
 ## Version
 
-Current: **v0.9.35**
+Current: **v0.9.37**
+
+### v0.9.37 — Remediation plan: per-package filter replaces the main-page search
+
+The user search box that previously sat above the phase columns on the main
+dashboard page is gone. Instead, every package modal (savings, compliance, and
+the unassigned-license pool) now has its own filter field that narrows that
+package's affected-user list by name or UPN, or affected-SKU list by friendly
+name, as you type. The Export CSV button always exports the full list
+regardless of an active filter.
+
+### v0.9.36 — Remediation plan: Export CSV button moved next to the risk chip
+
+The Export CSV button in each remediation package modal now sits directly next to
+the risk chip in the header, instead of down by the affected-users table.
 
 ### v0.9.35 — Remediation plan: per-package CSV export and a global user search
 

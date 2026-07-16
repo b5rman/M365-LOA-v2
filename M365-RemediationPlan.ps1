@@ -315,21 +315,11 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .xt-bub.done{background:rgba(95,220,138,.16);color:#5fdc8a}
 .xt-bub.open{background:var(--overlay-soft);color:var(--text-dim)}
 /* ---- Per-tile CSV export button (sits in the affected-users label row) ------- */
-.csv-btn{float:right;text-transform:none;letter-spacing:0;margin-top:-4px}
-/* ---- Global user search ------------------------------------------------------- */
-.user-search{margin-bottom:16px}
-#user-search-input{width:100%;max-width:480px;padding:9px 14px;border-radius:8px;border:1px solid var(--navy-border);background:var(--navy-card);color:var(--text-primary);font-size:13px;font-family:'Sora',sans-serif}
-#user-search-input:focus{outline:none;border-color:var(--p-teal)}
-#user-search-input::placeholder{color:var(--text-dim)}
-#user-search-results{max-width:860px}
-.us-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:7px 10px;border-bottom:1px solid var(--overlay-soft);font-size:13px}
-.us-name{font-weight:600;color:var(--text-primary)}
-.us-upn{font-family:'JetBrains Mono',monospace;font-size:11.5px;color:var(--text-dim)}
-.us-tiles{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
-.us-tile{cursor:pointer;padding:3px 9px;border-radius:12px;font-size:11.5px;border:1px solid var(--navy-border);background:var(--navy-surface);color:var(--text-secondary);transition:all .12s}
-.us-tile:hover{border-color:var(--p-teal);color:var(--text-primary)}
-.us-tile .xt-bub{cursor:pointer;margin-left:4px}
-.us-none{padding:8px 10px;color:var(--text-dim);font-size:12.5px}
+.csv-btn{text-transform:none;letter-spacing:0}
+/* ---- Per-package filter (inside each modal's affected-users/SKUs table) ------- */
+.modal-filter-input{width:100%;max-width:360px;margin:8px 0 2px;padding:7px 12px;border-radius:8px;border:1px solid var(--navy-border);background:var(--navy-card);color:var(--text-primary);font-size:12.5px;font-family:'Sora',sans-serif}
+.modal-filter-input:focus{outline:none;border-color:var(--p-teal)}
+.modal-filter-input::placeholder{color:var(--text-dim)}
 /* "How it works" header button + guide modal (matches the heatmap info-btn look) */
 .info-btn{background:none;border:1px solid var(--navy-border);border-radius:6px;padding:4px 10px;font-size:12px;color:var(--text-secondary);cursor:pointer;margin-left:8px;vertical-align:middle;font-family:'Sora',sans-serif}
 .info-btn:hover{border-color:var(--p-teal);color:var(--p-teal)}
@@ -364,7 +354,6 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 </header>
 
 <main>
-  <div id="usersearch"></div>
   <div id="progresstoolbar"></div>
   <div id="phases"></div>
   $unplannedMarker
@@ -565,7 +554,7 @@ function progImportFile(file) {
       if (!done) { window.alert('No progress data found in that file.'); return; }
       Object.keys(done).forEach(function(k) { if (done[k]) PROGRESS[k] = true; });
       progSave();
-      renderPhases(); renderProgressToolbar(); refreshUserSearch();
+      renderPhases(); renderProgressToolbar();
       if (_modalPkg && isModalOpen()) renderPackageModal(_modalPkg, _modalIsComp);
     } catch (e) { window.alert('That file is not a valid progress export.'); }
   };
@@ -574,7 +563,7 @@ function progImportFile(file) {
 function progReset() {
   if (!window.confirm('Clear all "addressed" marks for this report? This cannot be undone.')) return;
   PROGRESS = {}; progSave();
-  renderPhases(); renderProgressToolbar(); refreshUserSearch();
+  renderPhases(); renderProgressToolbar();
   if (_modalPkg && isModalOpen()) renderPackageModal(_modalPkg, _modalIsComp);
 }
 function updateModalProgress() {
@@ -831,6 +820,15 @@ function renderPackageModal(p, isCompliance) {
   var isPool = asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0;
   var h = '<h3>' + escHtml(p.Action) + '</h3>';
 
+  // Affected users sorted A->Z by display name (case-insensitive). Pool SKU rows
+  // are not users -- they stay biggest-reclaim-first. Computed up front (rather
+  // than down by the affected-users table) so the meta row below can place the
+  // Export CSV button, which depends on it having rows.
+  var users = asArray(p.Users).slice().sort(isPool
+    ? function(a, b) { return (Number(b.SavingsEUR) || 0) - (Number(a.SavingsEUR) || 0); }
+    : function(a, b) { return String(a.Name || a.UPN || '').localeCompare(String(b.Name || b.UPN || ''), undefined, { sensitivity: 'base' }); });
+  _modalUsers = users;
+
   // Meta row -- savings/investment, risk (no effort/payback: scoped separately)
   h += '<div class="modal-meta">';
   if (isCompliance) {
@@ -841,6 +839,13 @@ function renderPackageModal(p, isCompliance) {
     h += '<span class="text-muted">no direct savings</span>';
   }
   h += riskChip(p.RiskClass);
+  // Export CSV sits right next to the risk chip (Bruno ask, 2026-07-16 -- was
+  // down by the affected-users label). Index-free data- attribute, delegated
+  // handler (XSS posture). Hidden in demo mode -- anonymized data must not
+  // leave the page as a file.
+  if (users.length > 0 && !DEMO_applied) {
+    h += '<button type="button" class="prog-btn csv-btn" data-csv="1" title="Download this list as a semicolon-delimited CSV for Excel">Export CSV</button>';
+  }
   if (p.DeadlineDate) h += '<span class="chip chip-deadline">true-down before ' + escHtml(p.DeadlineDate) + '</span>';
   h += '</div>';
 
@@ -866,23 +871,19 @@ function renderPackageModal(p, isCompliance) {
     h += '<div class="verify-box"><strong>Verification</strong> -- Ask per user: ' + escHtml(p.VerificationQuestion) + '</div>';
   }
 
-  // Affected users sorted A->Z by display name (case-insensitive). Pool SKU rows
-  // are not users -- they stay biggest-reclaim-first.
-  var users = asArray(p.Users).slice().sort(isPool
-    ? function(a, b) { return (Number(b.SavingsEUR) || 0) - (Number(a.SavingsEUR) || 0); }
-    : function(a, b) { return String(a.Name || a.UPN || '').localeCompare(String(b.Name || b.UPN || ''), undefined, { sensitivity: 'base' }); });
   // Every affected row is checkable (auto-saved). Pool rows are SKUs -- still
   // checkable ("trued this SKU down") but no per-user detail drill-down.
-  _modalUsers = users;
   // chkTd: index-only data- attributes (no user data in the DOM -- XSS posture).
   function chkTd(ui, done) {
     return '<td class="chk-cell"><span class="row-chk' + (done ? ' done' : '') + '" data-chk="1" data-u="' + ui + '" role="checkbox" aria-checked="' + (done ? 'true' : 'false') + '" title="Mark addressed"></span></td>';
   }
   if (users.length > 0) {
-    // Export CSV: index-free data- attribute, delegated handler (XSS posture).
-    // Hidden in demo mode -- anonymized data must not leave the page as a file.
-    var csvBtn = DEMO_applied ? '' : '<button type="button" class="prog-btn csv-btn" data-csv="1" title="Download this list as a semicolon-delimited CSV for Excel">Export CSV</button>';
-    h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isPool ? ' -- tick when trued down' : ' -- click a row for detail, tick the box when addressed') + csvBtn + '</div>';
+    h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isPool ? ' -- tick when trued down' : ' -- click a row for detail, tick the box when addressed') + '</div>';
+    // Per-package filter (Bruno, 2026-07-16: "put the search field in every tile
+    // and not on the main page"). Filters this table's rows only -- no cross-package
+    // search/index. Always starts empty (fresh HTML on every modal open).
+    var filterPlaceholder = isPool ? 'Filter by SKU name...' : 'Filter by name or UPN...';
+    h += '<input type="text" class="modal-filter-input" data-modal-filter="1" placeholder="' + filterPlaceholder + '" autocomplete="off" aria-label="Filter this list">';
     h += '<div id="modal-progress" class="pkg-progress"></div>';
     // Pool keeps Seats + per-SKU savings (meaningful, no drill-down); the user table
     // shows Name + UPN, plus a cross-tile hint when the user also appears elsewhere.
@@ -1093,7 +1094,6 @@ document.getElementById('modal-content').addEventListener('click', function(e) {
       updateModalProgress();
       renderPhases();
       renderProgressToolbar();
-      refreshUserSearch();
     }
     return;
   }
@@ -1182,102 +1182,35 @@ function DEMO_Anonymize() {
   // Demo is throwaway: never show or persist real progress under fake names.
   PROGRESS = {};
   USER_OCCUR = null;   // UPNs were rewritten -- rebuild the cross-tile index on next render
-  SEARCH_INDEX = null; // same invalidation for the user-search index (rebuilds anonymized)
-  // Re-render after anonymization (renderUserSearch also resets the input +
-  // results, so no pre-anonymization names can linger in a rendered result list)
+  // Re-render after anonymization
   document.getElementById('modal-root').classList.remove('open');
   renderKpis();
   renderPhases();
   renderUnplanned();
   renderProgressToolbar();
-  renderUserSearch();
 }
 
-// ---- Global user search ----------------------------------------------------------
-// Type a name or UPN, see every tile that user sits in (with its done/open state),
-// click a tile to open that package. The index is built lazily from REMPLAN -- so
-// it reflects the demo-anonymized names under ?demo=1 -- and invalidated whenever
-// the underlying data is rewritten (DEMO_Anonymize sets it null, like USER_OCCUR).
-var SEARCH_INDEX = null;
-var _searchMatches = [];
-function buildSearchIndex() {
-  SEARCH_INDEX = [];
-  var byUser = {};
-  function add(p, phaseIdx, pkgIdx, compIdx, isComp) {
-    if (asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0) return;   // pool rows are SKUs, not users
-    asArray(p.Users).forEach(function(u) {
-      var id = userKeyOf(u);
-      if (!id) return;
-      if (!byUser[id]) {
-        byUser[id] = { name: String(u.Name || ''), upn: String(u.UPN || ''), tiles: [] };
-        SEARCH_INDEX.push(byUser[id]);
-      }
-      byUser[id].tiles.push({ phaseIdx: phaseIdx, pkgIdx: pkgIdx, compIdx: compIdx, isComp: isComp, label: String(p.Action || ''), key: rowKey(p, isComp, u) });
-    });
-  }
-  asArray(REMPLAN.Phases).forEach(function(ph, pi) { asArray(ph.Packages).forEach(function(p, ki) { add(p, pi, ki, -1, false); }); });
-  asArray(REMPLAN.ComplianceLane).forEach(function(p, ci) { add(p, -1, -1, ci, true); });
-}
-function renderUserSearch() {
-  var el = document.getElementById('usersearch');
-  if (!el) return;
-  el.innerHTML = '<div class="user-search">'
-    + '<input type="text" id="user-search-input" placeholder="Find a user by name or UPN..." autocomplete="off" aria-label="Find a user by name or UPN">'
-    + '<div id="user-search-results"></div></div>';
-}
-// Re-runs the CURRENT query so open search-result badges reflect PROGRESS after it
-// changes elsewhere (checkbox toggle, import, reset) -- without this the panel kept
-// showing a stale done/open state until the user re-typed the query (cubic P2, PR #76
-// review). No-ops when the search box is empty/absent (nothing rendered to refresh).
-function refreshUserSearch() {
-  var input = document.getElementById('user-search-input');
-  if (input && input.value) { runUserSearch(input.value); }
-}
-function runUserSearch(q) {
-  var box = document.getElementById('user-search-results');
-  if (!box) return;
+// ---- Per-package filter (inside each modal, not on the main page) ---------------
+// Filters the CURRENTLY OPEN package's affected-users/SKUs table by matching each
+// row's visible text (Bruno: "put the search field in every tile and not on the
+// main page" -- replaces the earlier cross-package search panel). Pure DOM show/
+// hide, no re-render -- checkbox state, cross-tile bubbles, and the CSV export
+// (which always exports the full unfiltered list) are all unaffected. No index to
+// build/invalidate: the modal's own HTML IS the data source.
+function filterModalRows(q) {
   q = String(q || '').trim().toLowerCase();
-  _searchMatches = [];
-  if (q.length < 2) { box.innerHTML = ''; return; }
-  if (!SEARCH_INDEX) buildSearchIndex();
-  var MAX_RESULTS = 20;
-  for (var i = 0; i < SEARCH_INDEX.length && _searchMatches.length < MAX_RESULTS; i++) {
-    var u = SEARCH_INDEX[i];
-    if (u.name.toLowerCase().indexOf(q) >= 0 || u.upn.toLowerCase().indexOf(q) >= 0) { _searchMatches.push(u); }
-  }
-  if (_searchMatches.length === 0) { box.innerHTML = '<div class="us-none">No user matches.</div>'; return; }
-  // Result rows: names/UPNs through escHtml; tile chips carry index-only data-
-  // attributes (heatmap XSS posture -- no user data in handlers or attributes).
-  var h = '';
-  _searchMatches.forEach(function(u, si) {
-    var tiles = u.tiles.map(function(t, ti) {
-      var done = !!PROGRESS[t.key];
-      return '<span class="us-tile" data-si="' + si + '" data-ti="' + ti + '" role="button" tabindex="0" title="' + (t.isComp ? 'Compliance' : 'Savings') + ' -- open this package">'
-        + escHtml(t.label) + '<span class="xt-bub ' + (done ? 'done' : 'open') + '">' + (done ? 'done' : 'open') + '</span></span>';
-    }).join('');
-    h += '<div class="us-row"><span class="us-name">' + escHtml(u.name) + '</span><span class="us-upn">' + escHtml(u.upn) + '</span><span class="us-tiles">' + tiles + '</span></div>';
+  var rows = document.querySelectorAll('#modal-content .modal-table tbody tr');
+  rows.forEach(function(tr) {
+    tr.style.display = (!q || tr.textContent.toLowerCase().indexOf(q) >= 0) ? '' : 'none';
   });
-  box.innerHTML = h;
 }
-(function() {
-  var root = document.getElementById('usersearch');
-  if (!root) return;
-  root.addEventListener('input', function(e) {
-    if (e.target && e.target.id === 'user-search-input') { runUserSearch(e.target.value); }
-  });
-  root.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape' && e.target && e.target.id === 'user-search-input') { e.target.value = ''; runUserSearch(''); }
-  });
-  root.addEventListener('click', function(e) {
-    var tile = e.target.closest('[data-si]');
-    if (!tile) return;
-    var u = _searchMatches[parseInt(tile.getAttribute('data-si'), 10)];
-    if (!u) return;
-    var t = u.tiles[parseInt(tile.getAttribute('data-ti'), 10)];
-    if (!t) return;
-    if (t.isComp) { showComplianceModal(t.compIdx); } else { showPackageModal(t.phaseIdx, t.pkgIdx); }
-  });
-})();
+// Delegated 'input' listener on the stable #modal-content parent -- the filter
+// input itself is rebuilt on every renderPackageModal() call (innerHTML swap), so
+// binding directly to it would need re-attaching on every render.
+document.getElementById('modal-content').addEventListener('input', function(e) {
+  var inp = e.target.closest('[data-modal-filter]');
+  if (inp) { filterModalRows(inp.value); }
+});
 
 // ---- "How it works" guide (orientation; opens in the shared modal) -------------
 function showHowItWorks() {
@@ -1329,7 +1262,6 @@ renderKpis();
 renderPhases();
 renderUnplanned();
 renderProgressToolbar();
-renderUserSearch();
 
 // Auto-open the guide on first visit (once per browser; skipped in demo mode so it
 // never lands in a presentation screenshot). Mirrors the heatmap welcome behaviour:
