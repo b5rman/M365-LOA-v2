@@ -17,7 +17,7 @@
         if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
         # Skip if already has unified M365 suite or suite inversion already fired
         $hasUnifiedM365 = @($ctx.SkuList | Where-Object { $_ -in @("SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features") }).Count -gt 0
         if ($hasUnifiedM365) { return $null }

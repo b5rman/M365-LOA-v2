@@ -29,7 +29,7 @@
             $priorResults.ContainsKey('INACTIVE_HOLD') -or
             $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('STALE_SIGNIN') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN')) { return $null }
+            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
         # Identity-only license suppression: a license stack that is entirely identity-class
         # (Entra P1/P2, EMS, ITP) grants NO M365 workloads -- zero workload activity is the

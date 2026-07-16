@@ -499,7 +499,11 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Tier | Should -Be 1
+        # 2026-07-16 twin fix: was Tier 1, which made OutputWriter's Tier-1 override book
+        # the FULL AnnualCost (114.96) in the CSV instead of the netted figure this rec's
+        # own prose and Savings promise -- the exact RC1 class (010's MDO-swap branch,
+        # 125's alt-stack branch, 030's activity branch were all reclassified for this).
+        $rec.Tier | Should -Be 2 -Because 'a rec whose prose promises a NETTED figure must be Tier 2 or OutputWriter books full AnnualCost (RC1 convention)'
         # Net savings = 114.96 - (1.73 * 12) = 114.96 - 20.76 = 94.20
         # Use explicit [decimal] in the comparison to avoid double-precision FP drift
         # (PowerShell numeric literals default to [double]).
@@ -544,6 +548,92 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $ctx.HasAnyActivity = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
         ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0
+    }
+
+    It 'Fires the BLOCKED SHARED_MBX_CANDIDATE variant (Savings=0/Review) when an archive is active (2026-07-16, cubic P1 on the silent-fallback draft)' {
+        # Converting to an unlicensed shared mailbox disables the in-place archive -- same
+        # guard class 010/020/050/130 already apply. A silent gate here would drop the
+        # mailbox into the generic DORMANT fallback (Tier 1, full savings, High, no archive
+        # mention) -- cubic's P1 catch on the first draft. The blocked variant names the
+        # blocker and presents the retain-a-license option instead (010's
+        # DISABLED_SHARED_MAILBOX archive-branch precedent).
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 279
+        $ctx.AnnualCost = 114.96
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 1053
+        $ctx.MailboxSizeMB = 3934.4
+        $ctx.ArchiveStatus = 'Active'   # the blocker under test
+        $ctx.HasAnyActivity = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+        $rec.Text | Should -Match 'archive'
+        $rec.Text | Should -Not -Match 'free under 50 GB' -Because 'the free-conversion claim does not hold for an archived mailbox'
+        # Archive-only case: Plan 1 + Archiving IS a sufficient retained license
+        $rec.Text | Should -Match 'Plan 1 \+ Archiving'
+        ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0 -Because 'the blocked variant replaces the generic base rec, which carries no archive warning'
+    }
+
+    It 'Fires the BLOCKED SHARED_MBX_CANDIDATE variant for a mailbox at/over the 50 GB unlicensed cap (pre-existing gap: gate had no upper bound)' {
+        # The original gate only required size > 100 MB -- a 60 GB distribution-shape
+        # mailbox got "free under 50 GB" conversion advice at full savings, factually
+        # wrong (unlicensed shared mailboxes are capped at 50 GB).
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 279
+        $ctx.AnnualCost = 114.96
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 1053
+        $ctx.MailboxSizeMB = 61440   # 60 GB
+        $ctx.HasAnyActivity = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+        $rec.Text | Should -Match '50 GB'
+        $rec.Text | Should -Not -Match 'free under 50 GB'
+        # cubic P2 (2026-07-16): Plan 1 + Archiving does NOT raise the 50 GB primary cap --
+        # only Plan 2 does. An oversize mailbox must never be offered Plan 1 + Archiving.
+        $rec.Text | Should -Match 'Plan 2'
+        $rec.Text | Should -Not -Match 'Plan 1 \+ Archiving' -Because 'Plan 1 + Archiving is insufficient for an over-50 GB primary mailbox (010''s RC7-corrected fact)'
+    }
+
+    It 'BLOCKED variant on an MDO-scoped mailbox nets the standalone MDO P1 in its reclaim prose (cubic P2: full-cost claim ignored the MDO entitlement)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 279
+        $ctx.AnnualCost = 114.96
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 1053
+        $ctx.MailboxSizeMB = 3934.4
+        $ctx.ArchiveStatus = 'Active'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoPolicyCoverage = 'AntiPhish:Default'
+        $ctx.HasAnyActivity = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        # 114.96 - 20.76 = 94.20 netted figure must appear in prose alongside the MDO option
+        $rec.Text | Should -Match '94[.,]20'
+        $rec.Text | Should -Match 'Defender for O365 P1'
+        $rec.Text | Should -Match 'MDO policy scope'
     }
 
     It 'Fires STALE_SIGNIN (not DORMANT) when interactive activity exists despite no sign-in' {
@@ -2672,6 +2762,329 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -Be 0
             $rec.Tier | Should -Be 2 -Because 'Tier 1 would make OutputWriter silently override Savings=0 to the full EUR457.20 annual cost'
+        }
+    }
+
+    Context 'Shared-mailbox-candidate enrichment (Bruno, 2026-07-16: receive-only never-signed-in mailbox)' {
+        # Real-tenant sample: "Apple ID" account -- Office 365 E1, no interactive sign-in
+        # on record ever, 0 sent / 10 received / Teams 0 / OneDrive 0 / SharePoint 0.
+        # The activity-detected branch correctly named "receive-only mail flow" as the
+        # cause but never offered the action it implies: conversion to a free shared
+        # mailbox (with a standalone MDO P1 add-on where MDO coverage must remain).
+
+        It 'Part A: receive-only UserMailbox below conversion thresholds gets the shared-mailbox option in text (Savings stays 0/Review)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.AnnualCost = 104.40
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 10
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'conversion to a shared mailbox'
+            $rec.Text | Should -Match 'free under 50 GB'
+            $rec.Text | Should -Match '104[.,]40' -Because 'the conditional reclaim figure belongs in prose, not the savings column (RC1 house pattern; separator is culture-dependent)'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+        }
+
+        It 'Part A: MDO-covered receive-only mailbox names the standalone MDO P1 requirement and the netted figure in prose' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.AnnualCost = 104.40
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 10
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoPolicyCoverage = 'AntiPhish:Default'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Defender for O365 P1'
+            # 104.40 - (1.73 * 12 = 20.76) = 83.64 netted, in prose only (separator is culture-dependent)
+            $rec.Text | Should -Match '83[.,]64'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'Part A: no conversion option when the mailbox is on litigation hold' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 10
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.IsLitigationHold = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'shared mailbox' -Because 'license removal on a held mailbox triggers the 30-day destruction timer (same guard class as 010/020/040)'
+        }
+
+        It 'Part A: no conversion option when an archive is active (archive requires the license)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 10
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.ArchiveStatus = 'Active'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'shared mailbox'
+        }
+
+        It 'Part A: no conversion option without a confirmed UserMailbox (MailboxType is EXO-sourced; empty means unverified)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 10
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'shared mailbox'
+        }
+
+        It 'Part B: full conversion-threshold match (receive>100, size>100MB) emits SHARED_MBX_CANDIDATE with full savings, replacing the generic rec' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Category | Should -Be 'Shared Mailbox Candidate'
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+            $rec.Savings | Should -Be 114.96
+            $rec.Text | Should -Match 'no interactive sign-in on record'
+            $rec.Text | Should -Match 'candidate for conversion to a shared mailbox'
+            ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 0 -Because 'the specific conversion rec replaces the generic activity-detected rec (mirrors 040''s sub-tag replacement)'
+        }
+
+        It 'Part B: MDO-covered match books the NETTED figure at Tier 2 (OutputWriter''s Tier-1 override would inflate it to full cost)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoPolicyCoverage = 'AntiPhish:Default'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            # 114.96 - 20.76 = 94.20 exactly ([decimal] comparison avoids FP drift)
+            $rec.Savings | Should -Be ([decimal]94.20)
+            $rec.Tier | Should -Be 2 -Because 'a rec whose prose promises a NETTED figure must be Tier 2 or OutputWriter books full AnnualCost (RC1 convention)'
+            $rec.Text | Should -Match 'Defender for O365 P1'
+        }
+
+        It 'Part B: archive-blocked match fires the BLOCKED variant (Savings=0/Review) instead of silently falling back (twin of 040''s cubic-P1 fix)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.ArchiveStatus = 'Active'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+            $rec.Text | Should -Match 'archive'
+            $rec.Text | Should -Not -Match 'free under 50 GB'
+        }
+
+        It 'Part B: oversize blocked variant offers Plan 2 only, never Plan 1 + Archiving (cubic P2 twin of 040''s fix)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 61440   # 60 GB
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Plan 2'
+            $rec.Text | Should -Not -Match 'Plan 1 \+ Archiving' -Because 'Plan 1 + Archiving is insufficient for an over-50 GB primary mailbox'
+        }
+
+        It 'Part B: MDO-scoped blocked variant nets the standalone MDO P1 in its reclaim prose (cubic P2 twin of 040''s fix)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.ArchiveStatus = 'Active'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoPolicyCoverage = 'AntiPhish:Default'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match '94[.,]20'
+            $rec.Text | Should -Match 'Defender for O365 P1'
+        }
+
+        It 'Part B: admin accounts are excluded from the conversion rec' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $true
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0
+        }
+    }
+
+    Context 'New-account grace period (Bruno, 2026-07-16: 33 days is too recent to flag as never used)' {
+        # Real-tenant trigger: a 31-account bulk-provisioning batch (all created
+        # 2026-06-12, all Entra ID P1 only) was flagged at full reclaim 33 days later.
+        # Three bands: <30d fully suppressed, 30-59d = ONBOARDING_WATCH (savings-0
+        # informational -- pure suppression would make a stalling provisioning wave
+        # invisible between audit runs), 60+d = normal assessment.
+
+        It 'Fires ONBOARDING_WATCH (savings 0) for an account 30-59 days old (real-tenant repro: 33 days)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-06-12'
+            $ctx.DaysSinceAccountCreated = 33
+            $ctx.AnnualCost = 76.92
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Category | Should -Be 'Onboarding Watch'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+            $rec.Text | Should -Match '33 days ago'
+            $rec.Text | Should -Match 'onboarding lag'
+            $rec.Text | Should -Match '60\+ days old'
+            ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 0
+        }
+
+        It 'Fully suppresses under 30 days old (provisioning lag is expected -- any finding is noise)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-06-17'
+            $ctx.DaysSinceAccountCreated = 29
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $results.Count | Should -Be 0
+        }
+
+        It 'Watch band starts at exactly 30 days (boundary)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-06-16'
+            $ctx.DaysSinceAccountCreated = 30
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1
+        }
+
+        It 'Fires the normal assessment at exactly 60 days old (watch band ends)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-05-16'
+            $ctx.DaysSinceAccountCreated = 60
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1
+            ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 0
+        }
+
+        It 'Watch band still applies at 59 days old (boundary)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-05-17'
+            $ctx.DaysSinceAccountCreated = 59
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1
+            ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 0
+        }
+
+        It 'Still fires the normal assessment when the creation date is unknown (bands only apply to a KNOWN young age)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = ''
+            $ctx.DaysSinceAccountCreated = ''
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1
+            ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 0
+        }
+
+        It 'Bands also cover the AUTOMATION_ACCOUNT pattern branch (a weeks-old service account may be mid-deployment)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_newthing@contoso.com'
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-06-20'
+            $ctx.DaysSinceAccountCreated = 25
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $results.Count | Should -Be 0
+        }
+
+        It 'ONBOARDING_WATCH suppresses downstream money findings exactly like NEVER_SIGNED_IN does (cubic P2: EXO_SHELFWARE co-fired full reclaim on a 33-day-old account)' {
+            # 275-StandaloneExoShelfware defers to NEVER_SIGNED_IN, but the watch band emits
+            # ONBOARDING_WATCH instead -- without the mirrored guard, a 30-59d standalone-EXO
+            # account with zero email got a Tier-1 full-cost reclaim co-fire (OutputWriter's
+            # Tier-1 override books full AnnualCost) under a savings-free watch primary.
+            $s275 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-06-12'
+            $ctx.DaysSinceAccountCreated = 33
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.LicenseFriendly = 'Exchange Online (Plan 1)'
+            $ctx.AnnualCost = 48.72
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.EmailRead = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext, $s275) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1
+            ($results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }).Count | Should -Be 0 -Because 'a graced account must not receive full-reclaim money findings any more than a NEVER_SIGNED_IN one would'
+        }
+
+        It 'ONBOARDING_WATCH sits above the whole informational band so it never wins primary over a co-fired finding (cubic P2)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-06-12'
+            $ctx.DaysSinceAccountCreated = 33
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' } | Select-Object -First 1
+            $rec.Priority | Should -Be 9999 -Because 'at 274 it outranked co-fired findings in the 275-285 band for the primary category slot'
         }
     }
 }

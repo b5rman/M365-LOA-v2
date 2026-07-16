@@ -89,7 +89,11 @@ function Build-UserContext {
             # consistency with the sign-in age below and for deterministic tests.
             $createdDt = [datetime]::Parse([string]$createdRaw, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
             $ctx.AccountCreatedDate = $createdDt.ToString('yyyy-MM-dd')
-            $ctx.DaysSinceAccountCreated = [int]($Now - $createdDt).TotalDays
+            # Floor, not [int]-cast: PowerShell's [int] on a double ROUNDS (banker's
+            # rounding), so an account 59.5-59.99 days old read as 60 and left 030's
+            # 60-day new-account grace window up to ~12 hours early (cubic P3,
+            # 2026-07-16). "N days old" means N FULL elapsed days.
+            $ctx.DaysSinceAccountCreated = [int][math]::Floor(($Now - $createdDt).TotalDays)
         } catch {
             Write-Log "  [$upn] Failed to parse CreatedDateTime value '$createdRaw'" -Level WARN -ErrorRecord $_
             $ctx.AccountCreatedDate = ""

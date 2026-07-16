@@ -543,7 +543,81 @@ App registration\
 
 ## Version
 
-Current: **v0.9.39**
+Current: **v0.9.42**
+
+### v0.9.42 — Remediation plan: Business Premium consolidation step names its add-ons
+
+The "Consolidate add-ons to Business Premium" package's step read "map the
+Business Standard + security add-on stack to Microsoft 365 Business Premium",
+which was easy to misread as involving the Microsoft Defender Suite for
+Business Premium add-on (a product that *requires* a Business Premium base and
+cannot sit on Basic/Standard — a fact the same users' assessment cards state
+in a different context). The step and prerequisite now name what the package
+actually consolidates: standalone SKUs that Business Premium already covers
+(Entra ID P1, Intune) stacked next to Business Standard — and the step
+explicitly retains any uncovered add-ons the per-user assessment names as
+separate cost on top of Business Premium (the E5-grade Defender Suite /
+Purview Suite for Business bundles), matching the scenario's own coverage
+logic.
+
+### v0.9.41 — Never Signed In: new-account grace period + Onboarding Watch
+
+An account under 60 days old with no sign-in yet is normal onboarding lag,
+not license waste — but the Never Signed In assessment flagged it at full
+reclaim (the triggering real case: a 31-account bulk-provisioning batch, all
+created the same day, flagged 33 days later). Three age bands now apply, to
+every branch including the automation-account pattern (a weeks-old service
+account may still be mid-deployment):
+
+- **Under 30 days**: no finding at all — provisioning lag is expected.
+- **30–59 days**: a new savings-free **Onboarding Watch** finding (own
+  heatmap tile) — a month of provisioned-but-untouched licenses is worth a
+  "is the rollout on track?" conversation while there is still time to true
+  down, and pure suppression would make a stalling provisioning wave
+  invisible between audit runs. It never books savings and never enters the
+  remediation plan; it is a watch list, not a work list.
+- **60+ days**: the full Never Signed In assessment, unchanged.
+
+The bands only apply when the account's creation date is actually known; an
+unknown creation date keeps the existing ambiguous-wording treatment. The
+day count itself now floors partial days instead of rounding (an account
+59.5 days old previously read as 60 and left the grace window half a day
+early).
+
+### v0.9.40 — Receive-only never-signed-in mailboxes get the shared-mailbox conversion option
+
+A licensed account with no interactive sign-in on record whose only measured
+activity is receiving mail (0 sent, N received, zero Teams/OneDrive/SharePoint,
+no app usage) behaves like a receive-only endpoint — the assessment previously
+named "receive-only mail flow" as the cause but never offered the action it
+implies. The Never Signed In assessment now surfaces conversion to a shared
+mailbox (free under 50 GB, primary SMTP and aliases preserved) with the
+conditional reclaim figure in prose, and — when the mailbox sits in Defender
+for Office 365 policy scope — the standalone MDO P1 add-on required to keep
+that protection, with the netted figure. When the account also meets the full
+conversion thresholds the Dormant scenario already uses (over 100 received,
+over 100 MB retained), it gets the same Shared Mailbox Candidate finding with
+booked savings that dormant accounts get — a never-signed-in account is an even
+stronger conversion signal, so only dormant users receiving it was a gap.
+Guards mirror the established license-removal classes: litigation hold and
+admin accounts are excluded, and the mailbox shape must be Exchange-verified.
+A mailbox that matches the conversion shape but carries an in-place archive
+or sits at/over the 50 GB unlicensed shared-mailbox cap gets a blocked-variant
+assessment that names the blocker and presents a blocker-specific
+retain-a-license option instead of the free-conversion path — never a silent
+full-cost reclaim. The retained license depends on the blocker: an archive
+alone can be kept with Exchange Online Plan 2 or Plan 1 + Archiving, but an
+over-50 GB primary mailbox requires Plan 2 (Plan 1 + Archiving adds archive
+capacity only and does not raise the 50 GB primary cap). When the mailbox is
+in Defender for Office 365 policy scope, the reclaim figures are presented
+MDO-aware (keep a standalone MDO P1 for the netted figure, or exclude from
+MDO scope for the full figure) rather than as an unconditional full cost. Two fixes landed alongside in the
+Dormant scenario's own Shared Mailbox Candidate finding: the MDO-covered leg
+now reports its netted savings figure correctly in the CSV (it previously
+booked the full license cost, contradicting its own text), and archived or
+over-cap mailboxes get the same blocked-variant treatment there (the old gate
+had no archive check and no 50 GB upper bound, so a 60 GB mailbox could be
+told conversion was "free under 50 GB").
 
 ### v0.9.39 — Remediation plan: centered filter + select-all checkbox
 

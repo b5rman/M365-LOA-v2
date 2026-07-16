@@ -233,13 +233,71 @@
         # without this guard a workload-active user (Teams/OD usage, receive-only mailbox
         # shape) would get a contradictory SHARED_MBX_CANDIDATE conversion rec with full
         # AnnualCost savings on top of the STALE_SIGNIN hygiene-review rec.
-        if (-not $hasSubTag -and -not $hasInteractiveActivity -and
+        # Shape first, blockers second (2026-07-16, restructured after cubic's P1 on the
+        # first draft): a plain archive gate inside the if-condition silently dropped an
+        # archived distribution-shape mailbox into the generic DORMANT fallback -- Tier 1,
+        # full savings, High confidence, no archive mention. The blocked variant below
+        # names the blocker instead (010's DISABLED_SHARED_MAILBOX archive/size-branch
+        # precedent). Archive is the RC3 two-field check; the 50 GB cap closes a
+        # pre-existing gap (the gate had no upper bound, so a 60 GB mailbox got "free
+        # under 50 GB" advice -- unlicensed shared mailboxes are capped at 50 GB).
+        $sharedMbxShape = (-not $hasSubTag -and -not $hasInteractiveActivity -and
             $ctx.MailboxType -eq 'UserMailbox' -and
             -not $ctx.IsAdmin -and
             -not $ctx.IsLitigationHold -and
             $ctx.EmailSend -eq 0 -and
             [int]$ctx.EmailReceive -gt 100 -and
-            [decimal]$ctx.MailboxSizeMB -gt 100) {
+            [decimal]$ctx.MailboxSizeMB -gt 100)
+        $sharedMbxArchiveBlocked = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
+        $sharedMbxOversize = [decimal]$ctx.MailboxSizeMB -ge 51200
+
+        if ($sharedMbxShape -and ($sharedMbxArchiveBlocked -or $sharedMbxOversize)) {
+            # Blocked variant: the conversion opportunity exists but the free path does not.
+            # Savings=0/Review -- the realistic net depends on whether the archive/content
+            # must be retained (RC1: an unconfirmed premise is prose money, not booked money).
+            # cubic P2 x2 (2026-07-16): (a) the retained license is blocker-specific -- Plan 1
+            # + Archiving adds ARCHIVE capacity only and does NOT raise the 50 GB primary cap
+            # (010's RC7-corrected fact: the 50->100 GB shared-mailbox bump is tied to Plan 2
+            # or an E3/E5 suite), so an oversize mailbox is only ever offered Plan 2; (b) an
+            # MDO-scoped mailbox cannot free the FULL cost -- mirror the unblocked branch's
+            # MDO-aware alternatives (keep standalone MDO P1 = netted figure, or exclude from
+            # MDO scope = full figure).
+            $hasSubTag = $true
+            $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+            $mbDisplay = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }
+            $blockerParts = [System.Collections.Generic.List[string]]::new()
+            if ($sharedMbxArchiveBlocked) { [void]$blockerParts.Add("the mailbox has an in-place archive (an unlicensed shared mailbox cannot keep an archive)") }
+            if ($sharedMbxOversize) { [void]$blockerParts.Add("the mailbox is at or over the 50 GB unlicensed shared-mailbox cap") }
+            $retainedLicense = if ($sharedMbxOversize -and $sharedMbxArchiveBlocked) {
+                "an Exchange Online Plan 2 license to keep both the archive and the primary-mailbox capacity entitlement (Plan 1 plus the Archiving add-on does not raise the 50 GB primary cap)"
+            } elseif ($sharedMbxOversize) {
+                "an Exchange Online Plan 2 license to keep the primary-mailbox capacity entitlement (Plan 1 plus the Archiving add-on does not raise the 50 GB primary cap)"
+            } else {
+                "an Exchange Online Plan 2 (or Plan 1 + Archiving add-on) license to keep the archive entitlement"
+            }
+            $mdoP1CostB   = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+            $mdoP1AnnualB = [math]::Round($mdoP1CostB * 12, 2)
+            if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1AnnualB -gt 0) {
+                $rawNetB = [math]::Round($ctx.AnnualCost - $mdoP1AnnualB, 2)
+                $netB = if ($rawNetB -lt [decimal]0) { [decimal]0 } else { $rawNetB }
+                $reclaimOption = "if not, conversion while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1AnnualB.ToString('N2'))/yr, so the MDO policy remains enforceable) would free approximately $([char]0x20AC)$($netB.ToString('N2'))/yr, or excluding the mailbox from MDO policy scope would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                $mdoRetainNote = " Note: the retain-an-Exchange-license path also requires a standalone Defender for O365 P1 add-on while the mailbox remains in MDO policy scope."
+            } else {
+                $reclaimOption = "if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                $mdoRetainNote = ""
+            }
+            $rec2 = [Recommendation]::new()
+            $rec2.Tag      = 'SHARED_MBX_CANDIDATE'
+            $rec2.Category = 'Shared Mailbox Candidate'
+            $rec2.Priority = 42
+            $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Options: review whether the retained content is still required ($reclaimOption), or convert while retaining $retainedLicense.$mdoRetainNote"
+            $rec2.Savings    = 0
+            $rec2.Confidence = 'Review'
+            $rec2.Tier       = 2
+            $results.Add($rec2)
+        }
+
+        if ($sharedMbxShape -and -not $sharedMbxArchiveBlocked -and -not $sharedMbxOversize) {
             $hasSubTag = $true
             # Use explicit [decimal] to avoid double-precision FP drift on the subtraction
             # downstream (114.96 - 20.76 must equal 94.20 exactly, not 93.999...).
@@ -250,7 +308,6 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag      = 'SHARED_MBX_CANDIDATE'
             $rec2.Category = 'Shared Mailbox Candidate'
-            $rec2.Tier     = 1
             $rec2.Priority = 42
             if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
                 # Use [decimal] floor-at-zero rather than [math]::Max(0, ...) -- the
@@ -261,10 +318,17 @@
                 $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr."
                 $rec2.Savings    = $netSavings
                 $rec2.Confidence = 'High'
+                # Tier 2, NOT 1 (2026-07-16 fix): this branch books a NETTED figure --
+                # OutputWriter's Tier-1 override would silently replace it with the full
+                # AnnualCost in the CSV, contradicting the prose (RC1 convention; same
+                # reclassification as 010's MDO-swap and 125's alt-stack branches).
+                $rec2.Tier       = 2
             } else {
                 $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
                 $rec2.Savings    = $ctx.AnnualCost
                 $rec2.Confidence = 'High'
+                # Tier 1: Savings == full AnnualCost here, so the override is numerically neutral.
+                $rec2.Tier       = 1
             }
             $results.Add($rec2)
         }

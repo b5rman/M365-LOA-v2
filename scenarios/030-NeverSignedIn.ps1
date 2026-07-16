@@ -23,6 +23,41 @@
         # so a missing interactive sign-in record is by design, not a license-waste signal.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
+        # New-account grace period (Bruno, 2026-07-16): an account under 60 days old with
+        # no sign-in yet is normal onboarding lag, not license waste -- the triggering
+        # real-tenant case was a 31-account bulk-provisioning batch (all created the same
+        # day, all Entra ID P1 only, 33 days before the run) flagged at full reclaim.
+        # Three bands, applying to every branch incl. the AUTOMATION_ACCOUNT pattern (a
+        # weeks-old service account may still be mid-deployment):
+        #   - under 30 days: fully suppressed -- provisioning lag is expected, any finding
+        #     is noise (sibling precedent: 271-NeverActivated's 14-day grace)
+        #   - 30-59 days: ONBOARDING_WATCH, a savings-0 informational finding -- a month
+        #     of provisioned-but-untouched licenses is worth a "is the rollout on track?"
+        #     conversation while there is still time to true down, and pure suppression
+        #     would make the account invisible ('No Findings') between audit runs
+        #   - 60+ days: normal Never Signed In assessment below
+        # Only applies when the creation date is actually known -- an unknown date keeps
+        # the existing ambiguous-wording treatment.
+        if ("$($ctx.DaysSinceAccountCreated)" -match '^\d+$') {
+            $createdDays = [int]$ctx.DaysSinceAccountCreated
+            if ($createdDays -lt 30) { return $null }
+            if ($createdDays -lt 60) {
+                $watch = [Recommendation]::new()
+                $watch.Tag        = 'ONBOARDING_WATCH'
+                $watch.Category   = 'Onboarding Watch'
+                # 9999, NOT the 270-285 informational band (cubic P2): at 274 the watch
+                # outranked co-fired findings in the 275-285 band for the primary-category
+                # slot (e.g. a hypothetical EXO_SHELFWARE at 275 -- now also suppressed via
+                # the mirrored deference guards, but the priority must not rely on that).
+                $watch.Priority   = 9999
+                $watch.Text       = "Account was created $createdDays days ago (created $($ctx.AccountCreatedDate)) and has not signed in yet. This is likely onboarding lag rather than license waste -- review whether the rollout for this account is on track. The account will be assessed for reclaim once it is 60+ days old. Annual license cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                $watch.Savings    = 0
+                $watch.Confidence = 'Review'
+                $watch.Tier       = 2
+                return @($watch)
+            }
+        }
+
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         # Policy dependency note (CA/MDO) -- compact form. Only include the "(Entra P1 /
@@ -84,6 +119,121 @@
             $activityStr = $activityDetails -join ', '
             # Full workload summary for consultant reference
             $wlSummary = " Workload activity (last ${rpd}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
+
+            # -- Shared-mailbox-candidate shape (2026-07-16, real-tenant "Apple ID" finding) --
+            # A never-signed-in account whose ONLY activity is receiving mail (0 sent, N
+            # received, zero Teams/OneDrive/SharePoint, no app usage) behaves like a
+            # receive-only endpoint: the realistic action is conversion to a shared mailbox
+            # (free under 50 GB, SMTP preserved), not just "review account usage".
+            # MailboxType is EXO-sourced (SkuInventory populates LkpMailboxType only when
+            # EXO connected), so 'UserMailbox' here also guarantees IsLitigationHold /
+            # ArchiveStatus reflect real data, not -SkipEXO defaults.
+            # Blockers (same guard classes as 010/020/040): litigation hold (license removal
+            # starts the 30-day destruction timer), active/provisioned archive (archive
+            # requires the license), mailbox at/over the 50 GB unlicensed cap.
+            # Shape first, blockers second (mirrors 040's structure after cubic's P1 on the
+            # first draft): archive / 50 GB-cap blockers get a named blocked variant at the
+            # full-threshold tier rather than a silent fallback.
+            $isReceiveOnlyShape = ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and
+                                   $ctx.TeamsTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
+                                   -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
+                                   $ctx.MailboxType -eq 'UserMailbox' -and
+                                   -not $ctx.IsAdmin -and
+                                   -not $ctx.IsLitigationHold)
+            $rcvArchiveBlocked = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
+            $rcvOversize = [decimal]$ctx.MailboxSizeMB -ge 51200
+            $mdoP1Cost   = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+            $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
+
+            if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100 -and
+                ($rcvArchiveBlocked -or $rcvOversize)) {
+                # Blocked variant (twin of 040's): the conversion opportunity exists but the
+                # free path does not -- name the blocker, keep money in prose (RC1).
+                # cubic P2 x2 (2026-07-16, twins of 040's fix): the retained license is
+                # blocker-specific (Plan 1 + Archiving does not raise the 50 GB primary cap;
+                # oversize gets Plan 2 only), and an MDO-scoped mailbox gets the MDO-aware
+                # reclaim alternatives instead of an overstated full-cost figure.
+                $mbDisplay = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }
+                $blockerParts = [System.Collections.Generic.List[string]]::new()
+                if ($rcvArchiveBlocked) { [void]$blockerParts.Add("the mailbox has an in-place archive (an unlicensed shared mailbox cannot keep an archive)") }
+                if ($rcvOversize) { [void]$blockerParts.Add("the mailbox is at or over the 50 GB unlicensed shared-mailbox cap") }
+                $retainedLicense = if ($rcvOversize -and $rcvArchiveBlocked) {
+                    "an Exchange Online Plan 2 license to keep both the archive and the primary-mailbox capacity entitlement (Plan 1 plus the Archiving add-on does not raise the 50 GB primary cap)"
+                } elseif ($rcvOversize) {
+                    "an Exchange Online Plan 2 license to keep the primary-mailbox capacity entitlement (Plan 1 plus the Archiving add-on does not raise the 50 GB primary cap)"
+                } else {
+                    "an Exchange Online Plan 2 (or Plan 1 + Archiving add-on) license to keep the archive entitlement"
+                }
+                if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
+                    $rawNetB = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
+                    $netB = if ($rawNetB -lt [decimal]0) { [decimal]0 } else { $rawNetB }
+                    $reclaimOption = "if not, conversion while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr, so the MDO policy remains enforceable) would free approximately $([char]0x20AC)$($netB.ToString('N2'))/yr, or excluding the mailbox from MDO policy scope would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                    $mdoRetainNote = " Note: the retain-an-Exchange-license path also requires a standalone Defender for O365 P1 add-on while the mailbox remains in MDO policy scope."
+                } else {
+                    $reclaimOption = "if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                    $mdoRetainNote = ""
+                }
+                $rec = [Recommendation]::new()
+                $rec.Tag      = 'SHARED_MBX_CANDIDATE'
+                $rec.Category = 'Shared Mailbox Candidate'
+                $rec.Priority = 42
+                $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Options: review whether the retained content is still required ($reclaimOption), or convert while retaining $retainedLicense.$mdoRetainNote"
+                $rec.Savings    = 0
+                $rec.Confidence = 'Review'
+                $rec.Tier       = 2
+                $results.Add($rec)
+                return $results.ToArray()
+            }
+
+            if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100) {
+                # Full conversion thresholds met (mirrors 040-Dormant's SHARED_MBX_CANDIDATE
+                # gates: meaningful inbound flow + retained content) -- emit the specific
+                # conversion rec INSTEAD of the generic activity rec, exactly as 040's
+                # sub-tag replaces its base DORMANT rec. 030 and 040 are mutually exclusive
+                # (no sign-in record vs. dormant-with-record), so the shared Priority 42 and
+                # tag never collide on one user.
+                $mbDisplay = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }
+                $rec = [Recommendation]::new()
+                $rec.Tag      = 'SHARED_MBX_CANDIDATE'
+                $rec.Category = 'Shared Mailbox Candidate'
+                $rec.Priority = 42
+                if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
+                    # [decimal] floor-at-zero rather than [math]::Max(0, ...) -- the int 0
+                    # literal would bind Math.Max(Int32,Int32) and truncate the decimal.
+                    $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
+                    $netSavings = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr."
+                    $rec.Savings    = $netSavings
+                    $rec.Confidence = 'High'
+                    # Tier 2: NETTED figure -- OutputWriter's Tier-1 override would replace
+                    # it with full AnnualCost in the CSV (RC1 convention; 040's twin branch
+                    # fixed the same way 2026-07-16).
+                    $rec.Tier       = 2
+                } else {
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
+                    $rec.Savings    = $ctx.AnnualCost
+                    $rec.Confidence = 'High'
+                    # Tier 1: Savings == full AnnualCost, so the override is numerically neutral.
+                    $rec.Tier       = 1
+                }
+                $results.Add($rec)
+                return $results.ToArray()
+            }
+
+            # Below the conversion thresholds (or shape not fully confirmed): keep the
+            # hedged generic rec, but when the receive-only shape holds, name the
+            # conversion option in prose -- figures stay OUT of the savings column
+            # (RC1 house pattern: an unconfirmed premise is prose money, not booked money).
+            $sharedMbxNote = ""
+            if ($isReceiveOnlyShape -and -not $rcvArchiveBlocked -and -not $rcvOversize -and $ctx.AnnualCost -gt 0) {
+                $sharedMbxNote = " The receive-only profile (0 sent, $([int]$ctx.EmailReceive) received, no other workload activity) matches a mailbox used only to receive mail -- consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr)."
+                if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
+                    $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
+                    $netProse = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
+                    $sharedMbxNote += " Note: the mailbox is in MDO policy scope -- a converted shared mailbox keeps that protection only with a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr), netting approximately $([char]0x20AC)$($netProse.ToString('N2'))/yr."
+                }
+            }
+
             $rec = [Recommendation]::new()
             # RC7 ordinal 17: signInActivity does NOT age out on any retention clock (per
             # Microsoft Learn, and per this same file's own corrected comment on the flat
@@ -91,7 +241,7 @@
             # sign-in record are non-interactive access (SMTP AUTH, delegated or app-only
             # access) or receive-only mail flow, neither of which requires an interactive
             # sign-in at all.
-            $rec.Text = "No interactive sign-in on record, however activity was detected in $reportPeriod ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in. Review account usage.$wlSummary"
+            $rec.Text = "No interactive sign-in on record, however activity was detected in $reportPeriod ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in.$sharedMbxNote Review account usage.$wlSummary"
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             # Real-tenant audit finding (2026-07-12): this branch deliberately books
