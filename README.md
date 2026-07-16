@@ -543,7 +543,19 @@ App registration\
 
 ## Version
 
-Current: **v0.9.40**
+Current: **v0.9.41**
+
+### v0.9.41 — Never Signed In: 60-day new-account grace period
+
+An account under 60 days old with no sign-in yet is normal onboarding lag,
+not license waste — but the Never Signed In assessment flagged it at full
+reclaim (the triggering real case: a 31-account bulk-provisioning batch, all
+created the same day, flagged 33 days later). Accounts younger than 60 days
+are now skipped entirely (all branches, including the automation-account
+pattern — a weeks-old service account may still be mid-deployment) and picked
+up by the next audit run once they cross the threshold. The grace only
+applies when the account's creation date is actually known; an unknown
+creation date keeps the existing ambiguous-wording treatment.
 
 ### v0.9.40 — Receive-only never-signed-in mailboxes get the shared-mailbox conversion option
 

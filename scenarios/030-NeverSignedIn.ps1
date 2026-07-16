@@ -23,6 +23,17 @@
         # so a missing interactive sign-in record is by design, not a license-waste signal.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
+        # New-account grace period (Bruno, 2026-07-16): an account under 60 days old with
+        # no sign-in yet is normal onboarding lag, not license waste -- the triggering
+        # real-tenant case was a 31-account bulk-provisioning batch (all created the same
+        # day, all Entra ID P1 only, 33 days before the run) flagged at full reclaim.
+        # Applies to every branch incl. the AUTOMATION_ACCOUNT pattern (a weeks-old service
+        # account may still be mid-deployment); the next audit run picks the account up
+        # once it crosses 60 days. Only suppresses when the creation date is actually
+        # known -- an unknown date keeps the existing ambiguous-wording treatment.
+        # (Sibling precedent: 271-NeverActivated's 14-day license-assignment grace.)
+        if ("$($ctx.DaysSinceAccountCreated)" -match '^\d+$' -and [int]$ctx.DaysSinceAccountCreated -lt 60) { return $null }
+
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         # Policy dependency note (CA/MDO) -- compact form. Only include the "(Entra P1 /

@@ -2840,6 +2840,63 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0
         }
     }
+
+    Context 'New-account grace period (Bruno, 2026-07-16: 33 days is too recent to flag as never used)' {
+        # Real-tenant trigger: a 31-account bulk-provisioning batch (all created
+        # 2026-06-12, all Entra ID P1 only) was flagged at full reclaim 33 days later.
+        # An account under 60 days old with no sign-in yet is normal onboarding lag.
+
+        It 'Suppresses NEVER_SIGNED_IN entirely for an account under 60 days old (real-tenant repro: 33 days)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-06-12'
+            $ctx.DaysSinceAccountCreated = 33
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $results.Count | Should -Be 0
+        }
+
+        It 'Fires normally at exactly 60 days old (grace boundary)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-05-16'
+            $ctx.DaysSinceAccountCreated = 60
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1
+        }
+
+        It 'Suppresses at 59 days old (grace boundary)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-05-17'
+            $ctx.DaysSinceAccountCreated = 59
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $results.Count | Should -Be 0
+        }
+
+        It 'Still fires when the creation date is unknown (grace only applies to a KNOWN young age)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = ''
+            $ctx.DaysSinceAccountCreated = ''
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1
+        }
+
+        It 'Grace also suppresses the AUTOMATION_ACCOUNT pattern branch (a weeks-old service account may be mid-deployment)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_newthing@contoso.com'
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.AccountCreatedDate = '2026-06-20'
+            $ctx.DaysSinceAccountCreated = 25
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $results.Count | Should -Be 0
+        }
+    }
 }
 
 # ============================================================
