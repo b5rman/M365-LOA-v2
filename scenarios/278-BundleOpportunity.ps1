@@ -38,6 +38,16 @@
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
+        # Batch 2 (co-held disclosure): Business Standard's bundled apps are Apps for
+        # BUSINESS (O365_BUSINESS in its suiteIncludes) -- consolidating an Apps for
+        # Enterprise (OFFICESUBSCRIPTION) holder into it is the same capability downgrade
+        # 190-Arbitrage's APPS_ARBITRAGE covers with a Learn-verified SCA caveat; reuse
+        # the shared clause. O365_BUSINESS/SMB_BUSINESS holders already have Apps for
+        # Business, so no caveat applies to them.
+        $appsScaNote = if ($appSku -eq 'OFFICESUBSCRIPTION') {
+            " Note: Business Standard provides Apps for Business rather than Apps for Enterprise -- $(Get-AppsForBusinessScaNote)"
+        } else { "" }
+
         # -- Path 1: Exchange Kiosk + Apps -> Business Standard --
         $hasKiosk = @($ctx.SkuList | Where-Object { $_ -eq "EXCHANGEDESKLESS" }).Count -gt 0
         if ($hasKiosk) {
@@ -57,7 +67,7 @@
                 $bizStdQuotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('M365_BUSINESS_STANDARD')
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BUNDLE_OPPORTUNITY'
-                $rec.Text = "Exchange Kiosk ($([char]0x20AC)$($kioskPrice.ToString('N2'))/mo) + $appName ($([char]0x20AC)$($appCost.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into M365 Business Standard ($([char]0x20AC)$($bizStdPrice.ToString('N2'))/mo) saves $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annualSavings.ToString('N2'))/yr) and upgrades the mailbox from 2 GB to $bizStdQuotaGB GB with 1 TB OneDrive included. Note: Business SKUs limited to 300-seat tenants."
+                $rec.Text = "Exchange Kiosk ($([char]0x20AC)$($kioskPrice.ToString('N2'))/mo) + $appName ($([char]0x20AC)$($appCost.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into M365 Business Standard ($([char]0x20AC)$($bizStdPrice.ToString('N2'))/mo) saves $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annualSavings.ToString('N2'))/yr) and upgrades the mailbox from 2 GB to $bizStdQuotaGB GB with 1 TB OneDrive included. Note: Business SKUs limited to 300-seat tenants.$appsScaNote"
                 $rec.Savings = $annualSavings; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }
@@ -79,7 +89,7 @@
                 $appName = Resolve-SkuFriendlyName $appSku
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BUNDLE_OPPORTUNITY'
-                $rec.Text = "Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) + $appName ($([char]0x20AC)$($appCost.ToString('N2'))/mo) = $([char]0x20AC)$($combined.ToString('N2'))/mo. Consolidating into M365 Business Standard ($([char]0x20AC)$($bizStdPrice.ToString('N2'))/mo) saves $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr) and includes Teams + 1 TB OneDrive. Note: Business SKUs limited to 300-seat tenants."
+                $rec.Text = "Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) + $appName ($([char]0x20AC)$($appCost.ToString('N2'))/mo) = $([char]0x20AC)$($combined.ToString('N2'))/mo. Consolidating into M365 Business Standard ($([char]0x20AC)$($bizStdPrice.ToString('N2'))/mo) saves $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr) and includes Teams + 1 TB OneDrive. Note: Business SKUs limited to 300-seat tenants.$appsScaNote"
                 $rec.Savings = $annSavings; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }

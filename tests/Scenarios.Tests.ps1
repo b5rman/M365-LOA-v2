@@ -8850,6 +8850,16 @@ Describe 'Scenario evaluation -- 190-Arbitrage (audit-fix regressions)' {
         $results = Invoke-Scenarios -Scenarios @($script:s190fix) -Context $ctx -TenantContext $script:tenant190fix
         ($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }) | Should -BeNullOrEmpty
     }
+
+    It 'Batch 2b: APPS_ARBITRAGE caveat is byte-identical after the Get-AppsForBusinessScaNote extraction' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('OFFICESUBSCRIPTION')
+        $ctx.IsAdmin = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s190fix) -Context $ctx -TenantContext $script:tenant190fix
+        $rec = $results | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text.Contains('at a lower price, though Apps for Business lacks Shared Computer Activation and a few advanced Excel/virtualization features -- verify no RDS/VDI/shared-computer deployment depends on this before downgrading. Potential savings:') | Should -BeTrue
+    }
 }
 
 # ------------------------------------------------------------
@@ -13725,6 +13735,26 @@ Describe 'Review 2026-07 -- 278/279 bundle-vs-standalone collision (S3)' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'F3 or O365 E1'
         $rec.Text | Should -Not -Match 'Business Basic'
+    }
+
+    It 'Batch 2b: OFFICESUBSCRIPTION consolidation into Business Standard carries the Apps-for-Business SCA caveat' {
+        $ctx = New-BundleCollisionCtx
+        $tenant = New-BundleCollisionTenant -Consumed 50
+        $results = Invoke-Scenarios -Scenarios @($script:c278) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Shared Computer Activation'
+        $rec.Text | Should -Match 'Apps for Business rather than Apps for Enterprise'
+    }
+
+    It 'Batch 2b: O365_BUSINESS (already Apps for Business) consolidation carries no SCA caveat' {
+        $ctx = New-BundleCollisionCtx
+        $ctx.SkuList = @('EXCHANGESTANDARD', 'O365_BUSINESS')
+        $tenant = New-BundleCollisionTenant -Consumed 50
+        $results = Invoke-Scenarios -Scenarios @($script:c278) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'Shared Computer Activation'
     }
 }
 

@@ -395,6 +395,30 @@ function Get-TeamsDependentAddonNote {
     return " Note: this account also holds $names -- these standalone add-ons require a Teams-capable base license, which the proposed target does not provide; verify how they would be re-based (or whether they should be reviewed separately) before any change."
 }
 
+function Get-AppsForBusinessScaNote {
+    <#
+    .SYNOPSIS
+        Single source of truth for the Apps-for-Business capability caveat (Shared
+        Computer Activation + advanced Excel/virtualization features) on any assessment
+        whose target replaces Apps for Enterprise (OFFICESUBSCRIPTION) with Apps for
+        Business -- 190-Arbitrage's APPS_ARBITRAGE swap and 278-BundleOpportunity's
+        Business Standard consolidation (Business Standard bundles O365_BUSINESS / Apps
+        for Business).
+    .DESCRIPTION
+        Extracted verbatim from 190-Arbitrage.ps1's APPS_ARBITRAGE rec text (Batch 2,
+        2026-07-17) so the call sites can never drift. NOTE: 190's E3_TO_BP branch
+        deliberately does NOT use this caveat -- per Microsoft Learn (overview-shared-
+        computer-activation), Business Premium is the one Business plan that RETAINS
+        Shared Computer Activation (RC7 ordinal 68) -- do not "DRY" that branch into
+        this helper.
+    .OUTPUTS
+        string: the caveat clause, no leading/trailing space, ending with a period.
+        Callers own gating and surrounding punctuation.
+    #>
+    param()
+    return "Apps for Business lacks Shared Computer Activation and a few advanced Excel/virtualization features -- verify no RDS/VDI/shared-computer deployment depends on this before downgrading."
+}
+
 function Get-CopilotActiveApps {
     <#
     .SYNOPSIS
@@ -1742,6 +1766,7 @@ Export-ModuleMember -Function @(
     'Get-StandaloneAppsSkus',
     'Get-StandaloneEntraP1Note',
     'Get-TeamsDependentAddonNote',
+    'Get-AppsForBusinessScaNote',
     'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',
     'Get-CombinedArbitrageSeats',

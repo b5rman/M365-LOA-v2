@@ -1802,3 +1802,9 @@ Describe 'Get-TeamsDependentAddonNote (Batch 2 co-held disclosure)' {
         Get-TeamsDependentAddonNote -SkuList @('MCOEV') -SkuData @{} | Should -Be ''
     }
 }
+
+Describe 'Get-AppsForBusinessScaNote (Batch 2 DRY extraction from 190-Arbitrage)' {
+    It 'Returns the exact Learn-verified SCA caveat clause, byte-identical to the pre-extraction 190 text' {
+        Get-AppsForBusinessScaNote | Should -Be 'Apps for Business lacks Shared Computer Activation and a few advanced Excel/virtualization features -- verify no RDS/VDI/shared-computer deployment depends on this before downgrading.'
+    }
+}
