@@ -45,6 +45,11 @@
 
         if (-not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile)) {
             $stdSku   = ($ctx.SkuList | Where-Object { $_ -in $businessStandardSkus } | Select-Object -First 1)
+            # cubic r4 P1 (single-claimant, PR #49 convention): when 070 already claimed
+            # the Standard seat itself (covered by a bigger co-held suite), its full-cost
+            # removal claim owns this seat -- a downgrade delta here would double-book the
+            # euros and contradict the duplicate finding's advice.
+            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $stdSku) { return $null }
             # RC4: a no-Teams (EEA-unbundled) Business Standard holder must be downgraded to
             # no-Teams Business Basic, not the with-Teams O365_BUSINESS_ESSENTIALS.
             $noTeamsStd = $tenant.SkuData.BusinessStandardNoTeamsSkus

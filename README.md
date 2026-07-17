@@ -597,10 +597,13 @@ than asserted:
   workloads that would survive suite removal because another held license
   supplies them independently.
 - **Business Downgrade (145) / Never Activated (271)**: when the proposed
-  Business Basic target is already assigned alongside the Standard seat, the
+  Business Basic target is already assigned alongside the subject seat, the
   card says so — and reconciles with the Duplicate Detection finding as two
-  alternative resolutions of the same overlap, stating both the conservative
-  Standard-to-Basic delta and the full-Standard-cost outcome.
+  alternative resolutions of the same overlap. The Business Downgrade card
+  states both the conservative Standard-to-Basic delta and the full Standard
+  cost freed by removing the Standard seat outright; the Never Activated card
+  states the cost freed by removing the desktop-bearing seat and demotes to
+  Review confidence so a human resolves the overlap.
 - **Never Signed In (030)**: accounts created from 2021 onward drop the
   April-2020 sign-in-tracking explainer (confusing trivia on a clearly modern
   account); accounts created near that boundary keep it, where the fact is

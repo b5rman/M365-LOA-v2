@@ -57,6 +57,12 @@
                 # idiom as Get-TenantFamilyInfo) and treat AAD_PREMIUM_P2 as satisfying the
                 # Entra ID P1 capability (P2 is a superset of P1).
                 $isAliases = if ($tenant.SkuData.ContainsKey('PlanCapabilityAliases')) { $tenant.SkuData.PlanCapabilityAliases } else { @{} }
+                # cubic r4 P2: a provider SKU whose relevant service plan is per-user disabled
+                # does not actually supply the coverage -- mirrors 070-DuplicateDetection's own
+                # UserDisabledPlansMap idiom exactly (UPN -> flat set of disabled plan ids,
+                # not UPN -> SKU -> plans, so there is no reliable per-SKU attribution to gate
+                # a direct-identity hit on; only the SuiteIncludes-based hit below is gated).
+                $isUserDisabled = if ($tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
                 $isIndependent = @()
                 foreach ($isCap in @(
                     @{ Ids = @('AAD_PREMIUM_P2', 'AAD_PREMIUM'); Label = 'Entra ID P1' },
@@ -64,7 +70,13 @@
                     $isProvider = $null; $isMatchedId = $null
                     foreach ($isSku in $isOtherSkus) {
                         $isResolved = if ($isAliases.ContainsKey($isSku)) { $isAliases[$isSku] } else { $isSku }
-                        $isHit = @($isCap.Ids | Where-Object { $_ -eq $isResolved -or ($isSuiteIncludes.ContainsKey($isResolved) -and $isSuiteIncludes[$isResolved] -contains $_) }) | Select-Object -First 1
+                        $isHit = @($isCap.Ids | Where-Object {
+                            if ($_ -eq $isResolved) { return $true }
+                            if ($isSuiteIncludes.ContainsKey($isResolved) -and $isSuiteIncludes[$isResolved] -contains $_) {
+                                return -not ($isUserDisabled -and $isUserDisabled.Contains($_))
+                            }
+                            return $false
+                        }) | Select-Object -First 1
                         if ($isHit) { $isProvider = $isSku; $isMatchedId = $isHit; break }
                     }
                     if ($isProvider) {

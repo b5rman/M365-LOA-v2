@@ -119,11 +119,29 @@
         $naBizBasicSkus = @('O365_BUSINESS_ESSENTIALS', 'SMB_BUSINESS_ESSENTIALS', 'M365_BUSINESS_BASIC')
         if (-not $naSubjectBundlesTeams) { $naBizBasicSkus += @('Microsoft_365_Business_Basic_(no Teams)', 'Microsoft_365_Business_Basic_EEA_(no_Teams)') }
         $naHeldBasic = @($ctx.SkuList | Where-Object { $_ -in $naBizBasicSkus }) | Select-Object -First 1
+
+        # cubic r4 P2 (conf 10): freed-cost disclosure for the co-held-Basic branches below --
+        # summed monthly price of the matched Apps-bearing SKUs, priced-only (price-guard
+        # convention: omit the sentence rather than render a zero/garbage figure). Mirrors
+        # 070-DuplicateDetection's own foreach-accumulator idiom rather than Measure-Object,
+        # to keep the running total a real [decimal] end to end.
+        [decimal]$naAppsMonthly = 0
+        foreach ($naAppSku in $naMatchedAppsSkus) { $naAppsMonthly += Get-SkuMonthlyPrice $naAppSku }
+        $naAppsAnnual = [math]::Round($naAppsMonthly * 12, 2)
+        $naFreedCostNote = if ($naAppsMonthly -gt 0) {
+            " Removing the desktop-bearing seat$(if ($naMatchedAppsSkus.Count -gt 1) { 's' }) would free $([char]0x20AC)$([math]::Round($naAppsAnnual, 2).ToString('N2'))/yr, and no new Basic purchase is needed since one is already assigned."
+        } else { "" }
+
         $naCoHeldNote = if ($naHeldBasic) {
             if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $naHeldBasic) {
-                " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user and is separately flagged as redundant by the duplicate-license assessment -- review the two findings together: right-sizing here means removing this desktop-bearing seat rather than acquiring a new Basic seat."
+                # cubic r4 P1 (conf 10): applying both cards as written would have removed
+                # BOTH licenses (this card directed removing the desktop-bearing seat while
+                # the duplicate-license card separately claims the Basic seat) -- reworded to
+                # present the two findings as alternative resolutions of the same overlap,
+                # not additive actions.
+                " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user and is separately flagged as redundant by the duplicate-license assessment -- these are alternative resolutions of the same overlap, not additive actions: review that finding's covering license first, as it may indicate the Basic seat is the one to remove. If the existing Basic seat is retained, right-sizing here means removing this desktop-bearing seat rather than acquiring another Basic seat.$naFreedCostNote"
             } else {
-                " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user -- right-sizing here means removing this desktop-bearing seat rather than acquiring a new Basic seat."
+                " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user -- right-sizing here means removing this desktop-bearing seat rather than acquiring a new Basic seat.$naFreedCostNote"
             }
         } else { "" }
 
@@ -140,6 +158,9 @@
         $rec.Savings    = 0
         $rec.Confidence = 'Medium'
         $rec.Tier       = 2
+        # cubic r4 P2 (conf 10): a co-held Basic seat is an overlap a human must resolve --
+        # set AFTER the base Confidence assignment so it overrides only on this path.
+        if ($naHeldBasic) { $rec.Confidence = 'Review' }
         return $rec
     }
 }

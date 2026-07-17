@@ -6625,6 +6625,30 @@ Describe 'Scenario evaluation -- 225-IntuneShelfware' {
         $rec.Confidence | Should -Be 'Review'
     }
 
+    It 'A SuiteIncludes-based survivor hit does not credit a service plan that is per-user disabled on the other held SKU (cubic r4 P2)' {
+        # EMSPREMIUM + SPE_E3 co-held: SPE_E3's SuiteIncludes bundles both AAD_PREMIUM and
+        # RIGHTSMANAGEMENT (verified against M365SkuData.json), which would otherwise let
+        # both of EMSPREMIUM's checked capabilities read as independently surviving. Marking
+        # both plans disabled for this user (070-DuplicateDetection's own UserDisabledPlansMap
+        # shape -- UPN -> flat set of disabled plan ids) means SPE_E3 does not actually supply
+        # either workload, so the survives-note must not credit them.
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMSPREMIUM', 'SPE_E3')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMSPREMIUM') | Out-Null
+        $ctx.EffectiveSkuSet.Add('SPE_E3') | Out-Null
+        $localTenant = New-TestTenantContext
+        $localTenant.ManagedDevicesLoaded = $true
+        $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('AAD_PREMIUM', 'RIGHTSMANAGEMENT') }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $localTenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Not -Match 'Entra ID P1 \(via '
+        $rec.Text | Should -Not -Match 'Azure Information Protection P1 \(via '
+        $rec.Text | Should -Match 'strip that identity and information-protection coverage too'
+    }
+
     It 'Byte-stability: plain standalone Intune (INTUNE_A) 0-device text stays Medium and drops the misleading /EMS wording' {
         $ctx = New-BaseUserContext
         $ctx.ManagedDeviceCount = 0
@@ -16946,6 +16970,10 @@ Describe 'Batch 3 -- already-held Business Basic in 145/271 (Item 12)' {
         $r | Should -Not -BeNullOrEmpty
         $r.Text | Should -Match 'seat is already assigned'
         $r.Text | Should -Match 'rather than acquiring a new Basic seat'
+        # cubic r4 P2 (conf 10): co-held Basic overlap demotes to Review, and the freed-cost
+        # disclosure sums the matched Apps-bearing SKUs' price -- SPE_E3 is priced here.
+        $r.Confidence | Should -Be 'Review'
+        $r.Text | Should -Match 'would free'
     }
 
     It '271 gives no co-held note for a no-Teams Basic seat (variant consistency with 145, cubic r1 P1)' {
@@ -16980,5 +17008,20 @@ Describe 'Batch 3 -- already-held Business Basic in 145/271 (Item 12)' {
         $r = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty
         $r.Text | Should -Match 'flagged as redundant by the duplicate-license assessment'
+        # cubic r4 P1 (conf 10): reworded to present the two cards as alternative resolutions
+        # of the same overlap rather than directing removal of both licenses -- both phrases
+        # are present in the new string, so both pins stay.
+        $r.Text | Should -Match 'alternative resolutions of the same overlap'
+    }
+
+    It '145 defers when 070 already claimed the Standard seat itself (cubic r4 P1)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB', 'M365_BUSINESS_STANDARD')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s070, $script:b3s145) -Context $ctx -TenantContext $script:b3t8
+        ($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }) | Should -Not -BeNullOrEmpty -Because '070 must actually claim the Standard seat for this test to prove anything (SPB SuiteIncludes covers all of M365_BUSINESS_STANDARD)'
+        ($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }) | Should -BeNullOrEmpty -Because '070 already books the full Standard cost -- a downgrade delta on the same seat would double-claim'
+        ($results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' }) | Should -BeNullOrEmpty
     }
 }
