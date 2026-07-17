@@ -543,7 +543,41 @@ App registration\
 
 ## Version
 
-Current: **v0.9.44**
+Current: **v0.9.46**
+
+### v0.9.46 — Consolidation and downgrade assessments disclose the fate of co-held licenses
+
+A card that proposed a license change while the user held OTHER paid SKUs
+stayed silent about what happens to them. Seven assessments now say it
+explicitly, without changing any savings figure:
+
+- **Suite Inversion / E5 Consolidation (085)**: "consolidating to a single
+  E5 licence" now names what the E5 target does NOT absorb ("Not absorbed by
+  Office 365 E5 and remaining as separate cost: Microsoft Entra ID P1;
+  Microsoft 365 Copilot"), softens the "single licence" phrasing when
+  survivors exist, and separately names a co-held suite the target would
+  fully supersede (e.g. EMS under Microsoft 365 E5) — deferring to the
+  Duplicate Detection finding when that already claims the suite.
+- **Bundle Consolidation (185)**: the "unified bundle" card states its scope
+  ("the consolidation covers only the three named licenses") and names
+  co-held paid SKUs that remain separate cost.
+- **Teams Unbundling (090) and Exchange-Only Downgrade (256)**: when a
+  standalone Teams-dependent add-on is co-held (Teams Phone, a Calling Plan,
+  Audio Conferencing, Teams Premium), the card now warns that the proposed
+  no-Teams / standalone-Exchange target removes the base those add-ons
+  require. The Teams Unbundling assessment demotes to Review confidence in
+  that case (a swap that would strand a paid add-on needs a human decision).
+- **Business Premium Review (260)**: the Business Standard downgrade option
+  now discloses that a co-held Defender/Purview Suite *for Business* requires
+  the Business Premium base and cannot remain on Business Standard, and
+  demotes to Review confidence when that applies.
+- **Legacy Service Account (130)**: the savings figure compares the account's
+  ENTIRE licensing stack against the single Exchange plan — the card now
+  names all held paid licenses and states that premise.
+- **Bundle Opportunity (278)**: consolidating an Apps for Enterprise holder
+  into Business Standard now carries the same Shared Computer Activation
+  caveat the Apps Arbitrage assessment already had (shared wording, single
+  source of truth).
 
 ### v0.9.44 — Stale Sign-In assessments name the activity source and the token-refresh evidence
 
