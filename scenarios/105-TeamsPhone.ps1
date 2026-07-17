@@ -75,7 +75,7 @@
                 $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
                 $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')
             $dormancyNote = if ($dormancyCoFired) {
-                " This account is separately flagged inactive -- before any license reclaim, confirm whether this Teams Phone number serves a shared or resource line."
+                " This account also carries an activity-status finding -- before any license reclaim, confirm whether a Teams Phone number is assigned and serves a shared or resource line."
             } else { "" }
             $rec = [Recommendation]::new()
             $rec.Text = "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator.$dormancyNote"

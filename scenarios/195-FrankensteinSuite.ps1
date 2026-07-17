@@ -172,10 +172,10 @@
                 # 2026-07-16: fork labeling vs 145-BusinessDowngrade (Priority 145, runs
                 # first, so its tag is already in $priorResults here at Priority 195).
                 # BIZ_DOWNGRADE proposes Standard->Basic (cost reduction); this consolidation
-                # assumes Standard is KEPT and upgraded to Premium -- the comparison is void
+                # assumes the Basic downgrade is not taken -- the comparison is void
                 # if the Basic downgrade route is taken instead.
                 $downgradeForkNote = if ($priorResults.ContainsKey('BIZ_DOWNGRADE')) {
-                    " This consolidation assumes Business Standard is kept; if the separately-assessed downgrade to Business Basic is taken instead, this comparison no longer applies."
+                    " This consolidation assumes the separately-assessed downgrade to Business Basic is not taken; if that downgrade route is chosen instead, this comparison no longer applies."
                 } else { "" }
                 if ($totalAlaCartePrice -gt $bpInvPrice -and $bpInvPrice -gt 0) {
                     $bpInvSavings = [math]::Round(($totalAlaCartePrice - $bpInvPrice) * 12, 2)

@@ -105,4 +105,8 @@ Describe 'Get-LoaTagDisplay -- RouteMap (savings-vs-compliance route classificat
     It 'DUPLICATE_PERSON is classified info (Hygiene-equivalent Review-only finding, never a route decision)' {
         $script:tdRoute.RouteMap['DUPLICATE_PERSON'] | Should -Be 'info'
     }
+
+    It 'DATA_GAP is classified info (telemetry-failure informational tag, not a compliance route)' {
+        $script:tdRoute.RouteMap['DATA_GAP'] | Should -Be 'info'
+    }
 }

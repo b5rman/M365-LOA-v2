@@ -29,12 +29,15 @@
         # account already flagged for removal contradicts that removal's own premise -- this
         # is not a savings-vs-compliance route CHOICE (there is no user left to protect if the
         # reclaim goes through), so this prepends a retention condition rather than presenting
-        # the upgrade as an unconditional recommendation. All seven keys land in priorResults
-        # before Priority 140 evaluates (030=30, 040=40, 050=50).
+        # the upgrade as an unconditional recommendation. ONBOARDING_WATCH is deliberately
+        # excluded -- it flags a newly provisioned account in its onboarding grace period with
+        # explicitly NO reclaim assessment, so the security options apply fully, not
+        # conditionally. All six keys land in priorResults before Priority 140 evaluates
+        # (DORMANT family=Priority 40, NEVER_SIGNED_IN=Priority 30, NO_ACTIVITY/
+        # BACKGROUND_SYNC=Priority 50).
         $dormancyGapNote = if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('DORMANT_ADMIN') -or
             $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
-            $priorResults.ContainsKey('BACKGROUND_SYNC') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
-            $priorResults.ContainsKey('ONBOARDING_WATCH')) {
+            $priorResults.ContainsKey('BACKGROUND_SYNC') -or $priorResults.ContainsKey('NEVER_SIGNED_IN')) {
             "This account is separately flagged inactive -- the options below apply only if the account is retained. "
         } else { "" }
 

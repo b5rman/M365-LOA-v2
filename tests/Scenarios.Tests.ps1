@@ -2220,6 +2220,24 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire for this test to prove anything'
         $r.Text | Should -Not -BeLike 'This account is separately flagged inactive*'
     }
+
+    It 'SECURITY_GAP does not prepend the retention condition when ONBOARDING_WATCH co-fired (new account in onboarding grace period is not a reclaim candidate)' {
+        # Fixture mirrors the ONBOARDING_WATCH 30-59 day band test (Scenarios.Tests.ps1
+        # ~line 3026): DaysSinceAccountCreated = 33 lands squarely in that band.
+        $scenario030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.Capabilities = @{ MdoP1=$false; MdoP2=$false; MdeP1=$false; MdeP2OrBusiness=$false; Mdi=$false; MdcApps=$false }
+        $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+        $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+        $ctx.AccountCreatedDate = '2026-06-12'
+        $ctx.DaysSinceAccountCreated = 33
+        $results = Invoke-Scenarios -Scenarios @($scenario030, $script:scenario140) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1 -Because 'ONBOARDING_WATCH must actually fire for this test to prove anything'
+        $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire for the wording assertion below to mean anything'
+        $r.Text | Should -Not -BeLike 'This account is separately flagged inactive*'
+    }
 }
 
 # ============================================================
@@ -4904,7 +4922,7 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite' {
         ($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }).Count | Should -Be 1 -Because 'BIZ_DOWNGRADE must actually fire for this test to prove anything'
         $r = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty -Because 'BIZ_PREMIUM_INVERSION must actually fire for the wording assertions below to mean anything'
-        $r.Text | Should -BeLike '*Business Standard is kept*'
+        $r.Text | Should -BeLike '*downgrade to Business Basic is not taken*'
         $r.Text | Should -BeLike '*downgrade to Business Basic*'
     }
 }
@@ -5623,7 +5641,7 @@ Describe 'Scenario evaluation -- 105-TeamsPhone' {
         ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1 -Because 'NEVER_SIGNED_IN must actually fire for this test to prove anything'
         $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty
-        $r.Text | Should -BeLike '*separately flagged inactive*'
+        $r.Text | Should -BeLike '*also carries an activity-status finding*'
         $r.Text | Should -BeLike '*shared or resource line*'
     }
     It 'Omits the resource-line caveat when no dormancy tag co-fired' {
@@ -5632,7 +5650,7 @@ Describe 'Scenario evaluation -- 105-TeamsPhone' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario105) -Context $ctx -TenantContext $script:tenant
         $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty
-        $r.Text | Should -Not -BeLike '*separately flagged inactive*'
+        $r.Text | Should -Not -BeLike '*also carries an activity-status finding*'
     }
 }
 
