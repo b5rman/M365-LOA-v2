@@ -16219,3 +16219,90 @@ Describe 'External-review money batch (2026-07-12) -- double-claim fixes' {
         }
     }
 }
+
+Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
+    BeforeAll {
+        $script:b3s110 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
+        $script:b3t110 = New-TestTenantContext
+    }
+
+    It 'CA_COMPLIANCE names 1-3 CA policies inline after the count' {
+        $ctx = New-BaseUserContext
+        $ctx.CaPolicies = 'Require MFA for all users; Block legacy auth'
+        $ctx.MatchedScopedCaPolicy = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '2 Conditional Access policies \(Require MFA for all users, Block legacy auth\)'
+    }
+
+    It 'CA_COMPLIANCE truncates to first 3 names plus ellipsis at 4+ policies' {
+        $ctx = New-BaseUserContext
+        $ctx.CaPolicies = 'Policy A; Policy B; Policy C; Policy D; Policy E'
+        $ctx.MatchedScopedCaPolicy = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '5 Conditional Access policies \(Policy A, Policy B, Policy C, \.\.\.\)'
+        $rec.Text | Should -Not -Match 'Policy D'
+    }
+
+    It 'MDO_COMPLIANCE renders the customer-friendly policy types from MdoPolicySummary' {
+        $ctx = New-BaseUserContext
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoPolicyCoverage = 'SafeLinks:Default; AntiPhish:Default'
+        $ctx.MdoPolicySummary = 'AntiPhish, SafeLinks'
+        $ctx.MdoSharedDomainOk = $true
+        $ctx.CaPolicies = ''
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'policy types: AntiPhish, SafeLinks'
+    }
+
+    It 'CA_MDO_COMBINED carries both CA names and MDO policy types' {
+        $ctx = New-BaseUserContext
+        $ctx.CaPolicies = 'Require MFA'
+        $ctx.MatchedScopedCaPolicy = $true
+        $ctx.MdoPolicyCoverage = 'BuiltInProtection; SafeLinks:Default'
+        $ctx.MdoPolicySummary = 'SafeLinks'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'CA_MDO_COMBINED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '1 Conditional Access policy \(Require MFA\)'
+        $rec.Text | Should -Match '1 Defender for Office 365 policy \(policy types: SafeLinks\)'
+    }
+
+    It 'PIM_COMPLIANCE counts multi-role semicolon-joined strings correctly (pre-existing split bug fix)' {
+        $ctx = New-BaseUserContext
+        $ctx.PimEligibleRoles = 'Exchange Administrator; Global Administrator'
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'eligible for 2 role\(s\) \(Exchange Administrator, Global Administrator\)'
+    }
+
+    It 'PIM_COMPLIANCE names active roles too' {
+        $ctx = New-BaseUserContext
+        $ctx.PimEligibleRoles = ''
+        $ctx.PimActiveRoles = 'Global Reader'
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '1 active role\(s\) \(Global Reader\)'
+    }
+
+    It 'Unlicensed rewrite keeps the names in the exclusion-focused text' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.CaPolicies = 'Require MFA for all users; Block legacy auth'
+        $ctx.MatchedScopedCaPolicy = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Account is unlicensed'
+        $rec.Text | Should -Match '2 Conditional Access policies \(Require MFA for all users, Block legacy auth\)'
+    }
+}
