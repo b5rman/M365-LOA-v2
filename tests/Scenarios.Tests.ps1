@@ -7183,6 +7183,71 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
         $results.Count | Should -Be 0
     }
+
+    It 'Batch 2b: O365-family consolidation names the paid SKUs the E5 target does not absorb (standalone Entra P1 + Copilot survive)' {
+        $ctx = New-BaseUserContext
+        # ENTERPRISEPACK (27.58) + MCOEV (8.70) + POWER_BI_PRO (12.10) = 48.38 > ENTERPRISEPREMIUM (43.49) => SUITE_INVERSION.
+        # AAD_PREMIUM and Microsoft_365_Copilot are paid but NOT in ENTERPRISEPREMIUM's suiteIncludes (M365SkuData.json:668).
+        $ctx.SkuList = @('ENTERPRISEPACK', 'MCOEV', 'POWER_BI_PRO', 'AAD_PREMIUM', 'Microsoft_365_Copilot')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Not absorbed by Office 365 E5'
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'AAD_PREMIUM')))
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot')))
+        $rec.Text | Should -Match 'consolidating the base and the absorbed add-ons into one'
+        $rec.Text | Should -Not -Match 'a single Office 365 E5 licence'
+    }
+
+    It 'Batch 2b: a held suite fully contained in the M365 E5 target is named as superseded, not as surviving' {
+        $ctx = New-BaseUserContext
+        # SPE_E3 (39.67) + POWER_BI_PRO (12.10) + INFORMATION_PROTECTION_COMPLIANCE (10.40) = 62.17 > SPE_E5 (61.04) => SUITE_INVERSION.
+        # EMS's 6 components are ALL in SPE_E5's suiteIncludes => superseded (priorResults empty here, so no 070 claim).
+        $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE', 'EMS')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'fully contained in'
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'EMS')))
+        $rec.Text | Should -Not -Match 'Not absorbed by'
+    }
+
+    It 'Batch 2b: the superseded-suite sentence defers when 070-DuplicateDetection already claimed the suite' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE', 'EMS')
+        $scenario070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $results = Invoke-Scenarios -Scenarios @($scenario070, $script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        # SPE_E3's suiteIncludes covers all 6 EMS components too, so 070 (Priority 70) claims EMS first.
+        $dup = $results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
+        $dup | Should -Not -BeNullOrEmpty -Because 'the deference test is vacuous if 070 did not actually claim EMS'
+        $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'fully contained in'
+    }
+
+    It 'Batch 2b: nothing uncovered -- phrasing and silence are byte-stable (control)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE')
+        $ctx.AnnualCost = 900
+        $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'consolidating to a single'
+        $rec.Text | Should -Not -Match 'Not absorbed by'
+        $rec.Text | Should -Not -Match 'fully contained in'
+    }
+
+    It 'Batch 2b: the price-guard branch also names the unabsorbed survivors' {
+        $ctx = New-BaseUserContext
+        # Office_365_E3_(no_Teams) is in E3Suites but has no pricing row => baseCost 0 => price-guard fires (E5_CONSOLIDATION).
+        # MCOEV is an e5AddOn covered by the Office_365_w/o_Teams_Bundle_E5 target; Copilot is not => uncovered survivor.
+        $ctx.SkuList = @('Office_365_E3_(no_Teams)', 'MCOEV', 'Microsoft_365_Copilot')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        $rec = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Not absorbed by'
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot')))
+    }
 }
 
 # ============================================================

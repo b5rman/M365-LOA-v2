@@ -55,6 +55,77 @@
         $baseCost = Get-SkuMonthlyPrice $hasE3
         $e5Cost = Get-SkuMonthlyPrice $e5Target
 
+        # Family-aware absorbed set (hoisted above the price-guard in Batch 2 so every
+        # branch -- including the price-guard's E5_CONSOLIDATION note -- can disclose what
+        # the target does NOT absorb): M365 E5 bundles the whole e5AddOns list, so every
+        # paid add-on is absorbed (byte-identical to the prior behaviour). Office 365 E5
+        # bundles only a subset, so count only the add-ons the target actually carries
+        # (SuiteIncludes) -- else there is no honest same-family consolidation and we do
+        # not fire (that gate stays BELOW the price-guard, in its original position).
+        $isM365Family = $e5Target -in @('SPE_E5', 'MICROSOFT365_E5', 'Microsoft_365_E5_(no_Teams)')
+        # Resolve each held add-on through SkuCoverageAliases before the membership check
+        # (same idiom as 195/070) so an add-on held under an alias part number still
+        # matches the target's canonical SuiteIncludes entry (CodeRabbit, self-review).
+        $suiteIncludes085 = if ($tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { @{} }
+        $targetIncludes = if ($suiteIncludes085.ContainsKey($e5Target)) { @($suiteIncludes085[$e5Target]) } else { @() }
+        $aliases085 = if ($tenant.SkuData -and $tenant.SkuData.SkuCoverageAliases) { $tenant.SkuData.SkuCoverageAliases } else { @{} }
+        if ($isM365Family) {
+            $absorbedAddons = $paidAddons
+        } else {
+            $absorbedAddons = @($paidAddons | Where-Object {
+                $sku = $_
+                $canonical = if ($aliases085.ContainsKey($sku)) { $aliases085[$sku] } else { $null }
+                ($targetIncludes -contains $sku) -or ($canonical -and $targetIncludes -contains $canonical)
+            })
+        }
+
+        # Batch 2 (co-held disclosure): classify every OTHER held paid SKU against the E5
+        # target so the card names what survives the consolidation as separate cost ("a
+        # single licence" was silent about it), and what the target would additionally
+        # supersede (a held suite whose components the target fully bundles, e.g. EMS
+        # under M365 E5). Free/zero-priced SKUs are excluded; a SKU the target covers
+        # directly (or via alias) is silently fine -- nothing survives, nothing to warn.
+        $uncoveredSurvivors = [System.Collections.Generic.List[string]]::new()
+        $supersededSuites = [System.Collections.Generic.List[string]]::new()
+        foreach ($heldSku in $ctx.SkuList) {
+            if ($heldSku -eq $hasE3) { continue }
+            if ($absorbedAddons -contains $heldSku) { continue }
+            if ((Get-SkuMonthlyPrice $heldSku) -le 0) { continue }
+            $canonicalHeld = if ($aliases085.ContainsKey($heldSku)) { $aliases085[$heldSku] } else { $null }
+            if (($targetIncludes -contains $heldSku) -or ($canonicalHeld -and $targetIncludes -contains $canonicalHeld)) { continue }
+            # Suite-covers-suite (070-DuplicateDetection's Pass-2 idiom): a held suite whose
+            # every (alias-resolved) component the target bundles is superseded, not
+            # surviving. Skip the extra-consolidation sentence when 070 already claimed the
+            # suite (DUPLICATE/DUPLICATE_REVIEW FlaggedSkus) -- its euros are already spoken
+            # for on that card, and repeating the claim here would double-message.
+            if ($suiteIncludes085.ContainsKey($heldSku)) {
+                $childComponents = @($suiteIncludes085[$heldSku])
+                $allCovered = $childComponents.Count -gt 0
+                foreach ($comp in $childComponents) {
+                    $compCanonical = if ($aliases085.ContainsKey($comp)) { $aliases085[$comp] } else { $null }
+                    if (-not (($targetIncludes -contains $comp) -or ($compCanonical -and $targetIncludes -contains $compCanonical))) { $allCovered = $false; break }
+                }
+                if ($allCovered) {
+                    if (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldSku)) {
+                        [void]$supersededSuites.Add((Resolve-SkuFriendlyName $heldSku))
+                    }
+                    continue
+                }
+            }
+            [void]$uncoveredSurvivors.Add((Resolve-SkuFriendlyName $heldSku))
+        }
+        $uncoveredNote = if ($uncoveredSurvivors.Count -gt 0) {
+            " Not absorbed by $e5Name and remaining as separate cost: $($uncoveredSurvivors -join '; ')."
+        } else { "" }
+        $supersededNote = if ($supersededSuites.Count -gt 0) {
+            " Additionally, the held $($supersededSuites -join ' and ') is fully contained in $e5Name -- consolidating would supersede it as well (noted for completeness; no savings figure is claimed for it here)."
+        } else { "" }
+        $consolidationPhrase = if ($uncoveredSurvivors.Count -gt 0) {
+            "consolidating the base and the absorbed add-ons into one $e5Name licence"
+        } else {
+            "consolidating to a single $e5Name licence"
+        }
+
         # Price-guard (repo convention 106/232/026): when the held base or its family E5 target is
         # not in the price catalogue, the delta cannot be quantified -- surface a Review note with
         # no invented figure rather than a garbage delta off a 0 price.
@@ -62,32 +133,17 @@
             $allAddonFriendly = ($paidAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
             $rec = [Recommendation]::new()
             $rec.Tag = 'E5_CONSOLIDATION'
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($paidAddons.Count) paid add-on(s) ($allAddonFriendly) that a same-family $e5Name would typically consolidate. The current suite or its $e5Name target is not in the price catalogue, so the delta could not be quantified -- review whether consolidating to $e5Name is worthwhile once current pricing is confirmed."
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($paidAddons.Count) paid add-on(s) ($allAddonFriendly) that a same-family $e5Name would typically consolidate. The current suite or its $e5Name target is not in the price catalogue, so the delta could not be quantified -- review whether consolidating to $e5Name is worthwhile once current pricing is confirmed.$uncoveredNote$supersededNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
 
-        # Family-aware absorbed set: M365 E5 bundles the whole e5AddOns list, so every paid add-on
-        # is absorbed (byte-identical to the prior behaviour). Office 365 E5 bundles only a subset,
-        # so count only the add-ons the target actually carries (SuiteIncludes) -- else there is no
-        # honest same-family consolidation and we do not fire.
-        $isM365Family = $e5Target -in @('SPE_E5', 'MICROSOFT365_E5', 'Microsoft_365_E5_(no_Teams)')
-        if ($isM365Family) {
-            $absorbedAddons = $paidAddons
-        } else {
-            # Resolve each held add-on through SkuCoverageAliases before the membership check
-            # (same idiom as 195/070) so an add-on held under an alias part number (e.g.
-            # WIN_DEF_ATP vs DEFENDER_ENDPOINT_P2) still matches the target's canonical SuiteIncludes
-            # entry rather than being silently dropped from the absorbed set (CodeRabbit, self-review).
-            $targetIncludes = @($tenant.SkuData.SuiteIncludes[$e5Target])
-            $aliases085 = if ($tenant.SkuData -and $tenant.SkuData.SkuCoverageAliases) { $tenant.SkuData.SkuCoverageAliases } else { @{} }
-            $absorbedAddons = @($paidAddons | Where-Object {
-                $sku = $_
-                $canonical = if ($aliases085.ContainsKey($sku)) { $aliases085[$sku] } else { $null }
-                ($targetIncludes -contains $sku) -or ($canonical -and $targetIncludes -contains $canonical)
-            })
-            if ($absorbedAddons.Count -lt 1) { return $null }
-        }
+        # O365-family no-absorption gate (kept BELOW the price-guard, its original position):
+        # for an Office 365 E5 target that carries none of the held add-ons there is no honest
+        # same-family consolidation, so we do not fire. Moving this above the price-guard would
+        # silently drop the price-guard rec for an O365-family holder with an unpriced base and
+        # zero absorbed add-ons, so it must stay here (self-review 2026-07).
+        if (-not $isM365Family -and $absorbedAddons.Count -lt 1) { return $null }
 
         # Display and cost use $absorbedAddons only -- zero-priced/promotional or non-absorbed E5
         # add-ons must not inflate the displayed count, the list, or the delta.
@@ -100,11 +156,11 @@
         if ($delta -gt 0) {
             $rec.Tag = 'SUITE_INVERSION'
             $annualSave = [math]::Round($delta * 12, 2)
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($absorbedAddons.Count) add-on(s) ($addonFriendly) that $e5Name already bundles, totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- consider whether consolidating to a single $e5Name licence (about $([char]0x20AC)$($delta.ToString('N2'))/mo, $([char]0x20AC)$($annualSave.ToString('N2'))/yr lower) is worthwhile, or whether keeping the current suite plus add-ons better fits this user."
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($absorbedAddons.Count) add-on(s) ($addonFriendly) that $e5Name already bundles, totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- consider whether $consolidationPhrase (about $([char]0x20AC)$($delta.ToString('N2'))/mo, $([char]0x20AC)$($annualSave.ToString('N2'))/yr lower) is worthwhile, or whether keeping the current suite plus add-ons better fits this user.$uncoveredNote$supersededNote"
             $rec.Savings = $annualSave
         } else {
             $rec.Tag = 'E5_CONSOLIDATION'
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($absorbedAddons.Count) add-on(s) ($addonFriendly) that $e5Name already bundles, at $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- not cheaper, but review whether consolidating to a single $e5Name licence would simplify management."
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($absorbedAddons.Count) add-on(s) ($addonFriendly) that $e5Name already bundles, at $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- not cheaper, but review whether $consolidationPhrase would simplify management.$uncoveredNote$supersededNote"
             $rec.Savings = 0
         }
         $rec.Confidence = 'High'; $rec.Tier = 2
