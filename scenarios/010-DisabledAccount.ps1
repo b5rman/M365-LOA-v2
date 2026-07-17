@@ -222,9 +222,29 @@
                 $compWarning = " Note: this account is $($compParts -join '; and '). Review policy scope before removing the license."
             }
 
+            # Batch 3 Item 2: account-specific anchors so 76 byte-identical cards become
+            # individually gradable. Phrasing mirrors 040-Dormant's $workloadHistoryNote
+            # (including the ActiveUserDetail hedge). RC2: sign-in claims gate on
+            # SignInDataLoaded; mailbox size renders only when a size is known.
+            $daSignInNote = if ($ctx.SignInDataLoaded) {
+                if ($ctx.LastSignIn) { " Last interactive sign-in: $($ctx.LastSignIn) ($($ctx.DaysSinceSignIn) days ago)." }
+                else { " No interactive sign-in on record for this account." }
+            } else { "" }
+            $daWorkloadNote = if ($ctx.MissingDataSources -contains 'ActiveUserDetail') {
+                " Workload activity history could not be verified for this account (ActiveUserDetail data unavailable)."
+            } elseif ($ctx.LastWorkloadActivity) {
+                " Most recently recorded M365 workload activity ($($ctx.LastWorkloadActivitySource)): $($ctx.LastWorkloadActivity), $($ctx.DaysSinceLastWorkloadActivity) days ago."
+            } else {
+                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
+            }
+            $daMailboxNote = if ($null -ne $ctx.MailboxSizeMB -and [decimal]$ctx.MailboxSizeMB -gt 0) {
+                $daMbDisplay = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }
+                " Mailbox size: $daMbDisplay."
+            } else { "" }
+
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT'
-            $rec.Text       = "Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed to reduce costs. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$compWarning"
+            $rec.Text       = "Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed to reduce costs. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$compWarning$daSignInNote$daWorkloadNote$daMailboxNote"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1

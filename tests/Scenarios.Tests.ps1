@@ -16306,3 +16306,76 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $rec.Text | Should -Match '2 Conditional Access policies \(Require MFA for all users, Block legacy auth\)'
     }
 }
+
+Describe 'Batch 3 -- 010 anchors + 040 base workload note (Items 2+4)' {
+    BeforeAll {
+        $script:b3s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:b3s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:b3t2 = New-TestTenantContext
+    }
+
+    It 'DISABLED_ACCOUNT generic branch anchors sign-in, workload history, and mailbox size' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.LastSignIn = '2025-11-02'
+        $ctx.DaysSinceSignIn = 250
+        $ctx.LastWorkloadActivity = '2025-12-01'
+        $ctx.DaysSinceLastWorkloadActivity = 220
+        $ctx.LastWorkloadActivitySource = 'Exchange'
+        $ctx.MailboxSizeMB = 2560
+        $results = Invoke-Scenarios -Scenarios @($script:b3s010) -Context $ctx -TenantContext $script:b3t2
+        $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Last interactive sign-in: 2025-11-02 \(250 days ago\)'
+        $rec.Text | Should -Match 'Most recently recorded M365 workload activity \(Exchange\): 2025-12-01, 220 days ago'
+        $rec.Text | Should -Match 'Mailbox size: 2\.5 GB'
+    }
+
+    It 'DISABLED_ACCOUNT states no-sign-in-on-record and never-recorded workload when fields are empty' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.LastSignIn = ''
+        $ctx.DaysSinceSignIn = ''
+        $results = Invoke-Scenarios -Scenarios @($script:b3s010) -Context $ctx -TenantContext $script:b3t2
+        $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'No interactive sign-in on record for this account'
+        $rec.Text | Should -Match 'No M365 workload activity \(Exchange, Teams, OneDrive, or SharePoint\) has ever been recorded'
+        $rec.Text | Should -Not -Match 'Mailbox size:'
+    }
+
+    It 'DISABLED_ACCOUNT hedges the workload claim when ActiveUserDetail is missing' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.MissingDataSources = @('ActiveUserDetail')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s010) -Context $ctx -TenantContext $script:b3t2
+        $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $rec.Text | Should -Match 'Workload activity history could not be verified'
+        $rec.Text | Should -Not -Match 'has ever been recorded'
+    }
+
+    It 'DORMANT base rec now carries the workload-history note (hoisted above the base text)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 90
+        $ctx.HasAnyActivity = $false
+        $ctx.LastWorkloadActivity = '2026-01-30'
+        $ctx.DaysSinceLastWorkloadActivity = 164
+        $ctx.LastWorkloadActivitySource = 'Teams/OneDrive'
+        $results = Invoke-Scenarios -Scenarios @($script:b3s040) -Context $ctx -TenantContext $script:b3t2
+        $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Most recently recorded M365 workload activity \(Teams/OneDrive\): 2026-01-30, 164 days ago\.'
+    }
+
+    It 'DORMANT base rec carries the ActiveUserDetail hedge variant' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 90
+        $ctx.HasAnyActivity = $false
+        $ctx.MissingDataSources = @('ActiveUserDetail')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s040) -Context $ctx -TenantContext $script:b3t2
+        $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' }
+        $rec.Text | Should -Match 'Workload activity history could not be verified'
+    }
+}
