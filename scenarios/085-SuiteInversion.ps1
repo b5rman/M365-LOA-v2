@@ -30,7 +30,17 @@
         $hasE3 = $ctx.SkuList | Where-Object { $_ -in $e3Suites } | Select-Object -First 1
         if (-not $hasE3) { return $null }
         $matchedAddons = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
-        $paidAddons = @($matchedAddons | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+        # Cubic (PR #83 round 4, P1): single-claimant rule. An add-on whose euros an earlier
+        # scenario already claimed via Metadata.FlaggedSkus (070's duplicate-coverage pass --
+        # e.g. a co-held EMSPREMIUM covering a standalone Entra P2 -- or 026's non-human
+        # add-on reclaim, both Priority < 85) must not be counted into $currentCombined and
+        # the consolidation delta below, or the same euros get booked twice. Excluding it
+        # here recomputes every downstream figure; if nothing unclaimed remains, the
+        # scenario stands down entirely (the Count gate below).
+        $paidAddons = @($matchedAddons | Where-Object {
+            (Get-SkuMonthlyPrice $_) -gt 0 -and
+            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON') -Sku $_)
+        })
         if ($paidAddons.Count -lt 1) { return $null }
 
         # RC4: the E5 comparison target must match the held base's FAMILY *and* Teams/no-Teams
@@ -111,7 +121,7 @@
             $canonicalHeld = if ($aliases085.ContainsKey($heldSku)) { $aliases085[$heldSku] } else { $null }
             if (($targetIncludes -contains $heldSku) -or ($canonicalHeld -and $targetIncludes -contains $canonicalHeld)) {
                 # Covered standalone: same fate as a superseded suite, same 070 deference.
-                if (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldSku)) {
+                if (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON') -Sku $heldSku)) {
                     [void]$supersededCoHeld.Add((Resolve-SkuFriendlyName $heldSku))
                 }
                 continue
@@ -129,7 +139,7 @@
                     if (-not (($targetIncludes -contains $comp) -or ($compCanonical -and $targetIncludes -contains $compCanonical))) { $allCovered = $false; break }
                 }
                 if ($allCovered) {
-                    if (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldSku)) {
+                    if (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON') -Sku $heldSku)) {
                         [void]$supersededCoHeld.Add((Resolve-SkuFriendlyName $heldSku))
                     }
                     continue

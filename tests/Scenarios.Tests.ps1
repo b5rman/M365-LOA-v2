@@ -7225,6 +7225,35 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
         $rec.Text | Should -Not -Match 'Not absorbed by'
     }
 
+    It 'Batch 2b (cubic r4): an absorbed add-on already claimed by 070 is excluded from the consolidation math (no double-booked euros)' {
+        $ctx = New-BaseUserContext
+        # EMSPREMIUM covers the co-held standalone AAD_PREMIUM_P2, so 070 (Priority 70) claims
+        # its euros via Metadata.FlaggedSkus before 085 runs; PBI Pro, Teams Phone, and MDO P2
+        # are covered by neither held suite and stay unclaimed. 085's combined cost and savings
+        # must then be computed from the UNCLAIMED add-ons only -- with the claimed P2 counted
+        # in, the pre-fix delta would have been ~9 euro/mo higher (double-booked vs 070's card).
+        $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'MCOEV', 'THREAT_INTELLIGENCE', 'AAD_PREMIUM_P2', 'EMSPREMIUM')
+        $scenario070r4 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $results = Invoke-Scenarios -Scenarios @($scenario070r4, $script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        $dup = $results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
+        $dup | Should -Not -BeNullOrEmpty -Because 'the exclusion test is vacuous if 070 did not actually claim the add-on'
+        @($dup.Metadata['FlaggedSkus']) | Should -Contain 'AAD_PREMIUM_P2'
+        $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $unclaimedStack = (Get-SkuMonthlyPrice 'SPE_E3') + (Get-SkuMonthlyPrice 'POWER_BI_PRO') + (Get-SkuMonthlyPrice 'MCOEV') + (Get-SkuMonthlyPrice 'THREAT_INTELLIGENCE')
+        $expectedNoDouble = [math]::Round(($unclaimedStack - (Get-SkuMonthlyPrice 'SPE_E5')) * 12, 2)
+        $rec.Savings | Should -Be $expectedNoDouble
+        $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'AAD_PREMIUM_P2')))
+    }
+
+    It 'Batch 2b (cubic r4): 085 stands down when every paid add-on is already claimed by a prior scenario' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'AAD_PREMIUM_P2', 'EMSPREMIUM')
+        $scenario070r4 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $results = Invoke-Scenarios -Scenarios @($scenario070r4, $script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        ($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }) | Should -BeNullOrEmpty
+    }
+
     It 'Batch 2b: the superseded-suite sentence defers when 070-DuplicateDetection already claimed the suite' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE', 'EMS')
