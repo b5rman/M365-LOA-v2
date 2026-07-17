@@ -291,10 +291,20 @@
             } else {
                 $createdDt = [datetime]::ParseExact($ctx.AccountCreatedDate, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
                 if ($createdDt -ge $april2020) {
-                    # Wording note: must not read as "there IS sign-in activity on record" --
-                    # the point is that the TRACKING WINDOW (since April 2020) covers the
-                    # account's whole life, so the blank last-sign-in is trustworthy.
-                    " Account is $createdAge days old (created $($ctx.AccountCreatedDate)) -- created after Entra began tracking sign-ins (April 2020), so its sign-in history is complete: this account has genuinely never signed in."
+                    # Wording note (applies to BOTH tiers below): must not read as "there IS
+                    # sign-in activity on record" -- the point is that the TRACKING WINDOW
+                    # (since April 2020) covers the account's whole life, so the blank
+                    # last-sign-in is trustworthy. Keep the "never signed in" clause adjacent
+                    # to the coverage claim in both tiers.
+                    if ($createdDt -le [datetime]::new(2020, 12, 31)) {
+                        # Near the April-2020 boundary the tracking-window explainer is
+                        # load-bearing -- "complete history" genuinely hinges on it.
+                        " Account is $createdAge days old (created $($ctx.AccountCreatedDate)) -- created after Entra began tracking sign-ins (April 2020), so its sign-in history is complete: this account has genuinely never signed in."
+                    } else {
+                        # Created 2021+: the April-2020 milestone is confusing filler for
+                        # clearly-modern accounts; state the coverage fact without it.
+                        " Account was created $($ctx.AccountCreatedDate) ($createdAge days old); sign-in records cover its entire lifetime and none exists: this account has genuinely never signed in."
+                    }
                 } else {
                     $_signInConfidence = 'Review'
                     " Account is $createdAge days old (created $($ctx.AccountCreatedDate), before Entra began recording interactive sign-ins in April 2020) -- a sign-in prior to April 2020 would not have been captured, so the absence is genuinely ambiguous."

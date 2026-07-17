@@ -9883,12 +9883,45 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn (audit-fix regression)' {
         # Reworded 2026-07-09: "Entra has recorded sign-in activity for this account's
         # entire lifetime" parsed as "there IS sign-in activity on record" -- contradicting
         # the Never Signed In finding it qualifies. The text must state the tracking-window
-        # point without that ambiguity.
-        $rec.Text | Should -Match 'sign-in history is complete'
+        # point without that ambiguity. Extended 2026-07-17 (Batch 3 Task 9): the pin now
+        # covers TWO tiers of the post-April-2020 branch -- accounts near the boundary
+        # (created on/before 2020-12-31) keep the April-2020 tracking-window explainer,
+        # since "complete history" genuinely hinges on it there; accounts created 2021+
+        # drop the milestone as confusing filler for clearly-modern accounts. Neither tier
+        # may parse as "Entra has recorded sign-in activity for this account" -- the
+        # coverage claim and the "genuinely never signed in" clause must stay adjacent in
+        # both.
+        $rec.Text | Should -Match 'sign-in records cover its entire lifetime and none exists'
         $rec.Text | Should -Match 'genuinely never signed in'
+        $rec.Text | Should -Not -Match 'April 2020'
         $rec.Text | Should -Not -Match 'definitive signal'
         $rec.Text | Should -Not -Match 'ambiguous'
         $rec.Tier | Should -Be 1 -Because 'this branch books full AnnualCost as Savings, so Tier 1 (OutputWriter override is a no-op here); a silent Tier change would be undetected without this assertion'
+    }
+
+    It 'Account created near the April-2020 boundary keeps the tracking-window explainer' {
+        $ctx = New-NeverSignedIn030Ctx
+        $ctx.AccountCreatedDate = '2020-08-15'
+        $ctx.DaysSinceAccountCreated = 2160
+        $results = Invoke-Scenarios -Scenarios @($script:s030fix) -Context $ctx -TenantContext $script:tenant030fix
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match 'created after Entra began tracking sign-ins \(April 2020\)'
+        $rec.Text | Should -Match 'sign-in history is complete'
+        $rec.Text | Should -Match 'genuinely never signed in'
+        $rec.Text | Should -Not -Match 'ambiguous'
+    }
+
+    It 'Account created on the 2021-01-01 tier boundary gets the plain modern wording' {
+        $ctx = New-NeverSignedIn030Ctx
+        $ctx.AccountCreatedDate = '2021-01-01'
+        $ctx.DaysSinceAccountCreated = 2020
+        $results = Invoke-Scenarios -Scenarios @($script:s030fix) -Context $ctx -TenantContext $script:tenant030fix
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'April 2020'
+        $rec.Text | Should -Match 'genuinely never signed in'
     }
 
     It 'Account created before April 2020 gets hedged Review-confidence text mentioning April 2020' {
