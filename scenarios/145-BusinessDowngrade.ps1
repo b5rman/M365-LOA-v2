@@ -83,6 +83,23 @@
             if ($savings -le 0) { return $null }
             $annSavings = [math]::Round($savings * 12, 2)
 
+            # Batch 3 Item 12: when a Basic-family seat is already assigned alongside the
+            # Standard seat, acquiring Basic is not the action -- removing Standard is. 070
+            # (DUPLICATE) may have flagged the same co-hold from the coverage direction
+            # (remove the redundant cheaper Basic, keep Standard); when it did, present the
+            # two as alternative resolutions of the same overlap instead of contradicting it
+            # silently. Family-set check, NOT $basicSku -- 145's chosen target spelling can
+            # differ from the held one.
+            $bdBizBasicSkus = @('O365_BUSINESS_ESSENTIALS', 'SMB_BUSINESS_ESSENTIALS', 'M365_BUSINESS_BASIC', 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
+            $bdHeldBasic = @($ctx.SkuList | Where-Object { $_ -in $bdBizBasicSkus }) | Select-Object -First 1
+            $coHeldBasicNote = if ($bdHeldBasic) {
+                if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $bdHeldBasic) {
+                    " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned to this user and is separately flagged as redundant while the Standard seat is kept; if this downgrade route is chosen instead, the practical action is removing the Standard seat and keeping the existing Basic seat -- the two assessments are alternative resolutions of the same overlap, so adopting one resolves the other."
+                } else {
+                    " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned to this user -- if this downgrade route is chosen, the practical action is removing the Standard seat, not acquiring a new Basic seat."
+                }
+            } else { "" }
+
             # Activity volume context
             $bdActParts = [System.Collections.Generic.List[string]]::new()
             if ($ctx.EmailTotal -gt 0) { [void]$bdActParts.Add("$($ctx.EmailTotal) emails") }
@@ -91,7 +108,7 @@
             $bdActNote = if ($bdActParts.Count -gt 0) { " Activity: $($bdActParts -join ', ')." } else { "" }
 
             $rec = [Recommendation]::new()
-            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$securityForkNote"
+            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$securityForkNote$coHeldBasicNote"
             $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
             return $rec
         }

@@ -16727,3 +16727,61 @@ Describe 'Batch 3 -- cross-references 090/195/225 (Items 11a/11c/11d)' {
         $results[0].Text | Should -Not -Match 'would survive removal of the suite'
     }
 }
+
+Describe 'Batch 3 -- already-held Business Basic in 145/271 (Item 12)' {
+    BeforeAll {
+        $script:b3s145 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $script:b3s271 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+        $script:b3s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:b3t8 = New-TestTenantContext
+    }
+
+    It '145 names the already-assigned Basic seat and reconciles with 070s DUPLICATE (chained call)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'M365_BUSINESS_BASIC')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s070, $script:b3s145) -Context $ctx -TenantContext $script:b3t8
+        $dup = $results | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $dup | Should -Not -BeNullOrEmpty -Because '070 must flag the co-held Basic for the reconciliation variant to be provable'
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'seat is already assigned'
+        $r.Text | Should -Match 'alternative resolutions of the same overlap'
+    }
+
+    It '145 uses the plain already-assigned wording when 070 did not flag the Basic' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'M365_BUSINESS_BASIC')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s145) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'not acquiring a new Basic seat'
+        $r.Text | Should -Not -Match 'alternative resolutions'
+    }
+
+    It '145 stays byte-stable when no Basic seat is co-held' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s145) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Not -Match 'already assigned'
+    }
+
+    It '271 notes the already-assigned Basic seat on its right-size closing' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'M365_BUSINESS_BASIC')
+        $ctx.ActivatedPlatforms = ''
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-40).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s271) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'seat is already assigned'
+        $r.Text | Should -Match 'rather than acquiring a new Basic seat'
+    }
+}
