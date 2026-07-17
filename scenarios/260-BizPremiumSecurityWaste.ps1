@@ -74,6 +74,26 @@
             " This user appears to depend on $($netInfo.DepParts -join ' and '), which Business Standard does not include; the replacement add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below."
         } else { "" }
 
+        # Batch 2 (co-held disclosure): the Defender/Purview Suite *for Business* add-ons
+        # REQUIRE the Business Premium base license (repo-verified, PR #80 remediation
+        # wording) -- the $standaloneSecurityAddOns suppression list above deliberately
+        # omits both (they are SPB-native companions, not an independent-intent signal),
+        # so this downgrade rec can fire while a co-held suite's licensing prerequisite
+        # would break. Disclose the dependency on rec1 rather than suppressing it: rec2/
+        # rec3 below already present the add-on options, and hiding the downgrade would
+        # drop the savings route entirely. (Checks hoisted from the rec2/rec3 blocks
+        # below, which now reuse these variables.)
+        $hasDefSuite = @($ctx.SkuList | Where-Object { $_ -eq 'M365_DEFENDER_SUITE_BUSINESS' }).Count -gt 0
+        $hasPurviewSuite = @($ctx.SkuList | Where-Object { $_ -eq 'M365_PURVIEW_SUITE_BUSINESS' }).Count -gt 0
+        $spbBaseDependents = [System.Collections.Generic.List[string]]::new()
+        if ($hasDefSuite)     { [void]$spbBaseDependents.Add((Resolve-SkuFriendlyName 'M365_DEFENDER_SUITE_BUSINESS')) }
+        if ($hasPurviewSuite) { [void]$spbBaseDependents.Add((Resolve-SkuFriendlyName 'M365_PURVIEW_SUITE_BUSINESS')) }
+        $spbBaseNote = if ($spbBaseDependents.Count -gt 0) {
+            $spbReqVerb = if ($spbBaseDependents.Count -gt 1) { 'require' } else { 'requires' }
+            $spbAddonRef = if ($spbBaseDependents.Count -gt 1) { 'those add-ons' } else { 'that add-on' }
+            " Note: the co-held $($spbBaseDependents -join ' and ') $spbReqVerb the Business Premium base license and cannot remain on Business Standard -- this downgrade is only viable together with the separately-assessed decision on $spbAddonRef."
+        } else { "" }
+
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         # The scenario only guards on MatchedScopedCaPolicy (line 25), so a tenant-wide
@@ -87,12 +107,13 @@
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, Business Standard may provide sufficient functionality.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
-        $rec.Savings = $netAnnualSave; $rec.Confidence = if ($compAddon -gt 0) { 'Review' } else { 'Medium' }; $rec.Tier = 2
+        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, Business Standard may provide sufficient functionality.$complianceNote$spbBaseNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+        # Batch 2 judgment call (flagged in the PR body): a downgrade that would break a
+        # co-held add-on's licensing prerequisite needs a human decision on the pair.
+        $rec.Savings = $netAnnualSave; $rec.Confidence = if ($compAddon -gt 0 -or $spbBaseDependents.Count -gt 0) { 'Review' } else { 'Medium' }; $rec.Tier = 2
         $results.Add($rec)
 
         # Defender Suite for Business add-on on top of Business Premium
-        $hasDefSuite = @($ctx.SkuList | Where-Object { $_ -eq 'M365_DEFENDER_SUITE_BUSINESS' }).Count -gt 0
         if ($hasDefSuite) {
             $defSuitePrice = Get-SkuMonthlyPrice 'M365_DEFENDER_SUITE_BUSINESS'
             $rec2 = [Recommendation]::new()
@@ -103,7 +124,6 @@
         }
 
         # Purview Suite for Business add-on -- check if Purview features are actually deployed
-        $hasPurviewSuite = @($ctx.SkuList | Where-Object { $_ -eq 'M365_PURVIEW_SUITE_BUSINESS' }).Count -gt 0
         if ($hasPurviewSuite) {
             $purviewPrice = Get-SkuMonthlyPrice 'M365_PURVIEW_SUITE_BUSINESS'
             $purviewAnnual = [math]::Round($purviewPrice * 12, 2)

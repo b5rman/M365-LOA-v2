@@ -4961,7 +4961,7 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $tenant = New-TestTenantContext
         $tenant.ManagedDevicesLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
-        $defRec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -match 'Defender Suite' }
+        $defRec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -match 'User has both Business Premium and Defender Suite' }
         $defRec | Should -Not -BeNullOrEmpty
         $defRec.Savings | Should -Be 0
     }
@@ -5134,6 +5134,58 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
             $review.Text | Should -Match 'basic DLP exists'
             $review.Text | Should -Not -Match 'could not be measured'
         }
+    }
+
+    It 'Batch 2: co-held Defender Suite for Business adds the SPB-base dependency note to the downgrade rec and demotes it to Review' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB', 'M365_DEFENDER_SUITE_BUSINESS')
+        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+        $baseRec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Savings -gt 0 }
+        $baseRec | Should -Not -BeNullOrEmpty
+        $baseRec.Text | Should -Match 'requires the Business Premium base license'
+        $baseRec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'M365_DEFENDER_SUITE_BUSINESS')))
+        $baseRec.Confidence | Should -Be 'Review'
+    }
+
+    It 'Batch 2: co-held Purview Suite for Business also triggers the dependency note and Review' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB', 'M365_PURVIEW_SUITE_BUSINESS')
+        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+        $baseRec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Savings -gt 0 }
+        $baseRec | Should -Not -BeNullOrEmpty
+        $baseRec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'M365_PURVIEW_SUITE_BUSINESS')))
+        $baseRec.Confidence | Should -Be 'Review'
+    }
+
+    It 'Batch 2: rec2 (Defender Suite review) is unchanged by the rec1 disclosure' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB', 'M365_DEFENDER_SUITE_BUSINESS')
+        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+        $defRec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -match 'User has both Business Premium and Defender Suite' }
+        $defRec | Should -Not -BeNullOrEmpty
+        $defRec.Savings | Should -Be 0
+        $defRec.Confidence | Should -Be 'Review'
+    }
+
+    It 'Batch 2: no co-held Business suite -- note absent, Confidence Medium (byte-stable control)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB')
+        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+        $rec.Text | Should -Not -Match 'requires the Business Premium base license'
+        $rec.Confidence | Should -Be 'Medium'
     }
 }
 
