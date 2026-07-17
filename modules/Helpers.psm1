@@ -365,14 +365,26 @@ function Get-TeamsDependentAddonNote {
         standalone-Exchange swap).
     .DESCRIPTION
         A standalone Teams Phone (MCOEV family), Calling Plan (MCOPSTN family), Audio
-        Conferencing (MCOMEETADV), or Teams Premium add-on requires a Teams-capable base
-        license to function. The phone/calling SKU sets are read from SkuData's canonical
-        TeamsPhoneSkus/CallingPlanSkus HashSets (Initialize-SkuData) plus the static
-        add-ons those sets deliberately exclude (MCOMEETADV, MCOEVSMB_1 -- partnumbers
-        verified against M365SkuPricing.csv 2026-07-17) and the Teams Premium canonical
-        set (SkuData.TeamsPremiumSkus -- all 3 real partnumbers per
+        Conferencing (MCOMEETADV family), or Teams Premium add-on requires a
+        Teams-capable base license to function. The phone/calling SKU sets are read from
+        SkuData's canonical TeamsPhoneSkus/CallingPlanSkus HashSets (Initialize-SkuData)
+        plus the static add-ons those sets deliberately exclude (MCOMEETADV, MCOEVSMB_1
+        -- partnumbers verified against M365SkuPricing.csv 2026-07-17) and the Teams
+        Premium canonical set (SkuData.TeamsPremiumSkus -- all 3 real partnumbers per
         licensing-service-plan-reference, falling back to the single legacy
         'Microsoft_Teams_Premium' literal when SkuData lacks the set).
+        Cubic (PR #83 round 2, Finding 6): the canonical sets above miss documented
+        family variants that were never added to them individually (e.g. MCOEV_FACULTY,
+        MCOMEETADV_GOV). A SKU is now ALSO treated as Teams-dependent when its
+        partnumber starts with 'MCOEV', 'MCOPSTN', or 'MCOMEETADV' (catch-all
+        prefix-family match, applied alongside -- not instead of -- the existing set
+        checks, so e.g. MCOEVSMB_1 keeps matching even though it is also in the static
+        list).
+        Cubic (PR #83 round 2, Finding 5): PHONESYSTEM_VIRTUALUSER (in
+        SkuData.TeamsPhoneSkus) is the zero-cost Teams Phone RESOURCE ACCOUNT license
+        (auto attendants, call queues) -- it is not a user add-on that needs a
+        Teams-capable base, so it is explicitly excluded from Teams-dependent
+        detection even though it would otherwise match the phone-set check.
         Callers own any additional gating; this centralizes the SKU list and the wording.
     .PARAMETER SkuList
         The user's held SKU partnumbers (ctx.SkuList).
@@ -405,7 +417,14 @@ function Get-TeamsDependentAddonNote {
     $staticTeamsAddons = @('MCOMEETADV', 'MCOEVSMB_1')
     $dependent = [System.Collections.Generic.List[string]]::new()
     foreach ($sku in @($SkuList)) {
-        if (($phoneSet -and $phoneSet.Contains($sku)) -or
+        # Finding 5: the Teams Phone resource-account license is not a user add-on --
+        # exclude it before any of the membership/prefix checks below can match it.
+        if ($sku -eq 'PHONESYSTEM_VIRTUALUSER') { continue }
+        # Finding 6: family-prefix catch-all (MCOEV_FACULTY, MCOMEETADV_GOV, etc.),
+        # applied ALONGSIDE the existing canonical-set checks.
+        $isTeamsFamilyPrefix = $sku -like 'MCOEV*' -or $sku -like 'MCOPSTN*' -or $sku -like 'MCOMEETADV*'
+        if ($isTeamsFamilyPrefix -or
+            ($phoneSet -and $phoneSet.Contains($sku)) -or
             ($callingSet -and $callingSet.Contains($sku)) -or
             ($sku -in $staticTeamsAddons) -or
             ($sku -in $premiumSet)) { [void]$dependent.Add($sku) }

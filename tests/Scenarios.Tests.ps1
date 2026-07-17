@@ -7249,6 +7249,40 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
         $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot')))
     }
 
+    Context 'Cubic (PR #83 round 2, Finding 4) -- price-guard opening only claims what the target actually absorbs' {
+        It 'Absorbed-addon branch: opening names only the absorbed set, not an uncovered survivor named separately in $uncoveredNote' {
+            $ctx = New-BaseUserContext
+            # Office_365_E3_(no_Teams) is unpriced -> price-guard fires. MCOEV is covered by
+            # Office_365_w/o_Teams_Bundle_E5's SuiteIncludes (absorbed); Microsoft_365_Copilot is
+            # not (uncovered survivor, named only in $uncoveredNote).
+            $ctx.SkuList = @('Office_365_E3_(no_Teams)', 'MCOEV', 'Microsoft_365_Copilot')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+            $rec = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'that a same-family Office 365 E5 EEA \(no Teams\) would absorb'
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV')))
+            $rec.Text | Should -Match 'Not absorbed by'
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot')))
+            $opening = $rec.Text.Substring(0, $rec.Text.IndexOf(' Not absorbed by'))
+            $opening | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot'))) -Because 'the opening must attribute only the absorbed set to the target, not the uncovered survivor named in $uncoveredNote (the old wording attributed ALL paid add-ons to the target, contradicting $uncoveredNote in the same card)'
+        }
+
+        It 'Non-absorbing branch (O365-family target absorbs nothing): neutral opening makes no absorption claim' {
+            $ctx = New-BaseUserContext
+            # Office_365_E3_(no_Teams) is unpriced -> price-guard fires. AAD_PREMIUM_P2 is a paid
+            # e5AddOn NOT covered by Office_365_w/o_Teams_Bundle_E5's SuiteIncludes (M365SkuData.json
+            # line 715) -> absorbedAddons.Count -eq 0.
+            $ctx.SkuList = @('Office_365_E3_(no_Teams)', 'AAD_PREMIUM_P2')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+            $rec = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'would absorb'
+            $rec.Text | Should -Not -Match 'typically consolidate' -Because 'the old contradictory phrasing must be gone'
+            $rec.Text | Should -Match 'whether a same-family consolidation is worthwhile could not be assessed'
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'AAD_PREMIUM_P2')))
+        }
+    }
+
     Context 'Cubic (PR #83, Finding 5) -- defer entirely when the target E5 (or family-equivalent) is already held' {
         It 'Does not fire SUITE_INVERSION/E5_CONSOLIDATION when the user already holds the SPE_E5 target directly' {
             $ctx = New-BaseUserContext
@@ -7270,6 +7304,35 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
             $ctx.AnnualCost = 900
             $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
             ($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }) | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    Context 'Cubic (PR #83 round 2, Finding 1 P1) -- anchor-based E5 family equivalence (PlanCapabilityAliases) replaces the hardcoded switch' {
+        It 'Data-integrity: SPE_E5_NOPSTNCONF and O365_w/o_Teams_Bundle_M5 both anchor to SPE_E5 in the real M365SkuData.json' {
+            $pcAliases = $script:minimalSkuData.PlanCapabilityAliases
+            $pcAliases['SPE_E5_NOPSTNCONF']      | Should -Be 'SPE_E5'
+            $pcAliases['O365_w/o_Teams_Bundle_M5'] | Should -Be 'SPE_E5'
+        }
+
+        It 'Does not fire when the target is already held under SPE_E5_NOPSTNCONF (an E5 spelling the old hardcoded switch never listed)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'MCOEV', 'SPE_E5_NOPSTNCONF')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+            ($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }) | Should -BeNullOrEmpty
+        }
+
+        It 'Does not fire when the target is already held under O365_w/o_Teams_Bundle_M5 (EEA no-Teams E5 spelling the old hardcoded switch never listed)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'MCOEV', 'O365_w/o_Teams_Bundle_M5')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+            ($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }) | Should -BeNullOrEmpty
+        }
+
+        It 'CRITICAL correctness: the held E3 base itself does not trip the anchor check (E3 spellings anchor to SPE_E3, not SPE_E5)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'MCOEV', 'POWER_BI_PRO')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+            ($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }) | Should -Not -BeNullOrEmpty -Because 'SPE_E3 anchors to SPE_E3, not the SPE_E5 target -- it must never be mistaken for an already-held target'
         }
     }
 }
@@ -10243,7 +10306,7 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
             $results = Invoke-Scenarios -Scenarios @($script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
             $results.Count | Should -Be 1
             $results[0].Text | Should -Not -Match 'covers only the three named licenses' -Because 'the scope note (surviving-cost sentence) must not fire for a fully-superseded suite'
-            $results[0].Text | Should -Match 'fully contained in the target bundle'
+            $results[0].Text | Should -Match 'the bundle would cover the co-held'
         }
 
         It 'The superseded sentence names the co-held suite when it fires' {
@@ -10262,7 +10325,44 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
             $dup | Should -Not -BeNullOrEmpty -Because 'the deference test is vacuous if 070 did not actually claim O365_BUSINESS_ESSENTIALS'
             $bundle = $results | Where-Object { $_.Tag -eq 'BUNDLE' }
             $bundle | Should -Not -BeNullOrEmpty
-            $bundle.Text | Should -Not -Match 'fully contained in the target bundle'
+            $bundle.Text | Should -Not -Match 'the bundle would cover the co-held'
+        }
+    }
+
+    Context 'Cubic (PR #83, Finding 2) -- co-held family-equivalent spellings of the target bundle are excluded entirely' {
+        It 'A co-held no-Teams E3 spelling that anchors to the same family as the with-Teams SPE_E3 target appears in neither note' {
+            # Bundle target here is SPE_E3 (ENTERPRISEPACK is not a no-Teams SKU, so
+            # $isNoTeamsE3 is false). Microsoft_365_E3_(no_Teams) anchors to SPE_E3 via
+            # PlanCapabilityAliases (M365SkuData.json), same as the with-Teams target --
+            # holding it is 070-DuplicateDetection's territory, not a survivor or a
+            # superseded suite here. Confirmed by reading 185's hasUnifiedM365 guard
+            # (@("SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features")):
+            # Microsoft_365_E3_(no_Teams) is NOT a member, so the guard does not suppress
+            # the BUNDLE rec before it can be tested here.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB', 'Microsoft_365_E3_(no_Teams)')
+            $results = Invoke-Scenarios -Scenarios @($script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
+            $bundle = $results | Where-Object { $_.Tag -eq 'BUNDLE' }
+            $bundle | Should -Not -BeNullOrEmpty -Because 'the BUNDLE rec must actually fire for this test to prove anything'
+            $bundle.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_E3_(no_Teams)')))
+        }
+    }
+
+    Context 'Cubic (PR #83, Finding 3) -- paid co-held standalone SKUs directly covered by the bundle must be disclosed, not dropped' {
+        It 'A co-held standalone directly covered by SPE_E3''s SuiteIncludes (EXCHANGEENTERPRISE) is named in the superseded/covered sentence and absent from the survivor scope-note' {
+            # EXCHANGEENTERPRISE (6.90/mo, priced) is a direct member of SPE_E3's
+            # SuiteIncludes array in M365SkuData.json -- previously silently dropped from
+            # both lists by the bare `continue`. Single-scenario invocation (priors empty)
+            # so Test-SkuClaimedByPrior's DUPLICATE/DUPLICATE_REVIEW deference never
+            # suppresses it here.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB', 'EXCHANGEENTERPRISE')
+            $results = Invoke-Scenarios -Scenarios @($script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
+            $bundle = $results | Where-Object { $_.Tag -eq 'BUNDLE' }
+            $bundle | Should -Not -BeNullOrEmpty
+            $bundle.Text | Should -Match 'the bundle would cover the co-held'
+            $bundle.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'EXCHANGEENTERPRISE')))
+            $bundle.Text | Should -Not -Match 'covers only the three named licenses'
         }
     }
 }

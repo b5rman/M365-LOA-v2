@@ -52,17 +52,19 @@
         }
         $e5Target = if ($e5TargetMap.ContainsKey($hasE3)) { $e5TargetMap[$hasE3] } else { 'SPE_E5' }
 
-        # Cubic (PR #83): a user already holding the target E5 (or its family-equivalent
-        # spelling) has no a-la-carte inversion to assess -- the E3-under-E5 overlap is
-        # 070-DuplicateDetection's finding, and running on would produce a card telling
-        # them to consolidate INTO a suite they already own (and a superseded-sentence
-        # calling the held E5 "fully contained in" itself).
-        $heldE5Equivalents = switch ($e5Target) {
-            'SPE_E5'            { @('SPE_E5', 'MICROSOFT365_E5') }
-            'ENTERPRISEPREMIUM' { @('ENTERPRISEPREMIUM', 'ENTERPRISEPREMIUM_NOPSTNCONF') }
-            default             { @($e5Target) }
-        }
-        if (@($ctx.SkuList | Where-Object { $_ -in $heldE5Equivalents }).Count -gt 0) { return $null }
+        # Cubic (PR #83 round 2, P1): the E5 family has many spellings (calling-minutes,
+        # no-Teams, EEA, HUB, EDU A5 -- 15 for the M365 family alone); a hardcoded list
+        # drifts. PlanCapabilityAliases is the repo's existing "spelling X is-a SPE_E5"
+        # source of truth -- resolve both the target and each held SKU to their anchor
+        # and defer whenever any held SKU lands on the target's anchor.
+        $pcAliases085 = if ($tenant.SkuData -and $tenant.SkuData.PlanCapabilityAliases) { $tenant.SkuData.PlanCapabilityAliases } else { @{} }
+        $targetAnchor = if ($pcAliases085.ContainsKey($e5Target)) { $pcAliases085[$e5Target] } else { $e5Target }
+        $targetAlreadyHeld = @($ctx.SkuList | Where-Object {
+            $held = $_
+            $heldAnchor = if ($pcAliases085.ContainsKey($held)) { $pcAliases085[$held] } else { $held }
+            $heldAnchor -eq $targetAnchor
+        } | Where-Object { $_ -ne $hasE3 }).Count -gt 0
+        if ($targetAlreadyHeld) { return $null }
 
         $e5Name = Resolve-SkuFriendlyName $e5Target
         $baseCost = Get-SkuMonthlyPrice $hasE3
@@ -142,11 +144,24 @@
         # Price-guard (repo convention 106/232/026): when the held base or its family E5 target is
         # not in the price catalogue, the delta cannot be quantified -- surface a Review note with
         # no invented figure rather than a garbage delta off a 0 price.
+        # Cubic (PR #83 round 2, Finding 4): the opening sentence previously attributed
+        # ALL $paidAddons to the target ("that a same-family $e5Name would typically
+        # consolidate") while $uncoveredNote (built from the SAME $absorbedAddons split
+        # used below the guard) could simultaneously name some of those very add-ons as
+        # remaining separate -- a direct contradiction inside one card. The opening now
+        # names only what $absorbedAddons actually says the target absorbs; the
+        # non-absorbing O365-family case (nothing absorbed) gets a neutral opening that
+        # makes no absorption claim at all.
         if ($baseCost -le 0 -or $e5Cost -le 0) {
-            $allAddonFriendly = ($paidAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
             $rec = [Recommendation]::new()
             $rec.Tag = 'E5_CONSOLIDATION'
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($paidAddons.Count) paid add-on(s) ($allAddonFriendly) that a same-family $e5Name would typically consolidate. The current suite or its $e5Name target is not in the price catalogue, so the delta could not be quantified -- review whether consolidating to $e5Name is worthwhile once current pricing is confirmed.$uncoveredNote$supersededNote"
+            if ($absorbedAddons.Count -gt 0) {
+                $absorbedOnlyFriendly = ($absorbedAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+                $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus paid add-on(s) that a same-family $e5Name would absorb ($absorbedOnlyFriendly). The current suite or its $e5Name target is not in the price catalogue, so the delta could not be quantified -- review whether consolidating to $e5Name is worthwhile once current pricing is confirmed.$uncoveredNote$supersededNote"
+            } else {
+                $allAddonFriendly = ($paidAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+                $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($paidAddons.Count) paid add-on(s) ($allAddonFriendly). The current suite or its $e5Name target is not in the price catalogue, so whether a same-family consolidation is worthwhile could not be assessed -- review once current pricing is confirmed.$uncoveredNote$supersededNote"
+            }
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }

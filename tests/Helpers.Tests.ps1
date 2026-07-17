@@ -1795,11 +1795,16 @@ Describe 'Get-TeamsDependentAddonNote (Batch 2 co-held disclosure)' {
         Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'POWER_BI_PRO') -SkuData $script:tdaSkuData | Should -Be ''
     }
 
-    It 'Degrades to the static add-on list when SkuData lacks the canonical sets' {
-        # MCOMEETADV is on the static list (found even without SkuData sets);
-        # MCOEV lives only in SkuData.TeamsPhoneSkus (not found without it).
+    It 'Degrades to the static add-on list and the family-prefix catch-all when SkuData lacks the canonical sets' {
+        # MCOMEETADV is on the static list (found even without SkuData sets).
+        # MCOEV lives in SkuData.TeamsPhoneSkus, but (Finding 6, round 2) also now
+        # matches unconditionally via the MCOEV* family-prefix catch-all, so it is found
+        # even without SkuData -- that is the intended, more-robust behavior. TEAMS_PHONE_STANDARD
+        # lives ONLY in SkuData.TeamsPhoneSkus and matches no static entry or family
+        # prefix, so it still genuinely degrades to not-found without SkuData.
         (Get-TeamsDependentAddonNote -SkuList @('MCOMEETADV') -SkuData @{}) | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOMEETADV')))
-        Get-TeamsDependentAddonNote -SkuList @('MCOEV') -SkuData @{} | Should -Be ''
+        (Get-TeamsDependentAddonNote -SkuList @('MCOEV') -SkuData @{}) | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV'))) -Because 'MCOEV now also matches via the Finding 6 MCOEV* family-prefix catch-all, independent of SkuData'
+        Get-TeamsDependentAddonNote -SkuList @('TEAMS_PHONE_STANDARD') -SkuData @{} | Should -Be ''
     }
 
     Context 'Cubic (PR #83, Finding 1+2) -- -ReplacedSku base-remains suppression + full Teams Premium set' {
@@ -1822,6 +1827,35 @@ Describe 'Get-TeamsDependentAddonNote (Batch 2 co-held disclosure)' {
         It 'Names a held Teams Premium variant beyond the legacy literal (Teams_Premium_(for_Departments)) via the canonical set' {
             $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'Teams_Premium_(for_Departments)') -SkuData $script:tdaSkuData
             $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Teams_Premium_(for_Departments)')))
+        }
+    }
+
+    Context 'Cubic (PR #83 round 2, Findings 5+6) -- family-prefix catch-all + resource-account exclusion' {
+        It 'Finding 6: names MCOEV_FACULTY via the MCOEV* family-prefix match (not in any canonical set)' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEV_FACULTY') -SkuData $script:tdaSkuData
+            $note | Should -Match 'Teams-capable base license'
+            $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV_FACULTY')))
+        }
+
+        It 'Finding 6: names MCOMEETADV_GOV via the MCOMEETADV* family-prefix match (not in any canonical set)' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOMEETADV_GOV') -SkuData $script:tdaSkuData
+            $note | Should -Match 'Teams-capable base license'
+            $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOMEETADV_GOV')))
+        }
+
+        It 'Finding 6: MCOEVSMB_1 still matches (regression -- now via the prefix catch-all as well as the static list)' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEVSMB_1') -SkuData $script:tdaSkuData
+            $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEVSMB_1')))
+        }
+
+        It 'Finding 5: PHONESYSTEM_VIRTUALUSER alone returns an empty string (zero-cost resource account license, not a user add-on)' {
+            Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'PHONESYSTEM_VIRTUALUSER') -SkuData $script:tdaSkuData | Should -Be ''
+        }
+
+        It 'Finding 5: PHONESYSTEM_VIRTUALUSER is excluded even when a genuine dependent add-on is co-held (only the real add-on is named)' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEV', 'PHONESYSTEM_VIRTUALUSER') -SkuData $script:tdaSkuData
+            $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV')))
+            $note | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'PHONESYSTEM_VIRTUALUSER')))
         }
     }
 }
