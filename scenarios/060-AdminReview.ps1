@@ -82,11 +82,25 @@
             $skuPart = "$skuCount paid productivity licenses"
         }
 
+        # Batch 3 Item 6: show the usage the "separate non-admin account" suggestion is
+        # weighed against. RC2: only when ActivityData was loaded. Role names stay
+        # count-only by documented design choice -- do not add them here.
+        $arActivityClause = if ($tenant -and $tenant.AvailableData -contains 'ActivityData') {
+            if ($ctx.EmailTotal -gt 0 -or $ctx.TeamsTotal -gt 0) {
+                " Measured workload activity in the period: $($ctx.EmailTotal) email actions, $($ctx.TeamsTotal) Teams actions."
+            } else {
+                " No measured email or Teams workload activity in the period."
+            }
+        } else { "" }
+        $arPrivClause = if (-not $ctx.IsLowPrivAdmin -and $ctx.AdminPrivilegeLevel) {
+            " Admin privilege level: $($ctx.AdminPrivilegeLevel)."
+        } else { "" }
+
         $rec = [Recommendation]::new()
         if ($ctx.IsLowPrivAdmin) {
-            $rec.Text = "Admin account$rolePart holds $skuPart. Common pattern is to fold low-priv roles into the user's primary account rather than maintain a separate licensed admin identity.$pimNote"
+            $rec.Text = "Admin account$rolePart holds $skuPart. Common pattern is to fold low-priv roles into the user's primary account rather than maintain a separate licensed admin identity.$pimNote$arActivityClause"
         } else {
-            $rec.Text = "Admin account$rolePart carries $skuPart. Consider whether daily productivity work should run from a separate non-admin account.$pimNote"
+            $rec.Text = "Admin account$rolePart carries $skuPart. Consider whether daily productivity work should run from a separate non-admin account.$pimNote$arActivityClause$arPrivClause"
         }
         $rec.Confidence = 'Review'
         $rec.Tier       = 2

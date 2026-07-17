@@ -16423,3 +16423,117 @@ Describe 'Batch 3 -- 105-TeamsPhone PSTN route self-answer (Item 3)' {
         $rec.Text | Should -Match 'If no PSTN route is configured, review with the Teams administrator'
     }
 }
+
+Describe 'Batch 3 -- 020/060/125 evidence notes (Items 5-7)' {
+    BeforeAll {
+        $script:b3s020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $script:b3s060 = $script:allScenarios | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' }
+        $script:b3s125 = $script:allScenarios | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
+    }
+
+    It '020 safe-remove states hold/archive and MDO checks when both sources verified' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'shared@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 2000
+        $ctx.MailboxType = 'SharedMailbox'
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s020) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'no litigation hold and no active archive detected'
+        $rec.Text | Should -Match 'no Defender for Office 365 policy scope detected'
+    }
+
+    It '020 omits the hold/archive claim when Exchange Online was not connected' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'shared@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 2000
+        $ctx.MailboxType = 'SharedMailbox'
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:b3s020) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec.Text | Should -Not -Match 'no litigation hold and no active archive detected'
+        $rec.Text | Should -Match 'no Defender for Office 365 policy scope detected'
+    }
+
+    It '020 omits the MDO claim when MDO coverage was not checked' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'shared@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 2000
+        $ctx.MailboxType = 'SharedMailbox'
+        $tenant = New-TestTenantContext
+        $tenant.MdoCoverageChecked = $false
+        $results = Invoke-Scenarios -Scenarios @($script:b3s020) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec.Text | Should -Match 'no litigation hold and no active archive detected'
+        $rec.Text | Should -Not -Match 'no Defender for Office 365 policy scope detected'
+    }
+
+    It '060 renders the activity contrast for an active admin plus the privilege level' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAdmin = $true
+        $ctx.AdminRolesDisplay = 'Global Administrator'
+        $ctx.AdminPrivilegeLevel = 'High'
+        $ctx.EmailTotal = 100
+        $ctx.TeamsTotal = 25
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s060) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Measured workload activity in the period: 100 email actions, 25 Teams actions'
+        $results[0].Text | Should -Match 'Admin privilege level: High'
+    }
+
+    It '060 states no measured activity for an idle admin and omits privilege on low-priv branch' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAdmin = $true
+        $ctx.IsLowPrivAdmin = $true
+        $ctx.AdminRolesDisplay = 'Global Reader'
+        $ctx.AdminPrivilegeLevel = 'Low'
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s060) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'No measured email or Teams workload activity in the period'
+        $results[0].Text | Should -Not -Match 'Admin privilege level:'
+    }
+
+    It '060 omits the activity contrast entirely when ActivityData was not loaded' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAdmin = $true
+        $ctx.AdminRolesDisplay = 'Global Administrator'
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s060) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Not -Match 'workload activity in the period'
+    }
+
+    It '125 names the web apps when platform flags fired but all counters are zero' {
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 400
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesWeb = $true
+        $ctx.WebApps = @('Word', 'Excel')
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s125) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Office web apps: Word, Excel'
+    }
+
+    It '125 names the Teams client platform when only a Teams platform flag fired' {
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 400
+        $ctx.HasAnyActivity = $true
+        $ctx.TeamsUsesMobile = $true
+        $ctx.TeamsPlatStr = 'iOS'
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s125) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Teams client platforms: iOS'
+    }
+}
