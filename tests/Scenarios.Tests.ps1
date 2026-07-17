@@ -2199,14 +2199,20 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         # but hashtable matches the established test convention in this Describe block).
         # 040's DORMANT gate (scenarios/040-Dormant.ps1:16-22) needs only IsDormant=$true;
         # every other gate (IsRoomOrEquipment/IsAccountEnabled/IsSharedMailbox/IsLicensed)
-        # is satisfied by New-BaseUserContext's defaults.
+        # is satisfied by New-BaseUserContext's defaults. cubic round 3: 140's note is now
+        # savings-aware, so this fixture's DORMANT rec must actually book Savings > 0 to be a
+        # valid "removal claimed" prior -- New-BaseUserContext's AnnualCost=400 combined with
+        # IsAdmin=$false (default) drives 040 into its base branch with
+        # Savings=$ctx.AnnualCost=400 (scenarios/040-Dormant.ps1:146), asserted below.
         $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
         $ctx.IsDormant = $true
         $ctx.Capabilities = @{ MdoP1=$false; MdoP2=$false; MdeP1=$false; MdeP2OrBusiness=$false; Mdi=$false; MdcApps=$false }
         $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario140) -Context $ctx -TenantContext $script:tenant
-        ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 1 -Because 'DORMANT must actually fire for this test to prove anything'
+        $dormantRec = $results | Where-Object { $_.Tag -eq 'DORMANT' }
+        @($dormantRec).Count | Should -Be 1 -Because 'DORMANT must actually fire for this test to prove anything'
+        $dormantRec.Savings | Should -BeGreaterThan 0 -Because 'the savings-aware retention-note gate only fires on a prior rec that actually booked removal savings'
         $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire (same fixture as the already-passing SECURITY_GAP test) for the wording assertion below to mean anything'
         $r.Text | Should -BeLike "A separate assessment already proposes removing or converting this account's license*"
@@ -2243,7 +2249,10 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         # Mirrors the DORMANT co-fire test above, swapping the prior tag for
         # FORWARDING_MAILBOX (135-ForwardingMailbox, dormant/no-sign-in branch: convert to a
         # free Mail Contact = license removed). SkuList + Capabilities copied from the
-        # already-passing SECURITY_GAP fixture.
+        # already-passing SECURITY_GAP fixture. cubic round 3: ForwardingIsExternal=$true
+        # drives 135's $reclaimSavings to $ctx.AnnualCost (scenarios/135-ForwardingMailbox.ps1
+        # :72,82) -- New-BaseUserContext's AnnualCost=400 default means this rec actually
+        # books Savings > 0, asserted below, so the savings-aware gate still fires.
         $scenario135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
@@ -2254,10 +2263,42 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 200
         $results = Invoke-Scenarios -Scenarios @($scenario135, $script:scenario140) -Context $ctx -TenantContext $script:tenant
-        ($results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }).Count | Should -Be 1 -Because 'FORWARDING_MAILBOX must actually fire for this test to prove anything'
+        $fwdRec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        @($fwdRec).Count | Should -Be 1 -Because 'FORWARDING_MAILBOX must actually fire for this test to prove anything'
+        $fwdRec.Savings | Should -BeGreaterThan 0 -Because 'the savings-aware retention-note gate only fires on a prior rec that actually booked removal savings'
         $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire (same fixture as the already-passing SECURITY_GAP test) for the wording assertion below to mean anything'
         $r.Text | Should -BeLike "A separate assessment already proposes removing or converting this account's license*"
+    }
+
+    It 'SECURITY_GAP does not prepend the retention condition when the only co-fired removal-route rec carries Savings=0 (cubic round 3: tag presence alone must not trigger the note)' {
+        # SHARED_MBX_CANDIDATE also fires a BLOCKED/retained variant (Savings=0, Review) when
+        # conversion to a free shared mailbox is blocked by an active archive -- the license
+        # must be KEPT in that branch, so it is not a removal/conversion claim. Fixture is the
+        # same archive-blocked shape as the already-passing 'Fires the BLOCKED
+        # SHARED_MBX_CANDIDATE variant (Savings=0/Review) when an archive is active' test
+        # (Scenarios.Tests.ps1 ~line 553), combined with the SECURITY_GAP no-Defender fixture.
+        $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.Capabilities = @{ MdoP1=$false; MdoP2=$false; MdeP1=$false; MdeP2OrBusiness=$false; Mdi=$false; MdcApps=$false }
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 279
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 1053
+        $ctx.MailboxSizeMB = 3934.4
+        $ctx.ArchiveStatus = 'Active'   # the blocker under test
+        $ctx.HasAnyActivity = $true
+        $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario140) -Context $ctx -TenantContext $script:tenant
+        $mbxRec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }
+        @($mbxRec).Count | Should -Be 1 -Because 'SHARED_MBX_CANDIDATE must actually fire for this test to prove anything'
+        $mbxRec.Savings | Should -Be 0 -Because 'this is the retained/review-only branch (archive-blocked conversion) -- no removal is actually claimed'
+        $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire for the wording assertion below to mean anything'
+        $r.Text | Should -Not -BeLike "A separate assessment already proposes removing or converting this account's license*"
     }
 }
 
