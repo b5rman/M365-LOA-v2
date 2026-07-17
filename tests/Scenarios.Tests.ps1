@@ -16537,3 +16537,63 @@ Describe 'Batch 3 -- 020/060/125 evidence notes (Items 5-7)' {
         $results[0].Text | Should -Match 'Teams client platforms: iOS'
     }
 }
+
+Describe 'Batch 3 -- 140-SecurityGap exposure + RISK_CA cross-ref (Items 8+11b)' {
+    BeforeAll {
+        $script:b3s140 = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $script:b3s110b = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
+        function script:New-B3SecGapCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            return $ctx
+        }
+    }
+
+    It 'SECURITY_GAP renders device and email exposure when both sources are loaded' {
+        $ctx = New-B3SecGapCtx
+        $ctx.ManagedDeviceCount = 2
+        $ctx.EmailTotal = 500
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s140) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Exposure for this user: 2 Intune-enrolled devices, 500 email actions in the period'
+    }
+
+    It 'SECURITY_GAP omits the device half when Intune data was not loaded' {
+        $ctx = New-B3SecGapCtx
+        $ctx.ManagedDeviceCount = 0
+        $ctx.EmailTotal = 500
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s140) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $rec.Text | Should -Not -Match 'Intune-enrolled'
+        $rec.Text | Should -Match '500 email actions in the period'
+    }
+
+    It 'SECURITY_GAP notes the Defender Suite path also resolves the co-fired RISK_CA gap' {
+        $ctx = New-B3SecGapCtx
+        $ctx.MatchedScopedRiskPolicy = $true
+        $ctx.RiskPolicies = 'Sign-in risk policy'
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110b, $script:b3s140) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'RISK_CA_COMPLIANCE' }).Count | Should -Be 1 -Because 'the cross-ref test only proves anything when 110 actually fired first'
+        $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'includes Entra ID P2'
+        $rec.Text | Should -Match 'standalone Entra ID P2 is not additionally needed'
+    }
+
+    It 'SECURITY_GAP carries no P2 cross-ref when RISK_CA_COMPLIANCE did not fire' {
+        $ctx = New-B3SecGapCtx
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s140) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $rec.Text | Should -Not -Match 'standalone Entra ID P2 is not additionally needed'
+    }
+}
