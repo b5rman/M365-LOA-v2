@@ -43,8 +43,19 @@
             default { ($_platforms[0..($_platforms.Count - 2)] -join ', ') + ', and ' + $_platforms[-1] }
         }
         $platformLabel = if ($_platforms.Count -gt 1) { 'multiple platforms (' + $platformsDisplay + ')' } else { $platformsDisplay }
+        # Batch 3 Item 9: the suppression list above guarantees this user is NOT
+        # dormant/disabled/never-signed-in -- render the activity that proves it, which is
+        # exactly the evidence separating "stale device" from "user left". RC2: sign-in
+        # part gates on SignInDataLoaded; counters are covered by DependsOn ActivityData.
+        $saParts = @()
+        if ($ctx.EmailTotal -gt 0) { $saParts += "$($ctx.EmailTotal) email actions" }
+        if ($ctx.TeamsTotal -gt 0) { $saParts += "$($ctx.TeamsTotal) Teams actions" }
+        if ($ctx.ODTotal -gt 0)    { $saParts += "$($ctx.ODTotal) OneDrive actions" }
+        if ($ctx.SPTotal -gt 0)    { $saParts += "$($ctx.SPTotal) SharePoint actions" }
+        if ($ctx.SignInDataLoaded -and $ctx.LastSignIn) { $saParts += "last interactive sign-in $($ctx.DaysSinceSignIn) days ago" }
+        $saContrastNote = if ($saParts.Count -gt 0) { " The user remains active elsewhere ($($saParts -join ', ')), which points to stale device activations rather than an unused account." } else { "" }
         $rec = [Recommendation]::new()
-        $rec.Text = "Has M365 Apps activated on $platformLabel but shows zero app usage in $reportPeriod. The activations may be on devices no longer in active use. Desktop app access may be worth reviewing for this user. Annual license cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+        $rec.Text = "Has M365 Apps activated on $platformLabel but shows zero app usage in $reportPeriod. The activations may be on devices no longer in active use.$saContrastNote Desktop app access may be worth reviewing for this user. Annual license cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
         $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

@@ -16597,3 +16597,55 @@ Describe 'Batch 3 -- 140-SecurityGap exposure + RISK_CA cross-ref (Items 8+11b)'
         $rec.Text | Should -Not -Match 'standalone Entra ID P2 is not additionally needed'
     }
 }
+
+Describe 'Batch 3 -- 270 activity contrast + 155 anchors/GB (Items 9+10)' {
+    BeforeAll {
+        $script:b3s270 = $script:allScenarios | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+        $script:b3s155 = $script:allScenarios | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' }
+        $script:b3t6 = New-TestTenantContext
+    }
+
+    It '270 renders the remains-active-elsewhere contrast the suppression guard implies' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.ActivatedPlatforms = 'Windows'
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+        $ctx.EmailTotal = 120
+        $ctx.TeamsTotal = 40
+        $results = Invoke-Scenarios -Scenarios @($script:b3s270) -Context $ctx -TenantContext $script:b3t6
+        $rec = $results | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'remains active elsewhere \(120 email actions, 40 Teams actions, last interactive sign-in 10 days ago\)'
+    }
+
+    It '155 anchors the countdown with the last sign-in and renders large sizes in GB with file count' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = $null
+        $ctx.ODStorageMB = 117194.3
+        $ctx.ODFileCount = 4211
+        $ctx.LastSignIn = '2026-05-01'
+        $ctx.DaysSinceSignIn = 77
+        $results = Invoke-Scenarios -Scenarios @($script:b3s155) -Context $ctx -TenantContext $script:b3t6
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'OneDrive: 114\.4 GB \(4211 files\)'
+        $rec.Text | Should -Match 'Last interactive sign-in: 2026-05-01 \(77 days ago\)'
+    }
+
+    It '155 keeps MB below 1 GB and falls back to no-sign-in-on-record' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB = $null
+        $ctx.LastSignIn = ''
+        $ctx.DaysSinceSignIn = ''
+        $results = Invoke-Scenarios -Scenarios @($script:b3s155) -Context $ctx -TenantContext $script:b3t6
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Mailbox: 500 MB'
+        $rec.Text | Should -Match 'No interactive sign-in on record for this account'
+    }
+}
