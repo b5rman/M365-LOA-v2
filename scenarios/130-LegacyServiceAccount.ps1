@@ -111,6 +111,18 @@
             $lsaConfidence = if ($sizeUnknown -or $hasAnyArchive -or -not $exoDataVerified130) { 'Review' } else { 'Medium' }
         }
 
+        # Batch 2 (co-held disclosure): $lsaSavings compares the account's ENTIRE stack
+        # (ctx.MonthlyCost, every held SKU) against the single Exchange target, while the
+        # wording reads as an Exchange-plan swap -- same whole-account-semantics class as
+        # 025-NonHumanPremium's RC6 ord-12 disclosure. When more than one priced SKU is
+        # held, name them all so the premise is visible; Savings math is deliberately
+        # unchanged (a POP3/IMAP-only service account's whole stack IS the finding).
+        $lsaPricedSkus = @($ctx.SkuList | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+        $lsaStackNote = if ($lsaPricedSkus.Count -ge 2) {
+            $lsaStackNames = ($lsaPricedSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+            " Any savings figure above compares the account's entire licensing stack ($lsaStackNames) against the single Exchange plan -- it assumes all of these are removed; retain any of them and the figure shrinks accordingly."
+        } else { "" }
+
         # CA/MDO compliance note (fold-in discovered during RC7 ordinal 70's 205-ExchangeKiosk
         # fix -- an identical entitlement-blind-spot bug lives here): neither the SOURCE sku
         # (standalone Exchange Plan 1) nor the downgrade targets (Plan 2/Kiosk) include Entra
@@ -151,7 +163,7 @@
         # method, is what's "legacy" here. SMTP AUTH's own Basic-Auth retirement is on a
         # separate, still-in-progress Microsoft timeline, so no retirement date is claimed for
         # it -- OAuth-based SMTP AUTH remains a real, current channel regardless.
-        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. $targetNote Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
+        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. $targetNote$lsaStackNote Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
         # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
         # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
         $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = $lsaConfidence; $rec.Tier = 2

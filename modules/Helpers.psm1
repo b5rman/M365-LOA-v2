@@ -356,6 +356,130 @@ function Get-StandaloneEntraP1Note {
     return ""
 }
 
+function Get-TeamsDependentAddonNote {
+    <#
+    .SYNOPSIS
+        Single source of truth for the "co-held standalone Teams-dependent add-on"
+        disclosure on assessments whose proposed target removes the Teams service plan
+        (090-TeamsUnbundling's no-Teams suite swap, 256-ExoOnlyDowngrade's
+        standalone-Exchange swap).
+    .DESCRIPTION
+        A standalone Teams Phone (MCOEV family), Calling Plan (MCOPSTN family), Audio
+        Conferencing (MCOMEETADV family), or Teams Premium add-on requires a
+        Teams-capable base license to function. The phone/calling SKU sets are read from
+        SkuData's canonical TeamsPhoneSkus/CallingPlanSkus HashSets (Initialize-SkuData)
+        plus the static add-ons those sets deliberately exclude (MCOMEETADV, MCOEVSMB_1
+        -- partnumbers verified against M365SkuPricing.csv 2026-07-17) and the Teams
+        Premium canonical set (SkuData.TeamsPremiumSkus -- all 3 real partnumbers per
+        licensing-service-plan-reference, falling back to the single legacy
+        'Microsoft_Teams_Premium' literal when SkuData lacks the set).
+        Cubic (PR #83 round 2, Finding 6): the canonical sets above miss documented
+        family variants that were never added to them individually (e.g. MCOEV_FACULTY,
+        MCOMEETADV_GOV). A SKU is now ALSO treated as Teams-dependent when its
+        partnumber starts with 'MCOEV', 'MCOPSTN', or 'MCOMEETADV' (catch-all
+        prefix-family match, applied alongside -- not instead of -- the existing set
+        checks, so e.g. MCOEVSMB_1 keeps matching even though it is also in the static
+        list).
+        Cubic (PR #83 round 2, Finding 5): PHONESYSTEM_VIRTUALUSER (in
+        SkuData.TeamsPhoneSkus) is the zero-cost Teams Phone RESOURCE ACCOUNT license
+        (auto attendants, call queues) -- it is not a user add-on that needs a
+        Teams-capable base, so it is explicitly excluded from Teams-dependent
+        detection even though it would otherwise match the phone-set check.
+        Callers own any additional gating; this centralizes the SKU list and the wording.
+    .PARAMETER SkuList
+        The user's held SKU partnumbers (ctx.SkuList).
+    .PARAMETER SkuData
+        The tenant SkuData hashtable (tenant.SkuData) carrying TeamsPhoneSkus,
+        CallingPlanSkus, TeamsPremiumSkus, SkuCoverageAliases, and SuiteIncludes.
+        Missing keys degrade to the static add-on list only (and skip the -ReplacedSku
+        base-remains check below).
+    .PARAMETER ReplacedSku
+        Cubic (PR #83, Finding 1): the SKU the assessment proposes to replace (the
+        suite/base being swapped away from). When -ReplacedSku is supplied and at least
+        one Teams-dependent add-on is held, the function also checks whether any OTHER
+        held SKU (not $ReplacedSku, not itself one of the dependent add-ons) still
+        provides the Teams service (TEAMS1) -- either a co-held standalone Teams license
+        (e.g. Microsoft_Teams_EEA_New, which resolves to TEAMS1 via SkuCoverageAliases)
+        or a second Teams-bundling suite (a SuiteIncludes key whose component array
+        contains TEAMS1). If such a SKU remains, the add-ons keep a base and the
+        "requires a Teams-capable base license, which the proposed target does not
+        provide" warning would be false -- the function returns "" instead. Optional:
+        omitted callers get the pre-existing unconditional-warning behavior.
+    .OUTPUTS
+        string: the disclosure sentence (leading space, ready to append) when at least
+        one Teams-dependent standalone add-on is held AND no other held SKU keeps a
+        Teams base alive, otherwise an empty string.
+    #>
+    param([string[]]$SkuList, [hashtable]$SkuData, [string]$ReplacedSku)
+    $phoneSet   = if ($SkuData -and $SkuData.ContainsKey('TeamsPhoneSkus'))  { $SkuData.TeamsPhoneSkus }  else { $null }
+    $callingSet = if ($SkuData -and $SkuData.ContainsKey('CallingPlanSkus')) { $SkuData.CallingPlanSkus } else { $null }
+    $premiumSet = if ($SkuData -and $SkuData.ContainsKey('TeamsPremiumSkus')) { @($SkuData.TeamsPremiumSkus) } else { @('Microsoft_Teams_Premium') }
+    $staticTeamsAddons = @('MCOMEETADV', 'MCOEVSMB_1')
+    $dependent = [System.Collections.Generic.List[string]]::new()
+    foreach ($sku in @($SkuList)) {
+        # Finding 5: the Teams Phone resource-account license is not a user add-on --
+        # exclude it before any of the membership/prefix checks below can match it.
+        if ($sku -eq 'PHONESYSTEM_VIRTUALUSER') { continue }
+        # Finding 6: family-prefix catch-all (MCOEV_FACULTY, MCOMEETADV_GOV, etc.),
+        # applied ALONGSIDE the existing canonical-set checks.
+        $isTeamsFamilyPrefix = $sku -like 'MCOEV*' -or $sku -like 'MCOPSTN*' -or $sku -like 'MCOMEETADV*'
+        if ($isTeamsFamilyPrefix -or
+            ($phoneSet -and $phoneSet.Contains($sku)) -or
+            ($callingSet -and $callingSet.Contains($sku)) -or
+            ($sku -in $staticTeamsAddons) -or
+            ($sku -in $premiumSet)) { [void]$dependent.Add($sku) }
+    }
+    if ($dependent.Count -eq 0) { return "" }
+
+    # Cubic (PR #83, Finding 1): a co-held standalone Teams license or a second
+    # Teams-bundling suite keeps the add-ons' base alive -- the unconditional warning
+    # would be false for that user (real-tenant reference case: STANDARDPACK + MCOEV +
+    # standalone Microsoft_Teams_EEA_New keeps Teams after the E1-no-Teams swap).
+    if ($ReplacedSku) {
+        $tdaAliases = if ($SkuData -and $SkuData.ContainsKey('SkuCoverageAliases')) { $SkuData.SkuCoverageAliases } else { @{} }
+        $tdaSuiteIncludes = if ($SkuData -and $SkuData.ContainsKey('SuiteIncludes')) { $SkuData.SuiteIncludes } else { @{} }
+        $otherBaseRemains = $false
+        foreach ($sku in @($SkuList)) {
+            if ($sku -eq $ReplacedSku) { continue }
+            if ($dependent.Contains($sku)) { continue }
+            $canonical = if ($tdaAliases.ContainsKey($sku)) { $tdaAliases[$sku] } else { $null }
+            if ($sku -eq 'TEAMS1' -or $canonical -eq 'TEAMS1') { $otherBaseRemains = $true; break }
+            if ($tdaSuiteIncludes.ContainsKey($sku) -and (@($tdaSuiteIncludes[$sku]) -contains 'TEAMS1')) { $otherBaseRemains = $true; break }
+        }
+        if ($otherBaseRemains) { return "" }
+    }
+
+    $names = ($dependent | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+    if ($dependent.Count -eq 1) {
+        return " Note: this account also holds $names -- this standalone add-on requires a Teams-capable base license, which the proposed target does not provide; verify how it would be re-based (or whether it should be reviewed separately) before any change."
+    }
+    return " Note: this account also holds $names -- these standalone add-ons require a Teams-capable base license, which the proposed target does not provide; verify how they would be re-based (or whether they should be reviewed separately) before any change."
+}
+
+function Get-AppsForBusinessScaNote {
+    <#
+    .SYNOPSIS
+        Single source of truth for the Apps-for-Business capability caveat (Shared
+        Computer Activation + advanced Excel/virtualization features) on any assessment
+        whose target replaces Apps for Enterprise (OFFICESUBSCRIPTION) with Apps for
+        Business -- 190-Arbitrage's APPS_ARBITRAGE swap and 278-BundleOpportunity's
+        Business Standard consolidation (Business Standard bundles O365_BUSINESS / Apps
+        for Business).
+    .DESCRIPTION
+        Extracted verbatim from 190-Arbitrage.ps1's APPS_ARBITRAGE rec text (Batch 2,
+        2026-07-17) so the call sites can never drift. NOTE: 190's E3_TO_BP branch
+        deliberately does NOT use this caveat -- per Microsoft Learn (overview-shared-
+        computer-activation), Business Premium is the one Business plan that RETAINS
+        Shared Computer Activation (RC7 ordinal 68) -- do not "DRY" that branch into
+        this helper.
+    .OUTPUTS
+        string: the caveat clause, no leading/trailing space, ending with a period.
+        Callers own gating and surrounding punctuation.
+    #>
+    param()
+    return "Apps for Business lacks Shared Computer Activation and a few advanced Excel/virtualization features -- verify no RDS/VDI/shared-computer deployment depends on this before downgrading."
+}
+
 function Get-CopilotActiveApps {
     <#
     .SYNOPSIS
@@ -1702,6 +1826,8 @@ Export-ModuleMember -Function @(
     'Get-CpcFamilyFloorPrice',
     'Get-StandaloneAppsSkus',
     'Get-StandaloneEntraP1Note',
+    'Get-TeamsDependentAddonNote',
+    'Get-AppsForBusinessScaNote',
     'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',
     'Get-CombinedArbitrageSeats',

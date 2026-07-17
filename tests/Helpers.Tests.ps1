@@ -1772,3 +1772,96 @@ Describe 'Get-CopilotActiveApps (Copilot Adoption tab click-fix follow-up, 2026-
         $apps[0] | Should -BeOfType [string] -Because 'OutputWriter joins these directly into the CSV column'
     }
 }
+
+Describe 'Get-TeamsDependentAddonNote (Batch 2 co-held disclosure)' {
+    BeforeAll {
+        $script:tdaSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+    }
+
+    It 'Names a held standalone Teams Phone SKU (MCOEV) via the SkuData canonical set' {
+        $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEV') -SkuData $script:tdaSkuData
+        $note | Should -Match 'Teams-capable base license'
+        $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV')))
+    }
+
+    It 'Names calling plans, Audio Conferencing and Teams Premium together' {
+        $note = Get-TeamsDependentAddonNote -SkuList @('MCOPSTN1', 'MCOMEETADV', 'Microsoft_Teams_Premium') -SkuData $script:tdaSkuData
+        $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOPSTN1')))
+        $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOMEETADV')))
+        $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_Teams_Premium')))
+    }
+
+    It 'Returns an empty string when no Teams-dependent add-on is held' {
+        Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'POWER_BI_PRO') -SkuData $script:tdaSkuData | Should -Be ''
+    }
+
+    It 'Degrades to the static add-on list and the family-prefix catch-all when SkuData lacks the canonical sets' {
+        # MCOMEETADV is on the static list (found even without SkuData sets).
+        # MCOEV lives in SkuData.TeamsPhoneSkus, but (Finding 6, round 2) also now
+        # matches unconditionally via the MCOEV* family-prefix catch-all, so it is found
+        # even without SkuData -- that is the intended, more-robust behavior. TEAMS_PHONE_STANDARD
+        # lives ONLY in SkuData.TeamsPhoneSkus and matches no static entry or family
+        # prefix, so it still genuinely degrades to not-found without SkuData.
+        (Get-TeamsDependentAddonNote -SkuList @('MCOMEETADV') -SkuData @{}) | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOMEETADV')))
+        (Get-TeamsDependentAddonNote -SkuList @('MCOEV') -SkuData @{}) | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV'))) -Because 'MCOEV now also matches via the Finding 6 MCOEV* family-prefix catch-all, independent of SkuData'
+        Get-TeamsDependentAddonNote -SkuList @('TEAMS_PHONE_STANDARD') -SkuData @{} | Should -Be ''
+    }
+
+    Context 'Cubic (PR #83, Finding 1+2) -- -ReplacedSku base-remains suppression + full Teams Premium set' {
+        It 'Suppresses the note when a co-held standalone Teams alias (Microsoft_Teams_EEA_New) resolves to TEAMS1' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEV', 'Microsoft_Teams_EEA_New') -SkuData $script:tdaSkuData -ReplacedSku 'STANDARDPACK'
+            $note | Should -Be ''
+        }
+
+        It 'Suppresses the note when a second Teams-bundling suite (SPE_E3) is co-held' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEV', 'SPE_E3') -SkuData $script:tdaSkuData -ReplacedSku 'STANDARDPACK'
+            $note | Should -Be ''
+        }
+
+        It 'Still fires when no other Teams base is held (ReplacedSku supplied, but nothing else provides TEAMS1)' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEV') -SkuData $script:tdaSkuData -ReplacedSku 'STANDARDPACK'
+            $note | Should -Match 'Teams-capable base license'
+            $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV')))
+        }
+
+        It 'Names a held Teams Premium variant beyond the legacy literal (Teams_Premium_(for_Departments)) via the canonical set' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'Teams_Premium_(for_Departments)') -SkuData $script:tdaSkuData
+            $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Teams_Premium_(for_Departments)')))
+        }
+    }
+
+    Context 'Cubic (PR #83 round 2, Findings 5+6) -- family-prefix catch-all + resource-account exclusion' {
+        It 'Finding 6: names MCOEV_FACULTY via the MCOEV* family-prefix match (not in any canonical set)' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEV_FACULTY') -SkuData $script:tdaSkuData
+            $note | Should -Match 'Teams-capable base license'
+            $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV_FACULTY')))
+        }
+
+        It 'Finding 6: names MCOMEETADV_GOV via the MCOMEETADV* family-prefix match (not in any canonical set)' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOMEETADV_GOV') -SkuData $script:tdaSkuData
+            $note | Should -Match 'Teams-capable base license'
+            $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOMEETADV_GOV')))
+        }
+
+        It 'Finding 6: MCOEVSMB_1 still matches (regression -- now via the prefix catch-all as well as the static list)' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEVSMB_1') -SkuData $script:tdaSkuData
+            $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEVSMB_1')))
+        }
+
+        It 'Finding 5: PHONESYSTEM_VIRTUALUSER alone returns an empty string (zero-cost resource account license, not a user add-on)' {
+            Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'PHONESYSTEM_VIRTUALUSER') -SkuData $script:tdaSkuData | Should -Be ''
+        }
+
+        It 'Finding 5: PHONESYSTEM_VIRTUALUSER is excluded even when a genuine dependent add-on is co-held (only the real add-on is named)' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEV', 'PHONESYSTEM_VIRTUALUSER') -SkuData $script:tdaSkuData
+            $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV')))
+            $note | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'PHONESYSTEM_VIRTUALUSER')))
+        }
+    }
+}
+
+Describe 'Get-AppsForBusinessScaNote (Batch 2 DRY extraction from 190-Arbitrage)' {
+    It 'Returns the exact Learn-verified SCA caveat clause, byte-identical to the pre-extraction 190 text' {
+        Get-AppsForBusinessScaNote | Should -Be 'Apps for Business lacks Shared Computer Activation and a few advanced Excel/virtualization features -- verify no RDS/VDI/shared-computer deployment depends on this before downgrading.'
+    }
+}

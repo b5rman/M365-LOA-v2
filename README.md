@@ -543,7 +543,41 @@ App registration\
 
 ## Version
 
-Current: **v0.9.45**
+Current: **v0.9.46**
+
+### v0.9.46 — Consolidation and downgrade assessments disclose the fate of co-held licenses
+
+A card that proposed a license change while the user held OTHER paid SKUs
+stayed silent about what happens to them. Seven assessments now say it
+explicitly, without changing any savings figure:
+
+- **Suite Inversion / E5 Consolidation (085)**: "consolidating to a single
+  E5 licence" now names what the E5 target does NOT absorb ("Not absorbed by
+  Office 365 E5 and remaining as separate cost: Microsoft Entra ID P1;
+  Microsoft 365 Copilot"), softens the "single licence" phrasing when
+  survivors exist, and separately names a co-held suite the target would
+  fully supersede (e.g. EMS under Microsoft 365 E5) — deferring to the
+  Duplicate Detection finding when that already claims the suite.
+- **Bundle Consolidation (185)**: the "unified bundle" card states its scope
+  ("the consolidation covers only the three named licenses") and names
+  co-held paid SKUs that remain separate cost.
+- **Teams Unbundling (090) and Exchange-Only Downgrade (256)**: when a
+  standalone Teams-dependent add-on is co-held (Teams Phone, a Calling Plan,
+  Audio Conferencing, Teams Premium), the card now warns that the proposed
+  no-Teams / standalone-Exchange target removes the base those add-ons
+  require. The Teams Unbundling assessment demotes to Review confidence in
+  that case (a swap that would strand a paid add-on needs a human decision).
+- **Business Premium Review (260)**: the Business Standard downgrade option
+  now discloses that a co-held Defender/Purview Suite *for Business* requires
+  the Business Premium base and cannot remain on Business Standard, and
+  demotes to Review confidence when that applies.
+- **Legacy Service Account (130)**: the savings figure compares the account's
+  ENTIRE licensing stack against the single Exchange plan — the card now
+  names all held paid licenses and states that premise.
+- **Bundle Opportunity (278)**: consolidating an Apps for Enterprise holder
+  into Business Standard now carries the same Shared Computer Activation
+  caveat the Apps Arbitrage assessment already had (shared wording, single
+  source of truth).
 
 ### v0.9.45 — Route coherence: fixed contradictions, labeled alternatives, added a route-decision badge
 
@@ -857,9 +891,9 @@ unmeasured data as confirmed zeros.
 
 ### v0.9.27 — Copilot adoption trend collection fixed (Graph rejects JSON for this report)
 
-The Copilot Adoption tab's trend chart never appeared on real audit runs: the tenant-level
+The Copilot Adoption tab's trend chart never appeared: the tenant-level
 trend report request failed with a 400 Bad Request on every run since the feature shipped. A
-live diagnostic against the tenant found the cause — the v1.0 Copilot report endpoints serve
+live diagnostic against the Graph endpoint found the cause — the v1.0 Copilot report endpoints serve
 this report as CSV only, rejecting our `$format=application/json` request with "JSON format
 is not supported" (Microsoft's own documentation example shows the JSON form, but the service
 does not honor it yet). The trend download now uses the same download-and-detect pattern as
@@ -876,7 +910,7 @@ unexplained across two runs.
 Each user's row carries one *primary* assessment category (the highest-priority finding) plus
 the full list of finding tags. Several customer-facing surfaces counted only by primary
 category, so a finding on a user who also had a higher-priority finding silently disappeared
-from that surface: on a real audit run, the dashboard's Guest tile read 0 while 2 licensed
+from that surface: in a generated dashboard, the Guest tile read 0 while 2 licensed
 guests existed, a 40-user Business Standard downgrade class had no tile at all, the Excel
 assessment's Compliance Gap tab listed 36 of 46 affected users, and the executive summary's
 Business Premium Inversion row read 0 of 23. Four surfaces now count *users* from the
@@ -940,7 +974,7 @@ these three assessments look at), which has since been corrected and independent
 
 ### v0.9.23 — "Never Signed In" no longer books full license cost on a hedged finding
 
-Found by reviewing the same live audit run's "Billing" user assessment a second time, after an
+Found while re-reviewing a single generated user assessment a second time, after an
 initial wording concern (see v0.9.22 below) turned out to already be fixed — a closer look at the
 underlying figures surfaced a separate, more significant issue.
 
@@ -950,18 +984,18 @@ underlying figures surfaced a separate, more significant issue.
   license as reclaimable — the text explicitly says the account may have legitimate non-interactive
   access and needs review, not removal. However, this finding was still being counted internally as
   a full license-removal candidate, which silently overrode its own "no savings, review first" figure
-  with the account's entire annual license cost. On the live tenant this reviewed, 4 accounts were
+  with the account's entire annual license cost. In the reviewed output, 4 accounts were
   affected, inflating the report's headline recoverable-savings figure by EUR 770.40 for money the
   assessment's own text said was NOT confirmed reclaimable. The account is now categorized correctly
   so its stated EUR 0 figure is the one that reaches the report — no change to any other "Never Signed
   In" finding, including the genuine full-cost removal candidates (service-account pattern accounts,
   and accounts with a genuinely complete no-activity history).
 
-### v0.9.22 — Two bugs found reviewing a real customer audit run
+### v0.9.22 — Two bugs found during an assessment-quality review of generated deliverables
 
-Found by reviewing a live audit run (a real tenant, ~3,300 users) against its own deliverables
-rather than synthetic test fixtures — the same review method that has repeatedly caught real bugs
-throughout this project's history.
+Found by reviewing generated deliverables end-to-end rather than synthetic test fixtures — the
+same assessment-quality review method that has repeatedly caught real bugs throughout this
+project's history.
 
 - **Compliance posture collection (`ComplianceCollection.psm1`)** — the module's DLP policy,
   sensitivity label, and retention policy checks each run independently against Microsoft Purview.
@@ -1342,7 +1376,7 @@ in."* Logic, confidence tiers, and the pre-2020/unknown-date branches are unchan
 
 ### v0.9.10 — Identity-only license holders no longer get a meaningless "No Activity" finding
 
-A real-tenant audit flagged a user holding **only Microsoft Entra ID P1** with *"No M365
+A generated assessment flagged a user holding **only Microsoft Entra ID P1** with *"No M365
 workload activity detected … may warrant further review"*. An identity-class license grants
 no mailbox, Teams, OneDrive, or Office — zero workload activity is the expected state, not
 a waste signal, and the branch's implicit Office 365 E1 comparison is a productivity-license
@@ -1379,7 +1413,7 @@ detail view.
 
 ### v0.9.8 — Copilot adoption undercount fixed (exec summary + heatmap ROI)
 
-A real-tenant audit run showed the exec summary and heatmap Copilot ROI section reporting
+A generated report showed the exec summary and heatmap Copilot ROI section reporting
 78% adoption when the true figure was 96% — the Copilot adoption/reclaim counts were
 undercounting because they only counted each user's *primary* recommendation category,
 missing anyone where a higher-priority scenario (e.g. duplicate-license detection) won that
@@ -1406,7 +1440,7 @@ slot on the same user.
 
 ### v0.9.7 — Subscription alerts no longer fabricate a day count
 
-A real-tenant audit run flagged four subscription alerts all showing "999 days remaining" —
+A generated report flagged four subscription alerts all showing "999 days remaining" —
 a fabricated placeholder, not a real countdown. Fixed at the source across all three
 deliverables that surface subscription alerts (dashboard, executive summary text, and the
 customer-facing Word report).
