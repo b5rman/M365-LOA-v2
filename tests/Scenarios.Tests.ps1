@@ -16906,6 +16906,17 @@ Describe 'Batch 3 -- already-held Business Basic in 145/271 (Item 12)' {
         $r.Text | Should -Match 'rather than acquiring a new Basic seat'
     }
 
+    It '271 gives no co-held note for a no-Teams Basic seat (variant consistency with 145, cubic r1 P1)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
+        $ctx.ActivatedPlatforms = ''
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-40).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s271) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Not -Match 'seat is already assigned'
+    }
+
     It '271 reconciles with a co-fired 070 DUPLICATE on the same Basic seat (chained call, cubic r1 F7)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'M365_BUSINESS_BASIC')
