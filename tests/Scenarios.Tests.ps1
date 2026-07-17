@@ -7212,6 +7212,19 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
         $rec.Text | Should -Not -Match 'Not absorbed by'
     }
 
+    It 'Batch 2b (cubic r3): a paid standalone the target covers via alias is named as superseded, not silently dropped' {
+        $ctx = New-BaseUserContext
+        # MDO_P2_FLW (5.00) aliases to THREAT_INTELLIGENCE, which SPE_E5's suiteIncludes carry --
+        # it is not an e5AddOn, so it reaches the classification loop as a covered standalone.
+        $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE', 'MDO_P2_FLW')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'fully contained in'
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MDO_P2_FLW')))
+        $rec.Text | Should -Not -Match 'Not absorbed by'
+    }
+
     It 'Batch 2b: the superseded-suite sentence defers when 070-DuplicateDetection already claimed the suite' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE', 'EMS')

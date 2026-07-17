@@ -97,17 +97,25 @@
         # Batch 2 (co-held disclosure): classify every OTHER held paid SKU against the E5
         # target so the card names what survives the consolidation as separate cost ("a
         # single licence" was silent about it), and what the target would additionally
-        # supersede (a held suite whose components the target fully bundles, e.g. EMS
-        # under M365 E5). Free/zero-priced SKUs are excluded; a SKU the target covers
-        # directly (or via alias) is silently fine -- nothing survives, nothing to warn.
+        # supersede: a held suite whose components the target fully bundles (e.g. EMS
+        # under M365 E5), or -- cubic PR #83 round 3 -- a paid standalone the target covers
+        # directly or via alias (e.g. MDO_P2_FLW -> THREAT_INTELLIGENCE); silently dropping
+        # the latter from both notes let the card claim a "single" licence without naming
+        # that SKU's fate. Free/zero-priced SKUs are excluded.
         $uncoveredSurvivors = [System.Collections.Generic.List[string]]::new()
-        $supersededSuites = [System.Collections.Generic.List[string]]::new()
+        $supersededCoHeld = [System.Collections.Generic.List[string]]::new()
         foreach ($heldSku in $ctx.SkuList) {
             if ($heldSku -eq $hasE3) { continue }
             if ($absorbedAddons -contains $heldSku) { continue }
             if ((Get-SkuMonthlyPrice $heldSku) -le 0) { continue }
             $canonicalHeld = if ($aliases085.ContainsKey($heldSku)) { $aliases085[$heldSku] } else { $null }
-            if (($targetIncludes -contains $heldSku) -or ($canonicalHeld -and $targetIncludes -contains $canonicalHeld)) { continue }
+            if (($targetIncludes -contains $heldSku) -or ($canonicalHeld -and $targetIncludes -contains $canonicalHeld)) {
+                # Covered standalone: same fate as a superseded suite, same 070 deference.
+                if (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldSku)) {
+                    [void]$supersededCoHeld.Add((Resolve-SkuFriendlyName $heldSku))
+                }
+                continue
+            }
             # Suite-covers-suite (070-DuplicateDetection's Pass-2 idiom): a held suite whose
             # every (alias-resolved) component the target bundles is superseded, not
             # surviving. Skip the extra-consolidation sentence when 070 already claimed the
@@ -122,7 +130,7 @@
                 }
                 if ($allCovered) {
                     if (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldSku)) {
-                        [void]$supersededSuites.Add((Resolve-SkuFriendlyName $heldSku))
+                        [void]$supersededCoHeld.Add((Resolve-SkuFriendlyName $heldSku))
                     }
                     continue
                 }
@@ -132,8 +140,10 @@
         $uncoveredNote = if ($uncoveredSurvivors.Count -gt 0) {
             " Not absorbed by $e5Name and remaining as separate cost: $($uncoveredSurvivors -join '; ')."
         } else { "" }
-        $supersededNote = if ($supersededSuites.Count -gt 0) {
-            " Additionally, the held $($supersededSuites -join ' and ') is fully contained in $e5Name -- consolidating would supersede it as well (noted for completeness; no savings figure is claimed for it here)."
+        $supersededNote = if ($supersededCoHeld.Count -gt 0) {
+            $supIsVerb = if ($supersededCoHeld.Count -gt 1) { 'are' } else { 'is' }
+            $supRef = if ($supersededCoHeld.Count -gt 1) { 'them' } else { 'it' }
+            " Additionally, the co-held $($supersededCoHeld -join ' and ') $supIsVerb fully contained in $e5Name -- consolidating would supersede $supRef as well (noted for completeness; no savings figure is claimed for $supRef here)."
         } else { "" }
         $consolidationPhrase = if ($uncoveredSurvivors.Count -gt 0) {
             "consolidating the base and the absorbed add-ons into one $e5Name licence"
