@@ -543,7 +543,66 @@ App registration\
 
 ## Version
 
-Current: **v0.9.46**
+Current: **v0.9.47**
+
+### v0.9.47 — Evidence enrichment: assessments show the data behind their claims
+
+A finding is easier to act on when the card shows the evidence it rests on.
+Fifteen assessments now render supporting data the audit already collects —
+each claim gated on its data source, so anything unmeasured is omitted rather
+than asserted:
+
+- **Compliance Gap (110)**: Conditional Access cards name the policies (up to
+  three inline, then "first three, ..."), Defender for Office 365 cards name
+  the policy types, and PIM cards name the roles behind the count. Also fixes
+  a counting bug where a user with multiple PIM roles was always reported as
+  holding a single role.
+- **Disabled Account (010)**: the generic card now anchors each account with
+  its last interactive sign-in, most recent recorded workload activity (or an
+  explicit "never recorded" / "could not be verified" statement), and mailbox
+  size — previously identical cards become individually gradable.
+- **Dormant (040)**: the base card carries the same workload-history note its
+  sub-variants already had.
+- **Teams Phone Review (105)**: the card no longer just asks "is a PSTN route
+  configured?" — when the PSTN call log was collected, it answers from the
+  user's own call records, scoped honestly to what that log covers (Calling
+  Plan / Operator Connect / Teams Phone Mobile plus Audio Conferencing
+  dial-in; Direct Routing is logged separately and is neither claimed nor
+  denied from this data).
+- **Shared Mailbox (020)**: the safe-to-remove card states which checks passed
+  (no litigation hold, no active archive, no Defender for Office 365 policy
+  scope) — and only claims checks that actually ran in that audit.
+- **Admin Review (060)**: adds measured email/Teams activity and the admin
+  privilege level, showing what the separate-admin-account suggestion is
+  weighed against.
+- **Guest Review (125)**: a guest whose only signal is app/platform usage (all
+  activity counters zero) now has that signal named ("Office web apps: Word,
+  Excel") instead of a bare "shows activity".
+- **Security Gap (140)**: adds a per-user exposure line (Intune-enrolled
+  devices, email actions) so SKU-identical cards differ by real exposure, and
+  cross-references a co-fired risk-based-CA gap — the Defender Suite upgrade
+  path includes Entra ID P2 and would resolve both, avoiding a double
+  purchase of standalone P2.
+- **Stale Activation (270)**: states the user's other measured activity — the
+  evidence that separates "stale device" from "user left".
+- **Unlicensed Data Risk (155)**: the 60/93-day countdown is anchored with the
+  account's last sign-in; sizes at or above 1 GB render in GB and OneDrive
+  shows its file count.
+- **Cross-assessment coherence (090/195/225)**: Teams Unbundling notes when
+  the same account's admin-review assessment may move the license to another
+  user; the Business Premium consolidation notes it also closes the
+  separately assessed security gap; the Intune suite-shelfware card names
+  workloads that would survive suite removal because another held license
+  supplies them independently.
+- **Business Downgrade (145) / Never Activated (271)**: when the proposed
+  Business Basic target is already assigned alongside the Standard seat, the
+  card says so — and reconciles with the Duplicate Detection finding as two
+  alternative resolutions of the same overlap, stating both the conservative
+  Standard-to-Basic delta and the full-Standard-cost outcome.
+- **Never Signed In (030)**: accounts created from 2021 onward drop the
+  April-2020 sign-in-tracking explainer (confusing trivia on a clearly modern
+  account); accounts created near that boundary keep it, where the fact is
+  load-bearing.
 
 ### v0.9.46 — Consolidation and downgrade assessments disclose the fate of co-held licenses
 
