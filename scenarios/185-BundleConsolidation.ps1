@@ -68,7 +68,8 @@
             })
             $scopeNote = if ($coHeldSurvivors.Count -gt 0) {
                 $survivorNames = ($coHeldSurvivors | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
-                " The consolidation covers only the three named licenses; co-held $survivorNames remains separate cost on top of the bundle."
+                $remainVerb = if ($coHeldSurvivors.Count -gt 1) { 'remain' } else { 'remains' }
+                " The consolidation covers only the three named licenses; co-held $survivorNames $remainVerb separate cost on top of the bundle."
             } else { "" }
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             # $bundleCost guard: a missing bundle price (returns 0) would make delta equal the
@@ -106,7 +107,8 @@
             })
             $scopeNote = if ($coHeldSurvivors.Count -gt 0) {
                 $survivorNames = ($coHeldSurvivors | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
-                " The consolidation covers only the three named licenses; co-held $survivorNames remains separate cost on top of the bundle."
+                $remainVerb = if ($coHeldSurvivors.Count -gt 1) { 'remain' } else { 'remains' }
+                " The consolidation covers only the three named licenses; co-held $survivorNames $remainVerb separate cost on top of the bundle."
             } else { "" }
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             if ($bundleCost -gt 0 -and $delta -gt 0) {

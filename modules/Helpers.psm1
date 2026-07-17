@@ -392,6 +392,9 @@ function Get-TeamsDependentAddonNote {
     }
     if ($dependent.Count -eq 0) { return "" }
     $names = ($dependent | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+    if ($dependent.Count -eq 1) {
+        return " Note: this account also holds $names -- this standalone add-on requires a Teams-capable base license, which the proposed target does not provide; verify how it would be re-based (or whether it should be reviewed separately) before any change."
+    }
     return " Note: this account also holds $names -- these standalone add-ons require a Teams-capable base license, which the proposed target does not provide; verify how they would be re-based (or whether they should be reviewed separately) before any change."
 }
 
