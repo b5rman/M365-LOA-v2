@@ -83,6 +83,11 @@
         # a Teams base alive after the swap -- the warning would otherwise be false.
         $tuAddonNote = Get-TeamsDependentAddonNote -SkuList $ctx.SkuList -SkuData $tenant.SkuData -ReplacedSku $tuSku
 
+        # Batch 3 Item 11a: ADMIN_REVIEW (Priority 60) has already run when 090 evaluates.
+        $tuAdminNote = if ($priorResults.ContainsKey('ADMIN_REVIEW')) {
+            " A separate assessment reviews whether this admin account should carry a productivity license at all; if the license is instead moved to another user, apply this Teams-variant choice to the receiving account rather than this one."
+        } else { "" }
+
         $tuNoTeamsSku = if ($teamsUnbundlingMap.ContainsKey($tuSku)) { $teamsUnbundlingMap[$tuSku] } else { $null }
         $tuCurrentPrice = Get-SkuMonthlyPrice $tuSku
         $tuNoTeamsPrice = if ($tuNoTeamsSku) { Get-SkuMonthlyPrice $tuNoTeamsSku } else { [decimal]0 }
@@ -100,10 +105,10 @@
         $contrastNote = if ($contrastParts.Count -gt 0) { " Active elsewhere: $($contrastParts -join ', ')." } else { "" }
 
         if ($tuDelta -gt 0 -and $tuNoTeamsPrice -gt 0) {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in $reportPeriod.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr)$tuPstnCaveat$tuAddonNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in $reportPeriod.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr)$tuPstnCaveat$tuAddonNote$tuAdminNote"
             $rec.Savings = $tuAnnualSave
         } else {
-            $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in $reportPeriod.$contrastNote The equivalent 'Without Teams' SKU may be an option.$tuPstnCaveat$tuAddonNote"
+            $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in $reportPeriod.$contrastNote The equivalent 'Without Teams' SKU may be an option.$tuPstnCaveat$tuAddonNote$tuAdminNote"
             $rec.Savings = 0
         }
         # Batch 2 judgment call (flagged in the PR body): a swap that would strip a paid

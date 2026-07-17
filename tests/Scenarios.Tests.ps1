@@ -16649,3 +16649,81 @@ Describe 'Batch 3 -- 270 activity contrast + 155 anchors/GB (Items 9+10)' {
         $rec.Text | Should -Match 'No interactive sign-in on record for this account'
     }
 }
+
+Describe 'Batch 3 -- cross-references 090/195/225 (Items 11a/11c/11d)' {
+    BeforeAll {
+        $script:b3s090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:b3s060b = $script:allScenarios | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' }
+        $script:b3s195 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRANKENSTEIN' }
+        $script:b3s140b = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $script:b3s225 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' }
+        $script:b3t7 = New-TestTenantContext
+    }
+
+    It '090 points a co-fired ADMIN_REVIEW at the receiving account (chained call)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.IsAdmin = $true
+        $ctx.AdminRolesDisplay = 'Global Administrator'
+        $ctx.HasTeamsEntitlement = $true
+        $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s060b, $script:b3s090) -Context $ctx -TenantContext $script:b3t7
+        ($results | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' }).Count | Should -Be 1 -Because 'ADMIN_REVIEW must actually fire for the cross-ref to be provable'
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must fire on this fixture'
+        $r.Text | Should -Match 'apply this Teams-variant choice to the receiving account'
+    }
+
+    It '090 carries no admin note when ADMIN_REVIEW did not fire' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.HasTeamsEntitlement = $true
+        $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s090) -Context $ctx -TenantContext $script:b3t7
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Not -Match 'receiving account'
+    }
+
+    It '195 BIZ_PREMIUM_INVERSION reinforces the co-fired SECURITY_GAP closure (chained call)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A', 'AAD_PREMIUM')
+        $ctx.MonthlyCost = 23; $ctx.AnnualCost = 276
+        $ctx.Capabilities = @{ MdoP1 = $false; MdoP2 = $false; MdeP1 = $false; MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s140b, $script:b3s195) -Context $ctx -TenantContext $script:b3t7
+        ($results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }).Count | Should -Be 1 -Because 'SECURITY_GAP must actually fire for the cross-ref to be provable'
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'also closes the endpoint and email protection gap assessed separately'
+    }
+
+    It '225 suite branch notes coverage that survives via another held license' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMSPREMIUM', 'AAD_PREMIUM')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMSPREMIUM') | Out-Null
+        $ctx.EffectiveSkuSet.Add('AAD_PREMIUM') | Out-Null
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s225) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Entra ID P1 \(via '
+        $results[0].Text | Should -Match 'would survive removal of the suite'
+    }
+
+    It '225 suite branch stays silent about survival when the suite is the only provider' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMSPREMIUM')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMSPREMIUM') | Out-Null
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s225) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Not -Match 'would survive removal of the suite'
+    }
+}

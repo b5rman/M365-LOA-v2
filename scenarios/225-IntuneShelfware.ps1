@@ -48,7 +48,23 @@
                 } else {
                     'Entra ID P1 (Conditional Access) and Azure Information Protection P1'
                 }
-                $rec.Text = "User holds $emsName but has 0 enrolled devices, so its Intune (MDM/MAM) workload appears unused. $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite would strip that identity and information-protection coverage too, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim."
+                # Batch 3 Item 11d: EffectiveSkuSet cannot answer "independently supplied" -- it
+                # conflates this suite's own contribution. Check the OTHER held SKUs' direct
+                # identity / SuiteIncludes for the two workloads the strip-warning cites.
+                $isOtherSkus = @($ctx.SkuList | Where-Object { $_ -ne $matchedEmsSuite[0] })
+                $isSuiteIncludes = $tenant.SkuData.SuiteIncludes
+                $isIndependent = @()
+                foreach ($isCap in @(@{ Id = 'AAD_PREMIUM'; Label = 'Entra ID P1' }, @{ Id = 'RIGHTSMANAGEMENT'; Label = 'Azure Information Protection P1' })) {
+                    $isProvider = $isOtherSkus | Where-Object {
+                        $_ -eq $isCap.Id -or
+                        ($isSuiteIncludes.ContainsKey($_) -and $isSuiteIncludes[$_] -contains $isCap.Id)
+                    } | Select-Object -First 1
+                    if ($isProvider) { $isIndependent += "$($isCap.Label) (via $(Resolve-SkuFriendlyName $isProvider))" }
+                }
+                $isSurvivesNote = if ($isIndependent.Count -gt 0) {
+                    " Note: $($isIndependent -join ' and ') would survive removal of the suite -- other held licenses supply $(if ($isIndependent.Count -eq 1) { 'that workload' } else { 'those workloads' }) independently."
+                } else { "" }
+                $rec.Text = "User holds $emsName but has 0 enrolled devices, so its Intune (MDM/MAM) workload appears unused. $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite would strip that identity and information-protection coverage too, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim.$isSurvivesNote"
             } else {
                 $rec.Text = "User holds a standalone Intune license but has 0 enrolled devices. The MDM/MAM capability is entirely unused -- removing the standalone license or enrolling devices may be worth considering."
             }
