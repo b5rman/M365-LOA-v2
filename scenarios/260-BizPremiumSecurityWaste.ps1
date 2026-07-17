@@ -91,7 +91,7 @@
         $spbBaseNote = if ($spbBaseDependents.Count -gt 0) {
             $spbReqVerb = if ($spbBaseDependents.Count -gt 1) { 'require' } else { 'requires' }
             $spbAddonRef = if ($spbBaseDependents.Count -gt 1) { 'those add-ons' } else { 'that add-on' }
-            " Note: the co-held $($spbBaseDependents -join ' and ') $spbReqVerb the Business Premium base license and cannot remain on Business Standard -- this downgrade is only viable together with the separately-assessed decision on $spbAddonRef."
+            " Note: the co-held $($spbBaseDependents -join ' and ') $spbReqVerb the Business Premium base license and cannot remain on Business Standard -- this downgrade is only viable after deciding whether to remove or replace $spbAddonRef."
         } else { "" }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()

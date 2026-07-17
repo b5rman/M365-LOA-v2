@@ -1801,6 +1801,29 @@ Describe 'Get-TeamsDependentAddonNote (Batch 2 co-held disclosure)' {
         (Get-TeamsDependentAddonNote -SkuList @('MCOMEETADV') -SkuData @{}) | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOMEETADV')))
         Get-TeamsDependentAddonNote -SkuList @('MCOEV') -SkuData @{} | Should -Be ''
     }
+
+    Context 'Cubic (PR #83, Finding 1+2) -- -ReplacedSku base-remains suppression + full Teams Premium set' {
+        It 'Suppresses the note when a co-held standalone Teams alias (Microsoft_Teams_EEA_New) resolves to TEAMS1' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEV', 'Microsoft_Teams_EEA_New') -SkuData $script:tdaSkuData -ReplacedSku 'STANDARDPACK'
+            $note | Should -Be ''
+        }
+
+        It 'Suppresses the note when a second Teams-bundling suite (SPE_E3) is co-held' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEV', 'SPE_E3') -SkuData $script:tdaSkuData -ReplacedSku 'STANDARDPACK'
+            $note | Should -Be ''
+        }
+
+        It 'Still fires when no other Teams base is held (ReplacedSku supplied, but nothing else provides TEAMS1)' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEV') -SkuData $script:tdaSkuData -ReplacedSku 'STANDARDPACK'
+            $note | Should -Match 'Teams-capable base license'
+            $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV')))
+        }
+
+        It 'Names a held Teams Premium variant beyond the legacy literal (Teams_Premium_(for_Departments)) via the canonical set' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'Teams_Premium_(for_Departments)') -SkuData $script:tdaSkuData
+            $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Teams_Premium_(for_Departments)')))
+        }
+    }
 }
 
 Describe 'Get-AppsForBusinessScaNote (Batch 2 DRY extraction from 190-Arbitrage)' {

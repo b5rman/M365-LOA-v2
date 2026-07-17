@@ -78,7 +78,10 @@
         # (Teams Phone / calling plan / Audio Conferencing / Teams Premium) would lose its
         # required Teams base in the no-Teams swap too, and ctx.TeamsTotal structurally
         # excludes PSTN calling (RC6 ord 30), so a desk-phone-only user genuinely gets here.
-        $tuAddonNote = Get-TeamsDependentAddonNote -SkuList $ctx.SkuList -SkuData $tenant.SkuData
+        # Cubic (PR #83, Finding 1): -ReplacedSku suppresses the note when another held
+        # SKU (a co-held standalone Teams license or a second Teams-bundling suite) keeps
+        # a Teams base alive after the swap -- the warning would otherwise be false.
+        $tuAddonNote = Get-TeamsDependentAddonNote -SkuList $ctx.SkuList -SkuData $tenant.SkuData -ReplacedSku $tuSku
 
         $tuNoTeamsSku = if ($teamsUnbundlingMap.ContainsKey($tuSku)) { $teamsUnbundlingMap[$tuSku] } else { $null }
         $tuCurrentPrice = Get-SkuMonthlyPrice $tuSku

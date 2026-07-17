@@ -195,7 +195,10 @@
         # gate above does not rule out an active desk phone. Confidence is deliberately NOT
         # demoted here (unlike 090): this scenario's confidence is already governed by the
         # activations-uncertainty logic, and the note is disclosure, not a new doubt signal.
-        $exoTeamsAddonNote = Get-TeamsDependentAddonNote -SkuList $ctx.SkuList -SkuData $tenant.SkuData
+        # Cubic (PR #83, Finding 1): extended from 090's fix -- the same false-warning class
+        # applies here (another held Teams-capable SKU keeps the add-ons' base alive after
+        # the standalone-Exchange swap), so -ReplacedSku suppresses the note identically.
+        $exoTeamsAddonNote = Get-TeamsDependentAddonNote -SkuList $ctx.SkuList -SkuData $tenant.SkuData -ReplacedSku $userSuite
 
         $netDelta = $grossDelta - $compAddon
         # NOTE: the zero MUST be typed [decimal] -- with a bare int 0 the .NET binder can pick

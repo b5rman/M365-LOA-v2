@@ -7248,6 +7248,30 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
         $rec.Text | Should -Match 'Not absorbed by'
         $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot')))
     }
+
+    Context 'Cubic (PR #83, Finding 5) -- defer entirely when the target E5 (or family-equivalent) is already held' {
+        It 'Does not fire SUITE_INVERSION/E5_CONSOLIDATION when the user already holds the SPE_E5 target directly' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'SPE_E5', 'POWER_BI_PRO')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+            ($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }) | Should -BeNullOrEmpty
+        }
+
+        It 'Does not fire when the target is already held under its family-equivalent spelling (ENTERPRISEPREMIUM_NOPSTNCONF for ENTERPRISEPACK)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'ENTERPRISEPREMIUM_NOPSTNCONF', 'MCOEV')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+            ($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }) | Should -BeNullOrEmpty
+        }
+
+        It 'Regression control: existing fixtures unaffected (none hold the target -- still fires)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE')
+            $ctx.AnnualCost = 900
+            $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+            ($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }) | Should -Not -BeNullOrEmpty
+        }
+    }
 }
 
 # ============================================================
@@ -10207,6 +10231,40 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
         $results.Count | Should -Be 1
         $results[0].Text | Should -Not -Match 'covers only the three named licenses'
     }
+
+    Context 'Cubic (PR #83, Finding 4) -- superseded co-held suites must not be listed as remaining separate cost' {
+        # Probe (verified live 2026-07-17): O365_BUSINESS_ESSENTIALS's 6 suiteIncludes
+        # components (EXCHANGESTANDARD, SHAREPOINTSTANDARD, FLOW_FREE, POWERAPPS_VIRAL,
+        # TEAMS1, TEAMS_EXPLORATORY) are ALL present in SPE_E3's suiteIncludes -- fully
+        # covered, as the brief expected. Used as the co-held superseded suite below.
+        It 'A co-held suite fully contained in the target bundle is named as superseded, not as surviving separate cost' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB', 'O365_BUSINESS_ESSENTIALS')
+            $results = Invoke-Scenarios -Scenarios @($script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
+            $results.Count | Should -Be 1
+            $results[0].Text | Should -Not -Match 'covers only the three named licenses' -Because 'the scope note (surviving-cost sentence) must not fire for a fully-superseded suite'
+            $results[0].Text | Should -Match 'fully contained in the target bundle'
+        }
+
+        It 'The superseded sentence names the co-held suite when it fires' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB', 'O365_BUSINESS_ESSENTIALS')
+            $results = Invoke-Scenarios -Scenarios @($script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
+            $results[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS')))
+        }
+
+        It 'Defers to 070-DuplicateDetection: the superseded sentence is absent when 070 already claimed the suite, but BUNDLE still fires' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB', 'O365_BUSINESS_ESSENTIALS')
+            $scenario070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+            $results = Invoke-Scenarios -Scenarios @($scenario070, $script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
+            $dup = $results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
+            $dup | Should -Not -BeNullOrEmpty -Because 'the deference test is vacuous if 070 did not actually claim O365_BUSINESS_ESSENTIALS'
+            $bundle = $results | Where-Object { $_.Tag -eq 'BUNDLE' }
+            $bundle | Should -Not -BeNullOrEmpty
+            $bundle.Text | Should -Not -Match 'fully contained in the target bundle'
+        }
+    }
 }
 
 Describe 'Batch 2 -- 235/245 EffectiveSkuSet-token gating (SHAREPOINTDESKLESS / SHAREPOINTENTERPRISE)' {
@@ -10385,6 +10443,17 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results[0].Text | Should -Not -Match 'Teams-capable base license'
+        $results[0].Confidence | Should -Be 'Medium'
+    }
+
+    It 'Cubic (PR #83, Finding 1): co-held standalone Teams alias (Microsoft_Teams_EEA_New) keeps a base -- note absent, Confidence back to Medium' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOEV', 'Microsoft_Teams_EEA_New')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
         $results[0].Text | Should -Not -Match 'Teams-capable base license'
         $results[0].Confidence | Should -Be 'Medium'
     }

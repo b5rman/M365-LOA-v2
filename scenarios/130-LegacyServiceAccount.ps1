@@ -120,7 +120,7 @@
         $lsaPricedSkus = @($ctx.SkuList | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
         $lsaStackNote = if ($lsaPricedSkus.Count -ge 2) {
             $lsaStackNames = ($lsaPricedSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
-            " Any figure above compares the account's entire licensing stack ($lsaStackNames) against the single Exchange plan -- it assumes all of these are removed; retain any of them and the figure shrinks accordingly."
+            " Any savings figure above compares the account's entire licensing stack ($lsaStackNames) against the single Exchange plan -- it assumes all of these are removed; retain any of them and the figure shrinks accordingly."
         } else { "" }
 
         # CA/MDO compliance note (fold-in discovered during RC7 ordinal 70's 205-ExchangeKiosk

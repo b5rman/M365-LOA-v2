@@ -59,17 +59,46 @@
             # "the unified bundle" is not read as absorbing the whole account.
             $bundleIncludes185 = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes -and $tenant.SkuData.SuiteIncludes.ContainsKey($bundleSku)) { @($tenant.SkuData.SuiteIncludes[$bundleSku]) } else { @() }
             $aliases185 = if ($tenant.SkuData -and $tenant.SkuData.SkuCoverageAliases) { $tenant.SkuData.SkuCoverageAliases } else { @{} }
+            $suiteIncludes185 = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { @{} }
             $stackMembers = @($o365E3Sku, 'EMS', 'WIN10_PRO_ENT_SUB')
-            $coHeldSurvivors = @($ctx.SkuList | Where-Object {
-                $sku = $_
-                $canonical = if ($aliases185.ContainsKey($sku)) { $aliases185[$sku] } else { $null }
-                ($sku -notin $stackMembers) -and ((Get-SkuMonthlyPrice $sku) -gt 0) -and
-                -not (($bundleIncludes185 -contains $sku) -or ($canonical -and $bundleIncludes185 -contains $canonical))
-            })
+            # Cubic (PR #83, Finding 4): mirror 085-SuiteInversion's suite-covers-suite
+            # classification -- a co-held SUITE (not a point SKU) whose every component
+            # the target bundle covers is SUPERSEDED, not a surviving separate cost.
+            # Without this, e.g. a co-held Business Basic under an SPE_E3 target was
+            # wrongly named as "remaining separate cost" when the target subsumes it
+            # entirely. A suite already claimed by 070-DuplicateDetection's DUPLICATE/
+            # DUPLICATE_REVIEW pass is silently dropped from both lists (its euros are
+            # already spoken for on that card).
+            $coHeldSurvivors = [System.Collections.Generic.List[string]]::new()
+            $supersededSuites185 = [System.Collections.Generic.List[string]]::new()
+            foreach ($heldSku in $ctx.SkuList) {
+                if ($heldSku -in $stackMembers) { continue }
+                if ((Get-SkuMonthlyPrice $heldSku) -le 0) { continue }
+                $canonical = if ($aliases185.ContainsKey($heldSku)) { $aliases185[$heldSku] } else { $null }
+                if (($bundleIncludes185 -contains $heldSku) -or ($canonical -and $bundleIncludes185 -contains $canonical)) { continue }
+                if ($suiteIncludes185.ContainsKey($heldSku)) {
+                    $childComponents = @($suiteIncludes185[$heldSku])
+                    $allCovered = $childComponents.Count -gt 0
+                    foreach ($comp in $childComponents) {
+                        $compCanonical = if ($aliases185.ContainsKey($comp)) { $aliases185[$comp] } else { $null }
+                        if (-not (($bundleIncludes185 -contains $comp) -or ($compCanonical -and $bundleIncludes185 -contains $compCanonical))) { $allCovered = $false; break }
+                    }
+                    if ($allCovered) {
+                        if (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldSku)) {
+                            [void]$supersededSuites185.Add((Resolve-SkuFriendlyName $heldSku))
+                        }
+                        continue
+                    }
+                }
+                [void]$coHeldSurvivors.Add($heldSku)
+            }
             $scopeNote = if ($coHeldSurvivors.Count -gt 0) {
                 $survivorNames = ($coHeldSurvivors | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                 $remainVerb = if ($coHeldSurvivors.Count -gt 1) { 'remain' } else { 'remains' }
                 " The consolidation covers only the three named licenses; co-held $survivorNames $remainVerb separate cost on top of the bundle."
+            } else { "" }
+            $supersededNote185 = if ($supersededSuites185.Count -gt 0) {
+                " Additionally, the held $($supersededSuites185 -join ' and ') is fully contained in the target bundle -- consolidating would supersede it as well (noted for completeness; no savings figure is claimed for it here)."
             } else { "" }
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             # $bundleCost guard: a missing bundle price (returns 0) would make delta equal the
@@ -78,9 +107,9 @@
                 $annSave = [math]::Round($delta * 12, 2)
                 $rec = [Recommendation]::new()
                 if ($isNoTeamsE3) {
-                    $rec.Text = "$(Resolve-SkuFriendlyName $o365E3Sku) + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. $(Resolve-SkuFriendlyName $bundleSku) is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified no-Teams bundle keeps the current Teams position and may be worth considering. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$scopeNote"
+                    $rec.Text = "$(Resolve-SkuFriendlyName $o365E3Sku) + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. $(Resolve-SkuFriendlyName $bundleSku) is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified no-Teams bundle keeps the current Teams position and may be worth considering. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$scopeNote$supersededNote185"
                 } else {
-                    $rec.Text = "O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$scopeNote"
+                    $rec.Text = "O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$scopeNote$supersededNote185"
                 }
                 $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
                 return $rec
@@ -98,23 +127,50 @@
             # "the unified bundle" is not read as absorbing the whole account.
             $bundleIncludes185 = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes -and $tenant.SkuData.SuiteIncludes.ContainsKey('SPE_E5')) { @($tenant.SkuData.SuiteIncludes['SPE_E5']) } else { @() }
             $aliases185 = if ($tenant.SkuData -and $tenant.SkuData.SkuCoverageAliases) { $tenant.SkuData.SkuCoverageAliases } else { @{} }
+            $suiteIncludes185 = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { @{} }
             $stackMembers = @($o365E5Sku, 'EMSPREMIUM', 'WIN10_VDA_E5')
-            $coHeldSurvivors = @($ctx.SkuList | Where-Object {
-                $sku = $_
-                $canonical = if ($aliases185.ContainsKey($sku)) { $aliases185[$sku] } else { $null }
-                ($sku -notin $stackMembers) -and ((Get-SkuMonthlyPrice $sku) -gt 0) -and
-                -not (($bundleIncludes185 -contains $sku) -or ($canonical -and $bundleIncludes185 -contains $canonical))
-            })
+            # Cubic (PR #83, Finding 4): mirror 085-SuiteInversion's suite-covers-suite
+            # classification -- a co-held SUITE (not a point SKU) whose every component
+            # the target bundle covers is SUPERSEDED, not a surviving separate cost. A
+            # suite already claimed by 070-DuplicateDetection's DUPLICATE/DUPLICATE_REVIEW
+            # pass is silently dropped from both lists (its euros are already spoken for
+            # on that card).
+            $coHeldSurvivors = [System.Collections.Generic.List[string]]::new()
+            $supersededSuites185 = [System.Collections.Generic.List[string]]::new()
+            foreach ($heldSku in $ctx.SkuList) {
+                if ($heldSku -in $stackMembers) { continue }
+                if ((Get-SkuMonthlyPrice $heldSku) -le 0) { continue }
+                $canonical = if ($aliases185.ContainsKey($heldSku)) { $aliases185[$heldSku] } else { $null }
+                if (($bundleIncludes185 -contains $heldSku) -or ($canonical -and $bundleIncludes185 -contains $canonical)) { continue }
+                if ($suiteIncludes185.ContainsKey($heldSku)) {
+                    $childComponents = @($suiteIncludes185[$heldSku])
+                    $allCovered = $childComponents.Count -gt 0
+                    foreach ($comp in $childComponents) {
+                        $compCanonical = if ($aliases185.ContainsKey($comp)) { $aliases185[$comp] } else { $null }
+                        if (-not (($bundleIncludes185 -contains $comp) -or ($compCanonical -and $bundleIncludes185 -contains $compCanonical))) { $allCovered = $false; break }
+                    }
+                    if ($allCovered) {
+                        if (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldSku)) {
+                            [void]$supersededSuites185.Add((Resolve-SkuFriendlyName $heldSku))
+                        }
+                        continue
+                    }
+                }
+                [void]$coHeldSurvivors.Add($heldSku)
+            }
             $scopeNote = if ($coHeldSurvivors.Count -gt 0) {
                 $survivorNames = ($coHeldSurvivors | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                 $remainVerb = if ($coHeldSurvivors.Count -gt 1) { 'remain' } else { 'remains' }
                 " The consolidation covers only the three named licenses; co-held $survivorNames $remainVerb separate cost on top of the bundle."
             } else { "" }
+            $supersededNote185 = if ($supersededSuites185.Count -gt 0) {
+                " Additionally, the held $($supersededSuites185 -join ' and ') is fully contained in the target bundle -- consolidating would supersede it as well (noted for completeness; no savings figure is claimed for it here)."
+            } else { "" }
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             if ($bundleCost -gt 0 -and $delta -gt 0) {
                 $annSave = [math]::Round($delta * 12, 2)
                 $rec = [Recommendation]::new()
-                $rec.Text = "O365 E5 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E5 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$scopeNote"
+                $rec.Text = "O365 E5 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E5 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$scopeNote$supersededNote185"
                 $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
                 return $rec
             }

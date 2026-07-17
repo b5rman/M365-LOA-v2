@@ -51,6 +51,19 @@
             'Office_365_E3_(no_Teams)'    = 'Office_365_w/o_Teams_Bundle_E5'
         }
         $e5Target = if ($e5TargetMap.ContainsKey($hasE3)) { $e5TargetMap[$hasE3] } else { 'SPE_E5' }
+
+        # Cubic (PR #83): a user already holding the target E5 (or its family-equivalent
+        # spelling) has no a-la-carte inversion to assess -- the E3-under-E5 overlap is
+        # 070-DuplicateDetection's finding, and running on would produce a card telling
+        # them to consolidate INTO a suite they already own (and a superseded-sentence
+        # calling the held E5 "fully contained in" itself).
+        $heldE5Equivalents = switch ($e5Target) {
+            'SPE_E5'            { @('SPE_E5', 'MICROSOFT365_E5') }
+            'ENTERPRISEPREMIUM' { @('ENTERPRISEPREMIUM', 'ENTERPRISEPREMIUM_NOPSTNCONF') }
+            default             { @($e5Target) }
+        }
+        if (@($ctx.SkuList | Where-Object { $_ -in $heldE5Equivalents }).Count -gt 0) { return $null }
+
         $e5Name = Resolve-SkuFriendlyName $e5Target
         $baseCost = Get-SkuMonthlyPrice $hasE3
         $e5Cost = Get-SkuMonthlyPrice $e5Target
