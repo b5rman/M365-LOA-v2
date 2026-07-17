@@ -62,7 +62,7 @@
                     if ($isProvider) { $isIndependent += "$($isCap.Label) (via $(Resolve-SkuFriendlyName $isProvider))" }
                 }
                 $isSurvivesNote = if ($isIndependent.Count -gt 0) {
-                    " Note: $($isIndependent -join ' and ') would survive removal of the suite -- other held licenses supply $(if ($isIndependent.Count -eq 1) { 'that workload' } else { 'those workloads' }) independently."
+                    " Note: not all of that coverage would be lost -- $($isIndependent -join ' and ') would survive removal of the suite, as other held licenses supply $(if ($isIndependent.Count -eq 1) { 'that workload' } else { 'those workloads' }) independently; the remaining bundled workloads named above would still be affected."
                 } else { "" }
                 $rec.Text = "User holds $emsName but has 0 enrolled devices, so its Intune (MDM/MAM) workload appears unused. $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite would strip that identity and information-protection coverage too, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim.$isSurvivesNote"
             } else {

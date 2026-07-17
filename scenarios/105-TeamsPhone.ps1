@@ -82,6 +82,9 @@
             # $tenant.PstnCallProfile. Answer it instead of asking the customer. RC2: only
             # when the PstnData token is present; the ctx.TeamsCalls VoIP figure is NOT PSTN
             # evidence and must never back this claim (RC6 ord-30; see :100-104 below).
+            # Whole-branch review fix: getPstnCalls does NOT include Direct Routing traffic
+            # (separate getDirectRoutingCalls log, verified vs Learn) -- the note must never
+            # attribute or deny Direct Routing usage from this data.
             # Base-rec-local names; the CALLING_PLAN_SHELFWARE block below keeps its own copy.
             $tpPstnAvailable = $tenant -and ($tenant.AvailableData -contains 'PstnData') -and $tenant.ContainsKey('PstnCallProfile')
             $tpRouteNote = ""
@@ -90,9 +93,9 @@
                 $tpCallCount = if ($tpProfile) { [int]$tpProfile.Total } else { 0 }
                 $tpWindow = if ($tenant.ContainsKey('PstnWindowDays')) { $tenant.PstnWindowDays } else { 90 }
                 $tpRouteNote = if ($tpCallCount -gt 0) {
-                    " PSTN route check: $tpCallCount PSTN call$(if ($tpCallCount -eq 1) { '' } else { 's' }) recorded for this user in the last $tpWindow days -- a PSTN route (Direct Routing or Operator Connect) is demonstrably configured and in use."
+                    " PSTN route check: $tpCallCount PSTN call record$(if ($tpCallCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days -- PSTN connectivity is demonstrably in use. Note this log covers Calling Plan, Operator Connect, and Teams Phone Mobile traffic plus Audio Conferencing dial-in/out; Direct Routing calls are logged separately and are not counted here."
                 } else {
-                    " PSTN route check: 0 PSTN calls recorded for this user in the last $tpWindow days -- no evidence a PSTN route is in use for this account."
+                    " PSTN route check: 0 PSTN call records for this user in the last $tpWindow days in Microsoft's PSTN call log (Calling Plan / Operator Connect / Teams Phone Mobile). Direct Routing calls are not captured by this log -- if Direct Routing is in use, confirm with the Teams administrator; otherwise there is no evidence a PSTN route is in use."
                 }
             }
 

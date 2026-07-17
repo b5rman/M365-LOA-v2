@@ -16428,8 +16428,9 @@ Describe 'Batch 3 -- 105-TeamsPhone PSTN route self-answer (Item 3)' {
         $results = Invoke-Scenarios -Scenarios @($script:b3s105) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'PSTN route check: 7 PSTN calls recorded for this user in the last 90 days'
-        $rec.Text | Should -Match 'demonstrably configured'
+        $rec.Text | Should -Match 'PSTN route check: 7 PSTN call records for this user in the last 90 days'
+        $rec.Text | Should -Match 'PSTN connectivity is demonstrably in use'
+        $rec.Text | Should -Match 'Direct Routing calls are logged separately'
     }
 
     It 'States no evidence of a route when the profile shows zero (user absent from map)' {
@@ -16441,7 +16442,8 @@ Describe 'Batch 3 -- 105-TeamsPhone PSTN route self-answer (Item 3)' {
         $tenant.PstnWindowDays = 30
         $results = Invoke-Scenarios -Scenarios @($script:b3s105) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
-        $rec.Text | Should -Match 'PSTN route check: 0 PSTN calls recorded for this user in the last 30 days'
+        $rec.Text | Should -Match 'PSTN route check: 0 PSTN call records for this user in the last 30 days'
+        $rec.Text | Should -Match 'Direct Routing calls are not captured by this log'
         $rec.Text | Should -Match 'no evidence a PSTN route is in use'
     }
 
@@ -16781,6 +16783,7 @@ Describe 'Batch 3 -- already-held Business Basic in 145/271 (Item 12)' {
         $r | Should -Not -BeNullOrEmpty
         $r.Text | Should -Match 'seat is already assigned'
         $r.Text | Should -Match 'alternative resolutions of the same overlap'
+        $r.Text | Should -Match 'would free the full Standard cost'
     }
 
     It '145 uses the plain already-assigned wording when 070 did not flag the Basic' {
@@ -16793,6 +16796,7 @@ Describe 'Batch 3 -- already-held Business Basic in 145/271 (Item 12)' {
         $r | Should -Not -BeNullOrEmpty
         $r.Text | Should -Match 'not acquiring a new Basic seat'
         $r.Text | Should -Not -Match 'alternative resolutions'
+        $r.Text | Should -Match 'would free the full Standard cost'
     }
 
     It '145 stays byte-stable when no Basic seat is co-held' {

@@ -92,11 +92,16 @@
             # differ from the held one.
             $bdBizBasicSkus = @('O365_BUSINESS_ESSENTIALS', 'SMB_BUSINESS_ESSENTIALS', 'M365_BUSINESS_BASIC', 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
             $bdHeldBasic = @($ctx.SkuList | Where-Object { $_ -in $bdBizBasicSkus }) | Select-Object -First 1
+            # Whole-branch review fix: both co-held variants describe removing the Standard
+            # seat outright (worth the FULL Standard price), while $rec.Savings only books the
+            # conservative Standard-to-Basic delta -- disclose the full figure in text, same
+            # both-options money pattern as 095/150 (book conservative, state full in prose).
+            $bdStdAnnual = [math]::Round($stdPrice * 12, 2)
             $coHeldBasicNote = if ($bdHeldBasic) {
                 if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $bdHeldBasic) {
-                    " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned to this user and is separately flagged as redundant while the Standard seat is kept; if this downgrade route is chosen instead, the practical action is removing the Standard seat and keeping the existing Basic seat -- the two assessments are alternative resolutions of the same overlap, so adopting one resolves the other."
+                    " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned to this user and is separately flagged as redundant while the Standard seat is kept; if this downgrade route is chosen instead, the practical action is removing the Standard seat and keeping the existing Basic seat -- the two assessments are alternative resolutions of the same overlap, so adopting one resolves the other. The savings figure above is the conservative Standard-to-Basic delta; removing the Standard seat outright while keeping the already-assigned Basic seat would free the full Standard cost ($([char]0x20AC)$($bdStdAnnual.ToString('N2'))/yr)."
                 } else {
-                    " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned to this user -- if this downgrade route is chosen, the practical action is removing the Standard seat, not acquiring a new Basic seat."
+                    " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned to this user -- if this downgrade route is chosen, the practical action is removing the Standard seat, not acquiring a new Basic seat. The savings figure above is the conservative Standard-to-Basic delta; removing the Standard seat outright while keeping the already-assigned Basic seat would free the full Standard cost ($([char]0x20AC)$($bdStdAnnual.ToString('N2'))/yr)."
                 }
             } else { "" }
 
