@@ -11420,6 +11420,36 @@ Describe 'Scenario evaluation -- 130-LegacyServiceAccount downgrade-target guard
             $rec.Text | Should -Match '1 Defender policy'
         }
     }
+
+    It 'Batch 2: multi-SKU account discloses the whole-stack savings premise with the held license names' {
+        $ctx = New-Lsa130RC3Ctx
+        $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario130rc3) -Context $ctx -TenantContext $script:tenant130rc3
+        $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'entire licensing stack'
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'POWER_BI_PRO')))
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPE_E3')))
+    }
+
+    It 'Batch 2: whole-stack disclosure also appears on the Plan 2 (blocked) branch' {
+        $ctx = New-Lsa130RC3Ctx
+        $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO')
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario130rc3) -Context $ctx -TenantContext $script:tenant130rc3
+        $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Exchange Plan 2'
+        $rec.Text | Should -Match 'entire licensing stack'
+    }
+
+    It 'Batch 2: single-priced-SKU account carries no whole-stack disclosure (byte-stable control)' {
+        $ctx = New-Lsa130RC3Ctx
+        $results = Invoke-Scenarios -Scenarios @($script:scenario130rc3) -Context $ctx -TenantContext $script:tenant130rc3
+        $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'entire licensing stack'
+    }
 }
 
 # ============================================================
