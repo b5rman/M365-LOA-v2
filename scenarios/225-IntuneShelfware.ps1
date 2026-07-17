@@ -71,7 +71,11 @@
                     foreach ($isSku in $isOtherSkus) {
                         $isResolved = if ($isAliases.ContainsKey($isSku)) { $isAliases[$isSku] } else { $isSku }
                         $isHit = @($isCap.Ids | Where-Object {
-                            if ($_ -eq $isResolved) { return $true }
+                            # cubic r5: a positive survival claim must not stand when the
+                            # plan is flagged disabled in the user's assignments -- gate the
+                            # direct-identity hit on the flat disabled set too (the same
+                            # conservative reading UserContext's EffectiveSkuSet applies).
+                            if ($_ -eq $isResolved) { return -not ($isUserDisabled -and $isUserDisabled.Contains($_)) }
                             if ($isSuiteIncludes.ContainsKey($isResolved) -and $isSuiteIncludes[$isResolved] -contains $_) {
                                 return -not ($isUserDisabled -and $isUserDisabled.Contains($_))
                             }

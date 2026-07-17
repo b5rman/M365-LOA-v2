@@ -6649,6 +6649,21 @@ Describe 'Scenario evaluation -- 225-IntuneShelfware' {
         $rec.Text | Should -Match 'strip that identity and information-protection coverage too'
     }
 
+    It 'A direct-identity survivor hit does not credit a standalone SKU whose plan is per-user disabled (cubic r5)' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMSPREMIUM', 'AAD_PREMIUM')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMSPREMIUM') | Out-Null
+        $localTenant = New-TestTenantContext
+        $localTenant.ManagedDevicesLoaded = $true
+        $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('AAD_PREMIUM') }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $localTenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Not -Match 'Entra ID P1 \(via '
+        $results[0].Text | Should -Match 'strip that identity and information-protection coverage too'
+    }
+
     It 'Byte-stability: plain standalone Intune (INTUNE_A) 0-device text stays Medium and drops the misleading /EMS wording' {
         $ctx = New-BaseUserContext
         $ctx.ManagedDeviceCount = 0
@@ -16985,6 +17000,18 @@ Describe 'Batch 3 -- already-held Business Basic in 145/271 (Item 12)' {
         $r = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty
         $r.Text | Should -Not -Match 'seat is already assigned'
+    }
+
+    It '271 names a no-Teams Basic when another retained SKU still supplies TEAMS1 (cubic r5)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'Microsoft_Teams_EEA_New', 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
+        $ctx.ActivatedPlatforms = ''
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-40).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s271) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'seat is already assigned'
+        $r.Confidence | Should -Be 'Review'
     }
 
     It '271 notes a co-held no-Teams Basic when no matched subject SKU bundles Teams (cubic r2/r3)' {

@@ -111,13 +111,23 @@
         # Batch 3 Item 12 (271 variant): the closing proposes "E1 or Business Basic" --
         # if a Basic-family seat is already held, right-sizing means removing this
         # desktop-bearing seat, not acquiring a new Basic one.
-        # cubic r2/r3: with-Teams Basics are always safe to name (never reduce the Teams
-        # position); no-Teams Basics are named only when no matched desktop-bearing SKU
-        # bundles Teams (removing an Apps-only seat leaves the Teams position untouched).
+        # cubic r2/r3 + r5: with-Teams Basics are always safe to name (never reduce the
+        # Teams position); no-Teams Basics are named when removing the matched desktop-
+        # bearing SKU(s) leaves the Teams position untouched -- either because no matched
+        # subject bundles Teams, or because another RETAINED SKU still supplies TEAMS1
+        # (direct, via SkuCoverageAliases, or bundled in a retained suite -- the same
+        # retained-base check Helpers' Get-TeamsDependentAddonNote uses).
         $naSuiteIncludes = $tenant.SkuData.SuiteIncludes
+        $naCovAliases = if ($tenant.SkuData.ContainsKey('SkuCoverageAliases')) { $tenant.SkuData.SkuCoverageAliases } else { @{} }
         $naSubjectBundlesTeams = @($naMatchedAppsSkus | Where-Object { $naSuiteIncludes.ContainsKey($_) -and $naSuiteIncludes[$_] -contains 'TEAMS1' }).Count -gt 0
+        $naTeamsRetained = $false
+        foreach ($naOther in @($ctx.SkuList | Where-Object { $_ -notin $naMatchedAppsSkus })) {
+            $naCanonical = if ($naCovAliases.ContainsKey($naOther)) { $naCovAliases[$naOther] } else { $null }
+            if ($naOther -eq 'TEAMS1' -or $naCanonical -eq 'TEAMS1') { $naTeamsRetained = $true; break }
+            if ($naSuiteIncludes.ContainsKey($naOther) -and (@($naSuiteIncludes[$naOther]) -contains 'TEAMS1')) { $naTeamsRetained = $true; break }
+        }
         $naBizBasicSkus = @('O365_BUSINESS_ESSENTIALS', 'SMB_BUSINESS_ESSENTIALS', 'M365_BUSINESS_BASIC')
-        if (-not $naSubjectBundlesTeams) { $naBizBasicSkus += @('Microsoft_365_Business_Basic_(no Teams)', 'Microsoft_365_Business_Basic_EEA_(no_Teams)') }
+        if (-not $naSubjectBundlesTeams -or $naTeamsRetained) { $naBizBasicSkus += @('Microsoft_365_Business_Basic_(no Teams)', 'Microsoft_365_Business_Basic_EEA_(no_Teams)') }
         $naHeldBasic = @($ctx.SkuList | Where-Object { $_ -in $naBizBasicSkus }) | Select-Object -First 1
 
         # cubic r4 P2 (conf 10): freed-cost disclosure for the co-held-Basic branches below --
