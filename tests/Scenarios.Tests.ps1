@@ -10180,6 +10180,33 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
         $results[0].Savings | Should -BeGreaterThan 0
         $results[0].Text | Should -Match 'O365 E3 \+ EMS E3 \+ Windows E3'
     }
+
+    It 'Batch 2b: co-held paid SKU beyond the E3 stack is named as surviving the consolidation' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB', 'VISIOCLIENT')
+        $results = Invoke-Scenarios -Scenarios @($script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'covers only the three named licenses'
+        $results[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'VISIOCLIENT')))
+    }
+
+    It 'Batch 2b: co-held paid SKU beyond the E5 stack is named as surviving the consolidation' {
+        $ctx = New-BaseUserContext
+        # ENTERPRISEPREMIUM (43.49) + EMSPREMIUM (16.38) + WIN10_VDA_E5 (13.55) = 73.42 > SPE_E5 (61.04) => fires.
+        $ctx.SkuList = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5', 'VISIOCLIENT')
+        $results = Invoke-Scenarios -Scenarios @($script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'covers only the three named licenses'
+        $results[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'VISIOCLIENT')))
+    }
+
+    It 'Batch 2b: three-SKU-only stack carries no scope note (byte-stable control)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
+        $results = Invoke-Scenarios -Scenarios @($script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Not -Match 'covers only the three named licenses'
+    }
 }
 
 Describe 'Batch 2 -- 235/245 EffectiveSkuSet-token gating (SHAREPOINTDESKLESS / SHAREPOINTENTERPRISE)' {

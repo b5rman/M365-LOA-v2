@@ -52,6 +52,24 @@
             $isNoTeamsE3 = $o365E3Sku -in @('O365_w/o_Teams_Bundle_E3', 'Office_365_E3_(no_Teams)')
             $bundleSku = if ($isNoTeamsE3) { 'Microsoft_365_E3_(no_Teams)' } else { 'SPE_E3' }
             $bundleCost = Get-SkuMonthlyPrice $bundleSku
+            # Batch 2 (co-held disclosure): the stack arithmetic above covers exactly the
+            # three named licenses -- any other paid SKU this user holds survives the
+            # consolidation as separate cost unless the target bundle happens to include
+            # it (SuiteIncludes, alias-resolved -- 085's idiom). Name the survivors so
+            # "the unified bundle" is not read as absorbing the whole account.
+            $bundleIncludes185 = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes -and $tenant.SkuData.SuiteIncludes.ContainsKey($bundleSku)) { @($tenant.SkuData.SuiteIncludes[$bundleSku]) } else { @() }
+            $aliases185 = if ($tenant.SkuData -and $tenant.SkuData.SkuCoverageAliases) { $tenant.SkuData.SkuCoverageAliases } else { @{} }
+            $stackMembers = @($o365E3Sku, 'EMS', 'WIN10_PRO_ENT_SUB')
+            $coHeldSurvivors = @($ctx.SkuList | Where-Object {
+                $sku = $_
+                $canonical = if ($aliases185.ContainsKey($sku)) { $aliases185[$sku] } else { $null }
+                ($sku -notin $stackMembers) -and ((Get-SkuMonthlyPrice $sku) -gt 0) -and
+                -not (($bundleIncludes185 -contains $sku) -or ($canonical -and $bundleIncludes185 -contains $canonical))
+            })
+            $scopeNote = if ($coHeldSurvivors.Count -gt 0) {
+                $survivorNames = ($coHeldSurvivors | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+                " The consolidation covers only the three named licenses; co-held $survivorNames remains separate cost on top of the bundle."
+            } else { "" }
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             # $bundleCost guard: a missing bundle price (returns 0) would make delta equal the
             # full a-la-carte cost and inflate savings by 100%.
@@ -59,9 +77,9 @@
                 $annSave = [math]::Round($delta * 12, 2)
                 $rec = [Recommendation]::new()
                 if ($isNoTeamsE3) {
-                    $rec.Text = "$(Resolve-SkuFriendlyName $o365E3Sku) + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. $(Resolve-SkuFriendlyName $bundleSku) is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified no-Teams bundle keeps the current Teams position and may be worth considering. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr)."
+                    $rec.Text = "$(Resolve-SkuFriendlyName $o365E3Sku) + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. $(Resolve-SkuFriendlyName $bundleSku) is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified no-Teams bundle keeps the current Teams position and may be worth considering. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$scopeNote"
                 } else {
-                    $rec.Text = "O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr)."
+                    $rec.Text = "O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$scopeNote"
                 }
                 $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
                 return $rec
@@ -72,11 +90,29 @@
             $o365E5Sku = @($ctx.SkuList | Where-Object { $_ -in $o365E5Skus }) | Select-Object -First 1
             $alaCarte = (Get-SkuMonthlyPrice $o365E5Sku) + (Get-SkuMonthlyPrice "EMSPREMIUM") + (Get-SkuMonthlyPrice "WIN10_VDA_E5")
             $bundleCost = Get-SkuMonthlyPrice "SPE_E5"
+            # Batch 2 (co-held disclosure): the stack arithmetic above covers exactly the
+            # three named licenses -- any other paid SKU this user holds survives the
+            # consolidation as separate cost unless the target bundle happens to include
+            # it (SuiteIncludes, alias-resolved -- 085's idiom). Name the survivors so
+            # "the unified bundle" is not read as absorbing the whole account.
+            $bundleIncludes185 = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes -and $tenant.SkuData.SuiteIncludes.ContainsKey('SPE_E5')) { @($tenant.SkuData.SuiteIncludes['SPE_E5']) } else { @() }
+            $aliases185 = if ($tenant.SkuData -and $tenant.SkuData.SkuCoverageAliases) { $tenant.SkuData.SkuCoverageAliases } else { @{} }
+            $stackMembers = @($o365E5Sku, 'EMSPREMIUM', 'WIN10_VDA_E5')
+            $coHeldSurvivors = @($ctx.SkuList | Where-Object {
+                $sku = $_
+                $canonical = if ($aliases185.ContainsKey($sku)) { $aliases185[$sku] } else { $null }
+                ($sku -notin $stackMembers) -and ((Get-SkuMonthlyPrice $sku) -gt 0) -and
+                -not (($bundleIncludes185 -contains $sku) -or ($canonical -and $bundleIncludes185 -contains $canonical))
+            })
+            $scopeNote = if ($coHeldSurvivors.Count -gt 0) {
+                $survivorNames = ($coHeldSurvivors | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+                " The consolidation covers only the three named licenses; co-held $survivorNames remains separate cost on top of the bundle."
+            } else { "" }
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             if ($bundleCost -gt 0 -and $delta -gt 0) {
                 $annSave = [math]::Round($delta * 12, 2)
                 $rec = [Recommendation]::new()
-                $rec.Text = "O365 E5 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E5 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr)."
+                $rec.Text = "O365 E5 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E5 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$scopeNote"
                 $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
                 return $rec
             }
