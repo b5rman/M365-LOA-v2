@@ -16709,6 +16709,7 @@ Describe 'Batch 3 -- 270 activity contrast + 155 anchors/GB (Items 9+10)' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'OneDrive: 114\.4 GB \(4211 files\)'
         $rec.Text | Should -Match 'Last interactive sign-in: 2026-05-01 \(77 days ago\)'
+        $rec.Text | Should -Match 'staleness context only'
     }
 
     It '155 keeps MB below 1 GB and falls back to no-sign-in-on-record' {
@@ -16831,7 +16832,7 @@ Describe 'Batch 3 -- cross-references 090/195/225 (Items 11a/11c/11d)' {
         $tenant.ManagedDevicesLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:b3s225) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
-        $results[0].Text | Should -Match 'Entra ID P1 \(via '
+        $results[0].Text | Should -Match 'Entra ID P1 and P2 \(via '
     }
 
     It '225 EMS E3 with both named workloads verified does not claim anything remains unchecked (cubic r2)' {
@@ -16883,7 +16884,7 @@ Describe 'Batch 3 -- already-held Business Basic in 145/271 (Item 12)' {
         $r | Should -Not -BeNullOrEmpty
         $r.Text | Should -Match 'seat is already assigned'
         $r.Text | Should -Match 'flagged as redundant by the duplicate-license assessment'
-        $r.Text | Should -Match 'review the two findings together'
+        $r.Text | Should -Match 'covering license before choosing this route'
         $r.Text | Should -Match 'would free the full Standard cost'
     }
 
@@ -16922,6 +16923,19 @@ Describe 'Batch 3 -- already-held Business Basic in 145/271 (Item 12)' {
         $r.Text | Should -Not -Match 'seat is already assigned'
     }
 
+    It '145 carries the co-held note on the unpriced BIZ_BASIC_REVIEW path (cubic r2, G1 ordering)' {
+        $ctx = New-BaseUserContext
+        $noTeamsStdSku = 'Microsoft_365_Business_Standard_EEA_(no_Teams)'
+        $ctx.SkuList = @($noTeamsStdSku, 'M365_BUSINESS_BASIC')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s145) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'seat is already assigned'
+        $r.Text | Should -Not -Match 'would free the full Standard cost'
+    }
+
     It '271 notes the already-assigned Basic seat on its right-size closing' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'M365_BUSINESS_BASIC')
@@ -16943,6 +16957,17 @@ Describe 'Batch 3 -- already-held Business Basic in 145/271 (Item 12)' {
         $r = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty
         $r.Text | Should -Not -Match 'seat is already assigned'
+    }
+
+    It '271 notes a co-held no-Teams Basic when no matched subject SKU bundles Teams (cubic r2/r3)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('OFFICESUBSCRIPTION', 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
+        $ctx.ActivatedPlatforms = ''
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-40).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s271) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'seat is already assigned'
     }
 
     It '271 reconciles with a co-fired 070 DUPLICATE on the same Basic seat (chained call, cubic r1 F7)' {

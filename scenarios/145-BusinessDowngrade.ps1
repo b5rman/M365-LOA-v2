@@ -53,6 +53,28 @@
             $stdPrice = Get-SkuMonthlyPrice $stdSku
             $basicPrice = Get-SkuMonthlyPrice $basicSku
 
+            # Batch 3 Item 12 + cubic r1 P1 + r2: co-held Basic detection runs BEFORE the
+            # price guard so the unpriced (BIZ_BASIC_REVIEW) path carries the note too.
+            # Variant rule (r2, asymmetric): a with-Teams Basic is a superset and is a
+            # valid retained seat for BOTH Standard variants; a no-Teams Basic is only
+            # valid under a no-Teams Standard (naming it under a with-Teams Standard
+            # would silently drop the Teams entitlement -- that case gets NO note).
+            $bdBizBasicWithTeams = @('O365_BUSINESS_ESSENTIALS', 'SMB_BUSINESS_ESSENTIALS', 'M365_BUSINESS_BASIC')
+            $bdBizBasicNoTeams   = @('Microsoft_365_Business_Basic_(no Teams)', 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
+            $bdVariantBasics = if ($isNoTeams) { $bdBizBasicNoTeams + $bdBizBasicWithTeams } else { $bdBizBasicWithTeams }
+            $bdHeldBasic = @($ctx.SkuList | Where-Object { $_ -in $bdVariantBasics }) | Select-Object -First 1
+            # cubic r2 (third-suite case): 070's DUPLICATE claim may attribute the Basic to
+            # a bigger co-held suite (e.g. SPB), in which case the Basic seat itself may be
+            # the one to remove -- stay neutral about retention and point at the covering
+            # finding instead of assuming a Standard/Basic-only overlap.
+            $bdCoHeldCore = if ($bdHeldBasic) {
+                if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $bdHeldBasic) {
+                    " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned to this user and is separately flagged as redundant by the duplicate-license assessment -- review that finding's covering license before choosing this route, as it may indicate the Basic seat should also be removed rather than retained. If the existing Basic seat is retained, the practical action is removing the Standard seat rather than acquiring another Basic seat."
+                } else {
+                    " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned to this user -- if this downgrade route is chosen, the practical action is removing the Standard seat, not acquiring a new Basic seat."
+                }
+            } else { "" }
+
             # RC6 ord 52: ctx.UsesDesktop reflects only the 5 Office desktop apps
             # (Outlook/Word/Excel/PowerPoint/OneNote) -- it says nothing about the Teams
             # desktop client, which is tracked as a separate signal (ctx.TeamsUsesDesktop,
@@ -75,7 +97,7 @@
             if ($stdPrice -le 0 -or $basicPrice -le 0) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BIZ_BASIC_REVIEW'
-                $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) and $desktopNote. A downgrade to $(Resolve-SkuFriendlyName $basicSku) may be worth considering, but this suite is not in the price catalogue -- review the price delta once current pricing is confirmed.$teamsDesktopNote"
+                $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) and $desktopNote. A downgrade to $(Resolve-SkuFriendlyName $basicSku) may be worth considering, but this suite is not in the price catalogue -- review the price delta once current pricing is confirmed.$teamsDesktopNote$bdCoHeldCore"
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 return $rec
             }
@@ -83,32 +105,10 @@
             if ($savings -le 0) { return $null }
             $annSavings = [math]::Round($savings * 12, 2)
 
-            # Batch 3 Item 12: when a Basic-family seat is already assigned alongside the
-            # Standard seat, acquiring Basic is not the action -- removing Standard is. 070
-            # (DUPLICATE) may have flagged the same co-hold from the coverage direction
-            # (remove the redundant cheaper Basic, keep Standard); when it did, present the
-            # two as alternative resolutions of the same overlap instead of contradicting it
-            # silently.
-            # cubic r1 P1: only a variant-matching Basic seat can replace the Standard seat --
-            # telling a with-Teams Standard user to keep a no-Teams Basic seat would silently
-            # drop their Teams entitlement (and vice versa). A wrong-variant co-held Basic
-            # gets NO note (silence beats wrong advice; 070 handles pure redundancy).
-            $bdBizBasicWithTeams = @('O365_BUSINESS_ESSENTIALS', 'SMB_BUSINESS_ESSENTIALS', 'M365_BUSINESS_BASIC')
-            $bdBizBasicNoTeams   = @('Microsoft_365_Business_Basic_(no Teams)', 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
-            $bdVariantBasics = if ($isNoTeams) { $bdBizBasicNoTeams } else { $bdBizBasicWithTeams }
-            $bdHeldBasic = @($ctx.SkuList | Where-Object { $_ -in $bdVariantBasics }) | Select-Object -First 1
-            # Whole-branch review fix: both co-held variants describe removing the Standard
-            # seat outright (worth the FULL Standard price), while $rec.Savings only books the
-            # conservative Standard-to-Basic delta -- disclose the full figure in text, same
-            # both-options money pattern as 095/150 (book conservative, state full in prose).
+            # Whole-branch review fix: Savings books the conservative delta; the full
+            # Standard cost is disclosed in prose (both-options pattern, 095/150).
             $bdStdAnnual = [math]::Round($stdPrice * 12, 2)
-            $coHeldBasicNote = if ($bdHeldBasic) {
-                if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $bdHeldBasic) {
-                    " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned to this user and is separately flagged as redundant by the duplicate-license assessment -- review the two findings together: if this downgrade route is chosen, the practical action is removing the Standard seat and keeping the existing Basic seat rather than acquiring a new one. The savings figure above is the conservative Standard-to-Basic delta; removing the Standard seat outright while keeping the already-assigned Basic seat would free the full Standard cost ($([char]0x20AC)$($bdStdAnnual.ToString('N2'))/yr)."
-                } else {
-                    " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned to this user -- if this downgrade route is chosen, the practical action is removing the Standard seat, not acquiring a new Basic seat. The savings figure above is the conservative Standard-to-Basic delta; removing the Standard seat outright while keeping the already-assigned Basic seat would free the full Standard cost ($([char]0x20AC)$($bdStdAnnual.ToString('N2'))/yr)."
-                }
-            } else { "" }
+            $coHeldBasicNote = if ($bdCoHeldCore) { "$bdCoHeldCore The savings figure above is the conservative Standard-to-Basic delta; removing the Standard seat outright while keeping the already-assigned Basic seat would free the full Standard cost ($([char]0x20AC)$($bdStdAnnual.ToString('N2'))/yr)." } else { "" }
 
             # Activity volume context
             $bdActParts = [System.Collections.Generic.List[string]]::new()

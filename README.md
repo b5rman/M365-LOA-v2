@@ -586,9 +586,10 @@ than asserted:
   purchase of standalone P2.
 - **Stale Activation (270)**: states the user's other measured activity — the
   evidence that separates "stale device" from "user left".
-- **Unlicensed Data Risk (155)**: the 60/93-day countdown is anchored with the
-  account's last sign-in; sizes at or above 1 GB render in GB and OneDrive
-  shows its file count.
+- **Unlicensed Data Risk (155)**: the unlicensed-data card shows the account's
+  last sign-in as staleness context (the 60/93-day OneDrive clocks themselves
+  run from license removal, which the audit does not capture); sizes at or
+  above 1 GB render in GB and OneDrive shows its file count.
 - **Cross-assessment coherence (090/195/225)**: Teams Unbundling notes when
   the same account's admin-review assessment may move the license to another
   user; the Business Premium consolidation notes it also closes the

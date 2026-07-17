@@ -59,14 +59,20 @@
                 $isAliases = if ($tenant.SkuData.ContainsKey('PlanCapabilityAliases')) { $tenant.SkuData.PlanCapabilityAliases } else { @{} }
                 $isIndependent = @()
                 foreach ($isCap in @(
-                    @{ Ids = @('AAD_PREMIUM', 'AAD_PREMIUM_P2'); Label = 'Entra ID P1' },
+                    @{ Ids = @('AAD_PREMIUM_P2', 'AAD_PREMIUM'); Label = 'Entra ID P1' },
                     @{ Ids = @('RIGHTSMANAGEMENT'); Label = 'Azure Information Protection P1' })) {
-                    $isProvider = $isOtherSkus | Where-Object {
-                        $isResolved = if ($isAliases.ContainsKey($_)) { $isAliases[$_] } else { $_ }
-                        ($isCap.Ids -contains $isResolved) -or
-                        ($isSuiteIncludes.ContainsKey($isResolved) -and @($isSuiteIncludes[$isResolved] | Where-Object { $isCap.Ids -contains $_ }).Count -gt 0)
-                    } | Select-Object -First 1
-                    if ($isProvider) { $isIndependent += "$($isCap.Label) (via $(Resolve-SkuFriendlyName $isProvider))" }
+                    $isProvider = $null; $isMatchedId = $null
+                    foreach ($isSku in $isOtherSkus) {
+                        $isResolved = if ($isAliases.ContainsKey($isSku)) { $isAliases[$isSku] } else { $isSku }
+                        $isHit = @($isCap.Ids | Where-Object { $_ -eq $isResolved -or ($isSuiteIncludes.ContainsKey($isResolved) -and $isSuiteIncludes[$isResolved] -contains $_) }) | Select-Object -First 1
+                        if ($isHit) { $isProvider = $isSku; $isMatchedId = $isHit; break }
+                    }
+                    if ($isProvider) {
+                        # cubic r3: a P2 match supersedes P1 -- say so, or the card leaves
+                        # P2 looking unchecked while crediting only P1.
+                        $isLabel = if ($isMatchedId -eq 'AAD_PREMIUM_P2') { 'Entra ID P1 and P2' } else { $isCap.Label }
+                        $isIndependent += "$isLabel (via $(Resolve-SkuFriendlyName $isProvider))"
+                    }
                 }
                 # cubic r1 F15 + r2: the closing must match what was actually checked. EMS E5
                 # names workloads beyond the two capabilities verified here, so its remainder is

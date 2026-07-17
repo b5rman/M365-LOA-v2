@@ -23,7 +23,8 @@
             'ENTERPRISEPACK','ENTERPRISEPREMIUM','OFFICESUBSCRIPTION',
             'O365_BUSINESS_PREMIUM','SPB','SMB_BUSINESS','O365_BUSINESS',
             'SMB_BUSINESS_PREMIUM','M365_BUSINESS_STANDARD')
-        $hasAppsSku = @($ctx.SkuList | Where-Object { $_ -in $appsSkus }).Count -gt 0
+        $naMatchedAppsSkus = @($ctx.SkuList | Where-Object { $_ -in $appsSkus })
+        $hasAppsSku = $naMatchedAppsSkus.Count -gt 0
         if (-not $hasAppsSku) { return $null }
 
         # Core condition: zero activations on any platform
@@ -109,11 +110,14 @@
 
         # Batch 3 Item 12 (271 variant): the closing proposes "E1 or Business Basic" --
         # if a Basic-family seat is already held, right-sizing means removing this
-        # desktop-bearing seat, not acquiring a new Basic one. Only WITH-Teams Basic
-        # spellings are named here (cubic r1 P1 consistency with 145): naming a co-held
-        # no-Teams Basic as the retained seat could silently drop the Teams entitlement
-        # a with-Teams subject SKU currently provides -- conservative omission instead.
+        # desktop-bearing seat, not acquiring a new Basic one.
+        # cubic r2/r3: with-Teams Basics are always safe to name (never reduce the Teams
+        # position); no-Teams Basics are named only when no matched desktop-bearing SKU
+        # bundles Teams (removing an Apps-only seat leaves the Teams position untouched).
+        $naSuiteIncludes = $tenant.SkuData.SuiteIncludes
+        $naSubjectBundlesTeams = @($naMatchedAppsSkus | Where-Object { $naSuiteIncludes.ContainsKey($_) -and $naSuiteIncludes[$_] -contains 'TEAMS1' }).Count -gt 0
         $naBizBasicSkus = @('O365_BUSINESS_ESSENTIALS', 'SMB_BUSINESS_ESSENTIALS', 'M365_BUSINESS_BASIC')
+        if (-not $naSubjectBundlesTeams) { $naBizBasicSkus += @('Microsoft_365_Business_Basic_(no Teams)', 'Microsoft_365_Business_Basic_EEA_(no_Teams)') }
         $naHeldBasic = @($ctx.SkuList | Where-Object { $_ -in $naBizBasicSkus }) | Select-Object -First 1
         $naCoHeldNote = if ($naHeldBasic) {
             if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $naHeldBasic) {
