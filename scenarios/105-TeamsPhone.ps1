@@ -77,8 +77,27 @@
             $dormancyNote = if ($dormancyCoFired) {
                 " This account also carries an activity-status finding -- before any license reclaim, confirm whether a Teams Phone number is assigned and serves a shared or resource line."
             } else { "" }
+
+            # Batch 3 Item 3: the tool holds the answer to "is a PSTN route configured?" --
+            # $tenant.PstnCallProfile. Answer it instead of asking the customer. RC2: only
+            # when the PstnData token is present; the ctx.TeamsCalls VoIP figure is NOT PSTN
+            # evidence and must never back this claim (RC6 ord-30; see :100-104 below).
+            # Base-rec-local names; the CALLING_PLAN_SHELFWARE block below keeps its own copy.
+            $tpPstnAvailable = $tenant -and ($tenant.AvailableData -contains 'PstnData') -and $tenant.ContainsKey('PstnCallProfile')
+            $tpRouteNote = ""
+            if ($tpPstnAvailable) {
+                $tpProfile = if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $tenant.PstnCallProfile[$ctx.UPN] } else { $null }
+                $tpCallCount = if ($tpProfile) { [int]$tpProfile.Total } else { 0 }
+                $tpWindow = if ($tenant.ContainsKey('PstnWindowDays')) { $tenant.PstnWindowDays } else { 90 }
+                $tpRouteNote = if ($tpCallCount -gt 0) {
+                    " PSTN route check: $tpCallCount PSTN call$(if ($tpCallCount -eq 1) { '' } else { 's' }) recorded for this user in the last $tpWindow days -- a PSTN route (Direct Routing or Operator Connect) is demonstrably configured and in use."
+                } else {
+                    " PSTN route check: 0 PSTN calls recorded for this user in the last $tpWindow days -- no evidence a PSTN route is in use for this account."
+                }
+            }
+
             $rec = [Recommendation]::new()
-            $rec.Text = "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator.$dormancyNote"
+            $rec.Text = "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator.$tpRouteNote$dormancyNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }

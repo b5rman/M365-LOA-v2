@@ -16379,3 +16379,47 @@ Describe 'Batch 3 -- 010 anchors + 040 base workload note (Items 2+4)' {
         $rec.Text | Should -Match 'Workload activity history could not be verified'
     }
 }
+
+Describe 'Batch 3 -- 105-TeamsPhone PSTN route self-answer (Item 3)' {
+    BeforeAll {
+        $script:b3s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+    }
+
+    It 'States the PSTN route is demonstrably in use when the profile shows calls' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 7 } }
+        $tenant.PstnWindowDays = 90
+        $results = Invoke-Scenarios -Scenarios @($script:b3s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'PSTN route check: 7 PSTN calls recorded for this user in the last 90 days'
+        $rec.Text | Should -Match 'demonstrably configured'
+    }
+
+    It 'States no evidence of a route when the profile shows zero (user absent from map)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnWindowDays = 30
+        $results = Invoke-Scenarios -Scenarios @($script:b3s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec.Text | Should -Match 'PSTN route check: 0 PSTN calls recorded for this user in the last 30 days'
+        $rec.Text | Should -Match 'no evidence a PSTN route is in use'
+    }
+
+    It 'Base wording stays byte-stable when the PstnData token is absent (no proxy claims)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $ctx.TeamsCalls = 12
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec.Text | Should -Not -Match 'PSTN route check:'
+        $rec.Text | Should -Match 'If no PSTN route is configured, review with the Teams administrator'
+    }
+}
