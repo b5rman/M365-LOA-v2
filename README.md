@@ -571,7 +571,8 @@ than asserted:
   denied from this data).
 - **Shared Mailbox (020)**: the safe-to-remove card states which checks passed
   (no litigation hold, no active archive, no Defender for Office 365 policy
-  scope) — and only claims checks that actually ran in that audit.
+  scope) — each claim rendered only when that check's data was actually
+  collected in that audit.
 - **Admin Review (060)**: adds measured email/Teams activity and the admin
   privilege level, showing what the separate-admin-account suggestion is
   weighed against.

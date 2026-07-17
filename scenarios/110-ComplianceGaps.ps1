@@ -101,7 +101,7 @@
         # precedent: 285-PurviewUnderutilized.ps1:118), filtered of BuiltInProtection
         # consistently with the RC6 ord-40 count exclusion.
         $caNames  = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ })
-        $mdoSummaryItems = @($ctx.MdoPolicySummary -split ',\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' })
+        $mdoSummaryItems = @($ctx.MdoPolicySummary -split ',\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' -and $_ -ne 'Built-in Protection' })
         $mdoSummaryNote = if ($mdoSummaryItems.Count -gt 0) { " (policy types: $($mdoSummaryItems -join ', '))" } else { "" }
 
         if ($_hasCaGap -and $_hasMdoGap) {

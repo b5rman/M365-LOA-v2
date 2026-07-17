@@ -53,18 +53,29 @@
                 # identity / SuiteIncludes for the two workloads the strip-warning cites.
                 $isOtherSkus = @($ctx.SkuList | Where-Object { $_ -ne $matchedEmsSuite[0] })
                 $isSuiteIncludes = $tenant.SkuData.SuiteIncludes
+                # cubic r1 F13: resolve other-held SKUs through PlanCapabilityAliases (same hop
+                # idiom as Get-TenantFamilyInfo) and treat AAD_PREMIUM_P2 as satisfying the
+                # Entra ID P1 capability (P2 is a superset of P1).
+                $isAliases = if ($tenant.SkuData.ContainsKey('PlanCapabilityAliases')) { $tenant.SkuData.PlanCapabilityAliases } else { @{} }
                 $isIndependent = @()
-                foreach ($isCap in @(@{ Id = 'AAD_PREMIUM'; Label = 'Entra ID P1' }, @{ Id = 'RIGHTSMANAGEMENT'; Label = 'Azure Information Protection P1' })) {
+                foreach ($isCap in @(
+                    @{ Ids = @('AAD_PREMIUM', 'AAD_PREMIUM_P2'); Label = 'Entra ID P1' },
+                    @{ Ids = @('RIGHTSMANAGEMENT'); Label = 'Azure Information Protection P1' })) {
                     $isProvider = $isOtherSkus | Where-Object {
-                        $_ -eq $isCap.Id -or
-                        ($isSuiteIncludes.ContainsKey($_) -and $isSuiteIncludes[$_] -contains $isCap.Id)
+                        $isResolved = if ($isAliases.ContainsKey($_)) { $isAliases[$_] } else { $_ }
+                        ($isCap.Ids -contains $isResolved) -or
+                        ($isSuiteIncludes.ContainsKey($isResolved) -and @($isSuiteIncludes[$isResolved] | Where-Object { $isCap.Ids -contains $_ }).Count -gt 0)
                     } | Select-Object -First 1
                     if ($isProvider) { $isIndependent += "$($isCap.Label) (via $(Resolve-SkuFriendlyName $isProvider))" }
                 }
+                # cubic r1 F15: softened -- only two capabilities are checked here, so the
+                # remaining bundled workloads are "not individually checked", not confirmed lost.
                 $isSurvivesNote = if ($isIndependent.Count -gt 0) {
-                    " Note: not all of that coverage would be lost -- $($isIndependent -join ' and ') would survive removal of the suite, as other held licenses supply $(if ($isIndependent.Count -eq 1) { 'that workload' } else { 'those workloads' }) independently; the remaining bundled workloads named above would still be affected."
+                    " Note: not all of that coverage would be lost -- $($isIndependent -join ' and ') would survive removal of the suite, as other held licenses supply $(if ($isIndependent.Count -eq 1) { 'that workload' } else { 'those workloads' }) independently; the remaining bundled workloads named above were not individually checked for independent coverage and may still be affected."
                 } else { "" }
-                $rec.Text = "User holds $emsName but has 0 enrolled devices, so its Intune (MDM/MAM) workload appears unused. $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite would strip that identity and information-protection coverage too, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim.$isSurvivesNote"
+                # cubic r1 F14: the lead clause is conditional on whether any coverage survives.
+                $isStripClause = if ($isIndependent.Count -gt 0) { 'would strip the parts of that coverage not supplied by other held licenses' } else { 'would strip that identity and information-protection coverage too' }
+                $rec.Text = "User holds $emsName but has 0 enrolled devices, so its Intune (MDM/MAM) workload appears unused. $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite $isStripClause, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim.$isSurvivesNote"
             } else {
                 $rec.Text = "User holds a standalone Intune license but has 0 enrolled devices. The MDM/MAM capability is entirely unused -- removing the standalone license or enrolling devices may be worth considering."
             }

@@ -237,7 +237,7 @@
             } else {
                 " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
             }
-            $daMailboxNote = if ($null -ne $ctx.MailboxSizeMB -and [decimal]$ctx.MailboxSizeMB -gt 0) {
+            $daMailboxNote = if ($null -ne $ctx.MailboxSizeMB) {
                 $daMbDisplay = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }
                 " Mailbox size: $daMbDisplay."
             } else { "" }

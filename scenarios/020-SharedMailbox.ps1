@@ -142,9 +142,13 @@
         # claim "no scope" when coverage exists (guard can pass via the shared-domain
         # heuristic) or when MDO coverage was not checked at all.
         $smExoVerified = Test-ExoDataVerified -Tenant $tenant
+        # cubic r1: an empty ArchiveStatus means "not verified" (see $archiveWarning
+        # above) -- the archive claim must not contradict that warning on the same card.
+        $smArchiveKnown = [bool]$ctx.ArchiveStatus
         $smMdoClear = $mdoCoverageChecked -and -not $ctx.MdoCoverageNonBuiltIn
         $smCheckParts = @()
-        if ($smExoVerified) { $smCheckParts += 'no litigation hold and no active archive detected' }
+        if ($smExoVerified -and $smArchiveKnown) { $smCheckParts += 'no litigation hold and no active archive detected' }
+        elseif ($smExoVerified) { $smCheckParts += 'no litigation hold detected' }
         if ($smMdoClear)    { $smCheckParts += 'no Defender for Office 365 policy scope detected' }
         $smChecksNote = if ($smCheckParts.Count -gt 0) { " Checks passed for this mailbox: $($smCheckParts -join '; ')." } else { "" }
 

@@ -85,7 +85,7 @@
 
         # Batch 3 Item 11a: ADMIN_REVIEW (Priority 60) has already run when 090 evaluates.
         $tuAdminNote = if ($priorResults.ContainsKey('ADMIN_REVIEW')) {
-            " A separate assessment reviews whether this admin account should carry a productivity license at all; if the license is instead moved to another user, apply this Teams-variant choice to the receiving account rather than this one."
+            " A separate assessment reviews whether this admin account should carry a productivity license at all; if the license is instead moved to another user, re-assess the receiving user's own Teams usage before choosing the with-Teams or Without Teams variant -- this account's zero-Teams evidence does not transfer to the receiver."
         } else { "" }
 
         $tuNoTeamsSku = if ($teamsUnbundlingMap.ContainsKey($tuSku)) { $teamsUnbundlingMap[$tuSku] } else { $null }

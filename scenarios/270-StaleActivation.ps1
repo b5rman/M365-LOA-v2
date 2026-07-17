@@ -48,7 +48,11 @@
         # exactly the evidence separating "stale device" from "user left". RC2: sign-in
         # part gates on SignInDataLoaded; counters are covered by DependsOn ActivityData.
         $saParts = @()
-        if ($ctx.EmailTotal -gt 0) { $saParts += "$($ctx.EmailTotal) email actions" }
+        # cubic r1: EmailTotal includes passive receives, which the dormant family (040)
+        # treats as non-activity -- passive EmailReceive is deliberately excluded here so
+        # a receive-only mailbox doesn't read as "the user remains active elsewhere".
+        if ($ctx.EmailSend -gt 0) { $saParts += "$($ctx.EmailSend) emails sent" }
+        if ($ctx.EmailRead -gt 0) { $saParts += "$($ctx.EmailRead) emails read" }
         if ($ctx.TeamsTotal -gt 0) { $saParts += "$($ctx.TeamsTotal) Teams actions" }
         if ($ctx.ODTotal -gt 0)    { $saParts += "$($ctx.ODTotal) OneDrive actions" }
         if ($ctx.SPTotal -gt 0)    { $saParts += "$($ctx.SPTotal) SharePoint actions" }

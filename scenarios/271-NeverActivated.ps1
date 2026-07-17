@@ -112,7 +112,13 @@
         # desktop-bearing seat, not acquiring a new Basic one.
         $naBizBasicSkus = @('O365_BUSINESS_ESSENTIALS', 'SMB_BUSINESS_ESSENTIALS', 'M365_BUSINESS_BASIC', 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
         $naHeldBasic = @($ctx.SkuList | Where-Object { $_ -in $naBizBasicSkus }) | Select-Object -First 1
-        $naCoHeldNote = if ($naHeldBasic) { " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user -- right-sizing here means removing this desktop-bearing seat rather than acquiring a new Basic seat." } else { "" }
+        $naCoHeldNote = if ($naHeldBasic) {
+            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $naHeldBasic) {
+                " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user and is separately flagged as redundant by the duplicate-license assessment -- review the two findings together: right-sizing here means removing this desktop-bearing seat rather than acquiring a new Basic seat."
+            } else {
+                " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user -- right-sizing here means removing this desktop-bearing seat rather than acquiring a new Basic seat."
+            }
+        } else { "" }
 
         $closingText = if ($tradeoffs.Count -gt 0) {
             " Right-size candidate: E1 or Business Basic (web apps only). Trade-offs vs. that target: $($tradeoffs -join '; ').$verifyClause$naCoHeldNote"
