@@ -20,6 +20,17 @@
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
+        # 2026-07-16: savings-vs-compliance fork labeling. BIZ_DOWNGRADE (this scenario) and
+        # SECURITY_GAP (140, runs first at Priority 140) can both fire on the same Business
+        # Standard user -- the downgrade is the cost-reduction route, the security upgrade is
+        # the compliance-investment route. Neither is wrong; the card must say they are
+        # alternatives, not read as if the tool disagrees with itself. Appended only to the
+        # REAL (priced) downgrade branch below, not the BIZ_BASIC_REVIEW price-guard/data-
+        # missing branches, which carry no savings figure to be an alternative TO.
+        $securityForkNote = if ($priorResults.ContainsKey('SECURITY_GAP')) {
+            " This downgrade is the cost-reduction route; a separate assessment on this user covers a protection gap (the compliance route) -- they are alternatives, and the downgrade does not resolve that gap. If the Business Premium upgrade path is chosen instead, this downgrade does not apply."
+        } else { "" }
+
         $businessStandardSkus = $tenant.SkuData.BusinessStandardSkus
         $hasBizStandard = @($ctx.SkuList | Where-Object { $_ -in $businessStandardSkus }).Count -gt 0
         if (-not $hasBizStandard) { return $null }
@@ -80,7 +91,7 @@
             $bdActNote = if ($bdActParts.Count -gt 0) { " Activity: $($bdActParts -join ', ')." } else { "" }
 
             $rec = [Recommendation]::new()
-            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
+            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$securityForkNote"
             $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
             return $rec
         }

@@ -1076,6 +1076,7 @@ $_colorPalette       = $_td.Palette
 $_tagColorAssignment = $_td.ColorAssignment
 $_tagStyleMap        = $_td.StyleMap
 $jsTagLabelStyleMap = To-JsonString $_tagStyleMap
+$jsTagRouteMap = To-JsonString $_td.RouteMap
 
 # ── HTML generation ───────────────────────────────────────────────────────────
 Write-Host "  Building HTML..." -ForegroundColor Gray
@@ -1593,6 +1594,7 @@ const COPILOT_ROI = $jsCopilotRoi;
 const CP_HOLDERS  = $jsCpHolders;
 const COPILOT_TREND = $jsCopilotTrend;
 const TAG_DISPLAY_LABELS = $jsTagDisplayLabels;
+const TAG_ROUTE_MAP = $jsTagRouteMap;
 const TAG_LABEL_STYLE_MAP = $jsTagLabelStyleMap;
 "@
 
@@ -1637,6 +1639,17 @@ function admBadge(level) {
   const c = level === 'High' ? '#ff9f80' : 'var(--text-dim)';
   const t = level === 'High' ? 'High-privilege admin' : 'Low-privilege admin';
   return ' <span data-tip="'+escHtml(t)+'" style="display:inline-block;font-size:9px;font-weight:700;color:'+c+';border:1px solid '+c+';border-radius:3px;padding:0 3px;vertical-align:middle;margin-left:4px">admin</span>';
+}
+function routeBadge(rawTags, savings) {
+  const tags = Array.isArray(rawTags) ? rawTags : (rawTags ? [rawTags] : []);
+  // 2026-07-17: a savings-route tag (e.g. SHARED_MAILBOX) can still fire on a
+  // zero-savings retention branch alongside a real-reclaim branch -- the badge must
+  // reflect the user's actual attributed savings, not merely that a savings-route tag
+  // is present, or a zero-savings user gets a false "route choice" badge.
+  const hasSavings = tags.some(t => TAG_ROUTE_MAP[t] === 'savings') && (Number(savings) || 0) > 0;
+  const hasCompliance = tags.some(t => TAG_ROUTE_MAP[t] === 'compliance');
+  if (!hasSavings || !hasCompliance) return '';
+  return ' <span data-tip="Savings route AND compliance route assessed -- a per-user decision is needed" style="display:inline-block;font-size:9px;font-weight:700;color:var(--p-purple);border:1px solid var(--p-purple);border-radius:3px;padding:0 3px;vertical-align:middle;margin-left:4px">route</span>';
 }
 function renderCatBadge(category) {
   if (!category) return '';
@@ -2586,7 +2599,7 @@ function showTileModal(idx) {
   const totalComp = matched.reduce((s,u) => s + (u.CompCost||0), 0);
   const tableRows = matched.map((u, i) =>
     `<tr style="border-bottom:1px solid var(--overlay-row);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
-      <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:var(--text-dim)">${escHtml(u.UPN||'')}</div></td>
+      <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}${routeBadge(u.RawTags, u.Savings)}</div><div style="font-size:11px;color:var(--text-dim)">${escHtml(u.UPN||'')}</div></td>
       <td style="padding:10px 12px">${escHtml(u.Dept||'')}</td>
       <td style="padding:10px 12px">${renderCatBadge(u.Category)}${renderTags(u.Tags)}</td>
       <td style="padding:10px 12px;text-align:right">${fmtEur(u.Cost)}</td>
@@ -2715,7 +2728,7 @@ function renderUserTable() {
     const bg = savingsColor(u.Savings, maxSav);
     const tc = savingsTextColor(u.Savings, maxSav);
     return `<tr class="clickable-row" onclick="showUserModal(${i})">
-      <td><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:var(--text-dim)">${escHtml(u.UPN||'')}</div></td>
+      <td><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}${routeBadge(u.RawTags, u.Savings)}</div><div style="font-size:11px;color:var(--text-dim)">${escHtml(u.UPN||'')}</div></td>
       <td>${escHtml(u.Dept||'')}</td>
       <td><span class="savings-cell" style="background:${bg};color:${tc}">${fmtEur(u.Savings)}</span></td>
       <td>${u.CompCost > 0 ? `<span class="compcost-cell">${fmtEur(u.CompCost)}</span>` : ''}</td>
@@ -2741,7 +2754,7 @@ function showUserDetail(u) {
   const mc = document.getElementById('modal-content');
   const mb = document.getElementById('modal-box');
   mc.innerHTML = `
-    <h2 style="font-size:17px;color:var(--p-teal);margin-bottom:4px">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</h2>
+    <h2 style="font-size:17px;color:var(--p-teal);margin-bottom:4px">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}${routeBadge(u.RawTags, u.Savings)}</h2>
     <div style="font-size:12px;color:var(--text-dim);margin-bottom:16px">${escHtml(u.UPN||'')}</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px">
       <div class="modal-field">
@@ -2914,7 +2927,7 @@ function showSkuCatModal(skuIdx, segIdx) {
   const totalComp = matched.reduce((sum,u) => sum + (u.CompCost||0), 0);
   const tableRows = matched.map((u, i) =>
     `<tr style="border-bottom:1px solid var(--overlay-row);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
-      <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:var(--text-dim)">${escHtml(u.UPN||'')}</div></td>
+      <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}${routeBadge(u.RawTags, u.Savings)}</div><div style="font-size:11px;color:var(--text-dim)">${escHtml(u.UPN||'')}</div></td>
       <td style="padding:10px 12px">${escHtml(u.Dept||'')}</td>
       <td style="padding:10px 12px">${renderCatBadge(u.Category)}${renderTags(u.Tags)}</td>
       <td style="padding:10px 12px;text-align:right">${fmtEur(u.Cost)}</td>
@@ -2959,7 +2972,7 @@ function showSkuModal(skuIdx) {
   const totalComp = matched.reduce((sum,u) => sum + (u.CompCost||0), 0);
   const tableRows = matched.map((u, i) =>
     `<tr style="border-bottom:1px solid var(--overlay-row);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
-      <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}</div><div style="font-size:11px;color:var(--text-dim)">${escHtml(u.UPN||'')}</div></td>
+      <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}${routeBadge(u.RawTags, u.Savings)}</div><div style="font-size:11px;color:var(--text-dim)">${escHtml(u.UPN||'')}</div></td>
       <td style="padding:10px 12px">${escHtml(u.Dept||'')}</td>
       <td style="padding:10px 12px">${renderCatBadge(u.Category)}${renderTags(u.Tags)}</td>
       <td style="padding:10px 12px;text-align:right">${fmtEur(u.Cost)}</td>
