@@ -68,10 +68,20 @@
                     } | Select-Object -First 1
                     if ($isProvider) { $isIndependent += "$($isCap.Label) (via $(Resolve-SkuFriendlyName $isProvider))" }
                 }
-                # cubic r1 F15: softened -- only two capabilities are checked here, so the
-                # remaining bundled workloads are "not individually checked", not confirmed lost.
+                # cubic r1 F15 + r2: the closing must match what was actually checked. EMS E5
+                # names workloads beyond the two capabilities verified here, so its remainder is
+                # genuinely "not individually checked" -- but EMS E3 names EXACTLY the two
+                # checked capabilities, so with both verified nothing named remains unchecked,
+                # and with one verified the other is a known (checked) loss, not an unknown.
                 $isSurvivesNote = if ($isIndependent.Count -gt 0) {
-                    " Note: not all of that coverage would be lost -- $($isIndependent -join ' and ') would survive removal of the suite, as other held licenses supply $(if ($isIndependent.Count -eq 1) { 'that workload' } else { 'those workloads' }) independently; the remaining bundled workloads named above were not individually checked for independent coverage and may still be affected."
+                    $isClosing = if ($matchedEmsSuite[0] -eq 'EMSPREMIUM') {
+                        "; the remaining bundled workloads named above were not individually checked for independent coverage and may still be affected"
+                    } elseif ($isIndependent.Count -ge 2) {
+                        " -- that accounts for both workloads named above"
+                    } else {
+                        "; the other workload named above has no independently-held replacement detected and would still be affected"
+                    }
+                    " Note: not all of that coverage would be lost -- $($isIndependent -join ' and ') would survive removal of the suite, as other held licenses supply $(if ($isIndependent.Count -eq 1) { 'that workload' } else { 'those workloads' }) independently$isClosing."
                 } else { "" }
                 # cubic r1 F14: the lead clause is conditional on whether any coverage survives.
                 $isStripClause = if ($isIndependent.Count -gt 0) { 'would strip the parts of that coverage not supplied by other held licenses' } else { 'would strip that identity and information-protection coverage too' }

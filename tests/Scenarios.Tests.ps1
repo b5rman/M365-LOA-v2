@@ -16833,6 +16833,34 @@ Describe 'Batch 3 -- cross-references 090/195/225 (Items 11a/11c/11d)' {
         $results.Count | Should -Be 1
         $results[0].Text | Should -Match 'Entra ID P1 \(via '
     }
+
+    It '225 EMS E3 with both named workloads verified does not claim anything remains unchecked (cubic r2)' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM', 'RIGHTSMANAGEMENT')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMS') | Out-Null
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s225) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'that accounts for both workloads named above'
+        $results[0].Text | Should -Not -Match 'were not individually checked'
+    }
+
+    It '225 EMS E3 with one named workload verified states the other is a known loss (cubic r2)' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMS') | Out-Null
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s225) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'has no independently-held replacement detected'
+        $results[0].Text | Should -Not -Match 'were not individually checked'
+    }
 }
 
 Describe 'Batch 3 -- already-held Business Basic in 145/271 (Item 12)' {
