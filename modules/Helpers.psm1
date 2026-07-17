@@ -356,6 +356,45 @@ function Get-StandaloneEntraP1Note {
     return ""
 }
 
+function Get-TeamsDependentAddonNote {
+    <#
+    .SYNOPSIS
+        Single source of truth for the "co-held standalone Teams-dependent add-on"
+        disclosure on assessments whose proposed target removes the Teams service plan
+        (090-TeamsUnbundling's no-Teams suite swap, 256-ExoOnlyDowngrade's
+        standalone-Exchange swap).
+    .DESCRIPTION
+        A standalone Teams Phone (MCOEV family), Calling Plan (MCOPSTN family), Audio
+        Conferencing (MCOMEETADV), or Teams Premium add-on requires a Teams-capable base
+        license to function. The phone/calling SKU sets are read from SkuData's canonical
+        TeamsPhoneSkus/CallingPlanSkus HashSets (Initialize-SkuData) plus the static
+        add-ons those sets deliberately exclude (MCOMEETADV, Microsoft_Teams_Premium,
+        MCOEVSMB_1 -- partnumbers verified against M365SkuPricing.csv 2026-07-17).
+        Callers own any additional gating; this centralizes the SKU list and the wording.
+    .PARAMETER SkuList
+        The user's held SKU partnumbers (ctx.SkuList).
+    .PARAMETER SkuData
+        The tenant SkuData hashtable (tenant.SkuData) carrying TeamsPhoneSkus and
+        CallingPlanSkus. Missing keys degrade to the static add-on list only.
+    .OUTPUTS
+        string: the disclosure sentence (leading space, ready to append) when at least
+        one Teams-dependent standalone add-on is held, otherwise an empty string.
+    #>
+    param([string[]]$SkuList, [hashtable]$SkuData)
+    $phoneSet   = if ($SkuData -and $SkuData.ContainsKey('TeamsPhoneSkus'))  { $SkuData.TeamsPhoneSkus }  else { $null }
+    $callingSet = if ($SkuData -and $SkuData.ContainsKey('CallingPlanSkus')) { $SkuData.CallingPlanSkus } else { $null }
+    $staticTeamsAddons = @('MCOMEETADV', 'Microsoft_Teams_Premium', 'MCOEVSMB_1')
+    $dependent = [System.Collections.Generic.List[string]]::new()
+    foreach ($sku in @($SkuList)) {
+        if (($phoneSet -and $phoneSet.Contains($sku)) -or
+            ($callingSet -and $callingSet.Contains($sku)) -or
+            ($sku -in $staticTeamsAddons)) { [void]$dependent.Add($sku) }
+    }
+    if ($dependent.Count -eq 0) { return "" }
+    $names = ($dependent | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+    return " Note: this account also holds $names -- these standalone add-ons require a Teams-capable base license, which the proposed target does not provide; verify how they would be re-based (or whether they should be reviewed separately) before any change."
+}
+
 function Get-CopilotActiveApps {
     <#
     .SYNOPSIS
@@ -1702,6 +1741,7 @@ Export-ModuleMember -Function @(
     'Get-CpcFamilyFloorPrice',
     'Get-StandaloneAppsSkus',
     'Get-StandaloneEntraP1Note',
+    'Get-TeamsDependentAddonNote',
     'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',
     'Get-CombinedArbitrageSeats',

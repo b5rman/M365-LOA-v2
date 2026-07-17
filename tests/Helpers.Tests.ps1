@@ -1772,3 +1772,33 @@ Describe 'Get-CopilotActiveApps (Copilot Adoption tab click-fix follow-up, 2026-
         $apps[0] | Should -BeOfType [string] -Because 'OutputWriter joins these directly into the CSV column'
     }
 }
+
+Describe 'Get-TeamsDependentAddonNote (Batch 2 co-held disclosure)' {
+    BeforeAll {
+        $script:tdaSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+    }
+
+    It 'Names a held standalone Teams Phone SKU (MCOEV) via the SkuData canonical set' {
+        $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEV') -SkuData $script:tdaSkuData
+        $note | Should -Match 'Teams-capable base license'
+        $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV')))
+    }
+
+    It 'Names calling plans, Audio Conferencing and Teams Premium together' {
+        $note = Get-TeamsDependentAddonNote -SkuList @('MCOPSTN1', 'MCOMEETADV', 'Microsoft_Teams_Premium') -SkuData $script:tdaSkuData
+        $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOPSTN1')))
+        $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOMEETADV')))
+        $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_Teams_Premium')))
+    }
+
+    It 'Returns an empty string when no Teams-dependent add-on is held' {
+        Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'POWER_BI_PRO') -SkuData $script:tdaSkuData | Should -Be ''
+    }
+
+    It 'Degrades to the static add-on list when SkuData lacks the canonical sets' {
+        # MCOMEETADV is on the static list (found even without SkuData sets);
+        # MCOEV lives only in SkuData.TeamsPhoneSkus (not found without it).
+        (Get-TeamsDependentAddonNote -SkuList @('MCOMEETADV') -SkuData @{}) | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOMEETADV')))
+        Get-TeamsDependentAddonNote -SkuList @('MCOEV') -SkuData @{} | Should -Be ''
+    }
+}

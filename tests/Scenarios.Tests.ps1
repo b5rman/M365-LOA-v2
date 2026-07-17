@@ -10212,6 +10212,28 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $headerLine = (Get-Content "$script:scenarioDir\090-TeamsUnbundling.ps1" -TotalCount 1)
         $headerLine | Should -Not -Match 'Zero Teams activity on bundled suite \(EEA\)'
     }
+
+    It 'Batch 2b: co-held standalone MCOEV adds the Teams-dependent add-on note and demotes Confidence to Review' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOEV')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Teams-capable base license'
+        $results[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV')))
+        $results[0].Confidence | Should -Be 'Review'
+    }
+
+    It 'Batch 2b: no co-held Teams add-on -- note absent, Confidence stays Medium (byte-stable control)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results[0].Text | Should -Not -Match 'Teams-capable base license'
+        $results[0].Confidence | Should -Be 'Medium'
+    }
 }
 
 Describe 'RC6 -- 090-TeamsUnbundling PSTN evidence on Teams-Phone-bearing suites (ord 30)' {
@@ -12704,6 +12726,34 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
             $r.Count | Should -Be 1
             $r[0].Savings | Should -Be 62.40
+        }
+
+        It 'Batch 2b: co-held standalone MCOEV adds the Teams-dependent add-on note to the EXO-only downgrade' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK', 'MCOEV')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'Teams-capable base license'
+            $r[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV')))
+        }
+
+        It 'Batch 2b: no co-held Teams add-on -- 256 text carries no Teams-dependent note (byte-stable control)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r[0].Text | Should -Not -Match 'Teams-capable base license'
         }
     }
 

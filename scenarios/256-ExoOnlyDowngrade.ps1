@@ -189,6 +189,14 @@
             }
         }
 
+        # Batch 2 (co-held disclosure): a standalone Exchange plan provides no Teams service
+        # plan -- a co-held standalone Teams-dependent add-on would lose its required base.
+        # ctx.TeamsTotal structurally excludes PSTN calling (RC6 ord 30), so the email-only
+        # gate above does not rule out an active desk phone. Confidence is deliberately NOT
+        # demoted here (unlike 090): this scenario's confidence is already governed by the
+        # activations-uncertainty logic, and the note is disclosure, not a new doubt signal.
+        $exoTeamsAddonNote = Get-TeamsDependentAddonNote -SkuList $ctx.SkuList -SkuData $tenant.SkuData
+
         $netDelta = $grossDelta - $compAddon
         # NOTE: the zero MUST be typed [decimal] -- with a bare int 0 the .NET binder can pick
         # the Math.Max(int, int) overload and silently truncate 314.40 to 314 (verified live
@@ -200,7 +208,7 @@
         $rec.Tag = 'EXO_ONLY_DOWNGRADE'
 
         if ($netAnnualSave -gt 0 -and -not $activationsUncertain) {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite) ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite) ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$complianceNote$exoTeamsAddonNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
             $rec.Savings = $netAnnualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
         } else {
             $uncertainNote = if ($hasDesktopActivation) {
@@ -209,7 +217,7 @@
                 " The Office activations report was unavailable for this run, so a desktop Office dependency could not be ruled out -- verify the user's activation count before any change."
             } else { "" }
             $annualCost = [math]::Round($currentPrice * 12, 2)
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite) ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$complianceNote Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite) ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$complianceNote$exoTeamsAddonNote Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
         return $rec

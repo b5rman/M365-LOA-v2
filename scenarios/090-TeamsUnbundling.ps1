@@ -73,6 +73,13 @@
             }
         }
 
+        # Batch 2 (co-held disclosure): the RC6 PSTN caveat above covers only suite-BUNDLED
+        # Teams Phone on the E5-family SKUs -- a co-held STANDALONE Teams-dependent add-on
+        # (Teams Phone / calling plan / Audio Conferencing / Teams Premium) would lose its
+        # required Teams base in the no-Teams swap too, and ctx.TeamsTotal structurally
+        # excludes PSTN calling (RC6 ord 30), so a desk-phone-only user genuinely gets here.
+        $tuAddonNote = Get-TeamsDependentAddonNote -SkuList $ctx.SkuList -SkuData $tenant.SkuData
+
         $tuNoTeamsSku = if ($teamsUnbundlingMap.ContainsKey($tuSku)) { $teamsUnbundlingMap[$tuSku] } else { $null }
         $tuCurrentPrice = Get-SkuMonthlyPrice $tuSku
         $tuNoTeamsPrice = if ($tuNoTeamsSku) { Get-SkuMonthlyPrice $tuNoTeamsSku } else { [decimal]0 }
@@ -90,13 +97,16 @@
         $contrastNote = if ($contrastParts.Count -gt 0) { " Active elsewhere: $($contrastParts -join ', ')." } else { "" }
 
         if ($tuDelta -gt 0 -and $tuNoTeamsPrice -gt 0) {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in $reportPeriod.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr)$tuPstnCaveat"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in $reportPeriod.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr)$tuPstnCaveat$tuAddonNote"
             $rec.Savings = $tuAnnualSave
         } else {
-            $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in $reportPeriod.$contrastNote The equivalent 'Without Teams' SKU may be an option.$tuPstnCaveat"
+            $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in $reportPeriod.$contrastNote The equivalent 'Without Teams' SKU may be an option.$tuPstnCaveat$tuAddonNote"
             $rec.Savings = 0
         }
-        $rec.Confidence = 'Medium'; $rec.Tier = 2
+        # Batch 2 judgment call (flagged in the PR body): a swap that would strip a paid
+        # add-on's base license is not a Medium-confidence right-sizing -- demote to Review
+        # so a human confirms the add-on's fate first.
+        $rec.Confidence = if ($tuAddonNote) { 'Review' } else { 'Medium' }; $rec.Tier = 2
         return $rec
     }
 }
