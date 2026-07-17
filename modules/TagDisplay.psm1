@@ -327,13 +327,8 @@ function Get-LoaTagDisplay {
         'INTUNE_ENROLLMENT_GAP'='compliance'
         'MDO_COMPLIANCE'='compliance'
         'PIM_COMPLIANCE'='compliance'
-        'PURVIEW_DLP_EXCLUDED'='compliance'
-        'PURVIEW_DLP_OVERLAP'='compliance'
-        'PURVIEW_DLP_SCOPE'='compliance'
-        'PURVIEW_UNDERUTILIZED'='compliance'
         'RISK_CA_COMPLIANCE'='compliance'
         'SECURITY_GAP'='compliance'
-        'SHARED_MAILBOX_HOLD'='compliance'
         # Info-route: Hygiene:true (always-savings-0 review) tags and Tier-1/2 tags with no
         # remediation package -- no real money on this route, excluded from the route-choice
         # badge (a co-fired info-route tag is not a genuine savings-vs-compliance decision).
@@ -370,6 +365,11 @@ function Get-LoaTagDisplay {
         'ONEDRIVE_STORAGE'='info'
         'OVERLAPPING'='info'
         'PBI_REVIEW'='info'
+        'PURVIEW_DLP_EXCLUDED'='info'
+        'PURVIEW_DLP_OVERLAP'='info'
+        'PURVIEW_DLP_SCOPE'='info'
+        'PURVIEW_UNDERUTILIZED'='info'
+        'SHARED_MAILBOX_HOLD'='info'
         'SPO_PLAN_MISMATCH'='info'
         'STALE_ACTIVATION'='info'
         'STALE_SIGNIN'='info'

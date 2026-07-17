@@ -29,16 +29,23 @@
         # account already flagged for removal contradicts that removal's own premise -- this
         # is not a savings-vs-compliance route CHOICE (there is no user left to protect if the
         # reclaim goes through), so this prepends a retention condition rather than presenting
-        # the upgrade as an unconditional recommendation. ONBOARDING_WATCH is deliberately
-        # excluded -- it flags a newly provisioned account in its onboarding grace period with
-        # explicitly NO reclaim assessment, so the security options apply fully, not
-        # conditionally. All six keys land in priorResults before Priority 140 evaluates
-        # (DORMANT family=Priority 40, NEVER_SIGNED_IN=Priority 30, NO_ACTIVITY/
-        # BACKGROUND_SYNC=Priority 50).
+        # the upgrade as an unconditional recommendation. The set covers every license-removal
+        # or license-conversion route: the dormancy family (DORMANT, DORMANT_ADMIN,
+        # AUTOMATION_ACCOUNT, NO_ACTIVITY, BACKGROUND_SYNC, NEVER_SIGNED_IN), the shared-mailbox
+        # conversion route (SHARED_MBX_CANDIDATE -- convert to a free shared mailbox), and the
+        # mail-contact conversion route (FORWARDING_MAILBOX -- convert to a free Mail Contact).
+        # ONBOARDING_WATCH is deliberately excluded -- it flags a newly provisioned account in
+        # its onboarding grace period with explicitly NO reclaim assessment, so the security
+        # options apply fully, not conditionally. STALE_SIGNIN is deliberately excluded -- it is
+        # a hygiene review, not a license-removal route. All eight keys land in priorResults
+        # before Priority 140 evaluates (DORMANT family=Priority 40, NEVER_SIGNED_IN=Priority 30,
+        # NO_ACTIVITY/BACKGROUND_SYNC=Priority 50, SHARED_MBX_CANDIDATE=Priority 30/40 sub-tag,
+        # FORWARDING_MAILBOX=Priority 135).
         $dormancyGapNote = if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('DORMANT_ADMIN') -or
             $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
-            $priorResults.ContainsKey('BACKGROUND_SYNC') -or $priorResults.ContainsKey('NEVER_SIGNED_IN')) {
-            "This account is separately flagged inactive -- the options below apply only if the account is retained. "
+            $priorResults.ContainsKey('BACKGROUND_SYNC') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or
+            $priorResults.ContainsKey('SHARED_MBX_CANDIDATE') -or $priorResults.ContainsKey('FORWARDING_MAILBOX')) {
+            "A separate assessment already proposes removing or converting this account's license -- the options below apply only if the account is retained with its own license. "
         } else { "" }
 
         # SECURITY_GAP ("no protection at all") is only meaningful when the user's stack

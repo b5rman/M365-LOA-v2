@@ -109,4 +109,12 @@ Describe 'Get-LoaTagDisplay -- RouteMap (savings-vs-compliance route classificat
     It 'DATA_GAP is classified info (telemetry-failure informational tag, not a compliance route)' {
         $script:tdRoute.RouteMap['DATA_GAP'] | Should -Be 'info'
     }
+
+    It 'SHARED_MAILBOX_HOLD is classified info (010: disabled shared mailbox kept licensed for a litigation hold -- savings 0, no compliance-investment option, no RemediationActions.json entry)' {
+        $script:tdRoute.RouteMap['SHARED_MAILBOX_HOLD'] | Should -Be 'info'
+    }
+
+    It 'PURVIEW_UNDERUTILIZED is classified info (285: E5 Purview-utilization review, savings 0, not a new-compliance-spend ask)' {
+        $script:tdRoute.RouteMap['PURVIEW_UNDERUTILIZED'] | Should -Be 'info'
+    }
 }

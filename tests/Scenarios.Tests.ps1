@@ -2209,7 +2209,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 1 -Because 'DORMANT must actually fire for this test to prove anything'
         $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire (same fixture as the already-passing SECURITY_GAP test) for the wording assertion below to mean anything'
-        $r.Text | Should -BeLike 'This account is separately flagged inactive*'
+        $r.Text | Should -BeLike "A separate assessment already proposes removing or converting this account's license*"
     }
     It 'SECURITY_GAP does not prepend the retention condition when no dormancy tag co-fired' {
         $ctx = New-BaseUserContext
@@ -2218,7 +2218,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario140) -Context $ctx -TenantContext $script:tenant
         $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire for this test to prove anything'
-        $r.Text | Should -Not -BeLike 'This account is separately flagged inactive*'
+        $r.Text | Should -Not -BeLike "A separate assessment already proposes removing or converting this account's license*"
     }
 
     It 'SECURITY_GAP does not prepend the retention condition when ONBOARDING_WATCH co-fired (new account in onboarding grace period is not a reclaim candidate)' {
@@ -2236,7 +2236,28 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1 -Because 'ONBOARDING_WATCH must actually fire for this test to prove anything'
         $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire for the wording assertion below to mean anything'
-        $r.Text | Should -Not -BeLike 'This account is separately flagged inactive*'
+        $r.Text | Should -Not -BeLike "A separate assessment already proposes removing or converting this account's license*"
+    }
+
+    It 'SECURITY_GAP prepends the retention condition when FORWARDING_MAILBOX co-fired (license-conversion route, chained Invoke-Scenarios call)' {
+        # Mirrors the DORMANT co-fire test above, swapping the prior tag for
+        # FORWARDING_MAILBOX (135-ForwardingMailbox, dormant/no-sign-in branch: convert to a
+        # free Mail Contact = license removed). SkuList + Capabilities copied from the
+        # already-passing SECURITY_GAP fixture.
+        $scenario135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.Capabilities = @{ MdoP1=$false; MdoP2=$false; MdeP1=$false; MdeP2OrBusiness=$false; Mdi=$false; MdcApps=$false }
+        $ctx.ForwardingTarget = 'external@othertenant.com'
+        $ctx.ForwardingIsExternal = $true
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $results = Invoke-Scenarios -Scenarios @($scenario135, $script:scenario140) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }).Count | Should -Be 1 -Because 'FORWARDING_MAILBOX must actually fire for this test to prove anything'
+        $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire (same fixture as the already-passing SECURITY_GAP test) for the wording assertion below to mean anything'
+        $r.Text | Should -BeLike "A separate assessment already proposes removing or converting this account's license*"
     }
 }
 
