@@ -65,8 +65,20 @@
         # calling-plan add-on that scenario should ever price.
         $hasBundledCallingPlan = @($ctx.SkuList | Where-Object { $_ -eq 'MCOTEAMS_ESSENTIALS' }).Count -gt 0
         if ($hasTeamsPhone -and -not $hasCallingPlan -and -not $hasBundledCallingPlan -and -not $ctx.IsSharedMailbox -and -not $ctx.IsRoomOrEquipment) {
+            # 2026-07-16: a full-stack reclaim (NEVER_SIGNED_IN etc.) and "this may be a live
+            # phone line" are not a customer choice -- the phone-line fact is a SAFETY GATE on
+            # the reclaim, most valuable precisely on a dormant account (the resource-line
+            # pattern: a working number nobody signs into). Reuses the exact dormancy key set
+            # this file's own CALLING_PLAN_SHELFWARE suppression already keys on below.
+            $dormancyCoFired = $priorResults.ContainsKey('DORMANT') -or
+                $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+                $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+                $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')
+            $dormancyNote = if ($dormancyCoFired) {
+                " This account also carries an activity-status finding -- before any license reclaim, confirm whether a Teams Phone number is assigned and serves a shared or resource line."
+            } else { "" }
             $rec = [Recommendation]::new()
-            $rec.Text = "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator."
+            $rec.Text = "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator.$dormancyNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }

@@ -2190,6 +2190,116 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario140) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
+
+    It 'SECURITY_GAP prepends a retention condition when a dormancy tag co-fired (chained Invoke-Scenarios call)' {
+        # SkuList + Capabilities copied verbatim from the already-passing test 'Fires
+        # SECURITY_GAP for Business Standard with no Defender' (Scenarios.Tests.ps1 ~line
+        # 2146) -- note Capabilities is a plain HASHTABLE there, not a PSCustomObject (140's
+        # code reads $ctx.Capabilities.MdoP1 etc. via property access, which works on both,
+        # but hashtable matches the established test convention in this Describe block).
+        # 040's DORMANT gate (scenarios/040-Dormant.ps1:16-22) needs only IsDormant=$true;
+        # every other gate (IsRoomOrEquipment/IsAccountEnabled/IsSharedMailbox/IsLicensed)
+        # is satisfied by New-BaseUserContext's defaults. cubic round 3: 140's note is now
+        # savings-aware, so this fixture's DORMANT rec must actually book Savings > 0 to be a
+        # valid "removal claimed" prior -- New-BaseUserContext's AnnualCost=400 combined with
+        # IsAdmin=$false (default) drives 040 into its base branch with
+        # Savings=$ctx.AnnualCost=400 (scenarios/040-Dormant.ps1:146), asserted below.
+        $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.IsDormant = $true
+        $ctx.Capabilities = @{ MdoP1=$false; MdoP2=$false; MdeP1=$false; MdeP2OrBusiness=$false; Mdi=$false; MdcApps=$false }
+        $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario140) -Context $ctx -TenantContext $script:tenant
+        $dormantRec = $results | Where-Object { $_.Tag -eq 'DORMANT' }
+        @($dormantRec).Count | Should -Be 1 -Because 'DORMANT must actually fire for this test to prove anything'
+        $dormantRec.Savings | Should -BeGreaterThan 0 -Because 'the savings-aware retention-note gate only fires on a prior rec that actually booked removal savings'
+        $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire (same fixture as the already-passing SECURITY_GAP test) for the wording assertion below to mean anything'
+        $r.Text | Should -BeLike "A separate assessment already proposes removing or converting this account's license*"
+    }
+    It 'SECURITY_GAP does not prepend the retention condition when no dormancy tag co-fired' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.Capabilities = @{ MdoP1=$false; MdoP2=$false; MdeP1=$false; MdeP2OrBusiness=$false; Mdi=$false; MdcApps=$false }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario140) -Context $ctx -TenantContext $script:tenant
+        $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire for this test to prove anything'
+        $r.Text | Should -Not -BeLike "A separate assessment already proposes removing or converting this account's license*"
+    }
+
+    It 'SECURITY_GAP does not prepend the retention condition when ONBOARDING_WATCH co-fired (new account in onboarding grace period is not a reclaim candidate)' {
+        # Fixture mirrors the ONBOARDING_WATCH 30-59 day band test (Scenarios.Tests.ps1
+        # ~line 3026): DaysSinceAccountCreated = 33 lands squarely in that band.
+        $scenario030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.Capabilities = @{ MdoP1=$false; MdoP2=$false; MdeP1=$false; MdeP2OrBusiness=$false; Mdi=$false; MdcApps=$false }
+        $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+        $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+        $ctx.AccountCreatedDate = '2026-06-12'
+        $ctx.DaysSinceAccountCreated = 33
+        $results = Invoke-Scenarios -Scenarios @($scenario030, $script:scenario140) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1 -Because 'ONBOARDING_WATCH must actually fire for this test to prove anything'
+        $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire for the wording assertion below to mean anything'
+        $r.Text | Should -Not -BeLike "A separate assessment already proposes removing or converting this account's license*"
+    }
+
+    It 'SECURITY_GAP prepends the retention condition when FORWARDING_MAILBOX co-fired (license-conversion route, chained Invoke-Scenarios call)' {
+        # Mirrors the DORMANT co-fire test above, swapping the prior tag for
+        # FORWARDING_MAILBOX (135-ForwardingMailbox, dormant/no-sign-in branch: convert to a
+        # free Mail Contact = license removed). SkuList + Capabilities copied from the
+        # already-passing SECURITY_GAP fixture. cubic round 3: ForwardingIsExternal=$true
+        # drives 135's $reclaimSavings to $ctx.AnnualCost (scenarios/135-ForwardingMailbox.ps1
+        # :72,82) -- New-BaseUserContext's AnnualCost=400 default means this rec actually
+        # books Savings > 0, asserted below, so the savings-aware gate still fires.
+        $scenario135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.Capabilities = @{ MdoP1=$false; MdoP2=$false; MdeP1=$false; MdeP2OrBusiness=$false; Mdi=$false; MdcApps=$false }
+        $ctx.ForwardingTarget = 'external@othertenant.com'
+        $ctx.ForwardingIsExternal = $true
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $results = Invoke-Scenarios -Scenarios @($scenario135, $script:scenario140) -Context $ctx -TenantContext $script:tenant
+        $fwdRec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        @($fwdRec).Count | Should -Be 1 -Because 'FORWARDING_MAILBOX must actually fire for this test to prove anything'
+        $fwdRec.Savings | Should -BeGreaterThan 0 -Because 'the savings-aware retention-note gate only fires on a prior rec that actually booked removal savings'
+        $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire (same fixture as the already-passing SECURITY_GAP test) for the wording assertion below to mean anything'
+        $r.Text | Should -BeLike "A separate assessment already proposes removing or converting this account's license*"
+    }
+
+    It 'SECURITY_GAP does not prepend the retention condition when the only co-fired removal-route rec carries Savings=0 (cubic round 3: tag presence alone must not trigger the note)' {
+        # SHARED_MBX_CANDIDATE also fires a BLOCKED/retained variant (Savings=0, Review) when
+        # conversion to a free shared mailbox is blocked by an active archive -- the license
+        # must be KEPT in that branch, so it is not a removal/conversion claim. Fixture is the
+        # same archive-blocked shape as the already-passing 'Fires the BLOCKED
+        # SHARED_MBX_CANDIDATE variant (Savings=0/Review) when an archive is active' test
+        # (Scenarios.Tests.ps1 ~line 553), combined with the SECURITY_GAP no-Defender fixture.
+        $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.Capabilities = @{ MdoP1=$false; MdoP2=$false; MdeP1=$false; MdeP2OrBusiness=$false; Mdi=$false; MdcApps=$false }
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 279
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 1053
+        $ctx.MailboxSizeMB = 3934.4
+        $ctx.ArchiveStatus = 'Active'   # the blocker under test
+        $ctx.HasAnyActivity = $true
+        $results = Invoke-Scenarios -Scenarios @($scenario040, $script:scenario140) -Context $ctx -TenantContext $script:tenant
+        $mbxRec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }
+        @($mbxRec).Count | Should -Be 1 -Because 'SHARED_MBX_CANDIDATE must actually fire for this test to prove anything'
+        $mbxRec.Savings | Should -Be 0 -Because 'this is the retained/review-only branch (archive-blocked conversion) -- no removal is actually claimed'
+        $r = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'SECURITY_GAP must actually fire for the wording assertion below to mean anything'
+        $r.Text | Should -Not -BeLike "A separate assessment already proposes removing or converting this account's license*"
+    }
 }
 
 # ============================================================
@@ -2261,6 +2371,27 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
         $std = $script:minimalSkuData.MonthlyPrices['M365_BUSINESS_STANDARD']
         $basic = $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS']
         $rec.Savings | Should -Be ([math]::Round(($std - $basic) * 12, 2))
+    }
+
+    It 'BIZ_DOWNGRADE labels the SECURITY_GAP fork when co-fired (chained Invoke-Scenarios call)' {
+        # M365_BUSINESS_STANDARD is verified present in BOTH modules/Helpers.psm1's
+        # $businessNoSecurity (140's gate, Helpers.psm1:1098) AND $businessStandardSkus
+        # (145's gate, Helpers.psm1:1122). The UsesDesktop/UsesWeb/M365App combo below is
+        # copied verbatim from the already-passing test 'RC6 byte-stability: with-Teams
+        # M365 Business Standard still targets with-Teams Business Basic' (Scenarios.Tests.ps1
+        # ~line 2253), which confirms this exact fixture fires real BIZ_DOWNGRADE savings.
+        $scenario140 = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.Capabilities = @{ MdoP1=$false; MdoP2=$false; MdeP1=$false; MdeP2OrBusiness=$false; Mdi=$false; MdcApps=$false }
+        $results = Invoke-Scenarios -Scenarios @($scenario140, $script:scenario145) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }).Count | Should -Be 1 -Because 'SECURITY_GAP must actually fire for this test to prove anything'
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'BIZ_DOWNGRADE must actually fire (not BIZ_BASIC_REVIEW) for the wording assertions below to mean anything'
+        $r.Text | Should -BeLike '*cost-reduction route*'
+        $r.Text | Should -BeLike '*compliance route*'
     }
 }
 
@@ -4833,6 +4964,29 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite' {
             $script:minimalSkuData.MonthlyPrices['INTUNE_A'] = $originalIntuneAPrice
         }
     }
+
+    It 'BIZ_PREMIUM_INVERSION labels the BIZ_DOWNGRADE fork when co-fired (chained Invoke-Scenarios call)' {
+        # SkuList combo verified against the already-passing test 'Fires BIZ_PREMIUM_INVERSION
+        # when Business Standard + Intune + Entra meets or exceeds Business Premium price'
+        # (Scenarios.Tests.ps1 ~line 7452): O365_BUSINESS_PREMIUM (12.10) + INTUNE_A (6.90) +
+        # AAD_PREMIUM (6.03) = 25.03 >= SPB (19.10) -> BIZ_PREMIUM_INVERSION fires with
+        # Savings > 0. O365_BUSINESS_PREMIUM is ALSO the exact SKU the 145 Describe's own
+        # first test ('Fires BIZ_DOWNGRADE for Business Standard web-only user') uses (it is
+        # $script:minimalSkuData.BusinessStandardSkus[0]) -- both scenarios read the same
+        # ctx.SkuList membership check independently, so the extra INTUNE_A/AAD_PREMIUM
+        # entries do not interfere with 145's own gate.
+        $scenario145b = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A', 'AAD_PREMIUM')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($scenario145b, $script:scenario195) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }).Count | Should -Be 1 -Because 'BIZ_DOWNGRADE must actually fire for this test to prove anything'
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'BIZ_PREMIUM_INVERSION must actually fire for the wording assertions below to mean anything'
+        $r.Text | Should -BeLike '*downgrade to Business Basic is not taken*'
+        $r.Text | Should -BeLike '*downgrade to Business Basic*'
+    }
 }
 
 # ============================================================
@@ -5533,6 +5687,32 @@ Describe 'Scenario evaluation -- 105-TeamsPhone' {
         $ctx.IsAccountEnabled = $false
         $results = Invoke-Scenarios -Scenarios @($script:scenario105) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
+    }
+
+    It 'Appends a resource-line caveat when NEVER_SIGNED_IN co-fired (chained Invoke-Scenarios call)' {
+        # Verified fixture: New-BaseUserContext defaults IsDormant=$false, IsAccountEnabled=
+        # $true, IsSharedMailbox/IsRoomOrEquipment=$false, IsLicensed=$true, SignInDataLoaded=
+        # $true -- 030's gate only needs LastSignIn cleared and a >=60-day creation date to
+        # reach the real NEVER_SIGNED_IN branch (not the 30-59-day ONBOARDING_WATCH tier).
+        $scenario030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $ctx.LastSignIn = ''
+        $ctx.DaysSinceAccountCreated = 200
+        $results = Invoke-Scenarios -Scenarios @($scenario030, $script:scenario105) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1 -Because 'NEVER_SIGNED_IN must actually fire for this test to prove anything'
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -BeLike '*also carries an activity-status finding*'
+        $r.Text | Should -BeLike '*shared or resource line*'
+    }
+    It 'Omits the resource-line caveat when no dormancy tag co-fired' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario105) -Context $ctx -TenantContext $script:tenant
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Not -BeLike '*also carries an activity-status finding*'
     }
 }
 
@@ -12338,6 +12518,27 @@ Describe 'PR3 -- new scenarios: Teams standalone shelfware + duplicate person (2
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Text | Should -BeLike '*other.jane@contoso.com*'
             $r[0].Text | Should -BeLike '*Common names can coincidentally match*'
+        }
+        It 'Admin account gets the deliberate-pairing note naming its own pairing directly' {
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'admjane@contoso.com'
+            $ctx.IsAdmin = $true
+            $results = Invoke-Scenarios -Scenarios @($script:r273) -Context $ctx -TenantContext $script:pr3Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -BeLike '*your own deliberate admin/productivity account pairing*'
+            $r[0].Text | Should -BeLike '*recommended practice*'
+        }
+        It 'Non-admin account gets the generic pairing hedge, not the admin-specific wording' {
+            $ctx = New-BaseUserContext
+            $ctx.DuplicateCandidateUpns = 'jane@contoso.com'
+            $ctx.IsAdmin = $false
+            $results = Invoke-Scenarios -Scenarios @($script:r273) -Context $ctx -TenantContext $script:pr3Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -BeLike '*deliberate admin/user pairing for the same person*'
+            $r[0].Text | Should -BeLike '*recommended practice*'
+            $r[0].Text | Should -Not -BeLike '*your own deliberate admin/productivity account pairing*'
         }
         It 'Does not fire when DuplicateCandidateUpns is empty' {
             $ctx = New-BaseUserContext

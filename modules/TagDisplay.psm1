@@ -236,6 +236,153 @@ function Get-LoaTagDisplay {
         'COPILOT'='dteal'; 'CLOUD_PC'='gold'; 'STORAGE_WARNING'='pink'
     }
 
+    # Savings-vs-compliance route classification (2026-07-16), consumed by the heatmap's
+    # route-choice badge (M365-Heatmap.ps1). See docs/superpowers/plans/2026-07-16-route-
+    # coherence-batch1-tasks.md Task 4 for the derivation method and cross-check against the
+    # reference tenant. Kept in lockstep with RemediationActions.json's Lane/Hygiene fields
+    # and with every scenario-emitted tag by tests/TagDisplay.Tests.ps1.
+    $_tagRouteMap = @{
+        # Savings-route: tags with a real remediation package outside Lane:Compliance and
+        # Hygiene:true (RemediationActions.json) -- carries actionable, non-zero money in
+        # at least one branch of the emitting scenario. Tier-derived, cross-checked against
+        # RemediationEngine's own Hygiene/Lane classification (see the lockstep tests below).
+        'AI_ADDON_OVERLAP'='savings'
+        'APPS_ARBITRAGE'='savings'
+        'ARCHIVE_WASTE'='savings'
+        'AUDIO_CONF_SHELFWARE'='savings'
+        'AUTOMATION_ACCOUNT'='savings'
+        'BACKGROUND_SYNC'='savings'
+        'BIZ_DOWNGRADE'='savings'
+        'BIZ_PREMIUM_INVERSION'='savings'
+        'BIZ_PREMIUM_WASTE'='savings'
+        'BIZ_PURVIEW_WASTE'='savings'
+        'BUNDLE'='savings'
+        'BUNDLE_OPPORTUNITY'='savings'
+        'CALLING_PLAN_SHELFWARE'='savings'
+        'COPILOT_RECLAIM'='savings'
+        'CPC_DORMANT'='savings'
+        'CPC_LOW_USAGE'='savings'
+        'CPC_NEVER_SIGNED_IN'='savings'
+        'DEFENDER_OVERLAP'='savings'
+        'DEFENDER_REVIEW'='savings'
+        'DISABLED_ACCOUNT'='savings'
+        'DISABLED_ACCOUNT_REVIEW'='savings'
+        'DISABLED_SHARED_MAILBOX'='savings'
+        'DORMANT'='savings'
+        'DORMANT_ADMIN'='savings'
+        'DUPLICATE'='savings'
+        'DUPLICATE_REVIEW'='savings'
+        'E1_TO_BASIC'='savings'
+        'E3_TO_BP'='savings'
+        'E3_TO_E1'='savings'
+        'E5_VOICE'='savings'
+        'ENTRA_BUNDLE'='savings'
+        'ENTRA_P2_DOWNGRADE'='savings'
+        'ENTRA_SUITE_OVERLAP'='savings'
+        'EXO_KIOSK'='savings'
+        'EXO_ONLY_DOWNGRADE'='savings'
+        'EXO_RIGHTSIZE'='savings'
+        'EXO_SHELFWARE'='savings'
+        'F3_TO_F1'='savings'
+        'FORWARDING_MAILBOX'='savings'
+        'FRANKENSTEIN'='savings'
+        'FRANKENSTEIN_BUNDLE'='savings'
+        'FRONTLINE'='savings'
+        'FRONTLINE_RESCUE'='savings'
+        'GUEST_REVIEW'='savings'
+        'INACTIVE_ADDON'='savings'
+        'INACTIVE_HOLD'='savings'
+        'INTUNE_DEVICE_NEVER_SYNCED'='savings'
+        'INTUNE_DEVICE_STALE'='savings'
+        'INTUNE_SUITE_OVERLAP'='savings'
+        'LEGACY_SERVICE'='savings'
+        'NEVER_SIGNED_IN'='savings'
+        'NON_HUMAN_ADDON'='savings'
+        'NON_HUMAN_PREMIUM'='savings'
+        'NO_ACTIVITY'='savings'
+        'OVER_LICENSED_ARCHIVE'='savings'
+        'PBI_OVERLAP'='savings'
+        'PBI_PRO_WASTE'='savings'
+        'PSTN_RIGHTSIZE'='savings'
+        'REDUNDANT_ARCHIVE'='savings'
+        'ROOM_EQUIPMENT'='savings'
+        'SHARED_MAILBOX'='savings'
+        'SHARED_MBX_CANDIDATE'='savings'
+        'SUITE_INVERSION'='savings'
+        'TEAMS_PHONE_RIGHTSIZE'='savings'
+        'TEAMS_STANDALONE_SHELFWARE'='savings'
+        'TEAMS_UNBUNDLING'='savings'
+        'VISIO_SEEDED'='savings'
+        'WINDOWS_WASTE'='savings'
+        # Compliance-route: RemediationActions.json Lane:Compliance tags, plus Tier-3
+        # upgrade-advisory tags with no formal remediation package (SECURITY_GAP-family --
+        # an investment ask the audit surfaces but does not book as a savings package).
+        'CA_COMPLIANCE'='compliance'
+        'CA_MDO_COMBINED'='compliance'
+        'COMPLIANCE_COVERAGE'='compliance'
+        'COMPLIANCE_GAP'='compliance'
+        'CPC_PREREQUISITE'='compliance'
+        'EXTERNAL_SHARING'='compliance'
+        'FRONTLINE_COMPLIANCE'='compliance'
+        'INTUNE_ENROLLMENT_GAP'='compliance'
+        'MDO_COMPLIANCE'='compliance'
+        'PIM_COMPLIANCE'='compliance'
+        'RISK_CA_COMPLIANCE'='compliance'
+        'SECURITY_GAP'='compliance'
+        # Info-route: Hygiene:true (always-savings-0 review) tags and Tier-1/2 tags with no
+        # remediation package -- no real money on this route, excluded from the route-choice
+        # badge (a co-fired info-route tag is not a genuine savings-vs-compliance decision).
+        'ADMIN_REVIEW'='info'
+        'AI_OVERLAP_REVIEW'='info'
+        'ARBITRAGE'='info'
+        'BIZ_BASIC_REVIEW'='info'
+        'BIZ_PURVIEW_REVIEW'='info'
+        'CLOUD_PC'='info'
+        'COLD_STORAGE'='info'
+        'COPILOT'='info'
+        'COPILOT_ACTIVE'='info'
+        'COPILOT_PREREQUISITE'='info'
+        'COPILOT_SECURITY'='info'
+        'COPILOT_STUDIO'='info'
+        'COPILOT_WATCHLIST'='info'
+        'DATA_GAP'='info'
+        'DEVICE_ACCOUNT'='info'
+        'DUPLICATE_NOTE'='info'
+        'DUPLICATE_PERSON'='info'
+        'E5_CONSOLIDATION'='info'
+        'FRANKENSTEIN_FRONTLINE'='info'
+        'FRONTLINE_BLOCKED'='info'
+        'INACTIVE_MAILBOX_FREE'='info'
+        'INTUNE_SHELFWARE'='info'
+        'LICENSE_ERROR'='info'
+        'LOW_EXCHANGE'='info'
+        'LOW_TEAMS'='info'
+        'MAILBOX_STORAGE'='info'
+        'NEVER_ACTIVATED'='info'
+        'NO_APP_CLIENT'='info'
+        'OD_KIOSK_WASTE'='info'
+        'ONBOARDING_WATCH'='info'
+        'ONEDRIVE_STORAGE'='info'
+        'OVERLAPPING'='info'
+        'PBI_REVIEW'='info'
+        'PURVIEW_DLP_EXCLUDED'='info'
+        'PURVIEW_DLP_OVERLAP'='info'
+        'PURVIEW_DLP_SCOPE'='info'
+        'PURVIEW_UNDERUTILIZED'='info'
+        'SHARED_MAILBOX_HOLD'='info'
+        'SPO_PLAN_MISMATCH'='info'
+        'STALE_ACTIVATION'='info'
+        'STALE_SIGNIN'='info'
+        'STANDALONE_APPS'='info'
+        'STORAGE_WARNING'='info'
+        'TEAMS_PHONE'='info'
+        'UNLICENSED_DATA'='info'
+        'UNLICENSED_OD_DATA'='info'
+        'USAGE_OBSERVATION'='info'
+        'VIRAL_CLEANUP'='info'
+        'WEB_MOBILE_ONLY'='info'
+    }
+
     # Computed tag -> style map (same computation the heatmap performed inline).
     $_tagStyleMap = @{}
     foreach ($tag in $_tagColorAssignment.Keys) {
@@ -250,6 +397,7 @@ function Get-LoaTagDisplay {
         Palette         = $_colorPalette
         ColorAssignment = $_tagColorAssignment
         StyleMap        = $_tagStyleMap
+        RouteMap        = $_tagRouteMap
     }
 }
 

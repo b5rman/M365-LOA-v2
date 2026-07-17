@@ -35,9 +35,23 @@
             $priorResults.ContainsKey('AUTOMATION_ACCOUNT')) { return $null }
 
         $others = $ctx.DuplicateCandidateUpns
+        # Admin/productivity account pairing (2026-07-16, real-tenant finding): a genuine
+        # tenant pattern is a deliberate SEPARATE admin account for privileged work next to
+        # the person's normal productivity account (e.g. eralp/admeralp, frlen/admfrlen) --
+        # exactly the separation 060-AdminReview recommends, not a duplicate to consolidate.
+        # This scenario only ever sees ctx (the CURRENT account) -- it has no visibility into
+        # the matched candidate's own IsAdmin flag (DuplicateCandidateUpns is UPN strings only)
+        # -- so the two sides get different confidence: the admin side (this account) can name
+        # the likely pairing directly; the non-admin side can only hedge generically since it
+        # cannot see whether the OTHER account is the admin half of the pair.
+        $pairingNote = if ($ctx.IsAdmin) {
+            " If this is your own deliberate admin/productivity account pairing (a separate admin account for privileged work), no action is needed -- that separation is recommended practice."
+        } else {
+            " If the matching account is a deliberate admin/user pairing for the same person, no action is needed -- that separation is recommended practice."
+        }
         $rec = [Recommendation]::new()
         $rec.Tag = 'DUPLICATE_PERSON'
-        $rec.Text = "This account's display name matches another licensed account in the tenant ($others). Common names can coincidentally match -- verify before acting. If this represents the same person (for example a rehire, name change, or a leftover account from a role transition), consolidating to a single account may be worth reviewing. If the other account is inactive, its license cost may already be flagged separately."
+        $rec.Text = "This account's display name matches another licensed account in the tenant ($others).$pairingNote Common names can coincidentally match -- verify before acting. If this represents the same person (for example a rehire, name change, or a leftover account from a role transition), consolidating to a single account may be worth reviewing. If the other account is inactive, its license cost may already be flagged separately."
         $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         return $rec
     }

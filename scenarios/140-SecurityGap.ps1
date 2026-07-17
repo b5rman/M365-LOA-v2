@@ -25,6 +25,28 @@
         $hasAnyDefenderCap = ($userCaps.MdoP1 -or $userCaps.MdoP2 -or $userCaps.MdeP1 -or $userCaps.MdeP2OrBusiness)
         $hasFlwDefender = @($ctx.SkuList | Where-Object { $_ -in $tenant.SkuData.FlwDefenderSkus }).Count -gt 0
 
+        # 2026-07-16/17: fork labeling / broken-premise guard, cubic rounds 2-3. A security-
+        # investment ask on an account already claimed for license removal or conversion
+        # contradicts that claim's premise. Trigger tags are the removal/conversion routes
+        # that land in priorResults before Priority 140 (dormancy family 030/040/050,
+        # shared-mailbox conversion 040, mail-contact conversion 135). ONBOARDING_WATCH and
+        # STALE_SIGNIN stay excluded (no removal proposed). Savings-aware (cubic round 3,
+        # same idiom as 256's TEAMS_UNBUNDLING deference): several of these tags also carry
+        # retained/review-only branches with Savings=0 (e.g. hold-blocked dormant accounts
+        # whose card says the license must be KEPT) -- only a prior rec that actually booked
+        # savings constitutes a proposed removal/conversion, so tag presence alone must not
+        # trigger the retention note.
+        $dgRemovalTags = @('DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NO_ACTIVITY',
+            'BACKGROUND_SYNC', 'NEVER_SIGNED_IN', 'SHARED_MBX_CANDIDATE', 'FORWARDING_MAILBOX')
+        $dgRemovalClaimed = $false
+        foreach ($dgTag in $dgRemovalTags) {
+            if ($priorResults.ContainsKey($dgTag) -and
+                @($priorResults[$dgTag] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { $dgRemovalClaimed = $true; break }
+        }
+        $dormancyGapNote = if ($dgRemovalClaimed) {
+            "A separate assessment already proposes removing or converting this account's license -- the options below apply only if the account is retained with its own license. "
+        } else { "" }
+
         # SECURITY_GAP ("no protection at all") is only meaningful when the user's stack
         # doesn't already deliver full Defender coverage -- gated on $hasFullDefenderStack.
         # DEFENDER_REVIEW (below) is evaluated independently of this gate -- see its comment
@@ -44,7 +66,7 @@
                 # it alone would still have the email half of the stated gap (no endpoint OR
                 # email threat protection) wide open. Now names the email-side standalone
                 # remedy (MDO P1) alongside it so both halves of the gap have a path.
-                $rec.Text = "$bizSku includes no endpoint or email threat protection. Options: (1) upgrade to Microsoft 365 Business Premium (adds Defender for Business, MDO P1, Intune, Entra ID P1), or (2) add standalone Defender for Business for the endpoint side plus standalone MDO P1 for the email side (Defender for Business alone covers endpoint only, not email). Note: the Microsoft Defender Suite for Business Premium add-on (Entra P2, Defender for Identity, Endpoint P2, MDO P2, Cloud Apps) requires Business Premium as the base license, so option (1) is the prerequisite for that upgrade path."
+                $rec.Text = "$dormancyGapNote$bizSku includes no endpoint or email threat protection. Options: (1) upgrade to Microsoft 365 Business Premium (adds Defender for Business, MDO P1, Intune, Entra ID P1), or (2) add standalone Defender for Business for the endpoint side plus standalone MDO P1 for the email side (Defender for Business alone covers endpoint only, not email). Note: the Microsoft Defender Suite for Business Premium add-on (Entra P2, Defender for Identity, Endpoint P2, MDO P2, Cloud Apps) requires Business Premium as the base license, so option (1) is the prerequisite for that upgrade path."
                 $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
                 $results.Add($rec)
             }
