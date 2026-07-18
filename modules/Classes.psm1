@@ -62,6 +62,8 @@ class UserContext {
     [string]$AccountCreatedDate              # yyyy-MM-dd or "" when null (pre-June-2018 / on-prem-synced)
     [object]$DaysSinceAccountCreated          # [int] or "" when AccountCreatedDate is empty
     [bool]$HasRecentNonInteractive
+    [string]$NiSignatureVerdict = ''           # '' unqueried | 'Automation' | 'UserDevice' | 'Inconclusive' (SignInLogCollection)
+    [string]$NiEvidence = ''                  # pre-built evidence sentence(s); scenarios append verbatim
     [bool]$HasAnyActivity
     [bool]$SignInDataLoaded
     [string]$LastWorkloadActivity              # yyyy-MM-dd, most recent of Exchange/Teams/OneDrive/SharePoint Last Activity Date (ActiveUserDetail); '' if none ever recorded

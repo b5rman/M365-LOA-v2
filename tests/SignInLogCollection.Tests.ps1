@@ -1,0 +1,329 @@
+# SignInLogCollection.Tests.ps1 - unit tests for the non-interactive sign-in log
+# profiling module (Task 1 of the sign-in log evidence plan).
+# Covers candidate selection, row aggregation, the automation classifier, and
+# Get-SignInLogData's paging + soft-fail contract (Invoke-GraphWithRetry mocked).
+
+BeforeAll {
+    Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
+    Import-Module "$PSScriptRoot\..\modules\SignInLogCollection.psm1" -Force
+}
+
+Describe 'Get-NiCandidateUpns' {
+    It 'A licensed user with recent NI activity and no interactive sign-in at all is a candidate (never-interactive account)' {
+        $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $lkp = @{ 'svc@x.com' = @{ lastSignInDateTime = $null; lastNonInteractiveSignInDateTime = '2026-07-17T08:00:00Z' } }
+        $lic = @{ 'svc@x.com' = 'ENTERPRISEPACK' }
+        $r = Get-NiCandidateUpns -UserLicenseMap $lic -LkpSignIn $lkp -InactiveSignInDays 30 -Now $now
+        $r | Should -Be @('svc@x.com')
+    }
+
+    It 'A licensed user with recent NI activity and a STALE interactive sign-in is a candidate' {
+        $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $lkp = @{ 'svc@x.com' = @{ lastSignInDateTime = '2026-05-01T08:00:00Z'; lastNonInteractiveSignInDateTime = '2026-07-17T08:00:00Z' } }
+        $lic = @{ 'svc@x.com' = 'ENTERPRISEPACK' }
+        $r = Get-NiCandidateUpns -UserLicenseMap $lic -LkpSignIn $lkp -InactiveSignInDays 30 -Now $now
+        $r | Should -Be @('svc@x.com')
+    }
+
+    It 'Excludes an [UNLICENSED] user even with recent NI activity' {
+        $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $lkp = @{ 'svc@x.com' = @{ lastSignInDateTime = $null; lastNonInteractiveSignInDateTime = '2026-07-17T08:00:00Z' } }
+        $lic = @{ 'svc@x.com' = '[UNLICENSED]' }
+        Get-NiCandidateUpns -UserLicenseMap $lic -LkpSignIn $lkp -InactiveSignInDays 30 -Now $now | Should -Be @()
+    }
+
+    It 'Excludes a UPN absent from UserLicenseMap' {
+        $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $lkp = @{ 'svc@x.com' = @{ lastSignInDateTime = $null; lastNonInteractiveSignInDateTime = '2026-07-17T08:00:00Z' } }
+        $lic = @{}
+        Get-NiCandidateUpns -UserLicenseMap $lic -LkpSignIn $lkp -InactiveSignInDays 30 -Now $now | Should -Be @()
+    }
+
+    It 'Excludes a user whose NI activity is older than InactiveSignInDays' {
+        $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $lkp = @{ 'svc@x.com' = @{ lastSignInDateTime = $null; lastNonInteractiveSignInDateTime = '2026-06-01T08:00:00Z' } }
+        $lic = @{ 'svc@x.com' = 'ENTERPRISEPACK' }
+        Get-NiCandidateUpns -UserLicenseMap $lic -LkpSignIn $lkp -InactiveSignInDays 30 -Now $now | Should -Be @()
+    }
+
+    It 'Excludes a user with no NI timestamp at all' {
+        $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $lkp = @{ 'svc@x.com' = @{ lastSignInDateTime = $null; lastNonInteractiveSignInDateTime = $null } }
+        $lic = @{ 'svc@x.com' = 'ENTERPRISEPACK' }
+        Get-NiCandidateUpns -UserLicenseMap $lic -LkpSignIn $lkp -InactiveSignInDays 30 -Now $now | Should -Be @()
+    }
+
+    It 'Excludes a user whose interactive sign-in is RECENT (fresher than InactiveSignInDays)' {
+        $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $lkp = @{ 'svc@x.com' = @{ lastSignInDateTime = '2026-07-16T08:00:00Z'; lastNonInteractiveSignInDateTime = '2026-07-17T08:00:00Z' } }
+        $lic = @{ 'svc@x.com' = 'ENTERPRISEPACK' }
+        Get-NiCandidateUpns -UserLicenseMap $lic -LkpSignIn $lkp -InactiveSignInDays 30 -Now $now | Should -Be @()
+    }
+
+    It 'Returns candidates sorted' {
+        $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $lkp = @{
+            'zzz@x.com' = @{ lastSignInDateTime = $null; lastNonInteractiveSignInDateTime = '2026-07-17T08:00:00Z' }
+            'aaa@x.com' = @{ lastSignInDateTime = $null; lastNonInteractiveSignInDateTime = '2026-07-17T08:00:00Z' }
+        }
+        $lic = @{ 'zzz@x.com' = 'ENTERPRISEPACK'; 'aaa@x.com' = 'ENTERPRISEPACK' }
+        Get-NiCandidateUpns -UserLicenseMap $lic -LkpSignIn $lkp -InactiveSignInDays 30 -Now $now | Should -Be @('aaa@x.com', 'zzz@x.com')
+    }
+
+    It 'Excludes safely when the LkpSignIn value for a key is null' {
+        $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $lkp = @{ 'svc@x.com' = $null }
+        $lic = @{ 'svc@x.com' = 'ENTERPRISEPACK' }
+        { Get-NiCandidateUpns -UserLicenseMap $lic -LkpSignIn $lkp -InactiveSignInDays 30 -Now $now } | Should -Not -Throw
+        Get-NiCandidateUpns -UserLicenseMap $lic -LkpSignIn $lkp -InactiveSignInDays 30 -Now $now | Should -Be @()
+    }
+}
+
+Describe 'ConvertTo-NiUserProfile' {
+    It 'Aggregates event count, distinct apps (case-insensitive), top apps, device binding, distinct IPs, OS, and legacy auth' {
+        $rows = [System.Collections.Generic.List[object]]::new()
+        for ($i = 0; $i -lt 5; $i++) {
+            $dev = if ($i -lt 2) { [PSCustomObject]@{ deviceId = "dev$i"; operatingSystem = if ($i -eq 0) { 'Windows' } else { 'Linux' } } } else { $null }
+            $client = if ($i -lt 3) { 'Browser' } else { 'Exchange ActiveSync' }
+            $rows.Add([PSCustomObject]@{
+                appDisplayName = if ($i % 2 -eq 0) { 'App1' } else { 'app1' }
+                deviceDetail   = $dev
+                ipAddress      = "10.0.0.$i"
+                clientAppUsed  = $client
+            })
+        }
+        for ($i = 0; $i -lt 3; $i++) {
+            $rows.Add([PSCustomObject]@{ appDisplayName = 'App2'; deviceDetail = $null; ipAddress = "10.0.1.$i"; clientAppUsed = 'Browser' })
+        }
+        for ($i = 0; $i -lt 2; $i++) {
+            $rows.Add([PSCustomObject]@{ appDisplayName = 'App3'; deviceDetail = $null; ipAddress = "10.0.2.$i"; clientAppUsed = 'Browser' })
+        }
+        $rows.Add([PSCustomObject]@{ appDisplayName = 'App4'; deviceDetail = $null; ipAddress = '10.0.3.0'; clientAppUsed = 'Browser' })
+
+        $p = ConvertTo-NiUserProfile -Rows $rows.ToArray()
+
+        $p.EventCount             | Should -Be 11
+        $p.DistinctApps           | Should -Be 4
+        @($p.TopApps)             | Should -Be @('App1', 'App2', 'App3')
+        $p.DeviceBoundCount       | Should -Be 2
+        $p.DeviceBoundPct         | Should -Be 18
+        $p.DistinctIPs            | Should -Be 11
+        @($p.OsSeen)              | Should -Be @('Linux', 'Windows')
+        $p.LegacyAuthCount        | Should -Be 2
+    }
+
+    It 'Returns an EventCount 0 profile (not $null) for null or empty rows' {
+        $fromNull  = ConvertTo-NiUserProfile -Rows $null
+        $fromEmpty = ConvertTo-NiUserProfile -Rows @()
+        $fromNull  | Should -Not -BeNullOrEmpty
+        $fromEmpty | Should -Not -BeNullOrEmpty
+        $fromNull.EventCount  | Should -Be 0
+        $fromEmpty.EventCount | Should -Be 0
+    }
+
+    It 'Rounds DeviceBoundPct to an int and avoids divide-by-zero at 0 events' {
+        $p = ConvertTo-NiUserProfile -Rows @()
+        $p.DeviceBoundPct | Should -Be 0
+    }
+
+    It 'TopApps breaks a tie on equal counts alphabetically by app name' {
+        $rows = [System.Collections.Generic.List[object]]::new()
+        $rows.Add([PSCustomObject]@{ appDisplayName = 'Bravo'; deviceDetail = $null; ipAddress = '10.0.0.1'; clientAppUsed = 'Browser' })
+        $rows.Add([PSCustomObject]@{ appDisplayName = 'Alpha'; deviceDetail = $null; ipAddress = '10.0.0.2'; clientAppUsed = 'Browser' })
+        $p = ConvertTo-NiUserProfile -Rows $rows.ToArray()
+        @($p.TopApps) | Should -Be @('Alpha', 'Bravo')
+    }
+}
+
+Describe 'Get-NiSignatureAssessment' {
+    It 'Automation: steady volume, a single app, and no registered device' {
+        $profile = @{ EventCount = 5; DistinctApps = 1; DeviceBoundPct = 0; TopApps = @('Exchange Online PowerShell') }
+        $a = Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7
+        $a.Verdict  | Should -Be 'Automation'
+        $a.Evidence | Should -Match 'last 7 days'
+        $a.Evidence | Should -Match '5 event'
+        $a.Evidence | Should -Match 'Exchange Online PowerShell'
+        $a.Evidence | Should -Not -Match '\$'
+    }
+
+    It 'Boundary: EventCount 4 (below the automation threshold) is Inconclusive' {
+        $profile = @{ EventCount = 4; DistinctApps = 1; DeviceBoundPct = 0; TopApps = @('App1') }
+        (Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7).Verdict | Should -Be 'Inconclusive'
+    }
+
+    It 'Boundary: 3 distinct apps with 0 percent device-bound is Inconclusive (too broad for Automation, too narrow for UserDevice)' {
+        $profile = @{ EventCount = 10; DistinctApps = 3; DeviceBoundPct = 0; TopApps = @('App1', 'App2', 'App3') }
+        (Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7).Verdict | Should -Be 'Inconclusive'
+    }
+
+    It 'UserDevice: 50 percent device-bound is consistent with a user device' {
+        $profile = @{ EventCount = 10; DistinctApps = 3; DeviceBoundPct = 50; TopApps = @('App1', 'App2', 'App3') }
+        (Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7).Verdict | Should -Be 'UserDevice'
+    }
+
+    It 'UserDevice: 5 distinct apps with 0 percent device-bound is consistent with a user device (broad app usage)' {
+        $profile = @{ EventCount = 3; DistinctApps = 5; DeviceBoundPct = 0; TopApps = @('App1', 'App2', 'App3') }
+        (Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7).Verdict | Should -Be 'UserDevice'
+    }
+
+    It 'Boundary: 49 percent device-bound with 3 distinct apps is Inconclusive (one below the UserDevice pct threshold)' {
+        $profile = @{ EventCount = 10; DistinctApps = 3; DeviceBoundPct = 49; TopApps = @('App1', 'App2', 'App3') }
+        (Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7).Verdict | Should -Be 'Inconclusive'
+    }
+
+    It 'Boundary: 2 distinct apps with 0 percent device-bound is Automation (upper bound of the apps<=2 clause)' {
+        $profile = @{ EventCount = 5; DistinctApps = 2; DeviceBoundPct = 0; TopApps = @('App1', 'App2') }
+        (Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7).Verdict | Should -Be 'Automation'
+    }
+
+    It 'Evidence text never contains the word recommendation or a dollar-sign artifact, for every verdict' {
+        $automation   = Get-NiSignatureAssessment -NiProfile @{ EventCount = 5; DistinctApps = 1; DeviceBoundPct = 0; TopApps = @('App1') } -WindowDays 7
+        $userDevice   = Get-NiSignatureAssessment -NiProfile @{ EventCount = 10; DistinctApps = 3; DeviceBoundPct = 50; TopApps = @('App1', 'App2', 'App3') } -WindowDays 7
+        $inconclusive = Get-NiSignatureAssessment -NiProfile @{ EventCount = 10; DistinctApps = 3; DeviceBoundPct = 0; TopApps = @('App1', 'App2', 'App3') } -WindowDays 7
+        foreach ($assessment in @($automation, $userDevice, $inconclusive)) {
+            $assessment.Evidence | Should -Not -Match 'recommendation'
+            $assessment.Evidence | Should -Not -Match '\$'
+        }
+    }
+
+    It 'EventCount 0 is Inconclusive and the evidence names zero events in the window' {
+        $profile = @{ EventCount = 0; DistinctApps = 0; DeviceBoundPct = 0; TopApps = @() }
+        $a = Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7
+        $a.Verdict  | Should -Be 'Inconclusive'
+        $a.Evidence | Should -Match 'no events'
+    }
+
+    It 'Reflects WindowDays in the evidence text' {
+        $profile = @{ EventCount = 5; DistinctApps = 1; DeviceBoundPct = 0; TopApps = @('App1') }
+        (Get-NiSignatureAssessment -NiProfile $profile -WindowDays 14).Evidence | Should -Match 'last 14 days'
+    }
+}
+
+Describe 'Get-SignInLogData' {
+    It 'Happy path: profiles all candidates and reports SignInLogLoaded=true' {
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection {
+            @{ value = @([PSCustomObject]@{ appDisplayName = 'App1'; deviceDetail = $null; ipAddress = '1.1.1.1'; clientAppUsed = 'Browser' }) }
+        }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $r = Get-SignInLogData -CandidateUpns @('a@x.com', 'b@x.com')
+        $r.SignInLogLoaded        | Should -BeTrue
+        $r.QueriedCount           | Should -Be 2
+        $r.CandidateCount         | Should -Be 2
+        $r.UserNiAssessment.Count | Should -Be 2
+        $r.UserNiProfile.Count    | Should -Be 2
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 2 -Exactly
+    }
+
+    It 'A failure on the FIRST candidate soft-fails the whole collection' {
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { throw 'Forbidden (403): Directory.Read.All not granted' }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $warns = [System.Collections.Generic.List[string]]::new()
+        $r = Get-SignInLogData -CandidateUpns @('a@x.com') -SkippedWarnings $warns
+        $r.SignInLogLoaded        | Should -BeFalse
+        $r.UserNiAssessment.Count | Should -Be 0
+        $r.UserNiProfile.Count    | Should -Be 0
+        $warns.Count              | Should -Be 1
+    }
+
+    It 'A failure on the SECOND candidate does not invalidate the first (soft-fail is per-candidate after the first succeeds)' {
+        $script:niCall = 0
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection {
+            $script:niCall++
+            if ($script:niCall -eq 1) {
+                @{ value = @([PSCustomObject]@{ appDisplayName = 'App1'; deviceDetail = $null; ipAddress = '1.1.1.1'; clientAppUsed = 'Browser' }) }
+            } else {
+                throw 'Gateway Timeout (504)'
+            }
+        }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $r = Get-SignInLogData -CandidateUpns @('a@x.com', 'b@x.com')
+        $r.SignInLogLoaded                         | Should -BeTrue
+        $r.UserNiAssessment.ContainsKey('a@x.com')  | Should -BeTrue
+        $r.UserNiAssessment.ContainsKey('b@x.com')  | Should -BeFalse
+    }
+
+    It 'An empty candidate set returns SignInLogLoaded=true with empty maps and makes zero Graph calls' {
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $r = Get-SignInLogData -CandidateUpns @()
+        $r.SignInLogLoaded        | Should -BeTrue
+        $r.UserNiAssessment.Count | Should -Be 0
+        $r.UserNiProfile.Count    | Should -Be 0
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 0 -Exactly
+    }
+
+    It 'MaxCandidates truncates the candidate list and records a SkippedWarnings entry' {
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $warns = [System.Collections.Generic.List[string]]::new()
+        $r = Get-SignInLogData -CandidateUpns @('a@x.com', 'b@x.com') -MaxCandidates 1 -SkippedWarnings $warns
+        $r.QueriedCount | Should -Be 1
+        $warns.Count    | Should -Be 1
+        $warns[0]       | Should -Match 'truncat'
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 1 -Exactly
+    }
+
+    It 'Pages via @odata.nextLink up to MaxPagesPerUser' {
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection {
+            @{ value = @([PSCustomObject]@{ appDisplayName = 'App1'; deviceDetail = $null; ipAddress = '1.1.1.1'; clientAppUsed = 'Browser' })
+               '@odata.nextLink' = 'https://graph.microsoft.com/beta/next' }
+        }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $r = Get-SignInLogData -CandidateUpns @('a@x.com') -MaxPagesPerUser 3
+        $r.UserNiProfile['a@x.com'].EventCount | Should -Be 3
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 3 -Exactly
+    }
+
+    It 'Builds a URI with the doubled apostrophe, the NI filter, the lookback window, and a select clause' {
+        $script:capturedUri = $null
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { param($Method, $Uri) $script:capturedUri = $Uri; @{ value = @() } }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
+        Get-SignInLogData -CandidateUpns @("o'brien@contoso.com") -Now $now -LookbackDays 7 | Out-Null
+        # cubic r1 (F6): the $filter query-string VALUE is now URL-encoded ([uri]::EscapeDataString),
+        # so assert against the decoded filter value rather than raw substrings -- this stays
+        # meaningful (and readable) regardless of how the encoder escapes individual characters.
+        $script:capturedUri | Should -Match '^https://graph\.microsoft\.com/beta/auditLogs/signIns\?\$filter='
+        $filterMatch = [regex]::Match($script:capturedUri, '\$filter=([^&]+)&')
+        $filterMatch.Success | Should -BeTrue
+        $decodedFilter = [uri]::UnescapeDataString($filterMatch.Groups[1].Value)
+        $decodedFilter | Should -Match "o''brien"
+        $decodedFilter | Should -Match "signInEventTypes/any\(t: t eq 'nonInteractiveUser'\)"
+        $decodedFilter | Should -Match 'createdDateTime ge 2026-07-11T12:00:00Z'
+        $script:capturedUri | Should -Match '\$select='
+    }
+
+    It 'Encodes a guest UPN containing #EXT# so the fragment-breaking char never appears raw in the URI' {
+        $script:capturedUri = $null
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { param($Method, $Uri) $script:capturedUri = $Uri; @{ value = @() } }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        Get-SignInLogData -CandidateUpns @('guest_external.com#EXT#@contoso.onmicrosoft.com') | Out-Null
+        $script:capturedUri | Should -Not -BeNullOrEmpty
+        # A raw '#' after the path would be interpreted as the start of a URI fragment,
+        # silently truncating the query string -- assert none survives unencoded.
+        $pathAndQuery = $script:capturedUri
+        $pathAndQuery.Contains('#') | Should -BeFalse
+        $filterMatch = [regex]::Match($script:capturedUri, '\$filter=([^&]+)&')
+        $filterMatch.Success | Should -BeTrue
+        $decodedFilter = [uri]::UnescapeDataString($filterMatch.Groups[1].Value)
+        $decodedFilter | Should -Match ([regex]::Escape('guest_external.com#EXT#@contoso.onmicrosoft.com'))
+    }
+
+    It 'A candidate with zero rows in the window still gets an Inconclusive assessment (present in the map)' {
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $r = Get-SignInLogData -CandidateUpns @('a@x.com')
+        $r.UserNiProfile['a@x.com'].EventCount     | Should -Be 0
+        $r.UserNiAssessment.ContainsKey('a@x.com') | Should -BeTrue
+        $r.UserNiAssessment['a@x.com'].Verdict     | Should -Be 'Inconclusive'
+    }
+}

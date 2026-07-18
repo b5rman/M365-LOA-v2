@@ -824,7 +824,7 @@ Describe 'Get-AvailableDataTokens (AvailableData scenario gating)' {
     It 'Does not log the WARN when activity data is present' {
         Mock Write-Log {} -ModuleName Helpers
         $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{}; Activations = @{ a = 1 } }
-        Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true | Out-Null
+        Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true -SignInLogLoaded $true | Out-Null
         Should -Invoke Write-Log -ModuleName Helpers -Times 0 -Exactly -ParameterFilter { $Level -eq 'WARN' }
     }
     It 'Advertises ActivityData when only one of the four reports has rows' {
@@ -870,6 +870,16 @@ Describe 'Get-AvailableDataTokens (AvailableData scenario gating)' {
         $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{} }
         (Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false -PstnDataLoaded $false) | Should -Not -Contain 'PstnData'
         (Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false) | Should -Not -Contain 'PstnData'
+    }
+    It 'Advertises SignInLogDetail when SignInLogLoaded is true' {
+        $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{} }
+        $tokens = Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false -SignInLogLoaded $true
+        $tokens | Should -Contain 'SignInLogDetail'
+    }
+    It 'Withholds SignInLogDetail when SignInLogLoaded is false or omitted' {
+        $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{} }
+        (Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false -SignInLogLoaded $false) | Should -Not -Contain 'SignInLogDetail'
+        (Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $false) | Should -Not -Contain 'SignInLogDetail'
     }
 }
 
@@ -928,6 +938,27 @@ Describe 'Get-AvailableDataTokens with ReportLoadStatus (T1 partial-report gate)
         $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $true -ReportLoadStatus $script:allLoaded -PstnDataLoaded $true
         $tokens | Should -Contain 'PstnData'
         $tokens | Should -Contain 'ActivityData'
+    }
+
+    It 'Advertises SignInLogDetail alongside report-derived tokens when SignInLogLoaded is true' {
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $true -ReportLoadStatus $script:allLoaded -SignInLogLoaded $true
+        $tokens | Should -Contain 'SignInLogDetail'
+        $tokens | Should -Contain 'ActivityData'
+    }
+
+    It 'Withholds SignInLogDetail when SignInLogLoaded is false or omitted alongside ReportLoadStatus' {
+        (Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $true -ReportLoadStatus $script:allLoaded -SignInLogLoaded $false) |
+            Should -Not -Contain 'SignInLogDetail'
+        (Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $true -ReportLoadStatus $script:allLoaded) |
+            Should -Not -Contain 'SignInLogDetail'
+    }
+
+    It 'Logs a WARN when SignInLogDetail is withheld' {
+        Mock Write-Log {} -ModuleName Helpers
+        Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $true -ReportLoadStatus $script:allLoaded -SignInLogLoaded $false | Out-Null
+        Should -Invoke Write-Log -ModuleName Helpers -Times 1 -Exactly -ParameterFilter {
+            $Level -eq 'WARN' -and $Message -like '*SignInLogDetail withheld*'
+        }
     }
 
     It 'Advertises CopilotData when the Copilot usage report downloaded (audit #8)' {
