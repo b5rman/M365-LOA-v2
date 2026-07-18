@@ -523,7 +523,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 23 Pester test files, 2,016 tests
+tests/                                   # 23 Pester test files, 2,017 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -564,7 +564,31 @@ App registration\
 
 ## Version
 
-Current: **v0.9.52**
+Current: **v0.9.53**
+
+### v0.9.53 — Sign-in log pacing clock now marks request start, not finish
+
+Follow-up to v0.9.52, same day: a live run of the just-shipped pacing was still
+reported as very slow. The pacing clock was resetting AFTER each request completed
+(in a `finally` block), so it measured the interval from when the PREVIOUS request
+*finished* rather than when it *started* -- meaning every request's own round-trip
+time was pure overhead added on top of the pacing interval, instead of counting
+toward it. A request that took 500ms plus a 2200ms wait cost 2700ms total, not 2200ms.
+
+- The clock now marks the moment a request is about to fire, not when the previous
+  one finished. A request that already took `MinRequestIntervalMs` (e.g. it hit an
+  internal retry) needs zero extra wait before the next one -- the actual safety
+  margin under Graph's 5-requests-per-10-seconds ceiling is unchanged, this only
+  removes padding that was never necessary.
+- This also fully subsumes v0.9.52's mid-run-failure clock-reset fix: marking the
+  clock unconditionally *before* every attempt (rather than *after*, in a `finally`)
+  structurally can't skip a failed attempt, so the extra `try/finally` wrapping
+  around the reset is no longer needed.
+- New test proves the fix directly via an ordered call log (asserts the sequence is
+  reset-then-request for every attempt, never request-then-reset) -- verified
+  meaningful by temporarily reverting the fix and confirming the test fails with
+  exactly the expected mismatch before restoring it.
+- Test coverage: 2,016 → 2,017 Pester tests.
 
 ### v0.9.52 — Throttle-aware pacing and a live status bar for sign-in log profiling
 

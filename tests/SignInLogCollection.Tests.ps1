@@ -375,18 +375,20 @@ Describe 'Get-SignInLogData' {
         Should -Invoke Start-Sleep -ModuleName SignInLogCollection -Times 2 -Exactly
     }
 
-    It 'Resets the pacing clock after a FAILED request too, not just a successful one' {
+    It 'Marks the pacing clock before EVERY attempt, success or failure -- never skipped on a failed request' {
         # Candidate A succeeds, candidate B's first page throws (a transient failure --
         # e.g. a 503/504, or a 429 Invoke-GraphWithRetry's own internal retries eventually
         # give up on), candidate C succeeds. New-PaceStopwatch is the only place the
         # pacing clock is (re)started, so asserting its call count directly proves
-        # whether the reset ran on the failed attempt, without depending on real
+        # whether the mark ran ahead of the failed attempt too, without depending on real
         # wall-clock timing (which a Start-Sleep-mocked test can't observe -- no real
-        # time passes for either the buggy or the fixed code path, so a timing-based
-        # assertion here would pass regardless of the bug).
-        # Expected: 3 calls, one per request ATTEMPT (success or failure). If the reset
-        # were skipped on failure (the bug this test guards), it would be invoked only
-        # twice -- once per SUCCESSFUL attempt (A and C), silently skipping B.
+        # time passes for either a buggy or a fixed code path, so a timing-based
+        # assertion here would pass regardless of a regression).
+        # Expected: 3 calls, one per request ATTEMPT (success or failure) -- the mark now
+        # fires unconditionally BEFORE the call, so there is no failure path left that
+        # could skip it. If a future change moved it back into a success-only branch, it
+        # would be invoked only twice -- once per SUCCESSFUL attempt (A and C), silently
+        # skipping B.
         $script:reqCall = 0
         Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection {
             $script:reqCall++
@@ -408,6 +410,30 @@ Describe 'Get-SignInLogData' {
         $r.UserNiAssessment.ContainsKey('a@x.com')  | Should -BeTrue
         $r.UserNiAssessment.ContainsKey('b@x.com')  | Should -BeFalse
         $r.UserNiAssessment.ContainsKey('c@x.com')  | Should -BeTrue
+    }
+
+    It 'Marks the pacing clock BEFORE firing the request, not after -- a slow request counts toward the interval instead of padding it' {
+        # 2026-07-19 fix: an earlier version reset the clock in a `finally` AFTER
+        # Invoke-GraphWithRetry returned, so the interval was measured from when the
+        # PREVIOUS request finished -- meaning a request's own round-trip time was pure
+        # overhead stacked on top of MinRequestIntervalMs rather than counting toward it
+        # (the exact bug Bruno's "pacing is very slow, are we at max pace?" surfaced).
+        # A shared ordered call log proves the fix directly: the sequence must alternate
+        # reset-then-request for every attempt ("reset, request, reset, request"), never
+        # "request, reset" (the old, buggy order).
+        $script:callLog = [System.Collections.Generic.List[string]]::new()
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection {
+            [void]$script:callLog.Add('request')
+            @{ value = @() }
+        }
+        Mock New-PaceStopwatch -ModuleName SignInLogCollection {
+            [void]$script:callLog.Add('reset')
+            [System.Diagnostics.Stopwatch]::StartNew()
+        }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        Get-SignInLogData -CandidateUpns @('a@x.com', 'b@x.com') | Out-Null
+        @($script:callLog) | Should -Be @('reset', 'request', 'reset', 'request')
     }
 
     It 'Reports live progress once per candidate and clears the bar when the run completes' {
