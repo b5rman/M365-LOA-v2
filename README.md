@@ -523,7 +523,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 22 Pester test files, 2,005 tests
+tests/                                   # 23 Pester test files, 2,016 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -553,13 +553,48 @@ App registration\
   uses the beta `auditLogs/signIns` endpoint over a 7-day window, capped per user, and requires
   `Directory.Read.All` alongside `AuditLog.Read.All` plus Entra ID P1/P2 on the tenant. It
   soft-fails on missing license, missing consent, or a collection error -- 030/040 keep their
-  pre-existing hedged wording with no scenario skipped
+  pre-existing hedged wording with no scenario skipped. Microsoft Graph enforces a strict
+  5-requests-per-10-seconds-per-app-per-tenant limit on this resource, so a run profiling
+  100+ candidates genuinely takes a few minutes -- requests are deliberately paced under
+  that ceiling (proactive delay, not reactive 429 retries) rather than fired concurrently,
+  and a live `Write-Progress` status bar reports "N / Total candidates" with an ETA so the
+  wait doesn't read as hung
 - Mailbox type detection requires `ExchangeOnlineManagement` module (optional)
 - The script uses `Set-StrictMode -Version Latest` for reliability
 
 ## Version
 
-Current: **v0.9.51**
+Current: **v0.9.52**
+
+### v0.9.52 — Throttle-aware pacing and a live status bar for sign-in log profiling
+
+The non-interactive sign-in log profiling collection (`SignInLogCollection.psm1`) could
+take several minutes on a tenant with 100+ candidates, with no indication of progress in
+between -- a single static console line that read as hung. Investigation traced this to
+Microsoft's own documented Graph throttle for the `signIn` resource (5 requests per 10
+seconds per app per tenant), a hard ceiling no amount of code change removes.
+
+- **Deliberate pacing**: every individual request against `auditLogs/signIns` -- across
+  candidates and across a single candidate's own paged requests -- is now paced at a
+  minimum interval apart, staying comfortably under the documented ceiling instead of
+  firing as fast as `Invoke-GraphWithRetry` allows and eating reactive 429-retry
+  overhead. New pure helper `Get-PaceSleepMs` computes the wait.
+- **Live status bar**: a `Write-Progress` status line now reports "N / Total candidates"
+  with a live ETA as the run proceeds, replacing the single static console line.
+- **Review fixes** (two, from an adversarial review pass on this same PR):
+  the pacing clock only reset after a *successful* request, not a failed one -- on any
+  candidate after the first, a request failure left the clock stale, so the very next
+  real request could fire far sooner than the intended minimum interval, right after the
+  kind of failure most likely to cascade into another 429 (fixed: the clock now resets
+  on every attempt, success or failure); and the pacing only covered the outer request
+  cadence, not `Invoke-GraphWithRetry`'s own internal 429/5xx retries, which use their
+  own exponential/`Retry-After` backoff and could occasionally undercut the intended
+  interval -- `Invoke-GraphWithRetry` gained an optional `-MinRetryDelaySeconds` floor
+  (opt-in, default 0, no behavior change for its ~40 other call sites) so this
+  collector's internal retries respect the same floor as its outer pacing.
+- No change to candidate selection, the lookback window, or any assessment logic --
+  this is a pacing/UX fix only.
+- Test coverage: 2,005 → 2,016 Pester tests.
 
 ### v0.9.51 — Review follow-ups: partial-data honesty, a licensing alias, and three assessment fixes
 

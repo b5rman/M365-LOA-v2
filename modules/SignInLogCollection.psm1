@@ -11,6 +11,18 @@
 # (verified 2026-07-09). BaseUri is a parameter so a later v1.0 switch is one line.
 # Window: 7 days (Bruno 2026-07-09) -- constant traffic is the defining automation trait;
 # candidates whose NI activity is 8-30 days old profile empty -> Inconclusive (safe).
+# Pacing (2026-07-19): the signIn resource has a documented Graph throttle of 5 requests
+# per 10 seconds per app per tenant (Microsoft Graph service-specific throttling limits) --
+# far tighter than the report-download endpoints GraphCollection.psm1 parallelizes. Firing
+# candidates concurrently would blow through that ceiling and trigger 429-retry overhead
+# that costs more than it saves, so this collector paces every individual request (not just
+# once per candidate -- a multi-page candidate's page 2/3 count against the same ceiling)
+# to a deliberate minimum interval instead. Invoke-GraphWithRetry's OWN internal retries
+# (on a 429/5xx) are floored at the same interval via -MinRetryDelaySeconds, so a retry
+# invisible to this outer pacing can't undercut it either. A live Write-Progress status
+# bar reports progress across a run, since a 100+ candidate run genuinely takes minutes no
+# matter how the code is written -- Graph itself won't go faster than its own documented
+# limit.
 
 function Get-NiCandidateUpns {
     <#
@@ -129,6 +141,42 @@ function Get-NiSignatureAssessment {
     return @{ Verdict = 'Inconclusive'; Evidence = "$base The pattern is not distinctive enough to characterize either way." }
 }
 
+function Get-PaceSleepMs {
+    <#
+    .SYNOPSIS
+        Computes the milliseconds to sleep before the next Graph request so
+        consecutive requests to a throttled resource never exceed a minimum
+        interval. Pure and clock-free -- the caller supplies the elapsed time.
+    .DESCRIPTION
+        Returns 0 when ElapsedSinceLastRequestMs is $null (no prior request this
+        run -- nothing to pace against) or once MinIntervalMs has already elapsed.
+        Otherwise returns the remaining milliseconds needed to reach MinIntervalMs.
+    #>
+    param(
+        [Nullable[long]]$ElapsedSinceLastRequestMs,
+        [int]$MinIntervalMs = 2200
+    )
+    if ($null -eq $ElapsedSinceLastRequestMs) { return 0 }
+    $remaining = $MinIntervalMs - $ElapsedSinceLastRequestMs
+    if ($remaining -le 0) { return 0 }
+    return [int]$remaining
+}
+
+function New-PaceStopwatch {
+    <#
+    .SYNOPSIS
+        Thin wrapper around [System.Diagnostics.Stopwatch]::StartNew() that marks the
+        start of a fresh pacing interval.
+    .DESCRIPTION
+        Exists purely as a mockable seam: Pester cannot mock a static .NET method call
+        directly, so Get-SignInLogData resets its pacing clock through this function
+        instead of calling [System.Diagnostics.Stopwatch]::StartNew() inline. This lets
+        tests assert HOW MANY TIMES the clock was reset (e.g. once per request attempt,
+        success or failure) without depending on real wall-clock timing.
+    #>
+    [System.Diagnostics.Stopwatch]::StartNew()
+}
+
 function Get-SignInLogData {
     <#
     .SYNOPSIS
@@ -145,7 +193,16 @@ function Get-SignInLogData {
         "confirmed user". A failure on a LATER candidate only drops that one UPN --
         the accounts already profiled keep their assessment. MaxCandidates caps the
         number of Graph queries issued per run; any overflow is recorded in
-        SkippedWarnings rather than silently dropped.
+        SkippedWarnings rather than silently dropped. Every individual request (across
+        candidates and across a candidate's own pages) is paced at least
+        MinRequestIntervalMs apart to stay under Graph's documented 5-requests-per-10-
+        seconds-per-app-per-tenant limit for the signIn resource, and progress is
+        reported live via Write-Progress. The pacing clock resets after every attempt --
+        successful or failed -- so a mid-run failure never leaves a stale reference point
+        that lets the next real request fire far sooner than MinRequestIntervalMs after it.
+        Invoke-GraphWithRetry's own internal 429/5xx retries are floored at the same
+        interval (-MinRetryDelaySeconds), so a retry the outer pacing can't see doesn't
+        undercut it either.
     #>
     [CmdletBinding()]
     param(
@@ -155,7 +212,8 @@ function Get-SignInLogData {
         [int]$MaxCandidates = 300,
         [System.Collections.Generic.List[string]]$SkippedWarnings,
         [datetime]$Now = [datetime]::UtcNow,
-        [string]$BaseUri = 'https://graph.microsoft.com/beta'
+        [string]$BaseUri = 'https://graph.microsoft.com/beta',
+        [int]$MinRequestIntervalMs = 2200
     )
     $result = @{ UserNiAssessment = @{}; UserNiProfile = @{}; SignInLogLoaded = $false; CandidateCount = @($CandidateUpns).Count; QueriedCount = 0 }
     if (@($CandidateUpns).Count -eq 0) { $result.SignInLogLoaded = $true; return $result }
@@ -168,6 +226,9 @@ function Get-SignInLogData {
     $fromIso = $Now.ToUniversalTime().AddDays(-$LookbackDays).ToString("yyyy-MM-ddTHH:mm:ssZ", [System.Globalization.CultureInfo]::InvariantCulture)
     Write-Host "  Profiling non-interactive sign-ins for $($toQuery.Count) candidate(s) ($LookbackDays-day window) ..." -ForegroundColor DarkGreen
     $first = $true
+    $paceStopwatch = $null
+    $progressStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $doneCount = 0
     foreach ($upn in $toQuery) {
         $upnEsc = $upn -replace "'", "''"
         $filter = "userPrincipalName eq '$upnEsc' and signInEventTypes/any(t: t eq 'nonInteractiveUser') and createdDateTime ge $fromIso"
@@ -182,7 +243,26 @@ function Get-SignInLogData {
             $page = 0
             while ($uri -and $page -lt $MaxPagesPerUser) {
                 $page++
-                $resp = Invoke-GraphWithRetry -Method GET -Uri $uri
+                # Pace every individual request (not just once per candidate) -- a
+                # multi-page candidate's 2nd/3rd page counts against the same signIn
+                # throttle ceiling as the next candidate's first page.
+                $elapsedMs = if ($paceStopwatch) { $paceStopwatch.ElapsedMilliseconds } else { $null }
+                $sleepMs = Get-PaceSleepMs -ElapsedSinceLastRequestMs $elapsedMs -MinIntervalMs $MinRequestIntervalMs
+                if ($sleepMs -gt 0) { Start-Sleep -Milliseconds $sleepMs }
+                # Reset the pacing clock in a finally block so it covers a FAILED request
+                # too, not just a successful one -- otherwise the clock goes stale across
+                # any failure and the very next real request (often the next candidate,
+                # right after a throttling-flavored error) can fire far sooner than
+                # MinRequestIntervalMs after it, undermining the very pacing this failure
+                # is most likely to need. MinRetryDelaySeconds floors Invoke-GraphWithRetry's
+                # OWN internal retries too (cubic finding) -- its default backoff (2s base)
+                # is otherwise invisible to this outer pacing and can undercut it on a 429/5xx
+                # with no or a short Retry-After header.
+                try {
+                    $resp = Invoke-GraphWithRetry -Method GET -Uri $uri -MinRetryDelaySeconds ($MinRequestIntervalMs / 1000.0)
+                } finally {
+                    $paceStopwatch = New-PaceStopwatch
+                }
                 if ($resp -and $resp.value) { foreach ($r in $resp.value) { [void]$rows.Add($r) } }
                 $uri = if ($resp) { $resp.'@odata.nextLink' } else { $null }
             }
@@ -204,11 +284,17 @@ function Get-SignInLogData {
             }
             Write-Log "Sign-in log query failed for one candidate -- that account keeps pre-existing hedged wording" -Level WARN -ErrorRecord $_
         }
+        $doneCount++
+        $pct = [int](100.0 * $doneCount / $toQuery.Count)
+        $avgSecPerCandidate = $progressStopwatch.Elapsed.TotalSeconds / $doneCount
+        $etaSec = [int][math]::Round($avgSecPerCandidate * ($toQuery.Count - $doneCount))
+        Write-Progress -Activity 'Profiling non-interactive sign-ins' -Status "$doneCount / $($toQuery.Count) candidates ($LookbackDays-day window), ~${etaSec}s left" -PercentComplete $pct -SecondsRemaining $etaSec
     }
+    Write-Progress -Activity 'Profiling non-interactive sign-ins' -Completed
     $result.SignInLogLoaded = $true
     Write-Host "    auditLogs/signIns : $($result.QueriedCount) candidate(s) profiled" -ForegroundColor DarkGreen
     Write-Log "Sign-in log profiling: $($result.QueriedCount) of $($result.CandidateCount) candidates profiled ($LookbackDays-day window)"
     return $result
 }
 
-Export-ModuleMember -Function Get-NiCandidateUpns, ConvertTo-NiUserProfile, Get-NiSignatureAssessment, Get-SignInLogData
+Export-ModuleMember -Function Get-NiCandidateUpns, ConvertTo-NiUserProfile, Get-NiSignatureAssessment, Get-SignInLogData, Get-PaceSleepMs

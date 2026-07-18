@@ -199,7 +199,34 @@ Describe 'Get-NiSignatureAssessment' {
     }
 }
 
+Describe 'Get-PaceSleepMs' {
+    It 'Returns 0 when there is no prior request this run (ElapsedSinceLastRequestMs is null)' {
+        Get-PaceSleepMs -ElapsedSinceLastRequestMs $null -MinIntervalMs 2200 | Should -Be 0
+    }
+
+    It 'Returns 0 once the minimum interval has already elapsed' {
+        Get-PaceSleepMs -ElapsedSinceLastRequestMs 2500 -MinIntervalMs 2200 | Should -Be 0
+    }
+
+    It 'Returns 0 exactly at the minimum interval boundary' {
+        Get-PaceSleepMs -ElapsedSinceLastRequestMs 2200 -MinIntervalMs 2200 | Should -Be 0
+    }
+
+    It 'Returns the remaining milliseconds when less than the interval has elapsed' {
+        Get-PaceSleepMs -ElapsedSinceLastRequestMs 500 -MinIntervalMs 2200 | Should -Be 1700
+    }
+}
+
 Describe 'Get-SignInLogData' {
+    BeforeEach {
+        # Pacing (Start-Sleep) and the live status bar (Write-Progress) are new in this
+        # module -- mock both everywhere so existing tests don't regress to real
+        # multi-second delays, and so the new pacing/progress tests below can assert
+        # on call counts without console side effects.
+        Mock Start-Sleep    -ModuleName SignInLogCollection {}
+        Mock Write-Progress -ModuleName SignInLogCollection {}
+    }
+
     It 'Happy path: profiles all candidates and reports SignInLogLoaded=true' {
         Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection {
             @{ value = @([PSCustomObject]@{ appDisplayName = 'App1'; deviceDetail = $null; ipAddress = '1.1.1.1'; clientAppUsed = 'Browser' }) }
@@ -325,5 +352,79 @@ Describe 'Get-SignInLogData' {
         $r.UserNiProfile['a@x.com'].EventCount     | Should -Be 0
         $r.UserNiAssessment.ContainsKey('a@x.com') | Should -BeTrue
         $r.UserNiAssessment['a@x.com'].Verdict     | Should -Be 'Inconclusive'
+    }
+
+    It 'Paces every request, not just between candidates -- never before the very first request, always before every request after it' {
+        # Candidate A returns a nextLink for one extra page (2 requests); candidate B
+        # has none (1 request). 3 total requests -> 2 pacing gaps: A-page1 to A-page2,
+        # and A-page2 to B-page1. The very first request of the whole run is never paced.
+        $script:reqCall = 0
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection {
+            $script:reqCall++
+            if ($script:reqCall -eq 1) {
+                @{ value = @([PSCustomObject]@{ appDisplayName = 'App1'; deviceDetail = $null; ipAddress = '1.1.1.1'; clientAppUsed = 'Browser' })
+                   '@odata.nextLink' = 'https://graph.microsoft.com/beta/next' }
+            } else {
+                @{ value = @() }
+            }
+        }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        Get-SignInLogData -CandidateUpns @('a@x.com', 'b@x.com') -MaxPagesPerUser 3 | Out-Null
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 3 -Exactly
+        Should -Invoke Start-Sleep -ModuleName SignInLogCollection -Times 2 -Exactly
+    }
+
+    It 'Resets the pacing clock after a FAILED request too, not just a successful one' {
+        # Candidate A succeeds, candidate B's first page throws (a transient failure --
+        # e.g. a 503/504, or a 429 Invoke-GraphWithRetry's own internal retries eventually
+        # give up on), candidate C succeeds. New-PaceStopwatch is the only place the
+        # pacing clock is (re)started, so asserting its call count directly proves
+        # whether the reset ran on the failed attempt, without depending on real
+        # wall-clock timing (which a Start-Sleep-mocked test can't observe -- no real
+        # time passes for either the buggy or the fixed code path, so a timing-based
+        # assertion here would pass regardless of the bug).
+        # Expected: 3 calls, one per request ATTEMPT (success or failure). If the reset
+        # were skipped on failure (the bug this test guards), it would be invoked only
+        # twice -- once per SUCCESSFUL attempt (A and C), silently skipping B.
+        $script:reqCall = 0
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection {
+            $script:reqCall++
+            switch ($script:reqCall) {
+                1 { @{ value = @() } }                            # candidate A: succeeds
+                2 { throw 'Gateway Timeout (504)' }                # candidate B: fails
+                default { @{ value = @() } }                       # candidate C: succeeds
+            }
+        }
+        Mock New-PaceStopwatch -ModuleName SignInLogCollection { [System.Diagnostics.Stopwatch]::StartNew() }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $r = Get-SignInLogData -CandidateUpns @('a@x.com', 'b@x.com', 'c@x.com')
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 3 -Exactly
+        Should -Invoke New-PaceStopwatch     -ModuleName SignInLogCollection -Times 3 -Exactly
+        # Sanity: the run still completes normally around the mid-run failure (matches
+        # the existing "failure on a later candidate" contract).
+        $r.SignInLogLoaded                         | Should -BeTrue
+        $r.UserNiAssessment.ContainsKey('a@x.com')  | Should -BeTrue
+        $r.UserNiAssessment.ContainsKey('b@x.com')  | Should -BeFalse
+        $r.UserNiAssessment.ContainsKey('c@x.com')  | Should -BeTrue
+    }
+
+    It 'Reports live progress once per candidate and clears the bar when the run completes' {
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        Get-SignInLogData -CandidateUpns @('a@x.com', 'b@x.com') | Out-Null
+        # 2 per-candidate progress updates + 1 final -Completed call
+        Should -Invoke Write-Progress -ModuleName SignInLogCollection -Times 3 -Exactly
+        Should -Invoke Write-Progress -ModuleName SignInLogCollection -ParameterFilter { $Completed -eq $true } -Times 1 -Exactly
+    }
+
+    It 'Does not report or clear progress when the FIRST candidate fails (whole collection soft-fails before any progress is shown)' {
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { throw 'Forbidden (403)' }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        Get-SignInLogData -CandidateUpns @('a@x.com') | Out-Null
+        Should -Invoke Write-Progress -ModuleName SignInLogCollection -Times 0 -Exactly
     }
 }
