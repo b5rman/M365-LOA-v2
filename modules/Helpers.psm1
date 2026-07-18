@@ -139,6 +139,17 @@ function Initialize-LogFile {
     return $script:logFile
 }
 
+function New-RetryAttemptStopwatch {
+    <#
+    .SYNOPSIS
+        Thin wrapper around [System.Diagnostics.Stopwatch]::StartNew(), used to mark
+        the start of each individual attempt inside Invoke-GraphWithRetry. Exists
+        purely as a mockable seam -- Pester cannot mock a static .NET method call
+        directly.
+    #>
+    return [System.Diagnostics.Stopwatch]::StartNew()
+}
+
 function Invoke-GraphWithRetry {
     <#
     .SYNOPSIS
@@ -153,6 +164,18 @@ function Invoke-GraphWithRetry {
         signIn-resource-specific Graph throttle tighter than this function's
         generic default backoff) needs this so an INTERNAL retry -- invisible to
         that outer pacing -- can't fire sooner than the outer floor allows.
+    .PARAMETER LastAttemptStopwatch
+        Optional [ref] the caller passes in; updated to a fresh running stopwatch at
+        the start of EVERY internal attempt (first try and every retry), so by the
+        time this function returns or throws, .Value marks the MOST RECENT attempt --
+        not the first. Closes a gap in outer pacing (cubic finding, PR #91): a caller
+        that marks its own pacing clock once before calling this function, then
+        resumes it once this function returns, measures elapsed time from the CALL's
+        start -- correct with zero internal retries, but wrong once retries occur,
+        since the true last HTTP attempt fired later than the call's start (each
+        retry wait already consumed time), making the outer caller think more time
+        has passed than actually has since the last real request and under-pace the
+        next one. Default $null (no-op, byte-identical for every other call site).
     #>
     param (
         [string]$Method = "GET",
@@ -164,11 +187,19 @@ function Invoke-GraphWithRetry {
         [hashtable]$Headers,
         [int]$MaxRetries = 5,
         [int]$BaseDelaySeconds = 2,
-        [double]$MinRetryDelaySeconds = 0
+        [double]$MinRetryDelaySeconds = 0,
+        # No "= $null" default here -- PowerShell runs a [ref] parameter's default
+        # expression through the same type-transformation pipeline as a supplied
+        # argument, and $null cannot transform into a [ref], throwing
+        # ArgumentTransformationMetadataException for every caller that omits this
+        # parameter (i.e. all ~40 existing call sites). Omitting the default entirely
+        # lets PowerShell's normal not-supplied-so-it's-$null behavior apply instead.
+        [ref]$LastAttemptStopwatch
     )
     $attempt = 0
     while ($true) {
         $attempt++
+        if ($LastAttemptStopwatch) { $LastAttemptStopwatch.Value = New-RetryAttemptStopwatch }
         try {
             $params = @{ Method = $Method; Uri = $Uri }
             if ($Body)           { $params.Body           = $Body }
