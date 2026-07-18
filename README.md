@@ -543,7 +543,33 @@ App registration\
 
 ## Version
 
-Current: **v0.9.46**
+Current: **v0.9.48**
+
+### v0.9.48 — Assessment terminology in all report columns
+
+Completes the terminology-consistency effort: the four CSV/XLSX columns that
+still carried the internal `Recommendation` prefix now read `Assessment`,
+matching the advisory language already used in every card's own text.
+
+- **Column renames** (`M365_LicenseOptimization_{ts}.csv` and the in-process
+  XLSX): `Recommendation` → `Assessment`, `Recommendation Category` →
+  `Assessment Category`, `Recommendation Confidence` → `Assessment
+  Confidence`, `Recommendation Tier` → `Assessment Tier`.
+- **Summary text heading**: the `.txt` summary's section heading is now
+  `ASSESSMENT DISTRIBUTION:` (previously `RECOMMENDATION DISTRIBUTION:`).
+- **Workbook tab**: the Excel pivot sheet is now named `Assessments`
+  (previously `Recommendations`), in both the in-process workbook
+  (ExcelWriter.psm1) and the customer-facing copy (M365-SummaryXLS.ps1).
+- **Previously saved reports stay usable**: a CSV generated before this
+  change can still be passed to `-PriorReportPath` for a delta comparison
+  and still re-runs cleanly through the remediation dashboard and proposal
+  generator — both normalize the old column name on import rather than
+  requiring a re-run. The Word assessment report accepts either the old or
+  new `.txt` section heading, and the customer-facing XLSX post-processor
+  renames either the old or new column headers and worksheet tab it finds.
+  The HTML heatmap is the one exception: it expects a same-version report
+  and does not carry old-header tolerance by design.
+- Test coverage: 1,822 → 1,826 Pester tests.
 
 ### v0.9.46 — Consolidation and downgrade assessments disclose the fate of co-held licenses
 
