@@ -224,7 +224,7 @@ Describe 'Review 2026-07 -- all-No-Findings tenant does not crash the workbook (
     It 'Produces a valid workbook without throwing when every user is No Findings' {
         $ctx = New-MinimalUserContext
         $noFindingsRow = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
-        $noFindingsRow.'Recommendation Category' | Should -Be 'No Findings' -Because 'Build-UserRow defaults a licensed user with no PrimaryCategory to No Findings -- the pivot filter excludes exactly this value'
+        $noFindingsRow.'Assessment Category' | Should -Be 'No Findings' -Because 'Build-UserRow defaults a licensed user with no PrimaryCategory to No Findings -- the pivot filter excludes exactly this value'
         $summaryRows = @(
             [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 432; 'Pct of Spend' = '' }
             [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 0; 'Pct of Spend' = '' }

@@ -38,7 +38,7 @@ function Build-UserRow {
         an always-90d label. Optional -- defaults to 'D90' (preserves prior hardcoded behavior
         for callers, including existing tests, that don't pass it).
     .OUTPUTS
-        PSCustomObject with all 95 CSV columns (column 94 is 'All Tags', column 95 is 'Recommendation Tier').
+        PSCustomObject with all 95 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier').
     #>
     [CmdletBinding()]
     param(
@@ -52,9 +52,9 @@ function Build-UserRow {
     $ctx = $Context
     $upn = $ctx.UPN
 
-    # -- Recommendation text (pipe-joined) --
+    # -- Assessment text (pipe-joined) --
     # Text and tags must stay 1:1 by position: the heatmap/remediation renderers split
-    # 'Recommendation' on ' | ' and 'All Tags' on ';' and zip them pairwise. Both joins
+    # 'Assessment' on ' | ' and 'All Tags' on ';' and zip them pairwise. Both joins
     # therefore draw from the SAME Tag-filtered array -- a rec with an empty Tag
     # (impossible after ScenarioEngine's Tag backfill, but not enforced at this boundary)
     # must drop from BOTH columns or neither, never shift the alignment.
@@ -294,11 +294,11 @@ function Build-UserRow {
         'Auto-Expanding Archive'           = $ctx.AutoExpandingArchive
         'Estimated Annual Savings (EUR)'   = $userEstimatedSavings
         'Estimated Compliance Cost (EUR)'  = $userEstimatedCompCost
-        'Recommendation'                   = $recommendationText
-        'Recommendation Category'          = if ($PrimaryCategory) { $PrimaryCategory } else { if ($ctx.IsLicensed) { "No Findings" } else { "Unlicensed" } }
-        'Recommendation Confidence'        = $recConfidence
+        'Assessment'                       = $recommendationText
+        'Assessment Category'              = if ($PrimaryCategory) { $PrimaryCategory } else { if ($ctx.IsLicensed) { "No Findings" } else { "Unlicensed" } }
+        'Assessment Confidence'            = $recConfidence
         'All Tags'                         = $allRecTags
-        'Recommendation Tier'              = $primaryTier
+        'Assessment Tier'                  = $primaryTier
     }
 }
 

@@ -221,18 +221,18 @@ Describe 'Build-UserRow' {
         }
     }
 
-    Context 'Recommendation categories' {
+    Context 'Assessment categories' {
         It 'Sets No Findings when no recommendations fired and user is licensed' {
             $ctx = New-MinimalUserContext -IsLicensed $true
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
-            $row.'Recommendation Category' | Should -Be 'No Findings'
-            $row.'Recommendation' | Should -Match 'No Findings'
+            $row.'Assessment Category' | Should -Be 'No Findings'
+            $row.'Assessment' | Should -Match 'No Findings'
         }
 
         It 'Sets Unlicensed when user is not licensed' {
             $ctx = New-MinimalUserContext -IsLicensed $false -AnnualCost 0 -MonthlyCost 0 -AssignedSkus '' -LicenseFriendly ''
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
-            $row.'Recommendation Category' | Should -Be 'Unlicensed'
+            $row.'Assessment Category' | Should -Be 'Unlicensed'
         }
     }
 
@@ -437,8 +437,8 @@ Describe 'Review 2026-07 -- Build-UserRow hardening (S8 NoActRightsizeSave, S10 
         [decimal]$rowB.'Estimated Annual Savings (EUR)' | Should -Be 120.00 -Because 'the Priority-50 rec wins even when it appears last (the old last-writer-wins order)'
     }
 
-    It 'Recommendation text and All Tags stay 1:1 by position when a rec carries an empty Tag (S10)' {
-        # The heatmap/remediation renderers split 'Recommendation' on ' | ' and 'All Tags'
+    It 'Assessment text and All Tags stay 1:1 by position when a rec carries an empty Tag (S10)' {
+        # The heatmap/remediation renderers split 'Assessment' on ' | ' and 'All Tags'
         # on ';' and zip them pairwise. ScenarioEngine backfills every Tag today, but
         # Build-UserRow must not rely on that: an untagged rec has to drop from BOTH
         # columns, never shift every later tag against the wrong text segment.
@@ -448,7 +448,7 @@ Describe 'Review 2026-07 -- Build-UserRow hardening (S8 NoActRightsizeSave, S10 
         $r3 = [Recommendation]::new(); $r3.Tag = 'EXO_KIOSK'; $r3.Text = 'third';  $r3.Tier = 2; $r3.Priority = 205
 
         $row = Build-UserRow -Context $ctx -Recommendations @($r1, $r2, $r3) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
-        $textSegments = @($row.'Recommendation' -split ' \| ')
+        $textSegments = @($row.'Assessment' -split ' \| ')
         $tagSegments  = @($row.'All Tags' -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         $textSegments.Count | Should -Be $tagSegments.Count
         $textSegments.Count | Should -Be 2
@@ -462,7 +462,7 @@ Describe 'Review 2026-07 -- Build-UserRow hardening (S8 NoActRightsizeSave, S10 
         $r1 = [Recommendation]::new(); $r1.Tag = 'DORMANT';   $r1.Text = 'first'; $r1.Tier = 2; $r1.Priority = 40
         $r2 = [Recommendation]::new(); $r2.Tag = 'EXO_KIOSK'; $r2.Text = 'second'; $r2.Tier = 2; $r2.Priority = 205
         $row = Build-UserRow -Context $ctx -Recommendations @($r1, $r2) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
-        $row.'Recommendation' | Should -Be 'first | second'
+        $row.'Assessment' | Should -Be 'first | second'
         $row.'All Tags'       | Should -Be 'DORMANT; EXO_KIOSK'
     }
 }
