@@ -135,7 +135,7 @@ by UPN and generates per-user assessments.
 | 78 | **Shelfware (generic)** | Expensive standalone license with zero app activity in the reporting period — consider reclaiming |
 | 79 | **Teams Phone without calling plan** | Teams Phone System assigned but no Microsoft Calling Plan or Operator Connect configured — user cannot make external calls |
 | 80 | **Calling plan shelfware** | Paid PSTN Calling Plan assigned but user made zero Teams calls in the reporting period — remove the calling plan |
-| 81 | **Legacy service account** | Account only uses legacy protocols (POP3/IMAP4/SMTP) but holds a premium suite license — does not need a full license |
+| 81 | **Legacy service account** | Account only uses legacy protocols (POP3/IMAP4/SMTP) but holds a premium suite license — does not need a full license; stands down when a sign-in-based assessment (Never Signed In, Dormant) or a disabled-account/shared-mailbox route already covers the account |
 | 82 | **Copilot prerequisite missing** | Microsoft 365 Copilot assigned but user lacks the required base license (E3/E5/Business Standard/Premium) — Copilot will not function |
 | 83 | **Copilot reclaim (no activity)** | Copilot assigned but zero Copilot usage and zero M365 workload activity — strong candidate for immediate reclaim |
 | 84 | **Copilot watchlist** | Copilot assigned with zero Copilot usage but user actively uses M365 workloads — monitor adoption before reclaiming |
@@ -258,7 +258,7 @@ here alongside the two genuinely new scenarios (256, and 091/273 from the July e
 
 | # | Check | Description |
 |---|-------|-------------|
-| 163 | **PSTN calling-plan right-size** | Holder of the combined Domestic + International Calling Plan (MCOPSTN2) who placed PSTN calls but zero international calls over the reporting window — a downgrade to the Domestic-only Calling Plan (MCOPSTN1) may be worth reviewing. Uses the authoritative `getPstnCalls` call log; partitions cleanly with the calling-plan shelfware check (zero PSTN calls → remove, domestic-only → downgrade, any international → neither) and degrades gracefully when the `CallRecords.Read.All` permission is absent |
+| 163 | **PSTN calling-plan right-size** | Holder of the combined Domestic + International Calling Plan (MCOPSTN2) who placed PSTN calls but zero international calls over the reporting window — a downgrade to the Domestic-only Calling Plan (MCOPSTN1) may be worth reviewing. Uses the authoritative `getPstnCalls` call log; partitions cleanly with the calling-plan shelfware check (zero PSTN calls → remove, domestic-only → downgrade, any international → neither) and degrades gracefully when the `CallRecords.Read.All` permission is absent; withholds the downgrade rather than reading a paging-truncated log's zero international calls as confirmed domestic-only |
 
 #### Non-Human Account Add-Ons
 
@@ -512,7 +512,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 20 Pester test files, 1,273 tests
+tests/                                   # 23 Pester test files, 1,926 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -543,7 +543,40 @@ App registration\
 
 ## Version
 
-Current: **v0.9.48**
+Current: **v0.9.50**
+
+<!-- renumber at merge: v0.9.50/51 also claimed by open branches; whichever merges later takes the next free number -->
+### v0.9.50 — Review follow-ups: partial-data honesty, a licensing alias, and three assessment fixes
+
+Five fixes from a review pass over recent batches -- a data-completeness gap in the
+PSTN evidence path, a licensing alias, and three assessment-accuracy hardenings:
+
+- **Teams Phone Review (105) / Calling Plan Right-Size (106) / Audio Conferencing
+  Shelfware (250)**: PSTN call-log paging truncation no longer reads as
+  confirmed-zero. A completeness flag now threads from collection through the
+  shared evidence helper into these three assessments -- on truncated data,
+  absence-based observations (no PSTN route, no international calls, no
+  PSTN/audio activity) fall back to the pre-existing hedged wording instead of
+  asserting a clean zero; presence-based observations (calls actually recorded
+  for the user) are unaffected.
+- **Duplicate Detection (070) / Suite Inversion (085) / Bundle Consolidation
+  (185)**: a Learn-verified coverage alias recognizes the standalone Defender
+  for Endpoint P2 license (MDATP_XPLAT) as covered by suites carrying the same
+  service plan (the Microsoft 365 E5 family) -- these assessments stop listing
+  it as a surviving separate cost under those suites.
+- **Legacy Service Account (130)**: now stands down for an account already
+  classified by Never Signed In (030) or Dormant (040) -- including their
+  Automation Account, Onboarding Watch, and Stale Sign-In sub-routes -- and for
+  disabled accounts or shared mailboxes, so the same account never carries two
+  contradictory license assessments.
+- **Windows License Waste (215)**: when a user holds more than one standalone
+  Windows subscription, the assessment now picks the highest-cost one
+  deterministically, instead of depending on collection order.
+- **Intune Shelfware (225)**: hardened against absent SKU reference data -- a
+  tenant missing the relevant SKU-capability lookups no longer risks a script
+  error.
+
+- Test coverage: 1,883 → 1,926 Pester tests.
 
 ### v0.9.48 — Assessment terminology in all report columns
 
