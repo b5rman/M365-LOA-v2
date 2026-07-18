@@ -59,6 +59,19 @@
         # Initialize $baseRec so the post-sub-tag fallback at the end of this scenario
         # has a defined variable in either branch (STALE_SIGNIN never assigns it).
         $baseRec = $null
+
+        # RC3: litigation-hold guard for the Tier-1 full-savings sub-tag branches below
+        # (AUTOMATION_ACCOUNT non-admin/pattern variants, DORMANT_ADMIN). Mirrors the base
+        # DORMANT branch's own treatment above: Savings stays at full AnnualCost (no clean
+        # reclaim path exists until the hold lifts), but Confidence demotes to 'Review' and
+        # the text warns about the 30-day grace-then-permanent-deletion timer. Without this,
+        # a fired sub-tag (which REPLACES $baseRec, discarding its hold text) gave a
+        # hold-bound dormant admin/service account unqualified full-confidence "reassign the
+        # license" advice with zero hold warning.
+        $holdWarningSuffix = if ($ctx.IsLitigationHold) {
+            " This mailbox is on litigation hold -- removing the license before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which content is permanently deleted. Review the hold before any license change."
+        } else { "" }
+
         if ($hasInteractiveActivity) {
             # Build specific activity details, naming the SOURCE per channel: a bare
             # "desktop app usage" reads like Office desktop, but the two signals come from
@@ -81,26 +94,58 @@
             }
             # Channels join on ';' -- each entry now carries its own ':' source list
             $activityStr = if ($activityDetails.Count -gt 0) { " ($($activityDetails -join '; '))" } else { "" }
-            # Stale sign-in but workload activity detected
-            $rec = [Recommendation]::new()
-            $rec.Tag        = 'STALE_SIGNIN'
-            $rec.Category   = 'Stale Sign-In'
             $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
             # Full workload summary for consultant reference
             $wlSummary = " Workload activity (last ${rpDays}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
-            # Evidence that explains the finding: an active user with no interactive
-            # sign-in is riding on background token refreshes / device SSO -- show the
-            # non-interactive trail so the card is self-explanatory (the truly-dormant
-            # branch below already cites it; this branch did not).
-            $staleNiNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
-                " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago) -- background token refreshes keep this account working without an interactive prompt."
-            } else { "" }
-            $rec.Text       = "No interactive sign-in for $daysSinceSignIn days, however M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary$staleNiNote Review whether sign-in hygiene needs attention before considering any license changes."
-            $rec.Savings    = 0
-            $rec.Confidence = 'Review'
-            $rec.Tier       = 2
-            $rec.Priority   = 45
-            $results.Add($rec)
+
+            if ($ctx.NiSignatureVerdict -eq 'Automation') {
+                # NI sign-in log evidence says this "working" account is a machine, not a
+                # human riding background token refreshes -- the exact real-tenant case
+                # STALE_SIGNIN was built to describe (interactive-quiet but workload-active)
+                # is better explained here as an automation/service account. Fire
+                # AUTOMATION_ACCOUNT instead of STALE_SIGNIN; $ctx.NiEvidence is the richer
+                # superset of $staleNiNote below and replaces it in this branch.
+                $rec = [Recommendation]::new()
+                $rec.Tag       = 'AUTOMATION_ACCOUNT'
+                $rec.Category  = 'Automation Account'
+                $rec.Priority  = 38
+                if ($ctx.IsAdmin) {
+                    $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
+                    $rec.Text = "Admin account$adminDisplay has no interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$holdWarningSuffix"
+                    $rec.Savings    = 0
+                    $rec.Confidence = 'Review'
+                    $rec.Tier       = 2
+                } else {
+                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$holdWarningSuffix"
+                    $rec.Savings    = $ctx.AnnualCost
+                    # RC3-consistent: this is the same AUTOMATION_ACCOUNT non-admin Tier-1
+                    # full-savings tag the litigation-hold guard below already protects --
+                    # demote Confidence to Review on hold so this occurrence doesn't slip
+                    # through with unqualified full-confidence advice.
+                    $rec.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
+                    $rec.Tier       = 1
+                }
+                $results.Add($rec)
+                $hasSubTag = $true
+            } else {
+                # Stale sign-in but workload activity detected
+                $rec = [Recommendation]::new()
+                $rec.Tag        = 'STALE_SIGNIN'
+                $rec.Category   = 'Stale Sign-In'
+                # Evidence that explains the finding: an active user with no interactive
+                # sign-in is riding on background token refreshes / device SSO -- show the
+                # non-interactive trail so the card is self-explanatory (the truly-dormant
+                # branch below already cites it; this branch did not).
+                $staleNiNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
+                    " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago) -- background token refreshes keep this account working without an interactive prompt."
+                } else { "" }
+                $rec.Text       = "No interactive sign-in for $daysSinceSignIn days, however M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary$staleNiNote Review whether sign-in hygiene needs attention before considering any license changes."
+                $rec.Savings    = 0
+                $rec.Confidence = 'Review'
+                $rec.Tier       = 2
+                $rec.Priority   = 45
+                $results.Add($rec)
+            }
         } else {
             # Truly dormant -- build base rec but defer adding until we know if a sub-tag fires
             $costSuffix = if ($ctx.IsAdmin) { "" } else { " Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))" }
@@ -149,7 +194,7 @@
                 " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
             }
             $baseRec = [Recommendation]::new()
-            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$costSuffix$retentionNote$workloadHistoryNote"
+            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$costSuffix$retentionNote$workloadHistoryNote$($ctx.NiEvidence)"
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
             $baseRec.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'High' }
             $baseRec.Tier       = 1
@@ -160,18 +205,6 @@
         # 028-DeviceAccount.ps1, which runs before this scenario. The early-exit
         # at the top of Evaluate suppresses the dormant flow when 028 already fired.
         $hasSubTag = $false
-
-        # RC3: litigation-hold guard for the Tier-1 full-savings sub-tag branches below
-        # (AUTOMATION_ACCOUNT non-admin/pattern variants, DORMANT_ADMIN). Mirrors the base
-        # DORMANT branch's own treatment above: Savings stays at full AnnualCost (no clean
-        # reclaim path exists until the hold lifts), but Confidence demotes to 'Review' and
-        # the text warns about the 30-day grace-then-permanent-deletion timer. Without this,
-        # a fired sub-tag (which REPLACES $baseRec, discarding its hold text) gave a
-        # hold-bound dormant admin/service account unqualified full-confidence "reassign the
-        # license" advice with zero hold warning.
-        $holdWarningSuffix = if ($ctx.IsLitigationHold) {
-            " This mailbox is on litigation hold -- removing the license before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which content is permanently deleted. Review the hold before any license change."
-        } else { "" }
 
         # Workload-history evidence for the three sub-tag branches below (AUTOMATION_ACCOUNT
         # non-admin/pattern variants, DORMANT_ADMIN) -- all three fire only when
@@ -185,8 +218,13 @@
         # note is now built earlier, above the base-rec assignment, so the base DORMANT rec
         # can also carry it -- $workloadHistoryNote is defined there and read here unchanged.)
 
-        # Automation account: non-interactive sign-in recent but interactive dormant
-        if (-not $hasSubTag -and $ctx.HasRecentNonInteractive -and -not $ctx.HasAnyActivity -and -not $ctx.IsGuest) {
+        # Automation account: non-interactive sign-in recent but interactive dormant.
+        # NiSignatureVerdict 'UserDevice' means the NI sign-in log itself says this is a
+        # user's enrolled device/apps refreshing tokens, not automation -- exactly what
+        # STALE_SIGNIN/this branch already guesses at from indirect signals, so let it fall
+        # through to the base DORMANT rec below (dormancy is still real; the automation
+        # label would be wrong) rather than firing this sub-tag.
+        if (-not $hasSubTag -and $ctx.HasRecentNonInteractive -and -not $ctx.HasAnyActivity -and -not $ctx.IsGuest -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
             $hasSubTag = $true
             $daysNI = $ctx.DaysSinceNonInteractive
             $lastNI = $ctx.LastNonInteractiveSignIn
@@ -197,14 +235,22 @@
             $rec2.Category  = 'Automation Account'
             $rec2.Priority  = 38
             if ($ctx.IsAdmin) {
-                $rec2.Text = "Admin account$adminDisplay has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This may indicate a service or automation account. Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote"
+                $rec2.Text = "Admin account$adminDisplay has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account.' }) Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote"
                 $rec2.Savings = 0
                 $rec2.Confidence = 'Review'
                 $rec2.Tier       = 2
             } else {
-                $rec2.Text = "User has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$holdWarningSuffix"
+                $rec2.Text = "User has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$holdWarningSuffix"
                 $rec2.Savings = $ctx.AnnualCost
-                $rec2.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
+                # NiSignatureVerdict 'Automation' is direct sign-in log evidence (vs. the
+                # indirect NI-recency heuristic alone) -- bump Confidence to High, but a
+                # litigation hold still demotes to Review same as every other Tier-1
+                # full-savings branch in this scenario (RC3).
+                $rec2.Confidence = if ($ctx.NiSignatureVerdict -eq 'Automation') {
+                    if ($ctx.IsLitigationHold) { 'Review' } else { 'High' }
+                } else {
+                    if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
+                }
                 $rec2.Tier       = 1
             }
             $results.Add($rec2)

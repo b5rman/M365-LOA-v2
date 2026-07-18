@@ -688,6 +688,212 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $autoAcct.Priority | Should -Be 38
     }
 
+    # Task 3: NiSignatureVerdict / NiEvidence integration (SignInLogCollection.psm1, Tasks 1-2).
+    # 'Automation' upgrades a STALE_SIGNIN or NI-recency AUTOMATION_ACCOUNT guess into
+    # evidence-backed certainty; 'UserDevice' downgrades the NI-recency guess back to base
+    # DORMANT (the sign-in log itself says this is a human device, not a machine); '' and
+    # 'Inconclusive' (unqueried / no distinctive signal) must reproduce master's output
+    # byte-for-byte -- pinned below.
+    Context 'NiSignatureVerdict integration (Task 3) -- STALE_SIGNIN branch' {
+        It 'STALE_SIGNIN+Automation (non-admin) fires AUTOMATION_ACCOUNT Tier1/Medium with evidence text, STALE_SIGNIN absent (matrix a)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.AnnualCost = 100.00
+            $ctx.IsAdmin = $false
+            $ctx.EmailSend = 50
+            $ctx.EmailReceive = 100
+            $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 42 events, 1 distinct application (Graph Explorer), 0% from a registered device. This pattern -- steady traffic, a narrow application set, and no registered device -- is consistent with unattended automation rather than a user's device."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Category | Should -Be 'Automation Account'
+            $rec.Priority | Should -Be 38
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Savings | Should -Be 100.00
+            $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days, yet M365 workload activity continues." +
+                " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
+                "$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Text | Should -Be $expectedText
+        }
+
+        It 'STALE_SIGNIN+Automation (admin) fires AUTOMATION_ACCOUNT Savings0/Review/Tier2 (matrix b)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.AnnualCost = 100.00
+            $ctx.IsAdmin = $true
+            $ctx.AdminRolesDisplay = 'Global Administrator'
+            $ctx.EmailSend = 50
+            $ctx.EmailReceive = 100
+            $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 42 events, 1 distinct application (Graph Explorer), 0% from a registered device. This pattern -- steady traffic, a narrow application set, and no registered device -- is consistent with unattended automation rather than a user's device."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+            $expectedText = "Admin account (Global Administrator) has no interactive sign-in for $($ctx.DaysSinceSignIn) days, yet M365 workload activity continues." +
+                " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
+                "$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate."
+            $rec.Text | Should -Be $expectedText
+        }
+
+        It 'STALE_SIGNIN+Automation (non-admin) + litigation hold: demotes to Review, holdWarningSuffix retained' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.AnnualCost = 100.00
+            $ctx.IsAdmin = $false
+            $ctx.EmailSend = 50
+            $ctx.EmailReceive = 100
+            $ctx.HasAnyActivity = $true
+            $ctx.IsLitigationHold = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 42 events, 1 distinct application (Graph Explorer), 0% from a registered device. This pattern -- steady traffic, a narrow application set, and no registered device -- is consistent with unattended automation rather than a user's device."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 100.00 -Because 'money is conditional/future, matching every other Tier-1 hold-guarded branch -- not zeroed'
+            $rec.Text | Should -Match 'litigation hold'
+        }
+
+        It 'STALE_SIGNIN branch verdict <_> reproduces the master-pinned STALE_SIGNIN text byte-for-byte (matrix c/f)' -ForEach @('', 'Inconclusive', 'UserDevice') {
+            $verdict = $_
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.AnnualCost = 100.00
+            $ctx.EmailSend = 50
+            $ctx.EmailReceive = 100
+            $ctx.TeamsTotal = 0
+            $ctx.HasAnyActivity = $true
+            $ctx.LastNonInteractiveSignIn = '2026-07-01'
+            $ctx.DaysSinceNonInteractive = 5
+            $ctx.NiSignatureVerdict = $verdict
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+            $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+            $stale | Should -Not -BeNullOrEmpty
+            $stale.Tier | Should -Be 2
+            $stale.Savings | Should -Be 0
+            $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days, however M365 workload activity was detected in the last 90 days." +
+                " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
+                " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago) -- background token refreshes keep this account working without an interactive prompt." +
+                " Review whether sign-in hygiene needs attention before considering any license changes."
+            $stale.Text | Should -Be $expectedText
+        }
+    }
+
+    Context 'NiSignatureVerdict integration (Task 3) -- NI-recency AUTOMATION_ACCOUNT branch' {
+        It 'NI-branch verdict Automation: Confidence High + evidence, hedge sentence gone (matrix d)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2025-03-27'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 15 events, 1 distinct application (AzureAD PowerShell), 0% from a registered device. This pattern -- steady traffic, a narrow application set, and no registered device -- is consistent with unattended automation rather than a user's device."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'High'
+            $rec.Text | Should -Match ([regex]::Escape($ctx.NiEvidence.TrimStart()))
+            $rec.Text | Should -Not -Match 'This may indicate a service or automation account'
+        }
+
+        It 'NI-branch verdict UserDevice: no AUTOMATION_ACCOUNT, base DORMANT fires with evidence appended (matrix e)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2025-03-27'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            $ctx.NiSignatureVerdict = 'UserDevice'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 20 events, 6 distinct applications (Outlook Mobile, Teams, OneDrive), 80% from a registered device. This pattern is consistent with a user's enrolled device or apps refreshing tokens, not unattended automation."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+            $dormant = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+            $dormant | Should -Not -BeNullOrEmpty
+            $dormant.Text.EndsWith($ctx.NiEvidence) | Should -Be $true
+        }
+
+        It 'NI-branch verdict unqueried ("") reproduces the master-pinned AUTOMATION_ACCOUNT text byte-for-byte (matrix f)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2025-03-27'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            # NiSignatureVerdict left at its class default '' (unqueried)
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Medium'
+            $expectedText = "User has no interactive sign-in for $($ctx.DaysSinceSignIn) days but has recent non-interactive sign-in ($($ctx.LastNonInteractiveSignIn), $($ctx.DaysSinceNonInteractive) days ago)." +
+                " This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate." +
+                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Text | Should -Be $expectedText
+        }
+
+        It 'NI-branch verdict Inconclusive reproduces the same master-pinned text as unqueried (byte-identical)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2025-03-27'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            $ctx.NiSignatureVerdict = 'Inconclusive'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 3 events, 2 distinct applications (Outlook, Teams), 33% from a registered device. The pattern is not distinctive enough to characterize either way."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Medium'
+            $expectedText = "User has no interactive sign-in for $($ctx.DaysSinceSignIn) days but has recent non-interactive sign-in ($($ctx.LastNonInteractiveSignIn), $($ctx.DaysSinceNonInteractive) days ago)." +
+                " This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate." +
+                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Text | Should -Be $expectedText
+        }
+
+        It 'NI-branch verdict Automation + litigation hold: demotes to Review, holdWarningSuffix retained (matrix g)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2025-03-27'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            $ctx.IsLitigationHold = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 15 events, 1 distinct application (AzureAD PowerShell), 0% from a registered device. This pattern -- steady traffic, a narrow application set, and no registered device -- is consistent with unattended automation rather than a user's device."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 300 -Because 'money is conditional/future, matching the base branch treatment -- not zeroed'
+            $rec.Text | Should -Match 'litigation hold'
+            $rec.Text | Should -Match ([regex]::Escape($ctx.NiEvidence.TrimStart()))
+        }
+    }
+
     # RC3 (litigation-hold guard): the base DORMANT branch above already demotes
     # Confidence/warns on IsLitigationHold, but these 3 Tier-1 full-savings sub-tag
     # branches REPLACE $baseRec (via $hasSubTag) whenever they fire, discarding its hold
