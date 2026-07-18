@@ -190,7 +190,7 @@ by UPN and generates per-user assessments.
 | # | Check | Description |
 |---|-------|-------------|
 | 123 | **Dormant account** | User has not signed in interactively for more than the configured threshold (default 30 days) — license may be wasted |
-| 124 | **Automation account (dormant admin)** | Admin has no interactive sign-in but has recent non-interactive (API/service) sign-in — this is a service/automation account, not truly dormant. Where the profiled non-interactive sign-in log confirms an automation signature (steady traffic, narrow app set, no registered device), the finding fires on that direct evidence and quotes the observed sign-in profile |
+| 124 | **Automation account (dormant admin)** | Admin has no interactive sign-in but has recent non-interactive (API/service) sign-in — this is a service/automation account, not truly dormant. Where the profiled non-interactive sign-in log confirms an automation signature (steady traffic, narrow app set, no registered device), the assessment carries the observed sign-in profile as evidence |
 | 125 | **Automation account (non-admin)** | Non-admin user has no interactive sign-in but has recent non-interactive sign-in — likely a service or automation account. A profiled automation signature from the non-interactive sign-in log is quoted as direct evidence when available; a user-device signature (device-bound or app-diverse) suppresses this finding in favor of Dormant instead |
 | 126 | **Automation account (UPN/role pattern)** | Account identified as infrastructure/sync by Directory Sync role or UPN pattern (sync_*, adsync*, svc_*, service_*) — consider converting to Workload Identity |
 | 127 | **Dormant admin risk** | Admin account with no sign-in at all (interactive or non-interactive) — security risk and potential license waste |
@@ -514,7 +514,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 20 Pester test files, 1,273 tests
+tests/                                   # 23 Pester test files, 1,938 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)

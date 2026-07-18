@@ -91,13 +91,23 @@
             $rcvNote = if ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and -not $ctx.IsLitigationHold) {
                 " If the mail flow itself must continue after the automation is migrated, conversion to a shared mailbox (free under 50 GB) is the secondary option to consider."
             } else { "" }
+            # Litigation-hold guard (mirrors 040-Dormant's RC3 convention): this branch was
+            # booking Savings=AnnualCost at up to High confidence with no hold handling at
+            # all, contradicting remediation/RemediationActions.json's AUTOMATION_ACCOUNT
+            # prerequisite text ("hold-bound accounts are flagged Review-confidence in their
+            # assessment"). Demote Confidence to Review and warn in prose; Savings stays at
+            # AnnualCost (money is conditional/future, not zeroed -- same treatment as every
+            # other Tier-1 hold-guarded branch in 040).
+            $holdSuffix = if ($ctx.IsLitigationHold) {
+                " This mailbox is on litigation hold -- removing the license before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which content is permanently deleted. Review the hold before any license change."
+            } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
             $rec.Category = 'Automation Account'
             $rec.Priority = 28
-            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$holdSuffix"
             $rec.Savings    = $ctx.AnnualCost
-            $rec.Confidence = if ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
+            $rec.Confidence = if ($ctx.IsLitigationHold) { 'Review' } elseif ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
             $rec.Tier       = 1
             $results.Add($rec)
             return $results.ToArray()

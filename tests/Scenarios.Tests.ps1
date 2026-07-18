@@ -892,6 +892,45 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec.Text | Should -Match 'litigation hold'
             $rec.Text | Should -Match ([regex]::Escape($ctx.NiEvidence.TrimStart()))
         }
+
+        It 'Inconclusive verdict + receive-only-below-shared-mailbox-thresholds shape: base DORMANT fires without leaking evidence into Text (FIX 1 pin)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 90
+            $ctx.IsGuest = $false
+            $ctx.IsAdmin = $false
+            $ctx.EmailSend = 0
+            $ctx.EmailReceive = 50
+            $ctx.MailboxSizeMB = 50
+            # HasAnyActivity=true blocks every sub-tag below (all three require -not
+            # HasAnyActivity); EmailReceive=50 is under the SHARED_MBX_CANDIDATE gate
+            # (needs > 100) -- so no sub-tag fires and the base DORMANT rec is emitted.
+            $ctx.HasAnyActivity = $true
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.NiSignatureVerdict = 'Inconclusive'
+            $ctx.NiEvidence = ' SENTINEL_EVIDENCE_TEXT_INCONCLUSIVE'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $dormant = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+            $dormant | Should -Not -BeNullOrEmpty
+            $dormant.Text | Should -Not -Match ([regex]::Escape($ctx.NiEvidence))
+        }
+
+        It 'Automation verdict + receive-only-below-shared-mailbox-thresholds shape: base DORMANT fires without leaking contradictory evidence into Text (FIX 1 pin)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 90
+            $ctx.IsGuest = $false
+            $ctx.IsAdmin = $false
+            $ctx.EmailSend = 0
+            $ctx.EmailReceive = 50
+            $ctx.MailboxSizeMB = 50
+            $ctx.HasAnyActivity = $true
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' SENTINEL_EVIDENCE_TEXT_AUTOMATION'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $dormant = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+            $dormant | Should -Not -BeNullOrEmpty
+            $dormant.Text | Should -Not -Match ([regex]::Escape($ctx.NiEvidence)) -Because 'an Automation verdict directly contradicts a full-savings DORMANT card and must not be quoted on it'
+        }
     }
 
     # RC3 (litigation-hold guard): the base DORMANT branch above already demotes
@@ -3510,6 +3549,23 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Not -Match 'secondary option to consider'
             $rec.Text | Should -Not -Match 'shared mailbox'
+        }
+
+        It 'Verdict Automation + litigation hold + UPN pattern: demotes to Review with a hold warning, savings unchanged (FIX 2 pin)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_scanner@contoso.com'
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 100.00
+            $ctx.IsLitigationHold = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 42 events, 1 distinct application (Graph Explorer), 0% from a registered device. This pattern -- steady traffic, a narrow application set, and no registered device -- is consistent with unattended automation rather than a user's device."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review' -Because 'litigation hold demotes confidence even though the UPN pattern would otherwise raise it to High'
+            $rec.Text | Should -Match 'litigation hold'
+            $rec.Savings | Should -Be 100.00 -Because 'money is conditional/future, matching every other Tier-1 hold-guarded branch -- not zeroed'
         }
 
         It 'Verdict Automation on a 45-day-old account: ONBOARDING_WATCH only fires, age-band precedence unaffected by the verdict (matrix e)' {

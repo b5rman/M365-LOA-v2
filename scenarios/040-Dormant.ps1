@@ -62,7 +62,7 @@
 
         # RC3: litigation-hold guard for the Tier-1 full-savings sub-tag branches below
         # (AUTOMATION_ACCOUNT non-admin/pattern variants, DORMANT_ADMIN). Mirrors the base
-        # DORMANT branch's own treatment above: Savings stays at full AnnualCost (no clean
+        # DORMANT branch's own treatment below: Savings stays at full AnnualCost (no clean
         # reclaim path exists until the hold lifts), but Confidence demotes to 'Review' and
         # the text warns about the 30-day grace-then-permanent-deletion timer. Without this,
         # a fired sub-tag (which REPLACES $baseRec, discarding its hold text) gave a
@@ -126,7 +126,6 @@
                     $rec.Tier       = 1
                 }
                 $results.Add($rec)
-                $hasSubTag = $true
             } else {
                 # Stale sign-in but workload activity detected
                 $rec = [Recommendation]::new()
@@ -194,7 +193,17 @@
                 " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
             }
             $baseRec = [Recommendation]::new()
-            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$costSuffix$retentionNote$workloadHistoryNote$($ctx.NiEvidence)"
+            # NiEvidence is only appended when the NI-signature verdict is UserDevice --
+            # that fall-through path (below) reuses this same base rec and needs the
+            # evidence to explain why the account still reads as dormant. Any other
+            # verdict (Inconclusive, Automation, or unqueried '') must NOT leak evidence
+            # text into this base rec: an Automation verdict contradicts a "dormant, full
+            # savings" card outright, and an Inconclusive/unqueried verdict has nothing to
+            # add here -- both would otherwise land on the receive-only-below-thresholds
+            # shape (HasAnyActivity true blocks every sub-tag, EmailReceive below the
+            # SHARED_MBX_CANDIDATE gate) and on licensed dormant guests (IsGuest blocks the
+            # AUTOMATION_ACCOUNT sub-tag), breaking the byte-identical-to-master contract.
+            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$costSuffix$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })"
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
             $baseRec.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'High' }
             $baseRec.Tier       = 1
