@@ -1433,6 +1433,18 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
         $dup.Text | Should -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E5\)'
         $dup.Text | Should -Not -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E5 with Calling Minutes\)'
     }
+
+    Context 'Task 2: MDATP_XPLAT -> WIN_DEF_ATP coverage alias (Learn-verified 2026-07-18)' {
+        It 'Flags MDATP_XPLAT as DUPLICATE under SPE_E5 (MDATP_XPLAT carries the same WINDEFATP service plan as WIN_DEF_ATP)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'MDATP_XPLAT')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $script:tenant
+            $dup = $results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
+            $dup | Should -Not -BeNullOrEmpty
+            $dup.Text | Should -Match 'Microsoft Defender for Endpoint P2 \(included in Microsoft 365 E5\)'
+            $dup.Metadata.FlaggedSkus | Should -Contain 'MDATP_XPLAT'
+        }
+    }
 }
 
 # ============================================================
@@ -4616,6 +4628,17 @@ Describe 'Scenario evaluation -- 230-DefenderOverlap' {
         @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 0
     }
 
+    It 'Task 2: In-pipeline, 070 claims MDATP_XPLAT under SPE_E5 (WIN_DEF_ATP alias) and 230 stays silent for it via its existing deference' {
+        $scenario070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'MDATP_XPLAT')
+        $results = Invoke-Scenarios -Scenarios @($scenario070, $script:scenario230) -Context $ctx -TenantContext $script:tenant
+        $dup = @($results | Where-Object { $_.Tag -eq 'DUPLICATE' })
+        $dup.Count | Should -Be 1 -Because '070 must actually claim MDATP_XPLAT for this test to prove anything'
+        ([string[]]$dup[0].Metadata['FlaggedSkus']) | Should -Contain 'MDATP_XPLAT'
+        @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 0
+    }
+
     It 'Fires DEFENDER_OVERLAP for F3 + F5 Security Add-on + standalone ATP_ENTERPRISE' {
         # Regression test for the post-F5_SEC bug: F5 Security Add-on includes MDO P1+P2,
         # so a standalone ATP_ENTERPRISE alongside it is redundant. Pre-fix, 230 only fired
@@ -7229,6 +7252,65 @@ Describe 'Scenario evaluation -- 225-IntuneShelfware' {
         ($results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }).Count   | Should -Be 1
         ($results | Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' }).Count | Should -Be 0
     }
+
+    Context 'Task 3 -- SkuData null-guard (line 55/59 lacked the guard the house idiom requires)' {
+        # $isSuiteIncludes = $tenant.SkuData.SuiteIncludes throws a NullReferenceException
+        # downstream (.ContainsKey on null) when SkuData is null/partial -- ScenarioEngine's
+        # try/catch swallows it and INTUNE_SHELFWARE is silently dropped for that user.
+        # Unreachable in production (Initialize-SkuData always populates SkuData) but
+        # reachable in minimal test fixtures -- precedent: 050's explicit
+        # `$tenant.SkuData = $null` test (Scenarios.Tests.ps1, "Does not silently suppress
+        # NO_ACTIVITY ... when tenant.SkuData is entirely absent").
+        It 'EMS E5 user + $tenant.SkuData = $null -- INTUNE_SHELFWARE still emits (no throw, no survivor credit)' {
+            $ctx = New-BaseUserContext
+            $ctx.ManagedDeviceCount = 0
+            $ctx.SkuList = @('EMSPREMIUM')
+            $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+            $ctx.EffectiveSkuSet.Add('EMSPREMIUM') | Out-Null
+            $tenant = New-TestTenantContext
+            $tenant.ManagedDevicesLoaded = $true
+            $tenant.SkuData = $null
+            Mock Write-Log -ModuleName ScenarioEngine
+            $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Enterprise Mobility \+ Security E5'
+            $rec.Text | Should -Not -Match '\(via ' -Because 'with SkuData null there is no SuiteIncludes/PlanCapabilityAliases data to credit a survivor from'
+            $rec.Confidence | Should -Be 'Review'
+            Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' } -Because 'a null SkuData must not silently error the whole scenario out'
+        }
+
+        It 'EMS E5 user + partial $tenant.SkuData missing the SuiteIncludes key -- same behavior (no throw, no survivor credit)' {
+            # A co-held "other" SKU (SPE_E3) is required in SkuList so the survivor-detection
+            # loop actually reaches the guarded $isSuiteIncludes.ContainsKey(...) call -- with
+            # SkuList holding only the EMS suite itself, $isOtherSkus is empty and the loop
+            # body (and the bug) is never reached at all, making the test vacuous.
+            $ctx = New-BaseUserContext
+            $ctx.ManagedDeviceCount = 0
+            $ctx.SkuList = @('EMSPREMIUM', 'SPE_E3')
+            $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+            $ctx.EffectiveSkuSet.Add('EMSPREMIUM') | Out-Null
+            $ctx.EffectiveSkuSet.Add('SPE_E3') | Out-Null
+            $tenant = New-TestTenantContext
+            $tenant.ManagedDevicesLoaded = $true
+            # Deliberately omit the 'SuiteIncludes' key (present in production SkuData but
+            # absent from this minimal fixture) to exercise the ContainsKey guard itself.
+            $tenant.SkuData = @{ PlanCapabilityAliases = $script:minimalSkuData.PlanCapabilityAliases }
+            Mock Write-Log -ModuleName ScenarioEngine
+            $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Enterprise Mobility \+ Security E5'
+            # Without SuiteIncludes data, SPE_E3's real (but unverifiable-here) Entra P1/AIP
+            # coverage cannot be credited -- no survivor should be named, and the account
+            # falls back to the safe "would strip" wording rather than over-claiming a
+            # survivor that could not actually be confirmed.
+            $rec.Text | Should -Not -Match '\(via '
+            $rec.Text | Should -Match 'strip that identity and information-protection coverage too'
+            $rec.Confidence | Should -Be 'Review'
+            Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' }
+        }
+    }
 }
 
 # ============================================================
@@ -8124,6 +8206,37 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
             $ctx.SkuList = @('SPE_E3', 'MCOEV', 'POWER_BI_PRO')
             $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
             ($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }) | Should -Not -BeNullOrEmpty -Because 'SPE_E3 anchors to SPE_E3, not the SPE_E5 target -- it must never be mistaken for an already-held target'
+        }
+    }
+
+    Context 'Task 2: MDATP_XPLAT -> WIN_DEF_ATP coverage alias (Learn-verified 2026-07-18)' {
+        It 'M365-family target (SPE_E5): co-held MDATP_XPLAT is superseded-contained, not an uncovered survivor' {
+            $ctx = New-BaseUserContext
+            # SPE_E3 + POWER_BI_PRO qualifies (paid E5 add-on); MDATP_XPLAT is not itself an
+            # e5AddOn (Helpers' $e5AddOns is untouched by this fix) but is a paid co-held SKU
+            # that resolves (WIN_DEF_ATP alias) to a component SPE_E5's suiteIncludes carries.
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'MDATP_XPLAT')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+            $rec = $results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'fully contained in'
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MDATP_XPLAT')))
+            $rec.Text | Should -Not -Match 'Not absorbed by'
+        }
+
+        It 'O365-family target (ENTERPRISEPREMIUM): MDATP_XPLAT stays an uncovered survivor (O365 E5 has no WINDEFATP)' {
+            $ctx = New-BaseUserContext
+            # ENTERPRISEPACK (O365 E3) + MCOEV (paid e5AddOn ENTERPRISEPREMIUM absorbs) +
+            # MDATP_XPLAT. Office 365 E5's suiteIncludes (M365SkuData.json:668) does not
+            # carry WIN_DEF_ATP, so the WIN_DEF_ATP-alias resolution must NOT classify
+            # MDATP_XPLAT as covered here -- pin against a future e5TargetMap/suiteIncludes
+            # change silently absorbing it under the O365 family.
+            $ctx.SkuList = @('ENTERPRISEPACK', 'MCOEV', 'MDATP_XPLAT')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+            $rec = $results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Not absorbed by Office 365 E5'
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MDATP_XPLAT')))
         }
     }
 }
@@ -10306,6 +10419,101 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
         $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
         $rec | Should -BeNullOrEmpty -Because 'a zero-priced SKU must be suppressed, not shipped as a EUR0.00 client-facing finding'
     }
+
+    Context 'Task 3 -- deterministic highest-cost-first $winSku pick (RC2-deferred design question)' {
+        # Before the fix, $winSku took the FIRST standalone Windows SKU in SkuList report
+        # order -- report-arbitrary. A WIN10_PRO_ENT_SUB (6.93/mo) + WIN10_VDA_E3 (15.12/mo)
+        # holder could nondeterministically flip between "cheaper SKU named, Savings/Medium"
+        # and "pricier SKU named, Savings=0/Review" depending only on which order the report
+        # happened to list the two SKUs. The fix sorts by price descending (stable secondary
+        # tie-break on the SKU id itself) so both orders converge on the same, pricier pick.
+        It 'Two-SKU user: both SkuList orders converge on the identical outcome, naming the pricier SKU (WIN10_VDA_E3, 15.12/mo)' {
+            # Formatted with the same culture-sensitive 'N2' the scenario itself uses (some
+            # locales render 15.12 as "15,12") so the text match is not locale-fragile.
+            $pricierPriceText = (Get-SkuMonthlyPrice 'WIN10_VDA_E3').ToString('N2')
+            $tenant = New-TestTenantContext
+
+            $ctxOrderA = New-Windows215Ctx
+            $ctxOrderA.SkuList = @('WIN10_PRO_ENT_SUB', 'WIN10_VDA_E3')
+            Set-MacOnlyActivations $ctxOrderA $tenant
+            $resultsA = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctxOrderA -TenantContext $tenant
+            $recA = $resultsA | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+
+            $ctxOrderB = New-Windows215Ctx
+            $ctxOrderB.SkuList = @('WIN10_VDA_E3', 'WIN10_PRO_ENT_SUB')
+            $tenantB = New-TestTenantContext
+            Set-MacOnlyActivations $ctxOrderB $tenantB
+            $resultsB = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctxOrderB -TenantContext $tenantB
+            $recB = $resultsB | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+
+            $recA | Should -Not -BeNullOrEmpty
+            $recB | Should -Not -BeNullOrEmpty
+            # WIN10_VDA_E3 (15.12/mo) is the pricier of the two AND is VDA-channel, so the
+            # deterministic pick lands on Review/Savings=0 in BOTH orders -- if the pick were
+            # still order-dependent, one of these two would come back Medium/full-savings.
+            $recA.Confidence | Should -Be 'Review'
+            $recB.Confidence | Should -Be 'Review'
+            $recA.Savings | Should -Be 0
+            $recB.Savings | Should -Be 0
+            $recA.Text | Should -Match ([regex]::Escape($pricierPriceText)) -Because 'the pricier SKU (WIN10_VDA_E3) must be the one named'
+            $recB.Text | Should -Match ([regex]::Escape($pricierPriceText))
+            $recA.Confidence | Should -Be $recB.Confidence
+            $recA.Savings | Should -Be $recB.Savings
+        }
+
+        It 'A zero-priced standalone (E3_VDA_only) co-held with a real-priced one (WIN10_VDA_E3) still fires and names the real-priced SKU in both orders' {
+            # Documents why the tie-break must be stable, not merely "sort by price": with
+            # E3_VDA_only's price row missing (0.00), a naive pick could still land on it in
+            # one SkuList order and silently produce nothing (the winCost -le 0 guard would
+            # suppress the whole recommendation) while firing correctly in the other order.
+            $pricierPriceText = (Get-SkuMonthlyPrice 'WIN10_VDA_E3').ToString('N2')
+            $tenant = New-TestTenantContext
+
+            $ctxOrderA = New-Windows215Ctx
+            $ctxOrderA.SkuList = @('E3_VDA_only', 'WIN10_VDA_E3')
+            Set-MacOnlyActivations $ctxOrderA $tenant
+            $resultsA = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctxOrderA -TenantContext $tenant
+            $recA = $resultsA | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+
+            $ctxOrderB = New-Windows215Ctx
+            $ctxOrderB.SkuList = @('WIN10_VDA_E3', 'E3_VDA_only')
+            $tenantB = New-TestTenantContext
+            Set-MacOnlyActivations $ctxOrderB $tenantB
+            $resultsB = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctxOrderB -TenantContext $tenantB
+            $recB = $resultsB | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+
+            $recA | Should -Not -BeNullOrEmpty -Because 'the real-priced SKU must be picked, not the zero-priced one, regardless of order'
+            $recB | Should -Not -BeNullOrEmpty
+            $recA.Text | Should -Match ([regex]::Escape($pricierPriceText))
+            $recB.Text | Should -Match ([regex]::Escape($pricierPriceText))
+            $recA.Confidence | Should -Be $recB.Confidence
+            $recA.Savings | Should -Be $recB.Savings
+        }
+
+        It 'Single-SKU pin unchanged: WIN10_PRO_ENT_SUB alone still stays Medium/full-savings (no sibling to pick between)' {
+            $ctx = New-Windows215Ctx
+            $ctx.SkuList = @('WIN10_PRO_ENT_SUB')
+            $tenant = New-TestTenantContext
+            Set-MacOnlyActivations $ctx $tenant
+            $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_PRO_ENT_SUB') * 12, 2))
+        }
+
+        It 'Single-SKU pin unchanged: WIN10_VDA_E3 alone still stays Review/Savings=0 (VDA-channel demotion)' {
+            $ctx = New-Windows215Ctx
+            $ctx.SkuList = @('WIN10_VDA_E3')
+            $tenant = New-TestTenantContext
+            Set-MacOnlyActivations $ctx $tenant
+            $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 0
+        }
+    }
 }
 
 # ------------------------------------------------------------
@@ -11109,6 +11317,21 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
         $results.Count | Should -Be 1
         $results[0].Text | Should -Match 'covers only the three named licenses'
         $results[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'VISIOCLIENT')))
+    }
+
+    It 'Task 3 rider: a co-held MDATP_XPLAT is superseded (not a surviving cost) under the E5 bundle target via the WIN_DEF_ATP alias' {
+        # MDATP_XPLAT -> WIN_DEF_ATP (Task 2's Learn-verified coverage alias) puts MDATP_XPLAT
+        # squarely inside SPE_E5's own SuiteIncludes (WIN_DEF_ATP) -- unlike VISIOCLIENT above
+        # (which has no such alias and genuinely survives as separate cost), MDATP_XPLAT is a
+        # contained co-held SKU here: the bundle-scope note must say the bundle would
+        # supersede it, and must NOT claim it remains a separate cost.
+        $ctx = New-BaseUserContext
+        # ENTERPRISEPREMIUM (43.49) + EMSPREMIUM (16.38) + WIN10_VDA_E5 (13.55) = 73.42 > SPE_E5 (61.04) => fires.
+        $ctx.SkuList = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5', 'MDATP_XPLAT')
+        $results = Invoke-Scenarios -Scenarios @($script:b2s185) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'consolidating would supersede'
+        $results[0].Text | Should -Not -Match 'remains separate cost'
     }
 
     It 'Batch 2b: three-SKU-only stack carries no scope note (byte-stable control)' {
@@ -15010,6 +15233,191 @@ Describe 'Review 2026-07 -- 130-LegacyServiceAccount additional coverage' {
     }
 }
 
+# ============================================================
+# 130-LegacyServiceAccount deference gates + structural gates (Task 3, RC2-deferred)
+# ============================================================
+Describe 'Review 2026-07 -- 130-LegacyServiceAccount deference + structural gates (Task 3)' {
+    BeforeAll {
+        $script:scenario130gates = $script:allScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $script:tenant130gates = New-TestTenantContext
+        function script:New-Lsa130GateCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsAdmin = $false
+            $ctx.EmailTotal = 50
+            $ctx.AnnualCost = 400
+            $ctx.MonthlyCost = [math]::Round(400 / 12, 2)
+            $ctx.CaPolicies = ''; $ctx.MdoCoverageNonBuiltIn = $false
+            $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }
+            $ctx.MailboxSizeMB = 5000
+            return $ctx
+        }
+    }
+
+    Context 'Sign-in-family deference (priorResults key suppression)' {
+        # Savings-aware (cubic PR #87 r1): NEVER_SIGNED_IN/AUTOMATION_ACCOUNT/DORMANT/
+        # STALE_SIGNIN only defer 130 when the prior rec under that tag actually books
+        # Savings > 0 -- so these four stubs now book a positive Savings to prove the
+        # "still suppresses when euros are booked" half of the behavior.
+        It 'Suppresses LEGACY_SERVICE when NEVER_SIGNED_IN already fired with booked savings' {
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'NEVER_SIGNED_IN'; Category = 'Never Signed In'; Tier = 1; Confidence = 'High'; Priority = 30
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='NEVER_SIGNED_IN'; $r.Text='stub'; $r.Savings=200; $r.Tier=1; $r.Confidence='High'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0
+        }
+
+        It 'Does NOT suppress LEGACY_SERVICE when NEVER_SIGNED_IN fired with zero savings (cubic PR #87 r1 pin: complementary zero-savings hedge, not a competing claim)' {
+            # This is the cubic scenario: a 130-eligible user always has EmailTotal>0, so
+            # a never-interactively-signed-in user always trips 030's activity branch,
+            # which books Savings=0 (a "review account usage" hedge). Deferring on that
+            # zero-savings tag alone would silence 130 for exactly the legacy-service
+            # population it exists to catch.
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'NEVER_SIGNED_IN'; Category = 'Never Signed In'; Tier = 2; Confidence = 'Medium'; Priority = 30
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='NEVER_SIGNED_IN'; $r.Text='stub'; $r.Savings=0; $r.Tier=2; $r.Confidence='Medium'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the scenario'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 1 -Because "030's zero-savings review hedge is complementary, not contradictory -- 130 must still fire for its core never-interactive population"
+        }
+
+        It 'Suppresses LEGACY_SERVICE when ONBOARDING_WATCH already fired' {
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'ONBOARDING_WATCH'; Category = 'Onboarding Watch'; Tier = 1; Confidence = 'Medium'; Priority = 30
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='ONBOARDING_WATCH'; $r.Text='stub'; $r.Savings=0; $r.Tier=1; $r.Confidence='Medium'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0
+        }
+
+        It 'Still suppresses LEGACY_SERVICE when ONBOARDING_WATCH fired with zero savings (tag-only pin: too-early-to-assess by design, unaffected by the savings-aware refactor)' {
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'ONBOARDING_WATCH'; Category = 'Onboarding Watch'; Tier = 1; Confidence = 'Medium'; Priority = 30
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='ONBOARDING_WATCH'; $r.Text='stub'; $r.Savings=0; $r.Tier=1; $r.Confidence='Medium'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0 -Because 'ONBOARDING_WATCH stays tag-only regardless of booked savings'
+        }
+
+        It 'Suppresses LEGACY_SERVICE when AUTOMATION_ACCOUNT already fired with booked savings' {
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'AUTOMATION_ACCOUNT'; Category = 'Automation Account'; Tier = 1; Confidence = 'High'; Priority = 40
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='AUTOMATION_ACCOUNT'; $r.Text='stub'; $r.Savings=200; $r.Tier=1; $r.Confidence='High'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0
+        }
+
+        It 'Suppresses LEGACY_SERVICE when DORMANT already fired with booked savings' {
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'DORMANT'; Category = 'Dormant'; Tier = 1; Confidence = 'High'; Priority = 40
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='DORMANT'; $r.Text='stub'; $r.Savings=200; $r.Tier=1; $r.Confidence='High'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0
+        }
+
+        It 'Suppresses LEGACY_SERVICE when STALE_SIGNIN already fired with booked savings' {
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'STALE_SIGNIN'; Category = 'Stale Sign-In'; Tier = 1; Confidence = 'Medium'; Priority = 40
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='STALE_SIGNIN'; $r.Text='stub'; $r.Savings=200; $r.Tier=1; $r.Confidence='Medium'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0
+        }
+
+        It 'Does NOT suppress LEGACY_SERVICE when STALE_SIGNIN fired with zero savings (cubic PR #87 r1 pin: complementary zero-savings hedge)' {
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'STALE_SIGNIN'; Category = 'Stale Sign-In'; Tier = 2; Confidence = 'Medium'; Priority = 40
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='STALE_SIGNIN'; $r.Text='stub'; $r.Savings=0; $r.Tier=2; $r.Confidence='Medium'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the scenario'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 1 -Because 'a zero-savings STALE_SIGNIN hedge is complementary, not contradictory -- 130 must still fire'
+        }
+
+        It 'Suppresses LEGACY_SERVICE when SHARED_MBX_CANDIDATE already fired' {
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'SHARED_MBX_CANDIDATE'; Category = 'Shared Mailbox Candidate'; Tier = 2; Confidence = 'High'; Priority = 42
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='SHARED_MBX_CANDIDATE'; $r.Text='stub'; $r.Savings=0; $r.Tier=2; $r.Confidence='High'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0
+        }
+
+        It 'Still suppresses LEGACY_SERVICE when SHARED_MBX_CANDIDATE fired in the BLOCKED variant shape (Savings=0/Review/Tier2) -- tag-only pin' {
+            # Mirrors the real blocked SHARED_MBX_CANDIDATE variant shape (see the
+            # 'Fires the BLOCKED SHARED_MBX_CANDIDATE variant' test above: Savings=0,
+            # Confidence='Review', Tier=2) to confirm the tag-only deference holds even
+            # when the co-fired rec books zero euros -- both variants propose an
+            # Exchange-plan route that would collide with 130's own rerouting.
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'SHARED_MBX_CANDIDATE'; Category = 'Shared Mailbox Candidate'; Tier = 2; Confidence = 'Review'; Priority = 42
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='SHARED_MBX_CANDIDATE'; $r.Text='stub (blocked variant)'; $r.Savings=0; $r.Tier=2; $r.Confidence='Review'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0 -Because 'SHARED_MBX_CANDIDATE stays tag-only regardless of booked savings'
+        }
+
+        It 'Un-suppressed control: fires LEGACY_SERVICE normally when none of the deference keys are present' {
+            $ctx = New-Lsa130GateCtx
+            $results = Invoke-Scenarios -Scenarios @($script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 1
+        }
+    }
+
+    Context 'Structural gates (disabled account, shared/room mailbox)' {
+        It 'Does not fire for a disabled account' {
+            $ctx = New-Lsa130GateCtx
+            $ctx.IsAccountEnabled = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Does not fire for a shared mailbox' {
+            $ctx = New-Lsa130GateCtx
+            $ctx.IsSharedMailbox = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Does not fire for a room/equipment mailbox' {
+            $ctx = New-Lsa130GateCtx
+            $ctx.IsRoomOrEquipment = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'Pin: a plain legacy-only user (no deference keys, no structural exclusions) still fires LEGACY_SERVICE unchanged' {
+        $ctx = New-Lsa130GateCtx
+        $results = Invoke-Scenarios -Scenarios @($script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+        $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Match 'Exchange Plan 1'
+    }
+}
+
 Describe 'Review 2026-07 -- 142-ComplianceCoverageReview additional coverage' {
     BeforeAll {
         $script:t142 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' }
@@ -16493,6 +16901,182 @@ Describe 'RC6 -- 250-AudioConfShelfware PSTN window truthfulness (ord 81)' {
         $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'in the last 180 days'
+    }
+}
+
+# ============================================================
+# Task 1 -- PSTN paging-truncation completeness guard (PR #84 deferred cubic finding)
+# Partial (truncated) PSTN data can prove PRESENCE but never ABSENCE: when the collection
+# backstop trips mid-paging, PstnDataComplete=$false threads through the tenant context and
+# 105/106/250 must stop treating a truncated log's zero rows as a confirmed-zero claim.
+# ============================================================
+Describe 'Task 1 -- 106-PstnCallingPlanRightsize partial-data guard' {
+    BeforeAll {
+        $script:s106t1 = $script:allScenarios | Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' }
+        function script:New-T1Pstn106Tenant {
+            param([object]$Complete)
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+            $t.PstnCallProfile = @{ 'phoneuser@contoso.com' = @{ Domestic = 12; International = 0; Unknown = 0; Total = 12 } }
+            if ($null -ne $Complete) { $t.PstnDataComplete = $Complete }
+            return $t
+        }
+    }
+
+    It 'Stays silent (does not fire) when PstnDataComplete=false, even on a zero-international profile' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN2')
+        $tenant = New-T1Pstn106Tenant -Complete $false
+        (& $script:s106t1.Evaluate $ctx @{} $tenant) | Should -BeNullOrEmpty
+    }
+
+    It 'Still fires (pin) when PstnDataComplete=true on the same zero-international profile' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN2')
+        $tenant = New-T1Pstn106Tenant -Complete $true
+        $rec = & $script:s106t1.Evaluate $ctx @{} $tenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'PSTN_RIGHTSIZE'
+    }
+
+    It 'Still fires (legacy pin) when the tenant omits the PstnDataComplete key entirely' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN2')
+        $tenant = New-T1Pstn106Tenant -Complete $null
+        $rec = & $script:s106t1.Evaluate $ctx @{} $tenant
+        $rec | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'Task 1 -- 105-TeamsPhone partial-data guard' {
+    BeforeAll {
+        $script:s105t1 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+    }
+
+    It 'PSTN route check: omits the confident-absence note on a truncated (incomplete) log with zero rows, presence is unaffected' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnWindowDays = 30
+        $tenant.PstnDataComplete = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s105t1) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'PSTN route check:'
+        $rec.Text | Should -Not -Match 'no evidence a PSTN route is in use'
+        $rec.Text | Should -Match 'If no PSTN route is configured, review with the Teams administrator'
+    }
+
+    It 'PSTN route check: still states presence when the truncated log has rows for this user (partial data proves presence)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3 } }
+        $tenant.PstnWindowDays = 30
+        $tenant.PstnDataComplete = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s105t1) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec.Text | Should -Match 'PSTN route check: 3 PSTN call records for this user'
+        $rec.Text | Should -Match 'PSTN usage is demonstrably present'
+    }
+
+    It 'CALLING_PLAN_SHELFWARE: falls back to the Teams-calls hedged path when the PSTN log is truncated and shows zero for this user' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN1')
+        $ctx.Teams = $true
+        $ctx.TeamsCalls = 0
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+        $tenant.PstnCallProfile = @{}   # user absent from a truncated profile
+        $tenant.PstnDataComplete = $false
+        $recs = & $script:s105t1.Evaluate $ctx @{} $tenant
+        $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'Teams calls'
+        $rec.Text | Should -Match 'not confirmed PSTN inactivity'
+    }
+
+    It 'CALLING_PLAN_SHELFWARE: stays authoritative (High confidence, PSTN calls basis) when the same tenant is complete' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN1')
+        $ctx.Teams = $true
+        $ctx.TeamsCalls = 25   # would NOT fire under the legacy Teams-calls heuristic
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnDataComplete = $true
+        $recs = & $script:s105t1.Evaluate $ctx @{} $tenant
+        $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match 'PSTN calls'
+    }
+}
+
+Describe 'Task 1 -- 250-AudioConfShelfware partial-data guard' {
+    BeforeAll {
+        $script:s250t1 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        function script:New-T1250Ctx {
+            param([int]$Meetings = 0, [int]$Calls = 0)
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'confuser@contoso.com'
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.TeamsCalls = $Calls
+            $ctx.TeamsMeetingsOrganized = $Meetings
+            return $ctx
+        }
+        function script:New-T1250Tenant {
+            param([hashtable]$CallProfile = @{}, [bool]$Complete = $false)
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+            $t.PstnCallProfile = $CallProfile
+            $t.PstnDataComplete = $Complete
+            return $t
+        }
+    }
+
+    It 'Stays silent on a truncated log (zero rows) when the Teams meeting/call proxy shows real activity' {
+        $ctx = New-T1250Ctx -Meetings 30 -Calls 12
+        $tenant = New-T1250Tenant -CallProfile @{} -Complete $false
+        $results = Invoke-Scenarios -Scenarios @($script:s250t1) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'Fires with the proxy-basis text (not the confident PSTN-zero claim) on a truncated log when the proxy also shows zero' {
+        $ctx = New-T1250Ctx -Meetings 0 -Calls 0
+        $tenant = New-T1250Tenant -CallProfile @{} -Complete $false
+        $results = Invoke-Scenarios -Scenarios @($script:s250t1) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'organized 0 meetings and made 0 Teams calls'
+        $rec.Text | Should -Not -Match 'no PSTN usage'
+    }
+
+    It 'Stays silent (presence unaffected) when the truncated log has real rows for this user' {
+        $ctx = New-T1250Ctx -Meetings 0 -Calls 0
+        $tenant = New-T1250Tenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 2; International = 0; Unknown = 0; Total = 2 } } -Complete $false
+        $results = Invoke-Scenarios -Scenarios @($script:s250t1) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'Fires with the confident PSTN-zero text when the tenant is complete (regression control)' {
+        $ctx = New-T1250Ctx -Meetings 30 -Calls 12
+        $tenant = New-T1250Tenant -CallProfile @{} -Complete $true
+        $results = Invoke-Scenarios -Scenarios @($script:s250t1) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'no PSTN usage'
     }
 }
 

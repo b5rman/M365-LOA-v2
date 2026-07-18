@@ -792,10 +792,27 @@ function Test-HasPstnEvidence {
         180-E5VoiceShelfware, 285-PurviewUnderutilized) previously read TeamsCalls/TeamsTotal
         as if it were confirmed-zero PSTN/telephony evidence; callers must label a
         non-authoritative result as a proxy, never as a confirmed PSTN finding.
+
+        PstnDataComplete asymmetry (Task 1, PR #84 deferred cubic finding): partial
+        (paging-truncated) PSTN data can prove PRESENCE -- a user with rows in the
+        truncated log genuinely made those calls -- but can never prove ABSENCE, since
+        their calls may sit in the unread pages. So a zero call count is only trusted as
+        confirmed-absence when the tenant's collection was complete
+        ($Tenant.PstnDataComplete -ne $false). When PstnCallProfile is available but this
+        user's count is zero AND the tenant flags the collection incomplete, evaluation
+        falls through to the TeamsCalls proxy branch below (Authoritative=$false) exactly
+        as if PstnData had never been collected. A tenant that omits the PstnDataComplete
+        key (legacy callers, and every test predating this flag) is treated as complete --
+        behavior is unchanged. Presence (callCount -gt 0) is never affected by paging.
     .OUTPUTS
         Hashtable: Authoritative (bool, true when PstnCallProfile data was used), HasUsage
         (bool, true when real PSTN activity -- or the VoIP proxy -- is non-zero), CallCount
-        (int, the real PSTN total or the VoIP proxy count, whichever was used).
+        (int, the real PSTN total or the VoIP proxy count, whichever was used), Complete
+        (bool -- on the authoritative branch this mirrors the tenant's own completeness
+        flag, so it is $false exactly when the overall log was truncated but this user's
+        own rows were present, i.e. presence-on-partial; on the proxy branch it is always
+        $true, including the truncated-zero fall-through case, where Authoritative=$false
+        already carries the not-confirmed signal).
     #>
     param(
         [Parameter(Mandatory)] $Ctx,
@@ -808,10 +825,15 @@ function Test-HasPstnEvidence {
         $pstnProfile = $null
         if ($Tenant.PstnCallProfile.ContainsKey($Ctx.UPN)) { $pstnProfile = $Tenant.PstnCallProfile[$Ctx.UPN] }
         $callCount = if ($pstnProfile) { [int]$pstnProfile.Total } else { 0 }
-        return @{ Authoritative = $true; HasUsage = ($callCount -gt 0); CallCount = $callCount }
+        $complete = (-not $Tenant.ContainsKey('PstnDataComplete')) -or ($Tenant.PstnDataComplete -eq $true)
+        if ($callCount -gt 0 -or $complete) {
+            return @{ Authoritative = $true; HasUsage = ($callCount -gt 0); CallCount = $callCount; Complete = $complete }
+        }
+        # Zero rows for this user on a truncated log is not authoritative for absence --
+        # fall through to the VoIP proxy below exactly as if PstnData were unavailable.
     }
     $proxyCount = [int]$Ctx.TeamsCalls
-    return @{ Authoritative = $false; HasUsage = ($proxyCount -gt 0); CallCount = $proxyCount }
+    return @{ Authoritative = $false; HasUsage = ($proxyCount -gt 0); CallCount = $proxyCount; Complete = $true }
 }
 
 function Get-ComplianceNettingAddon {
@@ -1075,7 +1097,7 @@ function Initialize-SkuData {
                     "ENTRA_SUITE","INTUNE_SUITE"),
         [StringComparer]::OrdinalIgnoreCase)
 
-    $skuCoverageAliases = @{ "ADALLOM_STANDALONE"="ADALLOM_S_STANDALONE"; "DEFENDER_ENDPOINT_P1"="MDE_LITE"; "DEFENDER_ENDPOINT_P2"="WIN_DEF_ATP"; "DEFENDER_BUSINESS"="MDE_SMB"; "MDE_SMB"="WIN_DEF_ATP" }
+    $skuCoverageAliases = @{ "ADALLOM_STANDALONE"="ADALLOM_S_STANDALONE"; "DEFENDER_ENDPOINT_P1"="MDE_LITE"; "DEFENDER_ENDPOINT_P2"="WIN_DEF_ATP"; "DEFENDER_BUSINESS"="MDE_SMB"; "MDE_SMB"="WIN_DEF_ATP"; "MDATP_XPLAT"="WIN_DEF_ATP" }
 
     # Kiosk / device-bound account SKU shape (per-device licenses with no productivity entitlement).
     # Drives 035-DeviceAccount classification. Override-able via M365SkuData.json deviceClassSkus.
