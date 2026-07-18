@@ -512,7 +512,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 22 Pester test files, 1,926 tests
+tests/                                   # 22 Pester test files, 1,927 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -577,7 +577,7 @@ PSTN evidence path, a licensing alias, and three assessment-accuracy hardenings:
 - **Intune Shelfware (225)**: hardened against absent SKU reference data -- a
   tenant missing the relevant SKU-capability lookups no longer risks a script
   error.
-- Test coverage: 1,883 → 1,926 Pester tests.
+- Test coverage: 1,883 → 1,927 Pester tests.
 
 ### v0.9.48 — Assessment terminology in all report columns
 
