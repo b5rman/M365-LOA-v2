@@ -1146,6 +1146,18 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
         $dup.Text | Should -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E5\)'
         $dup.Text | Should -Not -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E5 with Calling Minutes\)'
     }
+
+    Context 'Task 2: MDATP_XPLAT -> WIN_DEF_ATP coverage alias (Learn-verified 2026-07-18)' {
+        It 'Flags MDATP_XPLAT as DUPLICATE under SPE_E5 (MDATP_XPLAT carries the same WINDEFATP service plan as WIN_DEF_ATP)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'MDATP_XPLAT')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $script:tenant
+            $dup = $results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
+            $dup | Should -Not -BeNullOrEmpty
+            $dup.Text | Should -Match 'Microsoft Defender for Endpoint P2 \(included in Microsoft 365 E5\)'
+            $dup.Metadata.FlaggedSkus | Should -Contain 'MDATP_XPLAT'
+        }
+    }
 }
 
 # ============================================================
@@ -4083,6 +4095,17 @@ Describe 'Scenario evaluation -- 230-DefenderOverlap' {
         $dup = @($results | Where-Object { $_.Tag -eq 'DUPLICATE' })
         $dup.Count | Should -Be 1 -Because '070 must actually claim the add-on for this test to prove anything'
         ([string[]]$dup[0].Metadata['FlaggedSkus']) | Should -Contain 'ATP_ENTERPRISE'
+        @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 0
+    }
+
+    It 'Task 2: In-pipeline, 070 claims MDATP_XPLAT under SPE_E5 (WIN_DEF_ATP alias) and 230 stays silent for it via its existing deference' {
+        $scenario070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'MDATP_XPLAT')
+        $results = Invoke-Scenarios -Scenarios @($scenario070, $script:scenario230) -Context $ctx -TenantContext $script:tenant
+        $dup = @($results | Where-Object { $_.Tag -eq 'DUPLICATE' })
+        $dup.Count | Should -Be 1 -Because '070 must actually claim MDATP_XPLAT for this test to prove anything'
+        ([string[]]$dup[0].Metadata['FlaggedSkus']) | Should -Contain 'MDATP_XPLAT'
         @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }).Count | Should -Be 0
     }
 
@@ -7594,6 +7617,37 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
             $ctx.SkuList = @('SPE_E3', 'MCOEV', 'POWER_BI_PRO')
             $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
             ($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }) | Should -Not -BeNullOrEmpty -Because 'SPE_E3 anchors to SPE_E3, not the SPE_E5 target -- it must never be mistaken for an already-held target'
+        }
+    }
+
+    Context 'Task 2: MDATP_XPLAT -> WIN_DEF_ATP coverage alias (Learn-verified 2026-07-18)' {
+        It 'M365-family target (SPE_E5): co-held MDATP_XPLAT is superseded-contained, not an uncovered survivor' {
+            $ctx = New-BaseUserContext
+            # SPE_E3 + POWER_BI_PRO qualifies (paid E5 add-on); MDATP_XPLAT is not itself an
+            # e5AddOn (Helpers' $e5AddOns is untouched by this fix) but is a paid co-held SKU
+            # that resolves (WIN_DEF_ATP alias) to a component SPE_E5's suiteIncludes carries.
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'MDATP_XPLAT')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+            $rec = $results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'fully contained in'
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MDATP_XPLAT')))
+            $rec.Text | Should -Not -Match 'Not absorbed by'
+        }
+
+        It 'O365-family target (ENTERPRISEPREMIUM): MDATP_XPLAT stays an uncovered survivor (O365 E5 has no WINDEFATP)' {
+            $ctx = New-BaseUserContext
+            # ENTERPRISEPACK (O365 E3) + MCOEV (paid e5AddOn ENTERPRISEPREMIUM absorbs) +
+            # MDATP_XPLAT. Office 365 E5's suiteIncludes (M365SkuData.json:668) does not
+            # carry WIN_DEF_ATP, so the WIN_DEF_ATP-alias resolution must NOT classify
+            # MDATP_XPLAT as covered here -- pin against a future e5TargetMap/suiteIncludes
+            # change silently absorbing it under the O365 family.
+            $ctx.SkuList = @('ENTERPRISEPACK', 'MCOEV', 'MDATP_XPLAT')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+            $rec = $results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Not absorbed by Office 365 E5'
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MDATP_XPLAT')))
         }
     }
 }

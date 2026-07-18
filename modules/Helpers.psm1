@@ -1095,7 +1095,7 @@ function Initialize-SkuData {
                     "ENTRA_SUITE","INTUNE_SUITE"),
         [StringComparer]::OrdinalIgnoreCase)
 
-    $skuCoverageAliases = @{ "ADALLOM_STANDALONE"="ADALLOM_S_STANDALONE"; "DEFENDER_ENDPOINT_P1"="MDE_LITE"; "DEFENDER_ENDPOINT_P2"="WIN_DEF_ATP"; "DEFENDER_BUSINESS"="MDE_SMB"; "MDE_SMB"="WIN_DEF_ATP" }
+    $skuCoverageAliases = @{ "ADALLOM_STANDALONE"="ADALLOM_S_STANDALONE"; "DEFENDER_ENDPOINT_P1"="MDE_LITE"; "DEFENDER_ENDPOINT_P2"="WIN_DEF_ATP"; "DEFENDER_BUSINESS"="MDE_SMB"; "MDE_SMB"="WIN_DEF_ATP"; "MDATP_XPLAT"="WIN_DEF_ATP" }
 
     # Kiosk / device-bound account SKU shape (per-device licenses with no productivity entitlement).
     # Drives 035-DeviceAccount classification. Override-able via M365SkuData.json deviceClassSkus.
