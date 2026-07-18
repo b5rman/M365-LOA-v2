@@ -5,8 +5,10 @@
 
 .DESCRIPTION
     Creates a copy of M365_LicenseOptimization_*.xlsx with customer-facing language:
-    - Renames "Recommendations" tab to "Assessments"
-    - Renames column headers (Recommendation → Assessment)
+    - Renames "Recommendations" tab to "Assessments" (legacy-workbook tolerance -- a
+      post-rename workbook's source tab is already named "Assessments")
+    - Renames column headers (Recommendation → Assessment; legacy-workbook tolerance --
+      post-rename workbooks already carry Assessment* column headers)
     - Renames category values (Dormant Cloud PC → Cloud PC Review, OK → No Findings)
     - Removes "Copilot Active" and zero-cost rows from the Assessments summary tab
     - Rebuilds category tabs by primary Assessment Category (consistent with HTML)
@@ -78,6 +80,7 @@ $headerRenames = @{
     'Recommendation'            = 'Assessment'
     'Recommendation Category'   = 'Assessment Category'
     'Recommendation Confidence' = 'Assessment Confidence'
+    'Recommendation Tier'       = 'Assessment Tier'
 }
 
 $categoryRenames = @{

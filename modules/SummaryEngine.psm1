@@ -106,9 +106,9 @@ function Build-ExecutiveSummary {
     $totalSavings = ($UserRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $totalSavings) { $totalSavings = 0 }
 
-    # -- Category-based counters (group by Recommendation Category) --
-    $catGroups = $UserRows | Where-Object { $_.'Recommendation Category' -and $_.'Recommendation Category' -ne 'No Findings' -and $_.'Recommendation Category' -ne 'Unlicensed' } |
-        Group-Object 'Recommendation Category'
+    # -- Category-based counters (group by Assessment Category) --
+    $catGroups = $UserRows | Where-Object { $_.'Assessment Category' -and $_.'Assessment Category' -ne 'No Findings' -and $_.'Assessment Category' -ne 'Unlicensed' } |
+        Group-Object 'Assessment Category'
     $catLookup = @{}
     foreach ($g in $catGroups) {
         $catLookup[$g.Name] = @{
@@ -120,7 +120,7 @@ function Build-ExecutiveSummary {
     $catSavings = { param($name) if ($catLookup.ContainsKey($name)) { $catLookup[$name].Savings } else { 0 } }
 
     # -- Tag-based distinct-user counter --
-    # The 'Recommendation Category' column only holds each user's PRIMARY (lowest-priority-
+    # The 'Assessment Category' column only holds each user's PRIMARY (lowest-priority-
     # number) category, so a low-priority finding that loses the primary contest (e.g. an
     # EXO_KIOSK candidate whose primary became 'Compliance Gap') was invisible to $catCount.
     # The previous $tagCount matched ALL-CAPS prose ('DORMANT CLOUD PC' etc.) that the
@@ -232,7 +232,7 @@ function Build-ExecutiveSummary {
     # 'Shared Mailbox Candidate' and 'Automation Account' added to Tier 1 -- both
     # are full-reclaim recommendations (Tier=1 in their scenarios) so they belong
     # in the Quick Wins subtotal alongside Never Signed In etc.
-    $tier1Savings = ($UserRows | Where-Object { $_.'Recommendation Category' -in @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review') } |
+    $tier1Savings = ($UserRows | Where-Object { $_.'Assessment Category' -in @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review') } |
         Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Savings) { $tier1Savings = 0 }
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -292,7 +292,7 @@ function Build-ExecutiveSummary {
     # they would inflate the displayed Tier 2 total without a matching display line.
     $tier2Savings = ($UserRows | Where-Object {
         $_.'Estimated Annual Savings (EUR)' -gt 0 -and
-        $_.'Recommendation Category' -notin @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review','Compliance Gap')
+        $_.'Assessment Category' -notin @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review','Compliance Gap')
     } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier2Savings) { $tier2Savings = 0 }
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -513,10 +513,10 @@ function Export-OptimizationSummaryText {
 
     # ── Helper: count users by primary category ──
     $catCount = { param($name)
-        @($UserRows | Where-Object { $_.'Recommendation Category' -eq $name }).Count
+        @($UserRows | Where-Object { $_.'Assessment Category' -eq $name }).Count
     }
     $catSavings = { param($name)
-        $sum = ($UserRows | Where-Object { $_.'Recommendation Category' -eq $name } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
+        $sum = ($UserRows | Where-Object { $_.'Assessment Category' -eq $name } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
         if (-not $sum) { 0 } else { [math]::Round($sum, 2) }
     }
     # Tag-based helpers. The legacy $tagCount/$tagSavings matched ALL-CAPS prose
@@ -728,7 +728,7 @@ function Export-OptimizationSummaryText {
     # 'Shared Mailbox Candidate' and 'Automation Account' added to Tier 1 -- both
     # are full-reclaim categories (Tier=1 in their scenarios) belonging in Quick Wins.
     $tier1Cats = @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review')
-    $tier1Total = ($UserRows | Where-Object { $_.'Recommendation Category' -in $tier1Cats } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
+    $tier1Total = ($UserRows | Where-Object { $_.'Assessment Category' -in $tier1Cats } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Total) { $tier1Total = 0 }
     $tier1Total = [math]::Round($tier1Total, 2)
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Total / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -737,7 +737,7 @@ function Export-OptimizationSummaryText {
     # secondary recs and would inflate Tier 2 without a matching display line.
     $tier2Total = ($UserRows | Where-Object {
         $_.'Estimated Annual Savings (EUR)' -gt 0 -and
-        $_.'Recommendation Category' -notin ($tier1Cats + @('No Findings','Unlicensed','Copilot Active','Copilot At Risk','Compliance Gap'))
+        $_.'Assessment Category' -notin ($tier1Cats + @('No Findings','Unlicensed','Copilot Active','Copilot At Risk','Compliance Gap'))
     } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier2Total) { $tier2Total = 0 }
     $tier2Total = [math]::Round($tier2Total, 2)
@@ -1199,11 +1199,11 @@ function Export-OptimizationSummaryText {
         }
     }
 
-    # ── RECOMMENDATION DISTRIBUTION ──
+    # ── ASSESSMENT DISTRIBUTION ──
     [void]$sb.AppendLine("================================================================")
-    [void]$sb.AppendLine("RECOMMENDATION DISTRIBUTION:")
-    $catGroups = $UserRows | Where-Object { $_.'Recommendation Category' -and $_.'Recommendation Category' -ne 'No Findings' -and $_.'Recommendation Category' -ne 'Unlicensed' } |
-        Group-Object 'Recommendation Category' | Sort-Object Count -Descending
+    [void]$sb.AppendLine("ASSESSMENT DISTRIBUTION:")
+    $catGroups = $UserRows | Where-Object { $_.'Assessment Category' -and $_.'Assessment Category' -ne 'No Findings' -and $_.'Assessment Category' -ne 'Unlicensed' } |
+        Group-Object 'Assessment Category' | Sort-Object Count -Descending
     foreach ($g in $catGroups) {
         [void]$sb.AppendLine("  $($g.Name): $($g.Count)")
     }
@@ -1212,7 +1212,7 @@ function Export-OptimizationSummaryText {
     # ── FILES ──
     [void]$sb.AppendLine("================================================================")
     [void]$sb.AppendLine("FILES:")
-    [void]$sb.AppendLine("  [1] M365_LicenseOptimization_$Timestamp.csv   -- main per-user report with recommendations")
+    [void]$sb.AppendLine("  [1] M365_LicenseOptimization_$Timestamp.csv   -- main per-user report with assessments")
     [void]$sb.AppendLine("  [2] M365_ServicePlanDetail_$Timestamp.csv     -- granular SKU/service-plan per user")
     [void]$sb.AppendLine("  [3] M365_SkuInventory_$Timestamp.csv          -- tenant-level license inventory")
     [void]$sb.AppendLine("  [4] This summary file")
@@ -1310,8 +1310,8 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Users with very low usage (< 10 hours/90 days) are flagged as CLOUD PC REVIEW.")
     [void]$sb.AppendLine("    Gracefully skipped if no CPC/W365 SKUs exist in the tenant or permission is not granted.")
     [void]$sb.AppendLine("  - Plan capabilities matrix (sourced from Microsoft Modern Work Plan Comparison docs)")
-    [void]$sb.AppendLine("    drives enhanced right-sizing: frontline recommendations now show specific cost savings,")
-    [void]$sb.AppendLine("    mailbox/OneDrive compatibility notes, and target license recommendations.")
+    [void]$sb.AppendLine("    drives enhanced right-sizing: frontline assessments now show specific cost savings,")
+    [void]$sb.AppendLine("    mailbox/OneDrive compatibility notes, and target license assessments.")
     [void]$sb.AppendLine("  - Business Standard to Basic downgrade: users on Business Standard who only use web/mobile")
     [void]$sb.AppendLine("    apps are flagged as candidates for downgrade to Business Basic with EUR savings.")
     [void]$sb.AppendLine("  - Guest users (UserType=Guest) with paid licenses are flagged for review.")
@@ -1329,7 +1329,7 @@ function Export-OptimizationSummaryText {
     if ($dataWarnings.Count -gt 0) {
         [void]$sb.AppendLine("DATA COLLECTION WARNINGS ($($dataWarnings.Count) issue(s)):")
         foreach ($dw in $dataWarnings) { [void]$sb.AppendLine("  [WARN] $dw") }
-        [void]$sb.AppendLine("  Some columns or recommendations may be incomplete due to the above errors.")
+        [void]$sb.AppendLine("  Some columns or assessments may be incomplete due to the above errors.")
         [void]$sb.AppendLine("  Review the warnings and ensure the required Graph API permissions are granted.")
         [void]$sb.AppendLine("")
     }
@@ -1380,7 +1380,7 @@ function Export-DeltaReport {
     .SYNOPSIS
         Generates a delta comparison CSV between prior and current audit runs.
     .DESCRIPTION
-        Compares user-level license assignments, costs, recommendations, dormancy,
+        Compares user-level license assignments, costs, assessments, dormancy,
         and workload intensity between two LicenseOptimization CSV files.
     #>
     [CmdletBinding()]
@@ -1419,6 +1419,21 @@ function Export-DeltaReport {
     }
 
     $priorRows = @(Import-Csv -Path $PriorReportPath)
+
+    # Normalize-on-import (2026-07-18): a prior CSV saved before the Recommendation->Assessment
+    # column rename still has the legacy header. Alias it once here so the rest of the function
+    # only ever sees the new name -- without this, the $getSafe lookup silently reads "" for
+    # every pre-rename row and 'Assessment Changed' would report universal drift.
+    if ($priorRows.Count -gt 0 -and
+        $priorRows[0].PSObject.Properties['Recommendation Category'] -and
+        -not $priorRows[0].PSObject.Properties['Assessment Category']) {
+        foreach ($pr in $priorRows) {
+            Add-Member -InputObject $pr -MemberType NoteProperty -Name 'Assessment Category' `
+                -Value $pr.'Recommendation Category'
+        }
+        Write-Log "Prior report uses pre-rename column headers -- normalized on import" -Level INFO
+    }
+
     Write-Host "  Prior report: $($priorRows.Count) users loaded from $PriorReportPath" -ForegroundColor Green
 
     # Build lookups by UPN
@@ -1468,8 +1483,8 @@ function Export-DeltaReport {
         $currentCost = if ($currentCostStr) { & $deltaParseDecimal $currentCostStr } else { [decimal]0 }
         $costDelta   = [math]::Round($currentCost - $priorCost, 2)
 
-        $priorRecCat   = & $getSafe $prior   'Recommendation Category'
-        $currentRecCat = & $getSafe $current 'Recommendation Category'
+        $priorRecCat   = & $getSafe $prior   'Assessment Category'
+        $currentRecCat = & $getSafe $current 'Assessment Category'
         $recChanged    = ($priorRecCat -ne $currentRecCat)
 
         $priorDormant   = & $getSafe $prior   'Dormant Account'
@@ -1487,9 +1502,9 @@ function Export-DeltaReport {
             'Prior Annual Cost (EUR)'        = $priorCost
             'Current Annual Cost (EUR)'      = $currentCost
             'Cost Delta (EUR)'               = $costDelta
-            'Prior Recommendation Category'  = $priorRecCat
-            'Current Recommendation Category'= $currentRecCat
-            'Recommendation Changed'         = $recChanged
+            'Prior Assessment Category'      = $priorRecCat
+            'Current Assessment Category'    = $currentRecCat
+            'Assessment Changed'             = $recChanged
             'Prior Dormant'                  = $priorDormant
             'Current Dormant'                = $currentDormant
             'Became Dormant'                 = $becameDormant

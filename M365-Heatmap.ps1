@@ -258,9 +258,9 @@ Import-Module "$PSScriptRoot\modules\TagDisplay.psm1" -Force
 $_tagDisplayMap = (Get-LoaTagDisplay).DisplayMap
 
 $userData = foreach ($r in $rows) {
-    $cat  = $r.'Recommendation Category'
+    $cat  = $r.'Assessment Category'
     $cost = Parse-Decimal $r.'Annual License Cost (EUR)'
-    $rec  = $r.'Recommendation'
+    $rec  = $r.'Assessment'
     # 'Copilot Active' is no longer skipped here: such a row can carry a secondary saving /
     # Tier-3 compliance cost that the headline KPI now counts (audit #4/gap6), so it must also
     # appear in $userData and the tiles -- otherwise the KPI shows euros untraceable in the UI.
@@ -364,7 +364,7 @@ foreach ($u in $userData) {
 $skuData = @($skuRollup.Values | Sort-Object Waste -Descending | Select-Object -First 20)
 
 # ── Quick-win category tiles ──────────────────────────────────────────────────
-# CatKey  : regex applied to per-user 'Recommendation Category' field
+# CatKey  : regex applied to per-user 'Assessment Category' field
 # Tile count and savings are ALWAYS computed from per-row matching (same users shown on click)
 # TagKey (2026-07-13 tag-based counting sweep): each tile lists the structured tags
 # (from the 'All Tags' CSV column) whose carriers belong on it. Tile USER counts =
@@ -531,14 +531,14 @@ $_autoTileDesc = @{
     'Duplicate Person Review'          = 'Display name matches another licensed user'
 }
 
-$liveCategories = @($rows | ForEach-Object { $_.'Recommendation Category' } |
+$liveCategories = @($rows | ForEach-Object { $_.'Assessment Category' } |
     Where-Object { $_ -and -not $_skipCats.Contains($_) } | Sort-Object -Unique)
 
 # Auto-tile Tier was previously hardcoded to 2, mis-rendering Tier-1/Tier-3 categories
 # without a predefined tile (e.g. 'External Sharing Review' is Tier 3) under the wrong tier
-# column. Derive each auto-tile's Tier from the per-row 'Recommendation Tier' column the
+# column. Derive each auto-tile's Tier from the per-row 'Assessment Tier' column the
 # CSV now carries (crit gap 2); fall back to 2 for older CSVs that lack the column.
-$hasTierCol = ($rows.Count -gt 0 -and $null -ne $rows[0].PSObject.Properties['Recommendation Tier'])
+$hasTierCol = ($rows.Count -gt 0 -and $null -ne $rows[0].PSObject.Properties['Assessment Tier'])
 $_tierColor = @{ 1 = '#3ddad7'; 2 = '#ffd166'; 3 = '#ff9f80' }
 
 # Per-row tag index (from the structured 'All Tags' column, same source as the tag
@@ -547,7 +547,7 @@ $_tagToRows = @{}
 foreach ($_r in $rows) {
     $_at = $_r.'All Tags'
     if (-not $_at) { continue }
-    if ($_skipCats.Contains($_r.'Recommendation Category')) { continue }
+    if ($_skipCats.Contains($_r.'Assessment Category')) { continue }
     foreach ($_t in ($_at -split ';\s*')) {
         $_tt = $_t.Trim()
         if (-not $_tt) { continue }
@@ -565,7 +565,7 @@ foreach ($_r in $rows) {
     if (-not $_at) { continue }
     $_first = (($_at -split ';\s*')[0]).Trim()
     if (-not $_first) { continue }
-    $_c = $_r.'Recommendation Category'
+    $_c = $_r.'Assessment Category'
     if (-not $_c -or $_skipCats.Contains($_c)) { continue }
     if (-not $_catToFirstTags.ContainsKey($_c)) { $_catToFirstTags[$_c] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
     [void]$_catToFirstTags[$_c].Add($_first)
@@ -579,8 +579,8 @@ foreach ($cat in $liveCategories) {
     if (-not $covered) {
         $autoTier = 2
         if ($hasTierCol) {
-            $tierRaw = @($rows | Where-Object { $_.'Recommendation Category' -eq $cat } |
-                ForEach-Object { $_.'Recommendation Tier' } | Where-Object { $_ } | Select-Object -First 1)
+            $tierRaw = @($rows | Where-Object { $_.'Assessment Category' -eq $cat } |
+                ForEach-Object { $_.'Assessment Tier' } | Where-Object { $_ } | Select-Object -First 1)
             $tmpTier = 0
             if ($tierRaw -and [int]::TryParse([string]$tierRaw, [ref]$tmpTier) -and $tmpTier -ge 1 -and $tmpTier -le 3) {
                 $autoTier = $tmpTier
@@ -641,7 +641,7 @@ $tileData = @($tileDefs | ForEach-Object {
     # Each user's savings appear in exactly one tile while secondary findings stay
     # visible in the grid and drill-down.
     $primaryMatched = @($rows | Where-Object {
-        $cat = $_.'Recommendation Category'
+        $cat = $_.'Assessment Category'
         if ($_skipCats.Contains($cat)) { return $false }
         if ($def.CatKey -and $cat -match $def.CatKey) { return $true }
         return $false
@@ -755,7 +755,7 @@ $kpiTotalUsers  = $rows.Count
 # secondary saving / compliance cost -- then it is an actionable finding and must count,
 # consistent with that money now landing in the savings/compliance KPIs (audit #4 / gap 6).
 $kpiWithRec     = @($rows | Where-Object {
-    $c = $_.'Recommendation Category'
+    $c = $_.'Assessment Category'
     if ($c -eq 'No Findings' -or $c -eq '' -or $c -eq 'Unlicensed') { return $false }
     if ($c -eq 'Copilot Active') {
         return ((Parse-Decimal $_.'Estimated Annual Savings (EUR)') -gt 0 -or (Parse-Decimal $_.'Estimated Compliance Cost (EUR)') -gt 0)
@@ -1008,7 +1008,7 @@ foreach ($ch in $copilotHolders) {
 # (RECLAIM's unmeasured branch): a false here must not let the hero verdict assert a
 # confident "majority unused" finding on data that was never actually collected
 # (cubic PR #74 catch).
-$copilotUsageMeasured = -not (@($copilotHolders) | Where-Object { $_.'Recommendation' -match 'Copilot usage report was unavailable this run' } | Select-Object -First 1)
+$copilotUsageMeasured = -not (@($copilotHolders) | Where-Object { $_.'Assessment' -match 'Copilot usage report was unavailable this run' } | Select-Object -First 1)
 
 $copilotRoiData = [PSCustomObject]@{
     total     = $copilotHolders.Count

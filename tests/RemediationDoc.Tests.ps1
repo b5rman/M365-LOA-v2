@@ -15,7 +15,7 @@ BeforeAll {
                 'Estimated Compliance Cost (EUR)' = '0'
                 'Assigned Licenses' = 'Microsoft 365 E3'
                 'Annual License Cost (EUR)' = '500'
-                'Recommendation' = 'Account sign-in is blocked -- review whether the license can be removed.'
+                'Assessment' = 'Account sign-in is blocked -- review whether the license can be removed.'
             }
             [PSCustomObject]@{
                 'User Principal Name' = 'b@contoso.com'; 'Display Name' = 'Bob'; 'Department' = 'IT'
@@ -24,7 +24,7 @@ BeforeAll {
                 'Estimated Compliance Cost (EUR)' = '74'
                 'Assigned Licenses' = 'Office 365 E1'
                 'Annual License Cost (EUR)' = '300'
-                'Recommendation' = 'Covered by a Conditional Access policy requiring Entra ID P1.'
+                'Assessment' = 'Covered by a Conditional Access policy requiring Entra ID P1.'
             }
         ) | Export-Csv -Path (Join-Path $Folder "M365_LicenseOptimization_$Ts.csv") -NoTypeInformation -Encoding UTF8
         @(

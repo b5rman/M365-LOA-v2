@@ -550,10 +550,10 @@ Write-Host "`n[10/12] Generating output files ..." -ForegroundColor Cyan
 # Pre-compute sort key to avoid scriptblock invocation in O(N log N) comparisons (#12 perf fix)
 foreach ($row in $userRows) {
     $row | Add-Member -NotePropertyName '_SortKey' -NotePropertyValue $(
-        if ($row.'Recommendation Category' -in @('No Findings','Unlicensed')) {1} else {0}
+        if ($row.'Assessment Category' -in @('No Findings','Unlicensed')) {1} else {0}
     ) -Force
 }
-$sortedRows = @($userRows | Sort-Object '_SortKey', 'Recommendation Category', 'User Principal Name')
+$sortedRows = @($userRows | Sort-Object '_SortKey', 'Assessment Category', 'User Principal Name')
 foreach ($row in $sortedRows) { $row.PSObject.Properties.Remove('_SortKey') }
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new([PSCustomObject[]]$sortedRows)
 

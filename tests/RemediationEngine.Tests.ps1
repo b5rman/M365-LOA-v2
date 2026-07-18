@@ -309,7 +309,7 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
             'Estimated Compliance Cost (EUR)' = '0'
             'Assigned Licenses' = 'Microsoft 365 E3; Visio Plan 2'
             'Annual License Cost (EUR)' = '662,16'
-            'Recommendation' = 'Account sign-in is blocked -- review whether the license can be removed.'
+            'Assessment' = 'Account sign-in is blocked -- review whether the license can be removed.'
         }
         $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
         $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
@@ -317,6 +317,19 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $u.AnnualCostEUR | Should -Be 662.16
         $u.Rec | Should -BeLike '*sign-in is blocked*'
         $u.AllTags | Should -Be 'DISABLED_ACCOUNT'
+    }
+
+    It 'reads the legacy Recommendation column from a pre-rename CSV (dual-key)' {
+        $row = [PSCustomObject]@{
+            'User Principal Name' = 'a@c.com'; 'Display Name' = 'A'; 'Department' = 'IT'
+            'All Tags' = 'DISABLED_ACCOUNT'
+            'Estimated Annual Savings (EUR)' = '500'
+            'Estimated Compliance Cost (EUR)' = '0'
+            'Recommendation' = 'legacy text'
+        }
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
+        $u.Rec | Should -Be 'legacy text'
     }
 
     It 'Prefers License Friendly Names over the raw Assigned Licenses SKU column' {
@@ -328,7 +341,7 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
             'Assigned Licenses' = 'SPE_E3; VISIOCLIENT'
             'License Friendly Names' = 'Microsoft 365 E3; Visio Plan 2'
             'Annual License Cost (EUR)' = '500'
-            'Recommendation' = 'x'
+            'Assessment' = 'x'
         }
         $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
         $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
@@ -344,7 +357,7 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
             'Assigned Licenses' = 'SPE_E3'
             'License Friendly Names' = ''
             'Annual License Cost (EUR)' = '500'
-            'Recommendation' = 'x'
+            'Assessment' = 'x'
         }
         $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
         $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]

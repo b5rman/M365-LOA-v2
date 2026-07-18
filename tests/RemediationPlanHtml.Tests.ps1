@@ -15,7 +15,7 @@ BeforeAll {
                 'Estimated Compliance Cost (EUR)' = '0'
                 'Assigned Licenses' = 'Microsoft 365 E3'
                 'Annual License Cost (EUR)' = '500'
-                'Recommendation' = 'Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed.'
+                'Assessment' = 'Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed.'
             }
             [PSCustomObject]@{
                 'User Principal Name' = 'b@contoso.com'; 'Display Name' = 'Bob'; 'Department' = 'IT'
@@ -24,7 +24,7 @@ BeforeAll {
                 'Estimated Compliance Cost (EUR)' = '74'
                 'Assigned Licenses' = 'Office 365 E1'
                 'Annual License Cost (EUR)' = '300'
-                'Recommendation' = 'No interactive sign-in for 95 days. Review whether the license is still needed.'
+                'Assessment' = 'No interactive sign-in for 95 days. Review whether the license is still needed.'
             }
         ) | Export-Csv -Path $userCsv -NoTypeInformation -Encoding UTF8
         $skuCsv = Join-Path $Folder "M365_SkuInventory_$Ts.csv"

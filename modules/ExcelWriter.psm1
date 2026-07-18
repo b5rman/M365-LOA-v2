@@ -62,12 +62,12 @@ function Export-LicenseOptimizationXlsx {
     Sheets produced:
       1. Executive Summary  - KPI overview from SummaryRows
       2. User Report        - Full per-user data (primary sheet)
-      3. Category tabs      - Filtered subsets by Recommendation Category
+      3. Category tabs      - Filtered subsets by Assessment Category
       4. Service Plans      - Per-user x SKU service plan breakdown
       5. SKU Inventory      - Tenant-level license inventory
       6. Group Licensing    - Group-based license assignments
       7. Cost by Department - Annual cost rollup per department
-      8. Recommendations    - Summary pivot by category
+      8. Assessments        - Summary pivot by category
       9. Intensity Analysis - Exchange x Teams intensity cross-tab
 
 .PARAMETER UserRows
@@ -174,8 +174,8 @@ function Export-LicenseOptimizationXlsx {
             }
 
             # Yellow highlight on non-"No Findings" category
-            if ($colMap.ContainsKey('Recommendation Category')) {
-                $ci       = $colMap['Recommendation Category']
+            if ($colMap.ContainsKey('Assessment Category')) {
+                $ci       = $colMap['Assessment Category']
                 $addr     = [OfficeOpenXml.ExcelAddress]::new($dataStart, $ci, $lastRow, $ci)
                 $cfNotOK  = $ws.ConditionalFormatting.AddExpression($addr)
                 $colLetter = [OfficeOpenXml.ExcelCellAddress]::new($dataStart, $ci).Address -replace '\d+',''
@@ -213,7 +213,7 @@ function Export-LicenseOptimizationXlsx {
 
     foreach ($catTab in $categoryTabs) {
         $filtered = @($UserRows | Where-Object {
-            $cat = $_.'Recommendation Category'
+            $cat = $_.'Assessment Category'
             if ($catTab.ContainsKey('CategoryMatch')) { $cat -match $catTab.CategoryMatch }
             else { $cat -eq $catTab.Category }
         })
@@ -366,8 +366,8 @@ function Export-LicenseOptimizationXlsx {
         Write-Host "  Cost by Department: $($deptCost.Count) departments" -ForegroundColor Green
     }
 
-    # ── [9/9] Recommendations pivot + Intensity Analysis ──────────────────────
-    Write-Host "[9/9] Building Recommendations pivot and Intensity Analysis..." -ForegroundColor Cyan
+    # ── [9/9] Assessments pivot + Intensity Analysis ──────────────────────
+    Write-Host "[9/9] Building Assessments pivot and Intensity Analysis..." -ForegroundColor Cyan
     # @() wrap (review 2026-07 fix -- same class as the codebase's other pipeline
     # zero-result collapse fixes): a fully-optimized tenant where every UserRow is
     # 'No Findings' makes this pipeline produce ZERO output objects, which PowerShell
@@ -375,15 +375,15 @@ function Export-LicenseOptimizationXlsx {
     # throws below and crashes Stage 6 of a real audit run. @(...) forces array
     # context so a zero-result pipeline yields an empty array instead.
     $recPivot = @($UserRows |
-        Where-Object { $_.'Recommendation Category' -and $_.'Recommendation Category' -ne 'No Findings' } |
-        Group-Object -Property 'Recommendation Category' |
+        Where-Object { $_.'Assessment Category' -and $_.'Assessment Category' -ne 'No Findings' } |
+        Group-Object -Property 'Assessment Category' |
         ForEach-Object {
             $annualCost = ($_.Group | ForEach-Object {
                 ConvertTo-LoaDecimal $_.'Estimated Annual Savings (EUR)'
             } | Measure-Object -Sum).Sum
             [PSCustomObject]@{
-                'Recommendation Category' = $_.Name
-                'User Count'              = $_.Count
+                'Assessment Category'            = $_.Name
+                'User Count'                      = $_.Count
                 # Header must say what the value IS: this sums Estimated Annual Savings,
                 # not license cost -- the old 'Annual Cost (EUR)' label misled customers
                 'Estimated Annual Savings (EUR)' = [math]::Round($annualCost, 2)
@@ -391,9 +391,9 @@ function Export-LicenseOptimizationXlsx {
         } | Sort-Object 'Estimated Annual Savings (EUR)' -Descending)
 
     if ($recPivot.Count -gt 0) {
-        $recPivot | Export-Excel -Path $xlFile -WorksheetName "Recommendations" `
+        $recPivot | Export-Excel -Path $xlFile -WorksheetName "Assessments" `
             -TableName "RecSummary" -TableStyle Medium6 -AutoSize -PassThru | ForEach-Object {
-            $ws = $_.Workbook.Worksheets["Recommendations"]
+            $ws = $_.Workbook.Worksheets["Assessments"]
             $ws.TabColor = [System.Drawing.Color]::FromArgb(237,125,49)
             Set-XlsCurrencyFormat $ws
 
@@ -413,7 +413,7 @@ function Export-LicenseOptimizationXlsx {
             $_.Save()
             $_.Dispose()
         }
-        Write-Host "  Recommendations: $($recPivot.Count) categories" -ForegroundColor Green
+        Write-Host "  Assessments: $($recPivot.Count) categories" -ForegroundColor Green
     }
 
     # @() wrap for the same zero-result collapse reason as $recPivot above -- a UserRows

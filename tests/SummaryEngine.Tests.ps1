@@ -28,11 +28,11 @@ BeforeAll {
         )
         [PSCustomObject]@{
             'User Principal Name'            = $UPN
-            'Recommendation Category'        = $Category
+            'Assessment Category'            = $Category
             'Annual License Cost (EUR)'      = $AnnualCost
             'Estimated Annual Savings (EUR)' = $Savings
             'Assigned Licenses'              = $Licenses
-            'Recommendation'                 = $Recommendation
+            'Assessment'                     = $Recommendation
             'Security Coverage'              = $SecurityCoverage
             'Compliance Coverage'            = $ComplianceCoverage
             'Mailbox Type'                   = $MailboxType
@@ -313,7 +313,7 @@ Describe 'Export-OptimizationSummaryText' {
         $content | Should -Match 'PRODUCT-SPECIFIC FLAGS'
         $content | Should -Match 'COPILOT RECLAIM PIPELINE'
         $content | Should -Match 'LICENSING COMPLIANCE'
-        $content | Should -Match 'RECOMMENDATION DISTRIBUTION'
+        $content | Should -Match 'ASSESSMENT DISTRIBUTION'
         $content | Should -Match 'FILES:'
         $content | Should -Match 'PRICING DISCLAIMER'
         $content | Should -Match 'NOTES:'
@@ -490,7 +490,7 @@ Describe 'Export-DeltaReport money-cell parsing (culture-invariant, audit crit-g
             'Display Name'              = 'Test User'
             'Assigned Licenses'         = 'Microsoft 365 E3'
             'Annual License Cost (EUR)' = $CostCellString
-            'Recommendation Category'   = 'No Findings'
+            'Assessment Category'       = 'No Findings'
             'Dormant Account'           = 'False'
             'Exchange Intensity'        = 'Low'
             'Teams Intensity'           = 'Low'
@@ -550,6 +550,28 @@ Describe 'Export-DeltaReport money-cell parsing (culture-invariant, audit crit-g
         $csvOut = Import-Csv $script:deltaResult
         (ParseInv $csvOut[0].'Prior Annual Cost (EUR)') | Should -Be 0
         (ParseInv $csvOut[0].'Cost Delta (EUR)') | Should -Be 100.00
+    }
+
+    It 'reads the legacy Recommendation Category header from a pre-rename prior CSV (normalize-on-import)' {
+        $priorCsv = Join-Path $TestDrive 'prior-legacy-header.csv'
+        [PSCustomObject]@{
+            'User Principal Name'       = 'legacy@contoso.com'
+            'Display Name'              = 'Legacy User'
+            'Assigned Licenses'         = 'Microsoft 365 E3'
+            'Annual License Cost (EUR)' = '100.00'
+            'Recommendation Category'   = 'Dormant'
+            'Dormant Account'           = 'True'
+        } | Export-Csv -Path $priorCsv -NoTypeInformation -Encoding utf8NoBOM
+        $currentRows = @([PSCustomObject]@{
+            'User Principal Name' = 'legacy@contoso.com'
+            'Assessment Category'  = 'Dormant'
+        })
+        $result = Export-DeltaReport -PriorReportPath $priorCsv -CurrentRows $currentRows -OutputFolder $TestDrive -Timestamp 'DELTA-LEGACY'
+        $csvOut = Import-Csv $result
+        # Import-Csv yields the boolean as its CSV-serialized string form -- Pester's
+        # Should -Be is type-sensitive (unlike PowerShell's own -eq operator), so compare
+        # against the literal 'False' string rather than the $false boolean.
+        $csvOut[0].'Assessment Changed' | Should -Be 'False'
     }
 }
 

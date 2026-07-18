@@ -167,7 +167,8 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
     if ($trimmed -match '^LICENSING COMPLIANCE\s*\(') { $currentSection = 'COMPLIANCE'; continue }
     if ($trimmed -match '^DATA QUALITY:') { $currentSection = 'DATAQUALITY'; continue }
     if ($trimmed -match '^SUBSCRIPTION WARNINGS') { $currentSection = 'SUBALERTS'; continue }
-    if ($trimmed -match '^RECOMMENDATION DISTRIBUTION:') { $currentSection = 'RECDIST'; continue }
+    # accepts the pre-rename heading too -- AssessmentDoc can be re-run on old output folders
+    if ($trimmed -match '^(RECOMMENDATION|ASSESSMENT) DISTRIBUTION:') { $currentSection = 'RECDIST'; continue }
     if ($trimmed -match '^GROUP-BASED LICENSING') { $currentSection = 'GROUPS'; continue }
     if ($trimmed -match '^RUNTIME MAPPING') { $currentSection = 'MAPPING'; continue }
     if ($trimmed -match '^SECURITY & COMPLIANCE UPSELL') { $currentSection = 'UPSELL'; continue }

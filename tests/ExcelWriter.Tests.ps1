@@ -224,7 +224,7 @@ Describe 'Review 2026-07 -- all-No-Findings tenant does not crash the workbook (
     It 'Produces a valid workbook without throwing when every user is No Findings' {
         $ctx = New-MinimalUserContext
         $noFindingsRow = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
-        $noFindingsRow.'Recommendation Category' | Should -Be 'No Findings' -Because 'Build-UserRow defaults a licensed user with no PrimaryCategory to No Findings -- the pivot filter excludes exactly this value'
+        $noFindingsRow.'Assessment Category' | Should -Be 'No Findings' -Because 'Build-UserRow defaults a licensed user with no PrimaryCategory to No Findings -- the pivot filter excludes exactly this value'
         $summaryRows = @(
             [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 432; 'Pct of Spend' = '' }
             [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 0; 'Pct of Spend' = '' }
@@ -235,10 +235,10 @@ Describe 'Review 2026-07 -- all-No-Findings tenant does not crash the workbook (
         $out | Should -Not -BeNullOrEmpty
         Test-Path $out | Should -BeTrue
         $pkg = Open-ExcelPackage -Path $out
-        # No Recommendations sheet is created at all when the pivot is empty (guarded by
+        # No Assessments sheet is created at all when the pivot is empty (guarded by
         # `if ($recPivot.Count -gt 0)`) -- this asserts that guard is reached cleanly,
         # not skipped by a crash.
-        $pkg.Workbook.Worksheets['Recommendations'] | Should -BeNullOrEmpty
+        $pkg.Workbook.Worksheets['Assessments'] | Should -BeNullOrEmpty
         $pkg.Dispose()
     }
 
