@@ -523,7 +523,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 22 Pester test files, 2,005 tests
+tests/                                   # 22 Pester test files, 2,013 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -581,9 +581,15 @@ seconds per app per tenant), a hard ceiling no amount of code change removes.
   overhead. New pure helper `Get-PaceSleepMs` computes the wait.
 - **Live status bar**: a `Write-Progress` status line now reports "N / Total candidates"
   with a live ETA as the run proceeds, replacing the single static console line.
+- **Review fix**: an adversarial review pass caught that the pacing clock only reset
+  after a successful request, not a failed one -- on any candidate after the first, a
+  request failure left the clock stale, so the very next real request could fire far
+  sooner than the intended minimum interval, right after the kind of failure most likely
+  to cascade into another 429. Fixed to reset on every request attempt regardless of
+  outcome.
 - No change to candidate selection, the lookback window, or any assessment logic --
   this is a pacing/UX fix only.
-- Test coverage: 2,005 → 2,012 Pester tests.
+- Test coverage: 2,005 → 2,013 Pester tests.
 
 ### v0.9.51 — Review follow-ups: partial-data honesty, a licensing alias, and three assessment fixes
 
