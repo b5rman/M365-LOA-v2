@@ -29,7 +29,14 @@
             $priorResults.ContainsKey('INACTIVE_HOLD') -or
             $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('STALE_SIGNIN') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
+            # Defensive parity with the NEVER_SIGNED_IN entry above, not a live-bug fix: every
+            # current AUTOMATION_ACCOUNT emitter is already excluded by this scenario's earlier
+            # gates (030 requires LastSignIn == '', caught by the LastSignIn early-return above;
+            # 040 requires IsDormant, caught by the IsDormant early-return above). Keeping this
+            # entry here keeps the gate correct if a future AUTOMATION_ACCOUNT emitter ever
+            # fires from a non-dormant, has-signed-in population.
+            $priorResults.ContainsKey('AUTOMATION_ACCOUNT')) { return $null }
 
         # Identity-only license suppression: a license stack that is entirely identity-class
         # (Entra P1/P2, EMS, ITP) grants NO M365 workloads -- zero workload activity is the

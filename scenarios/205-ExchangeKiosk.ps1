@@ -26,7 +26,8 @@
         # Suppress when Tier-1 removal already recommended (downgrade is moot)
         if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
             $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-            $priorResults.ContainsKey('DISABLED_ACCOUNT')) { return $null }
+            $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
+            $priorResults.ContainsKey('AUTOMATION_ACCOUNT')) { return $null }
 
         $hasStandaloneExoPlan1 = @($ctx.SkuList | Where-Object { $_ -eq "EXCHANGESTANDARD" }).Count -gt 0
         if (-not $hasStandaloneExoPlan1) { return $null }
