@@ -212,7 +212,7 @@ Describe 'Get-SignInLogData' {
         $r.CandidateCount         | Should -Be 2
         $r.UserNiAssessment.Count | Should -Be 2
         $r.UserNiProfile.Count    | Should -Be 2
-        Assert-MockCalled Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 2 -Exactly
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 2 -Exactly
     }
 
     It 'A failure on the FIRST candidate soft-fails the whole collection' {
@@ -253,7 +253,7 @@ Describe 'Get-SignInLogData' {
         $r.SignInLogLoaded        | Should -BeTrue
         $r.UserNiAssessment.Count | Should -Be 0
         $r.UserNiProfile.Count    | Should -Be 0
-        Assert-MockCalled Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 0 -Exactly
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 0 -Exactly
     }
 
     It 'MaxCandidates truncates the candidate list and records a SkippedWarnings entry' {
@@ -265,7 +265,7 @@ Describe 'Get-SignInLogData' {
         $r.QueriedCount | Should -Be 1
         $warns.Count    | Should -Be 1
         $warns[0]       | Should -Match 'truncat'
-        Assert-MockCalled Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 1 -Exactly
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 1 -Exactly
     }
 
     It 'Pages via @odata.nextLink up to MaxPagesPerUser' {
@@ -277,7 +277,7 @@ Describe 'Get-SignInLogData' {
         Mock Write-Host -ModuleName SignInLogCollection {}
         $r = Get-SignInLogData -CandidateUpns @('a@x.com') -MaxPagesPerUser 3
         $r.UserNiProfile['a@x.com'].EventCount | Should -Be 3
-        Assert-MockCalled Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 3 -Exactly
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 3 -Exactly
     }
 
     It 'Builds a URI with the doubled apostrophe, the NI filter, the lookback window, and a select clause' {
