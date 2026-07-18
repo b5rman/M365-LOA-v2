@@ -15,6 +15,16 @@
         $hasOrphanedOD   = ($null -ne $odStorageMB -and $odStorageMB -gt 0)
         if (-not $hasOrphanedMail -and -not $hasOrphanedOD) { return $null }
 
+        # Batch 3 Item 10: GB rendering for large sizes (040:289 idiom), OneDrive file
+        # count, and a last-sign-in anchor for the 60/93-day countdown. RC2: the sign-in
+        # anchor gates on SignInDataLoaded (155 has no sign-in DependsOn).
+        $mbSizeDisplay = if ($hasOrphanedMail) { if ([decimal]$mbSizeMB -ge 1024) { "$([math]::Round([decimal]$mbSizeMB / 1024, 1)) GB" } else { "$([int]$mbSizeMB) MB" } } else { "" }
+        $odSizeDisplay = if ($hasOrphanedOD) { if ([decimal]$odStorageMB -ge 1024) { "$([math]::Round([decimal]$odStorageMB / 1024, 1)) GB" } else { "$([int]$odStorageMB) MB" } } else { "" }
+        $odFilesSuffix = if ($hasOrphanedOD -and $ctx.ODFileCount -gt 0) { " ($($ctx.ODFileCount) files)" } else { "" }
+        $udSignInAnchor = if ($ctx.SignInDataLoaded) {
+            if ($ctx.LastSignIn) { " Last interactive sign-in: $($ctx.LastSignIn) ($($ctx.DaysSinceSignIn) days ago) -- staleness context only; the retention clocks above run from the license-removal date, which this audit does not capture." } else { " No interactive sign-in on record for this account." }
+        } else { "" }
+
         $rec = [Recommendation]::new()
         $rec.Tier = 1; $rec.Confidence = 'High'
 
@@ -40,14 +50,14 @@
             # fully disable a held mailbox on license removal -- it persists in an
             # unsupported/error state rather than a clean "no longer searchable" outcome, so
             # search behavior is not guaranteed either way, not confirmed lost.
-            $rec.Text = "Mailbox (${mbSizeMB} MB) is unlicensed with an active Litigation Hold, but the user account still exists -- this is not a true Inactive Mailbox and Microsoft documents it as an unsupported/error state, where search behavior is not guaranteed. Consider either deleting the user account while the hold remains active, which converts the mailbox into a true Inactive Mailbox retained for eDiscovery at no license cost, or re-licensing the account to restore normal hold and search functionality."
+            $rec.Text = "Mailbox ($mbSizeDisplay) is unlicensed with an active Litigation Hold, but the user account still exists -- this is not a true Inactive Mailbox and Microsoft documents it as an unsupported/error state, where search behavior is not guaranteed. Consider either deleting the user account while the hold remains active, which converts the mailbox into a true Inactive Mailbox retained for eDiscovery at no license cost, or re-licensing the account to restore normal hold and search functionality."
             $rec.Savings = 0
             $results = [System.Collections.Generic.List[Recommendation]]::new()
             $results.Add($rec)
             if ($hasOrphanedOD) {
                 $rec2 = [Recommendation]::new()
                 $rec2.Tag = 'UNLICENSED_OD_DATA'
-                $rec2.Text = "OneDrive: ${odStorageMB} MB present. Litigation Hold protects the mailbox but not OneDrive -- unlicensed OneDrive accounts become read-only after 60 days and are archived after 93 days; without Microsoft 365 Archive billing the data then enters deletion (retention policies and holds are honored), and after 12 months of unpaid archive it may be deleted regardless of holds."
+                $rec2.Text = "OneDrive: $odSizeDisplay$odFilesSuffix present. Litigation Hold protects the mailbox but not OneDrive -- unlicensed OneDrive accounts become read-only after 60 days and are archived after 93 days; without Microsoft 365 Archive billing the data then enters deletion (retention policies and holds are honored), and after 12 months of unpaid archive it may be deleted regardless of holds.$udSignInAnchor"
                 $rec2.Savings = 0; $rec2.Confidence = 'High'; $rec2.Tier = 1
                 $results.Add($rec2)
             }
@@ -55,8 +65,8 @@
         }
 
         $dataDetails = @()
-        if ($hasOrphanedMail) { $dataDetails += "Mailbox: ${mbSizeMB} MB" }
-        if ($hasOrphanedOD)   { $dataDetails += "OneDrive: ${odStorageMB} MB" }
+        if ($hasOrphanedMail) { $dataDetails += "Mailbox: $mbSizeDisplay" }
+        if ($hasOrphanedOD)   { $dataDetails += "OneDrive: $odSizeDisplay$odFilesSuffix" }
         # RC7 ordinal 56: this used to be ONE fixed sentence covering both data types and all
         # three remediation options regardless of which type actually fired. Every real
         # firing in the reference tenant was OneDrive-ONLY, where quoting the mailbox 30-day
@@ -74,11 +84,11 @@
             "convert to a Shared Mailbox (not viable at this size -- unlicensed Shared Mailboxes are capped at 50 GB)"
         }
         if ($hasOrphanedMail -and $hasOrphanedOD) {
-            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal; unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Options: back up the data, $sharedMbxOption (mail/calendar only -- does not cover OneDrive), or re-license."
+            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal; unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Options: back up the data, $sharedMbxOption (mail/calendar only -- does not cover OneDrive), or re-license.$udSignInAnchor"
         } elseif ($hasOrphanedMail) {
-            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal. Options: back up the data, $sharedMbxOption, or re-license."
+            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal. Options: back up the data, $sharedMbxOption, or re-license.$udSignInAnchor"
         } else {
-            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Options: transfer or grant another user access to the files, back up the data, enable Microsoft 365 Archive billing, or re-license."
+            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Options: transfer or grant another user access to the files, back up the data, enable Microsoft 365 Archive billing, or re-license.$udSignInAnchor"
         }
         $rec.Savings = 0
         return $rec

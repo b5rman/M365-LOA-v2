@@ -6625,6 +6625,45 @@ Describe 'Scenario evaluation -- 225-IntuneShelfware' {
         $rec.Confidence | Should -Be 'Review'
     }
 
+    It 'A SuiteIncludes-based survivor hit does not credit a service plan that is per-user disabled on the other held SKU (cubic r4 P2)' {
+        # EMSPREMIUM + SPE_E3 co-held: SPE_E3's SuiteIncludes bundles both AAD_PREMIUM and
+        # RIGHTSMANAGEMENT (verified against M365SkuData.json), which would otherwise let
+        # both of EMSPREMIUM's checked capabilities read as independently surviving. Marking
+        # both plans disabled for this user (070-DuplicateDetection's own UserDisabledPlansMap
+        # shape -- UPN -> flat set of disabled plan ids) means SPE_E3 does not actually supply
+        # either workload, so the survives-note must not credit them.
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMSPREMIUM', 'SPE_E3')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMSPREMIUM') | Out-Null
+        $ctx.EffectiveSkuSet.Add('SPE_E3') | Out-Null
+        $localTenant = New-TestTenantContext
+        $localTenant.ManagedDevicesLoaded = $true
+        $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('AAD_PREMIUM', 'RIGHTSMANAGEMENT') }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $localTenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Not -Match 'Entra ID P1 \(via '
+        $rec.Text | Should -Not -Match 'Azure Information Protection P1 \(via '
+        $rec.Text | Should -Match 'strip that identity and information-protection coverage too'
+    }
+
+    It 'A direct-identity survivor hit does not credit a standalone SKU whose plan is per-user disabled (cubic r5)' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMSPREMIUM', 'AAD_PREMIUM')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMSPREMIUM') | Out-Null
+        $localTenant = New-TestTenantContext
+        $localTenant.ManagedDevicesLoaded = $true
+        $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('AAD_PREMIUM') }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario225) -Context $ctx -TenantContext $localTenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Not -Match 'Entra ID P1 \(via '
+        $results[0].Text | Should -Match 'strip that identity and information-protection coverage too'
+    }
+
     It 'Byte-stability: plain standalone Intune (INTUNE_A) 0-device text stays Medium and drops the misleading /EMS wording' {
         $ctx = New-BaseUserContext
         $ctx.ManagedDeviceCount = 0
@@ -9883,12 +9922,45 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn (audit-fix regression)' {
         # Reworded 2026-07-09: "Entra has recorded sign-in activity for this account's
         # entire lifetime" parsed as "there IS sign-in activity on record" -- contradicting
         # the Never Signed In finding it qualifies. The text must state the tracking-window
-        # point without that ambiguity.
-        $rec.Text | Should -Match 'sign-in history is complete'
+        # point without that ambiguity. Extended 2026-07-17 (Batch 3 Task 9): the pin now
+        # covers TWO tiers of the post-April-2020 branch -- accounts near the boundary
+        # (created on/before 2020-12-31) keep the April-2020 tracking-window explainer,
+        # since "complete history" genuinely hinges on it there; accounts created 2021+
+        # drop the milestone as confusing filler for clearly-modern accounts. Neither tier
+        # may parse as "Entra has recorded sign-in activity for this account" -- the
+        # coverage claim and the "genuinely never signed in" clause must stay adjacent in
+        # both.
+        $rec.Text | Should -Match 'sign-in records cover its entire lifetime and none exists'
         $rec.Text | Should -Match 'genuinely never signed in'
+        $rec.Text | Should -Not -Match 'April 2020'
         $rec.Text | Should -Not -Match 'definitive signal'
         $rec.Text | Should -Not -Match 'ambiguous'
         $rec.Tier | Should -Be 1 -Because 'this branch books full AnnualCost as Savings, so Tier 1 (OutputWriter override is a no-op here); a silent Tier change would be undetected without this assertion'
+    }
+
+    It 'Account created near the April-2020 boundary keeps the tracking-window explainer' {
+        $ctx = New-NeverSignedIn030Ctx
+        $ctx.AccountCreatedDate = '2020-08-15'
+        $ctx.DaysSinceAccountCreated = 2160
+        $results = Invoke-Scenarios -Scenarios @($script:s030fix) -Context $ctx -TenantContext $script:tenant030fix
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match 'created after Entra began tracking sign-ins \(April 2020\)'
+        $rec.Text | Should -Match 'sign-in history is complete'
+        $rec.Text | Should -Match 'genuinely never signed in'
+        $rec.Text | Should -Not -Match 'ambiguous'
+    }
+
+    It 'Account created on the 2021-01-01 tier boundary gets the plain modern wording' {
+        $ctx = New-NeverSignedIn030Ctx
+        $ctx.AccountCreatedDate = '2021-01-01'
+        $ctx.DaysSinceAccountCreated = 2020
+        $results = Invoke-Scenarios -Scenarios @($script:s030fix) -Context $ctx -TenantContext $script:tenant030fix
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'April 2020'
+        $rec.Text | Should -Match 'genuinely never signed in'
     }
 
     It 'Account created before April 2020 gets hedged Review-confidence text mentioning April 2020' {
@@ -16217,5 +16289,766 @@ Describe 'External-review money batch (2026-07-12) -- double-claim fixes' {
             $ac[0].Savings | Should -BeGreaterThan 0
             @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
         }
+    }
+}
+
+Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
+    BeforeAll {
+        $script:b3s110 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
+        $script:b3t110 = New-TestTenantContext
+    }
+
+    It 'CA_COMPLIANCE names 1-3 CA policies inline after the count' {
+        $ctx = New-BaseUserContext
+        $ctx.CaPolicies = 'Require MFA for all users; Block legacy auth'
+        $ctx.MatchedScopedCaPolicy = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '2 Conditional Access policies \(Require MFA for all users, Block legacy auth\)'
+    }
+
+    It 'CA_COMPLIANCE truncates to first 3 names plus ellipsis at 4+ policies' {
+        $ctx = New-BaseUserContext
+        $ctx.CaPolicies = 'Policy A; Policy B; Policy C; Policy D; Policy E'
+        $ctx.MatchedScopedCaPolicy = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '5 Conditional Access policies \(Policy A, Policy B, Policy C, \.\.\.\)'
+        $rec.Text | Should -Not -Match 'Policy D'
+    }
+
+    It 'MDO_COMPLIANCE renders the customer-friendly policy types from MdoPolicySummary' {
+        $ctx = New-BaseUserContext
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoPolicyCoverage = 'SafeLinks:Default; AntiPhish:Default'
+        $ctx.MdoPolicySummary = 'AntiPhish, SafeLinks'
+        $ctx.MdoSharedDomainOk = $true
+        $ctx.CaPolicies = ''
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'policy types: AntiPhish, SafeLinks'
+    }
+
+    It 'CA_MDO_COMBINED carries both CA names and MDO policy types' {
+        $ctx = New-BaseUserContext
+        $ctx.CaPolicies = 'Require MFA'
+        $ctx.MatchedScopedCaPolicy = $true
+        $ctx.MdoPolicyCoverage = 'BuiltInProtection; SafeLinks:Default'
+        $ctx.MdoPolicySummary = 'SafeLinks'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'CA_MDO_COMBINED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '1 Conditional Access policy \(Require MFA\)'
+        $rec.Text | Should -Match '1 Defender for Office 365 policy \(policy types: SafeLinks\)'
+    }
+
+    It 'PIM_COMPLIANCE counts multi-role semicolon-joined strings correctly (pre-existing split bug fix)' {
+        $ctx = New-BaseUserContext
+        $ctx.PimEligibleRoles = 'Exchange Administrator; Global Administrator'
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'eligible for 2 role\(s\) \(Exchange Administrator, Global Administrator\)'
+    }
+
+    It 'PIM_COMPLIANCE names active roles too' {
+        $ctx = New-BaseUserContext
+        $ctx.PimEligibleRoles = ''
+        $ctx.PimActiveRoles = 'Global Reader'
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '1 active role\(s\) \(Global Reader\)'
+    }
+
+    It 'Unlicensed rewrite keeps the names in the exclusion-focused text' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.CaPolicies = 'Require MFA for all users; Block legacy auth'
+        $ctx.MatchedScopedCaPolicy = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Account is unlicensed'
+        $rec.Text | Should -Match '2 Conditional Access policies \(Require MFA for all users, Block legacy auth\)'
+    }
+
+    It 'MDO_COMPLIANCE excludes both BuiltInProtection spellings from the policy-type list (cubic r1 F6)' {
+        $ctx = New-BaseUserContext
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoPolicyCoverage = 'BuiltInProtection; SafeLinks:Default'
+        $ctx.MdoPolicySummary = 'Built-in Protection, Safe Links'
+        $ctx.MdoSharedDomainOk = $true
+        $ctx.CaPolicies = ''
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'policy types: Safe Links'
+        $rec.Text | Should -Not -Match 'Built-in Protection'
+    }
+}
+
+Describe 'Batch 3 -- 010 anchors + 040 base workload note (Items 2+4)' {
+    BeforeAll {
+        $script:b3s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:b3s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:b3t2 = New-TestTenantContext
+    }
+
+    It 'DISABLED_ACCOUNT generic branch anchors sign-in, workload history, and mailbox size' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.LastSignIn = '2025-11-02'
+        $ctx.DaysSinceSignIn = 250
+        $ctx.LastWorkloadActivity = '2025-12-01'
+        $ctx.DaysSinceLastWorkloadActivity = 220
+        $ctx.LastWorkloadActivitySource = 'Exchange'
+        $ctx.MailboxSizeMB = 2560
+        $results = Invoke-Scenarios -Scenarios @($script:b3s010) -Context $ctx -TenantContext $script:b3t2
+        $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Last interactive sign-in: 2025-11-02 \(250 days ago\)'
+        $rec.Text | Should -Match 'Most recently recorded M365 workload activity \(Exchange\): 2025-12-01, 220 days ago'
+        $rec.Text | Should -Match 'Mailbox size: 2\.5 GB'
+    }
+
+    It 'DISABLED_ACCOUNT states no-sign-in-on-record and never-recorded workload when fields are empty' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.LastSignIn = ''
+        $ctx.DaysSinceSignIn = ''
+        $results = Invoke-Scenarios -Scenarios @($script:b3s010) -Context $ctx -TenantContext $script:b3t2
+        $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'No interactive sign-in on record for this account'
+        $rec.Text | Should -Match 'No M365 workload activity \(Exchange, Teams, OneDrive, or SharePoint\) has ever been recorded'
+        $rec.Text | Should -Not -Match 'Mailbox size:'
+    }
+
+    It 'DISABLED_ACCOUNT renders a measured zero mailbox size (cubic r1 F9)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.MailboxSizeMB = 0
+        $results = Invoke-Scenarios -Scenarios @($script:b3s010) -Context $ctx -TenantContext $script:b3t2
+        $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Mailbox size: 0 MB'
+    }
+
+    It 'DISABLED_ACCOUNT hedges the workload claim when ActiveUserDetail is missing' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.MissingDataSources = @('ActiveUserDetail')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s010) -Context $ctx -TenantContext $script:b3t2
+        $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $rec.Text | Should -Match 'Workload activity history could not be verified'
+        $rec.Text | Should -Not -Match 'has ever been recorded'
+    }
+
+    It 'DORMANT base rec now carries the workload-history note (hoisted above the base text)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 90
+        $ctx.HasAnyActivity = $false
+        $ctx.LastWorkloadActivity = '2026-01-30'
+        $ctx.DaysSinceLastWorkloadActivity = 164
+        $ctx.LastWorkloadActivitySource = 'Teams/OneDrive'
+        $results = Invoke-Scenarios -Scenarios @($script:b3s040) -Context $ctx -TenantContext $script:b3t2
+        $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Most recently recorded M365 workload activity \(Teams/OneDrive\): 2026-01-30, 164 days ago\.'
+    }
+
+    It 'DORMANT base rec carries the ActiveUserDetail hedge variant' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 90
+        $ctx.HasAnyActivity = $false
+        $ctx.MissingDataSources = @('ActiveUserDetail')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s040) -Context $ctx -TenantContext $script:b3t2
+        $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' }
+        $rec.Text | Should -Match 'Workload activity history could not be verified'
+    }
+}
+
+Describe 'Batch 3 -- 105-TeamsPhone PSTN route self-answer (Item 3)' {
+    BeforeAll {
+        $script:b3s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+    }
+
+    It 'States the PSTN route is demonstrably in use when the profile shows calls' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 7 } }
+        $tenant.PstnWindowDays = 90
+        $results = Invoke-Scenarios -Scenarios @($script:b3s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'PSTN route check: 7 PSTN call records for this user in the last 90 days'
+        $rec.Text | Should -Match 'PSTN usage is demonstrably present'
+        $rec.Text | Should -Match 'conferencing rows alone do not prove'
+        $rec.Text | Should -Match 'Direct Routing calls are logged separately'
+    }
+
+    It 'States no evidence of a route when the profile shows zero (user absent from map)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnWindowDays = 30
+        $results = Invoke-Scenarios -Scenarios @($script:b3s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec.Text | Should -Match 'PSTN route check: 0 PSTN call records for this user in the last 30 days'
+        $rec.Text | Should -Match 'Direct Routing calls are not captured by this log'
+        $rec.Text | Should -Match 'no evidence a PSTN route is in use'
+    }
+
+    It 'Base wording stays byte-stable when the PstnData token is absent (no proxy claims)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $ctx.TeamsCalls = 12
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec.Text | Should -Not -Match 'PSTN route check:'
+        $rec.Text | Should -Match 'If no PSTN route is configured, review with the Teams administrator'
+    }
+}
+
+Describe 'Batch 3 -- 020/060/125 evidence notes (Items 5-7)' {
+    BeforeAll {
+        $script:b3s020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $script:b3s060 = $script:allScenarios | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' }
+        $script:b3s125 = $script:allScenarios | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
+    }
+
+    It '020 safe-remove states hold/archive and MDO checks when both sources verified' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'shared@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 2000
+        $ctx.MailboxType = 'SharedMailbox'
+        $ctx.ArchiveStatus = 'None'
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s020) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'no litigation hold and no active archive detected'
+        $rec.Text | Should -Match 'no Defender for Office 365 policy scope detected'
+    }
+
+    It '020 omits the hold/archive claim when Exchange Online was not connected' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'shared@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 2000
+        $ctx.MailboxType = 'SharedMailbox'
+        $ctx.ArchiveStatus = 'None'
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:b3s020) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec.Text | Should -Not -Match 'no litigation hold and no active archive detected'
+        $rec.Text | Should -Match 'no Defender for Office 365 policy scope detected'
+    }
+
+    It '020 omits the MDO claim when MDO coverage was not checked' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'shared@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 2000
+        $ctx.MailboxType = 'SharedMailbox'
+        $ctx.ArchiveStatus = 'None'
+        $tenant = New-TestTenantContext
+        $tenant.MdoCoverageChecked = $false
+        $results = Invoke-Scenarios -Scenarios @($script:b3s020) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec.Text | Should -Match 'no litigation hold and no active archive detected'
+        $rec.Text | Should -Not -Match 'no Defender for Office 365 policy scope detected'
+    }
+
+    It '020 states only the hold check when archive status could not be verified (cubic r1 F5)' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'shared@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 2000
+        $ctx.MailboxType = 'SharedMailbox'
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s020) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'no litigation hold detected'
+        $rec.Text | Should -Not -Match 'no active archive detected'
+    }
+
+    It '060 renders the activity contrast for an active admin plus the privilege level' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAdmin = $true
+        $ctx.AdminRolesDisplay = 'Global Administrator'
+        $ctx.AdminPrivilegeLevel = 'High'
+        $ctx.EmailTotal = 100
+        $ctx.TeamsTotal = 25
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s060) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Measured workload activity in the period: 100 email actions, 25 Teams actions'
+        $results[0].Text | Should -Match 'Admin privilege level: High'
+    }
+
+    It '060 states no measured activity for an idle admin and omits privilege on low-priv branch' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAdmin = $true
+        $ctx.IsLowPrivAdmin = $true
+        $ctx.AdminRolesDisplay = 'Global Reader'
+        $ctx.AdminPrivilegeLevel = 'Low'
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s060) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'No measured email or Teams workload activity in the period'
+        $results[0].Text | Should -Not -Match 'Admin privilege level:'
+    }
+
+    It '060 omits the activity contrast entirely when ActivityData was not loaded' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAdmin = $true
+        $ctx.AdminRolesDisplay = 'Global Administrator'
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s060) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Not -Match 'workload activity in the period'
+    }
+
+    It '125 names the web apps when platform flags fired but all counters are zero' {
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 400
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesWeb = $true
+        $ctx.WebApps = @('Word', 'Excel')
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s125) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Office web apps: Word, Excel'
+    }
+
+    It '125 names the Teams client platform when only a Teams platform flag fired' {
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 400
+        $ctx.HasAnyActivity = $true
+        $ctx.TeamsUsesMobile = $true
+        $ctx.TeamsPlatStr = 'iOS'
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s125) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Teams client platforms: iOS'
+    }
+}
+
+Describe 'Batch 3 -- 140-SecurityGap exposure + RISK_CA cross-ref (Items 8+11b)' {
+    BeforeAll {
+        $script:b3s140 = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $script:b3s110b = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
+        function script:New-B3SecGapCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+            $ctx.Capabilities = @{
+                MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+            }
+            return $ctx
+        }
+    }
+
+    It 'SECURITY_GAP renders device and email exposure when both sources are loaded' {
+        $ctx = New-B3SecGapCtx
+        $ctx.ManagedDeviceCount = 2
+        $ctx.EmailTotal = 500
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s140) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Exposure for this user: 2 Intune-enrolled devices, 500 email actions in the period'
+    }
+
+    It 'SECURITY_GAP omits the device half when Intune data was not loaded' {
+        $ctx = New-B3SecGapCtx
+        $ctx.ManagedDeviceCount = 0
+        $ctx.EmailTotal = 500
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s140) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $rec.Text | Should -Not -Match 'Intune-enrolled'
+        $rec.Text | Should -Match '500 email actions in the period'
+    }
+
+    It 'SECURITY_GAP notes the Defender Suite path also resolves the co-fired RISK_CA gap' {
+        $ctx = New-B3SecGapCtx
+        $ctx.MatchedScopedRiskPolicy = $true
+        $ctx.RiskPolicies = 'Sign-in risk policy'
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110b, $script:b3s140) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'RISK_CA_COMPLIANCE' }).Count | Should -Be 1 -Because 'the cross-ref test only proves anything when 110 actually fired first'
+        $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'includes Entra ID P2'
+        $rec.Text | Should -Match 'standalone Entra ID P2 is not additionally needed'
+    }
+
+    It 'SECURITY_GAP carries no P2 cross-ref when RISK_CA_COMPLIANCE did not fire' {
+        $ctx = New-B3SecGapCtx
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s140) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $rec.Text | Should -Not -Match 'standalone Entra ID P2 is not additionally needed'
+    }
+}
+
+Describe 'Batch 3 -- 270 activity contrast + 155 anchors/GB (Items 9+10)' {
+    BeforeAll {
+        $script:b3s270 = $script:allScenarios | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+        $script:b3s155 = $script:allScenarios | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' }
+        $script:b3t6 = New-TestTenantContext
+    }
+
+    It '270 renders the remains-active-elsewhere contrast the suppression guard implies' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.ActivatedPlatforms = 'Windows'
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+        $ctx.EmailSend = 80
+        $ctx.TeamsTotal = 40
+        $results = Invoke-Scenarios -Scenarios @($script:b3s270) -Context $ctx -TenantContext $script:b3t6
+        $rec = $results | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'remains active elsewhere \(80 emails sent, 40 Teams actions, last interactive sign-in 10 days ago\)'
+    }
+
+    It '155 anchors the countdown with the last sign-in and renders large sizes in GB with file count' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = $null
+        $ctx.ODStorageMB = 117194.3
+        $ctx.ODFileCount = 4211
+        $ctx.LastSignIn = '2026-05-01'
+        $ctx.DaysSinceSignIn = 77
+        $results = Invoke-Scenarios -Scenarios @($script:b3s155) -Context $ctx -TenantContext $script:b3t6
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'OneDrive: 114\.4 GB \(4211 files\)'
+        $rec.Text | Should -Match 'Last interactive sign-in: 2026-05-01 \(77 days ago\)'
+        $rec.Text | Should -Match 'staleness context only'
+    }
+
+    It '155 keeps MB below 1 GB and falls back to no-sign-in-on-record' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB = $null
+        $ctx.LastSignIn = ''
+        $ctx.DaysSinceSignIn = ''
+        $results = Invoke-Scenarios -Scenarios @($script:b3s155) -Context $ctx -TenantContext $script:b3t6
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Mailbox: 500 MB'
+        $rec.Text | Should -Match 'No interactive sign-in on record for this account'
+    }
+
+    It '155 hold-branch OneDrive card carries the sign-in anchor too (cubic r1 F4)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.IsLitigationHold = $true
+        $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB = 2000
+        $results = Invoke-Scenarios -Scenarios @($script:b3s155) -Context $ctx -TenantContext $script:b3t6
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_OD_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Last interactive sign-in: 2025-03-01 \(10 days ago\)'
+    }
+}
+
+Describe 'Batch 3 -- cross-references 090/195/225 (Items 11a/11c/11d)' {
+    BeforeAll {
+        $script:b3s090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:b3s060b = $script:allScenarios | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' }
+        $script:b3s195 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRANKENSTEIN' }
+        $script:b3s140b = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $script:b3s225 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' }
+        $script:b3t7 = New-TestTenantContext
+    }
+
+    It '090 points a co-fired ADMIN_REVIEW at the receiving account (chained call)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.IsAdmin = $true
+        $ctx.AdminRolesDisplay = 'Global Administrator'
+        $ctx.HasTeamsEntitlement = $true
+        $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s060b, $script:b3s090) -Context $ctx -TenantContext $script:b3t7
+        ($results | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' }).Count | Should -Be 1 -Because 'ADMIN_REVIEW must actually fire for the cross-ref to be provable'
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must fire on this fixture'
+        $r.Text | Should -Match 'does not transfer to the receiver'
+    }
+
+    It '090 carries no admin note when ADMIN_REVIEW did not fire' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.HasTeamsEntitlement = $true
+        $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s090) -Context $ctx -TenantContext $script:b3t7
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Not -Match 'does not transfer to the receiver'
+    }
+
+    It '195 BIZ_PREMIUM_INVERSION reinforces the co-fired SECURITY_GAP closure (chained call)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A', 'AAD_PREMIUM')
+        $ctx.MonthlyCost = 23; $ctx.AnnualCost = 276
+        $ctx.Capabilities = @{ MdoP1 = $false; MdoP2 = $false; MdeP1 = $false; MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s140b, $script:b3s195) -Context $ctx -TenantContext $script:b3t7
+        ($results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }).Count | Should -Be 1 -Because 'SECURITY_GAP must actually fire for the cross-ref to be provable'
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'also closes the endpoint and email protection gap assessed separately'
+    }
+
+    It '225 suite branch notes coverage that survives via another held license' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMSPREMIUM', 'AAD_PREMIUM')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMSPREMIUM') | Out-Null
+        $ctx.EffectiveSkuSet.Add('AAD_PREMIUM') | Out-Null
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s225) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Entra ID P1 \(via '
+        $results[0].Text | Should -Match 'would survive removal of the suite'
+        $results[0].Text | Should -Match 'not supplied by other held licenses'
+        $results[0].Text | Should -Match 'were not individually checked'
+    }
+
+    It '225 suite branch stays silent about survival when the suite is the only provider' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMSPREMIUM')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMSPREMIUM') | Out-Null
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s225) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Not -Match 'would survive removal of the suite'
+        $results[0].Text | Should -Match 'would strip that identity and information-protection coverage too'
+    }
+
+    It '225 suite branch treats co-held Entra ID P2 as satisfying the P1 capability (cubic r1 F13)' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMSPREMIUM', 'AAD_PREMIUM_P2')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMSPREMIUM') | Out-Null
+        $ctx.EffectiveSkuSet.Add('AAD_PREMIUM_P2') | Out-Null
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s225) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Entra ID P1 and P2 \(via '
+    }
+
+    It '225 EMS E3 with both named workloads verified does not claim anything remains unchecked (cubic r2)' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM', 'RIGHTSMANAGEMENT')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMS') | Out-Null
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s225) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'that accounts for both workloads named above'
+        $results[0].Text | Should -Not -Match 'were not individually checked'
+    }
+
+    It '225 EMS E3 with one named workload verified states the other is a known loss (cubic r2)' {
+        $ctx = New-BaseUserContext
+        $ctx.ManagedDeviceCount = 0
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM')
+        $ctx.Capabilities = @{ 'IntunePlan1' = $true }
+        $ctx.EffectiveSkuSet.Add('EMS') | Out-Null
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s225) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'has no independently-held replacement detected'
+        $results[0].Text | Should -Not -Match 'were not individually checked'
+    }
+}
+
+Describe 'Batch 3 -- already-held Business Basic in 145/271 (Item 12)' {
+    BeforeAll {
+        $script:b3s145 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $script:b3s271 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+        $script:b3s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:b3t8 = New-TestTenantContext
+    }
+
+    It '145 names the already-assigned Basic seat and reconciles with 070s DUPLICATE (chained call)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'M365_BUSINESS_BASIC')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s070, $script:b3s145) -Context $ctx -TenantContext $script:b3t8
+        $dup = $results | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $dup | Should -Not -BeNullOrEmpty -Because '070 must flag the co-held Basic for the reconciliation variant to be provable'
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'seat is already assigned'
+        $r.Text | Should -Match 'flagged as redundant by the duplicate-license assessment'
+        $r.Text | Should -Match 'covering license before choosing this route'
+        $r.Text | Should -Match 'would free the full Standard cost'
+    }
+
+    It '145 uses the plain already-assigned wording when 070 did not flag the Basic' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'M365_BUSINESS_BASIC')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s145) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'not acquiring a new Basic seat'
+        $r.Text | Should -Not -Match 'alternative resolutions'
+        $r.Text | Should -Match 'would free the full Standard cost'
+    }
+
+    It '145 stays byte-stable when no Basic seat is co-held' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s145) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Not -Match 'already assigned'
+    }
+
+    It '145 gives no note when the co-held Basic is the wrong Teams variant (cubic r1 F1)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s145) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Not -Match 'seat is already assigned'
+    }
+
+    It '145 carries the co-held note on the unpriced BIZ_BASIC_REVIEW path (cubic r2, G1 ordering)' {
+        $ctx = New-BaseUserContext
+        $noTeamsStdSku = 'Microsoft_365_Business_Standard_EEA_(no_Teams)'
+        $ctx.SkuList = @($noTeamsStdSku, 'M365_BUSINESS_BASIC')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s145) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'seat is already assigned'
+        $r.Text | Should -Not -Match 'would free the full Standard cost'
+    }
+
+    It '271 notes the already-assigned Basic seat on its right-size closing' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'M365_BUSINESS_BASIC')
+        $ctx.ActivatedPlatforms = ''
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-40).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s271) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'seat is already assigned'
+        $r.Text | Should -Match 'rather than acquiring a new Basic seat'
+        # cubic r4 P2 (conf 10): co-held Basic overlap demotes to Review, and the freed-cost
+        # disclosure sums the matched Apps-bearing SKUs' price -- SPE_E3 is priced here.
+        $r.Confidence | Should -Be 'Review'
+        $r.Text | Should -Match 'would free'
+    }
+
+    It '271 gives no co-held note for a no-Teams Basic seat (variant consistency with 145, cubic r1 P1)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
+        $ctx.ActivatedPlatforms = ''
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-40).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s271) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Not -Match 'seat is already assigned'
+    }
+
+    It '271 names a no-Teams Basic when another retained SKU still supplies TEAMS1 (cubic r5)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'Microsoft_Teams_EEA_New', 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
+        $ctx.ActivatedPlatforms = ''
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-40).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s271) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'seat is already assigned'
+        $r.Confidence | Should -Be 'Review'
+    }
+
+    It '271 notes a co-held no-Teams Basic when no matched subject SKU bundles Teams (cubic r2/r3)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('OFFICESUBSCRIPTION', 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
+        $ctx.ActivatedPlatforms = ''
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-40).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s271) -Context $ctx -TenantContext $script:b3t8
+        $r = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'seat is already assigned'
+    }
+
+    It '271 reconciles with a co-fired 070 DUPLICATE on the same Basic seat (chained call, cubic r1 F7)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'M365_BUSINESS_BASIC')
+        $ctx.ActivatedPlatforms = ''
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-40).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $results = Invoke-Scenarios -Scenarios @($script:b3s070, $script:b3s271) -Context $ctx -TenantContext $script:b3t8
+        ($results | Where-Object { $_.Tag -eq 'DUPLICATE' }) | Should -Not -BeNullOrEmpty -Because '070 must flag the co-held Basic for the reconciliation variant to be provable'
+        $r = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'flagged as redundant by the duplicate-license assessment'
+        # cubic r4 P1 (conf 10): reworded to present the two cards as alternative resolutions
+        # of the same overlap rather than directing removal of both licenses -- both phrases
+        # are present in the new string, so both pins stay.
+        $r.Text | Should -Match 'alternative resolutions of the same overlap'
+    }
+
+    It '145 defers when 070 already claimed the Standard seat itself (cubic r4 P1)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB', 'M365_BUSINESS_STANDARD')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s070, $script:b3s145) -Context $ctx -TenantContext $script:b3t8
+        ($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }) | Should -Not -BeNullOrEmpty -Because '070 must actually claim the Standard seat for this test to prove anything (SPB SuiteIncludes covers all of M365_BUSINESS_STANDARD)'
+        ($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }) | Should -BeNullOrEmpty -Because '070 already books the full Standard cost -- a downgrade delta on the same seat would double-claim'
+        ($results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' }) | Should -BeNullOrEmpty
     }
 }

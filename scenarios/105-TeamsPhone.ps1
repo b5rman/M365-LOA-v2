@@ -77,8 +77,30 @@
             $dormancyNote = if ($dormancyCoFired) {
                 " This account also carries an activity-status finding -- before any license reclaim, confirm whether a Teams Phone number is assigned and serves a shared or resource line."
             } else { "" }
+
+            # Batch 3 Item 3: the tool holds the answer to "is a PSTN route configured?" --
+            # $tenant.PstnCallProfile. Answer it instead of asking the customer. RC2: only
+            # when the PstnData token is present; the ctx.TeamsCalls VoIP figure is NOT PSTN
+            # evidence and must never back this claim (RC6 ord-30; see :100-104 below).
+            # Whole-branch review fix: getPstnCalls does NOT include Direct Routing traffic
+            # (separate getDirectRoutingCalls log, verified vs Learn) -- the note must never
+            # attribute or deny Direct Routing usage from this data.
+            # Base-rec-local names; the CALLING_PLAN_SHELFWARE block below keeps its own copy.
+            $tpPstnAvailable = $tenant -and ($tenant.AvailableData -contains 'PstnData') -and $tenant.ContainsKey('PstnCallProfile')
+            $tpRouteNote = ""
+            if ($tpPstnAvailable) {
+                $tpProfile = if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $tenant.PstnCallProfile[$ctx.UPN] } else { $null }
+                $tpCallCount = if ($tpProfile) { [int]$tpProfile.Total } else { 0 }
+                $tpWindow = if ($tenant.ContainsKey('PstnWindowDays')) { $tenant.PstnWindowDays } else { 90 }
+                $tpRouteNote = if ($tpCallCount -gt 0) {
+                    " PSTN route check: $tpCallCount PSTN call record$(if ($tpCallCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days -- PSTN usage is demonstrably present. Note this log aggregates Calling Plan, Operator Connect, and Teams Phone Mobile calls plus Audio Conferencing dial-in/out (conferencing rows alone do not prove a phone route is configured); Direct Routing calls are logged separately and are not counted here."
+                } else {
+                    " PSTN route check: 0 PSTN call records for this user in the last $tpWindow days in Microsoft's PSTN call log (Calling Plan / Operator Connect / Teams Phone Mobile). Direct Routing calls are not captured by this log -- if Direct Routing is in use, confirm with the Teams administrator; otherwise there is no evidence a PSTN route is in use."
+                }
+            }
+
             $rec = [Recommendation]::new()
-            $rec.Text = "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator.$dormancyNote"
+            $rec.Text = "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator.$tpRouteNote$dormancyNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }

@@ -45,6 +45,11 @@
 
         if (-not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile)) {
             $stdSku   = ($ctx.SkuList | Where-Object { $_ -in $businessStandardSkus } | Select-Object -First 1)
+            # cubic r4 P1 (single-claimant, PR #49 convention): when 070 already claimed
+            # the Standard seat itself (covered by a bigger co-held suite), its full-cost
+            # removal claim owns this seat -- a downgrade delta here would double-book the
+            # euros and contradict the duplicate finding's advice.
+            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $stdSku) { return $null }
             # RC4: a no-Teams (EEA-unbundled) Business Standard holder must be downgraded to
             # no-Teams Business Basic, not the with-Teams O365_BUSINESS_ESSENTIALS.
             $noTeamsStd = $tenant.SkuData.BusinessStandardNoTeamsSkus
@@ -52,6 +57,28 @@
             $basicSku = if ($isNoTeams) { 'Microsoft_365_Business_Basic_EEA_(no_Teams)' } else { 'O365_BUSINESS_ESSENTIALS' }
             $stdPrice = Get-SkuMonthlyPrice $stdSku
             $basicPrice = Get-SkuMonthlyPrice $basicSku
+
+            # Batch 3 Item 12 + cubic r1 P1 + r2: co-held Basic detection runs BEFORE the
+            # price guard so the unpriced (BIZ_BASIC_REVIEW) path carries the note too.
+            # Variant rule (r2, asymmetric): a with-Teams Basic is a superset and is a
+            # valid retained seat for BOTH Standard variants; a no-Teams Basic is only
+            # valid under a no-Teams Standard (naming it under a with-Teams Standard
+            # would silently drop the Teams entitlement -- that case gets NO note).
+            $bdBizBasicWithTeams = @('O365_BUSINESS_ESSENTIALS', 'SMB_BUSINESS_ESSENTIALS', 'M365_BUSINESS_BASIC')
+            $bdBizBasicNoTeams   = @('Microsoft_365_Business_Basic_(no Teams)', 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
+            $bdVariantBasics = if ($isNoTeams) { $bdBizBasicNoTeams + $bdBizBasicWithTeams } else { $bdBizBasicWithTeams }
+            $bdHeldBasic = @($ctx.SkuList | Where-Object { $_ -in $bdVariantBasics }) | Select-Object -First 1
+            # cubic r2 (third-suite case): 070's DUPLICATE claim may attribute the Basic to
+            # a bigger co-held suite (e.g. SPB), in which case the Basic seat itself may be
+            # the one to remove -- stay neutral about retention and point at the covering
+            # finding instead of assuming a Standard/Basic-only overlap.
+            $bdCoHeldCore = if ($bdHeldBasic) {
+                if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $bdHeldBasic) {
+                    " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned to this user and is separately flagged as redundant by the duplicate-license assessment -- review that finding's covering license before choosing this route, as it may indicate the Basic seat should also be removed rather than retained. If the existing Basic seat is retained, the practical action is removing the Standard seat rather than acquiring another Basic seat."
+                } else {
+                    " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned to this user -- if this downgrade route is chosen, the practical action is removing the Standard seat, not acquiring a new Basic seat."
+                }
+            } else { "" }
 
             # RC6 ord 52: ctx.UsesDesktop reflects only the 5 Office desktop apps
             # (Outlook/Word/Excel/PowerPoint/OneNote) -- it says nothing about the Teams
@@ -75,13 +102,18 @@
             if ($stdPrice -le 0 -or $basicPrice -le 0) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BIZ_BASIC_REVIEW'
-                $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) and $desktopNote. A downgrade to $(Resolve-SkuFriendlyName $basicSku) may be worth considering, but this suite is not in the price catalogue -- review the price delta once current pricing is confirmed.$teamsDesktopNote"
+                $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) and $desktopNote. A downgrade to $(Resolve-SkuFriendlyName $basicSku) may be worth considering, but this suite is not in the price catalogue -- review the price delta once current pricing is confirmed.$teamsDesktopNote$bdCoHeldCore"
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 return $rec
             }
             $savings = [math]::Round($stdPrice - $basicPrice, 2)
             if ($savings -le 0) { return $null }
             $annSavings = [math]::Round($savings * 12, 2)
+
+            # Whole-branch review fix: Savings books the conservative delta; the full
+            # Standard cost is disclosed in prose (both-options pattern, 095/150).
+            $bdStdAnnual = [math]::Round($stdPrice * 12, 2)
+            $coHeldBasicNote = if ($bdCoHeldCore) { "$bdCoHeldCore The savings figure above is the conservative Standard-to-Basic delta; removing the Standard seat outright while keeping the already-assigned Basic seat would free the full Standard cost ($([char]0x20AC)$($bdStdAnnual.ToString('N2'))/yr)." } else { "" }
 
             # Activity volume context
             $bdActParts = [System.Collections.Generic.List[string]]::new()
@@ -91,7 +123,7 @@
             $bdActNote = if ($bdActParts.Count -gt 0) { " Activity: $($bdActParts -join ', ')." } else { "" }
 
             $rec = [Recommendation]::new()
-            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$securityForkNote"
+            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$securityForkNote$coHeldBasicNote"
             $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
             return $rec
         }

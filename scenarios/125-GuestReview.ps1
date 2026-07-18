@@ -1,7 +1,7 @@
 # 125-GuestReview.ps1 - Guest user with paid license
 # Enhanced: checks CA/MDO coverage, calculates cheaper alternative stack,
 # and shows potential savings from downgrading to minimum required licenses.
-# Guest users rarely have mailboxes — the main dependency is CA/MDO policy scope.
+# Guest users rarely have mailboxes -- the main dependency is CA/MDO policy scope.
 @{
     Tag = 'GUEST_REVIEW'; Category = 'Guest Account Review'; Tier = 1; Confidence = 'High'; Priority = 125
     DependsOn = @()
@@ -66,7 +66,7 @@
         $rec = [Recommendation]::new()
 
         if ($hasCA -or $hasMDO -or $hasMailbox) {
-            # Guest has dependencies — calculate cheaper alternative stack.
+            # Guest has dependencies -- calculate cheaper alternative stack.
             # Only include components the guest does NOT already have via current license,
             # otherwise the "swap to" total is fictitious and overstates savings.
             [decimal]$altMonthly = 0
@@ -154,6 +154,15 @@
             if ($ctx.TeamsTotal -gt 0) { [void]$activityParts.Add("$($ctx.TeamsTotal) Teams actions") }
             if ($ctx.ODTotal -gt 0)    { [void]$activityParts.Add("$($ctx.ODTotal) OneDrive actions") }
             if ($ctx.SPTotal -gt 0)    { [void]$activityParts.Add("$($ctx.SPTotal) SharePoint actions") }
+            # Batch 3 Item 7: HasAnyActivity also trips on platform-usage booleans -- when the
+            # counters are all zero, name the platform signal that fired instead of rendering
+            # a bare "shows activity" (cascade precedent: 271-NeverActivated.ps1:88-98).
+            if ($activityParts.Count -eq 0) {
+                if ($ctx.UsesWeb -and $ctx.WebApps.Count -gt 0)             { [void]$activityParts.Add("Office web apps: $($ctx.WebApps -join ', ')") }
+                elseif ($ctx.UsesDesktop -and $ctx.DesktopApps.Count -gt 0) { [void]$activityParts.Add("Office desktop apps: $($ctx.DesktopApps -join ', ')") }
+                elseif ($ctx.UsesMobile -and $ctx.MobileApps.Count -gt 0)   { [void]$activityParts.Add("Office mobile apps: $($ctx.MobileApps -join ', ')") }
+                elseif (($ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile) -and $ctx.TeamsPlatStr) { [void]$activityParts.Add("Teams client platforms: $($ctx.TeamsPlatStr)") }
+            }
             $activityClause = if ($ctx.HasAnyActivity) {
                 $partsStr = if ($activityParts.Count -gt 0) { " ($($activityParts -join ', '))" } else { "" }
                 "This guest holds $($ctx.LicenseFriendly) and shows activity in the period$partsStr -- review what that access is used for before treating the license as removable. "

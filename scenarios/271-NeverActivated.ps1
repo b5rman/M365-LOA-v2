@@ -23,7 +23,8 @@
             'ENTERPRISEPACK','ENTERPRISEPREMIUM','OFFICESUBSCRIPTION',
             'O365_BUSINESS_PREMIUM','SPB','SMB_BUSINESS','O365_BUSINESS',
             'SMB_BUSINESS_PREMIUM','M365_BUSINESS_STANDARD')
-        $hasAppsSku = @($ctx.SkuList | Where-Object { $_ -in $appsSkus }).Count -gt 0
+        $naMatchedAppsSkus = @($ctx.SkuList | Where-Object { $_ -in $appsSkus })
+        $hasAppsSku = $naMatchedAppsSkus.Count -gt 0
         if (-not $hasAppsSku) { return $null }
 
         # Core condition: zero activations on any platform
@@ -107,10 +108,57 @@
             " Verify the user has another route to Office (Cloud PC, Citrix, or any web/mobile usage outside the report window) before any change."
         }
 
+        # Batch 3 Item 12 (271 variant): the closing proposes "E1 or Business Basic" --
+        # if a Basic-family seat is already held, right-sizing means removing this
+        # desktop-bearing seat, not acquiring a new Basic one.
+        # cubic r2/r3 + r5: with-Teams Basics are always safe to name (never reduce the
+        # Teams position); no-Teams Basics are named when removing the matched desktop-
+        # bearing SKU(s) leaves the Teams position untouched -- either because no matched
+        # subject bundles Teams, or because another RETAINED SKU still supplies TEAMS1
+        # (direct, via SkuCoverageAliases, or bundled in a retained suite -- the same
+        # retained-base check Helpers' Get-TeamsDependentAddonNote uses).
+        $naSuiteIncludes = $tenant.SkuData.SuiteIncludes
+        $naCovAliases = if ($tenant.SkuData.ContainsKey('SkuCoverageAliases')) { $tenant.SkuData.SkuCoverageAliases } else { @{} }
+        $naSubjectBundlesTeams = @($naMatchedAppsSkus | Where-Object { $naSuiteIncludes.ContainsKey($_) -and $naSuiteIncludes[$_] -contains 'TEAMS1' }).Count -gt 0
+        $naTeamsRetained = $false
+        foreach ($naOther in @($ctx.SkuList | Where-Object { $_ -notin $naMatchedAppsSkus })) {
+            $naCanonical = if ($naCovAliases.ContainsKey($naOther)) { $naCovAliases[$naOther] } else { $null }
+            if ($naOther -eq 'TEAMS1' -or $naCanonical -eq 'TEAMS1') { $naTeamsRetained = $true; break }
+            if ($naSuiteIncludes.ContainsKey($naOther) -and (@($naSuiteIncludes[$naOther]) -contains 'TEAMS1')) { $naTeamsRetained = $true; break }
+        }
+        $naBizBasicSkus = @('O365_BUSINESS_ESSENTIALS', 'SMB_BUSINESS_ESSENTIALS', 'M365_BUSINESS_BASIC')
+        if (-not $naSubjectBundlesTeams -or $naTeamsRetained) { $naBizBasicSkus += @('Microsoft_365_Business_Basic_(no Teams)', 'Microsoft_365_Business_Basic_EEA_(no_Teams)') }
+        $naHeldBasic = @($ctx.SkuList | Where-Object { $_ -in $naBizBasicSkus }) | Select-Object -First 1
+
+        # cubic r4 P2 (conf 10): freed-cost disclosure for the co-held-Basic branches below --
+        # summed monthly price of the matched Apps-bearing SKUs, priced-only (price-guard
+        # convention: omit the sentence rather than render a zero/garbage figure). Mirrors
+        # 070-DuplicateDetection's own foreach-accumulator idiom rather than Measure-Object,
+        # to keep the running total a real [decimal] end to end.
+        [decimal]$naAppsMonthly = 0
+        foreach ($naAppSku in $naMatchedAppsSkus) { $naAppsMonthly += Get-SkuMonthlyPrice $naAppSku }
+        $naAppsAnnual = [math]::Round($naAppsMonthly * 12, 2)
+        $naFreedCostNote = if ($naAppsMonthly -gt 0) {
+            " Removing the desktop-bearing seat$(if ($naMatchedAppsSkus.Count -gt 1) { 's' }) would free $([char]0x20AC)$([math]::Round($naAppsAnnual, 2).ToString('N2'))/yr, and no new Basic purchase is needed since one is already assigned."
+        } else { "" }
+
+        $naCoHeldNote = if ($naHeldBasic) {
+            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $naHeldBasic) {
+                # cubic r4 P1 (conf 10): applying both cards as written would have removed
+                # BOTH licenses (this card directed removing the desktop-bearing seat while
+                # the duplicate-license card separately claims the Basic seat) -- reworded to
+                # present the two findings as alternative resolutions of the same overlap,
+                # not additive actions.
+                " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user and is separately flagged as redundant by the duplicate-license assessment -- these are alternative resolutions of the same overlap, not additive actions: review that finding's covering license first, as it may indicate the Basic seat is the one to remove. If the existing Basic seat is retained, right-sizing here means removing this desktop-bearing seat rather than acquiring another Basic seat.$naFreedCostNote"
+            } else {
+                " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user -- right-sizing here means removing this desktop-bearing seat rather than acquiring a new Basic seat.$naFreedCostNote"
+            }
+        } else { "" }
+
         $closingText = if ($tradeoffs.Count -gt 0) {
-            " Right-size candidate: E1 or Business Basic (web apps only). Trade-offs vs. that target: $($tradeoffs -join '; ').$verifyClause"
+            " Right-size candidate: E1 or Business Basic (web apps only). Trade-offs vs. that target: $($tradeoffs -join '; ').$verifyClause$naCoHeldNote"
         } else {
-            " Right-size candidate: E1 or Business Basic, if desktop apps are not needed.$verifyClause"
+            " Right-size candidate: E1 or Business Basic, if desktop apps are not needed.$verifyClause$naCoHeldNote"
         }
 
         $rec = [Recommendation]::new()
@@ -120,6 +168,9 @@
         $rec.Savings    = 0
         $rec.Confidence = 'Medium'
         $rec.Tier       = 2
+        # cubic r4 P2 (conf 10): a co-held Basic seat is an overlap a human must resolve --
+        # set AFTER the base Confidence assignment so it overrides only on this path.
+        if ($naHeldBasic) { $rec.Confidence = 'Review' }
         return $rec
     }
 }

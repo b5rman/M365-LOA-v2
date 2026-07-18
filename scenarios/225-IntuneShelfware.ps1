@@ -48,7 +48,66 @@
                 } else {
                     'Entra ID P1 (Conditional Access) and Azure Information Protection P1'
                 }
-                $rec.Text = "User holds $emsName but has 0 enrolled devices, so its Intune (MDM/MAM) workload appears unused. $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite would strip that identity and information-protection coverage too, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim."
+                # Batch 3 Item 11d: EffectiveSkuSet cannot answer "independently supplied" -- it
+                # conflates this suite's own contribution. Check the OTHER held SKUs' direct
+                # identity / SuiteIncludes for the two workloads the strip-warning cites.
+                $isOtherSkus = @($ctx.SkuList | Where-Object { $_ -ne $matchedEmsSuite[0] })
+                $isSuiteIncludes = $tenant.SkuData.SuiteIncludes
+                # cubic r1 F13: resolve other-held SKUs through PlanCapabilityAliases (same hop
+                # idiom as Get-TenantFamilyInfo) and treat AAD_PREMIUM_P2 as satisfying the
+                # Entra ID P1 capability (P2 is a superset of P1).
+                $isAliases = if ($tenant.SkuData.ContainsKey('PlanCapabilityAliases')) { $tenant.SkuData.PlanCapabilityAliases } else { @{} }
+                # cubic r4 P2: a provider SKU whose relevant service plan is per-user disabled
+                # does not actually supply the coverage -- mirrors 070-DuplicateDetection's own
+                # UserDisabledPlansMap idiom exactly (UPN -> flat set of disabled plan ids,
+                # not UPN -> SKU -> plans, so there is no reliable per-SKU attribution to gate
+                # a direct-identity hit on; only the SuiteIncludes-based hit below is gated).
+                $isUserDisabled = if ($tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+                $isIndependent = @()
+                foreach ($isCap in @(
+                    @{ Ids = @('AAD_PREMIUM_P2', 'AAD_PREMIUM'); Label = 'Entra ID P1' },
+                    @{ Ids = @('RIGHTSMANAGEMENT'); Label = 'Azure Information Protection P1' })) {
+                    $isProvider = $null; $isMatchedId = $null
+                    foreach ($isSku in $isOtherSkus) {
+                        $isResolved = if ($isAliases.ContainsKey($isSku)) { $isAliases[$isSku] } else { $isSku }
+                        $isHit = @($isCap.Ids | Where-Object {
+                            # cubic r5: a positive survival claim must not stand when the
+                            # plan is flagged disabled in the user's assignments -- gate the
+                            # direct-identity hit on the flat disabled set too (the same
+                            # conservative reading UserContext's EffectiveSkuSet applies).
+                            if ($_ -eq $isResolved) { return -not ($isUserDisabled -and $isUserDisabled.Contains($_)) }
+                            if ($isSuiteIncludes.ContainsKey($isResolved) -and $isSuiteIncludes[$isResolved] -contains $_) {
+                                return -not ($isUserDisabled -and $isUserDisabled.Contains($_))
+                            }
+                            return $false
+                        }) | Select-Object -First 1
+                        if ($isHit) { $isProvider = $isSku; $isMatchedId = $isHit; break }
+                    }
+                    if ($isProvider) {
+                        # cubic r3: a P2 match supersedes P1 -- say so, or the card leaves
+                        # P2 looking unchecked while crediting only P1.
+                        $isLabel = if ($isMatchedId -eq 'AAD_PREMIUM_P2') { 'Entra ID P1 and P2' } else { $isCap.Label }
+                        $isIndependent += "$isLabel (via $(Resolve-SkuFriendlyName $isProvider))"
+                    }
+                }
+                # cubic r1 F15 + r2: the closing must match what was actually checked. EMS E5
+                # names workloads beyond the two capabilities verified here, so its remainder is
+                # genuinely "not individually checked" -- but EMS E3 names EXACTLY the two
+                # checked capabilities, so with both verified nothing named remains unchecked,
+                # and with one verified the other is a known (checked) loss, not an unknown.
+                $isSurvivesNote = if ($isIndependent.Count -gt 0) {
+                    $isClosing = if ($matchedEmsSuite[0] -eq 'EMSPREMIUM') {
+                        "; the remaining bundled workloads named above were not individually checked for independent coverage and may still be affected"
+                    } elseif ($isIndependent.Count -ge 2) {
+                        " -- that accounts for both workloads named above"
+                    } else {
+                        "; the other workload named above has no independently-held replacement detected and would still be affected"
+                    }
+                    " Note: not all of that coverage would be lost -- $($isIndependent -join ' and ') would survive removal of the suite, as other held licenses supply $(if ($isIndependent.Count -eq 1) { 'that workload' } else { 'those workloads' }) independently$isClosing."
+                } else { "" }
+                # cubic r1 F14: the lead clause is conditional on whether any coverage survives.
+                $isStripClause = if ($isIndependent.Count -gt 0) { 'would strip the parts of that coverage not supplied by other held licenses' } else { 'would strip that identity and information-protection coverage too' }
+                $rec.Text = "User holds $emsName but has 0 enrolled devices, so its Intune (MDM/MAM) workload appears unused. $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite $isStripClause, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim.$isSurvivesNote"
             } else {
                 $rec.Text = "User holds a standalone Intune license but has 0 enrolled devices. The MDM/MAM capability is entirely unused -- removing the standalone license or enrolling devices may be worth considering."
             }
