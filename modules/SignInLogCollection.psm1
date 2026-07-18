@@ -171,7 +171,12 @@ function Get-SignInLogData {
     foreach ($upn in $toQuery) {
         $upnEsc = $upn -replace "'", "''"
         $filter = "userPrincipalName eq '$upnEsc' and signInEventTypes/any(t: t eq 'nonInteractiveUser') and createdDateTime ge $fromIso"
-        $uri = "$BaseUri/auditLogs/signIns?`$filter=$filter&`$select=appDisplayName,deviceDetail,ipAddress,clientAppUsed,createdDateTime&`$top=100"
+        # cubic r1 (F6): guest UPNs contain '#' (e.g. user_domain.com#EXT#@tenant...), and '#'
+        # starts a URI fragment -- spliced in raw, it truncates the query string and would
+        # soft-fail the whole collection on the very first candidate. URL-encode the filter
+        # VALUE only; $select and $top are literal query-string syntax and stay unencoded.
+        $filterEsc = [uri]::EscapeDataString($filter)
+        $uri = "$BaseUri/auditLogs/signIns?`$filter=$filterEsc&`$select=appDisplayName,deviceDetail,ipAddress,clientAppUsed,createdDateTime&`$top=100"
         try {
             $rows = [System.Collections.Generic.List[object]]::new()
             $page = 0

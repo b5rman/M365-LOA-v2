@@ -87,8 +87,32 @@
         # authenticates against it would break the automation). The conversion option
         # stays visible in prose as the secondary route when the receive-only shape holds.
         if ($ctx.NiSignatureVerdict -eq 'Automation') {
-            $patternNote = if ($isServiceAccountByPattern) { " The account also matches a service-account naming pattern." } else { "" }
-            $rcvNote = if ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and -not $ctx.IsLitigationHold) {
+            # RC-F7 (cubic r1): mirror the file's existing $patternSignal idiom below -- a
+            # role match (Directory Synchronization Accounts) is not a "naming pattern", so
+            # the corroboration sentence must not claim one when the role is what matched.
+            $patternNote = if (-not $isServiceAccountByPattern) {
+                ""
+            } elseif ($ctx.AdminRoles -match 'Directory Synchronization Accounts') {
+                " The account also holds the Directory Synchronization Accounts role."
+            } else {
+                " The account also matches a service-account naming pattern."
+            }
+            # RC-F3 (cubic r1): this gate was far looser than the established receive-only
+            # eligibility shape used elsewhere in this file and in 040 -- it could suggest a
+            # free shared-mailbox conversion for accounts with Teams/OneDrive/SharePoint/app
+            # activity, non-UserMailbox types, admins, archived mailboxes, or mailboxes at/over
+            # the 50 GB unlicensed cap, none of which actually qualify. Mirror the established
+            # shape + blockers inline ($isReceiveOnlyShape below is computed later in a branch
+            # this early-return never reaches).
+            $rcvEligible = ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and
+                            $ctx.TeamsTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
+                            -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
+                            $ctx.MailboxType -eq 'UserMailbox' -and
+                            -not $ctx.IsAdmin -and
+                            -not $ctx.IsLitigationHold -and
+                            -not ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') -and
+                            [decimal]$ctx.MailboxSizeMB -lt 51200)
+            $rcvNote = if ($rcvEligible) {
                 " If the mail flow itself must continue after the automation is migrated, conversion to a shared mailbox (free under 50 GB) is the secondary option to consider."
             } else { "" }
             # Litigation-hold guard (mirrors 040-Dormant's RC3 convention): this branch was

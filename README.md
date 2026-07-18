@@ -190,7 +190,7 @@ by UPN and generates per-user assessments.
 | # | Check | Description |
 |---|-------|-------------|
 | 123 | **Dormant account** | User has not signed in interactively for more than the configured threshold (default 30 days) — license may be wasted |
-| 124 | **Automation account (dormant admin)** | Admin has no interactive sign-in but has recent non-interactive (API/service) sign-in — this is a service/automation account, not truly dormant. Where the profiled non-interactive sign-in log confirms an automation signature (steady traffic, narrow app set, no registered device), the assessment carries the observed sign-in profile as evidence |
+| 124 | **Automation account (dormant admin)** | Admin has no interactive sign-in but has recent non-interactive (API/service) sign-in — this is a service/automation account, not truly dormant. Where the profiled non-interactive sign-in log confirms an automation signature (steady traffic, narrow app set, no device ID on the observed sign-ins), the assessment carries the observed sign-in profile as evidence |
 | 125 | **Automation account (non-admin)** | Non-admin user has no interactive sign-in but has recent non-interactive sign-in — likely a service or automation account. A profiled automation signature from the non-interactive sign-in log is quoted as direct evidence when available; a user-device signature (device-bound or app-diverse) suppresses this finding in favor of Dormant instead |
 | 126 | **Automation account (UPN/role pattern)** | Account identified as infrastructure/sync by Directory Sync role or UPN pattern (sync_*, adsync*, svc_*, service_*) — consider converting to Workload Identity |
 | 127 | **Dormant admin risk** | Admin account with no sign-in at all (interactive or non-interactive) — security risk and potential license waste |
@@ -470,6 +470,13 @@ M365-MakeXLS.ps1             (reads CSVs → regenerate XLSX without re-running 
 Runtime is dominated by Graph report downloads and Exchange Online queries. License
 processing is done entirely in-memory with no per-user API calls.
 
+Non-interactive sign-in log profiling (for the Automation Account and Dormant assessments)
+adds a per-candidate Graph query -- up to 300 candidate accounts, up to 3 pages each,
+issued sequentially -- so it adds time proportional to how many stale-but-token-refreshing
+accounts the tenant has. On tenants with a large qualifying population this can add a few
+minutes to the run; tenants below the cap, or without Entra ID P1/P2, see little to no
+added time (profiling soft-fails gracefully when the license or consent is missing).
+
 ## Updating SKU Data
 
 `M365SkuData.json` is the single source of truth for SKU reference data: friendly names,
@@ -562,8 +569,8 @@ assessments previously relied on alone:
   interactive sign-in is stale or absent but whose non-interactive sign-in is recent, profiles
   the last 7 days of non-interactive sign-in events (beta `auditLogs/signIns` endpoint, capped
   per user) and classifies the signature: steady traffic, a narrow set of client apps, and no
-  registered device is consistent with unattended automation; device-bound or app-diverse
-  traffic is consistent with a user's own device refreshing tokens in the background.
+  device ID on the observed sign-ins is consistent with unattended automation; device-bound or
+  app-diverse traffic is consistent with a user's own device refreshing tokens in the background.
 - **Never Signed In (030) / Dormant (040)** now read the classified verdict as evidence: an
   automation signature fires the Automation Account assessment directly and quotes the
   observed sign-in profile in the finding text; a user-device signature suppresses the

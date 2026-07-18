@@ -287,10 +287,34 @@ Describe 'Get-SignInLogData' {
         Mock Write-Host -ModuleName SignInLogCollection {}
         $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
         Get-SignInLogData -CandidateUpns @("o'brien@contoso.com") -Now $now -LookbackDays 7 | Out-Null
-        $script:capturedUri | Should -Match "o''brien"
-        $script:capturedUri | Should -Match "signInEventTypes/any\(t: t eq 'nonInteractiveUser'\)"
-        $script:capturedUri | Should -Match 'createdDateTime ge 2026-07-11T12:00:00Z'
+        # cubic r1 (F6): the $filter query-string VALUE is now URL-encoded ([uri]::EscapeDataString),
+        # so assert against the decoded filter value rather than raw substrings -- this stays
+        # meaningful (and readable) regardless of how the encoder escapes individual characters.
+        $script:capturedUri | Should -Match '^https://graph\.microsoft\.com/beta/auditLogs/signIns\?\$filter='
+        $filterMatch = [regex]::Match($script:capturedUri, '\$filter=([^&]+)&')
+        $filterMatch.Success | Should -BeTrue
+        $decodedFilter = [uri]::UnescapeDataString($filterMatch.Groups[1].Value)
+        $decodedFilter | Should -Match "o''brien"
+        $decodedFilter | Should -Match "signInEventTypes/any\(t: t eq 'nonInteractiveUser'\)"
+        $decodedFilter | Should -Match 'createdDateTime ge 2026-07-11T12:00:00Z'
         $script:capturedUri | Should -Match '\$select='
+    }
+
+    It 'Encodes a guest UPN containing #EXT# so the fragment-breaking char never appears raw in the URI' {
+        $script:capturedUri = $null
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { param($Method, $Uri) $script:capturedUri = $Uri; @{ value = @() } }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        Get-SignInLogData -CandidateUpns @('guest_external.com#EXT#@contoso.onmicrosoft.com') | Out-Null
+        $script:capturedUri | Should -Not -BeNullOrEmpty
+        # A raw '#' after the path would be interpreted as the start of a URI fragment,
+        # silently truncating the query string -- assert none survives unencoded.
+        $pathAndQuery = $script:capturedUri
+        $pathAndQuery.Contains('#') | Should -BeFalse
+        $filterMatch = [regex]::Match($script:capturedUri, '\$filter=([^&]+)&')
+        $filterMatch.Success | Should -BeTrue
+        $decodedFilter = [uri]::UnescapeDataString($filterMatch.Groups[1].Value)
+        $decodedFilter | Should -Match ([regex]::Escape('guest_external.com#EXT#@contoso.onmicrosoft.com'))
     }
 
     It 'A candidate with zero rows in the window still gets an Inconclusive assessment (present in the map)' {

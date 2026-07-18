@@ -263,7 +263,7 @@
                 $rec2.Tier       = 1
             }
             $results.Add($rec2)
-        } elseif (-not $hasSubTag -and $isServiceAccountByPattern -and -not $ctx.HasAnyActivity) {
+        } elseif (-not $hasSubTag -and $isServiceAccountByPattern -and -not $ctx.HasAnyActivity -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
             $hasSubTag = $true
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             $rec2 = [Recommendation]::new()

@@ -95,7 +95,9 @@ $_requiredCtxProps = @(
     'ManagedDeviceStaleCount',
     'ManagedDeviceNeverSyncedCount',
     'AccountCreatedDate',
-    'DaysSinceAccountCreated'
+    'DaysSinceAccountCreated',
+    'NiSignatureVerdict',
+    'NiEvidence'
 )
 $_probe = [UserContext]::new()
 $_missing = @($_requiredCtxProps | Where-Object { -not $_probe.PSObject.Properties[$_] })
