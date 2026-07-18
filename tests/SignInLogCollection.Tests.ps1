@@ -436,6 +436,30 @@ Describe 'Get-SignInLogData' {
         @($script:callLog) | Should -Be @('reset', 'request', 'reset', 'request')
     }
 
+    It 'Re-syncs the pacing clock from Invoke-GraphWithRetry''s LastAttemptStopwatch ref, not the pre-call timestamp (cubic finding)' {
+        # Simulates Invoke-GraphWithRetry reporting (via the ref it writes to internally)
+        # that its own last attempt already satisfies the pacing floor several times over
+        # -- e.g. because it retried internally and the retry waits alone consumed more
+        # than MinRequestIntervalMs. If Get-SignInLogData reads this back correctly, the
+        # NEXT request needs zero additional sleep. If it instead trusted its own pre-call
+        # "now" timestamp (the gap cubic caught), that timestamp is only microseconds old
+        # in a mocked test, so it would still sleep close to the full interval.
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection {
+            param($Method, $Uri, $MinRetryDelaySeconds, $LastAttemptStopwatch)
+            if ($LastAttemptStopwatch) {
+                $LastAttemptStopwatch.Value = [PSCustomObject]@{ ElapsedMilliseconds = 5000 }
+            }
+            @{ value = @() }
+        }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        Get-SignInLogData -CandidateUpns @('a@x.com', 'b@x.com') | Out-Null
+        # Candidate A is never paced (first request of the whole run); candidate B would
+        # need zero additional sleep too IF the sync worked, since the ref-reported
+        # "5000ms elapsed" already exceeds the 2200ms default floor.
+        Should -Invoke Start-Sleep -ModuleName SignInLogCollection -Times 0 -Exactly
+    }
+
     It 'Reports live progress once per candidate and clears the bar when the run completes' {
         Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
         Mock Write-Log  -ModuleName SignInLogCollection {}

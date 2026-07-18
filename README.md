@@ -523,7 +523,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 23 Pester test files, 2,017 tests
+tests/                                   # 23 Pester test files, 2,022 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -564,7 +564,35 @@ App registration\
 
 ## Version
 
-Current: **v0.9.53**
+Current: **v0.9.54**
+
+### v0.9.54 — Sign-in log pacing survives internal retries too
+
+cubic follow-up on v0.9.53's same-day fix: the pacing clock now correctly marks
+request start, but only accounted for `Invoke-GraphWithRetry`'s single, outermost
+call -- if that function retried internally (a 429/5xx), the true last HTTP attempt
+fired later than the call's own start, so the outer clock could still understate how
+recently a request actually happened and let the next one fire too soon right after
+a retry.
+
+- `Invoke-GraphWithRetry` gained an optional `-LastAttemptStopwatch` `[ref]`
+  parameter (Helpers.psm1, default unset -- no-op for its ~40 other call sites),
+  updated to a fresh marker at the start of *every* internal attempt. By the time the
+  function returns or throws, the ref reflects the most recent attempt, not the
+  first.
+- `SignInLogCollection.psm1` reads this back after each call and re-syncs its outer
+  pacing clock from it, so a request that retried internally is measured from its
+  real last attempt instead of the call's original start.
+- A `[ref]` parameter cannot carry an explicit `= $null` default in PowerShell --
+  the default expression itself is run through the same type-transformation
+  pipeline as a supplied argument, and `$null` cannot transform into a `[ref]`,
+  throwing for every one of the ~40 existing callers that omit the parameter. Caught
+  by running the new tests before assuming they passed; fixed by omitting the
+  default entirely (PowerShell's normal not-supplied-so-`$null` behavior applies
+  without it).
+- Test coverage: 2,017 → 2,022 Pester tests. New regression tests verified
+  meaningful the same way as v0.9.53's: temporarily reverted the fix, confirmed all
+  four new tests failed, restored it.
 
 ### v0.9.53 — Sign-in log pacing clock now marks request start, not finish
 

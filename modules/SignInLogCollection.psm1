@@ -26,7 +26,11 @@
 # marks request START, not finish -- an earlier version reset it AFTER the request
 # completed, so a request's own round-trip time was pure overhead stacked on top of the
 # interval instead of counting toward it, making every run measurably slower than the
-# throttle actually requires.
+# throttle actually requires. cubic then caught a second gap in the same area: if
+# Invoke-GraphWithRetry retries internally, the true last HTTP attempt fires later than
+# this call's own start, so the outer clock (anchored to that start) can understate how
+# recently a request actually fired -- closed via Invoke-GraphWithRetry's new
+# -LastAttemptStopwatch [ref] param, which the outer clock re-syncs from after the call.
 
 function Get-NiCandidateUpns {
     <#
@@ -207,7 +211,10 @@ function Get-SignInLogData {
         and it fires unconditionally before every attempt -- success or failure -- so a
         mid-run failure can never leave it stale. Invoke-GraphWithRetry's own internal
         429/5xx retries are floored at the same interval (-MinRetryDelaySeconds), so a
-        retry the outer pacing can't see doesn't undercut it either.
+        retry the outer pacing can't see doesn't undercut it either; -LastAttemptStopwatch
+        additionally re-syncs the outer clock to the true last internal attempt after the
+        call returns, so a request that DID retry internally doesn't make the next
+        request appear more overdue than it really is.
     #>
     [CmdletBinding()]
     param(
@@ -268,8 +275,17 @@ function Get-SignInLogData {
                 # MinRetryDelaySeconds floors Invoke-GraphWithRetry's OWN internal retries
                 # too (cubic finding) -- its default backoff (2s base) is otherwise invisible
                 # to this outer pacing and can undercut it on a 429/5xx with no or a short
-                # Retry-After header.
-                $resp = Invoke-GraphWithRetry -Method GET -Uri $uri -MinRetryDelaySeconds ($MinRequestIntervalMs / 1000.0)
+                # Retry-After header. LastAttemptStopwatch closes a second cubic finding: if
+                # an internal retry DOES happen, the true last HTTP attempt fires later than
+                # this call's own start (the line above), so re-syncing $paceStopwatch from
+                # the ref after the call keeps the outer clock anchored to the ACTUAL last
+                # attempt instead of understating how recently a request really fired.
+                $lastAttemptRef = [ref]$null
+                try {
+                    $resp = Invoke-GraphWithRetry -Method GET -Uri $uri -MinRetryDelaySeconds ($MinRequestIntervalMs / 1000.0) -LastAttemptStopwatch $lastAttemptRef
+                } finally {
+                    if ($lastAttemptRef.Value) { $paceStopwatch = $lastAttemptRef.Value }
+                }
                 if ($resp -and $resp.value) { foreach ($r in $resp.value) { [void]$rows.Add($r) } }
                 $uri = if ($resp) { $resp.'@odata.nextLink' } else { $null }
             }

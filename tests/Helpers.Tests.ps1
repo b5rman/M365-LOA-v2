@@ -2043,3 +2043,68 @@ Describe 'Invoke-GraphWithRetry -- MinRetryDelaySeconds floor (cubic finding, PR
         Should -Invoke Start-Sleep -ModuleName Helpers -ParameterFilter { $Seconds -eq 2 } -Times 1 -Exactly
     }
 }
+
+Describe 'Invoke-GraphWithRetry -- LastAttemptStopwatch tracks the MOST RECENT attempt (cubic finding, PR #91)' {
+    BeforeAll {
+        # A caller pacing its own OUTER request cadence marks its clock once before
+        # calling this function and expects to read back "when did the real HTTP work
+        # actually last happen" -- if this function retries internally, that's the
+        # LAST attempt, not the first. This mock lets a fake exception carry a
+        # StatusCode/Headers shape without depending on another Describe block's
+        # BeforeAll (kept self-contained rather than relying on execution order).
+        function New-FakeGraphThrottleException2 {
+            param([int]$StatusCode, [int]$RetryAfterSeconds = 0)
+            $headers = [System.Collections.Generic.List[object]]::new()
+            if ($RetryAfterSeconds -gt 0) {
+                $headers.Add([PSCustomObject]@{ Key = 'Retry-After'; Value = @("$RetryAfterSeconds") })
+            }
+            $response = [PSCustomObject]@{ StatusCode = $StatusCode; Headers = $headers }
+            $ex = [System.Exception]::new("Simulated $StatusCode")
+            $ex | Add-Member -MemberType NoteProperty -Name Response -Value $response -Force
+            return $ex
+        }
+    }
+
+    BeforeEach {
+        Mock Start-Sleep -ModuleName Helpers {}
+        Mock Write-Log   -ModuleName Helpers {}
+        Mock Write-Host  -ModuleName Helpers {}
+    }
+
+    It 'Ends on the LAST internal attempt''s marker, not the first, when a retry occurs' {
+        $script:swCall = 0
+        Mock New-RetryAttemptStopwatch -ModuleName Helpers {
+            $script:swCall++
+            [PSCustomObject]@{ AttemptNumber = $script:swCall }
+        }
+        $script:mgCall = 0
+        Mock Invoke-MgGraphRequest -ModuleName Helpers {
+            $script:mgCall++
+            if ($script:mgCall -eq 1) { throw (New-FakeGraphThrottleException2 -StatusCode 503) }
+            return @{ value = @() }
+        }
+        $ref = [ref]$null
+        Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' -LastAttemptStopwatch $ref | Out-Null
+        Should -Invoke New-RetryAttemptStopwatch -ModuleName Helpers -Times 2 -Exactly
+        $ref.Value.AttemptNumber | Should -Be 2
+    }
+
+    It 'Marks the ref even on the single, first attempt when nothing fails' {
+        Mock Invoke-MgGraphRequest -ModuleName Helpers { @{ value = @() } }
+        $ref = [ref]$null
+        Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' -LastAttemptStopwatch $ref | Out-Null
+        $ref.Value | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Marks the ref before the FINAL attempt too, even when that attempt ultimately throws (retries exhausted)' {
+        Mock Invoke-MgGraphRequest -ModuleName Helpers { throw (New-FakeGraphThrottleException2 -StatusCode 503) }
+        $ref = [ref]$null
+        { Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' -MaxRetries 1 -LastAttemptStopwatch $ref } | Should -Throw
+        $ref.Value | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Leaves LastAttemptStopwatch as a no-op when the caller omits it (default $null, every other call site unaffected)' {
+        Mock Invoke-MgGraphRequest -ModuleName Helpers { @{ value = @() } }
+        { Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' } | Should -Not -Throw
+    }
+}
