@@ -235,10 +235,10 @@ Describe 'Review 2026-07 -- all-No-Findings tenant does not crash the workbook (
         $out | Should -Not -BeNullOrEmpty
         Test-Path $out | Should -BeTrue
         $pkg = Open-ExcelPackage -Path $out
-        # No Recommendations sheet is created at all when the pivot is empty (guarded by
+        # No Assessments sheet is created at all when the pivot is empty (guarded by
         # `if ($recPivot.Count -gt 0)`) -- this asserts that guard is reached cleanly,
         # not skipped by a crash.
-        $pkg.Workbook.Worksheets['Recommendations'] | Should -BeNullOrEmpty
+        $pkg.Workbook.Worksheets['Assessments'] | Should -BeNullOrEmpty
         $pkg.Dispose()
     }
 
