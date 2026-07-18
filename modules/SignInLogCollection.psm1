@@ -17,9 +17,12 @@
 # candidates concurrently would blow through that ceiling and trigger 429-retry overhead
 # that costs more than it saves, so this collector paces every individual request (not just
 # once per candidate -- a multi-page candidate's page 2/3 count against the same ceiling)
-# to a deliberate minimum interval instead. A live Write-Progress status bar reports
-# progress across a run, since a 100+ candidate run genuinely takes minutes no matter how
-# the code is written -- Graph itself won't go faster than its own documented limit.
+# to a deliberate minimum interval instead. Invoke-GraphWithRetry's OWN internal retries
+# (on a 429/5xx) are floored at the same interval via -MinRetryDelaySeconds, so a retry
+# invisible to this outer pacing can't undercut it either. A live Write-Progress status
+# bar reports progress across a run, since a 100+ candidate run genuinely takes minutes no
+# matter how the code is written -- Graph itself won't go faster than its own documented
+# limit.
 
 function Get-NiCandidateUpns {
     <#
@@ -197,6 +200,9 @@ function Get-SignInLogData {
         reported live via Write-Progress. The pacing clock resets after every attempt --
         successful or failed -- so a mid-run failure never leaves a stale reference point
         that lets the next real request fire far sooner than MinRequestIntervalMs after it.
+        Invoke-GraphWithRetry's own internal 429/5xx retries are floored at the same
+        interval (-MinRetryDelaySeconds), so a retry the outer pacing can't see doesn't
+        undercut it either.
     #>
     [CmdletBinding()]
     param(
@@ -248,9 +254,12 @@ function Get-SignInLogData {
                 # any failure and the very next real request (often the next candidate,
                 # right after a throttling-flavored error) can fire far sooner than
                 # MinRequestIntervalMs after it, undermining the very pacing this failure
-                # is most likely to need.
+                # is most likely to need. MinRetryDelaySeconds floors Invoke-GraphWithRetry's
+                # OWN internal retries too (cubic finding) -- its default backoff (2s base)
+                # is otherwise invisible to this outer pacing and can undercut it on a 429/5xx
+                # with no or a short Retry-After header.
                 try {
-                    $resp = Invoke-GraphWithRetry -Method GET -Uri $uri
+                    $resp = Invoke-GraphWithRetry -Method GET -Uri $uri -MinRetryDelaySeconds ($MinRequestIntervalMs / 1000.0)
                 } finally {
                     $paceStopwatch = New-PaceStopwatch
                 }

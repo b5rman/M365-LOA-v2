@@ -1981,3 +1981,65 @@ Describe 'Get-AppsForBusinessScaNote (Batch 2 DRY extraction from 190-Arbitrage)
         Get-AppsForBusinessScaNote | Should -Be 'Apps for Business lacks Shared Computer Activation and a few advanced Excel/virtualization features -- verify no RDS/VDI/shared-computer deployment depends on this before downgrading.'
     }
 }
+
+Describe 'Invoke-GraphWithRetry -- MinRetryDelaySeconds floor (cubic finding, PR #90)' {
+    BeforeAll {
+        # SignInLogCollection.psm1's outer per-request pacing can't see INSIDE a single
+        # Invoke-GraphWithRetry call, so its own internal 429/5xx retries (governed only
+        # by this function's exponential/Retry-After backoff) were a gap in that outer
+        # floor. MinRetryDelaySeconds closes it: a caller opts in by passing it, every
+        # other existing call site leaves it at the 0 default (no-op, byte-identical).
+        function New-FakeGraphThrottleException {
+            param([int]$StatusCode, [int]$RetryAfterSeconds = 0)
+            $headers = [System.Collections.Generic.List[object]]::new()
+            if ($RetryAfterSeconds -gt 0) {
+                $headers.Add([PSCustomObject]@{ Key = 'Retry-After'; Value = @("$RetryAfterSeconds") })
+            }
+            $response = [PSCustomObject]@{ StatusCode = $StatusCode; Headers = $headers }
+            $ex = [System.Exception]::new("Simulated $StatusCode")
+            $ex | Add-Member -MemberType NoteProperty -Name Response -Value $response -Force
+            return $ex
+        }
+    }
+
+    BeforeEach {
+        Mock Start-Sleep -ModuleName Helpers {}
+        Mock Write-Log   -ModuleName Helpers {}
+        Mock Write-Host  -ModuleName Helpers {}
+    }
+
+    It 'Floors a short exponential-backoff retry wait (no Retry-After header) up to MinRetryDelaySeconds' {
+        $script:mgCall = 0
+        Mock Invoke-MgGraphRequest -ModuleName Helpers {
+            $script:mgCall++
+            if ($script:mgCall -eq 1) { throw (New-FakeGraphThrottleException -StatusCode 503) }
+            return @{ value = @() }
+        }
+        Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' -MinRetryDelaySeconds 2.2 | Out-Null
+        # Default BaseDelaySeconds=2 computes a 2s first-retry wait with no Retry-After
+        # header; the floor raises it to 2.2s instead of shortening it.
+        Should -Invoke Start-Sleep -ModuleName Helpers -ParameterFilter { $Seconds -ge 2.2 } -Times 1 -Exactly
+    }
+
+    It 'Does not shorten a longer server-directed Retry-After wait' {
+        $script:mgCall = 0
+        Mock Invoke-MgGraphRequest -ModuleName Helpers {
+            $script:mgCall++
+            if ($script:mgCall -eq 1) { throw (New-FakeGraphThrottleException -StatusCode 429 -RetryAfterSeconds 10) }
+            return @{ value = @() }
+        }
+        Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' -MinRetryDelaySeconds 2.2 | Out-Null
+        Should -Invoke Start-Sleep -ModuleName Helpers -ParameterFilter { $Seconds -eq 10 } -Times 1 -Exactly
+    }
+
+    It 'Defaults to 0 (no floor) -- an existing caller that omits the parameter sees unchanged behavior' {
+        $script:mgCall = 0
+        Mock Invoke-MgGraphRequest -ModuleName Helpers {
+            $script:mgCall++
+            if ($script:mgCall -eq 1) { throw (New-FakeGraphThrottleException -StatusCode 503) }
+            return @{ value = @() }
+        }
+        Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' | Out-Null
+        Should -Invoke Start-Sleep -ModuleName Helpers -ParameterFilter { $Seconds -eq 2 } -Times 1 -Exactly
+    }
+}

@@ -140,6 +140,20 @@ function Initialize-LogFile {
 }
 
 function Invoke-GraphWithRetry {
+    <#
+    .SYNOPSIS
+        Calls Invoke-MgGraphRequest with exponential/Retry-After-aware retry on
+        429/5xx.
+    .PARAMETER MinRetryDelaySeconds
+        Optional floor under the computed retry wait (exponential backoff or a
+        server Retry-After header, whichever applies) -- never shortens a longer
+        server-directed wait, only raises a shorter one. Default 0 (no floor,
+        byte-identical to every existing call site). A caller that paces its own
+        OUTER request cadence (e.g. SignInLogCollection.psm1, which targets a
+        signIn-resource-specific Graph throttle tighter than this function's
+        generic default backoff) needs this so an INTERNAL retry -- invisible to
+        that outer pacing -- can't fire sooner than the outer floor allows.
+    #>
     param (
         [string]$Method = "GET",
         [string]$Uri,
@@ -149,7 +163,8 @@ function Invoke-GraphWithRetry {
         [string]$OutputType,
         [hashtable]$Headers,
         [int]$MaxRetries = 5,
-        [int]$BaseDelaySeconds = 2
+        [int]$BaseDelaySeconds = 2,
+        [double]$MinRetryDelaySeconds = 0
     )
     $attempt = 0
     while ($true) {
@@ -179,6 +194,7 @@ function Invoke-GraphWithRetry {
                         }
                     } catch { }
                 }
+                if ($MinRetryDelaySeconds -gt 0) { $retryAfter = [math]::Max($retryAfter, $MinRetryDelaySeconds) }
                 $retryAfter = [math]::Min($retryAfter, 120)
                 Write-Log "Graph API throttled/error ($statusCode) on $Uri - retry $attempt/$MaxRetries in ${retryAfter}s" -Level WARN
                 Write-Host "    Graph API throttled/error ($statusCode) - retry $attempt/$MaxRetries in ${retryAfter}s ..." -ForegroundColor Yellow
