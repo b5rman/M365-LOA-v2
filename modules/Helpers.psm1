@@ -1548,7 +1548,8 @@ function Get-AvailableDataTokens {
         [hashtable]$Lookups,
         [bool]$SignInDataLoaded,
         [hashtable]$ReportLoadStatus,
-        [bool]$PstnDataLoaded
+        [bool]$PstnDataLoaded,
+        [bool]$SignInLogLoaded
     )
     $tokens = [System.Collections.Generic.List[string]]::new()
 
@@ -1629,6 +1630,17 @@ function Get-AvailableDataTokens {
     # 106-PstnCallingPlanRightsize; withheld when CallRecords.Read.All is absent / the call
     # failed, so the scenario is skipped rather than reading missing data as zero calls.
     if ($PstnDataLoaded) { [void]$tokens.Add('PstnData') }
+    # SignInLogDetail comes from SignInLogCollection.Get-SignInLogData (auditLogs/signIns),
+    # NOT Get-GraphReports, so it is passed as a standalone flag rather than read from
+    # ReportLoadStatus. NOT a DependsOn gate (mirrors CopilotData) -- 030-NeverSignedIn and
+    # 040-Dormant keep firing on their pre-existing hedged wording without it; the
+    # token only tells them whether the non-interactive sign-in log profile was actually
+    # measured for a given candidate.
+    if ($SignInLogLoaded) {
+        [void]$tokens.Add('SignInLogDetail')
+    } else {
+        Write-Log "Sign-in log profiling unavailable -- SignInLogDetail withheld (030-NeverSignedIn/040-Dormant keep pre-existing hedged wording rather than an NI-signature verdict)" -Level WARN
+    }
     return ,[string[]]$tokens.ToArray()
 }
 

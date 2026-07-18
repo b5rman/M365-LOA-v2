@@ -54,6 +54,7 @@ $graphPermissions = @(
 
     # Sign-In Activity & Audit Logs (beta endpoint)
     "AuditLog.Read.All",                          # Sign-in activity (last interactive/non-interactive), license assignment states
+    "Directory.Read.All",                         # Required alongside AuditLog.Read.All for auditLogs/signIns queries (Graph checks tenant licensing; intermittent 403 without it)
 
     # Identity & Access Management
     "Policy.Read.All",                            # Conditional Access policies (risk-based CA detection)
@@ -865,6 +866,7 @@ PERMISSIONS GRANTED:
     - Reports.Read.All (11 M365 usage reports)
     - ReportSettings.ReadWrite.All (unhide anonymized UPNs in usage reports)
     - AuditLog.Read.All (sign-in activity)
+    - Directory.Read.All (sign-in log queries)
     - Policy.Read.All (Conditional Access policies)
     - RoleManagement.Read.Directory (PIM role assignments)
     - DeviceManagementManagedDevices.Read.All (Intune device count per user)
