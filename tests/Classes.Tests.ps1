@@ -50,6 +50,8 @@ Describe 'UserContext class' {
         $ctx.SPTotal        | Should -Be 0
         $ctx.HasOverlap     | Should -BeFalse
         $ctx.SignInDataLoaded | Should -BeFalse
+        $ctx.NiSignatureVerdict | Should -Be ''
+        $ctx.NiEvidence     | Should -Be ''
     }
 
     It 'Has EffectiveSkuSet typed as HashSet[string]' {

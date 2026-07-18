@@ -71,6 +71,7 @@ Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\Connection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\GraphCollection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\PstnCollection.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\SignInLogCollection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\SkuInventory.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\ExoCollection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\EntraCollection.psm1" -Force -DisableNameChecking
@@ -181,6 +182,19 @@ $ComplianceData = Get-CompliancePosture -ConnectionState $ConnectionState -SkipC
 # withheld and 106 is skipped rather than reading missing data as zero international calls.
 $PstnData = Get-PstnData -ReportPeriod $ReportPeriod -SkippedWarnings $SkippedWarnings
 
+# 3g. Non-interactive sign-in log profiling (auditLogs/signIns, beta) -- per-candidate
+# NI signature so 030/040 can tell unattended automation from a user's device refreshing
+# tokens. Candidates: licensed + recent NI + stale/absent interactive sign-in. Non-fatal:
+# any first-query failure (permission, Entra P1/P2 licensing) returns SignInLogLoaded=$false
+# and the scenarios keep their pre-existing hedged wording.
+$SignInLogData = @{ UserNiAssessment = @{}; UserNiProfile = @{}; SignInLogLoaded = $false; CandidateCount = 0; QueriedCount = 0 }
+if ($SkuInventoryData.SignInDataLoaded -eq $true) {
+    $niCandidates = Get-NiCandidateUpns -UserLicenseMap $SkuInventoryData.UserLicenseMap -LkpSignIn $SkuInventoryData.LkpSignIn -InactiveSignInDays $InactiveSignInDays
+    $SignInLogData = Get-SignInLogData -CandidateUpns $niCandidates -SkippedWarnings $SkippedWarnings
+} else {
+    Write-Log "Sign-in log profiling skipped -- signInActivity data was not loaded (candidate selection depends on it)" -Level WARN
+}
+
 if ($SkippedWarnings.Count -gt 0) {
     Write-Log "Data collection completed with $($SkippedWarnings.Count) warning(s)" -Level WARN
 }
@@ -265,7 +279,7 @@ $TenantContext = @{
     # Must be a real [string[]] -- a $()+$() expression here once collapsed to the
     # concatenated string 'ActivityDataSignInData' and silently skipped all 29
     # ActivityData-gated scenarios (zero DORMANT/NEVER_ACTIVATED/etc. in the output).
-    AvailableData   = Get-AvailableDataTokens -Lookups $Lookups -SignInDataLoaded ($SkuInventoryData.SignInDataLoaded -eq $true) -ReportLoadStatus $Reports['ReportLoadStatus'] -PstnDataLoaded ($PstnData.PstnDataLoaded -eq $true)
+    AvailableData   = Get-AvailableDataTokens -Lookups $Lookups -SignInDataLoaded ($SkuInventoryData.SignInDataLoaded -eq $true) -ReportLoadStatus $Reports['ReportLoadStatus'] -PstnDataLoaded ($PstnData.PstnDataLoaded -eq $true) -SignInLogLoaded ($SignInLogData.SignInLogLoaded -eq $true)
     InactiveSignInDays = $InactiveSignInDays
     MdoCoverageChecked = ($ExoData.MdoCoverageChecked -eq $true)
     UserDisabledPlansMap = $SkuInventoryData.UserDisabledPlansMap
@@ -487,6 +501,12 @@ foreach ($upn in $allUPNs) {
         $ctx.DuplicateCandidateUpns = if ($_dupKey -and $preDuplicateNames.ContainsKey($_dupKey)) {
             (($preDuplicateNames[$_dupKey] | Where-Object { $_ -ne $upn }) | Sort-Object) -join "; "
         } else { "" }
+
+        # -- Non-interactive sign-in signature (pre-computed, Stage 3g) --
+        if ($SignInLogData.SignInLogLoaded -and $SignInLogData.UserNiAssessment.ContainsKey($upn)) {
+            $ctx.NiSignatureVerdict = $SignInLogData.UserNiAssessment[$upn].Verdict
+            $ctx.NiEvidence         = $SignInLogData.UserNiAssessment[$upn].Evidence
+        }
 
         # Shared mailbox domain validation for MDO
         if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn -and $ExoData.MdoPolicyDomains) {
