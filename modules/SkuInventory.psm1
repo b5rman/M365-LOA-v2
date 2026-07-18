@@ -371,10 +371,10 @@ function Get-TenantSkuInventory {
     # /admin/cloudLicensing/allotments -- Graph will accept either credential. This app
     # registration gained Directory.Read.All separately (sign-in log evidence, PR #86), so
     # once a customer re-consents for that change, this 403 may resolve as a side effect if
-    # the root cause was a stale/failed grant on CloudLicensing.Read.All specifically. If it
-    # persists after re-consent, the tenant is most likely simply not yet provisioned for
-    # this preview feature (allotments is a newer, gradually-rolled-out licensing model) --
-    # that is expected and already degrades gracefully below (CloudLicensingLoaded=$false).
+    # the root cause was a stale/failed grant on CloudLicensing.Read.All specifically. This
+    # is also a /beta-only, preview-status API ("not supported in production applications"
+    # per Microsoft Learn); either way the failure already degrades gracefully below
+    # (CloudLicensingLoaded=$false).
     $cloudLicensingData   = @{}
     $clAssignmentErrors   = @{}
     $clWaitingMembers     = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
