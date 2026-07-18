@@ -567,15 +567,14 @@ PSTN evidence path, a licensing alias, and three assessment-accuracy hardenings:
 - **Legacy Service Account (130)**: now stands down for an account already
   classified by Never Signed In (030) or Dormant (040) -- including their
   Automation Account, Onboarding Watch, and Stale Sign-In sub-routes -- and for
-  disabled accounts or shared mailboxes, so the same account never carries two
-  contradictory license assessments.
+  disabled accounts, shared mailboxes, or room/equipment accounts, so the same
+  account never carries two contradictory license assessments.
 - **Windows License Waste (215)**: when a user holds more than one standalone
   Windows subscription, the assessment now picks the highest-cost one
   deterministically, instead of depending on collection order.
 - **Intune Shelfware (225)**: hardened against absent SKU reference data -- a
   tenant missing the relevant SKU-capability lookups no longer risks a script
   error.
-
 - Test coverage: 1,883 → 1,926 Pester tests.
 
 ### v0.9.48 — Assessment terminology in all report columns
