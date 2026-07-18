@@ -102,7 +102,7 @@
             $rec.Priority   = 45
             $results.Add($rec)
         } else {
-            # Truly dormant — build base rec but defer adding until we know if a sub-tag fires
+            # Truly dormant -- build base rec but defer adding until we know if a sub-tag fires
             $costSuffix = if ($ctx.IsAdmin) { "" } else { " Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))" }
             $niNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
                 " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
@@ -141,14 +141,21 @@
             } else {
                 " The license may be a candidate for removal or reassignment."
             }
+            $workloadHistoryNote = if ($ctx.MissingDataSources -contains 'ActiveUserDetail') {
+                " Workload activity history could not be verified for this account (ActiveUserDetail data unavailable)."
+            } elseif ($ctx.LastWorkloadActivity) {
+                " Most recently recorded M365 workload activity ($($ctx.LastWorkloadActivitySource)): $($ctx.LastWorkloadActivity), $($ctx.DaysSinceLastWorkloadActivity) days ago."
+            } else {
+                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
+            }
             $baseRec = [Recommendation]::new()
-            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$costSuffix$retentionNote"
+            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$costSuffix$retentionNote$workloadHistoryNote"
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
             $baseRec.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'High' }
             $baseRec.Tier       = 1
         }
 
-        # Sub-tag detection — more specific finding replaces the generic DORMANT base.
+        # Sub-tag detection -- more specific finding replaces the generic DORMANT base.
         # NOTE: device-class kiosk accounts (DEVICE_ACCOUNT) are now handled by
         # 028-DeviceAccount.ps1, which runs before this scenario. The early-exit
         # at the top of Evaluate suppresses the dormant flow when 028 already fired.
@@ -174,14 +181,9 @@
         # genuine automation/service account fingerprint) apart from "this is a real user who
         # went dormant N months ago" (e.g. an offboarded employee whose phone still silently
         # refreshes an app token -- exactly the alternative these branches already name in
-        # prose). ctx.LastWorkloadActivity surfaces whichever is true.
-        $workloadHistoryNote = if ($ctx.MissingDataSources -contains 'ActiveUserDetail') {
-            " Workload activity history could not be verified for this account (ActiveUserDetail data unavailable)."
-        } elseif ($ctx.LastWorkloadActivity) {
-            " Most recently recorded M365 workload activity ($($ctx.LastWorkloadActivitySource)): $($ctx.LastWorkloadActivity), $($ctx.DaysSinceLastWorkloadActivity) days ago."
-        } else {
-            " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
-        }
+        # prose). ctx.LastWorkloadActivity surfaces whichever is true. (Batch 3 Item 4: this
+        # note is now built earlier, above the base-rec assignment, so the base DORMANT rec
+        # can also carry it -- $workloadHistoryNote is defined there and read here unchanged.)
 
         # Automation account: non-interactive sign-in recent but interactive dormant
         if (-not $hasSubTag -and $ctx.HasRecentNonInteractive -and -not $ctx.HasAnyActivity -and -not $ctx.IsGuest) {

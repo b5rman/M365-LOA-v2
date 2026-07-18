@@ -136,9 +136,25 @@
             " Note: Archive status could not be verified -- confirm no in-place archive exists before making license changes."
         } else { "" }
 
+        # Batch 3 Item 5: this branch is only reachable because the hold/archive/MDO-scope
+        # guards all passed -- say so, but ONLY for checks that actually ran (RC2): on
+        # -SkipEXO the hold/archive fields silently read clear, and the MDO half must not
+        # claim "no scope" when coverage exists (guard can pass via the shared-domain
+        # heuristic) or when MDO coverage was not checked at all.
+        $smExoVerified = Test-ExoDataVerified -Tenant $tenant
+        # cubic r1: an empty ArchiveStatus means "not verified" (see $archiveWarning
+        # above) -- the archive claim must not contradict that warning on the same card.
+        $smArchiveKnown = [bool]$ctx.ArchiveStatus
+        $smMdoClear = $mdoCoverageChecked -and -not $ctx.MdoCoverageNonBuiltIn
+        $smCheckParts = @()
+        if ($smExoVerified -and $smArchiveKnown) { $smCheckParts += 'no litigation hold and no active archive detected' }
+        elseif ($smExoVerified) { $smCheckParts += 'no litigation hold detected' }
+        if ($smMdoClear)    { $smCheckParts += 'no Defender for Office 365 policy scope detected' }
+        $smChecksNote = if ($smCheckParts.Count -gt 0) { " Checks passed for this mailbox: $($smCheckParts -join '; ')." } else { "" }
+
         $rec = [Recommendation]::new()
         $rec.Tag        = 'SHARED_MAILBOX'
-        $rec.Text       = "Shared mailbox ($mbDisplay) typically does not require a user license under 50 GB. A paid license is generally not needed for shared mailboxes within the 50 GB limit. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$mdoWarning$archiveWarning"
+        $rec.Text       = "Shared mailbox ($mbDisplay) typically does not require a user license under 50 GB. A paid license is generally not needed for shared mailboxes within the 50 GB limit. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$mdoWarning$archiveWarning$smChecksNote"
         $rec.Savings    = $userAnnualCost
         $rec.Confidence = 'High'
         $rec.Tier       = 1

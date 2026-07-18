@@ -59,6 +59,23 @@
                 # Recommending it for Business Basic/Standard users is misleading -- those users
                 # must first upgrade to Business Premium. List standalone Defender for Business
                 # as the directly-attachable option, and surface the upgrade path explicitly.
+                # Batch 3 Item 8: one exposure clause so 167 SKU-identical cards become
+                # individually gradable. RC2: device half gates on tenant.ManagedDevicesLoaded,
+                # email half on the ActivityData token. EmailTotal counts email ACTIONS -- the
+                # text must not claim "received".
+                $sgDevicesLoaded = $tenant -and $tenant.ContainsKey('ManagedDevicesLoaded') -and $tenant.ManagedDevicesLoaded
+                $sgActivityLoaded = $tenant -and $tenant.AvailableData -contains 'ActivityData'
+                $sgExposureParts = @()
+                if ($sgDevicesLoaded) { $sgExposureParts += "$($ctx.ManagedDeviceCount) Intune-enrolled device$(if ($ctx.ManagedDeviceCount -eq 1) { '' } else { 's' })" }
+                if ($sgActivityLoaded) { $sgExposureParts += "$($ctx.EmailTotal) email actions in the period" }
+                $sgExposureNote = if ($sgExposureParts.Count -gt 0) { " Exposure for this user: $($sgExposureParts -join ', ')." } else { "" }
+                # Batch 3 Item 11b (inverted from the spec: 110 runs before 140, so the
+                # cross-reference must live HERE, looking back at 110's tag). Bundling claim
+                # verified against M365SkuData.json:679 (M365_DEFENDER_SUITE_BUSINESS SuiteIncludes
+                # contains AAD_PREMIUM_P2) and :960 (planCapabilities.EntraIdTier = "P2").
+                $sgRiskCaNote = if ($priorResults.ContainsKey('RISK_CA_COMPLIANCE')) {
+                    " Related: a separately-assessed identity-protection gap (risk-based Conditional Access without Entra ID P2) also applies to this user. The Microsoft Defender Suite for Business Premium add-on named above includes Entra ID P2, so the option (1) upgrade plus that add-on would resolve both gaps -- review the two assessments jointly; if that route is taken, standalone Entra ID P2 is not additionally needed."
+                } else { "" }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'SECURITY_GAP'
                 # RC7 ordinal 50: option (2) previously named only Defender for Business, which
@@ -66,7 +83,7 @@
                 # it alone would still have the email half of the stated gap (no endpoint OR
                 # email threat protection) wide open. Now names the email-side standalone
                 # remedy (MDO P1) alongside it so both halves of the gap have a path.
-                $rec.Text = "$dormancyGapNote$bizSku includes no endpoint or email threat protection. Options: (1) upgrade to Microsoft 365 Business Premium (adds Defender for Business, MDO P1, Intune, Entra ID P1), or (2) add standalone Defender for Business for the endpoint side plus standalone MDO P1 for the email side (Defender for Business alone covers endpoint only, not email). Note: the Microsoft Defender Suite for Business Premium add-on (Entra P2, Defender for Identity, Endpoint P2, MDO P2, Cloud Apps) requires Business Premium as the base license, so option (1) is the prerequisite for that upgrade path."
+                $rec.Text = "$dormancyGapNote$bizSku includes no endpoint or email threat protection. Options: (1) upgrade to Microsoft 365 Business Premium (adds Defender for Business, MDO P1, Intune, Entra ID P1), or (2) add standalone Defender for Business for the endpoint side plus standalone MDO P1 for the email side (Defender for Business alone covers endpoint only, not email). Note: the Microsoft Defender Suite for Business Premium add-on (Entra P2, Defender for Identity, Endpoint P2, MDO P2, Cloud Apps) requires Business Premium as the base license, so option (1) is the prerequisite for that upgrade path.$sgExposureNote$sgRiskCaNote"
                 $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
                 $results.Add($rec)
             }

@@ -5,6 +5,14 @@
     DependsOn = @()
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        # Batch 3 Item 1: shared name-list formatter -- 1-3 names inline, 4+ shows the
+        # first three plus an ellipsis (the count itself is already in the sentence).
+        function Format-PolicyNameList {
+            param([string[]]$Names)
+            if (-not $Names -or $Names.Count -eq 0) { return "" }
+            if ($Names.Count -le 3) { return " ($($Names -join ', '))" }
+            return " ($($Names[0..2] -join ', '), ...)"
+        }
         if ($ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsPhoneResource) { return $null }
         # Skip disabled licensed accounts (handled by 010-DisabledAccount); keep unlicensed
@@ -37,11 +45,13 @@
             $p2Annual = [math]::Round($p2Cost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PIM_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
-            $pimEligCount = @($ctx.PimEligibleRoles -split ',' | Where-Object { $_.Trim() }).Count
-            $pimActCount = @($ctx.PimActiveRoles -split ',' | Where-Object { $_.Trim() }).Count
-            $pimDetail = if ($pimEligCount -gt 0 -and $pimActCount -gt 0) { "eligible for $pimEligCount role(s), $pimActCount active" }
-                         elseif ($pimEligCount -gt 0) { "eligible for $pimEligCount role(s)" }
-                         else { "$pimActCount active role(s)" }
+            $pimEligRoles = @($ctx.PimEligibleRoles -split ';\s*' | Where-Object { $_.Trim() })
+            $pimActRoles  = @($ctx.PimActiveRoles  -split ';\s*' | Where-Object { $_.Trim() })
+            $pimEligCount = $pimEligRoles.Count
+            $pimActCount  = $pimActRoles.Count
+            $pimDetail = if ($pimEligCount -gt 0 -and $pimActCount -gt 0) { "eligible for $pimEligCount role(s)$(Format-PolicyNameList $pimEligRoles), $pimActCount active$(Format-PolicyNameList $pimActRoles)" }
+                         elseif ($pimEligCount -gt 0) { "eligible for $pimEligCount role(s)$(Format-PolicyNameList $pimEligRoles)" }
+                         else { "$pimActCount active role(s)$(Format-PolicyNameList $pimActRoles)" }
             $rec.Text = "PIM role assignments detected ($pimDetail) but has no Entra ID P2, Entra ID Governance, or Entra Suite entitlement. PIM requires Entra ID P2 or Entra ID Governance (standalone P2: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Review whether assigning Entra ID P2 (or Entra ID Governance) or removing the PIM-eligible role assignment is the appropriate action -- P2 is a superset of P1 and also covers Conditional Access requirements."
             $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
@@ -86,6 +96,14 @@
         # but represents nothing to protect. Exclude guests from MDO-gap assessment.
         $_hasMdoGap = ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage -and -not $hasDefenderForO365 -and $ctx.MdoSharedDomainOk -and -not $sharedMbxMdoHandled -and -not $ctx.IsGuest)
 
+        # Batch 3 Item 1: the joined strings already carry the names -- render them.
+        # MDO names use the customer-friendly MdoPolicySummary TYPES (", "-joined,
+        # precedent: 285-PurviewUnderutilized.ps1:118), filtered of BuiltInProtection
+        # consistently with the RC6 ord-40 count exclusion.
+        $caNames  = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ })
+        $mdoSummaryItems = @($ctx.MdoPolicySummary -split ',\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' -and $_ -ne 'Built-in Protection' })
+        $mdoSummaryNote = if ($mdoSummaryItems.Count -gt 0) { " (policy types: $($mdoSummaryItems -join ', '))" } else { "" }
+
         if ($_hasCaGap -and $_hasMdoGap) {
             $p1Cost = Get-SkuMonthlyPrice "AAD_PREMIUM"; $p1Annual = [math]::Round($p1Cost * 12, 2)
             $mdoP1Cost = Get-SkuMonthlyPrice "ATP_ENTERPRISE"; $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
@@ -98,7 +116,7 @@
             # inflate the count used to justify buying the add-on (mirrors the exclusion
             # already applied at :134 and in 010/028/030/040/135/271).
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
-            $rec.Text = "User is targeted by $caCount Conditional Access and $mdoCount Defender for Office 365 policies but has no Entra ID P1 or MDO P1 entitlement. Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo) and MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo) are required -- combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr. Review whether assigning the required licenses or excluding this user from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
+            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' })$(Format-PolicyNameList $caNames) and $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no Entra ID P1 or MDO P1 entitlement. Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo) and MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo) are required -- combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr. Review whether assigning the required licenses or excluding this user from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $combinedAnnual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasCaGap) {
@@ -106,7 +124,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
             $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
-            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) but has no Entra ID P1 entitlement. Conditional Access requires Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr). Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action."
+            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' })$(Format-PolicyNameList $caNames) but has no Entra ID P1 entitlement. Conditional Access requires Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr). Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action."
             $rec.ComplianceCost = $p1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasMdoGap) {
@@ -115,7 +133,7 @@
             $rec.Tag = 'MDO_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
             # RC6 ord 40: see the CA_MDO_COMBINED branch above -- BuiltInProtection excluded.
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
-            $rec.Text = "Mailbox is covered by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) but has no MDO P1 entitlement. MDO P1 is required ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) -- note that M365 E3/E5, Office 365 E3/E5, and Business Premium already include MDO P1 (the E3 suites as of Microsoft's summer 2026 packaging update). Review whether assigning MDO P1 or excluding this mailbox from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
+            $rec.Text = "Mailbox is covered by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no MDO P1 entitlement. MDO P1 is required ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) -- note that M365 E3/E5, Office 365 E3/E5, and Business Premium already include MDO P1 (the E3 suites as of Microsoft's summer 2026 packaging update). Review whether assigning MDO P1 or excluding this mailbox from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $mdoP1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }
@@ -144,8 +162,8 @@
                 # branch upstream), which previously let the scope sentence mention Defender for
                 # Office 365 on a CA-only remediation.
                 $parts = @()
-                if ($r.Tag -in @('CA_COMPLIANCE', 'CA_MDO_COMBINED') -and $caCount -gt 0) { $parts += "$caCount Conditional Access $(if ($caCount  -eq 1) { 'policy' } else { 'policies' })" }
-                if ($r.Tag -in @('MDO_COMPLIANCE', 'CA_MDO_COMBINED') -and $mdoCount -gt 0) { $parts += "$mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
+                if ($r.Tag -in @('CA_COMPLIANCE', 'CA_MDO_COMBINED') -and $caCount -gt 0) { $parts += "$caCount Conditional Access $(if ($caCount  -eq 1) { 'policy' } else { 'policies' })$(Format-PolicyNameList $caNames)" }
+                if ($r.Tag -in @('MDO_COMPLIANCE', 'CA_MDO_COMBINED') -and $mdoCount -gt 0) { $parts += "$mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote" }
                 $scopeStr = $parts -join ' and '
                 # RC7 ordinal 41: "the account carries no licenses to enforce policies on" is
                 # functionally false -- Conditional Access is enforced at every sign-in
