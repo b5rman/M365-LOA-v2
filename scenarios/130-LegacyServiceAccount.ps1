@@ -16,11 +16,17 @@
         # Sign-in-family deference: a user already classified by 030/040 (removal or
         # workload-identity route, full-cost or watch) must not also get a Tier-2
         # downgrade -- contradictory advice and double-booked euros on one user.
+        # SHARED_MBX_CANDIDATE added 2026-07-18 (house precedent: 256-ExoOnlyDowngrade.ps1,
+        # 140-SecurityGap.ps1, same instead-of trap): 030/040's receive-only conversion route
+        # emits SHARED_MBX_CANDIDATE INSTEAD OF NEVER_SIGNED_IN/DORMANT, so a POP3/IMAP-pulled
+        # receive-only mailbox (EmailReceive>100, MailboxSize>100MB, legacy-only EmailApp) was
+        # slipping past every key above and getting both the Tier-1 conversion rec and this
+        # Tier-2 downgrade.
         # DEVICE_ACCOUNT / NO_ACTIVITY / BACKGROUND_SYNC deliberately absent: 130's own
         # EmailTotal>0 / EmailApp gates make those populations unreachable here.
         if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('STALE_SIGNIN')) { return $null }
+            $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('SHARED_MBX_CANDIDATE')) { return $null }
         if ($ctx.EmailTotal -eq 0) { return $null }
         if (-not $ctx.EmailApp) { return $null }
         if ($ctx.AnnualCost -le 50) { return $null }

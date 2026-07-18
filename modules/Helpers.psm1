@@ -808,9 +808,11 @@ function Test-HasPstnEvidence {
         Hashtable: Authoritative (bool, true when PstnCallProfile data was used), HasUsage
         (bool, true when real PSTN activity -- or the VoIP proxy -- is non-zero), CallCount
         (int, the real PSTN total or the VoIP proxy count, whichever was used), Complete
-        (bool, true unless a truncated log's zero rows for this user forced the fallback to
-        the proxy branch -- always true on the proxy branch itself, since paging never
-        affects it).
+        (bool -- on the authoritative branch this mirrors the tenant's own completeness
+        flag, so it is $false exactly when the overall log was truncated but this user's
+        own rows were present, i.e. presence-on-partial; on the proxy branch it is always
+        $true, including the truncated-zero fall-through case, where Authoritative=$false
+        already carries the not-confirmed signal).
     #>
     param(
         [Parameter(Mandatory)] $Ctx,

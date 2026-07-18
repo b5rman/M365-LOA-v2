@@ -14779,6 +14779,17 @@ Describe 'Review 2026-07 -- 130-LegacyServiceAccount deference + structural gate
             ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0
         }
 
+        It 'Suppresses LEGACY_SERVICE when SHARED_MBX_CANDIDATE already fired' {
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'SHARED_MBX_CANDIDATE'; Category = 'Shared Mailbox Candidate'; Tier = 2; Confidence = 'High'; Priority = 42
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='SHARED_MBX_CANDIDATE'; $r.Text='stub'; $r.Savings=0; $r.Tier=2; $r.Confidence='High'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0
+        }
+
         It 'Un-suppressed control: fires LEGACY_SERVICE normally when none of the deference keys are present' {
             $ctx = New-Lsa130GateCtx
             $results = Invoke-Scenarios -Scenarios @($script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates

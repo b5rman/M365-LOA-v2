@@ -512,7 +512,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 23 Pester test files, 1,926 tests
+tests/                                   # 22 Pester test files, 1,926 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -562,13 +562,15 @@ PSTN evidence path, a licensing alias, and three assessment-accuracy hardenings:
 - **Duplicate Detection (070) / Suite Inversion (085) / Bundle Consolidation
   (185)**: a Learn-verified coverage alias recognizes the standalone Defender
   for Endpoint P2 license (MDATP_XPLAT) as covered by suites carrying the same
-  service plan (the Microsoft 365 E5 family) -- these assessments stop listing
-  it as a surviving separate cost under those suites.
+  service plan (the Microsoft 365 E5 family and the security suites carrying
+  the same plan) -- these assessments stop listing it as a surviving separate
+  cost under those suites.
 - **Legacy Service Account (130)**: now stands down for an account already
   classified by Never Signed In (030) or Dormant (040) -- including their
   Automation Account, Onboarding Watch, and Stale Sign-In sub-routes -- and for
   disabled accounts, shared mailboxes, or room/equipment accounts, so the same
-  account never carries two contradictory license assessments.
+  account does not receive a downgrade assessment on top of a removal or
+  conversion assessment.
 - **Windows License Waste (215)**: when a user holds more than one standalone
   Windows subscription, the assessment now picks the highest-cost one
   deterministically, instead of depending on collection order.
