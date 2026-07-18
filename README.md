@@ -514,7 +514,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 23 Pester test files, 1,938 tests
+tests/                                   # 23 Pester test files, 1,941 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -577,7 +577,7 @@ assessments previously relied on alone:
   tenant. Without the license, without consent, or on any collection error, profiling
   soft-fails -- 030/040 simply keep their pre-existing hedged wording and no scenario is
   skipped.
-- Test coverage: 1,883 → 1,938 Pester tests.
+- Test coverage: 1,883 → 1,941 Pester tests.
 
 ### v0.9.48 — Assessment terminology in all report columns
 
