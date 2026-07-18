@@ -551,6 +551,28 @@ Describe 'Export-DeltaReport money-cell parsing (culture-invariant, audit crit-g
         (ParseInv $csvOut[0].'Prior Annual Cost (EUR)') | Should -Be 0
         (ParseInv $csvOut[0].'Cost Delta (EUR)') | Should -Be 100.00
     }
+
+    It 'reads the legacy Recommendation Category header from a pre-rename prior CSV (normalize-on-import)' {
+        $priorCsv = Join-Path $TestDrive 'prior-legacy-header.csv'
+        [PSCustomObject]@{
+            'User Principal Name'       = 'legacy@contoso.com'
+            'Display Name'              = 'Legacy User'
+            'Assigned Licenses'         = 'Microsoft 365 E3'
+            'Annual License Cost (EUR)' = '100.00'
+            'Recommendation Category'   = 'Dormant'
+            'Dormant Account'           = 'True'
+        } | Export-Csv -Path $priorCsv -NoTypeInformation -Encoding utf8NoBOM
+        $currentRows = @([PSCustomObject]@{
+            'User Principal Name' = 'legacy@contoso.com'
+            'Assessment Category'  = 'Dormant'
+        })
+        $result = Export-DeltaReport -PriorReportPath $priorCsv -CurrentRows $currentRows -OutputFolder $TestDrive -Timestamp 'DELTA-LEGACY'
+        $csvOut = Import-Csv $result
+        # Import-Csv yields the boolean as its CSV-serialized string form -- Pester's
+        # Should -Be is type-sensitive (unlike PowerShell's own -eq operator), so compare
+        # against the literal 'False' string rather than the $false boolean.
+        $csvOut[0].'Assessment Changed' | Should -Be 'False'
+    }
 }
 
 Describe 'Build-ExecutiveSummary -- headline reconciliation' {

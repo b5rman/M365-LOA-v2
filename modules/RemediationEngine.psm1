@@ -200,7 +200,10 @@ function Build-RemediationPlan {
                             elseif ($row.PSObject.Properties['Assigned Licenses']) { "$($row.'Assigned Licenses')" }
                             else { '' }
             AnnualCostEUR = if ($row.PSObject.Properties['Annual License Cost (EUR)']) { ConvertTo-RemDecimal $row.'Annual License Cost (EUR)' } else { [decimal]0 }
-            Rec           = if ($row.PSObject.Properties['Recommendation']) { "$($row.'Recommendation')" } else { '' }
+            # Dual-key (2026-07-18): 'Assessment' is the post-rename CSV column; 'Recommendation' keeps
+            # pre-rename CSVs re-runnable through the remediation post-processors.
+            Rec           = if ($row.PSObject.Properties['Assessment']) { "$($row.'Assessment')" }
+                            elseif ($row.PSObject.Properties['Recommendation']) { "$($row.'Recommendation')" } else { '' }
             # Raw semicolon-joined tags, 1:1 with the ' | ' segments of Rec --
             # the renderer's formatRec() maps each segment to its tag bubble.
             AllTags       = "$($row.'All Tags')"

@@ -1419,6 +1419,21 @@ function Export-DeltaReport {
     }
 
     $priorRows = @(Import-Csv -Path $PriorReportPath)
+
+    # Normalize-on-import (2026-07-18): a prior CSV saved before the Recommendation->Assessment
+    # column rename still has the legacy header. Alias it once here so the rest of the function
+    # only ever sees the new name -- without this, the $getSafe lookup silently reads "" for
+    # every pre-rename row and 'Assessment Changed' would report universal drift.
+    if ($priorRows.Count -gt 0 -and
+        $priorRows[0].PSObject.Properties['Recommendation Category'] -and
+        -not $priorRows[0].PSObject.Properties['Assessment Category']) {
+        foreach ($pr in $priorRows) {
+            Add-Member -InputObject $pr -MemberType NoteProperty -Name 'Assessment Category' `
+                -Value $pr.'Recommendation Category'
+        }
+        Write-Log "Prior report uses pre-rename column headers -- normalized on import" -Level INFO
+    }
+
     Write-Host "  Prior report: $($priorRows.Count) users loaded from $PriorReportPath" -ForegroundColor Green
 
     # Build lookups by UPN
