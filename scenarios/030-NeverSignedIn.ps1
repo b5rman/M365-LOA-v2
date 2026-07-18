@@ -80,7 +80,30 @@
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
                                       ($ctx.AdminRoles -match 'Directory Synchronization Accounts'))
 
-        if ($isServiceAccountByPattern) {
+        # NI-signature verdict (SignInLogCollection, Stage 3g): a profiled Automation
+        # verdict is direct evidence -- it fires AUTOMATION_ACCOUNT regardless of UPN
+        # pattern, and outranks the shared-mailbox conversion route (Bruno 2026-07-18:
+        # converting a service account's mailbox to shared while automation still
+        # authenticates against it would break the automation). The conversion option
+        # stays visible in prose as the secondary route when the receive-only shape holds.
+        if ($ctx.NiSignatureVerdict -eq 'Automation') {
+            $patternNote = if ($isServiceAccountByPattern) { " The account also matches a service-account naming pattern." } else { "" }
+            $rcvNote = if ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and -not $ctx.IsLitigationHold) {
+                " If the mail flow itself must continue after the automation is migrated, conversion to a shared mailbox (free under 50 GB) is the secondary option to consider."
+            } else { "" }
+            $rec = [Recommendation]::new()
+            $rec.Tag      = 'AUTOMATION_ACCOUNT'
+            $rec.Category = 'Automation Account'
+            $rec.Priority = 28
+            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Savings    = $ctx.AnnualCost
+            $rec.Confidence = if ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
+            $rec.Tier       = 1
+            $results.Add($rec)
+            return $results.ToArray()
+        }
+
+        if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             $rec = [Recommendation]::new()
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
