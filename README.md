@@ -523,7 +523,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 23 Pester test files, 1,947 tests
+tests/                                   # 23 Pester test files, 1,957 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -560,6 +560,21 @@ App registration\
 ## Version
 
 Current: **v0.9.49**
+
+### v0.9.50 — Assessment coherence for automation-classified accounts
+
+Follow-up pass from the sign-in log evidence release's assessment-quality review:
+
+- **Deference gates**: the Purview coverage review (142), Exchange Kiosk right-size (205), and
+  bundle opportunity (278) assessments now stand down for accounts already classified as
+  Automation Account, matching how they treat the other full-removal classifications -- a
+  right-sizing or add-on observation is moot when the assessment already presents the full
+  license for review. The no-activity check (050) gains the same guard defensively.
+- **Litigation-hold consistency**: the Automation Account assessment reached via the
+  service-account naming pattern in Never Signed In (030) now flags hold-bound mailboxes at
+  Review confidence with the standard hold caution, matching every other path to that
+  assessment.
+- Test coverage: 1,947 → 1,957 Pester tests.
 
 ### v0.9.49 — Non-interactive sign-in log evidence for automation detection
 
