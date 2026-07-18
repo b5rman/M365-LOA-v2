@@ -11,6 +11,15 @@
 # (verified 2026-07-09). BaseUri is a parameter so a later v1.0 switch is one line.
 # Window: 7 days (Bruno 2026-07-09) -- constant traffic is the defining automation trait;
 # candidates whose NI activity is 8-30 days old profile empty -> Inconclusive (safe).
+# Pacing (2026-07-19): the signIn resource has a documented Graph throttle of 5 requests
+# per 10 seconds per app per tenant (Microsoft Graph service-specific throttling limits) --
+# far tighter than the report-download endpoints GraphCollection.psm1 parallelizes. Firing
+# candidates concurrently would blow through that ceiling and trigger 429-retry overhead
+# that costs more than it saves, so this collector paces every individual request (not just
+# once per candidate -- a multi-page candidate's page 2/3 count against the same ceiling)
+# to a deliberate minimum interval instead. A live Write-Progress status bar reports
+# progress across a run, since a 100+ candidate run genuinely takes minutes no matter how
+# the code is written -- Graph itself won't go faster than its own documented limit.
 
 function Get-NiCandidateUpns {
     <#
@@ -129,6 +138,27 @@ function Get-NiSignatureAssessment {
     return @{ Verdict = 'Inconclusive'; Evidence = "$base The pattern is not distinctive enough to characterize either way." }
 }
 
+function Get-PaceSleepMs {
+    <#
+    .SYNOPSIS
+        Computes the milliseconds to sleep before the next Graph request so
+        consecutive requests to a throttled resource never exceed a minimum
+        interval. Pure and clock-free -- the caller supplies the elapsed time.
+    .DESCRIPTION
+        Returns 0 when ElapsedSinceLastRequestMs is $null (no prior request this
+        run -- nothing to pace against) or once MinIntervalMs has already elapsed.
+        Otherwise returns the remaining milliseconds needed to reach MinIntervalMs.
+    #>
+    param(
+        [Nullable[long]]$ElapsedSinceLastRequestMs,
+        [int]$MinIntervalMs = 2200
+    )
+    if ($null -eq $ElapsedSinceLastRequestMs) { return 0 }
+    $remaining = $MinIntervalMs - $ElapsedSinceLastRequestMs
+    if ($remaining -le 0) { return 0 }
+    return [int]$remaining
+}
+
 function Get-SignInLogData {
     <#
     .SYNOPSIS
@@ -145,7 +175,11 @@ function Get-SignInLogData {
         "confirmed user". A failure on a LATER candidate only drops that one UPN --
         the accounts already profiled keep their assessment. MaxCandidates caps the
         number of Graph queries issued per run; any overflow is recorded in
-        SkippedWarnings rather than silently dropped.
+        SkippedWarnings rather than silently dropped. Every individual request (across
+        candidates and across a candidate's own pages) is paced at least
+        MinRequestIntervalMs apart to stay under Graph's documented 5-requests-per-10-
+        seconds-per-app-per-tenant limit for the signIn resource, and progress is
+        reported live via Write-Progress.
     #>
     [CmdletBinding()]
     param(
@@ -155,7 +189,8 @@ function Get-SignInLogData {
         [int]$MaxCandidates = 300,
         [System.Collections.Generic.List[string]]$SkippedWarnings,
         [datetime]$Now = [datetime]::UtcNow,
-        [string]$BaseUri = 'https://graph.microsoft.com/beta'
+        [string]$BaseUri = 'https://graph.microsoft.com/beta',
+        [int]$MinRequestIntervalMs = 2200
     )
     $result = @{ UserNiAssessment = @{}; UserNiProfile = @{}; SignInLogLoaded = $false; CandidateCount = @($CandidateUpns).Count; QueriedCount = 0 }
     if (@($CandidateUpns).Count -eq 0) { $result.SignInLogLoaded = $true; return $result }
@@ -168,6 +203,9 @@ function Get-SignInLogData {
     $fromIso = $Now.ToUniversalTime().AddDays(-$LookbackDays).ToString("yyyy-MM-ddTHH:mm:ssZ", [System.Globalization.CultureInfo]::InvariantCulture)
     Write-Host "  Profiling non-interactive sign-ins for $($toQuery.Count) candidate(s) ($LookbackDays-day window) ..." -ForegroundColor DarkGreen
     $first = $true
+    $paceStopwatch = $null
+    $progressStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $doneCount = 0
     foreach ($upn in $toQuery) {
         $upnEsc = $upn -replace "'", "''"
         $filter = "userPrincipalName eq '$upnEsc' and signInEventTypes/any(t: t eq 'nonInteractiveUser') and createdDateTime ge $fromIso"
@@ -182,7 +220,14 @@ function Get-SignInLogData {
             $page = 0
             while ($uri -and $page -lt $MaxPagesPerUser) {
                 $page++
+                # Pace every individual request (not just once per candidate) -- a
+                # multi-page candidate's 2nd/3rd page counts against the same signIn
+                # throttle ceiling as the next candidate's first page.
+                $elapsedMs = if ($paceStopwatch) { $paceStopwatch.ElapsedMilliseconds } else { $null }
+                $sleepMs = Get-PaceSleepMs -ElapsedSinceLastRequestMs $elapsedMs -MinIntervalMs $MinRequestIntervalMs
+                if ($sleepMs -gt 0) { Start-Sleep -Milliseconds $sleepMs }
                 $resp = Invoke-GraphWithRetry -Method GET -Uri $uri
+                $paceStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
                 if ($resp -and $resp.value) { foreach ($r in $resp.value) { [void]$rows.Add($r) } }
                 $uri = if ($resp) { $resp.'@odata.nextLink' } else { $null }
             }
@@ -204,11 +249,17 @@ function Get-SignInLogData {
             }
             Write-Log "Sign-in log query failed for one candidate -- that account keeps pre-existing hedged wording" -Level WARN -ErrorRecord $_
         }
+        $doneCount++
+        $pct = [int](100.0 * $doneCount / $toQuery.Count)
+        $avgSecPerCandidate = $progressStopwatch.Elapsed.TotalSeconds / $doneCount
+        $etaSec = [int][math]::Round($avgSecPerCandidate * ($toQuery.Count - $doneCount))
+        Write-Progress -Activity 'Profiling non-interactive sign-ins' -Status "$doneCount / $($toQuery.Count) candidates ($LookbackDays-day window), ~${etaSec}s left" -PercentComplete $pct -SecondsRemaining $etaSec
     }
+    Write-Progress -Activity 'Profiling non-interactive sign-ins' -Completed
     $result.SignInLogLoaded = $true
     Write-Host "    auditLogs/signIns : $($result.QueriedCount) candidate(s) profiled" -ForegroundColor DarkGreen
     Write-Log "Sign-in log profiling: $($result.QueriedCount) of $($result.CandidateCount) candidates profiled ($LookbackDays-day window)"
     return $result
 }
 
-Export-ModuleMember -Function Get-NiCandidateUpns, ConvertTo-NiUserProfile, Get-NiSignatureAssessment, Get-SignInLogData
+Export-ModuleMember -Function Get-NiCandidateUpns, ConvertTo-NiUserProfile, Get-NiSignatureAssessment, Get-SignInLogData, Get-PaceSleepMs
