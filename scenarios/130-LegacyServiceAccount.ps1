@@ -13,9 +13,14 @@
         if ($ctx.IsAdmin) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }                      # 010's disabled family (DISABLED_ACCOUNT/INACTIVE_HOLD/REVIEW) already owns removal
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null } # 020/025 own non-human mailboxes
-        # Sign-in-family deference: a user already classified by 030/040 (removal or
-        # workload-identity route, full-cost or watch) must not also get a Tier-2
-        # downgrade -- contradictory advice and double-booked euros on one user.
+        # Sign-in-family deference, savings-aware (cubic PR #87 r1): a prior claim only
+        # forces deference when it actually BOOKS euros (removal/conversion/workload-identity
+        # route) -- 030's zero-savings 'activity despite no sign-in' review is complementary
+        # to this downgrade, not contradictory, and blanket tag deference would silence 130
+        # for its core never-interactive population. ONBOARDING_WATCH and
+        # SHARED_MBX_CANDIDATE stay tag-only: the watch means too-early-to-assess by design,
+        # and both shared-mailbox variants propose Exchange-plan routes that would collide
+        # with this scenario's own Plan 1/Plan 2 rerouting regardless of booked savings.
         # SHARED_MBX_CANDIDATE added 2026-07-18 (house precedent: 256-ExoOnlyDowngrade.ps1,
         # 140-SecurityGap.ps1, same instead-of trap): 030/040's receive-only conversion route
         # emits SHARED_MBX_CANDIDATE INSTEAD OF NEVER_SIGNED_IN/DORMANT, so a POP3/IMAP-pulled
@@ -24,9 +29,10 @@
         # Tier-2 downgrade.
         # DEVICE_ACCOUNT / NO_ACTIVITY / BACKGROUND_SYNC deliberately absent: 130's own
         # EmailTotal>0 / EmailApp gates make those populations unreachable here.
-        if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
-            $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('SHARED_MBX_CANDIDATE')) { return $null }
+        if ($priorResults.ContainsKey('ONBOARDING_WATCH') -or $priorResults.ContainsKey('SHARED_MBX_CANDIDATE')) { return $null }
+        foreach ($_sigTag in @('NEVER_SIGNED_IN', 'AUTOMATION_ACCOUNT', 'DORMANT', 'STALE_SIGNIN')) {
+            if ($priorResults.ContainsKey($_sigTag) -and @($priorResults[$_sigTag] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
+        }
         if ($ctx.EmailTotal -eq 0) { return $null }
         if (-not $ctx.EmailApp) { return $null }
         if ($ctx.AnnualCost -le 50) { return $null }

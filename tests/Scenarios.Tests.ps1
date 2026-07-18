@@ -14724,15 +14724,35 @@ Describe 'Review 2026-07 -- 130-LegacyServiceAccount deference + structural gate
     }
 
     Context 'Sign-in-family deference (priorResults key suppression)' {
-        It 'Suppresses LEGACY_SERVICE when NEVER_SIGNED_IN already fired' {
+        # Savings-aware (cubic PR #87 r1): NEVER_SIGNED_IN/AUTOMATION_ACCOUNT/DORMANT/
+        # STALE_SIGNIN only defer 130 when the prior rec under that tag actually books
+        # Savings > 0 -- so these four stubs now book a positive Savings to prove the
+        # "still suppresses when euros are booked" half of the behavior.
+        It 'Suppresses LEGACY_SERVICE when NEVER_SIGNED_IN already fired with booked savings' {
             $ctx = New-Lsa130GateCtx
             $stub = @{
                 Tag = 'NEVER_SIGNED_IN'; Category = 'Never Signed In'; Tier = 1; Confidence = 'High'; Priority = 30
-                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='NEVER_SIGNED_IN'; $r.Text='stub'; $r.Savings=0; $r.Tier=1; $r.Confidence='High'; return $r }
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='NEVER_SIGNED_IN'; $r.Text='stub'; $r.Savings=200; $r.Tier=1; $r.Confidence='High'; return $r }
             }
             $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
             ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
             ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0
+        }
+
+        It 'Does NOT suppress LEGACY_SERVICE when NEVER_SIGNED_IN fired with zero savings (cubic PR #87 r1 pin: complementary zero-savings hedge, not a competing claim)' {
+            # This is the cubic scenario: a 130-eligible user always has EmailTotal>0, so
+            # a never-interactively-signed-in user always trips 030's activity branch,
+            # which books Savings=0 (a "review account usage" hedge). Deferring on that
+            # zero-savings tag alone would silence 130 for exactly the legacy-service
+            # population it exists to catch.
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'NEVER_SIGNED_IN'; Category = 'Never Signed In'; Tier = 2; Confidence = 'Medium'; Priority = 30
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='NEVER_SIGNED_IN'; $r.Text='stub'; $r.Savings=0; $r.Tier=2; $r.Confidence='Medium'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the scenario'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 1 -Because "030's zero-savings review hedge is complementary, not contradictory -- 130 must still fire for its core never-interactive population"
         }
 
         It 'Suppresses LEGACY_SERVICE when ONBOARDING_WATCH already fired' {
@@ -14746,37 +14766,59 @@ Describe 'Review 2026-07 -- 130-LegacyServiceAccount deference + structural gate
             ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0
         }
 
-        It 'Suppresses LEGACY_SERVICE when AUTOMATION_ACCOUNT already fired' {
+        It 'Still suppresses LEGACY_SERVICE when ONBOARDING_WATCH fired with zero savings (tag-only pin: too-early-to-assess by design, unaffected by the savings-aware refactor)' {
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'ONBOARDING_WATCH'; Category = 'Onboarding Watch'; Tier = 1; Confidence = 'Medium'; Priority = 30
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='ONBOARDING_WATCH'; $r.Text='stub'; $r.Savings=0; $r.Tier=1; $r.Confidence='Medium'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0 -Because 'ONBOARDING_WATCH stays tag-only regardless of booked savings'
+        }
+
+        It 'Suppresses LEGACY_SERVICE when AUTOMATION_ACCOUNT already fired with booked savings' {
             $ctx = New-Lsa130GateCtx
             $stub = @{
                 Tag = 'AUTOMATION_ACCOUNT'; Category = 'Automation Account'; Tier = 1; Confidence = 'High'; Priority = 40
-                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='AUTOMATION_ACCOUNT'; $r.Text='stub'; $r.Savings=0; $r.Tier=1; $r.Confidence='High'; return $r }
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='AUTOMATION_ACCOUNT'; $r.Text='stub'; $r.Savings=200; $r.Tier=1; $r.Confidence='High'; return $r }
             }
             $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
             ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
             ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0
         }
 
-        It 'Suppresses LEGACY_SERVICE when DORMANT already fired' {
+        It 'Suppresses LEGACY_SERVICE when DORMANT already fired with booked savings' {
             $ctx = New-Lsa130GateCtx
             $stub = @{
                 Tag = 'DORMANT'; Category = 'Dormant'; Tier = 1; Confidence = 'High'; Priority = 40
-                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='DORMANT'; $r.Text='stub'; $r.Savings=0; $r.Tier=1; $r.Confidence='High'; return $r }
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='DORMANT'; $r.Text='stub'; $r.Savings=200; $r.Tier=1; $r.Confidence='High'; return $r }
             }
             $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
             ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
             ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0
         }
 
-        It 'Suppresses LEGACY_SERVICE when STALE_SIGNIN already fired' {
+        It 'Suppresses LEGACY_SERVICE when STALE_SIGNIN already fired with booked savings' {
             $ctx = New-Lsa130GateCtx
             $stub = @{
                 Tag = 'STALE_SIGNIN'; Category = 'Stale Sign-In'; Tier = 1; Confidence = 'Medium'; Priority = 40
-                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='STALE_SIGNIN'; $r.Text='stub'; $r.Savings=0; $r.Tier=1; $r.Confidence='Medium'; return $r }
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='STALE_SIGNIN'; $r.Text='stub'; $r.Savings=200; $r.Tier=1; $r.Confidence='Medium'; return $r }
             }
             $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
             ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
             ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0
+        }
+
+        It 'Does NOT suppress LEGACY_SERVICE when STALE_SIGNIN fired with zero savings (cubic PR #87 r1 pin: complementary zero-savings hedge)' {
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'STALE_SIGNIN'; Category = 'Stale Sign-In'; Tier = 2; Confidence = 'Medium'; Priority = 40
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='STALE_SIGNIN'; $r.Text='stub'; $r.Savings=0; $r.Tier=2; $r.Confidence='Medium'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the scenario'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 1 -Because 'a zero-savings STALE_SIGNIN hedge is complementary, not contradictory -- 130 must still fire'
         }
 
         It 'Suppresses LEGACY_SERVICE when SHARED_MBX_CANDIDATE already fired' {
@@ -14788,6 +14830,22 @@ Describe 'Review 2026-07 -- 130-LegacyServiceAccount deference + structural gate
             $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
             ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
             ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0
+        }
+
+        It 'Still suppresses LEGACY_SERVICE when SHARED_MBX_CANDIDATE fired in the BLOCKED variant shape (Savings=0/Review/Tier2) -- tag-only pin' {
+            # Mirrors the real blocked SHARED_MBX_CANDIDATE variant shape (see the
+            # 'Fires the BLOCKED SHARED_MBX_CANDIDATE variant' test above: Savings=0,
+            # Confidence='Review', Tier=2) to confirm the tag-only deference holds even
+            # when the co-fired rec books zero euros -- both variants propose an
+            # Exchange-plan route that would collide with 130's own rerouting.
+            $ctx = New-Lsa130GateCtx
+            $stub = @{
+                Tag = 'SHARED_MBX_CANDIDATE'; Category = 'Shared Mailbox Candidate'; Tier = 2; Confidence = 'Review'; Priority = 42
+                Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='SHARED_MBX_CANDIDATE'; $r.Text='stub (blocked variant)'; $r.Savings=0; $r.Tier=2; $r.Confidence='Review'; return $r }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:scenario130gates) -Context $ctx -TenantContext $script:tenant130gates
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 1 -Because 'the fixture must actually trip the prior tag to test the suppression'
+            ($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0 -Because 'SHARED_MBX_CANDIDATE stays tag-only regardless of booked savings'
         }
 
         It 'Un-suppressed control: fires LEGACY_SERVICE normally when none of the deference keys are present' {

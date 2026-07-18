@@ -555,10 +555,12 @@ PSTN evidence path, a licensing alias, and three assessment-accuracy hardenings:
   Shelfware (250)**: PSTN call-log paging truncation no longer reads as
   confirmed-zero. A completeness flag now threads from collection through the
   shared evidence helper into these three assessments -- on truncated data,
-  absence-based observations (no PSTN route, no international calls, no
-  PSTN/audio activity) fall back to the pre-existing hedged wording instead of
-  asserting a clean zero; presence-based observations (calls actually recorded
-  for the user) are unaffected.
+  the Calling Plan Right-Size check (106) withholds its downgrade assessment
+  entirely rather than reading a truncated log's zero international calls as
+  confirmed domestic-only, while the Teams Phone Review (105) and Audio
+  Conferencing Shelfware (250) checks fall back to their pre-existing hedged
+  wording instead of asserting a clean zero; presence-based observations
+  (calls actually recorded for the user) are unaffected.
 - **Duplicate Detection (070) / Suite Inversion (085) / Bundle Consolidation
   (185)**: a Learn-verified coverage alias recognizes the standalone Defender
   for Endpoint P2 license (MDATP_XPLAT) as covered by suites carrying the same
