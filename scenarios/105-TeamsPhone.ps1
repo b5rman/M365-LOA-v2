@@ -92,10 +92,16 @@
                 $tpProfile = if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $tenant.PstnCallProfile[$ctx.UPN] } else { $null }
                 $tpCallCount = if ($tpProfile) { [int]$tpProfile.Total } else { 0 }
                 $tpWindow = if ($tenant.ContainsKey('PstnWindowDays')) { $tenant.PstnWindowDays } else { 90 }
-                $tpRouteNote = if ($tpCallCount -gt 0) {
-                    " PSTN route check: $tpCallCount PSTN call record$(if ($tpCallCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days -- PSTN usage is demonstrably present. Note this log aggregates Calling Plan, Operator Connect, and Teams Phone Mobile calls plus Audio Conferencing dial-in/out (conferencing rows alone do not prove a phone route is configured); Direct Routing calls are logged separately and are not counted here."
-                } else {
-                    " PSTN route check: 0 PSTN call records for this user in the last $tpWindow days in Microsoft's PSTN call log (Calling Plan / Operator Connect / Teams Phone Mobile). Direct Routing calls are not captured by this log -- if Direct Routing is in use, confirm with the Teams administrator; otherwise there is no evidence a PSTN route is in use."
+                # Paging-truncation guard (PR #84 deferred cubic finding): a truncated log
+                # with zero rows for this user does not prove no PSTN route is configured --
+                # the missing pages may hold them. Presence ($tpCallCount -gt 0) is
+                # unaffected; only the confident-absence sentence is gated, falling back to
+                # no note at all (same as when PstnData itself is unavailable).
+                $tpComplete = (-not $tenant.ContainsKey('PstnDataComplete')) -or ($tenant.PstnDataComplete -eq $true)
+                if ($tpCallCount -gt 0) {
+                    $tpRouteNote = " PSTN route check: $tpCallCount PSTN call record$(if ($tpCallCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days -- PSTN usage is demonstrably present. Note this log aggregates Calling Plan, Operator Connect, and Teams Phone Mobile calls plus Audio Conferencing dial-in/out (conferencing rows alone do not prove a phone route is configured); Direct Routing calls are logged separately and are not counted here."
+                } elseif ($tpComplete) {
+                    $tpRouteNote = " PSTN route check: 0 PSTN call records for this user in the last $tpWindow days in Microsoft's PSTN call log (Calling Plan / Operator Connect / Teams Phone Mobile). Direct Routing calls are not captured by this log -- if Direct Routing is in use, confirm with the Teams administrator; otherwise there is no evidence a PSTN route is in use."
                 }
             }
 
@@ -127,8 +133,20 @@
         $pstnAvailable = $tenant -and ($tenant.AvailableData -contains 'PstnData') -and $tenant.ContainsKey('PstnCallProfile')
         if ($pstnAvailable) {
             $cpProfile = if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $tenant.PstnCallProfile[$ctx.UPN] } else { $null }
-            $noPstnCalls = (-not $cpProfile) -or ([int]$cpProfile.Total -le 0)
-            $callBasis = 'PSTN calls'
+            $cpCallCount = if ($cpProfile) { [int]$cpProfile.Total } else { 0 }
+            # Paging-truncation guard (PR #84 deferred cubic finding): zero rows for this
+            # user on a truncated PSTN log is not authoritative for absence -- fall back to
+            # the existing Teams-calls proxy/hedged path exactly as if PstnData were
+            # unavailable. Presence ($cpCallCount -gt 0) is unaffected.
+            $cpComplete = (-not $tenant.ContainsKey('PstnDataComplete')) -or ($tenant.PstnDataComplete -eq $true)
+            if ($cpCallCount -le 0 -and -not $cpComplete) {
+                $pstnAvailable = $false
+                $noPstnCalls = ($ctx.Teams -and $ctx.TeamsCalls -eq 0)
+                $callBasis = 'Teams calls'
+            } else {
+                $noPstnCalls = ($cpCallCount -le 0)
+                $callBasis = 'PSTN calls'
+            }
         } else {
             $noPstnCalls = ($ctx.Teams -and $ctx.TeamsCalls -eq 0)
             $callBasis = 'Teams calls'

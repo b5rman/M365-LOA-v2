@@ -213,4 +213,65 @@ Describe 'Get-PstnData' {
         $r.UserPstnProfile.Count | Should -Be 0   # page-1 rows must NOT survive as a partial profile
         $warns.Count             | Should -BeGreaterThan 0
     }
+
+    Context 'PstnDataComplete (PR #84 deferred cubic finding -- paging truncation must not read as confirmed-zero)' {
+        It 'A normal (non-truncated) single-page load reports PstnDataComplete=true' {
+            Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+                @{ value = @([PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'domestic' }) }
+            }
+            Mock Write-Log  -ModuleName PstnCollection {}
+            Mock Write-Host -ModuleName PstnCollection {}
+            $r = Get-PstnData -ReportPeriod 'D90'
+            $r.PstnDataLoaded   | Should -BeTrue
+            $r.PstnDataComplete | Should -BeTrue
+        }
+
+        It 'A multi-page load that fully drains nextLink (no backstop trip) reports PstnDataComplete=true' {
+            $script:pstnCompleteCall = 0
+            Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+                $script:pstnCompleteCall++
+                if ($script:pstnCompleteCall -eq 1) {
+                    @{ value = @([PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'domestic' })
+                       '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/next-page' }
+                } else {
+                    @{ value = @([PSCustomObject]@{ userPrincipalName = 'b@contoso.com'; destinationContext = 'domestic' }) }
+                }
+            }
+            Mock Write-Log  -ModuleName PstnCollection {}
+            Mock Write-Host -ModuleName PstnCollection {}
+            $r = Get-PstnData -ReportPeriod 'D90'
+            $r.PstnDataLoaded   | Should -BeTrue
+            $r.PstnDataComplete | Should -BeTrue
+        }
+
+        It 'Trips the MaxPages backstop with a nextLink still pending -> PstnDataLoaded=true, PstnDataComplete=false, and a skipped-data warning' {
+            # Every page returns a nextLink, so the loop only stops because MaxPages was hit --
+            # this is the "truncated, more pages pending" case the design principle targets:
+            # the rows collected so far genuinely prove PRESENCE for any user in them, but a
+            # user with zero rows here is NOT proven absent (their calls may be unread).
+            Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+                @{ value = @([PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'domestic' })
+                   '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/next-page' }
+            }
+            Mock Write-Log  -ModuleName PstnCollection {}
+            Mock Write-Host -ModuleName PstnCollection {}
+            $warns = [System.Collections.Generic.List[string]]::new()
+            $r = Get-PstnData -ReportPeriod 'D90' -SkippedWarnings $warns -MaxPages 2
+            $r.ContainsKey('PstnDataComplete') | Should -BeTrue
+            $r.PstnDataLoaded   | Should -BeTrue
+            $r.PstnDataComplete | Should -Be $false
+            $r.PageCount        | Should -Be 2
+            $warns.Count        | Should -BeGreaterThan 0
+            $warns -join ';'    | Should -Match 'partial'
+        }
+
+        It 'A soft-fail (download failure) leaves PstnDataComplete=true (PstnDataLoaded=false already gates everything)' {
+            Mock Invoke-GraphWithRetry -ModuleName PstnCollection { throw 'Forbidden (403): CallRecords.Read.All not granted' }
+            Mock Write-Log  -ModuleName PstnCollection {}
+            Mock Write-Host -ModuleName PstnCollection {}
+            $r = Get-PstnData -ReportPeriod 'D90'
+            $r.PstnDataLoaded   | Should -BeFalse
+            $r.PstnDataComplete | Should -BeTrue
+        }
+    }
 }

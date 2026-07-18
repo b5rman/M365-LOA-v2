@@ -15966,6 +15966,182 @@ Describe 'RC6 -- 250-AudioConfShelfware PSTN window truthfulness (ord 81)' {
     }
 }
 
+# ============================================================
+# Task 1 -- PSTN paging-truncation completeness guard (PR #84 deferred cubic finding)
+# Partial (truncated) PSTN data can prove PRESENCE but never ABSENCE: when the collection
+# backstop trips mid-paging, PstnDataComplete=$false threads through the tenant context and
+# 105/106/250 must stop treating a truncated log's zero rows as a confirmed-zero claim.
+# ============================================================
+Describe 'Task 1 -- 106-PstnCallingPlanRightsize partial-data guard' {
+    BeforeAll {
+        $script:s106t1 = $script:allScenarios | Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' }
+        function script:New-T1Pstn106Tenant {
+            param([object]$Complete)
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+            $t.PstnCallProfile = @{ 'phoneuser@contoso.com' = @{ Domestic = 12; International = 0; Unknown = 0; Total = 12 } }
+            if ($null -ne $Complete) { $t.PstnDataComplete = $Complete }
+            return $t
+        }
+    }
+
+    It 'Stays silent (does not fire) when PstnDataComplete=false, even on a zero-international profile' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN2')
+        $tenant = New-T1Pstn106Tenant -Complete $false
+        (& $script:s106t1.Evaluate $ctx @{} $tenant) | Should -BeNullOrEmpty
+    }
+
+    It 'Still fires (pin) when PstnDataComplete=true on the same zero-international profile' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN2')
+        $tenant = New-T1Pstn106Tenant -Complete $true
+        $rec = & $script:s106t1.Evaluate $ctx @{} $tenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'PSTN_RIGHTSIZE'
+    }
+
+    It 'Still fires (legacy pin) when the tenant omits the PstnDataComplete key entirely' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN2')
+        $tenant = New-T1Pstn106Tenant -Complete $null
+        $rec = & $script:s106t1.Evaluate $ctx @{} $tenant
+        $rec | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'Task 1 -- 105-TeamsPhone partial-data guard' {
+    BeforeAll {
+        $script:s105t1 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+    }
+
+    It 'PSTN route check: omits the confident-absence note on a truncated (incomplete) log with zero rows, presence is unaffected' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnWindowDays = 30
+        $tenant.PstnDataComplete = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s105t1) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'PSTN route check:'
+        $rec.Text | Should -Not -Match 'no evidence a PSTN route is in use'
+        $rec.Text | Should -Match 'If no PSTN route is configured, review with the Teams administrator'
+    }
+
+    It 'PSTN route check: still states presence when the truncated log has rows for this user (partial data proves presence)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3 } }
+        $tenant.PstnWindowDays = 30
+        $tenant.PstnDataComplete = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s105t1) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec.Text | Should -Match 'PSTN route check: 3 PSTN call records for this user'
+        $rec.Text | Should -Match 'PSTN usage is demonstrably present'
+    }
+
+    It 'CALLING_PLAN_SHELFWARE: falls back to the Teams-calls hedged path when the PSTN log is truncated and shows zero for this user' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN1')
+        $ctx.Teams = $true
+        $ctx.TeamsCalls = 0
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+        $tenant.PstnCallProfile = @{}   # user absent from a truncated profile
+        $tenant.PstnDataComplete = $false
+        $recs = & $script:s105t1.Evaluate $ctx @{} $tenant
+        $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'Teams calls'
+        $rec.Text | Should -Match 'not confirmed PSTN inactivity'
+    }
+
+    It 'CALLING_PLAN_SHELFWARE: stays authoritative (High confidence, PSTN calls basis) when the same tenant is complete' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN1')
+        $ctx.Teams = $true
+        $ctx.TeamsCalls = 25   # would NOT fire under the legacy Teams-calls heuristic
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnDataComplete = $true
+        $recs = & $script:s105t1.Evaluate $ctx @{} $tenant
+        $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match 'PSTN calls'
+    }
+}
+
+Describe 'Task 1 -- 250-AudioConfShelfware partial-data guard' {
+    BeforeAll {
+        $script:s250t1 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        function script:New-T1250Ctx {
+            param([int]$Meetings = 0, [int]$Calls = 0)
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'confuser@contoso.com'
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.TeamsCalls = $Calls
+            $ctx.TeamsMeetingsOrganized = $Meetings
+            return $ctx
+        }
+        function script:New-T1250Tenant {
+            param([hashtable]$CallProfile = @{}, [bool]$Complete = $false)
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+            $t.PstnCallProfile = $CallProfile
+            $t.PstnDataComplete = $Complete
+            return $t
+        }
+    }
+
+    It 'Stays silent on a truncated log (zero rows) when the Teams meeting/call proxy shows real activity' {
+        $ctx = New-T1250Ctx -Meetings 30 -Calls 12
+        $tenant = New-T1250Tenant -CallProfile @{} -Complete $false
+        $results = Invoke-Scenarios -Scenarios @($script:s250t1) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'Fires with the proxy-basis text (not the confident PSTN-zero claim) on a truncated log when the proxy also shows zero' {
+        $ctx = New-T1250Ctx -Meetings 0 -Calls 0
+        $tenant = New-T1250Tenant -CallProfile @{} -Complete $false
+        $results = Invoke-Scenarios -Scenarios @($script:s250t1) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'organized 0 meetings and made 0 Teams calls'
+        $rec.Text | Should -Not -Match 'no PSTN usage'
+    }
+
+    It 'Stays silent (presence unaffected) when the truncated log has real rows for this user' {
+        $ctx = New-T1250Ctx -Meetings 0 -Calls 0
+        $tenant = New-T1250Tenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 2; International = 0; Unknown = 0; Total = 2 } } -Complete $false
+        $results = Invoke-Scenarios -Scenarios @($script:s250t1) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'Fires with the confident PSTN-zero text when the tenant is complete (regression control)' {
+        $ctx = New-T1250Ctx -Meetings 30 -Calls 12
+        $tenant = New-T1250Tenant -CallProfile @{} -Complete $true
+        $results = Invoke-Scenarios -Scenarios @($script:s250t1) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'no PSTN usage'
+    }
+}
+
 Describe 'RC6 -- 175-PowerBIReview Fabric-claim wording (ord 4, CRITICAL)' {
     BeforeAll {
         $script:s175rc6 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }

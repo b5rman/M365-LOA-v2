@@ -31,7 +31,13 @@
             $pstnProfile = $null
             if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $pstnProfile = $tenant.PstnCallProfile[$ctx.UPN] }
             if ($pstnProfile -and [int]$pstnProfile.Total -gt 0) { return $null }
-        } else {
+            # Paging-truncation guard (PR #84 deferred cubic finding): zero rows for this
+            # user on a truncated PSTN log does not prove PSTN absence -- fall back to the
+            # Teams proxy below exactly as if PstnData were unavailable (existing branch).
+            $pstnComplete = (-not $tenant.ContainsKey('PstnDataComplete')) -or ($tenant.PstnDataComplete -eq $true)
+            if (-not $pstnComplete) { $pstnAvailable = $false }
+        }
+        if (-not $pstnAvailable) {
             # No PSTN data - use Teams calls + meetings organized as conservative proxy
             if ($ctx.TeamsCalls -gt 0 -or $ctx.TeamsMeetingsOrganized -gt 0) { return $null }
         }

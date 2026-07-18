@@ -273,6 +273,11 @@ $TenantContext = @{
     # Empty @{} when PstnData was withheld -- 106 is DependsOn-gated on 'PstnData' so it
     # never reads this on a failed collection.
     PstnCallProfile = $PstnData.UserPstnProfile
+    # Task 1 (PR #84 deferred cubic finding): $true unless the getPstnCalls paging backstop
+    # tripped with pages still pending -- a truncated profile can prove PRESENCE but never
+    # ABSENCE. Consumed by Helpers.psm1 Test-HasPstnEvidence and scenarios 105/106/250 so a
+    # user with zero rows in a truncated log is not read as confirmed-zero PSTN usage.
+    PstnDataComplete = ($PstnData.PstnDataComplete -eq $true)
     # Real queried PSTN window (RC6 ord 38/39/81) -- min(requested, 90), never the raw
     # unclamped -ReportPeriod day count. Consumed by 106 and 250 for window wording.
     PstnWindowDays  = $PstnData.PstnWindowDays

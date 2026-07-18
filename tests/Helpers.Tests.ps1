@@ -1464,6 +1464,91 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
         $result.Authoritative | Should -BeFalse
         $result.HasUsage | Should -BeFalse
     }
+
+    Context 'PstnDataComplete asymmetry (PR #84 deferred cubic finding -- partial data proves presence, never absence)' {
+        It 'Presence claim stays authoritative on a truncated (PstnDataComplete=false) tenant when the user has rows' {
+            $ctx = [PSCustomObject]@{ UPN = 'alice@contoso.com'; TeamsCalls = 0 }
+            $tenant = @{
+                AvailableData     = @('PstnData')
+                PstnCallProfile   = @{ 'alice@contoso.com' = @{ Total = 5 } }
+                PstnDataComplete  = $false
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.Authoritative | Should -BeTrue
+            $result.HasUsage | Should -BeTrue
+            $result.CallCount | Should -Be 5
+        }
+
+        It 'Falls through to the TeamsCalls proxy (Authoritative=false) when the same truncated tenant shows zero rows for the user' {
+            $ctx = [PSCustomObject]@{ UPN = 'bob@contoso.com'; TeamsCalls = 9 }
+            $tenant = @{
+                AvailableData     = @('PstnData')
+                PstnCallProfile   = @{ 'bob@contoso.com' = @{ Total = 0 } }
+                PstnDataComplete  = $false
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.Authoritative | Should -BeFalse
+            $result.HasUsage | Should -BeTrue
+            $result.CallCount | Should -Be 9
+        }
+
+        It 'Falls through to the TeamsCalls proxy when the user is absent from a truncated profile map' {
+            $ctx = [PSCustomObject]@{ UPN = 'nobody@contoso.com'; TeamsCalls = 0 }
+            $tenant = @{
+                AvailableData     = @('PstnData')
+                PstnCallProfile   = @{}
+                PstnDataComplete  = $false
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.Authoritative | Should -BeFalse
+            $result.HasUsage | Should -BeFalse
+            $result.CallCount | Should -Be 0
+        }
+
+        It 'Legacy pin: a tenant WITHOUT the PstnDataComplete key behaves exactly as before (confirmed zero, Authoritative=true)' {
+            $ctx = [PSCustomObject]@{ UPN = 'carol@contoso.com'; TeamsCalls = 7 }
+            $tenant = @{
+                AvailableData   = @('PstnData')
+                PstnCallProfile = @{ 'carol@contoso.com' = @{ Total = 0 } }
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.Authoritative | Should -BeTrue
+            $result.HasUsage | Should -BeFalse
+            $result.CallCount | Should -Be 0
+        }
+
+        It 'Explicit PstnDataComplete=true behaves identically to the legacy (key-absent) tenant on a zero profile' {
+            $ctx = [PSCustomObject]@{ UPN = 'erin@contoso.com'; TeamsCalls = 0 }
+            $tenant = @{
+                AvailableData    = @('PstnData')
+                PstnCallProfile  = @{ 'erin@contoso.com' = @{ Total = 0 } }
+                PstnDataComplete = $true
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.Authoritative | Should -BeTrue
+            $result.HasUsage | Should -BeFalse
+        }
+
+        It 'Adds a Complete key to the authoritative-branch result reflecting the tenant flag' {
+            $ctx = [PSCustomObject]@{ UPN = 'alice@contoso.com'; TeamsCalls = 0 }
+            $tenant = @{
+                AvailableData    = @('PstnData')
+                PstnCallProfile  = @{ 'alice@contoso.com' = @{ Total = 5 } }
+                PstnDataComplete = $false
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.ContainsKey('Complete') | Should -BeTrue
+            $result.Complete | Should -BeFalse
+        }
+
+        It 'Adds a Complete key that is always true on the proxy branch (paging never affects the proxy)' {
+            $ctx = [PSCustomObject]@{ UPN = 'carol@contoso.com'; TeamsCalls = 4 }
+            $tenant = @{ AvailableData = @('ActivityData') }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.ContainsKey('Complete') | Should -BeTrue
+            $result.Complete | Should -BeTrue
+        }
+    }
 }
 
 Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 1.4)' {
