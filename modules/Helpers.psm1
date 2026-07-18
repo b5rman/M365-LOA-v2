@@ -496,6 +496,35 @@ function Get-AppsForBusinessScaNote {
     return "Apps for Business lacks Shared Computer Activation and a few advanced Excel/virtualization features -- verify no RDS/VDI/shared-computer deployment depends on this before downgrading."
 }
 
+function Test-HasHumanTeamsSignal {
+    <#
+    .SYNOPSIS
+        True when a user's Teams activity contains a signal an automation or service
+        account would not realistically produce -- a real call, a private 1:1 chat
+        message, or an organized meeting all require live human interaction.
+    .DESCRIPTION
+        Single source of truth for 030-NeverSignedIn.ps1 and 040-Dormant.ps1's
+        AUTOMATION_ACCOUNT branches, both of which let a profiled non-interactive
+        sign-in log verdict of 'Automation' (steady traffic, one app, 0% device-bound
+        -- SignInLogCollection.psm1) override real workload-activity evidence. That
+        NI-log pattern is also exactly what a human's Teams client on an unregistered
+        device (BYOD, personal phone, or a web session) produces, so it cannot stand
+        on its own against direct evidence of live human interaction in the SAME
+        account's workload data. A real-tenant audit run (2026-07-19) flagged several
+        genuinely active employees this way -- up to 40 private chats and 7 calls in
+        the window -- before this guard existed. Deliberately excludes TeamsChatMsg
+        (channel/team chat, which a notification bot could plausibly post to) and
+        plain TeamsMeetings (attended, not organized) -- only signals that require the
+        account itself to be an active participant, not merely present, count here.
+    #>
+    param(
+        [int]$TeamsCalls = 0,
+        [int]$TeamsPrivateMsg = 0,
+        [int]$TeamsMeetingsOrganized = 0
+    )
+    return ($TeamsCalls -gt 0 -or $TeamsPrivateMsg -gt 0 -or $TeamsMeetingsOrganized -gt 0)
+}
+
 function Get-CopilotActiveApps {
     <#
     .SYNOPSIS
@@ -1878,6 +1907,7 @@ Export-ModuleMember -Function @(
     'Get-StandaloneEntraP1Note',
     'Get-TeamsDependentAddonNote',
     'Get-AppsForBusinessScaNote',
+    'Test-HasHumanTeamsSignal',
     'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',
     'Get-CombinedArbitrageSeats',

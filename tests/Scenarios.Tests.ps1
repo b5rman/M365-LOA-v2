@@ -721,6 +721,67 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec.Text | Should -Be $expectedText
         }
 
+        It 'Verdict Automation but a real Teams call is recorded: falls through to STALE_SIGNIN instead of AUTOMATION_ACCOUNT, with the override note (real-tenant finding, 2026-07-19)' {
+            # Reproduces a real false positive: a genuinely active employee (7 Teams calls,
+            # 40 private chats in the reporting window) was flagged AUTOMATION_ACCOUNT
+            # because their non-interactive sign-in log alone -- steady traffic via one app,
+            # 0% device-bound -- matched the classifier's Automation shape, which a human's
+            # Teams client on an unregistered device produces too. A recorded call is direct
+            # evidence of live human interaction the NI verdict cannot explain away.
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 62
+            $ctx.AnnualCost = 100.00
+            $ctx.IsAdmin = $false
+            $ctx.TeamsTotal = 28
+            $ctx.TeamsCalls = 1
+            $ctx.TeamsPrivateMsg = 21
+            $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 9 events, 1 distinct application (Microsoft Teams), 0% from a registered device. This pattern -- steady traffic, a narrow application set, and no registered device -- is consistent with unattended automation rather than a user's device."
+            $ctx.LastNonInteractiveSignIn = '2026-07-11'
+            $ctx.DaysSinceNonInteractive = 8
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+            $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+            $stale | Should -Not -BeNullOrEmpty
+            $stale.Tier | Should -Be 2
+            $stale.Savings | Should -Be 0
+            $stale.Text | Should -Match ([regex]::Escape($ctx.NiEvidence.Trim()))
+            $stale.Text | Should -Match 'real Teams calls, private chats, or organized meetings'
+            $stale.Text | Should -Match 'treated as inconclusive here rather than confirmed'
+        }
+
+        It 'Verdict Automation but private chat alone (no calls) is recorded: still falls through to STALE_SIGNIN' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 62
+            $ctx.AnnualCost = 100.00
+            $ctx.TeamsTotal = 17
+            $ctx.TeamsPrivateMsg = 17
+            $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 1
+        }
+
+        It 'Verdict Automation with a Teams call but zero private chat: still falls through to STALE_SIGNIN (calls alone are sufficient)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 62
+            $ctx.AnnualCost = 100.00
+            $ctx.TeamsTotal = 7
+            $ctx.TeamsCalls = 7
+            $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 1
+        }
+
         It 'STALE_SIGNIN+Automation (admin) fires AUTOMATION_ACCOUNT Savings0/Review/Tier2 (matrix b)' {
             $ctx = New-BaseUserContext
             $ctx.IsDormant = $true
@@ -3547,6 +3608,29 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
                 "$($ctx.NiEvidence) Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed)." +
                 " Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Text | Should -Be $expectedText
+        }
+
+        It 'Verdict Automation but a real Teams call is recorded: falls through to the activity-detected branch instead of AUTOMATION_ACCOUNT (real-tenant finding, 2026-07-19)' {
+            # Twin of 040-Dormant's identical fix: the NI-log 'Automation' shape (steady
+            # traffic, one app, no device) is also what a human's Teams client on an
+            # unregistered device produces, so a recorded call or private chat -- direct
+            # evidence of live human interaction -- must block the override.
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 100.00
+            $ctx.TeamsTotal = 8
+            $ctx.TeamsCalls = 7
+            $ctx.TeamsPrivateMsg = 1
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 9 events, 1 distinct application (Microsoft Teams), 0% from a registered device. This pattern -- steady traffic, a narrow application set, and no registered device -- is consistent with unattended automation rather than a user's device."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape($ctx.NiEvidence.Trim()))
+            $rec.Text | Should -Match 'real Teams calls, private chats, or organized meetings'
+            $rec.Text | Should -Match 'treated as inconclusive here rather than confirmed'
         }
 
         It 'Verdict Automation + UPN pattern match: Confidence High and pattern sentence appended (matrix b)' {

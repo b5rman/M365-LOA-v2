@@ -80,6 +80,12 @@
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
                                       ($ctx.AdminRoles -match 'Directory Synchronization Accounts'))
 
+        # Real-tenant finding (2026-07-19): a profiled NI-log 'Automation' verdict (steady
+        # traffic, one app, 0% device-bound) is also exactly what a human's Teams client on
+        # an unregistered device produces -- gates the verdict-Automation branch below on
+        # the absence of direct human-interaction evidence (see Test-HasHumanTeamsSignal).
+        $hasHumanTeamsSignal = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
+
         # -- Shared-mailbox-candidate shape (2026-07-16, real-tenant "Apple ID" finding) --
         # A never-signed-in account whose ONLY activity is receiving mail (0 sent, N
         # received, zero Teams/OneDrive/SharePoint, no app usage) behaves like a
@@ -112,7 +118,10 @@
         # converting a service account's mailbox to shared while automation still
         # authenticates against it would break the automation). The conversion option
         # stays visible in prose as the secondary route when the receive-only shape holds.
-        if ($ctx.NiSignatureVerdict -eq 'Automation') {
+        # Gated on -not $hasHumanTeamsSignal (2026-07-19): a real Teams call, private chat,
+        # or organized meeting is direct evidence the automation verdict cannot explain
+        # away -- falls through to the pattern-match/activity branches below instead.
+        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal) {
             # RC-F7 (cubic r1): mirror the file's existing $patternSignal idiom below -- a
             # role match (Directory Synchronization Accounts) is not a "naming pattern", so
             # the corroboration sentence must not claim one when the role is what matched.
@@ -299,6 +308,13 @@
                 }
             }
 
+            # The NI log itself read as automation (steady traffic, one app, no device), but
+            # this account also shows direct evidence of live human interaction -- name both
+            # so the reader sees why the automation reading is not asserted here despite the
+            # same evidence that flags it elsewhere (mirrors 040-Dormant's identical note).
+            $automationOverrideNote = if ($ctx.NiSignatureVerdict -eq 'Automation' -and $hasHumanTeamsSignal) {
+                " $($ctx.NiEvidence.TrimStart()) However, this account also shows real Teams calls, private chats, or organized meetings in the same window -- a signal an automation or service account would not produce -- so the automation pattern is treated as inconclusive here rather than confirmed."
+            } else { "" }
             $rec = [Recommendation]::new()
             # RC7 ordinal 17: signInActivity does NOT age out on any retention clock (per
             # Microsoft Learn, and per this same file's own corrected comment on the flat
@@ -306,7 +322,7 @@
             # sign-in record are non-interactive access (SMTP AUTH, delegated or app-only
             # access) or receive-only mail flow, neither of which requires an interactive
             # sign-in at all.
-            $rec.Text = "No interactive sign-in on record, however activity was detected in $reportPeriod ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in.$sharedMbxNote Review account usage.$wlSummary"
+            $rec.Text = "No interactive sign-in on record, however activity was detected in $reportPeriod ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in.$automationOverrideNote$sharedMbxNote Review account usage.$wlSummary"
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             # Real-tenant audit finding (2026-07-12): this branch deliberately books

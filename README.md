@@ -190,8 +190,8 @@ by UPN and generates per-user assessments.
 | # | Check | Description |
 |---|-------|-------------|
 | 123 | **Dormant account** | User has not signed in interactively for more than the configured threshold (default 30 days) — license may be wasted |
-| 124 | **Automation account (dormant admin)** | Admin has no interactive sign-in but has recent non-interactive (API/service) sign-in — this is a service/automation account, not truly dormant. Where the profiled non-interactive sign-in log confirms an automation signature (steady traffic, narrow app set, no device ID on the observed sign-ins), the assessment carries the observed sign-in profile as evidence |
-| 125 | **Automation account (non-admin)** | Non-admin user has no interactive sign-in but has recent non-interactive sign-in — likely a service or automation account. A profiled automation signature from the non-interactive sign-in log is quoted as direct evidence when available; a user-device signature (device-bound or app-diverse) suppresses this finding in favor of Dormant instead |
+| 124 | **Automation account (dormant admin)** | Admin has no interactive sign-in but has recent non-interactive (API/service) sign-in — this is a service/automation account, not truly dormant. Where the profiled non-interactive sign-in log confirms an automation signature (steady traffic, narrow app set, no device ID on the observed sign-ins), the assessment carries the observed sign-in profile as evidence — unless the account also recorded a real Teams call, private chat, or organized meeting in the same window, in which case that direct human-interaction evidence takes precedence and the finding falls through to Stale Sign-In instead |
+| 125 | **Automation account (non-admin)** | Non-admin user has no interactive sign-in but has recent non-interactive sign-in — likely a service or automation account. A profiled automation signature from the non-interactive sign-in log is quoted as direct evidence when available; a user-device signature (device-bound or app-diverse) suppresses this finding in favor of Dormant instead, and so does a real recorded Teams call, private chat, or organized meeting — direct evidence of live human interaction an automation account would not produce |
 | 126 | **Automation account (UPN/role pattern)** | Account identified as infrastructure/sync by Directory Sync role or UPN pattern (sync_*, adsync*, svc_*, service_*) — consider converting to Workload Identity |
 | 127 | **Dormant admin risk** | Admin account with no sign-in at all (interactive or non-interactive) — security risk and potential license waste |
 | 128 | **Automation account (never signed in)** | Service account pattern detected (Directory Sync role or UPN) with no sign-in on record — verify if the license is still needed. A profiled automation signature from the non-interactive sign-in log outranks this naming-pattern heuristic and fires the finding directly; a user-device signature overrides the pattern match and suppresses it |
@@ -523,7 +523,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 23 Pester test files, 2,016 tests
+tests/                                   # 23 Pester test files, 2,020 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -564,7 +564,35 @@ App registration\
 
 ## Version
 
-Current: **v0.9.52**
+Current: **v0.9.55**
+
+### v0.9.55 — Automation Account no longer overrides real Teams engagement
+
+Real-tenant finding (2026-07-19): Bruno reviewing a live run reported that several
+genuinely active employees were flagged **Automation Account** -- up to 40 private
+Teams chats and 7 calls recorded in the reporting window. Traced to
+`SignInLogCollection.psm1`'s non-interactive sign-in log classifier: its "Automation"
+verdict (steady traffic, one application, 0% device-bound) is also exactly what a
+human's Teams client produces on an unregistered device (a personal phone, BYOD, or a
+plain web session) -- and 030-NeverSignedIn / 040-Dormant let that verdict override
+real workload-activity evidence outright.
+
+- New shared helper `Test-HasHumanTeamsSignal` (Helpers.psm1) is true when an
+  account recorded a real Teams call, a private 1:1 chat message, or an organized
+  meeting -- direct evidence of live human interaction an automation or service
+  account would not produce. Deliberately excludes channel/team chat (a bot could
+  plausibly post there) and plain meeting attendance (weaker than organizing one).
+- Both scenarios now gate their "Automation" verdict branch on the *absence* of
+  this signal -- when present, the account falls through to the existing, already
+  properly-hedged **Stale Sign-In** (040) or activity-detected (030) assessment
+  instead, with a note naming both the NI evidence and the contradicting Teams
+  signal so the reader sees why the automation reading isn't being asserted.
+- No change to the Automation verdict's role elsewhere (UPN-pattern-based
+  detection, litigation-hold handling, or any other scenario) -- this is scoped to
+  the two places a profiled NI-log verdict alone could override direct evidence.
+- Test coverage: 2,016 → 2,020 Pester tests. All 4 new tests verified meaningful
+  the same way as the two same-day pacing fixes: temporarily reverted the change,
+  confirmed all four failed, restored it.
 
 ### v0.9.52 — Throttle-aware pacing and a live status bar for sign-in log profiling
 
