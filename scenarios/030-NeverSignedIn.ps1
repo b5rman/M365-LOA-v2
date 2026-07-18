@@ -158,13 +158,21 @@
 
         if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
+            # Litigation-hold guard (mirrors the verdict branch above, and 040-Dormant's RC3
+            # convention): this branch was booking Savings=AnnualCost at Medium confidence with
+            # no hold handling at all -- the same gap the verdict branch had before the hold
+            # demotion was added there. Demote Confidence to Review and warn in prose; Savings
+            # stays at AnnualCost (money is conditional/future, not zeroed).
+            $patternHoldSuffix = if ($ctx.IsLitigationHold) {
+                " This mailbox is on litigation hold -- removing the license before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which content is permanently deleted. Review the hold before any license change."
+            } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
             $rec.Category = 'Automation Account'
             $rec.Priority = 28  # wins over base NEVER_SIGNED_IN (30) for primary category
-            $rec.Text = "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Text = "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$patternHoldSuffix"
             $rec.Savings    = $ctx.AnnualCost
-            $rec.Confidence = 'Medium'
+            $rec.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
             $rec.Tier       = 1
             $results.Add($rec)
         } elseif ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or

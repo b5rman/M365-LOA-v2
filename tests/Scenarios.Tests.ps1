@@ -18166,3 +18166,159 @@ Describe 'Batch 3 -- already-held Business Basic in 145/271 (Item 12)' {
         ($results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' }) | Should -BeNullOrEmpty
     }
 }
+
+# ============================================================
+# Sign-in evidence follow-ups (PR #86 review): AUTOMATION_ACCOUNT deference
+# in 142/205/278/050 + 030 pattern-branch litigation-hold demotion
+# ============================================================
+Describe 'Sign-in evidence follow-ups -- AUTOMATION_ACCOUNT deference + 030 pattern-branch hold demotion' {
+    BeforeAll {
+        $script:fu142 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' }
+        $script:fu205 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        $script:fu278 = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
+        $script:fu050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:fu030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:fuTenant = New-TestTenantContext
+    }
+
+    Context '142-ComplianceCoverageReview defers to AUTOMATION_ACCOUNT (030/040 AUTOMATION_ACCOUNT sub-tags REPLACE the base NEVER_SIGNED_IN/DORMANT tags this list otherwise keys on)' {
+        function script:New-Fu142Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPB')
+            $ctx.IsAdmin = $false
+            $ctx.Capabilities = @{ MdoP1 = $true }
+            return $ctx
+        }
+
+        It 'Fires COMPLIANCE_COVERAGE with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $ctx = New-Fu142Ctx
+            $results = Invoke-Scenarios -Scenarios @($script:fu142) -Context $ctx -TenantContext $script:fuTenant
+            ($results | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when AUTOMATION_ACCOUNT already claimed this account' {
+            $ctx = New-Fu142Ctx
+            $result = & $script:fu142.Evaluate $ctx @{ 'AUTOMATION_ACCOUNT' = @() } $script:fuTenant
+            $result | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '205-ExchangeKiosk defers to AUTOMATION_ACCOUNT (kiosk-downgrade savings would double-count against a full-cost removal)' {
+        function script:New-Fu205Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.IsDormant = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.IsAdmin = $false
+            $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.IsLitigationHold = $false
+            $ctx.UsesOutlookDesktop = $false
+            $ctx.EmailClientsStr = 'OWA'
+            $ctx.MailboxSizeMB = 500
+            $ctx.EmailApp = $null
+            return $ctx
+        }
+
+        It 'Fires EXO_KIOSK with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $ctx = New-Fu205Ctx
+            $results = Invoke-Scenarios -Scenarios @($script:fu205) -Context $ctx -TenantContext $script:fuTenant
+            ($results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when AUTOMATION_ACCOUNT already claimed this account' {
+            $ctx = New-Fu205Ctx
+            $result = & $script:fu205.Evaluate $ctx @{ 'AUTOMATION_ACCOUNT' = @() } $script:fuTenant
+            $result | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '278-BundleOpportunity defers to AUTOMATION_ACCOUNT (bundle right-sizing is moot when full removal is assessed)' {
+        function script:New-Fu278Tenant {
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'
+            $tenant.BusinessFamilyConsumed = 10
+            return $tenant
+        }
+        function script:New-Fu278Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $true
+            $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+            return $ctx
+        }
+
+        It 'Fires BUNDLE_OPPORTUNITY with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $ctx = New-Fu278Ctx
+            $tenant = New-Fu278Tenant
+            $results = Invoke-Scenarios -Scenarios @($script:fu278) -Context $ctx -TenantContext $tenant
+            ($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when AUTOMATION_ACCOUNT already claimed this account' {
+            $ctx = New-Fu278Ctx
+            $tenant = New-Fu278Tenant
+            $result = & $script:fu278.Evaluate $ctx @{ 'AUTOMATION_ACCOUNT' = @() } $tenant
+            $result | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '050-NoActivity defers to AUTOMATION_ACCOUNT (defensive parity -- not a live bug: every current AUTOMATION_ACCOUNT emitter is already excluded by the earlier IsDormant / LastSignIn=="" gates)' {
+        function script:New-Fu050Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $false
+            $ctx.LastSignIn = '2025-01-01'
+            $ctx.SignInDataLoaded = $true
+            $ctx.HasAnyActivity = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+
+        It 'Fires NO_ACTIVITY with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $ctx = New-Fu050Ctx
+            $results = Invoke-Scenarios -Scenarios @($script:fu050) -Context $ctx -TenantContext $script:fuTenant
+            ($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when AUTOMATION_ACCOUNT is present in priorResults, at the unit level, on a ctx passing the early LastSignIn/not-dormant gates' {
+            $ctx = New-Fu050Ctx
+            $result = & $script:fu050.Evaluate $ctx @{ 'AUTOMATION_ACCOUNT' = @() } $script:fuTenant
+            $result | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '030-NeverSignedIn pattern branch (unqueried NiSignatureVerdict): litigation-hold demotion mirrors the verdict branch above it' {
+        function script:New-Fu030PatternCtx {
+            $ctx = New-BaseUserContext
+            # NiSignatureVerdict left at its class default '' (unqueried) so the pattern
+            # branch fires instead of the NiSignatureVerdict -eq 'Automation' verdict branch.
+            $ctx.UPN = 'svc_scanner@contoso.com'
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 300
+            return $ctx
+        }
+
+        It 'Confidence demotes to Review, Savings stays AnnualCost, text names the hold when IsLitigationHold is true' {
+            $ctx = New-Fu030PatternCtx
+            $ctx.IsLitigationHold = $true
+            $results = Invoke-Scenarios -Scenarios @($script:fu030) -Context $ctx -TenantContext $script:fuTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 300
+            $rec.Text | Should -Match 'litigation hold'
+        }
+
+        It 'No-hold pattern-branch text pin still passes untouched (byte-identical to the pre-existing master-pinned text)' {
+            $ctx = New-Fu030PatternCtx
+            $ctx.IsLitigationHold = $false
+            $results = Invoke-Scenarios -Scenarios @($script:fu030) -Context $ctx -TenantContext $script:fuTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Priority | Should -Be 28
+            $expectedText = "Possible automation account -- service account UPN pattern detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Text | Should -Be $expectedText
+        }
+    }
+}
