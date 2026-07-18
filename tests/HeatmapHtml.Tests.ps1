@@ -20,9 +20,9 @@ BeforeAll {
             'User Principal Name'              = $Upn
             'Display Name'                     = $Name
             'Department'                       = 'IT'
-            'Recommendation Category'          = $Category
-            'Recommendation'                   = $Recommendation
-            'Recommendation Tier'              = $Tier
+            'Assessment Category'              = $Category
+            'Assessment'                       = $Recommendation
+            'Assessment Tier'                  = $Tier
             'All Tags'                         = $AllTags
             'Annual License Cost (EUR)'        = $Cost
             'Estimated Annual Savings (EUR)'   = $Savings
