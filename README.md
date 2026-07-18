@@ -190,11 +190,11 @@ by UPN and generates per-user assessments.
 | # | Check | Description |
 |---|-------|-------------|
 | 123 | **Dormant account** | User has not signed in interactively for more than the configured threshold (default 30 days) — license may be wasted |
-| 124 | **Automation account (dormant admin)** | Admin has no interactive sign-in but has recent non-interactive (API/service) sign-in — this is a service/automation account, not truly dormant |
-| 125 | **Automation account (non-admin)** | Non-admin user has no interactive sign-in but has recent non-interactive sign-in — likely a service or automation account |
+| 124 | **Automation account (dormant admin)** | Admin has no interactive sign-in but has recent non-interactive (API/service) sign-in — this is a service/automation account, not truly dormant. Where the profiled non-interactive sign-in log confirms an automation signature (steady traffic, narrow app set, no registered device), the finding fires on that direct evidence and quotes the observed sign-in profile |
+| 125 | **Automation account (non-admin)** | Non-admin user has no interactive sign-in but has recent non-interactive sign-in — likely a service or automation account. A profiled automation signature from the non-interactive sign-in log is quoted as direct evidence when available; a user-device signature (device-bound or app-diverse) suppresses this finding in favor of Dormant instead |
 | 126 | **Automation account (UPN/role pattern)** | Account identified as infrastructure/sync by Directory Sync role or UPN pattern (sync_*, adsync*, svc_*, service_*) — consider converting to Workload Identity |
 | 127 | **Dormant admin risk** | Admin account with no sign-in at all (interactive or non-interactive) — security risk and potential license waste |
-| 128 | **Automation account (never signed in)** | Service account pattern detected (Directory Sync role or UPN) with no sign-in on record — verify if the license is still needed |
+| 128 | **Automation account (never signed in)** | Service account pattern detected (Directory Sync role or UPN) with no sign-in on record — verify if the license is still needed. A profiled automation signature from the non-interactive sign-in log outranks this naming-pattern heuristic and fires the finding directly; a user-device signature overrides the pattern match and suppresses it |
 | 129 | **Never signed in** | Licensed user has never signed in — license may have been assigned but never used |
 | 130 | **Forwarding mailbox waste (dormant)** | Dormant or never-signed-in user whose mailbox only auto-forwards to an **external** address — license not needed to forward externally (replaceable by a Mail Contact); an internal forward is surfaced for review only, not counted as recoverable |
 | 131 | **Forwarding mailbox review** | User has low email activity and mailbox auto-forwards — verify if the forwarding mailbox is still needed |
@@ -302,6 +302,7 @@ and re-run.
 | Reports.Read.All | All 11 usage reports |
 | Organization.Read.All | Subscribed SKUs, subscription lifecycle |
 | AuditLog.Read.All | Sign-in activity (beta) |
+| Directory.Read.All | Required alongside `AuditLog.Read.All` for `auditLogs/signIns` non-interactive sign-in log queries -- Graph checks tenant licensing on this call and returns an intermittent 403 without it. **New in this release; existing app registrations must re-run the setup script and re-consent before this data is collected.** Requires Entra ID P1/P2 on the tenant; without the license (or without consent) the sign-in log profiling soft-fails and the 030/040 assessments simply keep their pre-existing hedged wording -- no scenario is skipped |
 | RoleManagement.Read.Directory | Admin role assignments |
 | Group.Read.All | Resolving license group names |
 | Policy.Read.All | Conditional Access policies (risk-based CA detection) |
@@ -498,6 +499,7 @@ modules/
   Connection.psm1                        # Microsoft Graph + Exchange Online authentication
   GraphCollection.psm1                   # Parallel usage-report + Copilot report download
   PstnCollection.psm1                    # Per-user PSTN call profile (getPstnCalls) for calling-plan right-sizing
+  SignInLogCollection.psm1               # Non-interactive sign-in log profiling (beta, 7-day window) -- automation vs. user-device signature
   SkuInventory.psm1                      # SKU maps, Cloud PC usage, pricing, license assignment states
   ExoCollection.psm1                     # Exchange Online mailbox types, MDO policy coverage
   EntraCollection.psm1                   # PIM roles, admin roles, CA policies, Intune device data
@@ -538,12 +540,44 @@ App registration\
   earlier run: `displayConcealedNames` changes take time to propagate into Graph usage
   reports, so restoring after every run would return hashed UPNs on the next one
 - Sign-in activity uses the beta Graph API and requires `AuditLog.Read.All`
+- Non-interactive sign-in log profiling (for the 030/040 automation-vs-user-device evidence)
+  uses the beta `auditLogs/signIns` endpoint over a 7-day window, capped per user, and requires
+  `Directory.Read.All` alongside `AuditLog.Read.All` plus Entra ID P1/P2 on the tenant. It
+  soft-fails on missing license, missing consent, or a collection error -- 030/040 keep their
+  pre-existing hedged wording with no scenario skipped
 - Mailbox type detection requires `ExchangeOnlineManagement` module (optional)
 - The script uses `Set-StrictMode -Version Latest` for reliability
 
 ## Version
 
-Current: **v0.9.48**
+Current: **v0.9.49**
+
+### v0.9.49 — Non-interactive sign-in log evidence for automation detection
+
+Adds a direct-evidence check for telling automation accounts from human accounts, replacing
+the indirect naming-pattern and recency heuristics the Automation Account and Dormant
+assessments previously relied on alone:
+
+- **New collection module — `SignInLogCollection.psm1`**: for licensed accounts whose
+  interactive sign-in is stale or absent but whose non-interactive sign-in is recent, profiles
+  the last 7 days of non-interactive sign-in events (beta `auditLogs/signIns` endpoint, capped
+  per user) and classifies the signature: steady traffic, a narrow set of client apps, and no
+  registered device is consistent with unattended automation; device-bound or app-diverse
+  traffic is consistent with a user's own device refreshing tokens in the background.
+- **Never Signed In (030) / Dormant (040)** now read the classified verdict as evidence: an
+  automation signature fires the Automation Account assessment directly and quotes the
+  observed sign-in profile in the finding text; a user-device signature suppresses the
+  automation label -- 040 falls back to the base Dormant assessment, and 030's naming-pattern
+  heuristic is overridden rather than trusted on its own.
+- **New Graph permission — `Directory.Read.All`**: required alongside `AuditLog.Read.All` for
+  the `auditLogs/signIns` query (Graph checks tenant licensing on this call and returns an
+  intermittent 403 without it). **New in this release; existing app registrations must re-run
+  the setup script and re-consent before this data is collected.**
+- **Graceful degradation**: the sign-in log endpoint also requires Entra ID P1/P2 on the
+  tenant. Without the license, without consent, or on any collection error, profiling
+  soft-fails -- 030/040 simply keep their pre-existing hedged wording and no scenario is
+  skipped.
+- Test coverage: 1,883 → 1,938 Pester tests.
 
 ### v0.9.48 — Assessment terminology in all report columns
 
