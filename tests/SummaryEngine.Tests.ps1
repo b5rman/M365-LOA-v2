@@ -28,11 +28,11 @@ BeforeAll {
         )
         [PSCustomObject]@{
             'User Principal Name'            = $UPN
-            'Recommendation Category'        = $Category
+            'Assessment Category'            = $Category
             'Annual License Cost (EUR)'      = $AnnualCost
             'Estimated Annual Savings (EUR)' = $Savings
             'Assigned Licenses'              = $Licenses
-            'Recommendation'                 = $Recommendation
+            'Assessment'                     = $Recommendation
             'Security Coverage'              = $SecurityCoverage
             'Compliance Coverage'            = $ComplianceCoverage
             'Mailbox Type'                   = $MailboxType
@@ -313,7 +313,7 @@ Describe 'Export-OptimizationSummaryText' {
         $content | Should -Match 'PRODUCT-SPECIFIC FLAGS'
         $content | Should -Match 'COPILOT RECLAIM PIPELINE'
         $content | Should -Match 'LICENSING COMPLIANCE'
-        $content | Should -Match 'RECOMMENDATION DISTRIBUTION'
+        $content | Should -Match 'ASSESSMENT DISTRIBUTION'
         $content | Should -Match 'FILES:'
         $content | Should -Match 'PRICING DISCLAIMER'
         $content | Should -Match 'NOTES:'
@@ -490,7 +490,7 @@ Describe 'Export-DeltaReport money-cell parsing (culture-invariant, audit crit-g
             'Display Name'              = 'Test User'
             'Assigned Licenses'         = 'Microsoft 365 E3'
             'Annual License Cost (EUR)' = $CostCellString
-            'Recommendation Category'   = 'No Findings'
+            'Assessment Category'       = 'No Findings'
             'Dormant Account'           = 'False'
             'Exchange Intensity'        = 'Low'
             'Teams Intensity'           = 'Low'
