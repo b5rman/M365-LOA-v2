@@ -375,6 +375,41 @@ Describe 'Get-SignInLogData' {
         Should -Invoke Start-Sleep -ModuleName SignInLogCollection -Times 2 -Exactly
     }
 
+    It 'Resets the pacing clock after a FAILED request too, not just a successful one' {
+        # Candidate A succeeds, candidate B's first page throws (a transient failure --
+        # e.g. a 503/504, or a 429 Invoke-GraphWithRetry's own internal retries eventually
+        # give up on), candidate C succeeds. New-PaceStopwatch is the only place the
+        # pacing clock is (re)started, so asserting its call count directly proves
+        # whether the reset ran on the failed attempt, without depending on real
+        # wall-clock timing (which a Start-Sleep-mocked test can't observe -- no real
+        # time passes for either the buggy or the fixed code path, so a timing-based
+        # assertion here would pass regardless of the bug).
+        # Expected: 3 calls, one per request ATTEMPT (success or failure). If the reset
+        # were skipped on failure (the bug this test guards), it would be invoked only
+        # twice -- once per SUCCESSFUL attempt (A and C), silently skipping B.
+        $script:reqCall = 0
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection {
+            $script:reqCall++
+            switch ($script:reqCall) {
+                1 { @{ value = @() } }                            # candidate A: succeeds
+                2 { throw 'Gateway Timeout (504)' }                # candidate B: fails
+                default { @{ value = @() } }                       # candidate C: succeeds
+            }
+        }
+        Mock New-PaceStopwatch -ModuleName SignInLogCollection { [System.Diagnostics.Stopwatch]::StartNew() }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $r = Get-SignInLogData -CandidateUpns @('a@x.com', 'b@x.com', 'c@x.com')
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 3 -Exactly
+        Should -Invoke New-PaceStopwatch     -ModuleName SignInLogCollection -Times 3 -Exactly
+        # Sanity: the run still completes normally around the mid-run failure (matches
+        # the existing "failure on a later candidate" contract).
+        $r.SignInLogLoaded                         | Should -BeTrue
+        $r.UserNiAssessment.ContainsKey('a@x.com')  | Should -BeTrue
+        $r.UserNiAssessment.ContainsKey('b@x.com')  | Should -BeFalse
+        $r.UserNiAssessment.ContainsKey('c@x.com')  | Should -BeTrue
+    }
+
     It 'Reports live progress once per candidate and clears the bar when the run completes' {
         Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
         Mock Write-Log  -ModuleName SignInLogCollection {}

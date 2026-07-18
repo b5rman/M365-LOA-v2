@@ -159,6 +159,21 @@ function Get-PaceSleepMs {
     return [int]$remaining
 }
 
+function New-PaceStopwatch {
+    <#
+    .SYNOPSIS
+        Thin wrapper around [System.Diagnostics.Stopwatch]::StartNew() that marks the
+        start of a fresh pacing interval.
+    .DESCRIPTION
+        Exists purely as a mockable seam: Pester cannot mock a static .NET method call
+        directly, so Get-SignInLogData resets its pacing clock through this function
+        instead of calling [System.Diagnostics.Stopwatch]::StartNew() inline. This lets
+        tests assert HOW MANY TIMES the clock was reset (e.g. once per request attempt,
+        success or failure) without depending on real wall-clock timing.
+    #>
+    [System.Diagnostics.Stopwatch]::StartNew()
+}
+
 function Get-SignInLogData {
     <#
     .SYNOPSIS
@@ -179,7 +194,9 @@ function Get-SignInLogData {
         candidates and across a candidate's own pages) is paced at least
         MinRequestIntervalMs apart to stay under Graph's documented 5-requests-per-10-
         seconds-per-app-per-tenant limit for the signIn resource, and progress is
-        reported live via Write-Progress.
+        reported live via Write-Progress. The pacing clock resets after every attempt --
+        successful or failed -- so a mid-run failure never leaves a stale reference point
+        that lets the next real request fire far sooner than MinRequestIntervalMs after it.
     #>
     [CmdletBinding()]
     param(
@@ -226,8 +243,17 @@ function Get-SignInLogData {
                 $elapsedMs = if ($paceStopwatch) { $paceStopwatch.ElapsedMilliseconds } else { $null }
                 $sleepMs = Get-PaceSleepMs -ElapsedSinceLastRequestMs $elapsedMs -MinIntervalMs $MinRequestIntervalMs
                 if ($sleepMs -gt 0) { Start-Sleep -Milliseconds $sleepMs }
-                $resp = Invoke-GraphWithRetry -Method GET -Uri $uri
-                $paceStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+                # Reset the pacing clock in a finally block so it covers a FAILED request
+                # too, not just a successful one -- otherwise the clock goes stale across
+                # any failure and the very next real request (often the next candidate,
+                # right after a throttling-flavored error) can fire far sooner than
+                # MinRequestIntervalMs after it, undermining the very pacing this failure
+                # is most likely to need.
+                try {
+                    $resp = Invoke-GraphWithRetry -Method GET -Uri $uri
+                } finally {
+                    $paceStopwatch = New-PaceStopwatch
+                }
                 if ($resp -and $resp.value) { foreach ($r in $resp.value) { [void]$rows.Add($r) } }
                 $uri = if ($resp) { $resp.'@odata.nextLink' } else { $null }
             }
