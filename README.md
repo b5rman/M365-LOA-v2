@@ -472,10 +472,12 @@ processing is done entirely in-memory with no per-user API calls.
 
 Non-interactive sign-in log profiling (for the Automation Account and Dormant assessments)
 adds a per-candidate Graph query -- up to 300 candidate accounts, up to 3 pages each,
-issued sequentially -- so it adds time proportional to how many stale-but-token-refreshing
-accounts the tenant has. On tenants with a large qualifying population this can add a few
-minutes to the run; tenants below the cap, or without Entra ID P1/P2, see little to no
-added time (profiling soft-fails gracefully when the license or consent is missing).
+issued sequentially -- so added time scales with the candidate count up to that cap: a
+handful of stale-but-token-refreshing candidates adds little to no time, while a large
+qualifying population (approaching the 300-account cap) can add a few minutes to the run,
+even if the tenant is well under its total user-count cap. Tenants without Entra ID P1/P2,
+or without the required Graph consent, see no added time at all, because profiling is
+skipped entirely rather than run and fail.
 
 ## Updating SKU Data
 

@@ -80,6 +80,32 @@
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
                                       ($ctx.AdminRoles -match 'Directory Synchronization Accounts'))
 
+        # -- Shared-mailbox-candidate shape (2026-07-16, real-tenant "Apple ID" finding) --
+        # A never-signed-in account whose ONLY activity is receiving mail (0 sent, N
+        # received, zero Teams/OneDrive/SharePoint, no app usage) behaves like a
+        # receive-only endpoint: the realistic action is conversion to a shared mailbox
+        # (free under 50 GB, SMTP preserved), not just "review account usage".
+        # MailboxType is EXO-sourced (SkuInventory populates LkpMailboxType only when
+        # EXO connected), so 'UserMailbox' here also guarantees IsLitigationHold /
+        # ArchiveStatus reflect real data, not -SkipEXO defaults.
+        # Blockers (same guard classes as 010/020/040): litigation hold (license removal
+        # starts the 30-day destruction timer), active/provisioned archive (archive
+        # requires the license), mailbox at/over the 50 GB unlicensed cap.
+        # Shape first, blockers second (mirrors 040's structure after cubic's P1 on the
+        # first draft): archive / 50 GB-cap blockers get a named blocked variant at the
+        # full-threshold tier rather than a silent fallback.
+        # cubic r2: hoisted above the verdict-Automation branch (previously computed only
+        # in the activity branch below) so the Automation branch's $rcvEligible and this
+        # branch's checks below share one computation instead of two hand-maintained copies.
+        $isReceiveOnlyShape = ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and
+                               $ctx.TeamsTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
+                               -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
+                               $ctx.MailboxType -eq 'UserMailbox' -and
+                               -not $ctx.IsAdmin -and
+                               -not $ctx.IsLitigationHold)
+        $rcvArchiveBlocked = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
+        $rcvOversize = [decimal]$ctx.MailboxSizeMB -ge 51200
+
         # NI-signature verdict (SignInLogCollection, Stage 3g): a profiled Automation
         # verdict is direct evidence -- it fires AUTOMATION_ACCOUNT regardless of UPN
         # pattern, and outranks the shared-mailbox conversion route (Bruno 2026-07-18:
@@ -101,17 +127,10 @@
             # eligibility shape used elsewhere in this file and in 040 -- it could suggest a
             # free shared-mailbox conversion for accounts with Teams/OneDrive/SharePoint/app
             # activity, non-UserMailbox types, admins, archived mailboxes, or mailboxes at/over
-            # the 50 GB unlicensed cap, none of which actually qualify. Mirror the established
-            # shape + blockers inline ($isReceiveOnlyShape below is computed later in a branch
-            # this early-return never reaches).
-            $rcvEligible = ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and
-                            $ctx.TeamsTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
-                            -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
-                            $ctx.MailboxType -eq 'UserMailbox' -and
-                            -not $ctx.IsAdmin -and
-                            -not $ctx.IsLitigationHold -and
-                            -not ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') -and
-                            [decimal]$ctx.MailboxSizeMB -lt 51200)
+            # the 50 GB unlicensed cap, none of which actually qualify. Reuse the receive-only
+            # shape + blockers computed above (cubic r2: this gate used to hand-duplicate that
+            # shape inline; both branches now share one computation).
+            $rcvEligible = ($isReceiveOnlyShape -and -not $rcvArchiveBlocked -and -not $rcvOversize)
             $rcvNote = if ($rcvEligible) {
                 " If the mail flow itself must continue after the automation is migrated, conversion to a shared mailbox (free under 50 GB) is the secondary option to consider."
             } else { "" }
@@ -177,28 +196,9 @@
             # Full workload summary for consultant reference
             $wlSummary = " Workload activity (last ${rpd}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
 
-            # -- Shared-mailbox-candidate shape (2026-07-16, real-tenant "Apple ID" finding) --
-            # A never-signed-in account whose ONLY activity is receiving mail (0 sent, N
-            # received, zero Teams/OneDrive/SharePoint, no app usage) behaves like a
-            # receive-only endpoint: the realistic action is conversion to a shared mailbox
-            # (free under 50 GB, SMTP preserved), not just "review account usage".
-            # MailboxType is EXO-sourced (SkuInventory populates LkpMailboxType only when
-            # EXO connected), so 'UserMailbox' here also guarantees IsLitigationHold /
-            # ArchiveStatus reflect real data, not -SkipEXO defaults.
-            # Blockers (same guard classes as 010/020/040): litigation hold (license removal
-            # starts the 30-day destruction timer), active/provisioned archive (archive
-            # requires the license), mailbox at/over the 50 GB unlicensed cap.
-            # Shape first, blockers second (mirrors 040's structure after cubic's P1 on the
-            # first draft): archive / 50 GB-cap blockers get a named blocked variant at the
-            # full-threshold tier rather than a silent fallback.
-            $isReceiveOnlyShape = ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and
-                                   $ctx.TeamsTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
-                                   -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
-                                   $ctx.MailboxType -eq 'UserMailbox' -and
-                                   -not $ctx.IsAdmin -and
-                                   -not $ctx.IsLitigationHold)
-            $rcvArchiveBlocked = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
-            $rcvOversize = [decimal]$ctx.MailboxSizeMB -ge 51200
+            # Receive-only shape + blockers ($isReceiveOnlyShape, $rcvArchiveBlocked,
+            # $rcvOversize) are computed once, above, before the verdict-Automation branch --
+            # this branch and that one now share the same computation (cubic r2 dedupe).
             $mdoP1Cost   = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
             $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
 
