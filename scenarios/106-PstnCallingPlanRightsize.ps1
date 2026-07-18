@@ -63,6 +63,11 @@
         # Any international call justifies the international plan.
         if ([int]$profile.International -gt 0) { return $null }
 
+        # Paging-truncation guard (PR #84 deferred cubic finding): a truncated call log
+        # cannot prove the absence of international calls -- the missing pages may hold
+        # them. Presence (the early-return above) is still trustworthy on partial data.
+        if ($tenant.ContainsKey('PstnDataComplete') -and -not $tenant.PstnDataComplete) { return $null }
+
         # An unknown-context call could be international -- only advise the downgrade when
         # every recorded call is confirmed domestic (Total == Domestic > 0).
         if ([int]$profile.Unknown -gt 0) { return $null }

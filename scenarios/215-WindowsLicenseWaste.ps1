@@ -68,7 +68,9 @@
 
         if (-not $hasActivationData -or $usesWindows -or -not $usesMacOrMobile) { return $null }
 
-        $winSku = ($ctx.SkuList | Where-Object { $_ -in $windowsStandaloneSkus } | Select-Object -First 1)
+        $winSku = ($ctx.SkuList | Where-Object { $_ -in $windowsStandaloneSkus } |
+                   Sort-Object -Property @{Expression={ [decimal](Get-SkuMonthlyPrice $_) };Descending=$true}, @{Expression={$_}} |
+                   Select-Object -First 1)
         $winCost = [math]::Round((Get-SkuMonthlyPrice $winSku) * 12, 2)
         if ($winCost -le 0) { return $null }
         $rec = [Recommendation]::new()

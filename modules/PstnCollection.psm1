@@ -99,6 +99,16 @@ function Get-PstnData {
         the orchestrator withholds the 'PstnData' token and scenario 106 is skipped
         (rather than reading missing data as "zero international calls" and mis-flagging).
         Mirrors the Copilot usage report's soft-fail pattern in GraphCollection.psm1.
+
+        PstnDataComplete (Task 1, PR #84 deferred cubic finding): partial (truncated) PSTN
+        data can prove PRESENCE -- a user with rows in the truncated log genuinely made
+        those calls -- but can never prove ABSENCE, since their calls may sit in the unread
+        pages. This flag defaults to $true (including the soft-fail path, where
+        PstnDataLoaded=$false already gates every consumer off the profile) and is set
+        $false ONLY when the MaxPages backstop trips with a nextLink still pending, so
+        consumers (Helpers.psm1 Test-HasPstnEvidence; scenarios 105/106/250) can tell a
+        genuinely clean zero from a truncated one and stop treating the latter as
+        confirmed-zero.
     #>
     [CmdletBinding()]
     param(
@@ -110,7 +120,7 @@ function Get-PstnData {
     # PstnWindowDays (RC6 ord 38/39/81): the REAL queried window (min(requested, 90) --
     # see Get-PstnCallWindow), threaded through to consumers (106, 250) so they never
     # substitute the raw, unclamped -ReportPeriod day count into customer-facing text.
-    $result = @{ UserPstnProfile = @{}; PstnDataLoaded = $false; RowCount = 0; PageCount = 0; PstnWindowDays = 90 }
+    $result = @{ UserPstnProfile = @{}; PstnDataLoaded = $false; PstnDataComplete = $true; RowCount = 0; PageCount = 0; PstnWindowDays = 90 }
     try {
         $window = Get-PstnCallWindow -ReportPeriod $ReportPeriod -Now $Now
         $result.PstnWindowDays = $window.Days
@@ -133,6 +143,7 @@ function Get-PstnData {
             Write-Log "PSTN call-records paging hit the $MaxPages-page backstop with more pages pending -- the per-user profile is PARTIAL (106 may under-count calls for some users)" -Level WARN
             Write-Host "    WARNING: PSTN call log exceeded $MaxPages pages -- data is partial" -ForegroundColor Yellow
             if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("PSTN call records (getPstnCalls) - truncated at $MaxPages pages; profile is partial") }
+            $result.PstnDataComplete = $false
         }
         $result.UserPstnProfile = ConvertTo-PstnUserProfile -Rows $allRows.ToArray()
         $result.RowCount   = $allRows.Count
