@@ -125,6 +125,14 @@ Describe 'ConvertTo-NiUserProfile' {
         $p = ConvertTo-NiUserProfile -Rows @()
         $p.DeviceBoundPct | Should -Be 0
     }
+
+    It 'TopApps breaks a tie on equal counts alphabetically by app name' {
+        $rows = [System.Collections.Generic.List[object]]::new()
+        $rows.Add([PSCustomObject]@{ appDisplayName = 'Bravo'; deviceDetail = $null; ipAddress = '10.0.0.1'; clientAppUsed = 'Browser' })
+        $rows.Add([PSCustomObject]@{ appDisplayName = 'Alpha'; deviceDetail = $null; ipAddress = '10.0.0.2'; clientAppUsed = 'Browser' })
+        $p = ConvertTo-NiUserProfile -Rows $rows.ToArray()
+        @($p.TopApps) | Should -Be @('Alpha', 'Bravo')
+    }
 }
 
 Describe 'Get-NiSignatureAssessment' {
@@ -156,6 +164,26 @@ Describe 'Get-NiSignatureAssessment' {
     It 'UserDevice: 5 distinct apps with 0 percent device-bound is consistent with a user device (broad app usage)' {
         $profile = @{ EventCount = 3; DistinctApps = 5; DeviceBoundPct = 0; TopApps = @('App1', 'App2', 'App3') }
         (Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7).Verdict | Should -Be 'UserDevice'
+    }
+
+    It 'Boundary: 49 percent device-bound with 3 distinct apps is Inconclusive (one below the UserDevice pct threshold)' {
+        $profile = @{ EventCount = 10; DistinctApps = 3; DeviceBoundPct = 49; TopApps = @('App1', 'App2', 'App3') }
+        (Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7).Verdict | Should -Be 'Inconclusive'
+    }
+
+    It 'Boundary: 2 distinct apps with 0 percent device-bound is Automation (upper bound of the apps<=2 clause)' {
+        $profile = @{ EventCount = 5; DistinctApps = 2; DeviceBoundPct = 0; TopApps = @('App1', 'App2') }
+        (Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7).Verdict | Should -Be 'Automation'
+    }
+
+    It 'Evidence text never contains the word recommendation or a dollar-sign artifact, for every verdict' {
+        $automation   = Get-NiSignatureAssessment -NiProfile @{ EventCount = 5; DistinctApps = 1; DeviceBoundPct = 0; TopApps = @('App1') } -WindowDays 7
+        $userDevice   = Get-NiSignatureAssessment -NiProfile @{ EventCount = 10; DistinctApps = 3; DeviceBoundPct = 50; TopApps = @('App1', 'App2', 'App3') } -WindowDays 7
+        $inconclusive = Get-NiSignatureAssessment -NiProfile @{ EventCount = 10; DistinctApps = 3; DeviceBoundPct = 0; TopApps = @('App1', 'App2', 'App3') } -WindowDays 7
+        foreach ($assessment in @($automation, $userDevice, $inconclusive)) {
+            $assessment.Evidence | Should -Not -Match 'recommendation'
+            $assessment.Evidence | Should -Not -Match '\$'
+        }
     }
 
     It 'EventCount 0 is Inconclusive and the evidence names zero events in the window' {
