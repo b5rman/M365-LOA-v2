@@ -52,11 +52,11 @@
                 # conflates this suite's own contribution. Check the OTHER held SKUs' direct
                 # identity / SuiteIncludes for the two workloads the strip-warning cites.
                 $isOtherSkus = @($ctx.SkuList | Where-Object { $_ -ne $matchedEmsSuite[0] })
-                $isSuiteIncludes = $tenant.SkuData.SuiteIncludes
+                $isSuiteIncludes = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('SuiteIncludes')) { $tenant.SkuData.SuiteIncludes } else { @{} }
                 # cubic r1 F13: resolve other-held SKUs through PlanCapabilityAliases (same hop
                 # idiom as Get-TenantFamilyInfo) and treat AAD_PREMIUM_P2 as satisfying the
                 # Entra ID P1 capability (P2 is a superset of P1).
-                $isAliases = if ($tenant.SkuData.ContainsKey('PlanCapabilityAliases')) { $tenant.SkuData.PlanCapabilityAliases } else { @{} }
+                $isAliases = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('PlanCapabilityAliases')) { $tenant.SkuData.PlanCapabilityAliases } else { @{} }
                 # cubic r4 P2: a provider SKU whose relevant service plan is per-user disabled
                 # does not actually supply the coverage -- mirrors 070-DuplicateDetection's own
                 # UserDisabledPlansMap idiom exactly (UPN -> flat set of disabled plan ids,

@@ -11,6 +11,16 @@
         # automation, monitoring, alerting) -- that's not a "legacy service account"
         # mis-licensing pattern, it's normal admin tooling. Suppress on admins.
         if ($ctx.IsAdmin) { return $null }
+        if (-not $ctx.IsAccountEnabled) { return $null }                      # 010's disabled family (DISABLED_ACCOUNT/INACTIVE_HOLD/REVIEW) already owns removal
+        if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null } # 020/025 own non-human mailboxes
+        # Sign-in-family deference: a user already classified by 030/040 (removal or
+        # workload-identity route, full-cost or watch) must not also get a Tier-2
+        # downgrade -- contradictory advice and double-booked euros on one user.
+        # DEVICE_ACCOUNT / NO_ACTIVITY / BACKGROUND_SYNC deliberately absent: 130's own
+        # EmailTotal>0 / EmailApp gates make those populations unreachable here.
+        if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
+            $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
+            $priorResults.ContainsKey('STALE_SIGNIN')) { return $null }
         if ($ctx.EmailTotal -eq 0) { return $null }
         if (-not $ctx.EmailApp) { return $null }
         if ($ctx.AnnualCost -le 50) { return $null }
