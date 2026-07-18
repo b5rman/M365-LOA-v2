@@ -77,3 +77,6 @@ LOA.md
 # Pester test artifacts (CI writes ./TestResults.xml; local runs may too)
 TestResults.xml
 testResults.xml
+
+# Superpowers SDD working docs (per-worktree scratch, never shipped)
+.superpowers/
