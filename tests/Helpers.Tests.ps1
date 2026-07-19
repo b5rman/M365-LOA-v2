@@ -1229,6 +1229,37 @@ Describe 'Test-HasMailboxEvidence (adversarial review item 3 -- Graph-sourced ma
     It 'Returns $true when IsSharedMailbox is $true' {
         Test-HasMailboxEvidence -Ctx @{ IsSharedMailbox = $true } | Should -BeTrue
     }
+    It 'Returns $true when EffectiveSkuSet carries an Exchange entitlement even with zero other evidence (cubic round-2 item 1)' {
+        $skuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$skuSet.Add('EXCHANGESTANDARD')
+        $ctx = @{
+            MailboxSizeMB    = 0
+            EmailTotal       = 0
+            EmailRead        = 0
+            HasArchiveMailbox = $false
+            IsSharedMailbox  = $false
+            EffectiveSkuSet  = $skuSet
+        }
+        Test-HasMailboxEvidence -Ctx $ctx | Should -BeTrue
+    }
+    It 'Returns $false when EffectiveSkuSet has only non-Exchange tokens and zero other evidence' {
+        $skuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$skuSet.Add('SHAREPOINTSTANDARD')
+        [void]$skuSet.Add('TEAMS1')
+        $ctx = @{
+            MailboxSizeMB    = 0
+            EmailTotal       = 0
+            EmailRead        = 0
+            HasArchiveMailbox = $false
+            IsSharedMailbox  = $false
+            EffectiveSkuSet  = $skuSet
+        }
+        Test-HasMailboxEvidence -Ctx $ctx | Should -BeFalse
+    }
+    It 'Returns $false (no throw) when EffectiveSkuSet is null/absent and zero other evidence' {
+        Test-HasMailboxEvidence -Ctx @{ EffectiveSkuSet = $null } | Should -BeFalse
+        Test-HasMailboxEvidence -Ctx @{} | Should -BeFalse
+    }
 }
 
 Describe 'Test-FullCostRemovalClaimed' {

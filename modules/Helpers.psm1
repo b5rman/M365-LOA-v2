@@ -1904,15 +1904,32 @@ function Test-HasMailboxEvidence {
         EmailTotal, EmailRead, HasArchiveMailbox, and IsSharedMailbox -- all of which are
         sourced from Graph activity/usage reports (ActiveUserDetail, MailboxUsage) rather
         than Exchange Online itself, so the check stays meaningful even on a -SkipEXO
-        run. Evidence-based and deliberately conservative: it stays silent for accounts
-        with no mailbox signal at all, and fires for any account with a real one, however
-        small. Consumed by Get-HoldDisclosure's EXO-unverified state (030/040) and by
-        050-NoActivity.ps1's inline flat-branch NOTE and COLD_STORAGE hedge, so the same
-        evidence bar applies everywhere the EXO-unverified disclosure can fire.
+        run. Also counts a bare Exchange SERVICE-PLAN ENTITLEMENT (any ctx.EffectiveSkuSet
+        entry starting with 'EXCHANGE', e.g. EXCHANGESTANDARD/EXCHANGEENTERPRISE/
+        EXCHANGEDESKLESS/EXCHANGE_ARCHIVE) as evidence on its own (cubic round-2 item 1,
+        2026-07-19): an EXISTING-but-EMPTY mailbox (MailboxSizeMB 0, zero sends/reads, no
+        archive, not shared) still has a real mailbox behind it -- the entitled account has
+        something for a hold to protect even though every activity/size counter reads zero,
+        so the prior evidence set wrongly stayed silent for exactly that case on an
+        EXO-unverified run. Evidence-based and deliberately conservative: it stays silent
+        for accounts with no mailbox signal at all, and fires for any account with a real
+        one, however small or however entitled-but-unused. Consumed by Get-HoldDisclosure's
+        EXO-unverified state (030/040) and by 050-NoActivity.ps1's inline flat-branch NOTE
+        and COLD_STORAGE hedge, so the same evidence bar applies everywhere the
+        EXO-unverified disclosure can fire.
     #>
     param($Ctx)
     if ($null -eq $Ctx) { return $false }
-    return [bool]($Ctx.MailboxSizeMB -gt 0 -or $Ctx.EmailTotal -gt 0 -or $Ctx.EmailRead -gt 0 -or $Ctx.HasArchiveMailbox -or $Ctx.IsSharedMailbox)
+    $hasExchangeEntitlement = $false
+    if ($Ctx.EffectiveSkuSet) {
+        foreach ($sku in $Ctx.EffectiveSkuSet) {
+            if ($sku -and $sku.StartsWith('EXCHANGE', [System.StringComparison]::OrdinalIgnoreCase)) {
+                $hasExchangeEntitlement = $true
+                break
+            }
+        }
+    }
+    return [bool]($Ctx.MailboxSizeMB -gt 0 -or $Ctx.EmailTotal -gt 0 -or $Ctx.EmailRead -gt 0 -or $Ctx.HasArchiveMailbox -or $Ctx.IsSharedMailbox -or $hasExchangeEntitlement)
 }
 
 function Get-HoldDisclosure {
