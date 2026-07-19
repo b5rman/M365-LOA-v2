@@ -641,6 +641,25 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
         $script:htmlSharedJsBase | Should -BeLike "*user.Dept = DEMO_GetDeptName(user.Dept || '');*"
     }
 
+    It 'Client-side DEMO_Anonymize never fabricates a Name/UPN/Dept for a field that was genuinely blank (parity with the -DemoOutput server-side anonymizer, cubic P3 2026-07-19)' {
+        # DEMO_GetCharacterName/DEMO_GetDeptName must short-circuit on an empty key
+        # (mirrors Get-DemoAnonValue's `if (-not $Key) { return '' }`) instead of
+        # handing a blank field the first pool value ('Tony Stark'/'Operations').
+        $fnChar = [regex]::Match($script:htmlSharedJsBase, 'function DEMO_GetCharacterName\([\s\S]*?\n\}').Value
+        $fnChar | Should -BeLike "*if (!key) return '';*"
+        $fnDept = [regex]::Match($script:htmlSharedJsBase, 'function DEMO_GetDeptName\([\s\S]*?\n\}').Value
+        $fnDept | Should -BeLike "*if (!key) return '';*"
+
+        # anonPackageUsers must only rewrite Name/UPN when the ORIGINAL field was
+        # non-empty -- an unconditional `user.Name = charName;` (the pre-fix shape)
+        # would fabricate a Name for a user whose Display Name was genuinely blank.
+        $fnAnon = [regex]::Match($script:htmlSharedJsBase, 'function anonPackageUsers\(p\)[\s\S]*?\n  \}').Value
+        $fnAnon | Should -Not -BeLike '*user.Name = charName;*' -Because 'an unconditional assignment fabricates a Name for a genuinely blank Display Name'
+        $fnAnon | Should -Not -BeLike "*user.UPN  = charName.toLowerCase().replace(/\s+/g, '.') + '@redacted.local';*" -Because 'an unconditional assignment fabricates a UPN for a genuinely blank UPN'
+        $fnAnon | Should -BeLike '*origName ? charName : *'
+        $fnAnon | Should -BeLike '*origUpn*charName*'
+    }
+
     It 'Ships the visible "not share-safe" banner for the client-side quick-fix view' {
         $script:htmlSharedJsBase | Should -BeLike '*id="demo-banner"*'
         $script:htmlSharedJsBase | Should -BeLike '*function renderDemoBanner*'

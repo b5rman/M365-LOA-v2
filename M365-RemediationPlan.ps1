@@ -1352,6 +1352,11 @@ var DEMO_nameMap = {};
 var DEMO_nameIndex = 0;
 function DEMO_GetCharacterName(key) {
   key = String(key || '').trim();
+  // Real-data catch (2026-07-19, cubic P3): a blank key (a user whose Name AND UPN
+  // are both genuinely empty) short-circuits to '' without touching the map/index --
+  // mirrors the PS-side -DemoOutput anonymizer's Get-DemoAnonValue, which returns ''
+  // for an empty key rather than handing it the first pool value.
+  if (!key) return '';
   if (!Object.prototype.hasOwnProperty.call(DEMO_nameMap, key)) {
     // Once the 40-name pool has cycled, a bare modulo would hand the 41st distinct
     // user the SAME name (and, since UPN is derived from it, the same fake UPN) as
@@ -1377,6 +1382,10 @@ var DEMO_deptMap = {};
 var DEMO_deptIndex = 0;
 function DEMO_GetDeptName(key) {
   key = String(key || '').trim();
+  // Real-data catch (2026-07-19, cubic P3): a genuinely blank Department (very
+  // common on shared/room mailboxes) short-circuits to '' -- see the identical
+  // comment on DEMO_GetCharacterName above.
+  if (!key) return '';
   if (!Object.prototype.hasOwnProperty.call(DEMO_deptMap, key)) {
     var base = DEMO_DEPT_NAMES[DEMO_deptIndex % DEMO_DEPT_NAMES.length];
     var wrap = Math.floor(DEMO_deptIndex / DEMO_DEPT_NAMES.length);
@@ -1420,9 +1429,17 @@ function DEMO_Anonymize() {
     // Pool package rows are SKU names, not personal data -- never rewrite them.
     if (asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0) return;
     asArray(p.Users).forEach(function(user) {
-      var charName = DEMO_GetCharacterName(user.UPN || user.Name || '');
-      user.Name = charName;
-      user.UPN  = charName.toLowerCase().replace(/\s+/g, '.') + '@redacted.local';
+      // Real-data catch (2026-07-19, cubic P3): each field is only rewritten when
+      // its OWN original value was non-empty -- parity with the -DemoOutput
+      // server-side anonymizer (ConvertTo-DemoAnonymizedPlan), which was fixed for
+      // the identical hole. A genuinely blank Name/UPN (e.g. a resource mailbox
+      // with a UPN but no Display Name) must stay blank in the on-screen quick fix
+      // instead of acquiring a fabricated value it never had.
+      var origUpn = String(user.UPN || '').trim();
+      var origName = String(user.Name || '').trim();
+      var charName = DEMO_GetCharacterName(origUpn || origName || '');
+      user.Name = origName ? charName : '';
+      user.UPN  = (origUpn && charName) ? (charName.toLowerCase().replace(/\s+/g, '.') + '@redacted.local') : '';
       user.Dept = DEMO_GetDeptName(user.Dept || '');
     });
   }
