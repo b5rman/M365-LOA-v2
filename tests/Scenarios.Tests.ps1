@@ -10308,6 +10308,125 @@ Describe 'Scenario evaluation -- 275-StandaloneExoShelfware (audit-fix regressio
 }
 
 # ------------------------------------------------------------
+# 275-StandaloneExoShelfware -- deep-review 2026-07-19 (DR-001a, DR-002, bonus 1):
+# partial-SKU tier gate, price guard, EXO-unverified hedge, archive guard
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 275-StandaloneExoShelfware (deep-review money honesty)' {
+    BeforeAll {
+        $script:s275dr = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $script:tenant275dr = New-TestTenantContext
+    }
+
+    It 'Books only the standalone EXO SKU savings and demotes to Tier 2 when other paid licenses are co-held, but stays Tier 1 when it is the sole paid license (DR-001a)' {
+        # Co-held case: EXCHANGESTANDARD + SHAREPOINTSTANDARD (both genuinely priced). The
+        # OutputWriter Tier-1 override books the user's FULL AnnualCost, not just the standalone
+        # EXO SKU's cost -- a Tier-1 rec here would overstate savings by SHAREPOINTSTANDARD's
+        # price too. Sole-SKU case is asserted in the SAME test (not a separate It) so this test
+        # genuinely fails before the fix exists (a bare "stays Tier 1" pin would already pass
+        # against the unmodified scenario and violate red-first TDD).
+        $exoAnnual = [math]::Round((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') * 12, 2)
+
+        $ctxCoHeld = New-BaseUserContext
+        $ctxCoHeld.SkuList = @('EXCHANGESTANDARD', 'SHAREPOINTSTANDARD')
+        $ctxCoHeld.EmailTotal = 0
+        $coHeldResults = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctxCoHeld -TenantContext $script:tenant275dr
+        $coHeldRec = $coHeldResults | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $coHeldRec | Should -Not -BeNullOrEmpty
+        $coHeldRec.Tier | Should -Be 2
+        $coHeldRec.Savings | Should -Be $exoAnnual -Because 'the figure must cover only the standalone EXO SKU, not SHAREPOINTSTANDARD too'
+        $coHeldRec.Text | Should -BeLike '*other paid licenses*'
+        $coHeldRec.Text | Should -BeLike '*SHAREPOINTSTANDARD*'
+
+        $ctxSole = New-BaseUserContext
+        $ctxSole.SkuList = @('EXCHANGESTANDARD')
+        $ctxSole.EmailTotal = 0
+        $soleResults = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctxSole -TenantContext $script:tenant275dr
+        $soleRec = $soleResults | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $soleRec | Should -Not -BeNullOrEmpty
+        $soleRec.Tier | Should -Be 1 -Because 'no other paid SKU means the OutputWriter Tier-1 override is numerically neutral'
+        $soleRec.Confidence | Should -Be 'High'
+        $soleRec.Savings | Should -Be $exoAnnual
+        $soleRec.Text | Should -Not -BeLike '*other paid licenses*'
+    }
+
+    It 'Keeps Savings but demotes to Review/Tier 2 and discloses the gap when Exchange Online data was not collected this run (DR-002)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+        $exoAnnual = [math]::Round((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') * 12, 2)
+        $rec.Savings | Should -Be $exoAnnual -Because 'the zero-email-activity premise is Graph-measured, independent of EXO -- keep the savings, only demote confidence'
+        $rec.Text | Should -BeLike '*could not be verified*'
+    }
+
+    It 'Stays Review/full-savings when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $results = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctx -TenantContext $script:tenant275dr
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $rec.Confidence | Should -Be 'High'
+        $rec.Tier | Should -Be 1
+        $rec.Text | Should -Not -BeLike '*could not be verified*'
+    }
+
+    It 'Zeroes Savings and demotes to Review/Tier 2 with a no-pricing-data note when the standalone EXO SKU has no price on file (bonus 1)' {
+        # $script:minimalSkuData is the SAME hashtable object Get-SkuMonthlyPrice reads from
+        # module-scoped $script:SkuData (Initialize-SkuData returns it directly), so mutating
+        # .MonthlyPrices here is visible to the scenario under test (established idiom, see the
+        # 025-NonHumanPremium "Batch 4b" price-guard test above).
+        $originalPrice = $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD']
+        try {
+            $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD'] = 0
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.EmailTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctx -TenantContext $script:tenant275dr
+            $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+            $rec.Text | Should -Match 'not in the current price list'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD'] = $originalPrice
+        }
+    }
+
+    It 'Suppresses the free-shared-mailbox conversion claim and demotes to Review when an active archive is present (DR-002 compound)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $ctx.ArchiveStatus = 'Active'
+        $results = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctx -TenantContext $script:tenant275dr
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $exoAnnual = [math]::Round((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') * 12, 2)
+        $rec.Savings | Should -Be $exoAnnual -Because 'removal is still a both-options path once the archive is migrated -- only the specific conversion claim is wrong'
+        $rec.Text | Should -Not -BeLike '*free shared mailbox*'
+        $rec.Text | Should -BeLike '*archive*requires the license*'
+    }
+
+    It 'Also suppresses the conversion claim when HasArchiveMailbox is true even without ArchiveStatus=Active (two-field idiom)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $ctx.HasArchiveMailbox = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctx -TenantContext $script:tenant275dr
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -BeLike '*free shared mailbox*'
+    }
+}
+
+# ------------------------------------------------------------
 # 250-AudioConfShelfware -- NON_HUMAN_PREMIUM / TEAMS_UNBUNDLING suppression
 # ------------------------------------------------------------
 Describe 'Scenario evaluation -- 250-AudioConfShelfware (audit-fix regressions)' {
