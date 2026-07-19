@@ -131,7 +131,7 @@ Describe 'M365-LOA-v08.ps1 privacy-setting restore is opt-in (review 2026-07 S15
 
     It 'Every Restore-LOAPrivacySetting call site is gated on $RestorePrivacySetting' {
         $calls = [regex]::Matches($script:orchestratorSource, 'Restore-LOAPrivacySetting \| Out-Null')
-        $calls.Count | Should -Be 2   # abort path + COMPLETION
+        $calls.Count | Should -Be 3   # empty-tenant abort path + catastrophic-failure abort path + COMPLETION
         foreach ($m in $calls) {
             $preceding = $script:orchestratorSource.Substring([math]::Max(0, $m.Index - 500), 500)
             $preceding | Should -Match '\$RestorePrivacySetting' -Because 'an ungated restore would hash the next run''s UPNs'
@@ -157,6 +157,36 @@ Describe 'M365-LOA-v08.ps1 catastrophic-failure guard (source-shape assertions)'
         $loopEndIdx | Should -BeGreaterThan -1
         $guardIdx   | Should -BeGreaterThan $loopEndIdx
         $summaryIdx | Should -BeGreaterThan $guardIdx
+    }
+
+    It 'Restores privacy before the catastrophic-failure throw, gated on -RestorePrivacySetting AND PrivacyChanged (DR-017)' {
+        # Mirrors the empty-tenant guard above verbatim: this abort path unwinds the
+        # script past the normal COMPLETION restore point, so it needs its own gated
+        # restore call -- otherwise a run that fails every user leaves
+        # displayConcealedNames lowered with no way back short of a manual PATCH.
+        $guardIdx   = $script:orchestratorSource.IndexOf('$userFailCount -gt 0 -and $userRows.Count -eq 0')
+        $restoreIdx = $script:orchestratorSource.IndexOf('Restore-LOAPrivacySetting | Out-Null', $guardIdx)
+        $throwIdx   = $script:orchestratorSource.IndexOf('throw "ABORT: all $userFailCount user(s) failed per-user analysis', $guardIdx)
+        $guardIdx   | Should -BeGreaterThan -1
+        $restoreIdx | Should -BeGreaterThan $guardIdx
+        $throwIdx   | Should -BeGreaterThan $restoreIdx -Because 'the restore must run before the throw unwinds the script'
+
+        $restoreGateWindow = $script:orchestratorSource.Substring($guardIdx, $restoreIdx - $guardIdx)
+        $restoreGateWindow | Should -Match '\$RestorePrivacySetting\s+-and\s+\$ConnectionState\.PrivacyChanged'
+    }
+
+    It 'Documents the residual any-other-uncaught-exception gap instead of a try/finally rewrap (DR-017)' {
+        # Decided scope (plan D4/Task 21): only the two known abort points (empty-tenant,
+        # catastrophic-failure) restore privacy on abort; a full try/finally rewrap around
+        # the whole script was judged too high-churn for the one case that actually
+        # matters (the flag-passed final engagement run). This must stay a documented
+        # residual, not a silent gap.
+        $guardIdx = $script:orchestratorSource.IndexOf('$userFailCount -gt 0 -and $userRows.Count -eq 0')
+        $throwIdx = $script:orchestratorSource.IndexOf('throw "ABORT: all $userFailCount user(s) failed per-user analysis', $guardIdx)
+        $guardIdx | Should -BeGreaterThan -1
+        $throwIdx | Should -BeGreaterThan $guardIdx
+        $guardBlockComment = $script:orchestratorSource.Substring($guardIdx, $throwIdx - $guardIdx)
+        $guardBlockComment | Should -Match 'documented residual'
     }
 }
 

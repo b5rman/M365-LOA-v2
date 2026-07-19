@@ -73,6 +73,31 @@ $graphPermissions = @(
     "CallRecords.Read.All"                        # getPstnCalls domestic/international PSTN call log (calling-plan rightsize, scenario 106)
 )
 
+# Single source of truth for the human-readable descriptions shown to the
+# customer in App-Registration-Details.txt (STEP 11). Deep-review DR-022a:
+# the details file used to carry its own hardcoded 11-line copy of this list,
+# which silently fell out of sync with $graphPermissions above (missing
+# CloudLicensing.Read.All and CloudPC.Read.All entirely). STEP 11 now
+# generates the details-file list BY ITERATING $graphPermissions itself, so
+# a permission added/removed there can never again drift from what the
+# customer is told was granted. A permission present in $graphPermissions
+# but missing from this map still renders (name-only, no description)
+# instead of silently vanishing from the file.
+$graphPermissionDescriptions = @{
+    "User.Read.All"                           = "user profiles, assigned licenses, account state"
+    "Group.Read.All"                          = "group memberships, license groups, MDO/CA scope resolution"
+    "Organization.Read.All"                   = "organization config, tenant info, subscriptions"
+    "ReportSettings.ReadWrite.All"             = "unhide anonymized UPNs in usage reports -- displayConcealedNames"
+    "Reports.Read.All"                        = "all M365 usage reports (Email, Teams, OneDrive, SharePoint, Apps)"
+    "AuditLog.Read.All"                       = "sign-in activity (last interactive/non-interactive), license assignment states"
+    "Directory.Read.All"                      = "required alongside AuditLog.Read.All for sign-in log queries"
+    "Policy.Read.All"                         = "Conditional Access policies -- risk-based CA detection"
+    "RoleManagement.Read.Directory"           = "PIM eligible/active role assignments, admin role definitions"
+    "CloudLicensing.Read.All"                 = "subscription lifecycle, trial state, assignment errors, waiting members"
+    "DeviceManagementManagedDevices.Read.All" = "enrolled device count per user (Intune shelfware detection)"
+    "CloudPC.Read.All"                        = "Cloud PC usage hours, last active time, device type (dormant CPC detection)"
+    "CallRecords.Read.All"                    = "PSTN call log for calling-plan rightsizing (scenario 106)"
+}
 
 Write-Host "`n============================================================" -ForegroundColor Cyan
 Write-Host "  M365 LICENSE OPTIMIZATION AUDIT - CUSTOMER SETUP SCRIPT" -ForegroundColor Cyan
@@ -223,6 +248,15 @@ if (-not (Test-Path $packageDir)) {
 $certPath = "$packageDir\M365-LOA-Audit-Cert.pfx"
 $certPublicPath = "$packageDir\M365-LOA-Audit-Cert-Public.cer"
 
+# NOTE (deep-review DR-022c, decision confirmed by Bruno 2026-07-19): this
+# certificate's private key is DELIBERATELY left installed in this machine's
+# CurrentUser\My store after this script exits -- there is no Remove-Item
+# cleanup here and there must not be one added. The LOA audit is re-run
+# multiple times across a single engagement using this same
+# certificate/thumbprint; removing it from the store here would break every
+# subsequent run. The generated App-Registration-Details.txt (STEP 11)
+# discloses this to the customer; removing the certificate is a manual,
+# customer-side decision at engagement close, not something this script does.
 Export-PfxCertificate -Cert $cert -FilePath $certPath -Password $certificatePassword | Out-Null
 Export-Certificate -Cert $cert -FilePath $certPublicPath | Out-Null
 
@@ -776,6 +810,14 @@ if (`$sp) {
 # ========================================================
 # STEP 10: ASSIGN AZURE AD ROLES (Security Reader)
 # ========================================================
+# OPEN QUESTION (deep-review DR-022b, decision D5, 2026-07-19): no scenario or
+# collector module in this repo currently reads anything gated behind the
+# Security Reader directory role (grep-confirmed against modules/ and
+# scenarios/ -- the string "Security Reader" appears nowhere else in this
+# codebase). It is kept here pending an explicit least-privilege review --
+# possibly belt-and-braces against the intermittent 403s Directory.Read.All
+# was separately added to cover -- rather than removed now. Do not remove
+# without Bruno's explicit confirmation.
 
 Write-Host "`n============================================================" -ForegroundColor Cyan
 Write-Host "STEP 10: Assigning Azure AD Security Reader Role" -ForegroundColor Cyan
@@ -835,6 +877,17 @@ $connectionConfig | ConvertTo-Json | Out-File -FilePath "$packageDir\LOA-Connect
 Write-Host "  + Connection config saved (LOA-Connection.json)" -ForegroundColor Green
 
 # Create App Registration Details file
+#
+# Build the Graph-permissions list by iterating $graphPermissions itself
+# (the exact array STEP 6 used to request the grant) instead of a hand
+# maintained copy -- see the DR-022a comment above $graphPermissionDescriptions
+# for why the old hardcoded copy was wrong (it had silently dropped 2 of 13
+# permissions).
+$permissionLines = ($graphPermissions | ForEach-Object {
+    $desc = $graphPermissionDescriptions[$_]
+    if ($desc) { "    - $_ ($desc)" } else { "    - $_" }
+}) -join "`n"
+
 $detailsContent = @"
 # ========================================================
 # M365 License Optimization Audit - Connection Details
@@ -857,20 +910,14 @@ CERTIFICATE:
   Valid From:      $($certStartDate.ToString('yyyy-MM-dd'))
   Valid Until:     $($certEndDate.ToString('yyyy-MM-dd'))
   PFX File:       M365-LOA-Audit-Cert.pfx
+  Note: The signing certificate's private key remains installed in this
+        machine's CurrentUser\My certificate store (thumbprint above) so the
+        audit can be re-run; remove it manually at engagement close if
+        desired.
 
 PERMISSIONS GRANTED:
   Microsoft Graph API:
-    - User.Read.All (user profiles, assigned licenses)
-    - Group.Read.All (group memberships, MDO scope)
-    - Organization.Read.All (org config, subscriptions)
-    - Reports.Read.All (11 M365 usage reports)
-    - ReportSettings.ReadWrite.All (unhide anonymized UPNs in usage reports)
-    - AuditLog.Read.All (sign-in activity)
-    - Directory.Read.All (sign-in log queries)
-    - Policy.Read.All (Conditional Access policies)
-    - RoleManagement.Read.Directory (PIM role assignments)
-    - DeviceManagementManagedDevices.Read.All (Intune device count per user)
-    - CallRecords.Read.All (PSTN call log for calling-plan rightsizing)
+$permissionLines
 
   Exchange Online:
     - Exchange.ManageAsApp API permission

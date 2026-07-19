@@ -397,6 +397,18 @@ Both remediation deliverables are pure transforms over the CSVs already produced
 regenerate from any past output folder without re-connecting to the tenant, and carry no
 effort-hours or payback pricing (that is scoped separately as a fixed-price engagement quote).
 
+### Sharing Deliverables Outside the Engagement
+
+The HTML heatmap (file 9 above) embeds real display names, UPNs, and per-user assessment
+text directly in the page and has no demo or anonymized variant — do not send it, or a
+screenshot of it, outside the engagement team. The remediation plan HTML (file 12) is
+similar: its default output also embeds real data, and the in-browser `?demo=1` view only
+masks names on screen (the underlying page source is unchanged, so it is not safe to hand
+over as a file). Generating `M365-RemediationPlan.ps1` with the `-DemoOutput` switch writes
+a second, separate file with every identifier replaced server-side before the page is
+written — that file is the only deliverable in this pipeline that is safe to share outside
+the engagement.
+
 #### Excel Worksheets
 
 | # | Sheet | Content |
@@ -564,7 +576,31 @@ App registration\
 
 ## Version
 
-Current: **v0.9.57**
+Current: **v0.9.58**
+
+### v0.9.58 — Share-safe demo export, privacy-restore completeness, and setup-script accuracy
+
+Security and operational hardening batch (deep-review batch 3):
+
+- **A genuinely share-safe remediation demo file.** `M365-RemediationPlan.ps1 -DemoOutput`
+  now writes a second HTML file whose raw source contains no real identifiers at all:
+  names, UPNs, and departments are anonymized in PowerShell before the file is written
+  (deterministic pools, empty fields stay empty), assessment text is replaced with a
+  placeholder, the progress key is a hash, the visible header shows a generic tenant
+  label, and progress/export controls are disabled. The in-browser `?demo=1` view now
+  also anonymizes departments and displays a banner stating that view is NOT share-safe
+  (it masks on screen only). A new README section documents which deliverables may be
+  shared outside an engagement -- the demo export is the only one.
+- **Privacy restore on catastrophic abort.** When `-RestorePrivacySetting` is passed,
+  the all-users-failed abort now restores the tenant's report-privacy setting before
+  terminating, matching the empty-tenant abort's existing behavior.
+- **Setup-script accuracy.** The app-registration script's generated details file now
+  builds its permissions list from the same array the grant loop uses (two granted
+  permissions were previously missing from the customer-facing list), and it explicitly
+  documents that the signing certificate stays installed for repeat audit runs.
+
+Verified with expanded automated coverage and a regenerated demo export checked for
+identifier leakage against real report data.
 
 ### v0.9.57 — Assessment money truth and Exchange-data honesty across reclaim assessments
 

@@ -10,7 +10,12 @@
 param(
     [string]$OutputFolder = (Join-Path $PSScriptRoot 'output'),
     [string]$ReportCsv,          # explicit user CSV; else newest M365_LicenseOptimization_*.csv in OutputFolder
-    [string]$TenantName = ''     # optional display name; orchestrator passes it; else derived (see below)
+    [string]$TenantName = '',    # optional display name; orchestrator passes it; else derived (see below)
+    # DR-012 (D4): also write a second, fully share-safe M365_RemediationPlan_<ts>_DEMO.html
+    # -- the plan is anonymized in PowerShell BEFORE serialization (see
+    # ConvertTo-DemoAnonymizedPlan below), unlike the client-side ?demo=1 quick fix, whose
+    # raw page source still carries the real data underneath.
+    [switch]$DemoOutput
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -41,6 +46,135 @@ function To-JsonString([object]$obj) {
     $bs = [string][char]92   # backslash, built from its char code so no editor/tooling
                              # ever collapses a literal backslash-u escape in this source
     return $json.Replace('&', $bs + 'u0026').Replace('<', $bs + 'u003c').Replace('>', $bs + 'u003e')
+}
+
+# ── Demo share-safe export (DR-012, decision D4) ────────────────────────────────
+# The embedded JS ships a client-side ?demo=1 quick fix (DEMO_Anonymize / see the
+# "Demo anonymization" section far below) that rewrites names on screen -- but the
+# page's raw HTML source still carries the real names/UPNs/departments/assessment
+# text underneath, so that view is explicitly NOT share-safe (opening it and using
+# View Source, or reading the REMPLAN const, still exposes real data). This section
+# is the SERVER-SIDE port of the same anonymization used only by -DemoOutput, which
+# anonymizes the plan object BEFORE it is ever serialized into a page, so the
+# resulting M365_RemediationPlan_<ts>_DEMO.html file's raw source never contains
+# real identifiers or assessment prose at all.
+
+# KEEP IN SYNC with DEMO_CHARACTER_NAMES in the embedded JS below (same pool, so a
+# tenant that regenerates both a live view and a demo export sees the same style
+# of fake identity). Not a hard requirement -- the two anonymization passes never
+# run against the same data -- but keeping them aligned avoids confusion.
+$script:DemoCharacterNames = @(
+    'Tony Stark', 'Steve Rogers', 'Natasha Romanoff', 'Bruce Banner', 'Peter Parker',
+    'Wanda Maximoff', 'Stephen Strange', 'Carol Danvers', 'Scott Lang', 'Hope Van Dyne',
+    'Sam Wilson', 'Bucky Barnes', 'Clint Barton', 'Nick Fury', 'Maria Hill',
+    'Pepper Potts', 'Happy Hogan', 'May Parker', 'Shuri Udaku', 'Okoye Milaje',
+    'Peter Quill', 'Gamora Zen', 'Drax Destroyer', 'Rocket Raccoon', 'Groot Flora',
+    'Nebula Luphomoid', 'Mantis Empath', 'Thor Odinson', 'Loki Laufeyson', 'Valkyrie Brunnhilde',
+    'Heimdall Watcher', 'Jane Foster', 'Darcy Lewis', 'Erik Selvig', 'Matt Murdock',
+    'Jessica Jones', 'Luke Cage', 'Danny Rand', 'Frank Castle', 'Wade Wilson'
+)
+# Generic department pool -- KEEP IN SYNC with DEMO_DEPT_NAMES in the embedded JS below.
+$script:DemoDeptNames = @(
+    'Operations', 'Finance', 'Marketing', 'Engineering', 'Sales', 'Support',
+    'Human Resources', 'Legal', 'Product', 'IT', 'Procurement', 'Facilities'
+)
+
+function Get-Sha256Hex {
+    # Deterministic, non-reversible tenant-name hash for the demo file's PROGRESS_KEY
+    # (DR-012) -- the real tenant name must not appear anywhere in a file meant for
+    # external sharing, not even inside a localStorage key literal.
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+    $hashBytes = [System.Security.Cryptography.SHA256]::HashData($bytes)
+    return -join ($hashBytes | ForEach-Object { $_.ToString('x2') })
+}
+
+function Get-DemoAnonValue {
+    # Deterministic first-encounter assignment from $Pool, keyed by $Key. Mirrors the
+    # embedded JS DEMO_GetCharacterName()'s wrap-suffix rule (PR #76, cubic P2): once
+    # $Pool cycles, a bare modulo would hand two DIFFERENT keys the identical
+    # anonymized value -- for names that silently re-merges two real people into one
+    # demo identity. Appending "<n+1>" once the pool has wrapped keeps every distinct
+    # key mapped to a UNIQUE anonymized value, however many distinct keys there are.
+    #
+    # Real-data catch (2026-07-19): -Key was Mandatory [string] with no
+    # AllowEmptyString, and PowerShell's Mandatory-parameter binder rejects an EMPTY
+    # STRING argument outright ("Cannot bind argument to parameter 'Key' because it
+    # is an empty string") -- distinct from its usual $null-only Mandatory check.
+    # Real tenant data routinely has an empty Department (very common on shared/room
+    # mailboxes) and occasionally an empty Display Name or UPN, so a live
+    # -DemoOutput run crashed here. A blank/whitespace-only key now short-circuits
+    # to '' without touching $Map/$Index: an empty field is already anonymous, so it
+    # stays empty rather than acquiring a fake pool value it never had.
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Key,
+        [Parameter(Mandatory)][string[]]$Pool,
+        [Parameter(Mandatory)][hashtable]$Map,
+        [Parameter(Mandatory)][ref]$Index
+    )
+    $Key = "$Key".Trim()
+    if (-not $Key) { return '' }
+    if (-not $Map.ContainsKey($Key)) {
+        $base = $Pool[$Index.Value % $Pool.Count]
+        $wrap = [math]::Floor($Index.Value / $Pool.Count)
+        $Map[$Key] = if ($wrap -gt 0) { "$base $($wrap + 1)" } else { $base }
+        $Index.Value = $Index.Value + 1
+    }
+    return $Map[$Key]
+}
+
+function ConvertTo-DemoAnonymizedPlan {
+    # Deep-anonymizes a RemediationEngine plan object for the share-safe -DemoOutput
+    # export: rewrites every real user's Name/UPN/Dept and replaces Rec (the
+    # assessment text -- can embed real identifiers the demo rewrite cannot reach)
+    # with a fixed placeholder. Pool package rows (SKU pseudo-rows, tag
+    # UNASSIGNED_POOL) are left untouched -- SKU names and seat counts are not
+    # personal data. Returns a DEEP COPY; never mutates $Plan (project immutability
+    # convention) -- the real file is still built from the untouched original.
+    param([Parameter(Mandatory)]$Plan)
+
+    # Deep clone via JSON round-trip: simplest correct deep-copy for this nested
+    # hashtable/array structure. -Depth 12 matches To-JsonString's own depth so
+    # nothing here silently flattens into the literal string "System.Collections.Hashtable".
+    $clone = ConvertTo-Json -InputObject $Plan -Depth 12 | ConvertFrom-Json -Depth 12
+
+    $nameMap = @{}; $nameIdx = 0
+    $deptMap = @{}; $deptIdx = 0
+    $recPlaceholder = '[assessment hidden in demo]'
+
+    # Every package that can carry real people, across all three phases plus the
+    # independent compliance lane (single-claimant rule means a user's savings and
+    # compliance items are tracked as separate package memberships).
+    $packages = [System.Collections.Generic.List[object]]::new()
+    foreach ($ph in @($clone.Phases)) { foreach ($pkg in @($ph.Packages)) { $packages.Add($pkg) } }
+    foreach ($pkg in @($clone.ComplianceLane)) { $packages.Add($pkg) }
+
+    foreach ($pkg in $packages) {
+        if (@($pkg.Tags) -contains 'UNASSIGNED_POOL') { continue }   # SKU rows, not people
+        foreach ($u in @($pkg.Users)) {
+            # Mirrors the JS anonPackageUsers() key: UPN first, Name as fallback.
+            # Real-data catch (2026-07-19): a user's Name and/or UPN can independently
+            # be empty (e.g. a resource mailbox with a UPN but no Display Name) --
+            # each field is only overwritten when ITS OWN original value was
+            # non-empty, so a field that was genuinely blank in the real data stays
+            # blank in the anonymized output instead of acquiring a fictitious value
+            # it never had. Get-DemoAnonValue returns '' for a fully blank identity
+            # (both Name and UPN empty) rather than throwing or inventing a name.
+            $origUpn  = "$($u.UPN)".Trim()
+            $origName = "$($u.Name)".Trim()
+            $origKey  = if ($origUpn) { $origUpn } elseif ($origName) { $origName } else { '' }
+            $charName = Get-DemoAnonValue -Key $origKey -Pool $script:DemoCharacterNames -Map $nameMap -Index ([ref]$nameIdx)
+            $u.Name = if ($origName) { $charName } else { '' }
+            $u.UPN  = if ($origUpn -and $charName) { ($charName.ToLowerInvariant() -replace '\s+', '.') + '@redacted.local' } else { '' }
+            if ($u.PSObject.Properties.Match('Dept').Count -gt 0) {
+                $u.Dept = Get-DemoAnonValue -Key "$($u.Dept)" -Pool $script:DemoDeptNames -Map $deptMap -Index ([ref]$deptIdx)
+            }
+            if ($u.PSObject.Properties.Match('Rec').Count -gt 0) {
+                $u.Rec = $recPlaceholder
+            }
+        }
+    }
+    return $clone
 }
 
 # ── Resolve ReportCsv ────────────────────────────────────────────────────────────
@@ -133,11 +267,10 @@ if (-not (Test-Path -LiteralPath $OutputFolder)) {
 }
 $htmlOutput = Join-Path $OutputFolder "M365_RemediationPlan_$runStamp.html"
 
-# ── Serialize plan as single-line JSON ──────────────────────────────────────────
-$jsRemPlan = To-JsonString $plan
-
 # Tag label/style data shared with the heatmap (modules/TagDisplay.psm1 = single
 # source of truth) -- feeds the formatRec() assessment renderer in the user modal.
+# Identical for the real file and the -DemoOutput file (not personal data), so it
+# is computed once here rather than inside New-RemediationPlanScriptHead below.
 $jsTagDisplayLabels = To-JsonString (Get-LoaTagDisplay).DisplayMap
 $jsTagLabelStyleMap = To-JsonString (Get-LoaTagDisplay).StyleMap
 
@@ -152,13 +285,24 @@ $safeReportDate = ConvertTo-HtmlSafe $reportDate
 
 # ── Build HTML ───────────────────────────────────────────────────────────────────
 # Structure: interpolated @"..."@ carries head + static HTML up to (but NOT including)
-# the <script> tag. The REMPLAN const is then appended via plain string concatenation
-# so that PS metacharacters ($( backtick) in $jsRemPlan can never be expanded by the
-# interpolated here-string engine -- critical if RemediationActions.json ever gains
-# Steps strings containing $( or backtick sequences.
-# The literal @'...'@ section carries all JavaScript logic (no PS variable expansion).
+# the <script> tag -- this shell is REUSED for both the real file and, when
+# -DemoOutput is set, the second share-safe file below. The REMPLAN const (built
+# per-output by New-RemediationPlanScriptHead) is appended via plain string
+# concatenation so that PS metacharacters ($( backtick) in the serialized plan
+# JSON can never be expanded by the interpolated here-string engine -- critical if
+# RemediationActions.json ever gains Steps strings containing $( or backtick
+# sequences. The literal @'...'@ section ($literalJsBlock) carries all JavaScript
+# logic (no PS variable expansion) and is likewise shared verbatim between outputs.
 # KEEP IN SYNC with M365-Heatmap.ps1 here-string split convention.
-$html = @"
+#
+# DR-012 CRITICAL fix: the shell is split a SECOND time around the visible header's
+# tenant-label <p> -- that line is the ONLY place the tenant name reaches the
+# rendered page, so it can no longer live inside the single shared $html blob (the
+# -DemoOutput file must never render the real tenant name anywhere in its file
+# content). $htmlHead runs up to end of <h1>; $htmlTail picks up right after the
+# tenant-label line; the two per-output header lines ($realHeaderLine /
+# $demoHeaderLine, below) are assembled between them per-output.
+$htmlHead = @"
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -326,6 +470,10 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .guide-lead{font-size:13px;color:var(--text-secondary);line-height:1.6;margin-bottom:14px}
 .guide-modal .m-label{color:var(--p-teal)}
 .guide-modal ul.lic-list li strong{color:var(--text-primary)}
+/* Demo share-safety banner (DR-012) -- shown only while the page is in demo mode */
+.demo-banner{margin-top:14px;padding:10px 16px;border-radius:10px;font-size:12px;font-weight:600;line-height:1.5;position:relative}
+.demo-banner-unsafe{background:var(--pink-dim);border:1px solid var(--p-pink);color:var(--p-pink)}
+.demo-banner-safe{background:var(--teal-dim);border:1px solid var(--teal-glow);color:var(--p-teal)}
 </style>
 </head>
 <body>
@@ -349,8 +497,22 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 <header>
   <img src="data:image/png;base64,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" alt="EASI" style="position:absolute;top:34px;right:32px;height:22px;z-index:1;filter:var(--logo-filter);opacity:.8">
   <h1><span style="background:linear-gradient(135deg,var(--p-teal),#8b7ed8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">M365 Remediation Plan</span></h1>
-  <p>$safeTenantName &mdash; $safeReportDate <button type="button" class="info-btn" id="howitworks-btn">&#x1F4A1; How it works</button> <button type="button" class="info-btn" id="theme-toggle" onclick="toggleTheme()" data-tip="Toggle light / dark theme">&#x1F319; Theme</button></p>
+"@
+
+# Tenant-label header line, built per-output (DR-012 CRITICAL fix). This is the
+# only place the tenant name reaches the visible page, so the two outputs get
+# genuinely different content here rather than a shared interpolated blob: the
+# real file keeps $safeTenantName (already ConvertTo-HtmlSafe'd, S1 XSS contract);
+# the demo file gets a plain generic literal -- deliberately NOT a hash (hashing
+# is reserved for the invisible PROGRESS_KEY localStorage namespace below, not for
+# anything a viewer of the page can read).
+$realHeaderLine = "  <p>$safeTenantName &mdash; $safeReportDate <button type=`"button`" class=`"info-btn`" id=`"howitworks-btn`">&#x1F4A1; How it works</button> <button type=`"button`" class=`"info-btn`" id=`"theme-toggle`" onclick=`"toggleTheme()`" data-tip=`"Toggle light / dark theme`">&#x1F319; Theme</button></p>"
+$demoTenantLabel = 'Demo Tenant (anonymized)'
+$demoHeaderLine = "  <p>$demoTenantLabel &mdash; $safeReportDate <button type=`"button`" class=`"info-btn`" id=`"howitworks-btn`">&#x1F4A1; How it works</button> <button type=`"button`" class=`"info-btn`" id=`"theme-toggle`" onclick=`"toggleTheme()`" data-tip=`"Toggle light / dark theme`">&#x1F319; Theme</button></p>"
+
+$htmlTail = @"
   <div class="kpis" id="kpis"></div>
+  <div id="demo-banner"></div>
 </header>
 
 <main>
@@ -361,31 +523,52 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 </main>
 "@
 
-# REMPLAN const injected via plain concatenation -- NOT inside the interpolated here-string.
-# This ensures PS metacharacters ($( backtick) inside $jsRemPlan are never expanded,
-# regardless of what RemediationActions.json Steps strings may contain.
-# The test regex `const REMPLAN\s*=\s*(\{.*\});` matches this concatenated form unchanged.
-$html += "<script>`nconst REMPLAN = " + $jsRemPlan + ";`n"
-# Tag display consts injected the same concatenation-way as REMPLAN (never through
-# the interpolated here-string) -- consumed by formatRec() in the literal JS below.
-$html += "const TAG_DISPLAY_LABELS = " + $jsTagDisplayLabels + ";`n"
-$html += "const TAG_LABEL_STYLE_MAP = " + $jsTagLabelStyleMap + ";`n"
-# Per-report progress namespace (tenant + run stamp). localStorage key for the
-# client's "addressed" checkmarks -- unique per report so two customers' dashboards
-# on the same machine never collide. Serialized via To-JsonString so a tenant name
-# containing '</script>' or other markup is \uXXXX-hardened (S1 XSS contract) --
-# raw ConvertTo-Json would let '<'/'>' through. Injected by concatenation like REMPLAN.
-# PROGRESS_KEY itself stays `const` and holds the real value for non-demo use;
-# ACTIVE_PROGRESS_KEY is the mutable key everything actually reads/writes --
-# DEMO_Anonymize() repoints it at a redacted placeholder when ?demo=1 is active
-# so the real tenant name never reaches localStorage, an exported progress
-# file, or view-source in a shared demo dashboard.
-$html += "const PROGRESS_KEY = " + (To-JsonString "loa-remplan::$TenantName::$runStamp") + ";`n"
-$html += "var ACTIVE_PROGRESS_KEY = PROGRESS_KEY;`n"
+# REMPLAN/tag-display/PROGRESS_KEY head, injected via plain concatenation -- NOT
+# inside the interpolated here-string. This ensures PS metacharacters ($( backtick)
+# inside the serialized plan JSON are never expanded, regardless of what
+# RemediationActions.json Steps strings may contain. The test regex
+# `const REMPLAN\s*=\s*(\{.*\});` matches this concatenated form unchanged.
+# Built once per OUTPUT (the real file and, when -DemoOutput is set, the second
+# share-safe file) since REMPLAN/PROGRESS_KEY/IS_DEMO_OUTPUT differ between the
+# two; TAG_DISPLAY_LABELS/TAG_LABEL_STYLE_MAP are identical for both (not personal
+# data) and were already computed once, above.
+function New-RemediationPlanScriptHead {
+    param(
+        [Parameter(Mandatory)]$Plan,
+        [Parameter(Mandatory)][string]$ProgressKeyValue,
+        [Parameter(Mandatory)][bool]$IsDemoOutput
+    )
+    $planJson = To-JsonString $Plan
+    $head  = "<script>`nconst REMPLAN = " + $planJson + ";`n"
+    $head += "const TAG_DISPLAY_LABELS = " + $jsTagDisplayLabels + ";`n"
+    $head += "const TAG_LABEL_STYLE_MAP = " + $jsTagLabelStyleMap + ";`n"
+    # Per-report progress namespace (tenant + run stamp, or the -DemoOutput file's
+    # SHA256-hashed tenant substitute -- see ConvertTo-DemoAnonymizedPlan's header
+    # comment). localStorage key for the client's "addressed" checkmarks -- unique
+    # per report so two customers' dashboards on the same machine never collide.
+    # Serialized via To-JsonString so a tenant name containing '</script>' or other
+    # markup is \uXXXX-hardened (S1 XSS contract) -- raw ConvertTo-Json would let
+    # '<'/'>' through. Injected by concatenation like REMPLAN.
+    # PROGRESS_KEY itself stays `const` and holds the real value for non-demo use;
+    # ACTIVE_PROGRESS_KEY is the mutable key everything actually reads/writes --
+    # DEMO_Anonymize() repoints it at a redacted placeholder when ?demo=1 is active
+    # on the REAL file, so the real tenant name never reaches localStorage, an
+    # exported progress file, or view-source in that (still not share-safe) view.
+    $head += "const PROGRESS_KEY = " + (To-JsonString $ProgressKeyValue) + ";`n"
+    # IS_DEMO_OUTPUT (DR-012, decision D4): true only in the server-generated
+    # -DemoOutput file -- forces demo state on load (no ?demo=1 needed) and hides
+    # the progress Export/Import/Reset controls entirely (see renderProgressToolbar
+    # and the demo-detection block in the literal JS below).
+    $head += "const IS_DEMO_OUTPUT = " + $(if ($IsDemoOutput) { 'true' } else { 'false' }) + ";`n"
+    $head += "var ACTIVE_PROGRESS_KEY = PROGRESS_KEY;`n"
+    return $head
+}
 
 # Literal JS section -- no PS variable expansion; escHtml and all rendering logic.
 # KEEP IN SYNC with escHtml() in M365-Heatmap.ps1 (JS layer XSS protection).
-$html += @'
+# Shared VERBATIM between the real file and the -DemoOutput file (only the head
+# built by New-RemediationPlanScriptHead, above, differs between the two).
+$literalJsBlock = @'
 
 // escHtml -- KEEP IN SYNC with escHtml() usage convention in M365-Heatmap.ps1
 function escHtml(s) {
@@ -527,16 +710,22 @@ function renderProgressToolbar() {
   if (c.total === 0) { el.innerHTML = ''; return; }
   var pct = Math.round(c.done / c.total * 100);
   var demoNote = DEMO_applied ? ' <span class="pt-demo">&middot; demo: not saved</span>' : '';
-  el.innerHTML = '<div class="progress-toolbar">'
-    + '<span class="pt-label">Progress</span>'
-    + '<div class="pt-bar"><div class="pt-fill" style="width:' + pct + '%"></div></div>'
-    + '<span class="pt-count">' + c.done + ' / ' + c.total + ' addressed' + demoNote + '</span>'
-    + '<span class="pt-actions">'
+  // DR-012: a -DemoOutput file has nothing to persist or export -- the data was
+  // already anonymized before the page was written, and there is no real progress
+  // to carry between this throwaway file and anywhere else. Drop the controls
+  // entirely rather than leave clickable-but-no-op buttons in a shared file.
+  var actionsHtml = (typeof IS_DEMO_OUTPUT !== 'undefined' && IS_DEMO_OUTPUT) ? '' :
+      '<span class="pt-actions">'
     +   '<button type="button" class="prog-btn" data-prog="export">Export progress</button>'
     +   '<button type="button" class="prog-btn" data-prog="import">Import progress</button>'
     +   '<button type="button" class="prog-btn ghost" data-prog="reset">Reset</button>'
     +   '<input type="file" id="prog-file" accept="application/json,.json" style="display:none">'
-    + '</span></div>';
+    + '</span>';
+  el.innerHTML = '<div class="progress-toolbar">'
+    + '<span class="pt-label">Progress</span>'
+    + '<div class="pt-bar"><div class="pt-fill" style="width:' + pct + '%"></div></div>'
+    + '<span class="pt-count">' + c.done + ' / ' + c.total + ' addressed' + demoNote + '</span>'
+    + actionsHtml + '</div>';
 }
 function progExport() {
   if (DEMO_applied) return;   // demo is throwaway -- never export progress under the anonymized view
@@ -1146,17 +1335,28 @@ document.getElementById('phases').addEventListener('click', function(e) {
   showPackageModal(parseInt(card.getAttribute('data-phase'), 10), parseInt(card.getAttribute('data-pkg'), 10));
 });
 
-// ---- Demo anonymization ---------------------------------------------------------
-// Mirrors the heatmap demo-machinery contract (see anonymize_heatmap.py, which
-// consumes exactly these conventions): a DEMO_CHARACTER_NAMES const pool,
-// deterministic first-encounter index assignment per unique UPN via
-// DEMO_GetCharacterName(), and '<character>@redacted.local' UPN rewriting.
-// KEEP IN SYNC with anonymize_heatmap.py expectations.
+// ---- Demo anonymization (client-side quick fix -- NOT share-safe by itself) ----
+// Rewrites Name/UPN/Dept on screen when ?demo=1 is present, so a live screen-share
+// of the REAL file doesn't show real identifiers. This does NOT scrub the page's
+// raw HTML source: REMPLAN, the assessment text, and this file's View Source all
+// still carry the real data underneath -- hence the visible "NOT share-safe"
+// banner (renderDemoBanner, below) whenever this quick fix is the active mode.
+// For an ACTUALLY share-safe file, generate the report with -DemoOutput instead:
+// it anonymizes the plan in PowerShell BEFORE the page is ever written (see
+// ConvertTo-DemoAnonymizedPlan near the top of this script), so the exported
+// _DEMO.html's raw source never contains real names/UPNs/departments/assessment
+// text at all. anonymize_heatmap.py is unrelated and stale (see its own top-of-file
+// banner) -- it targeted a retired heatmap demo mechanism, not this one.
 var DEMO_CHARACTER_NAMES = ['Tony Stark', 'Steve Rogers', 'Natasha Romanoff', 'Bruce Banner', 'Peter Parker', 'Wanda Maximoff', 'Stephen Strange', 'Carol Danvers', 'Scott Lang', 'Hope Van Dyne', 'Sam Wilson', 'Bucky Barnes', 'Clint Barton', 'Nick Fury', 'Maria Hill', 'Pepper Potts', 'Happy Hogan', 'May Parker', 'Shuri Udaku', 'Okoye Milaje', 'Peter Quill', 'Gamora Zen', 'Drax Destroyer', 'Rocket Raccoon', 'Groot Flora', 'Nebula Luphomoid', 'Mantis Empath', 'Thor Odinson', 'Loki Laufeyson', 'Valkyrie Brunnhilde', 'Heimdall Watcher', 'Jane Foster', 'Darcy Lewis', 'Erik Selvig', 'Matt Murdock', 'Jessica Jones', 'Luke Cage', 'Danny Rand', 'Frank Castle', 'Wade Wilson'];
 var DEMO_nameMap = {};
 var DEMO_nameIndex = 0;
 function DEMO_GetCharacterName(key) {
   key = String(key || '').trim();
+  // Real-data catch (2026-07-19, cubic P3): a blank key (a user whose Name AND UPN
+  // are both genuinely empty) short-circuits to '' without touching the map/index --
+  // mirrors the PS-side -DemoOutput anonymizer's Get-DemoAnonValue, which returns ''
+  // for an empty key rather than handing it the first pool value.
+  if (!key) return '';
   if (!Object.prototype.hasOwnProperty.call(DEMO_nameMap, key)) {
     // Once the 40-name pool has cycled, a bare modulo would hand the 41st distinct
     // user the SAME name (and, since UPN is derived from it, the same fake UPN) as
@@ -1170,6 +1370,44 @@ function DEMO_GetCharacterName(key) {
     DEMO_nameIndex++;
   }
   return DEMO_nameMap[key];
+}
+
+// Generic department pool (DR-012) -- KEEP IN SYNC with $script:DemoDeptNames
+// (the PS-side -DemoOutput port) near the top of this script. Same deterministic
+// first-encounter + wrap-suffix discipline as DEMO_GetCharacterName, keyed by the
+// ORIGINAL department string rather than by user, so every user in the same real
+// department still shows the same fake one.
+var DEMO_DEPT_NAMES = ['Operations', 'Finance', 'Marketing', 'Engineering', 'Sales', 'Support', 'Human Resources', 'Legal', 'Product', 'IT', 'Procurement', 'Facilities'];
+var DEMO_deptMap = {};
+var DEMO_deptIndex = 0;
+function DEMO_GetDeptName(key) {
+  key = String(key || '').trim();
+  // Real-data catch (2026-07-19, cubic P3): a genuinely blank Department (very
+  // common on shared/room mailboxes) short-circuits to '' -- see the identical
+  // comment on DEMO_GetCharacterName above.
+  if (!key) return '';
+  if (!Object.prototype.hasOwnProperty.call(DEMO_deptMap, key)) {
+    var base = DEMO_DEPT_NAMES[DEMO_deptIndex % DEMO_DEPT_NAMES.length];
+    var wrap = Math.floor(DEMO_deptIndex / DEMO_DEPT_NAMES.length);
+    DEMO_deptMap[key] = wrap > 0 ? (base + ' ' + (wrap + 1)) : base;
+    DEMO_deptIndex++;
+  }
+  return DEMO_deptMap[key];
+}
+
+// Renders (or clears) the demo-mode banner. IS_DEMO_OUTPUT (injected PS-side,
+// true only in a -DemoOutput file) takes a different, "safe to share" message --
+// that file was anonymized before it was ever written, unlike this quick fix.
+function renderDemoBanner() {
+  var el = document.getElementById('demo-banner');
+  if (!el) return;
+  if (typeof IS_DEMO_OUTPUT !== 'undefined' && IS_DEMO_OUTPUT) {
+    el.innerHTML = '<div class="demo-banner demo-banner-safe">Demo export -- names, UPNs, departments, and assessment text were anonymized before this file was generated. Safe to share externally.</div>';
+  } else if (DEMO_applied) {
+    el.innerHTML = '<div class="demo-banner demo-banner-unsafe">Demo view -- names anonymized on screen only. This file is NOT share-safe (source contains real data). Use the demo export for sharing.</div>';
+  } else {
+    el.innerHTML = '';
+  }
 }
 
 var DEMO_applied = false;
@@ -1191,9 +1429,18 @@ function DEMO_Anonymize() {
     // Pool package rows are SKU names, not personal data -- never rewrite them.
     if (asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0) return;
     asArray(p.Users).forEach(function(user) {
-      var charName = DEMO_GetCharacterName(user.UPN || user.Name || '');
-      user.Name = charName;
-      user.UPN  = charName.toLowerCase().replace(/\s+/g, '.') + '@redacted.local';
+      // Real-data catch (2026-07-19, cubic P3): each field is only rewritten when
+      // its OWN original value was non-empty -- parity with the -DemoOutput
+      // server-side anonymizer (ConvertTo-DemoAnonymizedPlan), which was fixed for
+      // the identical hole. A genuinely blank Name/UPN (e.g. a resource mailbox
+      // with a UPN but no Display Name) must stay blank in the on-screen quick fix
+      // instead of acquiring a fabricated value it never had.
+      var origUpn = String(user.UPN || '').trim();
+      var origName = String(user.Name || '').trim();
+      var charName = DEMO_GetCharacterName(origUpn || origName || '');
+      user.Name = origName ? charName : '';
+      user.UPN  = (origUpn && charName) ? (charName.toLowerCase().replace(/\s+/g, '.') + '@redacted.local') : '';
+      user.Dept = DEMO_GetDeptName(user.Dept || '');
     });
   }
   asArray(REMPLAN.Phases).forEach(function(ph) { asArray(ph.Packages).forEach(anonPackageUsers); });
@@ -1207,6 +1454,7 @@ function DEMO_Anonymize() {
   renderPhases();
   renderUnplanned();
   renderProgressToolbar();
+  renderDemoBanner();
 }
 
 // ---- Per-package filter (inside each modal, not on the main page) ---------------
@@ -1309,15 +1557,24 @@ function showHowItWorks() {
   if (b) b.addEventListener('click', showHowItWorks);
 })();
 
-// Demo trigger: ?demo=1 URL param (works on file:// -- append it to the file URL).
-// Must run BEFORE progLoad()/the first render -- DEMO_Anonymize() repoints
-// ACTIVE_PROGRESS_KEY at a redacted placeholder, and progLoad() must never
-// read real localStorage progress (under the real-tenant key) into a demo
-// view, even for the very first paint.
+// Demo trigger: EITHER the ?demo=1 URL param (client-side quick fix on the real
+// file -- NOT share-safe, see the comment above DEMO_Anonymize) OR this being a
+// server-generated -DemoOutput file (IS_DEMO_OUTPUT, injected PS-side -- already
+// fully anonymized before this page was ever written, so the client-side rewrite
+// pass is unnecessary; only the state flags need to flip). Must run BEFORE
+// progLoad()/the first render -- DEMO_Anonymize() repoints ACTIVE_PROGRESS_KEY at
+// a redacted placeholder, and progLoad() must never read real localStorage
+// progress (under the real-tenant key) into a demo view, even for the very first
+// paint.
 var _isDemoView = false;
 try {
-  _isDemoView = /[?&]demo=1(&|$)/.test(window.location.search);
-  if (_isDemoView) { DEMO_Anonymize(); }
+  var _isDemoOutputFile = (typeof IS_DEMO_OUTPUT !== 'undefined' && IS_DEMO_OUTPUT);
+  _isDemoView = /[?&]demo=1(&|$)/.test(window.location.search) || _isDemoOutputFile;
+  if (_isDemoOutputFile) {
+    DEMO_applied = true;
+  } else if (_isDemoView) {
+    DEMO_Anonymize();
+  }
 } catch (demoErr) { /* location unavailable in exotic embeddings -- demo stays off */ }
 
 progLoad();
@@ -1325,6 +1582,7 @@ renderKpis();
 renderPhases();
 renderUnplanned();
 renderProgressToolbar();
+renderDemoBanner();
 
 // Auto-open the guide on first visit (once per browser; skipped in demo mode so it
 // never lands in a presentation screenshot). Mirrors the heatmap welcome behaviour:
@@ -1343,8 +1601,37 @@ if (!_isDemoView) {
 '@
 
 # ── Write output ─────────────────────────────────────────────────────────────────
-[System.IO.File]::WriteAllText($htmlOutput, $html, [System.Text.Encoding]::UTF8)
+# $htmlHead/$htmlTail are the static shell (head/CSS/body markup, minus the tenant
+# label line) built above -- the tenant-label header line, the REMPLAN/PROGRESS_KEY
+# head, and the literal JS body are all appended per-output so the real tenant name
+# never reaches the -DemoOutput file's content (DR-012).
+$realScriptHead = New-RemediationPlanScriptHead -Plan $plan -ProgressKeyValue "loa-remplan::$TenantName::$runStamp" -IsDemoOutput:$false
+$realHtml = $htmlHead + "`n" + $realHeaderLine + "`n" + $htmlTail + $realScriptHead + $literalJsBlock
+
+[System.IO.File]::WriteAllText($htmlOutput, $realHtml, [System.Text.Encoding]::UTF8)
 $size = [math]::Round((Get-Item -LiteralPath $htmlOutput).Length / 1KB, 1)
 Write-Host ""
 Write-Host "  Remediation plan written: $htmlOutput ($size KB)" -ForegroundColor Green
+
+if ($DemoOutput) {
+    # Share-safe export (DR-012, decision D4): the plan is anonymized BEFORE
+    # serialization (ConvertTo-DemoAnonymizedPlan, defined near the top of this
+    # script) so this file's raw HTML source never carries real names/UPNs/
+    # departments/assessment text -- unlike the client-side ?demo=1 quick fix on
+    # the real file above, which only hides the data on screen.
+    $demoPlan = ConvertTo-DemoAnonymizedPlan -Plan $plan
+    $demoProgressKeyValue = "loa-remplan::demo-" + (Get-Sha256Hex $TenantName) + "::$runStamp"
+    $demoScriptHead = New-RemediationPlanScriptHead -Plan $demoPlan -ProgressKeyValue $demoProgressKeyValue -IsDemoOutput:$true
+    $demoHtml = $htmlHead + "`n" + $demoHeaderLine + "`n" + $htmlTail + $demoScriptHead + $literalJsBlock
+
+    # NOTE: deliberately NOT named $demoOutput -- PowerShell variable names are
+    # case-insensitive, and the [switch]$DemoOutput parameter above is declared
+    # with an explicit type that constrains any SAME-NAME (case-insensitive)
+    # reassignment in this scope back to [SwitchParameter], which throws when
+    # handed a plain path string.
+    $demoOutputPath = Join-Path $OutputFolder "M365_RemediationPlan_${runStamp}_DEMO.html"
+    [System.IO.File]::WriteAllText($demoOutputPath, $demoHtml, [System.Text.Encoding]::UTF8)
+    $demoSize = [math]::Round((Get-Item -LiteralPath $demoOutputPath).Length / 1KB, 1)
+    Write-Host "  Share-safe demo export written: $demoOutputPath ($demoSize KB)" -ForegroundColor Green
+}
 Write-Host ""
