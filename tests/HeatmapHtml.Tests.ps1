@@ -1235,8 +1235,14 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide actionMap (guide-refresh Task 2: 
         $script:actionMapBody = Get-ShowTileGuideBody2 $script:heatmapSrc2
     }
 
-    It 'Carries the locked "Stale Intune Device" entry verbatim' {
-        $script:actionMapBody | Should -Match ([regex]::Escape("'Stale Intune Device':'Every Intune device enrolled to this account last synced more than 90 days ago. Consider whether the devices are still in service -- retiring stale enrollments can free per-device Intune licenses and keeps the compliance picture accurate. Verify with the device owner before retiring anything.'"))
+    It 'Carries the "Stale Intune Device" entry verbatim (locked copy corrected for 226''s mixed-fleet allUnhealthy branch)' {
+        # Review-authorized correction to the plan's locked copy: INTUNE_DEVICE_STALE also
+        # fires from 226-IntuneDeviceStale.ps1's mixed-fleet branch (never-synced + stale,
+        # none actively syncing), so "Every ... last synced more than 90 days ago" was not
+        # true of every firing -- some devices may never have synced at all.
+        # "within the past 90 days" (not "in the last 90 days") -- Task 1's chrome pin scans
+        # the whole showTileGuide body for that exact literal and must stay green.
+        $script:actionMapBody | Should -Match ([regex]::Escape("'Stale Intune Device':'No enrolled Intune device on this account has synced within the past 90 days -- some may never have connected at all. Consider whether the devices are still in service -- retiring stale enrollments can free per-device Intune licenses and keeps the compliance picture accurate. Verify with the device owner before retiring anything.'"))
     }
 
     It 'Carries the locked "E5 Consolidation" entry verbatim' {
