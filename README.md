@@ -190,7 +190,7 @@ by UPN and generates per-user assessments.
 | # | Check | Description |
 |---|-------|-------------|
 | 123 | **Dormant account** | User has not signed in interactively for more than the configured threshold (default 30 days) — license may be wasted |
-| 124 | **Automation account (dormant admin)** | Admin has no interactive sign-in but has recent non-interactive (API/service) sign-in — this is a service/automation account, not truly dormant. Where the profiled non-interactive sign-in log confirms an automation signature (steady traffic, narrow app set, no device ID on the observed sign-ins), the assessment carries the observed sign-in profile as evidence — unless the account also recorded a real Teams call, private chat, or organized meeting in the same window, in which case that direct human-interaction evidence takes precedence and the finding falls through to Stale Sign-In instead |
+| 124 | **Automation account (dormant admin)** | Admin has no interactive sign-in but has recent non-interactive (API/service) sign-in — this is a service/automation account, not truly dormant. Where the profiled non-interactive sign-in log confirms an automation signature (steady traffic, narrow app set, no device ID on the observed sign-ins), the assessment carries the observed sign-in profile as evidence — unless the account also recorded a real Teams call, private chat, or organized meeting in the configured usage-report window, in which case that direct human-interaction evidence takes precedence and the finding falls through to Stale Sign-In instead |
 | 125 | **Automation account (non-admin)** | Non-admin user has no interactive sign-in but has recent non-interactive sign-in — likely a service or automation account. A profiled automation signature from the non-interactive sign-in log is quoted as direct evidence when available; a user-device signature (device-bound or app-diverse) suppresses this finding in favor of Dormant instead, and so does a real recorded Teams call, private chat, or organized meeting — direct evidence of live human interaction an automation account would not produce |
 | 126 | **Automation account (UPN/role pattern)** | Account identified as infrastructure/sync by Directory Sync role or UPN pattern (sync_*, adsync*, svc_*, service_*) — consider converting to Workload Identity |
 | 127 | **Dormant admin risk** | Admin account with no sign-in at all (interactive or non-interactive) — security risk and potential license waste |
@@ -523,7 +523,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 23 Pester test files, 2,026 tests
+tests/                                   # 23 Pester test files, 2,028 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -590,9 +590,18 @@ real workload-activity evidence outright.
 - No change to the Automation verdict's role elsewhere (UPN-pattern-based
   detection, litigation-hold handling, or any other scenario) -- this is scoped to
   the two places a profiled NI-log verdict alone could override direct evidence.
-- Test coverage: 2,022 → 2,026 Pester tests. All 4 new tests verified meaningful
-  the same way as the two same-day pacing fixes: temporarily reverted the change,
-  confirmed all four failed, restored it.
+- **cubic follow-up fixes** (2 P1, 2 P2): `TeamsMeetingsOrganized` is not one of
+  `TeamsTotal`'s summands, so an account whose *only* signal was an organized
+  meeting bypassed the new guard entirely and still landed on the full-cost
+  no-activity path -- both scenarios' activity gates now explicitly include the
+  human-signal check, and the organized-meeting evidence is named in the
+  activity detail list. Also corrected wording that implied the NI log (a fixed
+  7-day window) and Teams evidence (the tenant's configured, often longer,
+  reporting period) necessarily overlap -- reworded to name the actual window
+  each source covers instead of claiming "the same window."
+- Test coverage: 2,022 → 2,028 Pester tests. All 6 new tests (4 for the original
+  fix, 2 for the cubic follow-up) verified meaningful by temporarily reverting
+  each change and confirming the corresponding tests failed first.
 
 ### v0.9.54 — Sign-in log pacing survives internal retries too
 

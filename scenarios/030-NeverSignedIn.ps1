@@ -185,7 +185,12 @@
             $rec.Tier       = 1
             $results.Add($rec)
         } elseif ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
-                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile) {
+                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal) {
+            # cubic P1: $hasHumanTeamsSignal is added because TeamsMeetingsOrganized is NOT
+            # one of TeamsTotal's summands (UserContext.psm1) -- without it, an account whose
+            # ONLY signal is an organized-but-unattended meeting fell through to the final
+            # else branch's full-cost "genuinely never signed in" claim, contradicting the
+            # real evidence on record.
             # RC7 self-review fix: EmailReceive was missing from this gate, so a genuinely
             # receive-only account (the exact real-tenant sample this ordinal-17 fix targets --
             # 9 sent/248 received -- ALSO has EmailSend>0, but a pure receive-only account with
@@ -209,6 +214,9 @@
             if ($ctx.UsesDesktop) { [void]$activityDetails.Add("desktop app usage") }
             if ($ctx.UsesWeb) { [void]$activityDetails.Add("web app usage") }
             if ($ctx.UsesMobile) { [void]$activityDetails.Add("mobile app usage") }
+            # TeamsMeetingsOrganized isn't part of TeamsTotal (cubic P1) -- name it
+            # explicitly, since it can be the ONLY activity signal an account has.
+            if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityDetails.Add("organized Teams meetings") }
             $activityStr = $activityDetails -join ', '
             # Full workload summary for consultant reference
             $wlSummary = " Workload activity (last ${rpd}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
@@ -313,7 +321,7 @@
             # so the reader sees why the automation reading is not asserted here despite the
             # same evidence that flags it elsewhere (mirrors 040-Dormant's identical note).
             $automationOverrideNote = if ($ctx.NiSignatureVerdict -eq 'Automation' -and $hasHumanTeamsSignal) {
-                " $($ctx.NiEvidence.TrimStart()) However, this account also shows real Teams calls, private chats, or organized meetings in the same window -- a signal an automation or service account would not produce -- so the automation pattern is treated as inconclusive here rather than confirmed."
+                " $($ctx.NiEvidence.TrimStart()) However, this account also shows real Teams calls, private chats, or organized meetings during the workload reporting period -- a signal an automation or service account would not produce -- so the automation pattern is treated as inconclusive here rather than confirmed."
             } else { "" }
             $rec = [Recommendation]::new()
             # RC7 ordinal 17: signInActivity does NOT age out on any retention clock (per

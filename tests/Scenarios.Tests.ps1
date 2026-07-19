@@ -782,6 +782,30 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 1
         }
 
+        It 'Verdict Automation with ONLY an organized Teams meeting (TeamsTotal=0): still falls through to STALE_SIGNIN, not the truly-dormant full-cost path (cubic P1)' {
+            # TeamsMeetingsOrganized is NOT one of TeamsTotal's summands (UserContext.psm1:
+            # TeamsChatMsg + TeamsPrivateMsg + TeamsCalls + TeamsMeetings), so before this
+            # fix $hasInteractiveActivity stayed false for an account whose only signal is
+            # an organized-but-unattended meeting -- it fell straight into the truly-dormant
+            # branch (full-cost DORMANT or a pattern-matched AUTOMATION_ACCOUNT), bypassing
+            # this scenario's human-signal guard entirely.
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 62
+            $ctx.AnnualCost = 100.00
+            $ctx.TeamsTotal = 0
+            $ctx.TeamsMeetingsOrganized = 2
+            $ctx.HasAnyActivity = $false
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+            ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
+            $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+            $stale | Should -Not -BeNullOrEmpty
+            $stale.Text | Should -Match 'organized Teams meetings'
+        }
+
         It 'STALE_SIGNIN+Automation (admin) fires AUTOMATION_ACCOUNT Savings0/Review/Tier2 (matrix b)' {
             $ctx = New-BaseUserContext
             $ctx.IsDormant = $true
@@ -3631,6 +3655,27 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec.Text | Should -Match ([regex]::Escape($ctx.NiEvidence.Trim()))
             $rec.Text | Should -Match 'real Teams calls, private chats, or organized meetings'
             $rec.Text | Should -Match 'treated as inconclusive here rather than confirmed'
+        }
+
+        It 'Verdict Automation with ONLY an organized Teams meeting (TeamsTotal=0): falls through to the activity-detected branch, not the flat no-activity branch (cubic P1, twin of 040)' {
+            # TeamsMeetingsOrganized is NOT one of TeamsTotal's summands, so before this fix
+            # $hasHumanTeamsSignal alone couldn't route past the elseif activity gate below --
+            # the account fell into the final else branch's full-cost "genuinely never signed
+            # in" claim, directly contradicting the organized-meeting evidence on record.
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 100.00
+            $ctx.TeamsTotal = 0
+            $ctx.TeamsMeetingsOrganized = 2
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'organized Teams meetings'
+            $rec.Text | Should -Not -Match 'genuinely never signed in'
         }
 
         It 'Verdict Automation + UPN pattern match: Confidence High and pattern sentence appended (matrix b)' {
