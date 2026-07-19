@@ -255,7 +255,7 @@ Describe 'Scenario evaluation -- 020-SharedMailbox' {
             $ctx.MailboxSizeMB = 60000
             $ctx.MailboxType = 'SharedMailbox'
             $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
-            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'Exchange Online Plan 2 \(100 GB'
             $rec.Text | Should -Match 'an E3/E5 suite'
@@ -268,7 +268,7 @@ Describe 'Scenario evaluation -- 020-SharedMailbox' {
             $ctx.MailboxSizeMB = 60000
             $ctx.MailboxType = 'SharedMailbox'
             $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
-            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Not -Match 'Microsoft 365 Business Basic/Standard/Premium suite \(100 GB'
             $rec.Text | Should -Match 'Business Basic/Standard/Premium all cap shared mailboxes at 50 GB'
@@ -284,9 +284,86 @@ Describe 'Scenario evaluation -- 020-SharedMailbox' {
             $ctx.MailboxType = 'SharedMailbox'
             $ctx.ArchiveStatus = 'Active'
             $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
-            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match '\+ .* = .*/mo combined'
+        }
+    }
+
+    Context 'DR-016 (decision D3) -- retain-only branches emit SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX' {
+        # 020 has 5 rec-emitting branches: hold (own tag, unaffected), 3 retain-only
+        # branches (mailbox size unknown / over 50 GB / active archive -- all Savings=0,
+        # never a claimable package) which must NOT share the SHARED_MAILBOX tag with the
+        # 2 branches that book real euros (MDO-netted swap, safe-remove) -- otherwise a
+        # row like SHARED_MAILBOX;REDUNDANT_ARCHIVE lets the retain-branch tag (Hygiene=
+        # false under the old single-tag scheme) contend for the euros a DIFFERENT tag's
+        # savings actually belong to in the remediation engine's first-mapped-tag rule.
+        It 'Mailbox-size-unknown branch emits SHARED_MAILBOX_RETAIN with Savings=0' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = $null
+            $ctx.MailboxType = 'SharedMailbox'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Over-50GB branch emits SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 60000
+            $ctx.MailboxType = 'SharedMailbox'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }) | Should -Not -BeNullOrEmpty
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Active-archive branch emits SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 5000
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.ArchiveStatus = 'Active'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }) | Should -Not -BeNullOrEmpty
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Safe-remove branch (under 50 GB, no hold/archive/MDO) still emits SHARED_MAILBOX (books real savings)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 2000
+            $ctx.MailboxType = 'SharedMailbox'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be $ctx.AnnualCost
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }) | Should -BeNullOrEmpty
+        }
+
+        It 'MDO-netted branch still emits SHARED_MAILBOX (books real netted savings)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.IsLicensed = $true
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.MailboxSizeMB = 10000
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'SafeLinks:Default'
+            $ctx.AnnualCost = 100
+            $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeGreaterThan 0
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }) | Should -BeNullOrEmpty
         }
     }
 }
@@ -9152,6 +9229,21 @@ Describe 'Logic-audit regressions -- suppression and savings fixes' {
         $hold.Savings | Should -Be 0
     }
 
+    It 'DR-016 (decision D3): 025 still defers to a retain-branch shared mailbox (SHARED_MAILBOX_RETAIN), chained' {
+        # 020's over-50GB branch fires SHARED_MAILBOX_RETAIN (not SHARED_MAILBOX) on a
+        # premium-suite shared mailbox -- 025's downgrade-to-EXO-P2 advice must still stand
+        # down (a downgrade rec would be exactly as wrong on a retain-only mailbox as on a
+        # full-cost-removal one: the mailbox's real size/archive/hold constraint governs
+        # what a downgrade can even offer).
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 60000
+        $ctx.SkuList = @('SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:la020, $script:la025) -Context $ctx -TenantContext $script:laTenant
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }).Count | Should -BeGreaterThan 0 -Because 'the deference test is only meaningful if 020 actually fires the retain tag'
+        ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Count | Should -Be 0
+    }
+
     It '040 does not co-fire SHARED_MBX_CANDIDATE with STALE_SIGNIN (workload-active receive-only mailbox)' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
@@ -10003,6 +10095,22 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps (audit-fix regressions)' {
         $results = Invoke-Scenarios -Scenarios @($script:s110fix) -Context $ctx -TenantContext $script:tenant110fix
         ($results | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }) | Should -BeNullOrEmpty -Because 'P2 alone already satisfies PIM entitlement'
         ($results | Where-Object { $_.Tag -eq 'RISK_CA_COMPLIANCE' }) | Should -BeNullOrEmpty -Because 'P2 alone already satisfies Identity Protection entitlement'
+    }
+
+    It 'DR-016 (decision D3): C3 MDO-gap suppression also honors a retain-branch shared mailbox (SHARED_MAILBOX_RETAIN)' {
+        # C3 already suppresses the MDO gap when 010/020 handled MDO guidance for this shared
+        # mailbox under the SHARED_MAILBOX/SHARED_MAILBOX_HOLD/DISABLED_SHARED_MAILBOX tags --
+        # a retain-only 020 branch (over 50 GB / active archive / unknown size) gives the same
+        # MDO guidance and must suppress identically, or this mailbox gets a redundant
+        # MDO_COMPLIANCE finding stacked on top of 020's own MDO-scope note.
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoPolicyCoverage = 'DomainScope:contoso.com'
+        $ctx.MdoSharedDomainOk = $true
+        $ctx.CaPolicies = ''
+        $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'SHARED_MAILBOX_RETAIN'), $script:s110fix) -Context $ctx -TenantContext $script:tenant110fix
+        ($results | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' }) | Should -BeNullOrEmpty
     }
 }
 
@@ -12986,11 +13094,14 @@ Describe 'Batch 4a -- 020-SharedMailbox active-archive precedence over MDO-swap'
         $ctx = New-B4SharedMbxContext
         $ctx.ArchiveStatus = 'Active'
         $results = Invoke-Scenarios -Scenarios @($script:b4s020) -Context $ctx -TenantContext $script:b4Tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        # DR-016 (decision D3): the archive-preserving rec is a retain-only branch --
+        # SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX (which now means "books real euros").
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Exchange Online Plan 2'
         $rec.Text | Should -Not -Match 'Defender for Office 365 P1 add-on'
         $rec.Savings | Should -Be 0
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }) | Should -BeNullOrEmpty
     }
 
     It 'Regression guard: without an active archive, the same MDO-covered mailbox still gets the MDO-swap rec' {
@@ -16854,6 +16965,18 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         $ctx.IsSharedMailbox = $true
         $ctx.SkuList = @('EXCHANGEENTERPRISE', 'Microsoft_365_Copilot')
         $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'SHARED_MAILBOX_HOLD'), $script:s026) -Context $ctx -TenantContext $script:nhaTenant
+        ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
+    }
+
+    It 'DR-016 (decision D3): defers when 020 fired a retain-only branch (SHARED_MAILBOX_RETAIN)' {
+        # The add-on rides with the base license whether that base is REMOVED (SHARED_MAILBOX),
+        # held for a HOLD (SHARED_MAILBOX_HOLD), or simply RETAINED for another reason (over
+        # 50 GB / active archive / unknown size -- SHARED_MAILBOX_RETAIN); a separate add-on
+        # reclaim here would still double-claim or contradict whatever 020 already said.
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('EXCHANGEENTERPRISE', 'Microsoft_365_Copilot')
+        $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'SHARED_MAILBOX_RETAIN'), $script:s026) -Context $ctx -TenantContext $script:nhaTenant
         ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
     }
 

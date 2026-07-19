@@ -631,6 +631,77 @@ Describe 'Savings-bearing tags route to phased packages (audit #1)' {
     }
 }
 
+Describe 'Build-RemediationPlan -- SHARED_MAILBOX_RETAIN tag split (DR-016, decision D3)' {
+    # DR-016 repro: 020-SharedMailbox's retain-only branches (mailbox size unknown / over
+    # 50 GB / active archive) used to share the SHARED_MAILBOX tag with its two real-money
+    # branches (safe-remove, MDO-netted swap). Under the engine's first-non-Hygiene-tag
+    # single-claimant rule, a retain-branch mailbox that ALSO carries a genuine savings tag
+    # (e.g. 210-ArchiveWaste's REDUNDANT_ARCHIVE) risked the SHARED_MAILBOX package
+    # absorbing money that belongs to the OTHER tag once SHARED_MAILBOX itself became
+    # Hygiene:true across the board -- or, before the split, simply mixed a $0 retain
+    # finding into the same claimable-package bucket as a real removal. The fix carves the
+    # 3 retain branches off onto a dedicated SHARED_MAILBOX_RETAIN tag (Hygiene:true), so
+    # the engine's existing "first NON-Hygiene mapped tag wins" rule routes the euros to
+    # whichever tag actually earned them.
+    BeforeAll {
+        $script:actionDataSmr = Import-RemediationActions -Path $script:actionsPath
+        $script:cfgSmr = @{ HourlyRateEUR = [decimal]125 }
+        function script:New-RowSmr {
+            param($UPN, $Tags, $Savings = '0')
+            [PSCustomObject]@{
+                'User Principal Name' = $UPN; 'Display Name' = $UPN.Split('@')[0]; 'Department' = 'IT'
+                'All Tags' = $Tags
+                'Estimated Annual Savings (EUR)' = $Savings
+                'Estimated Compliance Cost (EUR)' = '0'
+            }
+        }
+    }
+
+    It 'SHARED_MAILBOX_RETAIN has its own RemediationActions.json entry, marked Hygiene:true' {
+        $script:actionDataSmr.Actions.ContainsKey('SHARED_MAILBOX_RETAIN') | Should -BeTrue
+        $script:actionDataSmr.Actions['SHARED_MAILBOX_RETAIN'].Hygiene | Should -BeTrue
+    }
+
+    It 'DR-016 repro: a retain-branch shared mailbox with a real archive finding books the euros under the archive package, not a shared-mailbox tile' {
+        # EXCHANGEENTERPRISE+EOA shared mailbox, 60 GB, no hold: 020 fires the over-50GB
+        # retain branch (SHARED_MAILBOX_RETAIN, Savings=0) AND 210-ArchiveWaste fires
+        # REDUNDANT_ARCHIVE with the real EOA add-on's annual cost as Savings -- 020 runs
+        # first (Priority 20 < 210), so 'All Tags' orders SHARED_MAILBOX_RETAIN first.
+        # Asserted inline (not just in the sibling "has its own entry" test) so this test
+        # itself cannot pass by accident on an unmapped tag that never competes for the
+        # euros in the first place -- the mechanism under test IS the Hygiene guard, and
+        # this row shape only proves it works when the guard actually engages.
+        $script:actionDataSmr.Actions.ContainsKey('SHARED_MAILBOX_RETAIN') | Should -BeTrue -Because 'the retain tag must be mapped (competing) before the Hygiene guard can be the thing keeping it from claiming the euros'
+        $script:actionDataSmr.Actions['SHARED_MAILBOX_RETAIN'].Hygiene | Should -BeTrue -Because 'this is the guard that stops it winning the single-claimant race against REDUNDANT_ARCHIVE'
+        $rows = @( (New-RowSmr 'shared@contoso.com' 'SHARED_MAILBOX_RETAIN;REDUNDANT_ARCHIVE' '124.80') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionDataSmr -Config $script:cfgSmr
+        $pkgs = ($plan.Phases | ForEach-Object { $_.Packages })
+        $archivePkg = $pkgs | Where-Object { $_.Action -eq 'Remove redundant archive add-ons' }
+        $archivePkg | Should -Not -BeNullOrEmpty
+        $archivePkg.SavingsEUR | Should -Be 124.80
+        ($pkgs | Where-Object { $_.Action -eq $script:actionDataSmr.Actions['SHARED_MAILBOX_RETAIN'].Action }) | Should -BeNullOrEmpty
+        $plan.Unplanned.Count | Should -Be 0
+    }
+
+    It 'A retain-branch-only mailbox (no co-fired savings tag) still groups under its own Hygiene action at Savings=0' {
+        $rows = @( (New-RowSmr 'shared2@contoso.com' 'SHARED_MAILBOX_RETAIN' '0') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionDataSmr -Config $script:cfgSmr
+        $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq $script:actionDataSmr.Actions['SHARED_MAILBOX_RETAIN'].Action })
+        $pkg | Should -Not -BeNullOrEmpty
+        $pkg.UserCount | Should -Be 1
+        $pkg.SavingsEUR | Should -Be 0
+        $plan.Unplanned.Count | Should -Be 0
+    }
+
+    It 'A genuine SHARED_MAILBOX safe-remove/MDO-swap finding still books its own real euros untouched' {
+        $rows = @( (New-RowSmr 'shared3@contoso.com' 'SHARED_MAILBOX' '80.00') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionDataSmr -Config $script:cfgSmr
+        $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Unlicense active shared mailboxes' })
+        $pkg | Should -Not -BeNullOrEmpty
+        $pkg.SavingsEUR | Should -Be 80.00
+    }
+}
+
 Describe 'Build-RemediationPlan -- Unplanned keying (audit crit gap 5)' {
     BeforeAll {
         $script:actionData5 = Import-RemediationActions -Path $script:actionsPath

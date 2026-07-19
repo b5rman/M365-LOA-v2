@@ -114,6 +114,10 @@ Describe 'Get-LoaTagDisplay -- RouteMap (savings-vs-compliance route classificat
         $script:tdRoute.RouteMap['SHARED_MAILBOX_HOLD'] | Should -Be 'info'
     }
 
+    It 'SHARED_MAILBOX_RETAIN is classified info (DR-016/D3: 020 retain-only branches -- mailbox size unknown / over 50 GB / active archive -- are savings-0 Hygiene reviews, never a claimable savings package)' {
+        $script:tdRoute.RouteMap['SHARED_MAILBOX_RETAIN'] | Should -Be 'info'
+    }
+
     It 'PURVIEW_UNDERUTILIZED is classified info (285: E5 Purview-utilization review, savings 0, not a new-compliance-spend ask)' {
         $script:tdRoute.RouteMap['PURVIEW_UNDERUTILIZED'] | Should -Be 'info'
     }
