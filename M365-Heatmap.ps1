@@ -1824,7 +1824,7 @@ function renderSubAlerts() {
     ? `${warnAlerts.length} SKU(s) require attention`
     : 'no subscriptions require attention';
   const infoBlock = infoAlerts.length
-    ? `<div style="margin-top:14px"><div style="font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Upcoming auto-renewals (${infoAlerts.length}) -- plan seat reductions before these dates</div>${infoRows}</div>`
+    ? `<div style="margin-top:14px"><div style="font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Upcoming auto-renewals (${infoAlerts.length}) -- consider planning seat reductions before these dates</div>${infoRows}</div>`
     : '';
   box.innerHTML = `<div class="card" style="margin-bottom:20px">
     <h3 style="color:var(--p-pink)">Subscription Alerts <span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">${headerNote}</span></h3>
@@ -2134,9 +2134,12 @@ function trendSeriesFor(appKey) {
   return COPILOT_TREND.map(d => Number(d[appKey]) || 0);
 }
 
-// ── Zone 2: promoted 90-day trend (always visible; the deep-dive modal below is
-// opt-in detail, not the only way to see the chart -- this reverses PR #69's
-// "hide the chart behind a per-app tile click" decision per explicit request) ──
+// ── Zone 2: promoted daily-active trend, real -ReportPeriod window (always visible;
+// the deep-dive modal below is opt-in detail, not the only way to see the chart --
+// this reverses PR #69's "hide the chart behind a per-app tile click" decision per
+// explicit request). Get-CopilotAdoptionTrend genuinely threads -ReportPeriod into
+// the Graph call (period='$ReportPeriod'), so the heading uses COPILOT_PERIOD_LABEL,
+// not a hardcoded "90-day" claim (guide-refresh Task 5 verification) ──
 function renderCopilotTrendChart() {
   const box = document.getElementById('copilot-trend-section');
   if (!box) return;
@@ -2204,10 +2207,10 @@ function renderCopilotTrendChart() {
 
   const idle = Math.max(0, enabledNow - Math.round(avgLast));
   const idleCallout = '<div class="cp-idle-callout"><b>' + enabledNow + '</b> owned &middot; <b>' + Math.round(avgLast) + '</b> used on a typical day &middot; <b>~' + idle + '</b> idle'
-    + '<span class="cp-idle-link" onclick="showCopilotTrendModal(\'ALL\')" data-tip="See the full 90-day history, including the enabled-seat ceiling drawn to scale">Full history &amp; per-app breakdown &rarr;</span></div>';
+    + '<span class="cp-idle-link" onclick="showCopilotTrendModal(\'ALL\')" data-tip="See the full ' + COPILOT_PERIOD_LABEL + ' history, including the enabled-seat ceiling drawn to scale">Full history &amp; per-app breakdown &rarr;</span></div>';
 
   box.innerHTML = '<div class="card">'
-    + '<h3>Daily Active Users &mdash; 90-day trend'
+    + '<h3>Daily Active Users &mdash; ' + COPILOT_PERIOD_LABEL + ' trend'
     + '<span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + firstDate + ' &rarr; ' + lastDate + ' &bull; ' + n + ' day(s)</span></h3>'
     + '<div class="cp-eyebrow" style="margin:8px 0 4px">Bold line = 7-day average &middot; faint line = raw daily &middot; shaded columns = weekends</div>'
     + idleCallout

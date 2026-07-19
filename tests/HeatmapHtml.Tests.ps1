@@ -1423,3 +1423,33 @@ Describe 'M365-Heatmap.ps1 -- disclaimer4 usage window (guide-refresh Task 4: re
         $html | Should -Match 'last 90 days of Microsoft 365 activity reports'
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- tab/section intro copy sweep (guide-refresh Task 5: trend-window accuracy + advisory tone)' {
+    It 'Copilot trend heading and idle-callout tooltip use the real -ReportPeriod label, not a hardcoded "90-day" claim' {
+        # Get-CopilotAdoptionTrend (GraphCollection.psm1) genuinely threads -ReportPeriod into
+        # the Graph call (period='$ReportPeriod'), so this is NOT the hard-D90 exception the
+        # plan flagged as a possible reason to leave the heading alone -- it must follow the
+        # real window like every other Copilot period label in this file (COPILOT_PERIOD_LABEL).
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-heading-period') -ReportPeriod 'D30'
+        $html | Should -Not -BeLike '*90-day trend*'
+        $html | Should -Not -BeLike '*full 90-day history*'
+        $fnBody = [regex]::Match($html, 'function renderCopilotTrendChart\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match "Daily Active Users &mdash; ' \+ COPILOT_PERIOD_LABEL \+ ' trend" -Because 'the h3 must be built from the real period, matching the hero/matrix convention'
+        $fnBody | Should -Match "See the full ' \+ COPILOT_PERIOD_LABEL \+ ' history" -Because 'the idle-callout deep-dive tooltip must name the real window too'
+    }
+
+    It 'Subscription Alerts auto-renewal note reads advisory ("consider planning"), not a bare imperative' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '0')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'sub-alert-tone')
+        $fnBody = [regex]::Match($html, 'function renderSubAlerts\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'consider planning seat reductions before these dates' -Because 'the auto-renewal line must match the "Consider reducing..." advisory convention already used by the pool-SKU modal'
+        $fnBody | Should -Not -BeLike '*-- plan seat reductions before these dates*' -Because 'the bare-imperative wording it replaces must not survive'
+    }
+
+    It 'Pool-SKU modal intro stays advisory ("Consider reducing...") -- unchanged, verified not rewritten' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Unassigned' -AllTags 'DISABLED_ACCOUNT' -Savings '0')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'pool-sku-intro-unchanged')
+        $html | Should -BeLike '*Consider reducing the subscription quantity at renewal or assigning them to users who need them.*'
+    }
+}
