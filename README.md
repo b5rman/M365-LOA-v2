@@ -585,9 +585,9 @@ defects, both now closed:
   dormant 040, no-activity 050, Exchange Kiosk right-size 205, Exchange-only downgrade
   256, archive add-on review 210, standalone Exchange shelfware 275, unlicensed-data 155)
   previously read that as confirmed clear. Every affected assessment now discloses the
-  gap explicitly and demotes to Review; the archive add-on review additionally withholds
-  its savings figure entirely, since an unverified hold undermines that assessment's own
-  premise. A shared helper (`Get-HoldDisclosure`) drives the never-signed-in and dormant
+  gap explicitly and demotes to Review; the archive add-on review additionally books no
+  savings amount (the figure appears only as a conditional in the assessment text), since
+  an unverified hold undermines that assessment's own premise. A shared helper (`Get-HoldDisclosure`) drives the never-signed-in and dormant
   assessments (030/040) and is gated on real mailbox evidence so it stays silent for
   accounts with no mailbox at all; the remaining assessments carry the same disclosure
   inline, and the never-signed-in remediation package gains the same hold-verification
