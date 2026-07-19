@@ -2408,3 +2408,18 @@ Describe 'Invoke-GraphWithRetry -- LastAttemptStopwatch tracks the MOST RECENT a
         { Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' } | Should -Not -Throw
     }
 }
+
+Describe 'PR-2 Task 18 -- Initialize-SkuData E3Suites completions (DR-020a)' {
+    BeforeAll {
+        $repoRoot = Split-Path $PSScriptRoot -Parent
+        $script:t18Sku = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
+    }
+
+    It 'E3Suites contains the EEA Unattended, HUB M3, and Extra Features spellings' {
+        foreach ($spelling in @('Microsoft_365_E3_EEA_(no_Teams)_Unattended_License',
+                                'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB',
+                                'Microsoft_365_E3_Extra_Features')) {
+            $script:t18Sku.E3Suites | Should -Contain $spelling
+        }
+    }
+}

@@ -1383,8 +1383,14 @@ function Initialize-SkuData {
                   "WIN_DEF_ATP","DEFENDER_ENDPOINT_P2",
                   "ATA","ADALLOM_STANDALONE",
                   "IDENTITY_THREAT_PROTECTION","IDENTITY_THREAT_PROTECTION_FOR_EMS_E5")
+    # DR-020a (PR-2 Task 18): Unattended-License / HUB / Extra-Features E3 spellings added --
+    # all three resolve to the SPE_E3 family (planCapabilityAliases / skuFriendlyNames in
+    # M365SkuData.json), so an E3+add-on inversion check must see them as E3 suites too.
     $e3Suites = @("SPE_E3","ENTERPRISEPACK","MICROSOFT365_E3","M365EDU_A3_FACULTY","M365EDU_A3_STUDENT",
                   "Microsoft_365_E3_(no_Teams)","O365_w/o Teams Bundle_M3",
+                  "Microsoft_365_E3_EEA_(no_Teams)_Unattended_License",
+                  "O365_w/o Teams Bundle_M3_(500_seats_min)_HUB",
+                  "Microsoft_365_E3_Extra_Features",
                   "O365_w/o_Teams_Bundle_E3","Office_365_E3_(no_Teams)")
 
     $expensiveStandalone = @{

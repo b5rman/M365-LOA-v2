@@ -146,8 +146,16 @@
                   'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB',
                   'Microsoft_365_E5_without_Audio_Conferencing')
             }
+            # DR-020c (PR-2 Task 18): Unattended-License / HUB M3 / Extra-Features spellings
+            # added -- each is an M365 E3-family variant (SPE_E3 per planCapabilityAliases),
+            # so the 2026 packaging's Intune Plan 2 / Remote Help / Advanced Analytics fold-in
+            # applies to them identically.
             $m365E3EmsSuites = @('SPE_E3', 'MICROSOFT365_E3', 'Microsoft_365_E3_(no_Teams)',
-                                 'O365_w/o Teams Bundle_M3', 'EMS', 'EMSPREMIUM')
+                                 'O365_w/o Teams Bundle_M3',
+                                 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License',
+                                 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB',
+                                 'Microsoft_365_E3_Extra_Features',
+                                 'EMS', 'EMSPREMIUM')
             $onM365E5 = @($ctx.SkuList | Where-Object { $_ -in $m365E5Suites }).Count -gt 0
             $onM365E3orEms = @($ctx.SkuList | Where-Object { $_ -in $m365E3EmsSuites }).Count -gt 0
 

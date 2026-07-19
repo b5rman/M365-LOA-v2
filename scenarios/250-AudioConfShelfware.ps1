@@ -15,8 +15,12 @@
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
 
-        # Only E5 suites with Audio Conferencing included
-        $e5Suites = @('SPE_E5','MICROSOFT365_E5','ENTERPRISEPREMIUM')
+        # Only E5 suites with Audio Conferencing included. DR-010 (PR-2 Task 18): the three
+        # no-Teams/EEA E5 spellings that still bundle MCOMEETADV added -- the
+        # "without_Audio_Conferencing" variants stay excluded (nothing to right-size).
+        $e5Suites = @('SPE_E5','MICROSOFT365_E5','ENTERPRISEPREMIUM',
+                      'Microsoft_365_E5_(no_Teams)','O365_w/o_Teams_Bundle_M5',
+                      'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes')
         $userE5 = $ctx.SkuList | Where-Object { $_ -in $e5Suites } | Select-Object -First 1
         if (-not $userE5) { return $null }
 
@@ -77,7 +81,13 @@
         }
         # Map each E5 family to its no-PSTN-conferencing variant (SPE_E5 was previously
         # unmapped, zeroing out real savings).
-        $noAudioMap = @{ 'ENTERPRISEPREMIUM' = 'ENTERPRISEPREMIUM_NOPSTNCONF'; 'SPE_E5' = 'SPE_E5_NOPSTNCONF'; 'MICROSOFT365_E5' = 'SPE_E5_NOPSTNCONF' }
+        # DR-010: no-Teams bases map to their own no-Teams without-AC twin (RC4 class --
+        # SPE_E5_NOPSTNCONF would silently re-bundle Teams). The with-Calling-Minutes
+        # spelling has NO entry on purpose: no no-Teams-with-Calling-Minutes-without-AC
+        # variant exists, so it takes the informational savings-0 branch below.
+        $noAudioMap = @{ 'ENTERPRISEPREMIUM' = 'ENTERPRISEPREMIUM_NOPSTNCONF'; 'SPE_E5' = 'SPE_E5_NOPSTNCONF'; 'MICROSOFT365_E5' = 'SPE_E5_NOPSTNCONF'
+                         'Microsoft_365_E5_(no_Teams)' = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+                         'O365_w/o_Teams_Bundle_M5'    = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing' }
         $noAudioSku = if ($noAudioMap.ContainsKey($userE5)) { $noAudioMap[$userE5] } else { $null }
         $noAudioPrice = if ($noAudioSku) { Get-SkuMonthlyPrice $noAudioSku } else { [decimal]0 }
         $annualSave = if ($noAudioSku) { [math]::Round(($e5Price - $noAudioPrice) * 12, 2) } else { [decimal]0 }

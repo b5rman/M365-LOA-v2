@@ -12938,6 +12938,80 @@ Describe 'PR-2 Task 17 -- 090-TeamsUnbundling DR-020b trigger-list additions' {
     }
 }
 
+Describe 'PR-2 Task 18 -- SKU trigger-list completions (DR-020a/c/d, DR-010)' {
+    BeforeAll {
+        $script:t18s232 = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }
+        $script:t18s230 = $script:allScenarios | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
+        $script:t18s250 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $script:t18Tenant = New-TestTenantContext
+    }
+
+    It 'DR-020c: 232 Intune Suite E3/EMS leg fires for the E3 EEA Unattended / HUB M3 / Extra Features spellings' {
+        foreach ($e3Spelling in @('Microsoft_365_E3_EEA_(no_Teams)_Unattended_License',
+                                  'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB',
+                                  'Microsoft_365_E3_Extra_Features')) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($e3Spelling, 'INTUNE_SUITE')
+            $results = & $script:t18s232.Evaluate $ctx @{} $script:t18Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+            $r.Count | Should -Be 1 -Because "$e3Spelling is an M365 E3-family spelling whose 2026 packaging includes Intune Plan 2"
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+        }
+    }
+
+    It 'DR-020d: 230 recognizes O365_w/o_Teams_Bundle_M5 (M365 E5 EEA no Teams) and its HUB spelling as full-security-stack suites' {
+        foreach ($e5Spelling in @('O365_w/o_Teams_Bundle_M5', 'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB')) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($e5Spelling, 'ATP_ENTERPRISE')
+            $ctx.AnnualCost = 900
+            $results = Invoke-Scenarios -Scenarios @($script:t18s230) -Context $ctx -TenantContext $script:t18Tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
+            $rec.Count | Should -Be 1 -Because "$e5Spelling aliases to SPE_E5 and carries the full E5 security stack"
+            $rec[0].Savings | Should -BeGreaterThan 0
+        }
+    }
+
+    It 'DR-010: 250 fires for the audio-conf-bearing no-Teams E5 spellings (informational branch on the zero/unpriced delta)' {
+        foreach ($e5Spelling in @('Microsoft_365_E5_(no_Teams)', 'O365_w/o_Teams_Bundle_M5',
+                                  'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes')) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($e5Spelling)
+            $results = Invoke-Scenarios -Scenarios @($script:t18s250) -Context $ctx -TenantContext $script:t18Tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })
+            $rec.Count | Should -Be 1 -Because "$e5Spelling bundles MCOMEETADV (Audio Conferencing) per its Learn service-plan list"
+            # Current pricing: the no-Teams bases and their without-AC twin are identically
+            # priced (53.25), and the with-Calling-Minutes twin target does not exist, so
+            # all three take the informational savings-0 branch -- never an invented delta.
+            $rec[0].Savings | Should -Be 0
+            $rec[0].Text | Should -Match 'Audio Conferencing'
+        }
+    }
+
+    It 'DR-010: 180 maps no-Teams E5 bases to their own without-Audio-Conferencing twin, never to SPE_E5_NOPSTNCONF (RC4 class)' {
+        # Source-invariant pin: with today's identical prices the swap delta is zero, so the
+        # scenario correctly emits nothing for these bases -- the map itself is what must
+        # not regress onto a with-Teams target if prices ever diverge.
+        $src = Get-Content "$script:scenarioDir\180-E5VoiceShelfware.ps1" -Raw
+        $src | Should -Match ([regex]::Escape("'Microsoft_365_E5_(no_Teams)'"))
+        $src | Should -Match ([regex]::Escape("'O365_w/o_Teams_Bundle_M5'"))
+        $src | Should -Match ([regex]::Escape("Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing"))
+        $src | Should -Not -Match ([regex]::Escape("'Microsoft_365_E5_(no_Teams)'") + "\s*=\s*" + [regex]::Escape("'SPE_E5_NOPSTNCONF'"))
+        $src | Should -Not -Match ([regex]::Escape("'O365_w/o_Teams_Bundle_M5'") + "\s*=\s*" + [regex]::Escape("'SPE_E5_NOPSTNCONF'"))
+        # The with-Calling-Minutes spelling joins the trigger list but must have NO map
+        # entry (no no-Teams-with-Calling-Minutes variant exists to point at).
+        $src | Should -Match ([regex]::Escape("Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes"))
+        $src | Should -Not -Match ([regex]::Escape("'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes'") + "\s*=")
+    }
+
+    It 'DR-010: 180 still emits nothing for a no-Teams E5 base while the without-AC twin is identically priced (no zero-savings noise)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E5_(no_Teams)')
+        $results = Invoke-Scenarios -Scenarios @($script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }) -Context $ctx -TenantContext $script:t18Tenant
+        @($results | Where-Object { $_.Tag -eq 'E5_VOICE' }).Count | Should -Be 0
+    }
+}
+
 Describe 'Batch 2 -- 070-DuplicateDetection EXCHANGEARCHIVE_ADDON alias' {
     BeforeAll {
         $script:b2s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }

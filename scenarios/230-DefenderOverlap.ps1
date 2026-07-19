@@ -57,6 +57,11 @@
             'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing',
             'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB',
             'Microsoft_365_E5_without_Audio_Conferencing',
+            # DR-020d (PR-2 Task 18): the EEA-bundle M5 spellings (M365 E5 EEA no Teams,
+            # plus its 500-seat HUB form) alias to SPE_E5 and carry the identical full
+            # security stack -- they were the last two E5 aliases missing from this list.
+            'O365_w/o_Teams_Bundle_M5',
+            'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB',
             'SPE_E5_NOPSTNCONF','SPE_E5_CALLINGMINUTES',
             'IDENTITY_THREAT_PROTECTION',                  # Microsoft 365 E5 Security (E3 add-on)
             'IDENTITY_THREAT_PROTECTION_FOR_EMS_E5',       # E5 Security for EMS E5
