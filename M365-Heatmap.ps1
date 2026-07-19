@@ -536,9 +536,16 @@ $_autoTileDesc = @{
     'Cloud PC Prerequisite'            = 'Cloud PC missing base license'
     'Cloud PC Review'                  = 'Low Cloud PC connection activity'
     'Copilot Security'                 = 'Security Copilot license holder'
-    'E5 Consolidation'                 = 'Add-ons do not exceed E5 cost'
+    # E5_CONSOLIDATION fires from TWO 085 branches: priced delta<=0 (non-exceeding
+    # confirmed) AND the price-guard (unpriced -- comparison never computed), so the
+    # subtitle must not assert the comparison's outcome.
+    'E5 Consolidation'                 = 'Add-on stack vs E5 cost review'
     'Frontline Compliance'             = 'F-series desktop use, licensing violation'
-    'Inactive Audio Conferencing'      = 'E5 Voice SKU, zero PSTN calls'
+    # Label matches the predefined 'Inactive Audio Conferencing' tileDefs entry, whose
+    # Desc currently wins by label match at runtime -- keep this aligned with BOTH
+    # emitters (180-E5VoiceShelfware and 250-AudioConfShelfware) so the two can never
+    # disagree if the runtime path ever changes.
+    'Inactive Audio Conferencing'      = 'E5 voice or conferencing unused'
     'Intune Compliance Gap'            = 'Enrolled device missing Intune license'
     'Never-Synced Intune Device'       = 'No enrolled device ever connected'
     'OneDrive Kiosk Warning'           = 'F1/F3 approaching 2 GB OneDrive cap'

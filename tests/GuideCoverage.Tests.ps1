@@ -15,6 +15,14 @@
 # This test is written BEFORE the guide-content-refresh implementation tasks land
 # (deliberately) and is EXPECTED to be red on first run: its failure lists are the
 # implementer's checklist. It goes green once those entries are added.
+#
+# NOTE (Task 3 review): this guard verifies key PRESENCE, not runtime reachability.
+# A tag-derived label that exactly matches a predefined tileDefs Label (e.g.
+# 'Inactive Audio Conferencing') attaches to that predefined tile at runtime and
+# renders the tileDefs Desc -- the $_autoTileDesc entry for such a label is never
+# read, but is still required here so coverage stays complete if the runtime
+# label-match path ever changes. Keep such entries semantically aligned with the
+# predefined tile's Desc (both must be true of every emitting scenario).
 
 BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\TagDisplay.psm1" -Force
