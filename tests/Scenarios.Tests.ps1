@@ -10254,6 +10254,80 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk (audit-fix regressions)' {
 }
 
 # ------------------------------------------------------------
+# 205-ExchangeKiosk -- deep-review 2026-07-19 (Task 5, DR-005): EXO-unverified honesty.
+# Litigation hold and archive status both already gate this scenario to a hard $null
+# return (guards untouched); when Exchange Online was not connected this run, those
+# "false" reads are unverified, not confirmed clean, so the finding demotes to Review
+# and discloses the gap. Savings stays (the OWA-only usage premise is Graph-measured).
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 205-ExchangeKiosk EXO-unverified honesty (deep-review Task 5, DR-005)' {
+    BeforeAll {
+        $script:t5s205 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        function script:New-T5Kiosk205Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.IsDormant = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.IsAdmin = $false
+            $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.IsLitigationHold = $false
+            $ctx.UsesOutlookDesktop = $false
+            $ctx.EmailClientsStr = 'OWA'
+            $ctx.MailboxSizeMB = 500
+            $ctx.EmailApp = $null
+            return $ctx
+        }
+    }
+
+    It 'Demotes to Review and appends the hold/archive NOTE when Exchange Online was not connected this run, keeping Savings unchanged' {
+        $ctx = New-T5Kiosk205Ctx
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t5s205) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*NOTE*'
+        $rec.Text | Should -BeLike '*litigation hold and archive status could not be verified*'
+        $rec.Text | Should -BeLike '*supports neither holds nor archives*'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Stays Medium confidence with no EXO-unverified NOTE when Exchange Online was connected (regression pin)' {
+        $ctx = New-T5Kiosk205Ctx
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:t5s205) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Not -BeLike '*litigation hold and archive status could not be verified*'
+    }
+
+    It 'Also demotes when EmailAppUsageData is missing AND Exchange Online was not connected (both hedges compose, Savings stays zeroed by the client-usage gap)' {
+        $ctx = New-T5Kiosk205Ctx
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData')
+        $results = Invoke-Scenarios -Scenarios @($script:t5s205) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*litigation hold and archive status could not be verified*'
+        $rec.Savings | Should -Be 0
+    }
+
+    It 'Stays unchanged when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+        $ctx = New-T5Kiosk205Ctx
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:t5s205) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Not -BeLike '*litigation hold and archive status could not be verified*'
+    }
+}
+
+# ------------------------------------------------------------
 # 275-StandaloneExoShelfware -- data-driven suite detection + 070 deference
 # ------------------------------------------------------------
 Describe 'Scenario evaluation -- 275-StandaloneExoShelfware (audit-fix regressions)' {
@@ -12437,6 +12511,70 @@ Describe 'Batch 4a -- 050-NoActivity litigation-hold guard on flat-removal branc
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'High'
         $rec.Text | Should -Not -Match 'litigation hold'
+    }
+}
+
+# ------------------------------------------------------------
+# 050-NoActivity -- deep-review 2026-07-19 (Task 5, DR-004b): flat-removal branch gains
+# an EXO-unverified honesty hedge alongside the existing litigation-hold handling.
+# $exoDataVerified050 is hoisted to a single top-of-Evaluate computation shared with the
+# E1/CPC branch above (money/hold policy: Savings stays, Confidence demotes to Review,
+# text gains a disclosure -- existing hold-true wording is untouched and takes priority).
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 050-NoActivity EXO-unverified honesty (deep-review Task 5, DR-004b)' {
+    BeforeAll {
+        $script:t5s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+    }
+
+    It 'Demotes to Review and appends the EXO-unverified NOTE when Exchange Online was not connected this run, keeping Savings unchanged' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t5s050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*NOTE*'
+        $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+    }
+
+    It 'Keeps the existing litigation-hold wording (not the new NOTE text) when IsLitigationHold is true even though Exchange Online was not connected -- hold-true handling takes priority' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.IsLitigationHold = $true
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t5s050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'litigation hold.*30-day grace period'
+        $rec.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+    }
+
+    It 'Stays High confidence with no EXO-unverified NOTE when Exchange Online was connected (regression pin)' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t5s050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+    }
+
+    It 'Stays High confidence with no EXO-unverified NOTE when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:t5s050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
     }
 }
 

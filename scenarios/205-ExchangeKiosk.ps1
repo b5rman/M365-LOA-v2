@@ -113,6 +113,22 @@
             $rec.Savings = 0
             $rec.Confidence = 'Review'
         }
+
+        # Deep-review Task 5 (DR-005): both the litigation-hold guard (:15) and the archive
+        # guard (:25) above read $ctx.IsLitigationHold/$ctx.HasArchiveMailbox/$ctx.ArchiveStatus
+        # as confirmed-false to even reach this point -- but on a run where Exchange Online was
+        # not connected, UserContext.psm1 defaults those fields to false/absent (the "not
+        # blocked" default), not a confirmed clean read. Exchange Online Kiosk supports neither
+        # holds nor archives, so an unverified read here is a safety-check gap on this
+        # scenario's Graph-measured OWA-only-usage premise -- Savings stays whatever the
+        # client-usage branch above already booked, Confidence demotes to Review, and the text
+        # gains a disclosure naming both unverifiable facts (money/hold policy, 030/040/050
+        # precedent).
+        if (-not (Test-ExoDataVerified -Tenant $tenant)) {
+            $rec.Text += " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. Exchange Online Kiosk supports neither holds nor archives -- confirm before downgrading."
+            $rec.Confidence = 'Review'
+        }
+
         $rec.Tier = 2
         return $rec
     }

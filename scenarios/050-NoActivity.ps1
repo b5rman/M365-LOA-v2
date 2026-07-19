@@ -75,6 +75,13 @@
 
         if (-not $ctx.ActiveUser -or $ctx.AnnualCost -le 0) { return $null }
 
+        # Deep-review Task 5 (DR-004b): hoisted here (was branch-local, computed only
+        # inside the CPC/non-Enterprise E1 sub-branch below) so BOTH the E1 downgrade
+        # branch and the flat-removal branch below can read it -- Test-ExoDataVerified is
+        # a cheap, side-effect-free lookup, so a single computation up front avoids
+        # evaluating it twice while keeping both consumers in sync.
+        $exoDataVerified050 = Test-ExoDataVerified -Tenant $tenant
+
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         # -- Build contextual notes --
@@ -184,9 +191,9 @@
                 # deliberately stays asymmetric: only the "not blocked" path below gets an
                 # explicit hold-unverified hedge, rather than copying 120/130/190/255's shape
                 # wholesale (which would also treat the archive/quota checks as unverifiable,
-                # when they are not).
-                $exoDataVerified050 = Test-ExoDataVerified -Tenant $tenant
-
+                # when they are not). $exoDataVerified050 itself is now computed once near
+                # the top of Evaluate (deep-review Task 5, DR-004b) -- the flat-removal
+                # branch below needs the identical check.
                 if ($e1Blocked) {
                     $blockers = [System.Collections.Generic.List[string]]::new()
                     if ($ctx.IsLitigationHold) { $blockers.Add("the mailbox is on litigation hold (Office 365 E1 does not support Litigation Hold without a separate Exchange Online Archiving add-on)") }
@@ -253,15 +260,26 @@
             # conversion), only once the hold lifts or the account later becomes a genuine
             # offboarding candidate. See the DESIGN NOTE in 010-DisabledAccount.ps1's
             # litigation-hold block for the full rationale.
+            # Deep-review Task 5 (DR-004b): the hold-true wording above is unchanged --
+            # this is a confirmed positive, not an unmeasured gap. When Exchange Online
+            # was NOT connected this run, IsLitigationHold defaults to false (the "not
+            # blocked" default UserContext.psm1 assigns, not a confirmed clean read) --
+            # that unmeasured state is a safety-check gap on this branch's Graph-measured
+            # no-activity premise, so Savings stays and Confidence demotes to Review with
+            # a disclosure, mirroring 030/040's identical money/hold policy. The hold-true
+            # branch takes priority when both happen to be true (e.g. a hold confirmed via
+            # a different source even though this run's EXO connection failed).
             $holdWarning = ""
             if ($ctx.IsLitigationHold) {
                 $holdWarning = " Note: this mailbox is on litigation hold -- removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted, and the account remains enabled so it does not qualify for Inactive Mailbox conversion. Review hold requirements and obtain legal/records-owner approval before proceeding."
+            } elseif (-not $exoDataVerified050) {
+                $holdWarning = " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account. Confirm no hold applies before removing the license."
             }
             $rec = [Recommendation]::new()
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
             $rec.Text = "No M365 workload activity detected in report period. The license may be a candidate for removal or reassignment.$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Savings = $ctx.AnnualCost
-            $rec.Confidence = if ($ctx.IsLitigationHold) { 'Review' } elseif ($powerPlatNote -or $copilotNote) { 'Review' } else { 'High' }
+            $rec.Confidence = if ($ctx.IsLitigationHold -or -not $exoDataVerified050) { 'Review' } elseif ($powerPlatNote -or $copilotNote) { 'Review' } else { 'High' }
             $rec.Tier = 1
             $results.Add($rec)
         }
