@@ -1225,3 +1225,58 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide modal chrome (guide-refresh Task 
         $html | Should -BeLike "*const USAGE_PERIOD_TEXT = 'within the reporting window (90 days)';*"
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- Assessment Guide actionMap (guide-refresh Task 2: locked new entries + Viral Cleanup rewrite)' {
+    BeforeAll {
+        $script:heatmapSrc2 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        function script:Get-ShowTileGuideBody2([string]$Source) {
+            [regex]::Match($Source, 'function showTileGuide\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        }
+        $script:actionMapBody = Get-ShowTileGuideBody2 $script:heatmapSrc2
+    }
+
+    It 'Carries the locked "Stale Intune Device" entry verbatim' {
+        $script:actionMapBody | Should -Match ([regex]::Escape("'Stale Intune Device':'Every Intune device enrolled to this account last synced more than 90 days ago. Consider whether the devices are still in service -- retiring stale enrollments can free per-device Intune licenses and keeps the compliance picture accurate. Verify with the device owner before retiring anything.'"))
+    }
+
+    It 'Carries the locked "E5 Consolidation" entry verbatim' {
+        $script:actionMapBody | Should -Match ([regex]::Escape("'E5 Consolidation':'The E3 base plus its standalone add-ons does not exceed the E5 price, but a single E5 SKU would cover the same capabilities. No savings are booked -- consider whether consolidating to one SKU is worth it for simpler assignment and reduced duplicate-coverage risk.'"))
+    }
+
+    It 'Carries the locked "Intune Compliance Gap" entry verbatim' {
+        $script:actionMapBody | Should -Match ([regex]::Escape("'Intune Compliance Gap':'Devices are enrolled in Intune for this user, but no assigned license carries an Intune entitlement. Consider adding an Intune-bearing license, or review whether the enrollment is still needed -- enrolled devices without entitlement are a licensing compliance exposure, not a savings opportunity.'"))
+    }
+
+    It 'Carries the locked "Viral Cleanup" advisory-tone rewrite (no more directive "should be removed")' {
+        $script:actionMapBody | Should -Match ([regex]::Escape("'Viral Cleanup':'Self-service or exploratory SKU (Teams Exploratory, Power Apps Viral, Flow Viral) assigned alongside a paid suite. These free SKUs can conflict with the paid service plans during provisioning -- consider whether removing the viral assignment is appropriate. There is no cost impact either way.'"))
+        $script:actionMapBody | Should -Not -Match 'should be removed'
+    }
+
+    It 'Adds a "Shared Mailbox (Retain)" entry for SHARED_MAILBOX_RETAIN' {
+        $script:actionMapBody | Should -Match "'Shared Mailbox \(Retain\)':'"
+    }
+
+    It 'Every one of the 43 previously-missing coverage-gap labels now has a real actionMap entry' {
+        $expectedNewLabels = @(
+            'AI Add-On Overlap','App Arbitrage','Bundle Consolidation','Business Downgrade',
+            'Business Premium Inversion','Calling Plan Review','Cloud PC Prerequisite',
+            'Compliance Coverage Review','Copilot Active','Copilot Prerequisite','Copilot Security',
+            'Defender Coverage Review','E1 to Business Basic','E3 to Business Premium','E5 Consolidation',
+            'Entra P2 Downgrade','Entra Suite Overlap','EXO Plan 2 Review','External Sharing Review',
+            'Frontline Add-On Stacking','Frontline Compliance','Frontline Review','Inactive Hold',
+            'Intune Compliance Gap','Intune Review','Legacy Service Account','Never-Synced Intune Device',
+            'OneDrive Kiosk Warning','Over-Licensed Archive','PBI PPU Overlap','Power BI Pro Overlap',
+            'Power BI Pro Review','Purview Add-On Review','Redundant Archive','Room/Equipment Review',
+            'Security Gap','Seeded Visio Overlap','Stale Activation','Stale Intune Device','Storage Warning',
+            'Teams Phone Review','Teams Phone Right-Sizing','Visio Overlap'
+        )
+        $missing = @($expectedNewLabels | Where-Object { $script:actionMapBody -notmatch [regex]::Escape("'$_':'") })
+        $missing | Should -BeNullOrEmpty -Because "these labels must have a real actionMap entry: $($missing -join ', ')"
+    }
+
+    It 'No actionMap value contains a literal em-dash or en-dash glyph (regression pin, guide-refresh Task 2)' {
+        $offenders = @('Defender Overlap','Intune Suite Overlap','Power BI Review','Usage Observation','Teams Standalone Shelfware','Duplicate Person Review') |
+            Where-Object { $script:actionMapBody -match ("(?s)'" + [regex]::Escape($_) + "':'((?:[^'\\]|\\.)*)'") -and $Matches[1] -match "[$([char]0x2014)$([char]0x2013)]" }
+        $offenders | Should -BeNullOrEmpty -Because "these entries previously carried a literal em/en-dash glyph instead of ASCII '--': $($offenders -join ', ')"
+    }
+}
