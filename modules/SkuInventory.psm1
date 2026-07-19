@@ -520,6 +520,14 @@ function Get-TenantSkuInventory {
         }
         $signInDataLoaded = ($lkpSignIn.Count -gt 0)
         Write-Host "  Sign-in: $($lkpSignIn.Count)$(if (-not $signInDataLoaded) { ' [WARNING: no signInActivity data found]' }), Lic-assignment: $($lkpLicAssignment.Count), $($groupIds.Count) group(s). ($betaPageCount pages)" -ForegroundColor $(if ($signInDataLoaded) { 'Green' } else { 'Yellow' })
+        # DR-023 (PR-2 Task 19): a SUCCESSFUL fetch where zero rows carried signInActivity
+        # (AuditLog.Read.All not consented, or no Entra tier exposing the property) only
+        # printed a console warning -- it never reached the end-of-run warning rollup, so
+        # the "SignInData withheld, sign-in scenarios skipped" consequence was easy to miss.
+        # Row-count semantics stay conservative by design; this only adds visibility.
+        if (-not $signInDataLoaded) {
+            if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Sign-in activity - user fetch succeeded but no signInActivity values were returned; sign-in-based scenarios will be skipped") }
+        }
     } catch {
         Write-Log "Failed to retrieve beta user data" -Level ERROR -ErrorRecord $_
         Write-Warning "  Could not retrieve beta user data: $($_.Exception.Message)"

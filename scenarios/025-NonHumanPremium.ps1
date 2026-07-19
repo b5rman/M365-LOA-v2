@@ -23,17 +23,37 @@
             $priorResults.ContainsKey('SHARED_MAILBOX_RETAIN') -or
             $priorResults.ContainsKey('DISABLED_SHARED_MAILBOX')) { return $null }
 
-        $premiumSuites = @(
-            "SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features",
-            "ENTERPRISEPACK","ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF",
-            "SPB","O365_BUSINESS_PREMIUM","MICROSOFT365_E5",
-            "MICROSOFT_365_E5_(NO_TEAMS)","SPE_E3_RPA1"
-        )
-        $hasPremiumSuite = @($ctx.SkuList | Where-Object { $_ -in $premiumSuites }).Count -gt 0
-        if (-not $hasPremiumSuite) { return $null }
+        # Alias-resolved premium-suite membership (deep-review DR-009, decision D1): the
+        # old hardcoded literal list drifted from M365SkuData.json and never resolved a
+        # no-Teams/EEA/HUB alias spelling (e.g. Microsoft_365_E3_(no_Teams),
+        # O365_w/o_Teams_Bundle_M5) without its own separate literal. Get-PremiumSuiteSet
+        # -IncludeBusinessFamily adds SPB/O365_BUSINESS_PREMIUM to the returned set
+        # (the JSON premiumSuites list itself stays Enterprise-only -- it also feeds
+        # Get-TenantFamilyInfo's classification and must never gain a Business
+        # partnumber), and Test-IsPremiumSuite resolves a held SKU through
+        # SkuData.PlanCapabilityAliases before testing membership.
+        #
+        # SPE_E3_RPA1 ("Microsoft 365 E3 -- Unattended License") is a genuine
+        # E3-equivalent suite for non-human/RPA accounts -- Exchange Online (Plan 2),
+        # SharePoint (Plan 2), Microsoft Teams, Intune, and Microsoft Entra ID P1 are all
+        # bundled (Microsoft Learn licensing-service-plan-reference, verified
+        # 2026-07-19). It is deliberately absent from the JSON premiumSuites list (out of
+        # scope for this fix's JSON edits), so it is added here as an explicit extra --
+        # this scenario is exactly where a non-human unattended-license holder belongs.
+        #
+        # Microsoft_365_E3_Extra_Features was DROPPED from the old list during this fix:
+        # Microsoft Learn shows it is an ADD-ON only (Avatars for Teams, Bing Chat
+        # Enterprise, Clipchamp, Microsoft Loop, Universal Print, Windows Autopatch --
+        # verified 2026-07-19), with no Exchange/mailbox service plan of its own and no
+        # price row in M365SkuPricing.csv. It does not entitle anything a non-human
+        # account's mailbox could be downgraded FROM, so treating it as a "premium
+        # suite" trigger was never correct.
+        $premiumSet = Get-PremiumSuiteSet -SkuData $tenant.SkuData -IncludeBusinessFamily
+        [void]$premiumSet.Add('SPE_E3_RPA1')
+        $matchedPremium = @($ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $premiumSet -SkuData $tenant.SkuData })
+        if ($matchedPremium.Count -eq 0) { return $null }
 
-        $premiumNames = ($ctx.SkuList | Where-Object { $_ -in $premiumSuites } |
-            ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+        $premiumNames = ($matchedPremium | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
         $nhType = if ($ctx.IsSharedMailbox) { "Shared Mailbox" } else { $ctx.MailboxType }
         $exo2Price = Get-SkuMonthlyPrice "EXCHANGEENTERPRISE"
 
@@ -43,7 +63,7 @@
         # whole-account semantics is load-bearing (026-NonHumanAddon defers to 025 on this
         # exact premise), so Savings itself must NOT be narrowed to a suite-only delta;
         # disclose the assumption in the text instead when other priced SKUs are present.
-        $otherPricedSkus = @($ctx.SkuList | Where-Object { $_ -notin $premiumSuites -and (Get-SkuMonthlyPrice $_) -gt 0 })
+        $otherPricedSkus = @($ctx.SkuList | Where-Object { $_ -notin $matchedPremium -and (Get-SkuMonthlyPrice $_) -gt 0 })
         $otherSkuNote = if ($otherPricedSkus.Count -gt 0) {
             $otherNames = ($otherPricedSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
             " This figure assumes the account's other priced license(s) ($otherNames) are also removed, not just the premium suite."

@@ -1117,3 +1117,46 @@ Describe 'Route-choice badge (savings-vs-compliance fork indicator)' {
         $script:heatmapSrc | Should -Match '\(Number\(savings\)\s*\|\|\s*0\)\s*>\s*0'
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- tile modal savings attribution (DR-006)' {
+    BeforeAll {
+        $script:heatmapSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+    }
+
+    It 'showTileModal sums totalSav from primary-category matches only, not every tile-matched row' {
+        $script:heatmapSrc | Should -Match 'const isPrimaryMatch\s*=\s*u\s*=>\s*!!\(tileRx\s*&&\s*tileRx\.test\(u\.Category\)\)'
+        $script:heatmapSrc | Should -Match 'const primaryMatched\s*=\s*matched\.filter\(isPrimaryMatch\)'
+        $script:heatmapSrc | Should -Match 'const totalSav\s*=\s*primaryMatched\.reduce\(\(s,\s*u\)\s*=>\s*s\s*\+\s*u\.Savings,\s*0\)'
+    }
+
+    It 'No longer sums every tile-matched row (primary + tag-only carriers) into the tile total -- the DR-006 double-count bug' {
+        $script:heatmapSrc | Should -Not -Match 'const totalSav\s*=\s*matched\.reduce\(\(s,\s*u\)\s*=>\s*s\s*\+\s*u\.Savings,\s*0\)'
+    }
+
+    It 'Renders an unattributed marker in the Savings cell for a tag-only carrier row instead of double-booking their euros' {
+        $script:heatmapSrc | Should -Match "data-tip=`"Savings attributed under this user's primary category tile`""
+        $script:heatmapSrc | Should -Match '\\u2014</span>'
+    }
+
+    It 'Footer discloses that tag-only carriers'' savings live under their primary tile when the tile total itself is zero' {
+        $script:heatmapSrc | Should -Match 'Users marked \\u2014 have their savings attributed under their primary category tile\.'
+        $script:heatmapSrc | Should -Match 'hasUnattributedSavings'
+    }
+
+    It 'Adversarial-review LOW: the unattributed-savings footer is not gated on a zero tile total -- any tag-only carrier with savings triggers the disclosure' {
+        # The em-dash placeholder renders for every tag-only carrier row regardless of the
+        # tile total, so the explanatory footer must accompany it whenever such rows exist,
+        # not only when the primary-summed total happens to be exactly zero.
+        $script:heatmapSrc | Should -Not -Match 'hasUnattributedSavings\s*=\s*totalSav\s*===\s*0'
+    }
+
+    It 'Both SKU modals relabel their total as a combined, possibly-overlapping figure rather than implying it is the SKU''s own savings' {
+        $relabelCount = [regex]::Matches($script:heatmapSrc, [regex]::Escape('Combined savings across these holders (all findings, may overlap other views)')).Count
+        $relabelCount | Should -Be 2 -Because 'showSkuCatModal and showSkuModal both sum every holder unconditionally, which can double-count a user''s savings against another view'
+    }
+
+    It 'showTileModal keeps its own "Total potential savings" label untouched (only the SKU modals get relabeled)' {
+        $tileLabelCount = [regex]::Matches($script:heatmapSrc, [regex]::Escape('Total potential savings:')).Count
+        $tileLabelCount | Should -Be 1 -Because 'the two SKU modals switch to the combined-figure relabel; only showTileModal keeps this exact label'
+    }
+}

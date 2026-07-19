@@ -43,6 +43,40 @@ function ConvertTo-CsvSafeRows {
     }
 }
 
+function ConvertTo-XlsxSafeRows {
+    # Neutralize XLSX formula injection at the ImportExcel Export-Excel row-object export
+    # path. Verified against the installed ImportExcel 7.8.10 source (Public/Export-Excel.ps1,
+    # its per-row/per-property loop): `elseif ($v[0] -eq '=') { $ws.Cells[...].Formula =
+    # ($v -replace '^=', '') }` -- ANY string property whose first character is '=' is
+    # stored as a LIVE formula, unconditionally, with no parameter to opt out. Only '=' is
+    # live in XLSX this way (unlike the CSV/Export-Csv path, where Excel's own import parser
+    # additionally fires on a leading + - @ or control char -- see ConvertTo-CsvSafeValue),
+    # so this only needs to prefix a single quote onto '='-leading string values.
+    # Returns NEW row objects (mirrors ConvertTo-CsvSafeRows's immutable per-row-copy shape)
+    # rather than mutating the caller's original $Rows in place; non-string properties pass
+    # through untouched, matching ConvertTo-CsvSafeRows's convention exactly.
+    # Accepted residual (documented, not fixed): Export-Excel also auto-converts a
+    # well-formed URI string into a live hyperlink -- that is a navigation convenience, not
+    # code execution, and is out of scope for this formula-injection guard.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][array]$Rows)
+    $safe = foreach ($r in $Rows) {
+        $h = [ordered]@{}
+        foreach ($p in $r.PSObject.Properties) {
+            $v = $p.Value
+            if ($v -is [string] -and $v.Length -gt 0 -and $v[0] -eq '=') {
+                $h[$p.Name] = "'" + $v
+            } else {
+                $h[$p.Name] = $v
+            }
+        }
+        [PSCustomObject]$h
+    }
+    # ',@()' idiom (matches Get-AvailableDataTokens's own documented convention in this repo)
+    # guarantees an array return even when $Rows has exactly one element -- a bare pipeline
+    # assignment would otherwise collapse a single emitted object to a scalar.
+    return , @($safe)
+}
+
 function ConvertTo-CsvLine {
     param (
         [PSCustomObject]$Row,
@@ -802,6 +836,82 @@ function Get-CombinedArbitrageSeats {
     return 999
 }
 
+function Get-PremiumSuiteSet {
+    <#
+    .SYNOPSIS
+        Alias-resolved premium-suite membership set (deep-review bonus 4, decision D1).
+    .DESCRIPTION
+        M365SkuData.json's premiumSuites array is Enterprise-only BY DESIGN -- it feeds
+        Get-TenantFamilyInfo's Enterprise/Business/Mixed classification, and a Business
+        partnumber landing in it would misclassify every Business-family tenant as
+        Enterprise. Scenarios that ALSO treat Business Premium/Standard as "premium"
+        (025-NonHumanPremium, 080-FrontlinePipeline) previously each hardcoded their own
+        literal SPE_E3/SPE_E5/.../SPB/O365_BUSINESS_PREMIUM list -- two independent copies
+        drifting from each other and from the JSON, neither resolving a no-Teams/EEA/HUB
+        alias spelling (e.g. Microsoft_365_E3_(no_Teams), the HUB M3/M5 variants) without
+        its own separate literal.
+
+        This helper is the single source of truth: the canonical Enterprise set always
+        comes from SkuData.PremiumSuites (never mutated here); a caller that also needs
+        the Business family opts in via -IncludeBusinessFamily, which adds SPB and
+        O365_BUSINESS_PREMIUM to the RETURNED set only -- the JSON list itself is never
+        touched, so Get-TenantFamilyInfo's classification can never be affected by this
+        switch. Verified against Microsoft Learn's licensing-service-plan-reference
+        (2026-07-19): SPB = String ID for "Microsoft 365 Business Premium"; O365_BUSINESS_PREMIUM
+        = String ID for "Microsoft 365 Business Standard" (a historical, confusingly-named
+        String ID -- see the same naming note on 260-BizPremiumSecurityWaste.ps1). The
+        companion Test-IsPremiumSuite does the alias hop through
+        SkuData.PlanCapabilityAliases, so a no-Teams/EEA/HUB spelling of either family
+        resolves to its canonical base without needing its own literal in either list.
+    .OUTPUTS
+        System.Collections.Generic.HashSet[string]
+    #>
+    param(
+        [Parameter(Mandatory)]$SkuData,
+        [switch]$IncludeBusinessFamily
+    )
+    $set = [System.Collections.Generic.HashSet[string]]::new()
+    $premiumSuites = if ($SkuData -and $SkuData.ContainsKey('PremiumSuites')) { @($SkuData.PremiumSuites) } else { @() }
+    foreach ($pn in $premiumSuites) { [void]$set.Add($pn) }
+    if ($IncludeBusinessFamily) {
+        [void]$set.Add('SPB')
+        [void]$set.Add('O365_BUSINESS_PREMIUM')
+    }
+    # ',' idiom (matches ConvertTo-XlsxSafeRows's own documented convention): a bare
+    # 'return $set' lets PowerShell's default pipeline enumeration unroll the HashSet
+    # into its individual string members instead of returning the collection object
+    # itself -- the single-element wrapper survives unwrapped, the HashSet inside does not
+    # get flattened a second level.
+    return , $set
+}
+
+function Test-IsPremiumSuite {
+    <#
+    .SYNOPSIS
+        Alias-resolved membership test against a Get-PremiumSuiteSet result (deep-review
+        bonus 4, decision D1).
+    .DESCRIPTION
+        Resolves $Sku through SkuData.PlanCapabilityAliases to its canonical base BEFORE
+        testing $Set membership (mirrors Get-TenantFamilyInfo's own alias-hop pattern) --
+        closes the whole no-Teams/EEA/HUB spelling class generically instead of requiring
+        every alias spelling to also be a literal in $Set. Falsy/missing Sku or Set
+        return $false rather than throwing (defensive parity with the repo's other
+        Test-* helpers).
+    .OUTPUTS
+        [bool]
+    #>
+    param(
+        [string]$Sku,
+        [System.Collections.Generic.HashSet[string]]$Set,
+        $SkuData
+    )
+    if ([string]::IsNullOrEmpty($Sku) -or -not $Set) { return $false }
+    if ($Set.Contains($Sku)) { return $true }
+    $aliases = if ($SkuData -and $SkuData.ContainsKey('PlanCapabilityAliases')) { $SkuData.PlanCapabilityAliases } else { @{} }
+    $canonical = if ($aliases.ContainsKey($Sku)) { [string]$aliases[$Sku] } else { $Sku }
+    return $Set.Contains($canonical)
+}
+
 function Get-CpcFamilyFloorPrice {
     <#
     .SYNOPSIS
@@ -1273,8 +1383,18 @@ function Initialize-SkuData {
                   "WIN_DEF_ATP","DEFENDER_ENDPOINT_P2",
                   "ATA","ADALLOM_STANDALONE",
                   "IDENTITY_THREAT_PROTECTION","IDENTITY_THREAT_PROTECTION_FOR_EMS_E5")
+    # DR-020a (PR-2 Task 18): Unattended-License / HUB M3 spellings added -- both resolve
+    # to the SPE_E3 family via planCapabilityAliases, so an E3+add-on inversion check must
+    # see them as E3 suites too. Microsoft_365_E3_Extra_Features is deliberately NOT here
+    # (adversarial-review HIGH): Learn (GUID f5b15d67) shows it is an ADD-ON only -- Avatars
+    # for Teams, Bing Chat Enterprise, Clipchamp, Loop, Universal Print, Windows Autopatch --
+    # with no Office/Exchange/Teams/Intune service plan; listing it as an E3 base made 082
+    # treat it as desktop-entitling (compliance false-negative) and let 085's order-dependent
+    # first-match pick resolve to an unpriced add-on (real inversion finding suppressed).
     $e3Suites = @("SPE_E3","ENTERPRISEPACK","MICROSOFT365_E3","M365EDU_A3_FACULTY","M365EDU_A3_STUDENT",
                   "Microsoft_365_E3_(no_Teams)","O365_w/o Teams Bundle_M3",
+                  "Microsoft_365_E3_EEA_(no_Teams)_Unattended_License",
+                  "O365_w/o Teams Bundle_M3_(500_seats_min)_HUB",
                   "O365_w/o_Teams_Bundle_E3","Office_365_E3_(no_Teams)")
 
     $expensiveStandalone = @{
@@ -2009,6 +2129,7 @@ Export-ModuleMember -Function @(
     'ConvertTo-CsvLine',
     'ConvertTo-CsvSafeValue',
     'ConvertTo-CsvSafeRows',
+    'ConvertTo-XlsxSafeRows',
     'Write-Log',
     'Initialize-LogFile',
     'Invoke-GraphWithRetry',
@@ -2029,6 +2150,8 @@ Export-ModuleMember -Function @(
     'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',
     'Get-CombinedArbitrageSeats',
+    'Get-PremiumSuiteSet',
+    'Test-IsPremiumSuite',
     'Test-PbiPremiumCapacitySku',
     'Test-HasPstnEvidence',
     'Get-ComplianceNettingAddon',

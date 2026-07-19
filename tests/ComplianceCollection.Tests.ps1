@@ -137,6 +137,59 @@ Describe 'Get-CompliancePosture' {
                 $result.SensitivityLabelsLoaded | Should -Be $true
                 $result.RetentionPoliciesLoaded | Should -Be $true
             }
+
+            It 'DR-024: a failed DLP collection records a warning in the -SkippedWarnings accumulator, even as the FIRST entry (empty-list falsy guard, PR #56 idiom)' {
+                Mock Connect-IPPSSession { }
+                Mock Get-DlpCompliancePolicy { throw 'UnauthorizedAccessException: missing Purview RBAC role' }
+
+                $warns = [System.Collections.Generic.List[string]]::new()
+                $cs = @{ ClientId = 'c'; TenantId = 't'; CertificateThumbprint = 'x' }
+                $result = Get-CompliancePosture -ConnectionState $cs -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                $result.DlpPoliciesLoaded | Should -Be $false
+                $warns.Count | Should -Be 1
+                $warns[0] | Should -BeLike '*DLP*'
+            }
+
+            It 'DR-024: all three per-collection failures each record their own warning entry' {
+                Mock Connect-IPPSSession { }
+                Mock Get-DlpCompliancePolicy { throw 'boom-dlp' }
+                Mock Get-Label { throw 'boom-labels' }
+                Mock Get-RetentionCompliancePolicy { throw 'boom-retention' }
+
+                $warns = [System.Collections.Generic.List[string]]::new()
+                $cs = @{ ClientId = 'c'; TenantId = 't'; CertificateThumbprint = 'x' }
+                $result = Get-CompliancePosture -ConnectionState $cs -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                $warns.Count | Should -Be 3
+                ($warns -join ';') | Should -BeLike '*DLP*'
+                ($warns -join ';') | Should -BeLike '*label*'
+                ($warns -join ';') | Should -BeLike '*etention*'
+            }
+
+            It 'DR-024: omitting -SkippedWarnings stays safe (no throw, sub-flag still false)' {
+                Mock Connect-IPPSSession { }
+                Mock Get-Label { throw 'boom-labels' }
+
+                $cs = @{ ClientId = 'c'; TenantId = 't'; CertificateThumbprint = 'x' }
+                $result = Get-CompliancePosture -ConnectionState $cs -WarningAction SilentlyContinue
+                $result.SensitivityLabelsLoaded | Should -Be $false
+            }
+        }
+    }
+
+    Context 'DR-023/024 wiring (source-shape, per SkippedWarningsGuard.Tests.ps1 convention)' {
+        It 'Orchestrator passes the -SkippedWarnings accumulator to Get-CompliancePosture' {
+            $orch = Get-Content "$PSScriptRoot\..\M365-LOA-v08.ps1" -Raw
+            $orch | Should -Match 'Get-CompliancePosture[^\r\n]*-SkippedWarnings \$SkippedWarnings'
+        }
+
+        It 'DR-023: SkuInventory [6/12] success path records a warning when the fetch succeeded but zero rows carried signInActivity' {
+            $src = Get-Content "$PSScriptRoot\..\modules\SkuInventory.psm1" -Raw
+            # The row-count semantics stay ($signInDataLoaded = rows>0, conservative by
+            # design) -- but an empty-success must now also reach the end-of-run rollup,
+            # with the $null-ne guard so a first entry is never dropped.
+            $src | Should -Match '(?s)if \(-not \$signInDataLoaded\).{0,400}?\$null -ne \$SkippedWarnings.{0,400}?signInActivity'
         }
     }
 }

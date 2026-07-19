@@ -576,7 +576,43 @@ App registration\
 
 ## Version
 
-Current: **v0.9.58**
+Current: **v0.9.59**
+
+### v0.9.59 — Deliverable money display and SKU data consistency
+
+Display-accuracy and SKU-coverage batch (deep-review batch 2):
+
+- **Heatmap tile totals no longer double-book savings.** A tile's detail modal summed
+  savings across every listed user, including users whose savings are booked under a
+  different tile (their primary category) — the modal total could exceed the tile card's
+  own figure. The modal now books primary-category members only, mirroring the card;
+  users attributed elsewhere show a marker with an explanatory tooltip, and SKU-level
+  modals (which intentionally sum across all findings) are relabeled to say so.
+- **Spreadsheet and CSV formula-injection hardening.** All XLSX exports and the
+  executive-summary/delta CSVs now neutralize cell values that begin with `=`, so a
+  crafted display name can never execute as a formula when the report is opened.
+- **Unassigned-license pool matches the executive summary.** The remediation plan's
+  true-down package now applies the same subscription-status filter as the executive
+  summary, so a suspended subscription's seats can no longer inflate the pool.
+- **Premium-suite recognition is alias-complete.** Shared-mailbox/room premium-suite
+  findings and frontline right-sizing now recognize every Enterprise-suite spelling
+  (EEA no-Teams, HUB, unattended-license variants) plus Business Premium, via a single
+  alias-resolved membership helper instead of hand-kept literal lists.
+- **Teams unbundling covers more bundled SKUs.** Business Basic (prepaid), Business
+  Standard (prepaid), Microsoft 365 F1, and the E5 without-Audio-Conferencing /
+  with-Calling-Minutes variants are now assessed for the no-Teams switch, each mapped
+  to its variant-correct no-Teams counterpart (verified against Microsoft's licensing
+  reference); the E5 variants also get the Teams Phone verification caveat, and a
+  variant with no real no-Teams counterpart is presented without an invented figure.
+- **SKU trigger lists completed.** Defender-overlap, Intune-Suite-overlap, E5-voice,
+  and audio-conferencing assessments now recognize the EEA/HUB/unattended E5 and E3
+  spellings they were missing; downgrade targets always preserve the held variant.
+- **Collection warnings reach the end-of-run summary.** A failed compliance collection
+  (DLP, labels, or retention) and a sign-in fetch that returns no activity data now
+  appear in the closing warning rollup instead of only in the log.
+
+Verified with expanded automated coverage and regenerated deliverables (heatmap,
+customer workbook, remediation plan) inspected against reference report data.
 
 ### v0.9.58 — Share-safe demo export, privacy-restore completeness, and setup-script accuracy
 

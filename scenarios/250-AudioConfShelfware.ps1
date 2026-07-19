@@ -15,9 +15,26 @@
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
 
-        # Only E5 suites with Audio Conferencing included
-        $e5Suites = @('SPE_E5','MICROSOFT365_E5','ENTERPRISEPREMIUM')
-        $userE5 = $ctx.SkuList | Where-Object { $_ -in $e5Suites } | Select-Object -First 1
+        # Only E5 suites with Audio Conferencing included. DR-010 (PR-2 Task 18): the three
+        # no-Teams/EEA E5 spellings that still bundle MCOMEETADV added -- the
+        # "without_Audio_Conferencing" variants stay excluded (nothing to right-size).
+        $e5Suites = @('SPE_E5','MICROSOFT365_E5','ENTERPRISEPREMIUM',
+                      'Microsoft_365_E5_(no_Teams)','O365_w/o_Teams_Bundle_M5',
+                      'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes')
+        # DR-010: no-Teams bases map to their own no-Teams without-AC twin (RC4 class --
+        # SPE_E5_NOPSTNCONF would silently re-bundle Teams). The with-Calling-Minutes
+        # spelling has NO entry on purpose: no no-Teams-with-Calling-Minutes-without-AC
+        # variant exists, so it takes the informational savings-0 branch below.
+        # (Hoisted above the SKU pick for the cubic P2 mapped-preferred selection.)
+        $noAudioMap = @{ 'ENTERPRISEPREMIUM' = 'ENTERPRISEPREMIUM_NOPSTNCONF'; 'SPE_E5' = 'SPE_E5_NOPSTNCONF'; 'MICROSOFT365_E5' = 'SPE_E5_NOPSTNCONF'
+                         'Microsoft_365_E5_(no_Teams)' = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+                         'O365_w/o_Teams_Bundle_M5'    = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing' }
+        # cubic PR #95 P2: on a multi-E5 co-hold, prefer a candidate with a downgrade
+        # target -- a bare first-match could pick the unmapped with-Calling-Minutes
+        # spelling and degrade a real savings finding to the informational branch.
+        $e5Candidates = @($ctx.SkuList | Where-Object { $_ -in $e5Suites })
+        $userE5 = $e5Candidates | Where-Object { $noAudioMap.ContainsKey($_) } | Select-Object -First 1
+        if (-not $userE5) { $userE5 = $e5Candidates | Select-Object -First 1 }
         if (-not $userE5) { return $null }
 
         # PSTN authority: PstnCallProfile (getPstnCalls) covers calling-plan calls AND
@@ -77,21 +94,25 @@
         }
         # Map each E5 family to its no-PSTN-conferencing variant (SPE_E5 was previously
         # unmapped, zeroing out real savings).
-        $noAudioMap = @{ 'ENTERPRISEPREMIUM' = 'ENTERPRISEPREMIUM_NOPSTNCONF'; 'SPE_E5' = 'SPE_E5_NOPSTNCONF'; 'MICROSOFT365_E5' = 'SPE_E5_NOPSTNCONF' }
+        # ($noAudioMap hoisted above the SKU pick -- see the cubic P2 comment there.)
         $noAudioSku = if ($noAudioMap.ContainsKey($userE5)) { $noAudioMap[$userE5] } else { $null }
         $noAudioPrice = if ($noAudioSku) { Get-SkuMonthlyPrice $noAudioSku } else { [decimal]0 }
         $annualSave = if ($noAudioSku) { [math]::Round(($e5Price - $noAudioPrice) * 12, 2) } else { [decimal]0 }
         # Only emit the savings-bearing variant when there is a real positive delta --
         # identically-priced variants (e.g. ENTERPRISEPREMIUM vs its NOPSTN twin) would
         # otherwise produce "savings: EUR 0.00" text.
+        # Adversarial-review MEDIUM: an unpriced held SKU (e.g. the with-Calling-Minutes
+        # spelling, no pricing row) must not render a factually false "(EUR 0.00/mo)" --
+        # omit the price parenthetical entirely (232's price-guard convention).
+        $e5PriceLabel = if ($e5Price -gt 0) { " ($([char]0x20AC)$($e5Price.ToString('N2'))/mo)" } else { "" }
         if ($noAudioSku -and $noAudioPrice -gt 0 -and $annualSave -gt 0) {
             $noAudioName = Resolve-SkuFriendlyName $noAudioSku
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e5Name ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but $usageCtx. If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo) may be a better fit. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+            $rec.Text = "Holds $e5Name$e5PriceLabel but $usageCtx. If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo) may be a better fit. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
             $rec.Savings = $annualSave
         } else {
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e5Name ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) which includes Teams Audio Conferencing (PSTN dial-in), but $usageCtx. If Audio Conferencing is not required, a license without this entitlement may be worth considering."
+            $rec.Text = "Holds $e5Name$e5PriceLabel which includes Teams Audio Conferencing (PSTN dial-in), but $usageCtx. If Audio Conferencing is not required, a license without this entitlement may be worth considering."
             $rec.Savings = 0
         }
         $rec.Confidence = 'Medium'; $rec.Tier = 2

@@ -8,6 +8,16 @@
 
 Set-StrictMode -Version Latest
 
+# -- Dependency guard (cubic PR #95 P1): the DR-008 sanitizer ConvertTo-XlsxSafeRows
+# lives in Helpers.psm1. The orchestrator imports Helpers into the session before this
+# module, but the standalone M365-MakeXLS.ps1 path imports ExcelWriter ALONE -- without
+# this guard every sanitized Export-Excel call site would throw CommandNotFound there.
+# Deliberately NOT -Force: a forced re-import mid-pipeline would reset Helpers'
+# script-scope logging state (log path, VerboseLog).
+if (-not (Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue)) {
+    Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
+}
+
 # ── Private helper: locale-robust decimal parse ─────────────────────────────────
 # KEEP IN SYNC with the identical copy in M365-SummaryXLS.ps1 (that standalone
 # post-processor cannot import this module, so the function is duplicated).
@@ -122,7 +132,9 @@ function Export-LicenseOptimizationXlsx {
 
     # ── [2/9] User Report sheet ────────────────────────────────────────────────
     Write-Host "[3/9] Building User Report sheet..." -ForegroundColor Cyan
-    $UserRows | Export-Excel -Path $xlFile -WorksheetName "User Report" `
+    # ConvertTo-XlsxSafeRows (DR-008): neutralizes a leading-'=' string property before
+    # Export-Excel's row-object path can store it as a live formula (Helpers.psm1).
+    (ConvertTo-XlsxSafeRows -Rows $UserRows) | Export-Excel -Path $xlFile -WorksheetName "User Report" `
         -TableName "UserReport" -TableStyle Medium6 `
         -FreezeTopRow -AutoFilter -AutoSize -PassThru | ForEach-Object {
         $ws = $_.Workbook.Worksheets["User Report"]
@@ -220,7 +232,9 @@ function Export-LicenseOptimizationXlsx {
         if ($filtered.Count -eq 0) { continue }
         try {
             $tblName = $catTab.Name -replace '[^A-Za-z0-9]',''
-            $filtered | Export-Excel -Path $xlFile -WorksheetName $catTab.Name `
+            # ConvertTo-XlsxSafeRows (DR-008): independent Export-Excel call site, sanitized
+            # separately from the User Report sheet above (see its own comment).
+            (ConvertTo-XlsxSafeRows -Rows $filtered) | Export-Excel -Path $xlFile -WorksheetName $catTab.Name `
                 -TableName $tblName -TableStyle Medium6 `
                 -FreezeTopRow -AutoFilter -AutoSize -PassThru | ForEach-Object {
                 $ws = $_.Workbook.Worksheets[$catTab.Name]
@@ -269,7 +283,8 @@ function Export-LicenseOptimizationXlsx {
                     TotalPlans, EnabledCount, DisabledCount,
                     @{ N='DisabledPlans'; E={ $_.DisabledPlans -join '; ' } }
 
-            $consolidatedRows | Export-Excel -Path $xlFile -WorksheetName "Service Plans" `
+            # ConvertTo-XlsxSafeRows (DR-008)
+            (ConvertTo-XlsxSafeRows -Rows $consolidatedRows) | Export-Excel -Path $xlFile -WorksheetName "Service Plans" `
                 -TableName "ServicePlans" -TableStyle Medium6 -FreezeTopRow -AutoFilter -AutoSize
             Write-Host "  Service Plans: $($consolidatedRows.Count) rows (aggregated from $($planRows.Count) plan rows)" -ForegroundColor Green
         }
@@ -282,7 +297,8 @@ function Export-LicenseOptimizationXlsx {
     if ($SkuInventoryCsvPath -and (Test-Path $SkuInventoryCsvPath)) {
         $skuRows = @(Import-Csv $SkuInventoryCsvPath)
         if ($skuRows.Count -gt 0) {
-            $skuRows | Export-Excel -Path $xlFile -WorksheetName "SKU Inventory" `
+            # ConvertTo-XlsxSafeRows (DR-008)
+            (ConvertTo-XlsxSafeRows -Rows $skuRows) | Export-Excel -Path $xlFile -WorksheetName "SKU Inventory" `
                 -TableName "SkuInventory" -TableStyle Medium6 -FreezeTopRow -AutoFilter -AutoSize -PassThru | ForEach-Object {
                 $ws = $_.Workbook.Worksheets["SKU Inventory"]
                 $ws.TabColor = [System.Drawing.Color]::FromArgb(112,173,71)
@@ -314,7 +330,8 @@ function Export-LicenseOptimizationXlsx {
     if ($GroupLicensingCsvPath -and (Test-Path $GroupLicensingCsvPath)) {
         $groupRows = @(Import-Csv $GroupLicensingCsvPath)
         if ($groupRows.Count -gt 0) {
-            $groupRows | Export-Excel -Path $xlFile -WorksheetName "Group Licensing" `
+            # ConvertTo-XlsxSafeRows (DR-008)
+            (ConvertTo-XlsxSafeRows -Rows $groupRows) | Export-Excel -Path $xlFile -WorksheetName "Group Licensing" `
                 -TableName "GroupLicensing" -TableStyle Medium6 -FreezeTopRow -AutoFilter -AutoSize
             Write-Host "  Group Licensing: $($groupRows.Count) groups" -ForegroundColor Green
         }
@@ -340,7 +357,8 @@ function Export-LicenseOptimizationXlsx {
         } | Sort-Object 'Annual License Cost (EUR)' -Descending
 
     if ($deptCost.Count -gt 0) {
-        $deptCost | Export-Excel -Path $xlFile -WorksheetName "Cost by Department" `
+        # ConvertTo-XlsxSafeRows (DR-008)
+        (ConvertTo-XlsxSafeRows -Rows $deptCost) | Export-Excel -Path $xlFile -WorksheetName "Cost by Department" `
             -TableName "CostByDept" -TableStyle Medium6 -AutoSize -PassThru | ForEach-Object {
             $ws = $_.Workbook.Worksheets["Cost by Department"]
             $ws.TabColor = [System.Drawing.Color]::FromArgb(91,155,213)
@@ -391,7 +409,8 @@ function Export-LicenseOptimizationXlsx {
         } | Sort-Object 'Estimated Annual Savings (EUR)' -Descending)
 
     if ($recPivot.Count -gt 0) {
-        $recPivot | Export-Excel -Path $xlFile -WorksheetName "Assessments" `
+        # ConvertTo-XlsxSafeRows (DR-008)
+        (ConvertTo-XlsxSafeRows -Rows $recPivot) | Export-Excel -Path $xlFile -WorksheetName "Assessments" `
             -TableName "RecSummary" -TableStyle Medium6 -AutoSize -PassThru | ForEach-Object {
             $ws = $_.Workbook.Worksheets["Assessments"]
             $ws.TabColor = [System.Drawing.Color]::FromArgb(237,125,49)
@@ -431,7 +450,8 @@ function Export-LicenseOptimizationXlsx {
         } | Sort-Object 'Exchange Intensity','Teams Intensity')
 
     if ($intensityData.Count -gt 0) {
-        $intensityData | Export-Excel -Path $xlFile -WorksheetName "Intensity Analysis" `
+        # ConvertTo-XlsxSafeRows (DR-008)
+        (ConvertTo-XlsxSafeRows -Rows $intensityData) | Export-Excel -Path $xlFile -WorksheetName "Intensity Analysis" `
             -TableName "IntensityMatrix" -TableStyle Medium6 -AutoSize
         Write-Host "  Intensity Analysis: $($intensityData.Count) combinations" -ForegroundColor Green
     }

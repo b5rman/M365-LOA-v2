@@ -479,7 +479,10 @@ function Export-ExecutiveSummaryCsv {
     )
 
     $csvPath = Join-Path $OutputFolder "M365_ExecutiveSummary_$Timestamp.csv"
-    $SummaryRows | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
+    # DR-019a: TenantDisplayName (Entra/customer-supplied free text) reaches this CSV's
+    # "Overview"/"Tenant" row verbatim -- sanitize the same way SkuInventory/LicenseGroups/
+    # ServicePlanDetail already do (ConvertTo-CsvSafeRows, Helpers.psm1).
+    (ConvertTo-CsvSafeRows -Rows $SummaryRows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
     Write-Log "M365_ExecutiveSummary CSV written: $($SummaryRows.Count) rows -> $csvPath"
     Write-Host "  M365_ExecutiveSummary: $($SummaryRows.Count) rows -> $csvPath" -ForegroundColor Green
     return $csvPath
@@ -1523,7 +1526,10 @@ function Export-DeltaReport {
     }
 
     $deltaFile = Join-Path $OutputFolder "M365_LicenseDelta_$Timestamp.csv"
-    $deltaRows | Export-Csv -Path $deltaFile -NoTypeInformation -Encoding UTF8
+    # DR-019a: 'Display Name' (and other string columns) carry Entra-sourced, untrusted
+    # free text from both the prior CSV and the caller's CurrentRows -- sanitize the same
+    # way SkuInventory/LicenseGroups/ServicePlanDetail already do (ConvertTo-CsvSafeRows).
+    (ConvertTo-CsvSafeRows -Rows $deltaRows) | Export-Csv -Path $deltaFile -NoTypeInformation -Encoding UTF8
     Write-Log "M365_LicenseDelta CSV written: $($deltaRows.Count) rows -> $deltaFile"
     Write-Host "  M365_LicenseDelta: $($deltaRows.Count) comparison rows -> $deltaFile" -ForegroundColor Green
     return $deltaFile

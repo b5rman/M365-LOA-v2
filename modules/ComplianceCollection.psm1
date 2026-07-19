@@ -20,6 +20,10 @@ function Get-CompliancePosture {
     Hashtable from Connect-LOA containing ClientId, TenantId, CertificateThumbprint.
 .PARAMETER SkipCompliance
     Skip S&C collection entirely. Returns empty data.
+.PARAMETER SkippedWarnings
+    Optional [List[string]] accumulator (same contract as the sibling collection
+    modules). Each failed per-collection fetch (DLP / labels / retention) adds an
+    entry so it reaches the orchestrator's end-of-run warning rollup.
 .OUTPUTS
     Hashtable with keys: Loaded, DlpPoliciesLoaded, SensitivityLabelsLoaded,
     RetentionPoliciesLoaded, DlpPolicies, DlpPolicyCount, SensitivityLabels,
@@ -33,7 +37,12 @@ function Get-CompliancePosture {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][hashtable]$ConnectionState,
-        [switch]$SkipCompliance
+        [switch]$SkipCompliance,
+        # DR-024 (PR-2 Task 19): optional accumulator matching the sibling collection
+        # modules -- a per-collection failure (DLP/labels/retention) previously reached
+        # only the log, never the orchestrator's end-of-run warning rollup. Guard with
+        # `$null -ne` (PR #56 idiom: an empty List coerces to $false).
+        [System.Collections.Generic.List[string]]$SkippedWarnings
     )
 
     # Must carry EVERY key the success-path return (line ~387) produces. Consumers
@@ -131,6 +140,7 @@ function Get-CompliancePosture {
     } catch {
         Write-Log "Get-DlpCompliancePolicy failed: $($_.Exception.Message)" -Level WARN
         $dlpPoliciesLoaded = $false
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Compliance: DLP policies - $($_.Exception.Message)") }
     }
 
     # Analyze DLP workload coverage tiers
@@ -430,6 +440,7 @@ function Get-CompliancePosture {
     } catch {
         Write-Log "Get-Label failed: $($_.Exception.Message)" -Level WARN
         $sensitivityLabelsLoaded = $false
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Compliance: sensitivity labels - $($_.Exception.Message)") }
     }
 
     # Collect retention policies
@@ -441,6 +452,7 @@ function Get-CompliancePosture {
     } catch {
         Write-Log "Get-RetentionCompliancePolicy failed: $($_.Exception.Message)" -Level WARN
         $retentionPoliciesLoaded = $false
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Compliance: retention policies - $($_.Exception.Message)") }
     }
 
     # Disconnect S&C (shares the EXO module, so use Disconnect-ExchangeOnline carefully)

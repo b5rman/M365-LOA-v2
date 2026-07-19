@@ -2585,28 +2585,42 @@ function showTileModal(idx) {
   const t = TILES[idx];
   const tileRx   = t.key ? new RegExp(t.key, 'i') : null;
   const tileTags = (t.tags && t.tags.length) ? t.tags : null;
+  const isPrimaryMatch = u => !!(tileRx && tileRx.test(u.Category));
   // Category match (primary members) OR structured-tag match (carriers whose primary
   // went to another tile) -- mirrors the PS-side tile counting, replaces the retired
   // RecKey prose matching (dead since the advisory-tone rewrite).
   const matched = USERS.filter(u => {
-    if (tileRx && tileRx.test(u.Category)) return true;
+    if (isPrimaryMatch(u)) return true;
     if (!tileTags) return false;
     const uTags = Array.isArray(u.RawTags) ? u.RawTags : (u.RawTags ? [u.RawTags] : []);
     return uTags.some(x => tileTags.indexOf(String(x).trim()) >= 0);
   }).sort((a,b) => b.Savings - a.Savings);
   tileModalUsers = matched;
-  const totalSav = matched.reduce((s,u) => s + u.Savings, 0);
+  // Savings: only sum from primary-category members (mirrors the PS-side tile card,
+  // which books each user's savings under exactly one tile -- see the $tileAmount
+  // comment in the tile-building loop above). A tag-only carrier's savings are already
+  // counted under their OWN primary category's tile; summing every matched row here
+  // silently double-booked the same euros across tiles (DR-006).
+  const primaryMatched = matched.filter(isPrimaryMatch);
+  const totalSav = primaryMatched.reduce((s,u) => s + u.Savings, 0);
   const totalComp = matched.reduce((s,u) => s + (u.CompCost||0), 0);
-  const tableRows = matched.map((u, i) =>
-    `<tr style="border-bottom:1px solid var(--overlay-row);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
+  // Adversarial-review LOW: the em-dash placeholder renders for EVERY tag-only carrier
+  // row, so the explanatory footer must accompany it whenever such rows exist -- not
+  // only when the primary-summed total happens to be exactly zero.
+  const hasUnattributedSavings = matched.some(u => !isPrimaryMatch(u) && u.Savings > 0);
+  const tableRows = matched.map((u, i) => {
+    const savCell = isPrimaryMatch(u)
+      ? fmtEur(u.Savings)
+      : `<span data-tip="Savings attributed under this user's primary category tile">\u2014</span>`;
+    return `<tr style="border-bottom:1px solid var(--overlay-row);cursor:pointer" onclick="showTileUserDetail(${i})" data-tip="Click for full assessment">
       <td style="padding:10px 12px"><div style="font-weight:500">${escHtml(u.Name||u.UPN)}${admBadge(u.AdminPriv)}${routeBadge(u.RawTags, u.Savings)}</div><div style="font-size:11px;color:var(--text-dim)">${escHtml(u.UPN||'')}</div></td>
       <td style="padding:10px 12px">${escHtml(u.Dept||'')}</td>
       <td style="padding:10px 12px">${renderCatBadge(u.Category)}${renderTags(u.Tags)}</td>
       <td style="padding:10px 12px;text-align:right">${fmtEur(u.Cost)}</td>
-      <td style="padding:10px 12px;text-align:right;font-weight:600;color:var(--p-teal)">${fmtEur(u.Savings)}</td>
+      <td style="padding:10px 12px;text-align:right;font-weight:600;color:var(--p-teal)">${savCell}</td>
       <td style="padding:10px 12px;text-align:right;color:var(--p-peach);font-weight:600">${u.CompCost > 0 ? fmtEur(u.CompCost) : ''}</td>
-    </tr>`
-  ).join('');
+    </tr>`;
+  }).join('');
   document.getElementById('modal-content').innerHTML = `
     <h2 style="font-size:17px;color:var(--p-teal);margin-bottom:16px">${escHtml(t.label)}</h2>
     <table style="width:100%;border-collapse:collapse;font-size:13px">
@@ -2623,6 +2637,7 @@ function showTileModal(idx) {
       <tbody>${tableRows || '<tr><td colspan="6" style="padding:16px;text-align:center;color:var(--text-dim)">No matching users found</td></tr>'}</tbody>
     </table>
     ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
+    ${hasUnattributedSavings ? `<div style="margin-top:12px;text-align:right;font-size:12px;color:var(--text-dim)">Users marked \u2014 have their savings attributed under their primary category tile.</div>` : ''}
     ${totalComp > 0 ? `<div style="margin-top:4px;text-align:right;font-size:13px;font-weight:700;color:var(--p-peach)">Total potential compliance cost: ${fmtEur(totalComp)}/yr</div>` : ''}
     <div style="margin-top:8px;font-size:11px;color:var(--text-dim)">Click any row to view the full assessment.</div>`;
   document.getElementById('modal-overlay').classList.add('open');
@@ -2950,7 +2965,7 @@ function showSkuCatModal(skuIdx, segIdx) {
       </tr></thead>
       <tbody>${tableRows || '<tr><td colspan="6" style="padding:16px;text-align:center;color:var(--text-dim)">No matching users found</td></tr>'}</tbody>
     </table>
-    ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
+    ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Combined savings across these holders (all findings, may overlap other views): ${fmtEur(totalSav)}/yr</div>` : ''}
     ${totalComp > 0 ? `<div style="margin-top:4px;text-align:right;font-size:13px;font-weight:700;color:var(--p-peach)">Total potential compliance cost: ${fmtEur(totalComp)}/yr</div>` : ''}`;
   const mb = document.getElementById('modal-box');
   mb.dataset.backSku = skuIdx;
@@ -2995,7 +3010,7 @@ function showSkuModal(skuIdx) {
       </tr></thead>
       <tbody>${tableRows}</tbody>
     </table>
-    ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
+    ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Combined savings across these holders (all findings, may overlap other views): ${fmtEur(totalSav)}/yr</div>` : ''}
     ${totalComp > 0 ? `<div style="margin-top:4px;text-align:right;font-size:13px;font-weight:700;color:var(--p-peach)">Total potential compliance cost: ${fmtEur(totalComp)}/yr</div>` : ''}`;
   // Set up back navigation from user detail
   const mb = document.getElementById('modal-box');

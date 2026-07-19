@@ -283,7 +283,7 @@ function Build-RemediationPlan {
     }
 
     # -- Unassigned-pool true-down package (Phase 1, synthetic tag UNASSIGNED_POOL) --
-    # Mirrors the exec-summary Pool-Waste rule: paid, user-assignable SKUs only.
+    # Mirrors the exec-summary Pool-Waste rule: paid, user-assignable, CapabilityStatus=Enabled SKUs only.
     $poolPackage = $null
     if ($SkuRows.Count -gt 0) {
         $poolSkus = [System.Collections.Generic.List[object]]::new()
@@ -294,6 +294,13 @@ function Build-RemediationPlan {
             $price = ConvertTo-RemDecimal $s.'Monthly Unit Price (EUR)'
             if ($avail -le 0 -or $price -le 0) { continue }
             if ("$($s.'AppliesTo')" -eq 'Company') { continue }
+            # DR-007 (PR #59 deferral): a Suspended/LockedOut/Warning subscription's SkuInventory row
+            # still reports Available seats, but those seats can't be reassigned -- a "true them down"
+            # instruction would be actionless. Property-guarded: a trimmed CSV lacking the column (or
+            # a $null/empty value) keeps today's behavior (back-compat idiom, matches the Available/
+            # AppliesTo guards above).
+            $capStatus = "$($s.'CapabilityStatus')"
+            if ($capStatus -and $capStatus -ne 'Enabled') { continue }
             $skuSave = [decimal]($avail * $price * 12)
             $poolSavings += $skuSave
             # "unassigned" lives on the modal's column header now, not every row (2026-07-13, Bruno ask)

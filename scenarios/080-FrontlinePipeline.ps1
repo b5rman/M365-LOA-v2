@@ -21,12 +21,24 @@
         $tier1Removal = (-not $ctx.HasAnyActivity -and $ctx.ActiveUser)
         if ($tier1Removal) { return $null }
 
-        # Only fire for premium suites
-        $premiumSuites = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.PremiumSuites } else {
-            @("SPE_E3","SPE_E5","ENTERPRISEPACK","ENTERPRISEPREMIUM","MICROSOFT365_E3","MICROSOFT365_E5",
-              "Microsoft_365_E3_Extra_Features","ENTERPRISEPREMIUM_NOPSTNCONF","SPB","O365_BUSINESS_PREMIUM")
-        }
-        $userPremiumSku = $ctx.SkuList | Where-Object { $_ -in $premiumSuites } | Select-Object -First 1
+        # Only fire for premium suites. Alias-resolved membership (deep-review DR-020e,
+        # decision D1): a real audit run always has $tenant.SkuData populated (Scenario
+        # contract), so the old local hardcoded fallback list was effectively dead code
+        # in production -- and because M365SkuData.json's premiumSuites is Enterprise-only
+        # by design (it feeds Get-TenantFamilyInfo's classification), an SPB/Business
+        # Premium/Business Standard frontline shape never matched here at all despite
+        # this scenario's own fallback list treating Business Premium/Standard as
+        # in-scope. Get-PremiumSuiteSet -IncludeBusinessFamily adds SPB/
+        # O365_BUSINESS_PREMIUM to the RETURNED set without ever touching the JSON list
+        # itself, and Test-IsPremiumSuite resolves a no-Teams/EEA/HUB alias spelling
+        # (e.g. a HUB M3 Microsoft 365 E3 EEA variant) through SkuData.PlanCapabilityAliases
+        # before testing membership. Microsoft_365_E3_Extra_Features was DROPPED from the
+        # old fallback list: Microsoft Learn shows it is an add-on only (Avatars for
+        # Teams, Bing Chat Enterprise, Clipchamp, Loop, Universal Print, Windows
+        # Autopatch -- verified 2026-07-19), with no Exchange/mailbox service plan and no
+        # price row in M365SkuPricing.csv -- it was never a real premium suite trigger.
+        $premiumSet = Get-PremiumSuiteSet -SkuData $tenant.SkuData -IncludeBusinessFamily
+        $userPremiumSku = $ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $premiumSet -SkuData $tenant.SkuData } | Select-Object -First 1
         if (-not $userPremiumSku) { return $null }
 
         # Core check: no desktop app usage (web/mobile only) - must have SOME activity

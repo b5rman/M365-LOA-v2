@@ -793,6 +793,54 @@ Describe 'ConvertTo-CsvSafeRows (Export-Csv path sanitization)' {
     }
 }
 
+Describe 'ConvertTo-XlsxSafeRows (XLSX Export-Excel formula-injection guard, DR-008)' {
+    It 'Quote-prefixes a leading-= string property so Export-Excel cannot read it as a live formula' {
+        $rows = @([PSCustomObject]@{ Name = '=SUM(A1)'; Seats = 5 })
+        $safe = ConvertTo-XlsxSafeRows -Rows $rows
+        $safe[0].Name  | Should -Be "'=SUM(A1)"
+        $safe[0].Seats | Should -Be 5
+    }
+    It 'Leaves a leading-+ string untouched (XLSX Export-Excel only treats a leading = as a live formula)' {
+        $rows = @([PSCustomObject]@{ Name = '+cmd' })
+        (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be '+cmd'
+    }
+    It 'Leaves a leading-- string untouched' {
+        $rows = @([PSCustomObject]@{ Name = '-2+3' })
+        (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be '-2+3'
+    }
+    It 'Leaves a leading-@ string untouched' {
+        $rows = @([PSCustomObject]@{ Name = '@SUM(1+1)' })
+        (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be '@SUM(1+1)'
+    }
+    It 'Leaves an ordinary string untouched' {
+        $rows = @([PSCustomObject]@{ Name = 'john.doe@contoso.com' })
+        (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be 'john.doe@contoso.com'
+    }
+    It 'Returns new row objects rather than mutating the caller''s original rows (immutable copy)' {
+        $original = [PSCustomObject]@{ Name = '=cmd' }
+        $rows = @($original)
+        $safe = ConvertTo-XlsxSafeRows -Rows $rows
+        $safe[0].Name | Should -Be "'=cmd"
+        $original.Name | Should -Be '=cmd' -Because 'the source row must not be mutated in place'
+    }
+    It 'Passes through a null-valued property unchanged' {
+        $rows = @([PSCustomObject]@{ Name = $null; Seats = 5 })
+        $safe = ConvertTo-XlsxSafeRows -Rows $rows
+        $safe[0].Name  | Should -BeNullOrEmpty
+        $safe[0].Seats | Should -Be 5
+    }
+    It 'Returns an empty array for an empty Rows array without throwing' {
+        $safe = ConvertTo-XlsxSafeRows -Rows @()
+        $safe.Count | Should -Be 0
+    }
+    It 'Always returns an array even for a single-row input (no single-element collapse)' {
+        $rows = @([PSCustomObject]@{ Name = 'Alice' })
+        $safe = ConvertTo-XlsxSafeRows -Rows $rows
+        , $safe | Should -BeOfType [System.Array]
+        $safe.Count | Should -Be 1
+    }
+}
+
 Describe 'Get-AvailableDataTokens (AvailableData scenario gating)' {
     # Regression: the orchestrator once built AvailableData as $(if..)+$(if..), which
     # PowerShell collapsed to the concatenated STRING 'ActivityDataSignInData'.
@@ -1956,6 +2004,91 @@ Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 
     }
 }
 
+Describe 'Get-PremiumSuiteSet / Test-IsPremiumSuite (deep-review bonus 4, decision D1)' {
+    # D1: M365SkuData.json's premiumSuites array must stay Enterprise-only -- it feeds
+    # Get-TenantFamilyInfo's Enterprise/Business/Mixed classification, and a Business
+    # partnumber landing in it would misclassify every Business-family tenant as
+    # Enterprise. 025-NonHumanPremium and 080-FrontlinePipeline each hardcoded their own
+    # literal SPE_E3/SPE_E5/.../SPB/O365_BUSINESS_PREMIUM list (drifting from each other
+    # and from the JSON, and never resolving no-Teams/EEA/HUB alias spellings). This
+    # helper pair is the single source of truth: the canonical Enterprise set always
+    # comes from SkuData.PremiumSuites; Business Premium (SPB) / Business Standard
+    # (O365_BUSINESS_PREMIUM -- confusingly named String ID, verified against Microsoft
+    # Learn's licensing-service-plan-reference 2026-07-19: SPB = "Microsoft 365 Business
+    # Premium", O365_BUSINESS_PREMIUM = "Microsoft 365 Business Standard") are added ONLY
+    # via the -IncludeBusinessFamily switch, never the JSON list itself.
+    BeforeAll {
+        $repoRoot = Split-Path $PSScriptRoot -Parent
+        $script:psSkuData = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
+    }
+
+    It 'Drift guard: M365SkuData.json premiumSuites never gains a Business-family partnumber (D1)' {
+        $script:psSkuData.PremiumSuites | Should -Not -Contain 'SPB'
+        $script:psSkuData.PremiumSuites | Should -Not -Contain 'O365_BUSINESS_PREMIUM'
+    }
+
+    It 'Returns a HashSet[string] containing the JSON premiumSuites entries by default' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData
+        ($set -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
+        $set.Contains('SPE_E3') | Should -BeTrue
+        $set.Contains('ENTERPRISEPACK') | Should -BeTrue
+    }
+
+    It 'Excludes Business-family SKUs without -IncludeBusinessFamily' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData
+        $set.Contains('SPB') | Should -BeFalse
+        $set.Contains('O365_BUSINESS_PREMIUM') | Should -BeFalse
+    }
+
+    It 'Adds SPB and O365_BUSINESS_PREMIUM only when -IncludeBusinessFamily is passed' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData -IncludeBusinessFamily
+        $set.Contains('SPB') | Should -BeTrue
+        $set.Contains('O365_BUSINESS_PREMIUM') | Should -BeTrue
+    }
+
+    It 'Still contains the Enterprise entries when -IncludeBusinessFamily is passed (additive, not a replacement)' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData -IncludeBusinessFamily
+        $set.Contains('SPE_E5') | Should -BeTrue
+    }
+
+    It 'Test-IsPremiumSuite matches a canonical Enterprise SKU directly' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData
+        Test-IsPremiumSuite -Sku 'SPE_E3' -Set $set -SkuData $script:psSkuData | Should -BeTrue
+    }
+
+    It 'Test-IsPremiumSuite resolves a no-Teams alias spelling to its canonical Enterprise base (Microsoft_365_E3_(no_Teams) -> SPE_E3)' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData
+        Test-IsPremiumSuite -Sku 'Microsoft_365_E3_(no_Teams)' -Set $set -SkuData $script:psSkuData | Should -BeTrue
+    }
+
+    It 'Test-IsPremiumSuite resolves the >=500-seat HUB no-Teams M3 spelling to its Enterprise canonical base' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData
+        Test-IsPremiumSuite -Sku 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB' -Set $set -SkuData $script:psSkuData | Should -BeTrue
+    }
+
+    It 'Test-IsPremiumSuite resolves the no-Teams Business Premium alias spelling only when the set includes the Business family' {
+        $bizSet = Get-PremiumSuiteSet -SkuData $script:psSkuData -IncludeBusinessFamily
+        Test-IsPremiumSuite -Sku 'Microsoft_365_Business_Premium_(no_Teams)' -Set $bizSet -SkuData $script:psSkuData | Should -BeTrue
+
+        $entOnlySet = Get-PremiumSuiteSet -SkuData $script:psSkuData
+        Test-IsPremiumSuite -Sku 'Microsoft_365_Business_Premium_(no_Teams)' -Set $entOnlySet -SkuData $script:psSkuData | Should -BeFalse
+    }
+
+    It 'Test-IsPremiumSuite returns false for an unrelated SKU with no alias entry' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData -IncludeBusinessFamily
+        Test-IsPremiumSuite -Sku 'FLOW_FREE' -Set $set -SkuData $script:psSkuData | Should -BeFalse
+    }
+
+    It 'Test-IsPremiumSuite tolerates a null/empty Sku or a null Set without throwing' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData
+        { Test-IsPremiumSuite -Sku $null -Set $set -SkuData $script:psSkuData } | Should -Not -Throw
+        Test-IsPremiumSuite -Sku $null -Set $set -SkuData $script:psSkuData | Should -BeFalse
+        Test-IsPremiumSuite -Sku '' -Set $set -SkuData $script:psSkuData | Should -BeFalse
+        { Test-IsPremiumSuite -Sku 'SPE_E3' -Set $null -SkuData $script:psSkuData } | Should -Not -Throw
+        Test-IsPremiumSuite -Sku 'SPE_E3' -Set $null -SkuData $script:psSkuData | Should -BeFalse
+    }
+}
+
 Describe 'Get-CombinedArbitrageSeats (CodeRabbit DRY finding, PR #53 -- single source of truth for 080/195/279)' {
     It 'Returns the tenant value when present and non-null' {
         Get-CombinedArbitrageSeats -Tenant @{ CombinedArbitrageSeats = 50 } | Should -Be 50
@@ -2273,5 +2406,26 @@ Describe 'Invoke-GraphWithRetry -- LastAttemptStopwatch tracks the MOST RECENT a
     It 'Leaves LastAttemptStopwatch as a no-op when the caller omits it (default $null, every other call site unaffected)' {
         Mock Invoke-MgGraphRequest -ModuleName Helpers { @{ value = @() } }
         { Invoke-GraphWithRetry -Method GET -Uri 'https://graph.microsoft.com/v1.0/x' } | Should -Not -Throw
+    }
+}
+
+Describe 'PR-2 Task 18 -- Initialize-SkuData E3Suites completions (DR-020a)' {
+    BeforeAll {
+        $repoRoot = Split-Path $PSScriptRoot -Parent
+        $script:t18Sku = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
+    }
+
+    It 'E3Suites contains the EEA Unattended and HUB M3 spellings' {
+        foreach ($spelling in @('Microsoft_365_E3_EEA_(no_Teams)_Unattended_License',
+                                'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB')) {
+            $script:t18Sku.E3Suites | Should -Contain $spelling
+        }
+    }
+
+    It 'E3Suites does NOT contain Microsoft_365_E3_Extra_Features (adversarial-review HIGH: Learn shows it is an add-on with no Office/Exchange/Teams service plan, not an E3 base)' {
+        # 082 unions E3Suites into its desktop-entitling exclusion set and 085 picks
+        # $hasE3 from it order-dependently -- listing this unpriced add-on as an E3 base
+        # created a compliance false-negative and a savings-suppression risk.
+        $script:t18Sku.E3Suites | Should -Not -Contain 'Microsoft_365_E3_Extra_Features'
     }
 }

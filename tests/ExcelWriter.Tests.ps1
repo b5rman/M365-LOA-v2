@@ -213,6 +213,55 @@ Describe 'Sub-tier row guard condition (unit-level, no Excel I/O)' {
     }
 }
 
+Describe 'Export-LicenseOptimizationXlsx neutralizes leading-= formula injection (DR-008)' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        $ctx = New-MinimalUserContext
+        # A crafted Entra display name is exactly the injection vector DR-008 flags --
+        # Export-Excel's row-object path stores any string cell starting with '=' as a
+        # LIVE formula (unconditionally, no parameter gates it -- verified by reading
+        # ImportExcel 7.8.10's Public/Export-Excel.ps1 source before writing this test).
+        $ctx.DisplayName = '=2+2'
+        $rec = [Recommendation]::new()
+        $rec.Tag = 'DORMANT'
+        $rec.Text = 'DORMANT - no sign-in beyond threshold'
+        $rec.Category = 'Dormant'
+        $rec.Savings = 100.00
+        $rec.Tier = 1
+        $rec.Priority = 40
+        $rec.Confidence = 'High'
+        $userRow = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 432; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 100; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-formula-injection-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $script:xlOut = Export-LicenseOptimizationXlsx -UserRows @($userRow) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260719_000000'
+    }
+
+    It 'Stores the crafted Display Name as literal text on the User Report sheet, not an evaluated formula' {
+        # Reopen via Import-Excel (not raw EPPlus) per the repo's own house convention for
+        # this class of test (ExcelWriter.Tests.ps1's other Describe blocks) -- Import-Excel
+        # would return the NUMBER 4 if '=2+2' had leaked into a live Excel formula and been
+        # evaluated; it returns the literal string when the cell carries no Formula at all.
+        $rows = @(Import-Excel -Path $script:xlOut -WorksheetName 'User Report')
+        $rows[0].'Display Name' | Should -Be "'=2+2"
+        $pkg = Open-ExcelPackage -Path $script:xlOut
+        $ws = $pkg.Workbook.Worksheets['User Report']
+        $colIdx = 1..$ws.Dimension.End.Column | Where-Object { $ws.Cells[1, $_].Text -eq 'Display Name' }
+        $ws.Cells[2, $colIdx].Formula | Should -BeNullOrEmpty -Because 'the cell must carry no live Formula at all'
+        $pkg.Dispose()
+    }
+
+    It 'Also neutralizes the same crafted Display Name on the Dormant category tab' {
+        $rows = @(Import-Excel -Path $script:xlOut -WorksheetName 'Dormant')
+        $rows | Should -Not -BeNullOrEmpty
+        $rows[0].'Display Name' | Should -Be "'=2+2" -Because 'the category-tab export site is an independent Export-Excel call that must be sanitized too'
+    }
+}
+
 Describe 'Review 2026-07 -- all-No-Findings tenant does not crash the workbook (fixed)' -Skip:(-not $script:hasImportExcel) {
     # Found during review 2026-07-06 test-writing: a tenant where EVERY UserRow is
     # 'No Findings' (a fully-optimized customer, or a small clean tenant with zero
@@ -268,5 +317,20 @@ Describe 'Review 2026-07 -- all-No-Findings tenant does not crash the workbook (
         # cleanly, not skipped by the same $null-collapse crash class as $recPivot.
         $pkg.Workbook.Worksheets['Intensity Analysis'] | Should -BeNullOrEmpty
         $pkg.Dispose()
+    }
+}
+
+Describe 'cubic PR #95 P1 -- ExcelWriter resolves ConvertTo-XlsxSafeRows standalone' {
+    It 'A fresh session importing ONLY ExcelWriter.psm1 (the M365-MakeXLS.ps1 shape) can resolve ConvertTo-XlsxSafeRows' {
+        # M365-MakeXLS.ps1 imports ExcelWriter alone; the DR-008 sanitizer lives in
+        # Helpers.psm1, so without a dependency guard every Export-Excel call site
+        # would throw CommandNotFound in the standalone regeneration path. Spawn a
+        # clean pwsh so the parent test session's Helpers import cannot mask it.
+        # Probe resolution from INSIDE ExcelWriter's module scope -- that is where the
+        # sanitized Export-Excel call sites execute, and where the nested Helpers
+        # import (deliberately not -Global) makes the command visible.
+        $modPath = (Resolve-Path "$PSScriptRoot\..\modules\ExcelWriter.psm1").Path
+        $probe = pwsh -NoProfile -NonInteractive -Command "Import-Module '$modPath' -Force -DisableNameChecking -WarningAction SilentlyContinue; & (Get-Module ExcelWriter) { [bool](Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue) }"
+        $probe | Should -Contain 'True'
     }
 }

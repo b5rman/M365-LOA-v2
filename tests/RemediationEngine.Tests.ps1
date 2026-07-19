@@ -402,12 +402,13 @@ Describe 'Build-RemediationPlan -- unassigned pool package' {
         $script:actionData2 = Import-RemediationActions -Path $script:actionsPath
         $script:cfg2 = @{ HourlyRateEUR = [decimal]125 }
         function script:New-SkuRow {
-            param($Part, $Friendly, $Avail, $Price, $AppliesTo = 'User', $Lifecycle = '', $Status = 'Enabled')
+            param($Part, $Friendly, $Avail, $Price, $AppliesTo = 'User', $Lifecycle = '', $Status = 'Enabled', $CapabilityStatus = $null)
             [PSCustomObject]@{
                 'SkuPartNumber' = $Part; 'Friendly Name' = $Friendly; 'AppliesTo' = $AppliesTo
                 'Total' = 100; 'ConsumedUnits' = (100 - $Avail); 'Available' = $Avail
                 'Monthly Unit Price (EUR)' = $Price
                 'Next Lifecycle Date' = $Lifecycle; 'Subscription Status' = $Status; 'Is Trial' = 'False'
+                'CapabilityStatus' = $CapabilityStatus
             }
         }
     }
@@ -458,6 +459,34 @@ Describe 'Build-RemediationPlan -- unassigned pool package' {
         $sku = @( (New-SkuRow 'SPE_E3' 'Microsoft 365 E3' -3 '33.10') )
         $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2
         @(($plan.Phases | Where-Object Number -eq 1).Packages) | Should -BeNullOrEmpty
+    }
+
+    It 'Excludes a Suspended CapabilityStatus SKU from the pool even with Available seats (DR-007)' {
+        $sku = @( (New-SkuRow 'SPE_E3' 'Microsoft 365 E3' 5 '33.10' 'User' '' 'Enabled' 'Suspended') )
+        $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2
+        @(($plan.Phases | Where-Object Number -eq 1).Packages) | Should -BeNullOrEmpty
+    }
+
+    It 'Excludes a LockedOut CapabilityStatus SKU from the pool (DR-007)' {
+        $sku = @( (New-SkuRow 'SPE_E3' 'Microsoft 365 E3' 5 '33.10' 'User' '' 'Enabled' 'LockedOut') )
+        $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2
+        @(($plan.Phases | Where-Object Number -eq 1).Packages) | Should -BeNullOrEmpty
+    }
+
+    It 'Includes a row lacking a CapabilityStatus value (back-compat for a trimmed CSV, DR-007)' {
+        $sku = @( (New-SkuRow 'SPE_E3' 'Microsoft 365 E3' 5 '33.10') )
+        $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2
+        $pool = ($plan.Phases | Where-Object Number -eq 1).Packages | Where-Object { $_.Tags -contains 'UNASSIGNED_POOL' }
+        $pool | Should -Not -BeNullOrEmpty
+        $pool.SavingsEUR | Should -Be ([decimal](5 * 33.10 * 12))
+    }
+
+    It 'Includes an explicitly Enabled CapabilityStatus SKU in the pool (DR-007)' {
+        $sku = @( (New-SkuRow 'SPE_E3' 'Microsoft 365 E3' 5 '33.10' 'User' '' 'Enabled' 'Enabled') )
+        $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2
+        $pool = ($plan.Phases | Where-Object Number -eq 1).Packages | Where-Object { $_.Tags -contains 'UNASSIGNED_POOL' }
+        $pool | Should -Not -BeNullOrEmpty
+        $pool.SavingsEUR | Should -Be ([decimal](5 * 33.10 * 12))
     }
 }
 

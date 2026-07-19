@@ -433,6 +433,114 @@ Describe 'Scenario evaluation -- 025-NonHumanPremium' {
             $rec.Confidence | Should -Be 'High'
         }
     }
+
+    Context 'Deep-review DR-009/bonus 4 -- alias-resolved premium-suite membership (Get-PremiumSuiteSet)' {
+        It 'Fires for a shared mailbox holding the no-Teams M365 E3 spelling (already a direct JSON premiumSuites entry)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'sharedprem-noteams-e3@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.SkuList = @('Microsoft_365_E3_(no_Teams)')
+            $price = Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)'
+            $ctx.MonthlyCost = $price; $ctx.AnnualCost = [math]::Round($price * 12, 2)
+            $results = Invoke-Scenarios -Scenarios @($script:scenario025) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_E3_(no_Teams)')))
+        }
+
+        It 'Fires for a shared mailbox holding the EEA no-Teams M5 spelling (already a direct JSON premiumSuites entry)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'sharedprem-noteams-m5@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.SkuList = @('O365_w/o_Teams_Bundle_M5')
+            $price = Get-SkuMonthlyPrice 'O365_w/o_Teams_Bundle_M5'
+            $ctx.MonthlyCost = $price; $ctx.AnnualCost = [math]::Round($price * 12, 2)
+            $results = Invoke-Scenarios -Scenarios @($script:scenario025) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'O365_w/o_Teams_Bundle_M5')))
+        }
+
+        It 'Fires for a shared mailbox holding SPB (Business Premium) -- only reachable via -IncludeBusinessFamily, new coverage' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'sharedprem-spb@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.SkuList = @('SPB')
+            $price = Get-SkuMonthlyPrice 'SPB'
+            $ctx.MonthlyCost = $price; $ctx.AnnualCost = [math]::Round($price * 12, 2)
+            $results = Invoke-Scenarios -Scenarios @($script:scenario025) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPB')))
+        }
+
+        It 'Fires for a shared mailbox holding the no-Teams Business Premium alias spelling (alias hop to SPB, plus -IncludeBusinessFamily)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'sharedprem-spb-noteams@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.SkuList = @('Microsoft_365_Business_Premium_(no_Teams)')
+            $price = Get-SkuMonthlyPrice 'Microsoft_365_Business_Premium_(no_Teams)'
+            $ctx.MonthlyCost = $price; $ctx.AnnualCost = [math]::Round($price * 12, 2)
+            $results = Invoke-Scenarios -Scenarios @($script:scenario025) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Business_Premium_(no_Teams)')))
+        }
+
+        It 'Still fires for the plain SPE_E3 regression case (byte-stability, unrelated to the helper swap)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'sharedprem-spe-e3@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.MonthlyCost = Get-SkuMonthlyPrice 'SPE_E3'
+            $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+            $results = Invoke-Scenarios -Scenarios @($script:scenario025) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Still fires for SPE_E3_RPA1 (explicit non-JSON extra, Learn-verified as a full E3-equivalent unattended suite)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'sharedprem-rpa1@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.SkuList = @('SPE_E3_RPA1')
+            $price = Get-SkuMonthlyPrice 'SPE_E3_RPA1'
+            $ctx.MonthlyCost = $price; $ctx.AnnualCost = [math]::Round($price * 12, 2)
+            $results = Invoke-Scenarios -Scenarios @($script:scenario025) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPE_E3_RPA1')))
+        }
+
+        It 'Does NOT fire on Microsoft_365_E3_Extra_Features alone (dropped: Learn shows it is an add-on with no Exchange entitlement, not a premium suite)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'sharedprem-extra-features@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.SkuList = @('Microsoft_365_E3_Extra_Features')
+            $ctx.MonthlyCost = 0; $ctx.AnnualCost = 0
+            $results = Invoke-Scenarios -Scenarios @($script:scenario025) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Other-priced-SKU disclosure keys off the actually-matched premium suite SET, not just the first match -- two co-held premium suites are never named as "other" priced licenses' {
+            # Regression guard for the $otherPricedSkus -notin $matchedPremium swap: when
+            # a second held SKU is ALSO premium-suite-eligible (SPB, only reachable via
+            # -IncludeBusinessFamily), it must be excluded from the "other priced
+            # license(s)" disclosure the same way the primary match is -- a bug that
+            # excluded only $ctx.SkuList[0] would wrongly surface SPB as an "other" SKU.
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'sharedprem-two-suites@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.SkuList = @('SPE_E3', 'SPB')
+            $ctx.MonthlyCost = (Get-SkuMonthlyPrice 'SPE_E3') + (Get-SkuMonthlyPrice 'SPB')
+            $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+            $results = Invoke-Scenarios -Scenarios @($script:scenario025) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPE_E3')))
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPB')))
+            $rec.Text | Should -Not -Match 'assumes the account''s other priced license'
+        }
+    }
 }
 
 # ============================================================
@@ -1702,6 +1810,66 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'verify current archive size is under 50 GB'
     }
+
+    Context 'Deep-review DR-020e/bonus 4 -- alias-resolved premium-suite membership incl. Business Premium (Get-PremiumSuiteSet)' {
+        It 'Fires FRONTLINE for an SPB (Business Premium) frontline shape -- previously silently dead, new coverage' {
+            # Before this fix, $tenant.SkuData.PremiumSuites (the real JSON, always present
+            # in a live run) was read directly and is Enterprise-only by design -- SPB never
+            # matched despite this scenario's own now-removed fallback list naming it. Only
+            # -IncludeBusinessFamily makes it reachable.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPB')
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $false
+            $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPB')))
+        }
+
+        It 'Recognizes a HUB-spelling Microsoft 365 E3 EEA (no Teams) alias via the PlanCapabilityAliases hop (membership proven via the price-independent multi-PC GUARD2 path)' {
+            # This HUB partnumber is confirmed on Microsoft Learn (2026-07-19) but carries
+            # no M365SkuPricing.csv row, so the price-dependent Standard F3/F1 branch can't
+            # distinguish "membership failed" from "unpriced, correctly no savings". GUARD2
+            # (2+ desktop activations) fires on membership alone, independent of price --
+            # a non-null FRONTLINE_BLOCKED naming the resolved friendly name proves the
+            # alias hop matched.
+            $hubSku = 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB'
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($hubSku)
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $tenant = New-TestTenantContext
+            $tenant.Lookups.Activations = @{
+                ($ctx.UPN) = @(
+                    [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps'; 'Windows' = '2'; 'Mac' = '0' }
+                )
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $tenant
+            $blocked = $results | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' }
+            $blocked | Should -Not -BeNullOrEmpty
+            $blocked.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName $hubSku)))
+        }
+
+        It 'Does NOT fire on Microsoft_365_E3_Extra_Features alone (dropped: Learn shows it is an add-on with no Exchange entitlement, not a premium suite)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_365_E3_Extra_Features')
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $script:tenant
+            $results.Count | Should -Be 0
+        }
+    }
 }
 
 # ============================================================
@@ -2853,6 +3021,40 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
         $r | Should -Not -BeNullOrEmpty -Because 'BIZ_DOWNGRADE must actually fire (not BIZ_BASIC_REVIEW) for the wording assertions below to mean anything'
         $r.Text | Should -BeLike '*cost-reduction route*'
         $r.Text | Should -BeLike '*compliance route*'
+    }
+
+    Context 'Deep-review DR-020e follow-up -- defers to 080-FrontlinePipeline once Business Standard became reachable there' {
+        BeforeAll {
+            $script:scenario080for145 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        }
+
+        It 'Does not double-claim the same O365_BUSINESS_PREMIUM seat: 080 fires FRONTLINE first, 145 defers (chained Invoke-Scenarios call)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $false
+            $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario080for145, $script:scenario145) -Context $ctx -TenantContext $script:tenant
+            $front = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+            $front | Should -Not -BeNullOrEmpty -Because 'FRONTLINE must actually fire for the deference test below to prove anything'
+            $front.Savings | Should -BeGreaterThan 0
+            ($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Still fires standalone when FRONTLINE did not fire (regression -- deference is not a blanket suppression)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario145) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeGreaterThan 0
+        }
     }
 }
 
@@ -4794,11 +4996,38 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $rec.Text | Should -Not -Match 'compliance add-ons'
     }
 
-    # NOTE (RC4): the finding also cited a false-BLOCKED case for a Business Standard
-    # (O365_BUSINESS_PREMIUM) holder, but that suite is NOT in the live SkuData.PremiumSuites 080
-    # fires on (only 080's unused hardcoded fallback list contains it) -- Business Standard web-only
-    # users are handled by 145-BusinessDowngrade, not the frontline path. The reachable defect is the
-    # O365-enterprise-family (ENTERPRISEPACK) CA over-net above.
+    # NOTE (RC4, UPDATED by deep-review DR-020e/bonus 4, 2026-07-19): at RC4 time,
+    # O365_BUSINESS_PREMIUM (Business Standard) was NOT reachable here at all -- the live
+    # SkuData.PremiumSuites is Enterprise-only, and 080's own hardcoded fallback list (the
+    # only place naming it) was dead code whenever $tenant.SkuData was populated (always
+    # true in production). Get-PremiumSuiteSet -IncludeBusinessFamily now makes it
+    # reachable, so the RC4-era false-BLOCKED CA/MDO-over-net concern is checked directly
+    # below rather than deferred as unreachable: O365_BUSINESS_PREMIUM's own SuiteIncludes
+    # (M365SkuData.json) carries neither AAD_PREMIUM nor ATP_ENTERPRISE, so the RC4 netting
+    # gate (`$rescueSuiteIncludes -contains 'AAD_PREMIUM'/'ATP_ENTERPRISE'`) correctly stays
+    # closed -- no false netting. 145-BusinessDowngrade now defers to FRONTLINE/
+    # FRONTLINE_RESCUE/FRONTLINE_BLOCKED (see its own Describe block) so the two scenarios
+    # cannot both independently propose a downgrade off the same Business Standard seat.
+
+    It 'DR-020e: O365_BUSINESS_PREMIUM (Business Standard) archive-path RESCUE does not falsely net CA/MDO (its SuiteIncludes bundles neither)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.CaPolicies = 'Require MFA'; $ctx.MdoCoverageNonBuiltIn = $true
+        [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM'); [void]$ctx.EffectiveSkuSet.Add('ATP_ENTERPRISE')
+        $bizTenant = New-TestTenantContext; $bizTenant.TenantFamily = 'Business'; $bizTenant.CombinedArbitrageSeats = 50
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $bizTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $cur = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'; $rescue = Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS'
+        $rec.Savings | Should -Be ([math]::Round(($cur - $rescue) * 12, 2))
+        $rec.Text | Should -Not -Match 'compliance add-ons'
+    }
 
     It 'RC4 RESCUE byte-stability: M365 E3 (SPE_E3) in CA+MDO scope still nets both legs' {
         $ctx = New-BaseUserContext
@@ -12619,6 +12848,221 @@ Describe 'RC6 -- 090-TeamsUnbundling PSTN evidence on Teams-Phone-bearing suites
     }
 }
 
+Describe 'PR-2 Task 17 -- 090-TeamsUnbundling DR-020b trigger-list additions' {
+    BeforeAll {
+        $script:t17s090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:t17Tenant = New-TestTenantContext
+    }
+
+    It 'Fires for SMB_BUSINESS_ESSENTIALS (Business Basic prepaid legacy) with the Business Basic EEA (no Teams) delta' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SMB_BUSINESS_ESSENTIALS')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:t17s090) -Context $ctx -TenantContext $script:t17Tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'TEAMS_UNBUNDLING'
+        $results[0].Text | Should -Match 'Microsoft 365 Business Basic EEA \(no Teams\)'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'SMB_BUSINESS_ESSENTIALS') - (Get-SkuMonthlyPrice 'Microsoft_365_Business_Basic_EEA_(no_Teams)')) * 12, 2)
+        $results[0].Savings | Should -Be $expected
+    }
+
+    It 'Maps SMB_BUSINESS_PREMIUM to Business STANDARD (no Teams) -- Learn names it "Business Standard - Prepaid Legacy", never Business Premium' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SMB_BUSINESS_PREMIUM')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:t17s090) -Context $ctx -TenantContext $script:t17Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Microsoft 365 Business Standard \(no Teams\)'
+        $results[0].Text | Should -Not -Match 'Business Premium \(no Teams\)'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'SMB_BUSINESS_PREMIUM') - (Get-SkuMonthlyPrice 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS')) * 12, 2)
+        $results[0].Savings | Should -Be $expected
+    }
+
+    It 'Fires for M365_F1 (base spelling, previously only M365_F1_COMM) with the F1 EEA (no Teams) delta' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_F1')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:t17s090) -Context $ctx -TenantContext $script:t17Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Microsoft 365 F1 EEA \(no Teams\)'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'M365_F1') - (Get-SkuMonthlyPrice 'Microsoft_365_F1_EEA_(no_Teams)')) * 12, 2)
+        $results[0].Savings | Should -Be $expected
+    }
+
+    It 'SPE_E5_NOPSTNCONF: variant-preserving target (no-Teams WITHOUT Audio Conferencing, RC4 class) plus the PSTN caveat when call records are unavailable' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5_NOPSTNCONF')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:t17s090) -Context $ctx -TenantContext $script:t17Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Microsoft 365 E5 EEA \(no Teams\) without Audio Conferencing'
+        $results[0].Text | Should -Match 'Teams Phone'
+        $results[0].Text | Should -Match 'verify'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E5_NOPSTNCONF') - (Get-SkuMonthlyPrice 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing')) * 12, 2)
+        $results[0].Savings | Should -Be $expected
+    }
+
+    It 'SPE_E5_NOPSTNCONF is suppressed when the authoritative PSTN log shows real usage (phone line must not be stripped)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5_NOPSTNCONF')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4 } }
+        $results = Invoke-Scenarios -Scenarios @($script:t17s090) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'SPE_E5_CALLINGMINUTES: fires the savings-0 informational branch (no no-Teams-with-Calling-Minutes variant exists) with the PSTN caveat' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5_CALLINGMINUTES')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:t17s090) -Context $ctx -TenantContext $script:t17Tenant
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -Be 0
+        $results[0].Text | Should -Match 'Teams Phone'
+        $results[0].Text | Should -Match 'verify'
+    }
+
+    It 'M365_BUSINESS_BASIC stays OUT of the trigger list -- it is not a Learn string ID (Business Basic = O365_BUSINESS_ESSENTIALS / SMB_BUSINESS_ESSENTIALS)' {
+        # Comments may explain the exclusion; only CODE lines must stay free of the literal.
+        $codeLines = Get-Content "$script:scenarioDir\090-TeamsUnbundling.ps1" |
+            Where-Object { $_.TrimStart() -notlike '#*' }
+        ($codeLines -join "`n") | Should -Not -Match 'M365_BUSINESS_BASIC'
+    }
+}
+
+Describe 'PR-2 Task 18 -- SKU trigger-list completions (DR-020a/c/d, DR-010)' {
+    BeforeAll {
+        $script:t18s232 = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }
+        $script:t18s230 = $script:allScenarios | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
+        $script:t18s250 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $script:t18Tenant = New-TestTenantContext
+    }
+
+    It 'DR-020c: 232 Intune Suite E3/EMS leg fires for the E3 EEA Unattended / HUB M3 spellings' {
+        foreach ($e3Spelling in @('Microsoft_365_E3_EEA_(no_Teams)_Unattended_License',
+                                  'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB')) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($e3Spelling, 'INTUNE_SUITE')
+            $results = & $script:t18s232.Evaluate $ctx @{} $script:t18Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+            $r.Count | Should -Be 1 -Because "$e3Spelling is an M365 E3-family spelling whose 2026 packaging includes Intune Plan 2"
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+        }
+    }
+
+    It 'Adversarial-review HIGH: 232 does NOT claim Intune Plan 2 coverage for Microsoft_365_E3_Extra_Features (add-on only -- Avatars/Clipchamp/Loop/Universal Print/Autopatch, no Intune service plan per Learn)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E3_Extra_Features', 'INTUNE_SUITE')
+        $results = & $script:t18s232.Evaluate $ctx @{} $script:t18Tenant
+        @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' }).Count | Should -Be 0
+    }
+
+    It 'Adversarial-review HIGH: an Extra Features + SPE_E3 co-hold no longer lets the unpriced add-on steal 090''s match -- the REAL E3 no-Teams savings finding fires' {
+        # Pre-existing 090 entry: Microsoft_365_E3_Extra_Features sat in $teamsBundledSkus
+        # (mapped to the E3 no-Teams target) despite bundling NO TEAMS1 per Learn
+        # (f5b15d67: Avatars/Bing Chat Enterprise/Clipchamp/Loop/Universal Print/Autopatch).
+        # Because 090 evaluates only the FIRST matched SkuList entry, the unpriced add-on
+        # ahead of a genuine E3 forced the Savings=0 branch -- suppressing the real priced
+        # finding for exactly the co-hold shape every EA "Original" customer has.
+        $t090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E3_Extra_Features', 'SPE_E3')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($t090) -Context $ctx -TenantContext $script:t18Tenant
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -BeGreaterThan 0
+        $results[0].Text | Should -Match 'Microsoft 365 E3 \(no Teams\)'
+    }
+
+    It 'DR-020d: 230 recognizes O365_w/o_Teams_Bundle_M5 (M365 E5 EEA no Teams) and its HUB spelling as full-security-stack suites' {
+        foreach ($e5Spelling in @('O365_w/o_Teams_Bundle_M5', 'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB')) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($e5Spelling, 'ATP_ENTERPRISE')
+            $ctx.AnnualCost = 900
+            $results = Invoke-Scenarios -Scenarios @($script:t18s230) -Context $ctx -TenantContext $script:t18Tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
+            $rec.Count | Should -Be 1 -Because "$e5Spelling aliases to SPE_E5 and carries the full E5 security stack"
+            $rec[0].Savings | Should -BeGreaterThan 0
+        }
+    }
+
+    It 'DR-010: 250 fires for the audio-conf-bearing no-Teams E5 spellings (informational branch on the zero/unpriced delta)' {
+        foreach ($e5Spelling in @('Microsoft_365_E5_(no_Teams)', 'O365_w/o_Teams_Bundle_M5',
+                                  'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes')) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($e5Spelling)
+            $results = Invoke-Scenarios -Scenarios @($script:t18s250) -Context $ctx -TenantContext $script:t18Tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })
+            $rec.Count | Should -Be 1 -Because "$e5Spelling bundles MCOMEETADV (Audio Conferencing) per its Learn service-plan list"
+            # Current pricing: the no-Teams bases and their without-AC twin are identically
+            # priced (53.25), and the with-Calling-Minutes twin target does not exist, so
+            # all three take the informational savings-0 branch -- never an invented delta.
+            $rec[0].Savings | Should -Be 0
+            $rec[0].Text | Should -Match 'Audio Conferencing'
+            # Adversarial-review MEDIUM: an unpriced held SKU (the with-Calling-Minutes
+            # spelling has no pricing row) must OMIT the price parenthetical, never render
+            # a factually false "(EUR 0.00/mo)" -- the 232/180 price-guard convention.
+            $rec[0].Text | Should -Not -Match '0[.,]00'
+        }
+    }
+
+    It 'DR-010: 180 maps no-Teams E5 bases to their own without-Audio-Conferencing twin, never to SPE_E5_NOPSTNCONF (RC4 class)' {
+        # Source-invariant pin: with today's identical prices the swap delta is zero, so the
+        # scenario correctly emits nothing for these bases -- the map itself is what must
+        # not regress onto a with-Teams target if prices ever diverge.
+        $src = Get-Content "$script:scenarioDir\180-E5VoiceShelfware.ps1" -Raw
+        $src | Should -Match ([regex]::Escape("'Microsoft_365_E5_(no_Teams)'"))
+        $src | Should -Match ([regex]::Escape("'O365_w/o_Teams_Bundle_M5'"))
+        $src | Should -Match ([regex]::Escape("Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing"))
+        $src | Should -Not -Match ([regex]::Escape("'Microsoft_365_E5_(no_Teams)'") + "\s*=\s*" + [regex]::Escape("'SPE_E5_NOPSTNCONF'"))
+        $src | Should -Not -Match ([regex]::Escape("'O365_w/o_Teams_Bundle_M5'") + "\s*=\s*" + [regex]::Escape("'SPE_E5_NOPSTNCONF'"))
+        # The with-Calling-Minutes spelling joins the trigger list but must have NO map
+        # entry (no no-Teams-with-Calling-Minutes variant exists to point at).
+        $src | Should -Match ([regex]::Escape("Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes"))
+        $src | Should -Not -Match ([regex]::Escape("'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes'") + "\s*=")
+    }
+
+    It 'cubic PR #95 P2: 250 prefers a MAPPED E5 SKU when the unmapped with-Calling-Minutes spelling sits first in SkuList (dual-E5 co-hold)' {
+        # First-match order dependence (same class as the Extra Features HIGH): the
+        # unmapped informational SKU ahead of a genuinely downgradable SPE_E5 must not
+        # degrade the whole assessment to the savings-0 branch.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes', 'SPE_E5')
+        $results = Invoke-Scenarios -Scenarios @($script:t18s250) -Context $ctx -TenantContext $script:t18Tenant
+        $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -BeGreaterThan 0 -Because 'the mappable SPE_E5 -> SPE_E5_NOPSTNCONF delta must win over the unmapped spelling'
+        $rec[0].Text | Should -Match 'without Audio Conferencing'
+    }
+
+    It 'cubic PR #95 P2 (same class): 180 prefers a MAPPED E5 SKU over the unmapped with-Calling-Minutes spelling instead of returning nothing' {
+        $t180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes', 'SPE_E5')
+        $results = Invoke-Scenarios -Scenarios @($t180) -Context $ctx -TenantContext $script:t18Tenant
+        $rec = @($results | Where-Object { $_.Tag -eq 'E5_VOICE' })
+        $rec.Count | Should -Be 1 -Because 'the co-held mappable SPE_E5 must not be silently suppressed by the unmapped first match'
+        $rec[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'DR-010: 180 still emits nothing for a no-Teams E5 base while the without-AC twin is identically priced (no zero-savings noise)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E5_(no_Teams)')
+        $results = Invoke-Scenarios -Scenarios @($script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }) -Context $ctx -TenantContext $script:t18Tenant
+        @($results | Where-Object { $_.Tag -eq 'E5_VOICE' }).Count | Should -Be 0
+    }
+}
+
 Describe 'Batch 2 -- 070-DuplicateDetection EXCHANGEARCHIVE_ADDON alias' {
     BeforeAll {
         $script:b2s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
@@ -15234,19 +15678,19 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             ($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0 -Because '256 must defer once E3_TO_E1 has fired'
         }
         It 'Does NOT defer to 090-TeamsUnbundling when it fired with Savings=0 (savings-aware deference)' {
-            # 090's Savings=0 branch (scenarios/090-TeamsUnbundling.ps1:59-65) fires when the
-            # mapped no-Teams SKU price is missing or the delta is not positive. Verified against
-            # M365SkuPricing.csv (2026-07-05): every no-Teams variant mapped from a suite that is
-            # ALSO in 256's own suite gate is priced with a positive delta, so no single SKU can
-            # drive both 090's Savings=0 branch and 256's suite gate. Microsoft_365_E3_Extra_Features
-            # (the EEA-unbundling-era E3 companion SKU) IS in 090's $teamsBundledSkus but has NO
-            # price row (Get-SkuMonthlyPrice returns 0 -> delta negative -> Savings=0 branch), and
-            # is NOT in 256's suite set. 090 evaluates only the FIRST matched SKU in SkuList order,
-            # so an Extra Features + SPE_E3 co-hold drives 090 down the Savings=0 branch while
-            # 256 keys on the SPE_E3.
+            # 090's Savings=0 branch fires when the held SKU has no no-Teams map entry or the
+            # delta is not positive. SPE_E5_CALLINGMINUTES (PR-2 Task 17) is in 090's
+            # $teamsBundledSkus but deliberately has NO map entry (no no-Teams-with-Calling-
+            # Minutes variant exists -> Savings=0 informational branch), and is NOT in 256's
+            # own suite gate ($e5Suites there = SPE_E5/ENTERPRISEPREMIUM/MICROSOFT365_E5).
+            # 090 evaluates only the FIRST matched SKU in SkuList order, so a Calling-Minutes
+            # + SPE_E3 co-hold drives 090 down the Savings=0 branch while 256 keys on the
+            # SPE_E3. (This test previously used Microsoft_365_E3_Extra_Features, whose 090
+            # trigger entry was removed by the adversarial-review fix -- Learn shows that SKU
+            # bundles no TEAMS1 at all.)
             $scenario090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
             $ctx = New-BaseUserContext
-            $ctx.SkuList = @('Microsoft_365_E3_Extra_Features', 'SPE_E3')
+            $ctx.SkuList = @('SPE_E5_CALLINGMINUTES', 'SPE_E3')
             $ctx.HasTeamsEntitlement = $true
             $ctx.ActiveUser = 'row'
             $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0

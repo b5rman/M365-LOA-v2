@@ -25,7 +25,11 @@
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
-        $e5VoiceSkus = @("SPE_E5","MICROSOFT365_E5","ENTERPRISEPREMIUM")
+        # DR-010 (PR-2 Task 18): the three no-Teams/EEA E5 spellings that still bundle
+        # MCOMEETADV join the trigger list.
+        $e5VoiceSkus = @("SPE_E5","MICROSOFT365_E5","ENTERPRISEPREMIUM",
+                         "Microsoft_365_E5_(no_Teams)","O365_w/o_Teams_Bundle_M5",
+                         "Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes")
         $e5NoVoiceSkus = @("SPE_E5_NOPSTNCONF","ENTERPRISEPREMIUM_NOPSTNCONF")
         $hasE5Voice = @($ctx.SkuList | Where-Object { $_ -in $e5VoiceSkus }).Count -gt 0
         if (-not $hasE5Voice) { return $null }
@@ -40,10 +44,33 @@
         $pstnEvidence = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
         if ($pstnEvidence.HasUsage) { return $null }  # Using voice features (confirmed or proxy)
 
-        $e5Sku = $ctx.SkuList | Where-Object { $_ -in $e5VoiceSkus } | Select-Object -First 1
+        # DR-010: variant-preserving target map (RC4 class). A no-Teams base maps to its
+        # own no-Teams without-Audio-Conferencing twin -- NEVER to SPE_E5_NOPSTNCONF,
+        # which would silently re-bundle Teams. The with-Calling-Minutes spelling has NO
+        # entry on purpose (no no-Teams-with-Calling-Minutes-without-AC variant exists);
+        # its null target keeps the price guard below silent rather than proposing a
+        # swap that would drop the calling plan.
+        $noVoiceMap = @{
+            'ENTERPRISEPREMIUM' = 'ENTERPRISEPREMIUM_NOPSTNCONF'
+            'SPE_E5'            = 'SPE_E5_NOPSTNCONF'
+            'MICROSOFT365_E5'   = 'SPE_E5_NOPSTNCONF'
+            'Microsoft_365_E5_(no_Teams)' = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+            'O365_w/o_Teams_Bundle_M5'    = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        }
+        # cubic PR #95 P2 (same class as 250): on a multi-E5 co-hold, prefer a candidate
+        # with a swap target -- a bare first-match could pick the unmapped
+        # with-Calling-Minutes spelling and silently suppress a real E5 Voice finding.
+        $e5VoiceCandidates = @($ctx.SkuList | Where-Object { $_ -in $e5VoiceSkus })
+        $e5Sku = $e5VoiceCandidates | Where-Object { $noVoiceMap.ContainsKey($_) } | Select-Object -First 1
+        if (-not $e5Sku) { $e5Sku = $e5VoiceCandidates | Select-Object -First 1 }
         $e5Price = Get-SkuMonthlyPrice $e5Sku
-        $noVoiceSku = if ($e5Sku -eq "ENTERPRISEPREMIUM") { "ENTERPRISEPREMIUM_NOPSTNCONF" } else { "SPE_E5_NOPSTNCONF" }
+        $noVoiceSku = if ($noVoiceMap.ContainsKey($e5Sku)) { $noVoiceMap[$e5Sku] } else { $null }
+        # Price guard (repo convention 106/232/026): no target, or an unpriced target,
+        # must not fall through to a delta computed against 0 -- that would book the
+        # base's FULL price as "savings" for a swap target that doesn't exist.
+        if (-not $noVoiceSku) { return $null }
         $noVoicePrice = Get-SkuMonthlyPrice $noVoiceSku
+        if ($noVoicePrice -le 0) { return $null }
         $savings = [math]::Round($e5Price - $noVoicePrice, 2)
         if ($savings -le 0) { return $null }
 

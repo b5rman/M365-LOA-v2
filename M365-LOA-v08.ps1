@@ -176,7 +176,7 @@ $EntraData = Get-EntraData -SkuInventoryData $SkuInventoryData -SkippedWarnings 
 
 # 3e. Compliance posture (DLP policies, sensitivity labels, retention policies)
 $skipComplianceEffective = if ($PSBoundParameters.ContainsKey('SkipCompliance')) { $SkipCompliance } else { $SkipEXO }
-$ComplianceData = Get-CompliancePosture -ConnectionState $ConnectionState -SkipCompliance:$skipComplianceEffective
+$ComplianceData = Get-CompliancePosture -ConnectionState $ConnectionState -SkipCompliance:$skipComplianceEffective -SkippedWarnings $SkippedWarnings
 
 # 3f. PSTN call records (getPstnCalls) -- per-user domestic/international profile for
 # calling-plan rightsizing (106). Non-fatal: a 403 (CallRecords.Read.All not consented)
