@@ -14,6 +14,15 @@
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
+        # Deep-review DR-020e follow-up: 080-FrontlinePipeline now recognizes Business
+        # Premium/Standard as a premium suite via Get-PremiumSuiteSet -IncludeBusinessFamily
+        # (it previously never matched here at all -- see 080's own updated comment), so
+        # both scenarios can independently propose a downgrade off the SAME
+        # O365_BUSINESS_PREMIUM-family license. Joins the established frontline-consumer
+        # deference pattern used by 180/245/250/255/256/270/271 so this account is not
+        # offered two contradictory downgrade targets for the same seat.
+        if ($priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
+            $priorResults.ContainsKey('FRONTLINE_BLOCKED')) { return $null }
         # Suppress if already flagged for removal by Tier 1
         if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
