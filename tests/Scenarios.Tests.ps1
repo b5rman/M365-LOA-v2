@@ -15014,6 +15014,94 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $r[0].Savings | Should -Be $expectedUnclaimed -Because 'must price off the unclaimed SPE_E3 (37.69/mo), not the 070-claimed ENTERPRISEPACK (26.22/mo)'
         }
     }
+
+    Context 'Task 6 -- deep-review 2026-07-19 (DR-014): Plan1/Plan2 routing honesty' {
+        function script:New-T6DowngradeCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.MailboxSizeMB = 1000
+            return $ctx
+        }
+
+        It 'Routes to EXCHANGEENTERPRISE when ArchiveStatus is Active even though HasArchiveMailbox is false (two-field idiom)' {
+            # RC3 two-field idiom (275/205 precedent): ArchiveStatus alone must also route to
+            # Plan 2 -- before this fix, only $ctx.HasArchiveMailbox was checked at :151, so an
+            # archive surfaced only via ArchiveStatus was silently missed and Plan 1 was
+            # recommended for a mailbox whose archive would be stripped by the downgrade.
+            $ctx = New-T6DowngradeCtx
+            $ctx.HasArchiveMailbox = $false
+            $ctx.ArchiveStatus = 'Active'
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -BeLike '*Exchange Online (Plan 2)*'
+        }
+
+        It 'Demotes to Review and discloses the Plan 2 alternative (with both figures) when Exchange Online was not connected this run' {
+            $ctx = New-T6DowngradeCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -BeLike '*NOTE: Exchange Online data was not collected this run*'
+            $r[0].Text | Should -BeLike '*correct downgrade target is Exchange Online Plan 2 instead*'
+            $standardPrice = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+            $plan1Price = $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD']
+            $plan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            $expectedPlan1Save = [math]::Round(($standardPrice - $plan1Price) * 12, 2)
+            $expectedPlan2Save = [math]::Max([decimal]0, [math]::Round(($standardPrice - $plan2Price) * 12, 2))
+            # Savings stays booked at the Plan 1 figure -- the premise (email-only activity)
+            # is Graph-measured and independent of EXO (money/hold policy).
+            $r[0].Savings | Should -Be $expectedPlan1Save
+            $r[0].Text | Should -Match ([regex]::Escape($expectedPlan1Save.ToString('N2')) -replace '\\\.', '[.,]')
+            $r[0].Text | Should -Match ([regex]::Escape($expectedPlan2Save.ToString('N2')) -replace '\\\.', '[.,]')
+        }
+
+        It 'Uses the not-worthwhile wording (no invented delta) when the Plan 2 alternative would be zero/negative, while unverified' {
+            $originalPlan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            try {
+                # Force the Plan 2 delta to exactly zero: EXCHANGEENTERPRISE priced identically
+                # to the held suite means "downgrading to Plan 2 instead" would save nothing.
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+                $ctx = New-T6DowngradeCtx
+                $tenant = New-TestTenantContext
+                $tenant.ExoConnected = $false
+                $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $tenant
+                $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+                $r.Count | Should -Be 1
+                $r[0].Confidence | Should -Be 'Review'
+                $r[0].Text | Should -BeLike '*may not be worthwhile at this price difference*'
+                $r[0].Text | Should -Not -BeLike '*correct downgrade target is Exchange Online Plan 2 instead*'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $originalPlan2Price
+            }
+        }
+
+        It 'Stays Medium confidence with no Plan-2-alternative NOTE when Exchange Online was connected (regression pin)' {
+            $ctx = New-T6DowngradeCtx
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Text | Should -Not -BeLike '*NOTE: Exchange Online data was not collected this run*'
+        }
+
+        It 'Stays unchanged when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+            $ctx = New-T6DowngradeCtx
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Text | Should -Not -BeLike '*NOTE: Exchange Online data was not collected this run*'
+        }
+    }
 }
 
 # ============================================================
