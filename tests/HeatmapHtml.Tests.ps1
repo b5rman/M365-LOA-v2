@@ -1286,3 +1286,61 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide actionMap (guide-refresh Task 2: 
         $offenders | Should -BeNullOrEmpty -Because "these entries previously carried a literal em/en-dash glyph instead of ASCII '--': $($offenders -join ', ')"
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- $_autoTileDesc / tileDefs subtitles (guide-refresh Task 3: stale fixes + coverage completion)' {
+    BeforeAll {
+        $script:heatmapSrc3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapLines3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1"
+        # Scope $_autoTileDesc assertions to the map's own block -- the file also has an
+        # unrelated $categorySkuPattern map (~line 309) using the same 'Label' = 'value'
+        # shape (e.g. 'Cloud PC Review' = '(?i)Windows 365|Cloud PC'), which a whole-file
+        # regex with \s* (matches across newlines) can false-positive-match against.
+        $startIdx = ($script:heatmapLines3 | Select-String -Pattern '^\$_autoTileDesc = @\{').LineNumber[0]
+        $endIdx = -1
+        for ($i = $startIdx; $i -lt $script:heatmapLines3.Count; $i++) {
+            if ($script:heatmapLines3[$i].Trim() -eq '}') { $endIdx = $i; break }
+        }
+        $script:autoTileDescBody = ($script:heatmapLines3[($startIdx - 1)..$endIdx]) -join "`n"
+    }
+
+    It "Fixes the 'Copilot Watchlist' subtitle -- 100 checks zero usage, not decline" {
+        $script:autoTileDescBody | Should -Not -Match "'Copilot Watchlist'\s*=\s*'Copilot usage declining'"
+        $script:autoTileDescBody | Should -Match "'Copilot Watchlist'\s*=\s*'Zero Copilot usage, active in M365'"
+    }
+
+    It "Cloud PC tileDefs Desc strings drop the false 'in 90 days' window claim (TotalUsageInHour has no date-range parameter)" {
+        $script:heatmapSrc3 | Should -Not -Match ([regex]::Escape("Desc='0 hours connected in 90 days'"))
+        $script:heatmapSrc3 | Should -Not -Match ([regex]::Escape("Desc='< 10 hrs connected in 90 days'"))
+        $script:heatmapSrc3 | Should -Match ([regex]::Escape("Desc='0 hours in the connection report window'"))
+        $script:heatmapSrc3 | Should -Match ([regex]::Escape("Desc='Under 10 connected hours recorded'"))
+    }
+
+    It "Adds the locked 'Cloud PC Prerequisite' subtitle verbatim" {
+        $script:autoTileDescBody | Should -Match "'Cloud PC Prerequisite'\s*=\s*'Cloud PC missing base license'"
+    }
+
+    It "Adds the locked 'Purview Add-On Review' subtitle verbatim" {
+        $script:autoTileDescBody | Should -Match "'Purview Add-On Review'\s*=\s*'Purview add-on, features unused'"
+    }
+
+    It "Adds the locked 'Stale Intune Device' subtitle verbatim" {
+        $script:autoTileDescBody | Should -Match "'Stale Intune Device'\s*=\s*'All enrolled devices stopped syncing'"
+    }
+
+    It 'Adds all 16 previously-missing $_autoTileDesc subtitle labels' {
+        $expectedNewLabels = @(
+            'Cloud PC Prerequisite','Cloud PC Review','Copilot Security','E5 Consolidation',
+            'Frontline Compliance','Inactive Audio Conferencing','Intune Compliance Gap',
+            'Never-Synced Intune Device','OneDrive Kiosk Warning','Power BI Pro Overlap',
+            'Purview Add-On Review','Room/Equipment Review','Stale Activation',
+            'Stale Intune Device','Storage Warning','Visio Overlap'
+        )
+        $missing = @($expectedNewLabels | Where-Object { $script:autoTileDescBody -notmatch ("'" + [regex]::Escape($_) + "'\s*=\s*'") })
+        $missing | Should -BeNullOrEmpty -Because "these labels must have a real `$_autoTileDesc entry: $($missing -join ', ')"
+    }
+
+    It 'tests/GuideCoverage.Tests.ps1 is fully green after this task (both $_autoTileDesc assertions pass)' {
+        $result = Invoke-Pester -Path "$PSScriptRoot\GuideCoverage.Tests.ps1" -PassThru -Output None
+        $result.FailedCount | Should -Be 0 -Because "GuideCoverage.Tests.ps1 must be fully green -- this is the last coverage task"
+    }
+}

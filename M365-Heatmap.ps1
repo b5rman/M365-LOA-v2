@@ -391,8 +391,8 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Dormant Admin Accounts'; Desc='Admin with no sign-in detected';   CatKey='dormant.admin';                    TagKey=@('DORMANT_ADMIN');          Color='#3ddad7'; Tier=1 }
     # CPC_DORMANT/CPC_NEVER_SIGNED_IN keep 150's default category 'Cloud PC Review', so
     # this tile is tag-driven (its old '^dormant.cloud.pc$' CatKey matched no category).
-    [PSCustomObject]@{ Label='Dormant Cloud PC';       Desc='0 hours connected in 90 days';     CatKey='';                                 TagKey=@('CPC_DORMANT','CPC_NEVER_SIGNED_IN'); Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Cloud PC Review';        Desc='< 10 hrs connected in 90 days';    CatKey='^cloud.pc.review$';                TagKey=@('CPC_LOW_USAGE');          Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Dormant Cloud PC';       Desc='0 hours in the connection report window'; CatKey='';                          TagKey=@('CPC_DORMANT','CPC_NEVER_SIGNED_IN'); Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Cloud PC Review';        Desc='Under 10 connected hours recorded';    CatKey='^cloud.pc.review$';           TagKey=@('CPC_LOW_USAGE');          Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Unused Add-Ons';           Desc='No activation detected';          CatKey='^shelfware$';                     TagKey=@('INACTIVE_ADDON');         Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Copilot Reclaim';        Desc='Zero usage & zero readiness';      CatKey='^copilot.reclaim$';               TagKey=@('COPILOT_RECLAIM');        Color='#3ddad7'; Tier=1 }
     # COLD_STORAGE/BACKGROUND_SYNC keep 050's default category 'No Activity' -- tag-driven.
@@ -479,7 +479,7 @@ $_autoTileDesc = @{
     'No Desktop'                       = 'Web-only Office usage detected'
     'Mobile Only'                      = 'Mobile-only Office usage detected'
     'Copilot'                          = 'Copilot license holder'
-    'Copilot Watchlist'                = 'Copilot usage declining'
+    'Copilot Watchlist'                = 'Zero Copilot usage, active in M365'
     'Copilot Prerequisite'             = 'Missing prerequisite for Copilot'
     'Copilot Studio'                   = 'Copilot Studio license holder'
     'AI Add-On Overlap'                = 'AI add-on covered by existing suite'
@@ -529,6 +529,26 @@ $_autoTileDesc = @{
     'Usage Observation'                = 'Per-workload usage observation'
     'Teams Standalone Shelfware'       = 'Standalone Teams SKU, zero Teams usage'
     'Duplicate Person Review'          = 'Display name matches another licensed user'
+    # guide-refresh Task 3 (2026-07-20): 16 labels the GuideCoverage.Tests.ps1 drift-guard
+    # flagged as auto-tiled (via category default or a tag not claimed by a predefined
+    # tileDefs entry) with no subtitle -- each verified against its emitting scenario's
+    # current Evaluate block, not assumed from the label name alone.
+    'Cloud PC Prerequisite'            = 'Cloud PC missing base license'
+    'Cloud PC Review'                  = 'Low Cloud PC connection activity'
+    'Copilot Security'                 = 'Security Copilot license holder'
+    'E5 Consolidation'                 = 'Add-ons do not exceed E5 cost'
+    'Frontline Compliance'             = 'F-series desktop use, licensing violation'
+    'Inactive Audio Conferencing'      = 'E5 Voice SKU, zero PSTN calls'
+    'Intune Compliance Gap'            = 'Enrolled device missing Intune license'
+    'Never-Synced Intune Device'       = 'No enrolled device ever connected'
+    'OneDrive Kiosk Warning'           = 'F1/F3 approaching 2 GB OneDrive cap'
+    'Power BI Pro Overlap'             = 'Power BI Pro redundant with E5'
+    'Purview Add-On Review'            = 'Purview add-on, features unused'
+    'Room/Equipment Review'            = 'Non-room SKU on resource mailbox'
+    'Stale Activation'                 = 'Activated but zero usage in period'
+    'Stale Intune Device'              = 'All enrolled devices stopped syncing'
+    'Storage Warning'                  = 'Mailbox or OneDrive nearing limit'
+    'Visio Overlap'                    = 'Visio Plan 1, seeded app available'
 }
 
 $liveCategories = @($rows | ForEach-Object { $_.'Assessment Category' } |
