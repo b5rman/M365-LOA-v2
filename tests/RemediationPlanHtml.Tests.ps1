@@ -85,6 +85,43 @@ BeforeAll {
         return $Folder
     }
 
+    # Real-data catch (2026-07-19): a live run's CSV had users with an EMPTY
+    # Department (very common on shared/room mailboxes) and, separately, an empty
+    # Display Name -- the synthetic fixtures above never populate an empty field,
+    # so the 12 pre-existing demo tests never exercised this. AllTags is left
+    # DISTINCT per row (never anonymized) so a test can identify "the row with
+    # empty Dept" vs "the row with empty Name" after anonymization scrambles
+    # Name/UPN/Dept.
+    function script:New-DemoEmptyFieldsFixtureRun {
+        param([string]$Folder, [string]$Ts = '20990101_000000')
+        New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+        @(
+            [PSCustomObject]@{
+                'User Principal Name' = 'nodept@contoso.com'; 'Display Name' = 'No Department User'; 'Department' = ''
+                'All Tags' = 'DISABLED_ACCOUNT'
+                'Estimated Annual Savings (EUR)' = '500'; 'Estimated Compliance Cost (EUR)' = '0'
+                'Assigned Licenses' = 'Microsoft 365 E3'; 'Annual License Cost (EUR)' = '500'
+                'Assessment' = 'Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed.'
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'noname@contoso.com'; 'Display Name' = ''; 'Department' = 'Facilities'
+                'All Tags' = 'DORMANT'
+                'Estimated Annual Savings (EUR)' = '300'; 'Estimated Compliance Cost (EUR)' = '0'
+                'Assigned Licenses' = 'Office 365 E1'; 'Annual License Cost (EUR)' = '300'
+                'Assessment' = 'No interactive sign-in for 95 days. Review whether the license is still needed.'
+            }
+        ) | Export-Csv -Path (Join-Path $Folder "M365_LicenseOptimization_$Ts.csv") -NoTypeInformation -Encoding UTF8
+        @(
+            [PSCustomObject]@{
+                'SkuPartNumber' = 'SPE_E3'; 'Friendly Name' = 'Microsoft 365 E3'; 'AppliesTo' = 'User'
+                'Total' = 100; 'ConsumedUnits' = 95; 'Available' = 5
+                'Monthly Unit Price (EUR)' = '33.10'
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+        ) | Export-Csv -Path (Join-Path $Folder "M365_SkuInventory_$Ts.csv") -NoTypeInformation -Encoding UTF8
+        return $Folder
+    }
+
     # 41 distinct users under one package -- one more than the 40-name character
     # pool, mirroring the JS-side wrap-suffix regression fixture (PR #76).
     function script:New-DemoWrapFixtureRun {
@@ -721,6 +758,50 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
     It 'Fixes the stale comment claiming anonymize_heatmap.py still matches this file''s demo-machinery contract' {
         $script:htmlSharedJsBase | Should -Not -BeLike '*Mirrors the heatmap demo-machinery contract*'
         $script:htmlSharedJsBase | Should -BeLike '*anonymize_heatmap.py is unrelated and stale*'
+    }
+
+    It 'Tolerates an empty Department without throwing (real-data catch, 2026-07-19) and never invents a fake department' {
+        $folder = New-DemoEmptyFieldsFixtureRun -Folder (Join-Path $TestDrive 'demosafety-emptydept')
+        { Invoke-RendererDemo -Folder $folder } | Should -Not -Throw
+        $r = Invoke-RendererDemo -Folder $folder
+        $m = [regex]::Match($r.Demo, 'const REMPLAN\s*=\s*(\{.*\});')
+        $m.Success | Should -BeTrue
+        $demoPlan = $m.Groups[1].Value | ConvertFrom-Json
+        $users = @($demoPlan.Phases | ForEach-Object { $_.Packages } |
+            Where-Object { @($_.Tags) -notcontains 'UNASSIGNED_POOL' } |
+            ForEach-Object { $_.Users })
+        $users.Count | Should -Be 2
+
+        # AllTags is never anonymized, so it is a stable way to re-identify each
+        # fixture row after Name/UPN/Dept have been scrambled.
+        $noDeptUser = $users | Where-Object { $_.AllTags -eq 'DISABLED_ACCOUNT' }
+        $noDeptUser | Should -Not -BeNullOrEmpty
+        $noDeptUser.Dept | Should -Be '' -Because 'an empty Department is already anonymous -- must stay empty, not get a fake pool value'
+        # This row's Name/UPN WERE populated in the real data, so they still go
+        # through the existing deterministic pool rewrite.
+        $noDeptUser.Name | Should -Not -BeNullOrEmpty
+        $noDeptUser.Name | Should -Not -Be 'No Department User'
+        $noDeptUser.UPN | Should -Not -Be 'nodept@contoso.com'
+    }
+
+    It 'Tolerates an empty Display Name without throwing and never invents a fake name for a field that was genuinely blank' {
+        $folder = New-DemoEmptyFieldsFixtureRun -Folder (Join-Path $TestDrive 'demosafety-emptyname')
+        $r = Invoke-RendererDemo -Folder $folder
+        $m = [regex]::Match($r.Demo, 'const REMPLAN\s*=\s*(\{.*\});')
+        $demoPlan = $m.Groups[1].Value | ConvertFrom-Json
+        $users = @($demoPlan.Phases | ForEach-Object { $_.Packages } |
+            Where-Object { @($_.Tags) -notcontains 'UNASSIGNED_POOL' } |
+            ForEach-Object { $_.Users })
+
+        $noNameUser = $users | Where-Object { $_.AllTags -eq 'DORMANT' }
+        $noNameUser | Should -Not -BeNullOrEmpty
+        $noNameUser.Name | Should -Be '' -Because 'the real Display Name was empty -- must stay empty, not get a fake pool value'
+        # This row's UPN and Department WERE populated in the real data, so they
+        # still go through the existing deterministic pool rewrite.
+        $noNameUser.UPN | Should -Not -Be 'noname@contoso.com'
+        $noNameUser.UPN | Should -Not -BeNullOrEmpty
+        $noNameUser.Dept | Should -Not -Be 'Facilities'
+        $noNameUser.Dept | Should -Not -BeNullOrEmpty
     }
 }
 

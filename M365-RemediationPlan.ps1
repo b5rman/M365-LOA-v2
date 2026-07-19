@@ -96,13 +96,24 @@ function Get-DemoAnonValue {
     # anonymized value -- for names that silently re-merges two real people into one
     # demo identity. Appending "<n+1>" once the pool has wrapped keeps every distinct
     # key mapped to a UNIQUE anonymized value, however many distinct keys there are.
+    #
+    # Real-data catch (2026-07-19): -Key was Mandatory [string] with no
+    # AllowEmptyString, and PowerShell's Mandatory-parameter binder rejects an EMPTY
+    # STRING argument outright ("Cannot bind argument to parameter 'Key' because it
+    # is an empty string") -- distinct from its usual $null-only Mandatory check.
+    # Real tenant data routinely has an empty Department (very common on shared/room
+    # mailboxes) and occasionally an empty Display Name or UPN, so a live
+    # -DemoOutput run crashed here. A blank/whitespace-only key now short-circuits
+    # to '' without touching $Map/$Index: an empty field is already anonymous, so it
+    # stays empty rather than acquiring a fake pool value it never had.
     param(
-        [Parameter(Mandatory)][string]$Key,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Key,
         [Parameter(Mandatory)][string[]]$Pool,
         [Parameter(Mandatory)][hashtable]$Map,
         [Parameter(Mandatory)][ref]$Index
     )
     $Key = "$Key".Trim()
+    if (-not $Key) { return '' }
     if (-not $Map.ContainsKey($Key)) {
         $base = $Pool[$Index.Value % $Pool.Count]
         $wrap = [math]::Floor($Index.Value / $Pool.Count)
@@ -142,10 +153,19 @@ function ConvertTo-DemoAnonymizedPlan {
         if (@($pkg.Tags) -contains 'UNASSIGNED_POOL') { continue }   # SKU rows, not people
         foreach ($u in @($pkg.Users)) {
             # Mirrors the JS anonPackageUsers() key: UPN first, Name as fallback.
-            $origKey = if ("$($u.UPN)".Trim()) { "$($u.UPN)" } elseif ("$($u.Name)".Trim()) { "$($u.Name)" } else { '' }
+            # Real-data catch (2026-07-19): a user's Name and/or UPN can independently
+            # be empty (e.g. a resource mailbox with a UPN but no Display Name) --
+            # each field is only overwritten when ITS OWN original value was
+            # non-empty, so a field that was genuinely blank in the real data stays
+            # blank in the anonymized output instead of acquiring a fictitious value
+            # it never had. Get-DemoAnonValue returns '' for a fully blank identity
+            # (both Name and UPN empty) rather than throwing or inventing a name.
+            $origUpn  = "$($u.UPN)".Trim()
+            $origName = "$($u.Name)".Trim()
+            $origKey  = if ($origUpn) { $origUpn } elseif ($origName) { $origName } else { '' }
             $charName = Get-DemoAnonValue -Key $origKey -Pool $script:DemoCharacterNames -Map $nameMap -Index ([ref]$nameIdx)
-            $u.Name = $charName
-            $u.UPN  = ($charName.ToLowerInvariant() -replace '\s+', '.') + '@redacted.local'
+            $u.Name = if ($origName) { $charName } else { '' }
+            $u.UPN  = if ($origUpn -and $charName) { ($charName.ToLowerInvariant() -replace '\s+', '.') + '@redacted.local' } else { '' }
             if ($u.PSObject.Properties.Match('Dept').Count -gt 0) {
                 $u.Dept = Get-DemoAnonValue -Key "$($u.Dept)" -Pool $script:DemoDeptNames -Map $deptMap -Index ([ref]$deptIdx)
             }
