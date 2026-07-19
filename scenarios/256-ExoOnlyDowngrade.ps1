@@ -255,13 +255,23 @@
             if ($rec.Savings -gt 0) {
                 $eur = [char]0x20AC
                 $plan2Price = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
-                $plan2GrossDelta = $currentPrice - $plan2Price
-                $plan2NetDelta = $plan2GrossDelta - $compAddon
-                $plan2NetAnnualSave = [math]::Max([decimal]0, [math]::Round($plan2NetDelta * 12, 2))
-                $exoUnverifiedNote = if ($plan2NetAnnualSave -gt 0) {
-                    " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2'))). Verify before acting."
+                # cubic round-1 (item 6, 2026-07-19): an unpriced EXCHANGEENTERPRISE row
+                # (Get-SkuMonthlyPrice returns 0) would otherwise subtract 0 from the current
+                # price below and compute a garbage "Plan 2 saves the full Plan 1 price"
+                # delta -- guard against it with a figure-free variant instead (mirrors the
+                # price-guard convention already used elsewhere in this codebase, e.g.
+                # 275/026/106's unpriced-target branches).
+                if ($plan2Price -le 0) {
+                    $exoUnverifiedNote = " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, the correct downgrade target is Exchange Online Plan 2 instead; a Plan 2 savings figure is unavailable because it is not in the current price list. Verify before acting."
                 } else {
-                    " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- verify before acting."
+                    $plan2GrossDelta = $currentPrice - $plan2Price
+                    $plan2NetDelta = $plan2GrossDelta - $compAddon
+                    $plan2NetAnnualSave = [math]::Max([decimal]0, [math]::Round($plan2NetDelta * 12, 2))
+                    $exoUnverifiedNote = if ($plan2NetAnnualSave -gt 0) {
+                        " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2'))). Verify before acting."
+                    } else {
+                        " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- verify before acting."
+                    }
                 }
             } else {
                 $exoUnverifiedNote = " -- NOTE: Exchange Online data was not collected this run; litigation hold and archive status could not be verified."

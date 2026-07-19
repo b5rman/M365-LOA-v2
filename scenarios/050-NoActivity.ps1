@@ -269,17 +269,23 @@
             # a disclosure, mirroring 030/040's identical money/hold policy. The hold-true
             # branch takes priority when both happen to be true (e.g. a hold confirmed via
             # a different source even though this run's EXO connection failed).
+            # Adversarial review item 3 (2026-07-19): the unverified-EXO branch below is now
+            # additionally gated on Test-HasMailboxEvidence -- a hold question is meaningless
+            # for an account with no mailbox evidence at all (e.g. an identity-only Entra P1
+            # holder that fell through to this flat branch), so the disclosure and its
+            # Confidence demotion must not fire there.
+            $holdNoteEligible050 = (-not $exoDataVerified050 -and (Test-HasMailboxEvidence -Ctx $ctx))
             $holdWarning = ""
             if ($ctx.IsLitigationHold) {
                 $holdWarning = " Note: this mailbox is on litigation hold -- removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted, and the account remains enabled so it does not qualify for Inactive Mailbox conversion. Review hold requirements and obtain legal/records-owner approval before proceeding."
-            } elseif (-not $exoDataVerified050) {
+            } elseif ($holdNoteEligible050) {
                 $holdWarning = " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account. Confirm no hold applies before removing the license."
             }
             $rec = [Recommendation]::new()
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
             $rec.Text = "No M365 workload activity detected in report period. The license may be a candidate for removal or reassignment.$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Savings = $ctx.AnnualCost
-            $rec.Confidence = if ($ctx.IsLitigationHold -or -not $exoDataVerified050) { 'Review' } elseif ($powerPlatNote -or $copilotNote) { 'Review' } else { 'High' }
+            $rec.Confidence = if ($ctx.IsLitigationHold -or $holdNoteEligible050) { 'Review' } elseif ($powerPlatNote -or $copilotNote) { 'Review' } else { 'High' }
             $rec.Tier = 1
             $results.Add($rec)
         }
@@ -304,8 +310,19 @@
                 $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). This mailbox is on litigation hold -- the license cannot be safely removed while the hold is active (removing it does not lift the hold and may leave the account in an inconsistent state); review the hold before any change. Migrating OneDrive content to a SharePoint Archive site may still be worth considering independently of the hold."
                 $rec2.Confidence = 'Review'
             } else {
-                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license."
-                $rec2.Confidence = 'High'
+                # cubic round-1 (P2, item 2): this branch previously rendered High-confidence
+                # convert-and-remove advice even when Exchange Online was never connected
+                # this run -- the same EXO-unverified hedge the flat-removal branch above
+                # carries. Gated on Test-HasMailboxEvidence for consistency with the other
+                # two call sites (Get-HoldDisclosure, 050's own flat-removal branch above),
+                # though it is structurally a no-op here: firing this branch already requires
+                # a >10 GB mailbox or >50 GB OneDrive, so real mailbox/OD evidence always exists.
+                $coldNoteEligible = (-not $exoDataVerified050 -and (Test-HasMailboxEvidence -Ctx $ctx))
+                $coldNoteSuffix = if ($coldNoteEligible) {
+                    " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account. Confirm no hold applies before removing the license."
+                } else { "" }
+                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license.$coldNoteSuffix"
+                $rec2.Confidence = if ($coldNoteEligible) { 'Review' } else { 'High' }
             }
             $rec2.Savings = 0; $rec2.Tier = 1
             $results.Add($rec2)

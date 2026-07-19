@@ -523,7 +523,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 23 Pester test files, 2,028 tests
+tests/                                   # 23 Pester test files, 2,120 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -583,12 +583,15 @@ defects, both now closed:
   Exchange Online data was not collected, litigation-hold status is unknowable -- yet
   full-removal assessments (never-signed-in 030 incl. its automation-account branches,
   dormant 040, no-activity 050, Exchange Kiosk right-size 205, Exchange-only downgrade
-  256, archive add-on review 210, unlicensed-data 155) previously read that as confirmed
-  clear. Every affected assessment now discloses the gap explicitly and demotes to
-  Review; the archive add-on review additionally withholds its savings figure entirely,
-  since an unverified hold undermines that assessment's own premise. A shared helper
-  (`Get-HoldDisclosure`) keeps the disclosure wording consistent, and the never-signed-in
-  remediation package gains the same hold-verification prerequisite its siblings carry.
+  256, archive add-on review 210, standalone Exchange shelfware 275, unlicensed-data 155)
+  previously read that as confirmed clear. Every affected assessment now discloses the
+  gap explicitly and demotes to Review; the archive add-on review additionally withholds
+  its savings figure entirely, since an unverified hold undermines that assessment's own
+  premise. A shared helper (`Get-HoldDisclosure`) drives the never-signed-in and dormant
+  assessments (030/040) and is gated on real mailbox evidence so it stays silent for
+  accounts with no mailbox at all; the remaining assessments carry the same disclosure
+  inline, and the never-signed-in remediation package gains the same hold-verification
+  prerequisite its siblings carry.
 - **Shared-mailbox retain findings can no longer absorb other savings.** Assessment
   branches that conclude a shared mailbox's license must be KEPT (oversize, active
   archive, size unknown) now carry their own tag, so the remediation plan attributes any
@@ -596,7 +599,7 @@ defects, both now closed:
   them instead of the "unlicense shared mailboxes" package the assessment itself argues
   against. Dashboards group the new tag under the existing Shared Mailbox tile.
 
-Verified with expanded automated coverage (2,028 -> 2,098 tests) and regenerated
+Verified with expanded automated coverage (2,028 -> 2,120 tests) and regenerated
 deliverable previews; assessments with unchanged inputs render identically.
 
 ### v0.9.56 — Automation Account no longer overrides real Teams engagement

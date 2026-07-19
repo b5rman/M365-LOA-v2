@@ -1891,6 +1891,30 @@ function Test-ExoDataVerified {
     return [bool]$Tenant.ExoConnected
 }
 
+function Test-HasMailboxEvidence {
+    <#
+    .SYNOPSIS
+        True when a UserContext (or a test hashtable shaped like one) carries any
+        Graph-sourced signal that a real mailbox exists for this account.
+    .DESCRIPTION
+        A litigation-hold disclosure is meaningless for an account with no mailbox at
+        all (e.g. an identity-only Entra ID P1 holder, or a dormant admin whose only
+        entitlement is identity-class) -- there is nothing for a hold to protect, and
+        appending the unverified-EXO NOTE there is just noise. Checks MailboxSizeMB,
+        EmailTotal, EmailRead, HasArchiveMailbox, and IsSharedMailbox -- all of which are
+        sourced from Graph activity/usage reports (ActiveUserDetail, MailboxUsage) rather
+        than Exchange Online itself, so the check stays meaningful even on a -SkipEXO
+        run. Evidence-based and deliberately conservative: it stays silent for accounts
+        with no mailbox signal at all, and fires for any account with a real one, however
+        small. Consumed by Get-HoldDisclosure's EXO-unverified state (030/040) and by
+        050-NoActivity.ps1's inline flat-branch NOTE and COLD_STORAGE hedge, so the same
+        evidence bar applies everywhere the EXO-unverified disclosure can fire.
+    #>
+    param($Ctx)
+    if ($null -eq $Ctx) { return $false }
+    return [bool]($Ctx.MailboxSizeMB -gt 0 -or $Ctx.EmailTotal -gt 0 -or $Ctx.EmailRead -gt 0 -or $Ctx.HasArchiveMailbox -or $Ctx.IsSharedMailbox)
+}
+
 function Get-HoldDisclosure {
     <#
     .SYNOPSIS
@@ -1908,13 +1932,21 @@ function Get-HoldDisclosure {
              the hold question itself is unmeasured, not just unanswered; this wins
              over whatever IsLitigationHold happens to hold (UserContext defaults it to
              false/"not blocked" on a -SkipEXO run, which is not a confirmed clean read).
+             Adversarial review item 3 (2026-07-19): this state is now gated on
+             Test-HasMailboxEvidence -- evidence-based, so it stays conservative (fires)
+             for any account with a real mailbox signal, and silent for an account with
+             no mailbox evidence at all (a hold question is meaningless there).
           2. IsLitigationHold is confirmed true -- caution wording, since this IS a
-             verified positive (not an unmeasured gap).
+             verified positive (not an unmeasured gap); NOT gated on mailbox evidence --
+             a confirmed hold via real EXO data already implies a real mailbox.
         Neither state fires -> empty suffix, no demotion (today's clean-case behavior,
         byte-identical).
     #>
     param($Ctx, $Tenant)
     if (-not (Test-ExoDataVerified -Tenant $Tenant)) {
+        if (-not (Test-HasMailboxEvidence -Ctx $Ctx)) {
+            return @{ Suffix = ""; Demote = $false }
+        }
         return @{
             Suffix = " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account. Confirm no hold applies before removing the license."
             Demote = $true
@@ -1996,5 +2028,6 @@ Export-ModuleMember -Function @(
     'Test-FullCostRemovalClaimed',
     'Test-ExoDataVerified',
     'Get-HoldDisclosure',
+    'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup'
 )

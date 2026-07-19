@@ -86,8 +86,11 @@
         $_hasCaGap = ($ctx.CaPolicies -and -not $hasEntraP1 -and -not $guestCoveredByRatio -and -not $riskCaAlreadyNeedsP2)
 
         # C3: Suppress MDO gap when shared mailbox scenarios (010/020) already handled MDO
-        # guidance. SHARED_MAILBOX_RETAIN (DR-016/D3) covers 020's other retain-only branches
-        # (over 50 GB / active archive / unknown size) that give the same MDO-scope note.
+        # guidance. SHARED_MAILBOX_RETAIN (DR-016/D3) keeps the pre-split suppression
+        # behavior byte-identical: these branches emitted SHARED_MAILBOX before the tag
+        # split, so the MDO gap was already suppressed for them; revisiting whether
+        # retain-only mailboxes should get their own MDO_COMPLIANCE card is a tracked
+        # follow-up, not this PR.
         $sharedMbxMdoHandled = ($ctx.IsSharedMailbox -and (
             $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
             $priorResults.ContainsKey('SHARED_MAILBOX') -or

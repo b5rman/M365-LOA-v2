@@ -1120,8 +1120,10 @@ Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for T
         $result.Suffix | Should -BeLike '*30-day grace period*'
         $result.Demote | Should -BeTrue
     }
-    It 'Returns the NOTE suffix and demotes when Exchange Online was not connected this run, regardless of the (unmeasured) hold field' {
-        $ctx = @{ IsLitigationHold = $false }
+    It 'Returns the NOTE suffix and demotes when Exchange Online was not connected this run and mailbox evidence exists' {
+        # adversarial review item 3 (2026-07-19): the unverified-EXO NOTE is only meaningful
+        # when there is Graph-sourced evidence a real mailbox exists -- MailboxSizeMB here.
+        $ctx = @{ IsLitigationHold = $false; MailboxSizeMB = 500 }
         $tenant = @{ ExoConnected = $false }
         $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
         $result.Suffix | Should -BeLike '*NOTE*'
@@ -1129,11 +1131,11 @@ Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for T
         $result.Suffix | Should -Not -BeLike '*CAUTION*'
         $result.Demote | Should -BeTrue
     }
-    It 'The unverified-EXO NOTE takes precedence over a stale IsLitigationHold=true default when EXO was not connected' {
+    It 'The unverified-EXO NOTE takes precedence over a stale IsLitigationHold=true default when EXO was not connected (with mailbox evidence)' {
         # On a -SkipEXO run, UserContext defaults IsLitigationHold to false anyway, but this
         # pins the precedence explicitly: the unverified state must win regardless of what
         # the (unmeasured, so untrustworthy) field happens to hold.
-        $ctx = @{ IsLitigationHold = $true }
+        $ctx = @{ IsLitigationHold = $true; MailboxSizeMB = 500 }
         $tenant = @{ ExoConnected = $false }
         $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
         $result.Suffix | Should -BeLike '*NOTE*'
@@ -1145,6 +1147,87 @@ Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for T
         $result = Get-HoldDisclosure -Ctx $ctx -Tenant @{}
         $result.Suffix | Should -Be ''
         $result.Demote | Should -BeFalse
+    }
+
+    # adversarial review item 3 (2026-07-19): a litigation-hold disclosure is meaningless for
+    # an account with no mailbox at all (e.g. an identity-only Entra P1 holder) -- the
+    # unverified-EXO NOTE must stay silent unless some Graph-sourced signal (independent of
+    # Exchange Online connectivity) shows a real mailbox is in play.
+    Context 'Mailbox-evidence gate on the EXO-unverified state' {
+        It 'Returns the no-op state (no suffix, no demotion) when EXO is unverified and there is no mailbox evidence at all' {
+            $ctx = @{ IsLitigationHold = $false }
+            $tenant = @{ ExoConnected = $false }
+            $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+            $result.Suffix | Should -Be ''
+            $result.Demote | Should -BeFalse
+        }
+        It 'MailboxSizeMB alone is sufficient evidence to fire the NOTE' {
+            $ctx = @{ IsLitigationHold = $false; MailboxSizeMB = 10 }
+            $tenant = @{ ExoConnected = $false }
+            (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix | Should -BeLike '*NOTE*'
+        }
+        It 'EmailTotal alone is sufficient evidence to fire the NOTE' {
+            $ctx = @{ IsLitigationHold = $false; EmailTotal = 5 }
+            $tenant = @{ ExoConnected = $false }
+            (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix | Should -BeLike '*NOTE*'
+        }
+        It 'EmailRead alone is sufficient evidence to fire the NOTE' {
+            $ctx = @{ IsLitigationHold = $false; EmailRead = 3 }
+            $tenant = @{ ExoConnected = $false }
+            (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix | Should -BeLike '*NOTE*'
+        }
+        It 'HasArchiveMailbox alone is sufficient evidence to fire the NOTE' {
+            $ctx = @{ IsLitigationHold = $false; HasArchiveMailbox = $true }
+            $tenant = @{ ExoConnected = $false }
+            (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix | Should -BeLike '*NOTE*'
+        }
+        It 'IsSharedMailbox alone is sufficient evidence to fire the NOTE' {
+            $ctx = @{ IsLitigationHold = $false; IsSharedMailbox = $true }
+            $tenant = @{ ExoConnected = $false }
+            (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix | Should -BeLike '*NOTE*'
+        }
+        It 'A confirmed litigation hold (EXO verified) is unaffected by the evidence gate -- CAUTION still fires with zero mailbox-evidence fields set' {
+            $ctx = @{ IsLitigationHold = $true }
+            $tenant = @{ ExoConnected = $true }
+            $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+            $result.Suffix | Should -BeLike '*CAUTION*'
+            $result.Demote | Should -BeTrue
+        }
+    }
+}
+
+Describe 'Test-HasMailboxEvidence (adversarial review item 3 -- Graph-sourced mailbox-evidence gate)' {
+    <#
+    Single source of truth for "does this account show any Graph-sourced signal that a real
+    mailbox exists", independent of Exchange Online connectivity. Consumed by
+    Get-HoldDisclosure's EXO-unverified state and by 050-NoActivity.ps1's inline
+    flat-branch NOTE and COLD_STORAGE hedge, so the litigation-hold disclosure never fires
+    for an account with no mailbox at all (e.g. an identity-only Entra P1 holder).
+    #>
+    It 'Returns $false when no evidence field is set' {
+        Test-HasMailboxEvidence -Ctx @{} | Should -BeFalse
+    }
+    It 'Returns $false for a null Ctx (defensive default)' {
+        Test-HasMailboxEvidence -Ctx $null | Should -BeFalse
+    }
+    It 'Returns $true when MailboxSizeMB is greater than 0' {
+        Test-HasMailboxEvidence -Ctx @{ MailboxSizeMB = 1 } | Should -BeTrue
+    }
+    It 'Returns $false when MailboxSizeMB is 0 or $null' {
+        Test-HasMailboxEvidence -Ctx @{ MailboxSizeMB = 0 } | Should -BeFalse
+        Test-HasMailboxEvidence -Ctx @{ MailboxSizeMB = $null } | Should -BeFalse
+    }
+    It 'Returns $true when EmailTotal is greater than 0' {
+        Test-HasMailboxEvidence -Ctx @{ EmailTotal = 1 } | Should -BeTrue
+    }
+    It 'Returns $true when EmailRead is greater than 0' {
+        Test-HasMailboxEvidence -Ctx @{ EmailRead = 1 } | Should -BeTrue
+    }
+    It 'Returns $true when HasArchiveMailbox is $true' {
+        Test-HasMailboxEvidence -Ctx @{ HasArchiveMailbox = $true } | Should -BeTrue
+    }
+    It 'Returns $true when IsSharedMailbox is $true' {
+        Test-HasMailboxEvidence -Ctx @{ IsSharedMailbox = $true } | Should -BeTrue
     }
 }
 

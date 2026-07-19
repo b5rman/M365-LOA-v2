@@ -56,7 +56,35 @@
         # itself mean the license is unused if any of the bundled apps are active. DR-001b
         # (deep-review 2026-07-19): SPTotal folded in -- SharePoint web activity is delivered by
         # the SKU's own bundled SharePoint service plan, same class of gap as email/web/OneDrive.
-        $bundledActive = ($ctx.EmailTotal -gt 0) -or $ctx.UsesWeb -or ($ctx.ODTotal -gt 0) -or ($ctx.SPTotal -gt 0)
+        #
+        # cubic round-1 (item 5, 2026-07-19): SPTotal alone forcing this branch is only correct
+        # when the standalone Teams SKU is the ONLY thing on the account that could be serving
+        # SharePoint -- if another held SKU independently provides a SharePoint entitlement
+        # (E1/E3/E5, Business Standard/Premium, standalone SharePoint, etc.), the measured
+        # SharePoint activity is attributable to THAT license, not to this SKU's own bundled
+        # SharePoint component, and must not by itself block reclaiming the Teams license.
+        $spCoverageTokens = @('SHAREPOINTSTANDARD', 'SHAREPOINTENTERPRISE', 'SHAREPOINTDESKLESS')
+        $tdaSuiteIncludes = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('SuiteIncludes')) { $tenant.SkuData.SuiteIncludes } else { @{} }
+        $tdaAliases091 = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('SkuCoverageAliases')) { $tenant.SkuData.SkuCoverageAliases } else { @{} }
+        $independentSpSkus = [System.Collections.Generic.List[string]]::new()
+        foreach ($otherSku in @($ctx.SkuList)) {
+            if ($otherSku -eq $tsSku) { continue }
+            $canonicalSku = if ($tdaAliases091.ContainsKey($otherSku)) { $tdaAliases091[$otherSku] } else { $otherSku }
+            $providesSp = ($canonicalSku -in $spCoverageTokens) -or
+                          ($tdaSuiteIncludes.ContainsKey($otherSku) -and (@($tdaSuiteIncludes[$otherSku]) | Where-Object { $_ -in $spCoverageTokens }))
+            if ($providesSp) { [void]$independentSpSkus.Add($otherSku) }
+        }
+        $hasIndependentSpCoverage = $independentSpSkus.Count -gt 0
+        $spCountsAsBundled = ($ctx.SPTotal -gt 0) -and -not $hasIndependentSpCoverage
+        $bundledActive = ($ctx.EmailTotal -gt 0) -or $ctx.UsesWeb -or ($ctx.ODTotal -gt 0) -or $spCountsAsBundled
+
+        # Disclosure appended to the reclaim branch when SharePoint activity exists but is
+        # attributable to a co-held, independently SharePoint-providing SKU instead of this
+        # SKU's own bundled SharePoint component.
+        $spAttributionNote = if (-not $bundledActive -and $ctx.SPTotal -gt 0 -and $hasIndependentSpCoverage) {
+            $spSkuNames = ($independentSpSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
+            " Note: this account also shows SharePoint activity, but it is attributable to the co-held $spSkuNames license, which independently provides SharePoint access -- not to this SKU's own bundled SharePoint."
+        } else { "" }
 
         # Deliberate asymmetry (bonus 2/3, deep-review 2026-07-19): unlike most Tier-1 removal
         # scenarios in this codebase, 091 carries no IsLitigationHold guard on purpose. The
@@ -68,7 +96,16 @@
         $rec = [Recommendation]::new()
         $rec.Tag = 'TEAMS_STANDALONE_SHELFWARE'
         if (-not $bundledActive) {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, and no use of the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive either. Reclaiming this license may be worth considering. Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2'))"
+            # cubic round-1 (item 5): when SharePoint activity exists but is attributable to a
+            # co-held, independently-SharePoint-providing SKU (spAttributionNote non-empty),
+            # the idle-workloads clause must not also claim "no use of ... SharePoint" --
+            # that would contradict the note appended right after it.
+            $idleWorkloadsList = if ($spAttributionNote) {
+                "Exchange Online Kiosk mailbox, Office for the Web, or OneDrive"
+            } else {
+                "Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive"
+            }
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, and no use of the bundled $idleWorkloadsList either. Reclaiming this license may be worth considering. Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2'))$spAttributionNote"
             $rec.Savings = $tsAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 1
 
             # DR-001 (deep-review 2026-07-19, mirrors 275-StandaloneExoShelfware's identical

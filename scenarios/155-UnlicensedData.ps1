@@ -103,6 +103,12 @@
             $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Options: transfer or grant another user access to the files, back up the data, enable Microsoft 365 Archive billing, or re-license.$udSignInAnchor"
         }
         $rec.Savings = 0
+        # cubic round-1 (P2): the unverified-hold NOTE above disclosed the gap in prose but
+        # left Confidence at 'High' -- an unconfirmed hold is a safety-check gap on this
+        # rec's "freely convertible" premise, so it must demote Confidence the same way
+        # Get-HoldDisclosure does for 030/040/050 (money/hold policy: Savings is unaffected,
+        # this scenario never books a positive Savings figure).
+        if ($holdUnverifiedNote) { $rec.Confidence = 'Review' }
         return $rec
     }
 }
