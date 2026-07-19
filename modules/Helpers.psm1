@@ -836,6 +836,82 @@ function Get-CombinedArbitrageSeats {
     return 999
 }
 
+function Get-PremiumSuiteSet {
+    <#
+    .SYNOPSIS
+        Alias-resolved premium-suite membership set (deep-review bonus 4, decision D1).
+    .DESCRIPTION
+        M365SkuData.json's premiumSuites array is Enterprise-only BY DESIGN -- it feeds
+        Get-TenantFamilyInfo's Enterprise/Business/Mixed classification, and a Business
+        partnumber landing in it would misclassify every Business-family tenant as
+        Enterprise. Scenarios that ALSO treat Business Premium/Standard as "premium"
+        (025-NonHumanPremium, 080-FrontlinePipeline) previously each hardcoded their own
+        literal SPE_E3/SPE_E5/.../SPB/O365_BUSINESS_PREMIUM list -- two independent copies
+        drifting from each other and from the JSON, neither resolving a no-Teams/EEA/HUB
+        alias spelling (e.g. Microsoft_365_E3_(no_Teams), the HUB M3/M5 variants) without
+        its own separate literal.
+
+        This helper is the single source of truth: the canonical Enterprise set always
+        comes from SkuData.PremiumSuites (never mutated here); a caller that also needs
+        the Business family opts in via -IncludeBusinessFamily, which adds SPB and
+        O365_BUSINESS_PREMIUM to the RETURNED set only -- the JSON list itself is never
+        touched, so Get-TenantFamilyInfo's classification can never be affected by this
+        switch. Verified against Microsoft Learn's licensing-service-plan-reference
+        (2026-07-19): SPB = String ID for "Microsoft 365 Business Premium"; O365_BUSINESS_PREMIUM
+        = String ID for "Microsoft 365 Business Standard" (a historical, confusingly-named
+        String ID -- see the same naming note on 260-BizPremiumSecurityWaste.ps1). The
+        companion Test-IsPremiumSuite does the alias hop through
+        SkuData.PlanCapabilityAliases, so a no-Teams/EEA/HUB spelling of either family
+        resolves to its canonical base without needing its own literal in either list.
+    .OUTPUTS
+        System.Collections.Generic.HashSet[string]
+    #>
+    param(
+        [Parameter(Mandatory)]$SkuData,
+        [switch]$IncludeBusinessFamily
+    )
+    $set = [System.Collections.Generic.HashSet[string]]::new()
+    $premiumSuites = if ($SkuData -and $SkuData.ContainsKey('PremiumSuites')) { @($SkuData.PremiumSuites) } else { @() }
+    foreach ($pn in $premiumSuites) { [void]$set.Add($pn) }
+    if ($IncludeBusinessFamily) {
+        [void]$set.Add('SPB')
+        [void]$set.Add('O365_BUSINESS_PREMIUM')
+    }
+    # ',' idiom (matches ConvertTo-XlsxSafeRows's own documented convention): a bare
+    # 'return $set' lets PowerShell's default pipeline enumeration unroll the HashSet
+    # into its individual string members instead of returning the collection object
+    # itself -- the single-element wrapper survives unwrapped, the HashSet inside does not
+    # get flattened a second level.
+    return , $set
+}
+
+function Test-IsPremiumSuite {
+    <#
+    .SYNOPSIS
+        Alias-resolved membership test against a Get-PremiumSuiteSet result (deep-review
+        bonus 4, decision D1).
+    .DESCRIPTION
+        Resolves $Sku through SkuData.PlanCapabilityAliases to its canonical base BEFORE
+        testing $Set membership (mirrors Get-TenantFamilyInfo's own alias-hop pattern) --
+        closes the whole no-Teams/EEA/HUB spelling class generically instead of requiring
+        every alias spelling to also be a literal in $Set. Falsy/missing Sku or Set
+        return $false rather than throwing (defensive parity with the repo's other
+        Test-* helpers).
+    .OUTPUTS
+        [bool]
+    #>
+    param(
+        [string]$Sku,
+        [System.Collections.Generic.HashSet[string]]$Set,
+        $SkuData
+    )
+    if ([string]::IsNullOrEmpty($Sku) -or -not $Set) { return $false }
+    if ($Set.Contains($Sku)) { return $true }
+    $aliases = if ($SkuData -and $SkuData.ContainsKey('PlanCapabilityAliases')) { $SkuData.PlanCapabilityAliases } else { @{} }
+    $canonical = if ($aliases.ContainsKey($Sku)) { [string]$aliases[$Sku] } else { $Sku }
+    return $Set.Contains($canonical)
+}
+
 function Get-CpcFamilyFloorPrice {
     <#
     .SYNOPSIS
@@ -2064,6 +2140,8 @@ Export-ModuleMember -Function @(
     'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',
     'Get-CombinedArbitrageSeats',
+    'Get-PremiumSuiteSet',
+    'Test-IsPremiumSuite',
     'Test-PbiPremiumCapacitySku',
     'Test-HasPstnEvidence',
     'Get-ComplianceNettingAddon',

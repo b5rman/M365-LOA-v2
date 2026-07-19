@@ -2004,6 +2004,91 @@ Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 
     }
 }
 
+Describe 'Get-PremiumSuiteSet / Test-IsPremiumSuite (deep-review bonus 4, decision D1)' {
+    # D1: M365SkuData.json's premiumSuites array must stay Enterprise-only -- it feeds
+    # Get-TenantFamilyInfo's Enterprise/Business/Mixed classification, and a Business
+    # partnumber landing in it would misclassify every Business-family tenant as
+    # Enterprise. 025-NonHumanPremium and 080-FrontlinePipeline each hardcoded their own
+    # literal SPE_E3/SPE_E5/.../SPB/O365_BUSINESS_PREMIUM list (drifting from each other
+    # and from the JSON, and never resolving no-Teams/EEA/HUB alias spellings). This
+    # helper pair is the single source of truth: the canonical Enterprise set always
+    # comes from SkuData.PremiumSuites; Business Premium (SPB) / Business Standard
+    # (O365_BUSINESS_PREMIUM -- confusingly named String ID, verified against Microsoft
+    # Learn's licensing-service-plan-reference 2026-07-19: SPB = "Microsoft 365 Business
+    # Premium", O365_BUSINESS_PREMIUM = "Microsoft 365 Business Standard") are added ONLY
+    # via the -IncludeBusinessFamily switch, never the JSON list itself.
+    BeforeAll {
+        $repoRoot = Split-Path $PSScriptRoot -Parent
+        $script:psSkuData = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
+    }
+
+    It 'Drift guard: M365SkuData.json premiumSuites never gains a Business-family partnumber (D1)' {
+        $script:psSkuData.PremiumSuites | Should -Not -Contain 'SPB'
+        $script:psSkuData.PremiumSuites | Should -Not -Contain 'O365_BUSINESS_PREMIUM'
+    }
+
+    It 'Returns a HashSet[string] containing the JSON premiumSuites entries by default' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData
+        ($set -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
+        $set.Contains('SPE_E3') | Should -BeTrue
+        $set.Contains('ENTERPRISEPACK') | Should -BeTrue
+    }
+
+    It 'Excludes Business-family SKUs without -IncludeBusinessFamily' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData
+        $set.Contains('SPB') | Should -BeFalse
+        $set.Contains('O365_BUSINESS_PREMIUM') | Should -BeFalse
+    }
+
+    It 'Adds SPB and O365_BUSINESS_PREMIUM only when -IncludeBusinessFamily is passed' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData -IncludeBusinessFamily
+        $set.Contains('SPB') | Should -BeTrue
+        $set.Contains('O365_BUSINESS_PREMIUM') | Should -BeTrue
+    }
+
+    It 'Still contains the Enterprise entries when -IncludeBusinessFamily is passed (additive, not a replacement)' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData -IncludeBusinessFamily
+        $set.Contains('SPE_E5') | Should -BeTrue
+    }
+
+    It 'Test-IsPremiumSuite matches a canonical Enterprise SKU directly' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData
+        Test-IsPremiumSuite -Sku 'SPE_E3' -Set $set -SkuData $script:psSkuData | Should -BeTrue
+    }
+
+    It 'Test-IsPremiumSuite resolves a no-Teams alias spelling to its canonical Enterprise base (Microsoft_365_E3_(no_Teams) -> SPE_E3)' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData
+        Test-IsPremiumSuite -Sku 'Microsoft_365_E3_(no_Teams)' -Set $set -SkuData $script:psSkuData | Should -BeTrue
+    }
+
+    It 'Test-IsPremiumSuite resolves the >=500-seat HUB no-Teams M3 spelling to its Enterprise canonical base' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData
+        Test-IsPremiumSuite -Sku 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB' -Set $set -SkuData $script:psSkuData | Should -BeTrue
+    }
+
+    It 'Test-IsPremiumSuite resolves the no-Teams Business Premium alias spelling only when the set includes the Business family' {
+        $bizSet = Get-PremiumSuiteSet -SkuData $script:psSkuData -IncludeBusinessFamily
+        Test-IsPremiumSuite -Sku 'Microsoft_365_Business_Premium_(no_Teams)' -Set $bizSet -SkuData $script:psSkuData | Should -BeTrue
+
+        $entOnlySet = Get-PremiumSuiteSet -SkuData $script:psSkuData
+        Test-IsPremiumSuite -Sku 'Microsoft_365_Business_Premium_(no_Teams)' -Set $entOnlySet -SkuData $script:psSkuData | Should -BeFalse
+    }
+
+    It 'Test-IsPremiumSuite returns false for an unrelated SKU with no alias entry' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData -IncludeBusinessFamily
+        Test-IsPremiumSuite -Sku 'FLOW_FREE' -Set $set -SkuData $script:psSkuData | Should -BeFalse
+    }
+
+    It 'Test-IsPremiumSuite tolerates a null/empty Sku or a null Set without throwing' {
+        $set = Get-PremiumSuiteSet -SkuData $script:psSkuData
+        { Test-IsPremiumSuite -Sku $null -Set $set -SkuData $script:psSkuData } | Should -Not -Throw
+        Test-IsPremiumSuite -Sku $null -Set $set -SkuData $script:psSkuData | Should -BeFalse
+        Test-IsPremiumSuite -Sku '' -Set $set -SkuData $script:psSkuData | Should -BeFalse
+        { Test-IsPremiumSuite -Sku 'SPE_E3' -Set $null -SkuData $script:psSkuData } | Should -Not -Throw
+        Test-IsPremiumSuite -Sku 'SPE_E3' -Set $null -SkuData $script:psSkuData | Should -BeFalse
+    }
+}
+
 Describe 'Get-CombinedArbitrageSeats (CodeRabbit DRY finding, PR #53 -- single source of truth for 080/195/279)' {
     It 'Returns the tenant value when present and non-null' {
         Get-CombinedArbitrageSeats -Tenant @{ CombinedArbitrageSeats = 50 } | Should -Be 50
