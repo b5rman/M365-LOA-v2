@@ -1344,3 +1344,82 @@ Describe 'M365-Heatmap.ps1 -- $_autoTileDesc / tileDefs subtitles (guide-refresh
         $result.FailedCount | Should -Be 0 -Because "GuideCoverage.Tests.ps1 must be fully green -- this is the last coverage task"
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- Welcome overlay (guide-refresh Task 4: live pricing, softened overclaim, KPI tooltip button name)' {
+    BeforeAll {
+        function script:Get-PricingCsvRow([string]$Sku) {
+            Import-Csv "$PSScriptRoot\..\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq $Sku } | Select-Object -First 1
+        }
+    }
+
+    It 'Computes the worked-example Exchange Online Plan 1 annual figure live from M365SkuPricing.csv' {
+        $exoRow = Get-PricingCsvRow 'EXCHANGESTANDARD'
+        [decimal]$exoRow.MonthlyPriceEUR | Should -BeGreaterThan 0 -Because 'this test is meaningless if the reference SKU has no price'
+        $expectedAnnual = [int][math]::Round([decimal]$exoRow.MonthlyPriceEUR * 12, 0)
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'welcome-price-exo')
+        $html | Should -Match ([regex]::Escape("Exchange Online Plan 1 (&euro;$expectedAnnual/yr)"))
+        $html | Should -Match ([regex]::Escape("&rarr; &minus;&euro;$expectedAnnual/yr saved"))
+    }
+
+    It 'Computes the worked-example Entra ID P1 / MDO P1 figures live, not the stale hardcoded 5.40/1.80/86' {
+        $entraRow = Get-PricingCsvRow 'AAD_PREMIUM'
+        $mdoRow   = Get-PricingCsvRow 'ATP_ENTERPRISE'
+        [decimal]$entraRow.MonthlyPriceEUR | Should -BeGreaterThan 0
+        [decimal]$mdoRow.MonthlyPriceEUR | Should -BeGreaterThan 0
+        $ic = [System.Globalization.CultureInfo]::InvariantCulture
+        $expectedEntraMonthly = ([decimal]$entraRow.MonthlyPriceEUR).ToString('0.00', $ic)
+        $expectedMdoMonthly   = ([decimal]$mdoRow.MonthlyPriceEUR).ToString('0.00', $ic)
+        $expectedAddAnnual    = [int][math]::Round(([decimal]$entraRow.MonthlyPriceEUR + [decimal]$mdoRow.MonthlyPriceEUR) * 12, 0)
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'welcome-price-addon')
+        $html | Should -Match ([regex]::Escape("Add Entra ID P1 (&euro;$expectedEntraMonthly/mo) for CA"))
+        $html | Should -Match ([regex]::Escape("Add MDO P1 (&euro;$expectedMdoMonthly/mo) for Defender"))
+        $html | Should -Match ([regex]::Escape("&rarr; +&euro;$expectedAddAnnual/yr additional cost"))
+        $html | Should -Not -Match ([regex]::Escape('&euro;5.40/mo')) -Because 'the historically stale hardcoded Entra ID P1 figure must not survive'
+        $html | Should -Not -Match ([regex]::Escape('&euro;1.80/mo')) -Because 'the historically stale hardcoded MDO P1 figure must not survive'
+    }
+
+    It 'Softens the "every user" overclaim and names the informational third path' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'welcome-overclaim')
+        $html | Should -Not -Match 'Every user flagged in the analysis'
+        $html | Should -Match 'purely informational' -Because 'a third RouteMap result type (informational, savings-0) must be acknowledged'
+    }
+
+    It 'References the actual How It Works button, not the old "Decision Framework guide" name' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Compliance Gap' -AllTags 'COMPLIANCE_GAP' -CompCost '120')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'welcome-guide-name')
+        $html | Should -Not -Match 'Decision Framework guide'
+        $html | Should -Match 'the How It Works guide' -Because 'must name the real button label shown in the header'
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- disclaimer4 usage window (guide-refresh Task 4: reuse $usagePeriodDays, no third derivation)' {
+    BeforeAll {
+        $script:heatmapSrc4b = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+    }
+
+    It 'disclaimer4 source reuses $usagePeriodDays rather than a hardcoded 90 or a new derivation' {
+        $script:heatmapSrc4b | Should -Match ([regex]::Escape('$disclaimer4 = "Usage data is based on the last $usagePeriodDays days'))
+    }
+
+    It 'Renders "last 90 days" for the default D90 period' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'disclaimer4-d90') -ReportPeriod 'D90'
+        $html | Should -Match 'last 90 days of Microsoft 365 activity reports'
+    }
+
+    It 'Renders "last 180 days" (not 90) when the audit ran with -ReportPeriod D180' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'disclaimer4-d180') -ReportPeriod 'D180'
+        $html | Should -Match 'last 180 days of Microsoft 365 activity reports'
+        $html | Should -Not -Match 'last 90 days of Microsoft 365 activity reports'
+    }
+
+    It 'Falls back to "last 90 days" for an unrecognized -ReportPeriod value' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'disclaimer4-garbage') -ReportPeriod 'lifetime'
+        $html | Should -Match 'last 90 days of Microsoft 365 activity reports'
+    }
+}

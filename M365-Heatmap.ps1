@@ -153,11 +153,27 @@ if ($skuInvCsv) {
     Write-Host "  Loaded $($skuInvRows.Count) SKU inventory row(s)" -ForegroundColor Gray
 }
 
+# ── Report-period-derived window labels -- computed early (right after $ReportPeriod
+# is available) so both the disclaimer ticker below and the later Copilot Adoption tab /
+# Assessment Guide modal consumers share a single derivation (guide-content-refresh
+# Task 4: moved up from just before $jsTopUsers so $disclaimer4 can reuse $usagePeriodDays
+# instead of a third parallel derivation -- KEEP IN SYNC, do not re-derive elsewhere).
+# KEEP-IN-SYNC with OutputWriter.psm1's $cpcPeriodLabel, the established idiom for this
+# exact problem class in this repo, so "Ever used (Nd)" etc. never claims 90d on a
+# non-default run. Falls back to 90d for an unrecognized token, matching that idiom.
+$copilotPeriodLabel = if ($ReportPeriod -match '^[Dd](\d+)$') { "$($Matches[1])d" } else { "90d" }
+# Full prose fragment ("within the reporting window (N days)") for the Workload Usage
+# Matrix legend and (Task 4) the usage-window disclaimer, which need a sentence fragment
+# rather than a compact "Nd" label. Falls back to 90 days for an unrecognized token,
+# matching the same idiom.
+$usagePeriodDays = if ($ReportPeriod -match '^[Dd](\d+)$') { $Matches[1] } else { "90" }
+$usagePeriodText = "within the reporting window ($usagePeriodDays days)"
+
 # ── Disclaimer text (hardcoded — not tenant-specific) ────────────────────────
 $disclaimer1 = 'All cost figures are indicative estimates based on public Microsoft list prices. — Actual costs may differ due to EA/CSP/volume pricing.'
 $disclaimer2 = 'Cloud PC analytics use a Microsoft Graph beta endpoint. — Data may be incomplete or unavailable on some tenants.'
 $disclaimer3 = 'All findings are advisory. — Validate each assessment with the affected user or team before making license changes.'
-$disclaimer4 = 'Usage data is based on the last 90 days of Microsoft 365 activity reports. — Users on leave or seasonal workers may appear as dormant or inactive in the assessment.'
+$disclaimer4 = "Usage data is based on the last $usagePeriodDays days of Microsoft 365 activity reports. — Users on leave or seasonal workers may appear as dormant or inactive in the assessment."
 
 # ── Helper: parse EUR amount ─────────────────────────────────────────────────
 # Handles both European (16560,0 / 1.234,56) and standard (1,234.56) formats
@@ -1026,6 +1042,48 @@ foreach ($ch in $copilotHolders) {
     }
 }
 
+# -- Welcome overlay worked-example prices (guide-content-refresh Task 4, Decision D3) --
+# Computed live from M365SkuPricing.csv rather than hardcoded stale figures -- this file
+# is a standalone CSV post-processor (no Initialize-SkuData import), so read the pricing
+# CSV directly, same idiom as $copilotPrices above. EXCHANGESTANDARD = Exchange Online
+# Plan 1, AAD_PREMIUM = Entra ID P1, ATP_ENTERPRISE = Defender for Office 365 P1 -- the
+# three SKUs the worked example is actually about. A missing/unpriced row must never
+# render as a false EUR 0.00 (repo convention) -- $welcomeExPriced tracks whether all
+# three resolved so the markup below can fall back to wording with no figure instead.
+$welcomeExSkus = @('EXCHANGESTANDARD', 'AAD_PREMIUM', 'ATP_ENTERPRISE')
+$welcomeExPrices = @{}
+if (Test-Path "$PSScriptRoot\M365SkuPricing.csv") {
+    foreach ($priceRow in Import-Csv "$PSScriptRoot\M365SkuPricing.csv") {
+        if ($priceRow.SkuPartNumber -in $welcomeExSkus) {
+            $_welcomeExPrice = [decimal]0
+            if ([decimal]::TryParse($priceRow.MonthlyPriceEUR, [System.Globalization.NumberStyles]::Number,
+                [System.Globalization.CultureInfo]::InvariantCulture, [ref]$_welcomeExPrice) -and $_welcomeExPrice -gt 0) {
+                $welcomeExPrices[$priceRow.SkuPartNumber] = $_welcomeExPrice
+            }
+        }
+    }
+}
+$welcomeExPriced = @($welcomeExSkus | Where-Object { $welcomeExPrices.ContainsKey($_) }).Count -eq $welcomeExSkus.Count
+$_welcomeIc = [System.Globalization.CultureInfo]::InvariantCulture
+if ($welcomeExPriced) {
+    $welcomeExoAnnual    = [int][math]::Round($welcomeExPrices['EXCHANGESTANDARD'] * 12, 0)
+    $welcomeEntraMonthly = $welcomeExPrices['AAD_PREMIUM'].ToString('0.00', $_welcomeIc)
+    $welcomeMdoMonthly   = $welcomeExPrices['ATP_ENTERPRISE'].ToString('0.00', $_welcomeIc)
+    $welcomeAddAnnual    = [int][math]::Round(($welcomeExPrices['AAD_PREMIUM'] + $welcomeExPrices['ATP_ENTERPRISE']) * 12, 0)
+    $welcomeExoIntro     = " (&euro;$welcomeExoAnnual/yr)"
+    $welcomeSaveResult   = "&rarr; &minus;&euro;$welcomeExoAnnual/yr saved"
+    $welcomeEntraLine    = "&bull; Add Entra ID P1 (&euro;$welcomeEntraMonthly/mo) for CA<br>"
+    $welcomeMdoLine      = "&bull; Add MDO P1 (&euro;$welcomeMdoMonthly/mo) for Defender<br>"
+    $welcomeCostResult   = "&rarr; +&euro;$welcomeAddAnnual/yr additional cost"
+} else {
+    # Fall back to wording with no figure -- never render a false EUR 0.00 (repo convention).
+    $welcomeExoIntro     = ""
+    $welcomeSaveResult   = "&rarr; License cost saved"
+    $welcomeEntraLine    = "&bull; Add Entra ID P1 for CA<br>"
+    $welcomeMdoLine      = "&bull; Add MDO P1 for Defender<br>"
+    $welcomeCostResult   = "&rarr; Additional compliance cost (exact figure depends on your CSP/EA pricing)"
+}
+
 # Was the Copilot usage report actually measured this run? A failed download makes
 # every holder's per-user usage row absent, which reads identically to genuine zero
 # usage (100-CopilotAdoption.ps1's own $copilotMeasured gate exists for exactly this
@@ -1071,22 +1129,6 @@ $skuInventoryJs = @($skuInvRows | ForEach-Object {
     }
 })
 $jsSkuInventory = To-JsonString $skuInventoryJs
-
-# ── Copilot Adoption tab window label -- derived from the audit's real -ReportPeriod
-# (KEEP-IN-SYNC with OutputWriter.psm1's $cpcPeriodLabel, the established idiom for this
-# exact problem class in this repo) so "Ever used (Nd)" etc. never claims 90d on a
-# non-default run. Falls back to 90d for an unrecognized token, matching that idiom.
-$copilotPeriodLabel = if ($ReportPeriod -match '^[Dd](\d+)$') { "$($Matches[1])d" } else { "90d" }
-
-# ── Assessment Guide modal usage-window phrase -- same -ReportPeriod source as
-# $copilotPeriodLabel above, but rendered as a full prose fragment ("within the
-# reporting window (N days)") for the Workload Usage Matrix legend, which needs a
-# sentence fragment rather than a compact "Nd" label. Kept as its own const (not a
-# reuse of COPILOT_PERIOD_LABEL) since the two consumers' formats are structurally
-# different, not duplicative -- falls back to 90 days for an unrecognized token,
-# matching the same idiom.
-$usagePeriodDays = if ($ReportPeriod -match '^[Dd](\d+)$') { $Matches[1] } else { "90" }
-$usagePeriodText = "within the reporting window ($usagePeriodDays days)"
 
 $jsTopUsers  = To-JsonString $topUsers
 $jsSkuData   = To-JsonString $skuJs
@@ -1358,7 +1400,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 <div class="welcome-overlay" id="welcome-overlay" onclick="if(event.target===this)closeWelcome()">
   <div class="welcome-box">
     <h2>Understanding This Assessment</h2>
-    <p>This assessment presents <strong>options, not decisions</strong>. Every user flagged in the analysis sits at a decision point where one path leads to a cost saving and the other leads to a compliance investment. The financial outcome depends entirely on the decisions your organization makes for each user.</p>
+    <p>This assessment presents <strong>options, not decisions</strong>. Most users flagged in the analysis sit at a decision point where one path leads to a cost saving and the other leads to a compliance investment; a smaller share of findings are purely informational, carrying no savings or compliance cost on either path, and simply flag something worth a closer look. The financial outcome depends entirely on the decisions your organization makes for each user.</p>
     <p>The two headline figures in this report are <strong>not additive</strong>. They represent the outer bounds of a decision matrix:</p>
     <div class="welcome-paths">
       <div class="welcome-path save">
@@ -1384,7 +1426,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 
     <div class="welcome-example">
       <h4>Example: Exchange Online Plan 1 User</h4>
-      <p style="font-size:12px;color:var(--text-dim);margin:0 0 10px">A user holds Exchange Online Plan 1 (&euro;42/yr) and is in scope of Conditional Access and Defender for Office 365 policies, but has neither entitlement assigned.</p>
+      <p style="font-size:12px;color:var(--text-dim);margin:0 0 10px">A user holds Exchange Online Plan 1$welcomeExoIntro and is in scope of Conditional Access and Defender for Office 365 policies, but has neither entitlement assigned.</p>
       <div class="ex-cols">
         <div class="ex-col save">
           <strong>Option A &mdash; Optimize &amp; Save</strong>
@@ -1392,15 +1434,15 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
           &bull; Convert mailbox to Shared Mailbox<br>
           &bull; Remove from MDO &amp; CA scope<br>
           &bull; Disable sign-in if no longer active<br>
-          <div class="ex-result save">&rarr; &minus;&euro;42/yr saved</div>
+          <div class="ex-result save">$welcomeSaveResult</div>
         </div>
         <div class="ex-col cost">
           <strong>Option B &mdash; Remediate &amp; Comply</strong>
           &bull; Keep Exchange Online Plan 1<br>
-          &bull; Add Entra ID P1 (&euro;5.40/mo) for CA<br>
-          &bull; Add MDO P1 (&euro;1.80/mo) for Defender<br>
+          $welcomeEntraLine
+          $welcomeMdoLine
           &bull; User is now fully compliant<br>
-          <div class="ex-result cost">&rarr; +&euro;86/yr additional cost</div>
+          <div class="ex-result cost">$welcomeCostResult</div>
         </div>
       </div>
     </div>
@@ -1439,7 +1481,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
       <div class="sub">$kpiSavingsPct% of annual spend</div>
     </div>
 $(if ($kpiCompCost -gt 0) {
-    "    <div class=`"kpi`" title=`"Cost to close compliance gaps (CA P1, MDO P1, PIM P2) for users covered by security policies but missing the required license entitlement.&#10;&#10;This figure is not additive with savings — see the Decision Framework guide for details.`">
+    "    <div class=`"kpi`" title=`"Cost to close compliance gaps (CA P1, MDO P1, PIM P2) for users covered by security policies but missing the required license entitlement.&#10;&#10;This figure is not additive with savings — see the How It Works guide for details.`">
       <div class=`"label`">Potential Compliance Costs</div>
       <div class=`"value`" style=`"color:var(--p-peach)`">&euro;$([string]::Format('{0:N0}', $kpiCompCost))/yr</div>
       <div class=`"sub`">across $kpiCompUsers user$(if ($kpiCompUsers -ne 1) {'s'})</div>
