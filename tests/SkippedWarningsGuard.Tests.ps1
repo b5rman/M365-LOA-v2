@@ -31,6 +31,7 @@ BeforeAll {
         'EntraCollection.psm1'
         'SkuInventory.psm1'
         'PstnCollection.psm1'
+        'ComplianceCollection.psm1'   # DR-024 (PR-2 Task 19): gained -SkippedWarnings
     )
     $script:presentCollectionModules = $script:knownCollectionModules |
         Where-Object { Test-Path (Join-Path $script:modulesDir $_) }
