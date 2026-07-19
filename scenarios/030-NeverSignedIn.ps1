@@ -143,23 +143,21 @@
             $rcvNote = if ($rcvEligible) {
                 " If the mail flow itself must continue after the automation is migrated, conversion to a shared mailbox (free under 50 GB) is the secondary option to consider."
             } else { "" }
-            # Litigation-hold guard (mirrors 040-Dormant's RC3 convention): this branch was
-            # booking Savings=AnnualCost at up to High confidence with no hold handling at
-            # all, contradicting remediation/RemediationActions.json's AUTOMATION_ACCOUNT
-            # prerequisite text ("hold-bound accounts are flagged Review-confidence in their
-            # assessment"). Demote Confidence to Review and warn in prose; Savings stays at
-            # AnnualCost (money is conditional/future, not zeroed -- same treatment as every
-            # other Tier-1 hold-guarded branch in 040).
-            $holdSuffix = if ($ctx.IsLitigationHold) {
-                " This mailbox is on litigation hold -- removing the license before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which content is permanently deleted. Review the hold before any license change."
-            } else { "" }
+            # Hold-safety disclosure (adversarial review item 3, 2026-07-19): this branch
+            # previously gated hold handling on $ctx.IsLitigationHold alone, the same
+            # unverified-EXO gap DR-003/bonus 3 fixed on the flat branch below and Task 4
+            # fixed across every 040-Dormant Tier-1 branch. Migrated onto the shared
+            # Get-HoldDisclosure helper (money/hold policy: Savings stays at AnnualCost,
+            # Confidence demotes to Review on either a confirmed hold or an unverified EXO
+            # connection -- money is conditional/future, not zeroed).
+            $hold030Verdict = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
             $rec = [Recommendation]::new()
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
             $rec.Category = 'Automation Account'
             $rec.Priority = 28
-            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$holdSuffix"
+            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030Verdict.Suffix)"
             $rec.Savings    = $ctx.AnnualCost
-            $rec.Confidence = if ($ctx.IsLitigationHold) { 'Review' } elseif ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
+            $rec.Confidence = if ($hold030Verdict.Demote) { 'Review' } elseif ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
             $rec.Tier       = 1
             $results.Add($rec)
             return $results.ToArray()
@@ -167,21 +165,19 @@
 
         if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
-            # Litigation-hold guard (mirrors the verdict branch above, and 040-Dormant's RC3
-            # convention): this branch was booking Savings=AnnualCost at Medium confidence with
-            # no hold handling at all -- the same gap the verdict branch had before the hold
-            # demotion was added there. Demote Confidence to Review and warn in prose; Savings
-            # stays at AnnualCost (money is conditional/future, not zeroed).
-            $patternHoldSuffix = if ($ctx.IsLitigationHold) {
-                " This mailbox is on litigation hold -- removing the license before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which content is permanently deleted. Review the hold before any license change."
-            } else { "" }
+            # Hold-safety disclosure (adversarial review item 3, 2026-07-19): mirrors the
+            # verdict branch above -- migrated onto the shared Get-HoldDisclosure helper
+            # instead of gating solely on $ctx.IsLitigationHold, so an unverified-EXO run
+            # also demotes Confidence and discloses the gap (Savings stays conditional/future,
+            # not zeroed, same as every other Tier-1 hold-guarded branch in this codebase).
+            $hold030Pattern = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
             $rec = [Recommendation]::new()
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
             $rec.Category = 'Automation Account'
             $rec.Priority = 28  # wins over base NEVER_SIGNED_IN (30) for primary category
-            $rec.Text = "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$patternHoldSuffix"
+            $rec.Text = "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030Pattern.Suffix)"
             $rec.Savings    = $ctx.AnnualCost
-            $rec.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
+            $rec.Confidence = if ($hold030Pattern.Demote) { 'Review' } else { 'Medium' }
             $rec.Tier       = 1
             $results.Add($rec)
         } elseif ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
@@ -400,15 +396,23 @@
                 }
             }
 
+            # Hold-safety disclosure (deep-review DR-003/bonus 3, 2026-07-19): this branch
+            # books full AnnualCost as a whole-account removal, but neither an unverified
+            # EXO connection nor a confirmed litigation hold was ever surfaced here -- both
+            # are safety-check gaps on this Graph-measured premise (money/hold policy),
+            # not premise gaps, so Savings stays and Confidence demotes to Review instead.
+            # Single source of truth shared with 040-Dormant/050-NoActivity.
+            $hold030 = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+
             $rec = [Recommendation]::new()
             if ($ctx.AnnualCost -gt 0) {
-                $rec.Text = "$activityLine$signInQualifier$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                $rec.Text = "$activityLine$signInQualifier$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030.Suffix)"
                 $rec.Savings = $ctx.AnnualCost
             } else {
-                $rec.Text = "$activityLine$signInQualifier No financial impact -- cleanup candidate."
+                $rec.Text = "$activityLine$signInQualifier No financial impact -- cleanup candidate.$($hold030.Suffix)"
                 $rec.Savings = 0
             }
-            $rec.Confidence = $_signInConfidence
+            $rec.Confidence = if ($hold030.Demote) { 'Review' } else { $_signInConfidence }
             $rec.Tier       = 1
             $results.Add($rec)
         }

@@ -82,6 +82,54 @@ Describe 'M365-SummaryXLS.ps1 -- tag-based tab membership' -Skip:(-not $script:h
 # pass's own urCatCol detection (which runs AFTER the rename, so it only ever looks
 # for 'Assessment Category') picks it up from there -- both mechanisms pre-date this
 # task and are exercised here, not modified by it.
+# Shared Mailbox tab -- SHARED_MAILBOX_RETAIN tag membership (adversarial review item 4,
+# 2026-07-19, defense-in-depth). 020-SharedMailbox.ps1's retain-only branches (mailbox size
+# unknown / over 50 GB / active archive) emit SHARED_MAILBOX_RETAIN (DR-016/D3), a distinct
+# tag from SHARED_MAILBOX/SHARED_MAILBOX_HOLD/SHARED_MBX_CANDIDATE -- $tabTagMap's 'Shared
+# Mailbox' entry must include it too (PR #66's union invariant: a row joins a tab via its
+# primary category OR any of the tab's structured tags) or a retain-only carrier whose
+# primary category went elsewhere silently drops out of this tab.
+Describe 'M365-SummaryXLS.ps1 -- Shared Mailbox tab honors SHARED_MAILBOX_RETAIN (deep-review 2026-07-19 item 4)' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        $script:smrFolder = Join-Path $TestDrive 'sxls-smr'
+        New-Item -ItemType Directory -Path $script:smrFolder -Force | Out-Null
+        $smrSrc = Join-Path $script:smrFolder 'M365_LicenseOptimization_20990101_000000.xlsx'
+        $smrUserRows = @(
+            [PSCustomObject]@{
+                'User Principal Name' = 'smr1@c.com'; 'Display Name' = 'Retain-Only Member'
+                'Assessment Category' = 'Compliance Gap'; 'All Tags' = 'SHARED_MAILBOX_RETAIN; RISK_CA_COMPLIANCE'
+                'Annual License Cost (EUR)' = 0
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'ok2@c.com'; 'Display Name' = 'Clean User'
+                'Assessment Category' = 'No Findings'; 'All Tags' = ''
+                'Annual License Cost (EUR)' = 400
+            }
+        )
+        $smrUserRows | Export-Excel -Path $smrSrc -WorksheetName 'User Report'
+        # Pre-existing 'Shared Mailbox' tab seeded with 2 placeholder rows unrelated to
+        # either fixture user, guaranteeing the recomputed count (1, either before or after
+        # the fix) always differs from the stale count -- the rebuild trigger fires
+        # regardless of whether SHARED_MAILBOX_RETAIN is in the tag map yet.
+        @(
+            [PSCustomObject]@{ 'User Principal Name' = 'stale1@c.com' }
+            [PSCustomObject]@{ 'User Principal Name' = 'stale2@c.com' }
+        ) | Export-Excel -Path $smrSrc -WorksheetName 'Shared Mailbox'
+        & $script:scriptPath -OutputFolder $script:smrFolder *> $null
+        $script:smrOutFile = (Get-ChildItem $script:smrFolder -Filter 'M365_LicenseAssessment_*.xlsx' | Select-Object -First 1).FullName
+    }
+
+    It 'Includes a SHARED_MAILBOX_RETAIN carrier whose primary category is something else (Compliance Gap)' {
+        $tab = @(Import-Excel -Path $script:smrOutFile -WorksheetName 'Shared Mailbox')
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'smr1@c.com' }).Count | Should -Be 1 -Because 'SHARED_MAILBOX_RETAIN (020 retain-only branches, DR-016) must be in the Shared Mailbox tag map, not only SHARED_MAILBOX/SHARED_MAILBOX_HOLD/SHARED_MBX_CANDIDATE'
+    }
+
+    It 'Users with no matching category or tag stay out' {
+        $tab = @(Import-Excel -Path $script:smrOutFile -WorksheetName 'Shared Mailbox')
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'ok2@c.com' }).Count | Should -Be 0
+    }
+}
+
 Describe 'M365-SummaryXLS.ps1 -- legacy pre-rename workbook tolerance' -Skip:(-not $script:hasImportExcel) {
 
     BeforeAll {

@@ -255,7 +255,7 @@ Describe 'Scenario evaluation -- 020-SharedMailbox' {
             $ctx.MailboxSizeMB = 60000
             $ctx.MailboxType = 'SharedMailbox'
             $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
-            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'Exchange Online Plan 2 \(100 GB'
             $rec.Text | Should -Match 'an E3/E5 suite'
@@ -268,7 +268,7 @@ Describe 'Scenario evaluation -- 020-SharedMailbox' {
             $ctx.MailboxSizeMB = 60000
             $ctx.MailboxType = 'SharedMailbox'
             $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
-            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Not -Match 'Microsoft 365 Business Basic/Standard/Premium suite \(100 GB'
             $rec.Text | Should -Match 'Business Basic/Standard/Premium all cap shared mailboxes at 50 GB'
@@ -284,9 +284,86 @@ Describe 'Scenario evaluation -- 020-SharedMailbox' {
             $ctx.MailboxType = 'SharedMailbox'
             $ctx.ArchiveStatus = 'Active'
             $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
-            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match '\+ .* = .*/mo combined'
+        }
+    }
+
+    Context 'DR-016 (decision D3) -- retain-only branches emit SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX' {
+        # 020 has 5 rec-emitting branches: hold (own tag, unaffected), 3 retain-only
+        # branches (mailbox size unknown / over 50 GB / active archive -- all Savings=0,
+        # never a claimable package) which must NOT share the SHARED_MAILBOX tag with the
+        # 2 branches that book real euros (MDO-netted swap, safe-remove) -- otherwise a
+        # row like SHARED_MAILBOX;REDUNDANT_ARCHIVE lets the retain-branch tag (Hygiene=
+        # false under the old single-tag scheme) contend for the euros a DIFFERENT tag's
+        # savings actually belong to in the remediation engine's first-mapped-tag rule.
+        It 'Mailbox-size-unknown branch emits SHARED_MAILBOX_RETAIN with Savings=0' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = $null
+            $ctx.MailboxType = 'SharedMailbox'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Over-50GB branch emits SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 60000
+            $ctx.MailboxType = 'SharedMailbox'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }) | Should -Not -BeNullOrEmpty
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Active-archive branch emits SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 5000
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.ArchiveStatus = 'Active'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }) | Should -Not -BeNullOrEmpty
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Safe-remove branch (under 50 GB, no hold/archive/MDO) still emits SHARED_MAILBOX (books real savings)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 2000
+            $ctx.MailboxType = 'SharedMailbox'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be $ctx.AnnualCost
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }) | Should -BeNullOrEmpty
+        }
+
+        It 'MDO-netted branch still emits SHARED_MAILBOX (books real netted savings)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.IsLicensed = $true
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.MailboxSizeMB = 10000
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'SafeLinks:Default'
+            $ctx.AnnualCost = 100
+            $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeGreaterThan 0
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }) | Should -BeNullOrEmpty
         }
     }
 }
@@ -4040,6 +4117,66 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
         $cold.Text | Should -Not -Match 'Consider converting the mailbox to Shared or Inactive'
     }
 
+    # cubic round-1 (P2, 2026-07-19): COLD_STORAGE's non-hold branch rendered High-confidence
+    # convert-and-remove advice even when Exchange Online was never connected this run --
+    # the same EXO-unverified hedge the flat-removal branch already carries (via
+    # $exoDataVerified050). COLD_STORAGE's own population always has real mailbox/OneDrive
+    # evidence (the >10 GB/50 GB gate above already implies it), so Test-HasMailboxEvidence
+    # is a no-op here, but the same helper is used for consistency with the other two call
+    # sites (Get-HoldDisclosure, 050's flat-removal branch).
+    Context 'COLD_STORAGE -- EXO-unverified honesty (cubic round-1 item 2)' {
+        It 'Demotes to Review and appends the EXO-unverified NOTE when Exchange Online was not connected, Savings stays 0' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.LastSignIn = '2025-01-01'; $ctx.SignInDataLoaded = $true
+            $ctx.AnnualCost = 400; $ctx.MailboxSizeMB = 15000; $ctx.ODStorageMB = 100
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.IsLitigationHold = $false
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $cold = $results | Where-Object { $_.Tag -eq 'COLD_STORAGE' }
+            $cold | Should -Not -BeNullOrEmpty
+            $cold.Savings | Should -Be 0
+            $cold.Confidence | Should -Be 'Review'
+            $cold.Text | Should -BeLike '*NOTE: Exchange Online data was not collected*'
+            $cold.Text | Should -Match 'Consider converting the mailbox to Shared or Inactive'
+        }
+
+        It 'Confirmed litigation hold takes priority over the EXO-unverified NOTE (hold-true wording unaffected)' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.LastSignIn = '2025-01-01'; $ctx.SignInDataLoaded = $true
+            $ctx.AnnualCost = 400; $ctx.MailboxSizeMB = 15000; $ctx.ODStorageMB = 100
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.IsLitigationHold = $true
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $cold = $results | Where-Object { $_.Tag -eq 'COLD_STORAGE' }
+            $cold | Should -Not -BeNullOrEmpty
+            $cold.Confidence | Should -Be 'Review'
+            $cold.Text | Should -Match 'litigation hold'
+            $cold.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+        }
+
+        It 'Stays High confidence with no NOTE when Exchange Online was connected (regression pin)' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.LastSignIn = '2025-01-01'; $ctx.SignInDataLoaded = $true
+            $ctx.AnnualCost = 400; $ctx.MailboxSizeMB = 15000; $ctx.ODStorageMB = 100
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.IsLitigationHold = $false
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $cold = $results | Where-Object { $_.Tag -eq 'COLD_STORAGE' }
+            $cold | Should -Not -BeNullOrEmpty
+            $cold.Confidence | Should -Be 'High'
+            $cold.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+        }
+    }
+
     It 'Fires COLD_STORAGE with hold-aware text even when the sibling NO_ACTIVITY rec never mentions hold (CPC-Enterprise/E3 branch)' {
         $ctx = New-BaseUserContext
         $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
@@ -7204,6 +7341,83 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $rec.Text | Should -Match 'hold'
     }
 
+    # DR-015 (decision D2, 2026-07-19): unlike Tasks 3-6's kept-savings policy for scenarios
+    # whose finding premise is Graph-measured and independent of EXO, here "assigned but no
+    # archive provisioned" IS the hold-purchase signature -- the premise itself is
+    # hold-dependent. An unverified EXO connection means hold status is unmeasured, not just
+    # unconfirmed, so this branch demotes to Review AND zeroes Savings (matching the
+    # confirmed-hold branch's treatment), moving the euro figure into prose as a conditional.
+    Context 'DR-015 (decision D2) -- hold status unverified when Exchange Online was not connected' {
+        It 'Demotes to Review and zeroes Savings when ExoConnected is false' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*could not be verified*'
+        }
+
+        It 'Keeps the EOA figure in prose as a conditional even though Savings is zeroed' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+            $rec.Text | Should -Match '\d/yr'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+        }
+
+        It 'The unverified check takes precedence over IsLitigationHold state (hold status is unmeasured either way)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            $ctx.IsLitigationHold = $true
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*could not be verified*'
+            $rec.Text | Should -Not -BeLike '*CAUTION*'
+        }
+
+        It 'Stays byte-identical (High confidence, full savings, no unverified NOTE) when ExoConnected is true (verified path)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+            $rec.Savings | Should -Be 31.20
+            $rec.Confidence | Should -Be 'High'
+            $rec.Text | Should -Not -BeLike '*could not be verified*'
+        }
+
+        It 'Stays byte-identical when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+            $rec.Savings | Should -Be 31.20
+            $rec.Confidence | Should -Be 'High'
+        }
+    }
+
     It 'Returns null when SkuList has no archive add-on partnumber (suite-bundled EXCHANGE_ARCHIVE service-plan token is not misread as the standalone add-on)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('ENTERPRISEPACK')
@@ -9075,6 +9289,21 @@ Describe 'Logic-audit regressions -- suppression and savings fixes' {
         $hold.Savings | Should -Be 0
     }
 
+    It 'DR-016 (decision D3): 025 still defers to a retain-branch shared mailbox (SHARED_MAILBOX_RETAIN), chained' {
+        # 020's over-50GB branch fires SHARED_MAILBOX_RETAIN (not SHARED_MAILBOX) on a
+        # premium-suite shared mailbox -- 025's downgrade-to-EXO-P2 advice must still stand
+        # down (a downgrade rec would be exactly as wrong on a retain-only mailbox as on a
+        # full-cost-removal one: the mailbox's real size/archive/hold constraint governs
+        # what a downgrade can even offer).
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxSizeMB = 60000
+        $ctx.SkuList = @('SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:la020, $script:la025) -Context $ctx -TenantContext $script:laTenant
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }).Count | Should -BeGreaterThan 0 -Because 'the deference test is only meaningful if 020 actually fires the retain tag'
+        ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Count | Should -Be 0
+    }
+
     It '040 does not co-fire SHARED_MBX_CANDIDATE with STALE_SIGNIN (workload-active receive-only mailbox)' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
@@ -9927,6 +10156,22 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps (audit-fix regressions)' {
         ($results | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }) | Should -BeNullOrEmpty -Because 'P2 alone already satisfies PIM entitlement'
         ($results | Where-Object { $_.Tag -eq 'RISK_CA_COMPLIANCE' }) | Should -BeNullOrEmpty -Because 'P2 alone already satisfies Identity Protection entitlement'
     }
+
+    It 'DR-016 (decision D3): C3 MDO-gap suppression also honors a retain-branch shared mailbox (SHARED_MAILBOX_RETAIN)' {
+        # C3 already suppresses the MDO gap when 010/020 handled MDO guidance for this shared
+        # mailbox under the SHARED_MAILBOX/SHARED_MAILBOX_HOLD/DISABLED_SHARED_MAILBOX tags --
+        # a retain-only 020 branch (over 50 GB / active archive / unknown size) gives the same
+        # MDO guidance and must suppress identically, or this mailbox gets a redundant
+        # MDO_COMPLIANCE finding stacked on top of 020's own MDO-scope note.
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoPolicyCoverage = 'DomainScope:contoso.com'
+        $ctx.MdoSharedDomainOk = $true
+        $ctx.CaPolicies = ''
+        $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'SHARED_MAILBOX_RETAIN'), $script:s110fix) -Context $ctx -TenantContext $script:tenant110fix
+        ($results | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' }) | Should -BeNullOrEmpty
+    }
 }
 
 # ------------------------------------------------------------
@@ -10254,6 +10499,80 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk (audit-fix regressions)' {
 }
 
 # ------------------------------------------------------------
+# 205-ExchangeKiosk -- deep-review 2026-07-19 (Task 5, DR-005): EXO-unverified honesty.
+# Litigation hold and archive status both already gate this scenario to a hard $null
+# return (guards untouched); when Exchange Online was not connected this run, those
+# "false" reads are unverified, not confirmed clean, so the finding demotes to Review
+# and discloses the gap. Savings stays (the OWA-only usage premise is Graph-measured).
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 205-ExchangeKiosk EXO-unverified honesty (deep-review Task 5, DR-005)' {
+    BeforeAll {
+        $script:t5s205 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        function script:New-T5Kiosk205Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.IsDormant = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.IsAdmin = $false
+            $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.IsLitigationHold = $false
+            $ctx.UsesOutlookDesktop = $false
+            $ctx.EmailClientsStr = 'OWA'
+            $ctx.MailboxSizeMB = 500
+            $ctx.EmailApp = $null
+            return $ctx
+        }
+    }
+
+    It 'Demotes to Review and appends the hold/archive NOTE when Exchange Online was not connected this run, keeping Savings unchanged' {
+        $ctx = New-T5Kiosk205Ctx
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t5s205) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*NOTE*'
+        $rec.Text | Should -BeLike '*litigation hold and archive status could not be verified*'
+        $rec.Text | Should -BeLike '*supports neither holds nor archives*'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Stays Medium confidence with no EXO-unverified NOTE when Exchange Online was connected (regression pin)' {
+        $ctx = New-T5Kiosk205Ctx
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:t5s205) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Not -BeLike '*litigation hold and archive status could not be verified*'
+    }
+
+    It 'Also demotes when EmailAppUsageData is missing AND Exchange Online was not connected (both hedges compose, Savings stays zeroed by the client-usage gap)' {
+        $ctx = New-T5Kiosk205Ctx
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData')
+        $results = Invoke-Scenarios -Scenarios @($script:t5s205) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*litigation hold and archive status could not be verified*'
+        $rec.Savings | Should -Be 0
+    }
+
+    It 'Stays unchanged when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+        $ctx = New-T5Kiosk205Ctx
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:t5s205) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Not -BeLike '*litigation hold and archive status could not be verified*'
+    }
+}
+
+# ------------------------------------------------------------
 # 275-StandaloneExoShelfware -- data-driven suite detection + 070 deference
 # ------------------------------------------------------------
 Describe 'Scenario evaluation -- 275-StandaloneExoShelfware (audit-fix regressions)' {
@@ -10304,6 +10623,232 @@ Describe 'Scenario evaluation -- 275-StandaloneExoShelfware (audit-fix regressio
         $rec | Should -Not -BeNullOrEmpty -Because 'legitimate standalone shelfware must not be over-suppressed by the fix'
         $rec.Text | Should -Match '30-day'
         $rec.Text | Should -Match 'shared mailbox'
+    }
+}
+
+# ------------------------------------------------------------
+# 275-StandaloneExoShelfware -- deep-review 2026-07-19 (DR-001a, DR-002, bonus 1):
+# partial-SKU tier gate, price guard, EXO-unverified hedge, archive guard
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 275-StandaloneExoShelfware (deep-review money honesty)' {
+    BeforeAll {
+        $script:s275dr = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $script:tenant275dr = New-TestTenantContext
+    }
+
+    It 'Books only the standalone EXO SKU savings and demotes to Tier 2 when other paid licenses are co-held, but stays Tier 1 when it is the sole paid license (DR-001a)' {
+        # Co-held case: EXCHANGESTANDARD + SHAREPOINTSTANDARD (both genuinely priced). The
+        # OutputWriter Tier-1 override books the user's FULL AnnualCost, not just the standalone
+        # EXO SKU's cost -- a Tier-1 rec here would overstate savings by SHAREPOINTSTANDARD's
+        # price too. Sole-SKU case is asserted in the SAME test (not a separate It) so this test
+        # genuinely fails before the fix exists (a bare "stays Tier 1" pin would already pass
+        # against the unmodified scenario and violate red-first TDD).
+        $exoAnnual = [math]::Round((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') * 12, 2)
+
+        $ctxCoHeld = New-BaseUserContext
+        $ctxCoHeld.SkuList = @('EXCHANGESTANDARD', 'SHAREPOINTSTANDARD')
+        $ctxCoHeld.EmailTotal = 0
+        $coHeldResults = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctxCoHeld -TenantContext $script:tenant275dr
+        $coHeldRec = $coHeldResults | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $coHeldRec | Should -Not -BeNullOrEmpty
+        $coHeldRec.Tier | Should -Be 2
+        $coHeldRec.Savings | Should -Be $exoAnnual -Because 'the figure must cover only the standalone EXO SKU, not SHAREPOINTSTANDARD too'
+        $coHeldRec.Text | Should -BeLike '*other paid licenses*'
+        $coHeldRec.Text | Should -BeLike '*SHAREPOINTSTANDARD*'
+
+        $ctxSole = New-BaseUserContext
+        $ctxSole.SkuList = @('EXCHANGESTANDARD')
+        $ctxSole.EmailTotal = 0
+        $soleResults = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctxSole -TenantContext $script:tenant275dr
+        $soleRec = $soleResults | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $soleRec | Should -Not -BeNullOrEmpty
+        $soleRec.Tier | Should -Be 1 -Because 'no other paid SKU means the OutputWriter Tier-1 override is numerically neutral'
+        $soleRec.Confidence | Should -Be 'High'
+        $soleRec.Savings | Should -Be $exoAnnual
+        $soleRec.Text | Should -Not -BeLike '*other paid licenses*'
+    }
+
+    It 'Keeps Savings but demotes to Review/Tier 2 and discloses the gap when Exchange Online data was not collected this run (DR-002)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+        $exoAnnual = [math]::Round((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') * 12, 2)
+        $rec.Savings | Should -Be $exoAnnual -Because 'the zero-email-activity premise is Graph-measured, independent of EXO -- keep the savings, only demote confidence'
+        $rec.Text | Should -BeLike '*could not be verified*'
+    }
+
+    It 'Stays Review/full-savings when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $results = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctx -TenantContext $script:tenant275dr
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $rec.Confidence | Should -Be 'High'
+        $rec.Tier | Should -Be 1
+        $rec.Text | Should -Not -BeLike '*could not be verified*'
+    }
+
+    It 'Zeroes Savings and demotes to Review/Tier 2 with a no-pricing-data note when the standalone EXO SKU has no price on file (bonus 1)' {
+        # $script:minimalSkuData is the SAME hashtable object Get-SkuMonthlyPrice reads from
+        # module-scoped $script:SkuData (Initialize-SkuData returns it directly), so mutating
+        # .MonthlyPrices here is visible to the scenario under test (established idiom, see the
+        # 025-NonHumanPremium "Batch 4b" price-guard test above).
+        $originalPrice = $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD']
+        try {
+            $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD'] = 0
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.EmailTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctx -TenantContext $script:tenant275dr
+            $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+            $rec.Text | Should -Match 'not in the current price list'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD'] = $originalPrice
+        }
+    }
+
+    It 'Suppresses the free-shared-mailbox conversion claim and demotes to Review when an active archive is present (DR-002 compound)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $ctx.ArchiveStatus = 'Active'
+        $results = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctx -TenantContext $script:tenant275dr
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $exoAnnual = [math]::Round((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') * 12, 2)
+        $rec.Savings | Should -Be $exoAnnual -Because 'removal is still a both-options path once the archive is migrated -- only the specific conversion claim is wrong'
+        $rec.Text | Should -Not -BeLike '*free shared mailbox*'
+        $rec.Text | Should -BeLike '*archive*requires the license*'
+    }
+
+    It 'Also suppresses the conversion claim when HasArchiveMailbox is true even without ArchiveStatus=Active (two-field idiom)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $ctx.HasArchiveMailbox = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctx -TenantContext $script:tenant275dr
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -BeLike '*free shared mailbox*'
+    }
+}
+
+# ------------------------------------------------------------
+# 091-TeamsStandaloneShelfware -- deep-review 2026-07-19 (DR-001b, bonus 2): SPTotal
+# folded into the bundled-activity gate, partial-SKU tier gate
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 091-TeamsStandaloneShelfware (deep-review money honesty)' {
+    BeforeAll {
+        $script:s091dr = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $script:tenant091dr = New-TestTenantContext
+    }
+
+    It 'SharePoint-active user with zero Teams/email/web/OneDrive falls to the Tier-2/Review bundled-activity branch instead of full reclaim (DR-001b)' {
+        # Before the fix, SPTotal was not part of $bundledActive, so a user genuinely working in
+        # the SKU's bundled SharePoint/OneDrive-for-Business web app read as fully idle and got
+        # booked for full-cost removal.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+        $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false; $ctx.ODTotal = 0; $ctx.SPTotal = 7
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:s091dr) -Context $ctx -TenantContext $script:tenant091dr
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 2 -Because 'SharePoint activity is one of the SKUs bundled workloads, same as email/web/OneDrive'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -BeLike '*SharePoint*'
+    }
+
+    # cubic round-1 (item 5, 2026-07-19): SharePoint activity attributable to a co-held,
+    # independently SharePoint-providing SKU must not by itself block reclaiming the
+    # standalone Teams license -- only the reclaim branch's own "another paid SKU is
+    # co-held" tier gate (DR-001) still applies, since STANDARDPACK is itself priced.
+    It 'SharePoint-active user with a co-held SHAREPOINTSTANDARD SKU falls through to the reclaim branch with an attribution disclosure (cubic item 5)' {
+        $tsAnnual = [math]::Round((Get-SkuMonthlyPrice 'Microsoft_Teams_Enterprise_New') * 12, 2)
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_Teams_Enterprise_New', 'SHAREPOINTSTANDARD')
+        $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false; $ctx.ODTotal = 0; $ctx.SPTotal = 7
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:s091dr) -Context $ctx -TenantContext $script:tenant091dr
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 2 -Because 'SHAREPOINTSTANDARD is itself a priced co-held SKU, so the reclaim figure covers only the Teams license (DR-001 tier gate)'
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Savings | Should -Be $tsAnnual
+        $rec.Text | Should -BeLike '*Reclaiming this license may be worth considering*' -Because 'SP activity here is attributable to the co-held SharePoint license, not this SKUs own bundled SharePoint'
+        $rec.Text | Should -BeLike '*attributable to the co-held*'
+        $rec.Text | Should -BeLike '*SHAREPOINTSTANDARD*' -Because 'the co-held SKU providing independent SharePoint coverage must be named'
+    }
+
+    It 'Books only the standalone Teams SKU savings and demotes to Tier 2 when another paid SKU is co-held, but stays Tier 1 when it is the sole paid license (DR-001, bonus 2)' {
+        # Co-held + sole-SKU cases asserted in ONE test (not split) so this genuinely fails
+        # before the fix exists -- a bare "stays Tier 1" pin on the sole-SKU half alone would
+        # already pass against the unmodified scenario and violate red-first TDD (same
+        # structure as Task 1's equivalent 275 test).
+        $tsAnnual = [math]::Round((Get-SkuMonthlyPrice 'Microsoft_Teams_Enterprise_New') * 12, 2)
+
+        $ctxCoHeld = New-BaseUserContext
+        $ctxCoHeld.SkuList = @('Microsoft_Teams_Enterprise_New', 'SHAREPOINTSTANDARD')
+        $ctxCoHeld.TeamsTotal = 0; $ctxCoHeld.EmailTotal = 0; $ctxCoHeld.UsesWeb = $false; $ctxCoHeld.ODTotal = 0; $ctxCoHeld.SPTotal = 0
+        $ctxCoHeld.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctxCoHeld.UPN }
+        $coHeldResults = Invoke-Scenarios -Scenarios @($script:s091dr) -Context $ctxCoHeld -TenantContext $script:tenant091dr
+        $coHeldRec = $coHeldResults | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $coHeldRec | Should -Not -BeNullOrEmpty
+        $coHeldRec.Tier | Should -Be 2
+        $coHeldRec.Savings | Should -Be $tsAnnual -Because 'the figure must cover only the standalone Teams SKU, not SHAREPOINTSTANDARD too'
+        $coHeldRec.Text | Should -BeLike '*other paid licenses*'
+        $coHeldRec.Text | Should -BeLike '*SHAREPOINTSTANDARD*'
+
+        $ctxSole = New-BaseUserContext
+        $ctxSole.SkuList = @('Microsoft_Teams_Enterprise_New')
+        $ctxSole.TeamsTotal = 0; $ctxSole.EmailTotal = 0; $ctxSole.UsesWeb = $false; $ctxSole.ODTotal = 0; $ctxSole.SPTotal = 0
+        $ctxSole.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctxSole.UPN }
+        $soleResults = Invoke-Scenarios -Scenarios @($script:s091dr) -Context $ctxSole -TenantContext $script:tenant091dr
+        $soleRec = $soleResults | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $soleRec | Should -Not -BeNullOrEmpty
+        $soleRec.Tier | Should -Be 1 -Because 'no other paid SKU means the OutputWriter Tier-1 override is numerically neutral'
+        $soleRec.Confidence | Should -Be 'Medium'
+        $soleRec.Savings | Should -Be $tsAnnual
+        $soleRec.Text | Should -Not -BeLike '*other paid licenses*'
+    }
+
+    It 'Price guard: an unpriced standalone Teams SKU never books an invented Tier-1 savings figure (adversarial review item 5)' {
+        # LOW money-class finding: unlike 275-StandaloneExoShelfware (Task 1/bonus 1) and
+        # 190/026's Get-SkuMonthlyPrice-guarded targets, this scenario had no guard against
+        # $tsCost being 0 (unpriced SKU) -- the reclaim branch would still fire Tier 1 with
+        # Savings=0, which OutputWriter's Tier-1 override then silently inflates to the
+        # user's full AnnualCost in the CSV (the exact RC1 bug class). Must fire BEFORE the
+        # bundled-activity reclaim branch, mirroring 275's bonus-1 guard.
+        $originalPrice = $script:minimalSkuData.MonthlyPrices['Microsoft_Teams_Enterprise_New']
+        try {
+            $script:minimalSkuData.MonthlyPrices['Microsoft_Teams_Enterprise_New'] = 0
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:s091dr) -Context $ctx -TenantContext $script:tenant091dr
+            $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+            $rec.Text | Should -BeLike '*not in the current price list*'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['Microsoft_Teams_Enterprise_New'] = $originalPrice
+        }
     }
 }
 
@@ -10755,6 +11300,107 @@ Describe 'Scenario evaluation -- 155-UnlicensedData (audit-fix regression)' {
 }
 
 # ------------------------------------------------------------
+# 155-UnlicensedData -- deep-review 2026-07-19 (Task 8, DR-030): EXO-unverified hold
+# wording. The generic (non-litigation-hold-known) branch is reached whenever
+# ctx.IsLitigationHold reads false -- on a run where Exchange Online was not connected
+# that is an unmeasured default, not a confirmed clean read. Wording-only: Savings stays
+# 0 and Tier/Confidence are unchanged in every case below.
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 155-UnlicensedData EXO-unverified honesty (deep-review Task 8, DR-030)' {
+    BeforeAll {
+        $script:t8s155 = $script:allScenarios | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' }
+    }
+
+    It 'Mailbox-only: appends the hold-unverified NOTE when Exchange Online was not connected, Savings/Confidence/Tier unchanged' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB = $null
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -BeLike '*NOTE: litigation hold status could not be verified this run*'
+        $rec.Text | Should -BeLike '*must not be treated as freely convertible*'
+        $rec.Savings | Should -Be 0
+        # cubic round-1 (2026-07-19): an unverified hold is a safety-check gap on this
+        # generic-branch rec's "freely convertible" premise -- Confidence demotes to
+        # Review alongside the NOTE, matching the Get-HoldDisclosure money/hold policy
+        # already applied to 030/040/050.
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 1
+    }
+
+    It 'Mailbox+OneDrive combined: appends the hold-unverified NOTE when Exchange Online was not connected, demoting Confidence to Review' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB = 2000
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -BeLike '*NOTE: litigation hold status could not be verified this run*'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'OneDrive-only: does NOT append the hold-unverified NOTE (no mailbox is in play), Confidence stays High' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = $null
+        $ctx.ODStorageMB = 117194.3
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -BeLike '*litigation hold status could not be verified*'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'High'
+    }
+
+    It 'Mailbox-only: no NOTE when Exchange Online was connected (verified path, regression pin), Confidence stays High' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB = $null
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -BeLike '*litigation hold status could not be verified*'
+        $rec.Confidence | Should -Be 'High'
+    }
+
+    It 'Mailbox-only: no NOTE when ExoConnected key is absent (back-compat default -- every pre-existing fixture), Confidence stays High' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB = $null
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -BeLike '*litigation hold status could not be verified*'
+        $rec.Confidence | Should -Be 'High'
+    }
+}
+
+# ------------------------------------------------------------
 # 030-NeverSignedIn -- April 2020 signInActivity recording-start date
 # replaces the false 180-day-retention premise
 # ------------------------------------------------------------
@@ -10851,6 +11497,190 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn (audit-fix regression)' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'High'
         $rec.Text | Should -Match 'cannot confirm'
+    }
+}
+
+# ------------------------------------------------------------
+# 030-NeverSignedIn -- flat zero-activity branch hold disclosure
+# (deep-review Task 3, DR-003/bonus 3): shared Get-HoldDisclosure helper wired in
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 030-NeverSignedIn flat branch hold disclosure (deep-review DR-003)' {
+    BeforeAll {
+        $script:s030hold = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        function script:New-HoldDisclosure030Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SignInDataLoaded = $true
+            $ctx.LastSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.IsLicensed = $true
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.UPN = 'neversignedin@contoso.com'
+            $ctx.AnnualCost = 400
+            $ctx.AccountCreatedDate = '2023-01-15'
+            $ctx.DaysSinceAccountCreated = 900
+            # adversarial review item 3 (2026-07-19): Get-HoldDisclosure's EXO-unverified
+            # NOTE now gates on real mailbox evidence -- this fixture represents a genuine
+            # mailbox-holding user, so give it one.
+            $ctx.MailboxSizeMB = 500
+            return $ctx
+        }
+    }
+
+    It 'Verified EXO + confirmed litigation hold: demotes to Review and appends the CAUTION suffix, Savings unchanged' {
+        $ctx = New-HoldDisclosure030Ctx
+        $ctx.IsLitigationHold = $true
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s030hold) -Context $ctx -TenantContext $tenant
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*CAUTION*'
+        $rec.Text | Should -BeLike '*litigation hold*'
+        $rec.Savings | Should -Be 400
+        $rec.Tier | Should -Be 1
+    }
+
+    It 'Exchange Online not connected this run: demotes to Review and appends the NOTE suffix, Savings unchanged' {
+        $ctx = New-HoldDisclosure030Ctx
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s030hold) -Context $ctx -TenantContext $tenant
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*NOTE*'
+        $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+        $rec.Savings | Should -Be 400
+        $rec.Tier | Should -Be 1
+    }
+
+    It 'Verified EXO + no hold: byte-identical to the pre-existing wording (regression pin -- no hold suffix appended)' {
+        $ctx = New-HoldDisclosure030Ctx
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s030hold) -Context $ctx -TenantContext $tenant
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -BeLike '*CAUTION*'
+        $rec.Text | Should -Not -BeLike '*NOTE*'
+        $rec.Text | Should -Match 'sign-in records cover its entire lifetime and none exists'
+        $rec.Savings | Should -Be 400
+    }
+}
+
+# ------------------------------------------------------------
+# 030-NeverSignedIn -- verdict-Automation + pattern-based AUTOMATION_ACCOUNT branches
+# migrated onto the shared Get-HoldDisclosure helper (adversarial review item 3,
+# 2026-07-19). Both branches previously gated hold handling on $ctx.IsLitigationHold
+# alone (no Test-ExoDataVerified check), unlike the flat branch above (Task 3, DR-003)
+# and every one of 040-Dormant's Tier-1 branches (Task 4) which already went through
+# this migration. Byte-identical on the clean case (verified EXO, no hold); the
+# hold-true wording changes from each branch's own bespoke suffix to the helper's
+# CAUTION text -- the pre-existing pins for that case use loose '-Match'/'-BeLike'
+# matching on 'litigation hold', which the helper's text still satisfies, so no
+# rebaseline was required (verified: both pre-existing hold-true assertions -- the
+# "matrix d"/"FIX 2 pin" tests above and the pattern-branch "mirrors the verdict
+# branch above it" tests near the deference-cleanup Describe -- still pass unchanged).
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 030-NeverSignedIn verdict/pattern hold disclosure via Get-HoldDisclosure (adversarial review item 3)' {
+    BeforeAll {
+        $script:s030item3 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+    }
+
+    Context 'Verdict-Automation branch (NiSignatureVerdict=Automation)' {
+        function script:New-Item3VerdictCtx {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 250.00
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
+            # adversarial review item 3 (2026-07-19): Get-HoldDisclosure's EXO-unverified
+            # NOTE now gates on real mailbox evidence.
+            $ctx.MailboxSizeMB = 500
+            return $ctx
+        }
+
+        It 'Exchange Online not connected: demotes to Review, appends the NOTE suffix, Savings unchanged' {
+            $ctx = New-Item3VerdictCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:s030item3) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*NOTE*'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+
+        It 'Confirmed litigation hold, Exchange Online verified: demotes to Review with the shared-helper CAUTION wording, Savings unchanged' {
+            $ctx = New-Item3VerdictCtx
+            $ctx.IsLitigationHold = $true
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:s030item3) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*CAUTION*'
+            $rec.Text | Should -BeLike '*litigation hold*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+
+        It 'Exchange Online verified, no hold: no suffix appended (regression pin)' {
+            $ctx = New-Item3VerdictCtx
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:s030item3) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Text | Should -Not -BeLike '*CAUTION*'
+            $rec.Text | Should -Not -BeLike '*NOTE*'
+        }
+    }
+
+    Context 'Pattern-based branch (unqueried verdict, service-account UPN pattern)' {
+        function script:New-Item3PatternCtx {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_scanner@contoso.com'
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 250.00
+            # adversarial review item 3 (2026-07-19): Get-HoldDisclosure's EXO-unverified
+            # NOTE now gates on real mailbox evidence.
+            $ctx.MailboxSizeMB = 500
+            return $ctx
+        }
+
+        It 'Exchange Online not connected: demotes to Review, appends the NOTE suffix, Savings unchanged' {
+            $ctx = New-Item3PatternCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:s030item3) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*NOTE*'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+
+        It 'Exchange Online verified, no hold: no suffix appended (regression pin)' {
+            $ctx = New-Item3PatternCtx
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:s030item3) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Text | Should -Not -BeLike '*CAUTION*'
+            $rec.Text | Should -Not -BeLike '*NOTE*'
+        }
     }
 }
 
@@ -11957,7 +12787,7 @@ Describe 'Batch 4a -- 040-Dormant litigation-hold guard on base DORMANT branch' 
         return $ctx
     }
 
-    It 'Base DORMANT rec is demoted to Review confidence + hold-warning text when on litigation hold' {
+    It 'Base DORMANT rec is demoted to Review confidence + hold-warning text when on litigation hold (rebaselined onto Get-HoldDisclosure -- deep-review Task 4)' {
         $ctx = New-B4BaseDormantContext
         $ctx.IsLitigationHold = $true
         $results = Invoke-Scenarios -Scenarios @($script:b4s040) -Context $ctx -TenantContext $script:b4Tenant
@@ -11967,7 +12797,16 @@ Describe 'Batch 4a -- 040-Dormant litigation-hold guard on base DORMANT branch' 
         $rec.Savings | Should -Be $ctx.AnnualCost
         $rec.Text | Should -Match 'litigation hold'
         $rec.Text | Should -Match '30-day grace period'
-        $rec.Text | Should -Not -Match 'The license may be a candidate for removal or reassignment\.'
+        $rec.Text | Should -BeLike '*CAUTION*'
+        # Rebaseline (deep-review Task 4, 2026-07-19): the base DORMANT branch now computes
+        # its hold text via the shared Get-HoldDisclosure helper instead of its own bespoke
+        # conditional -- the generic "may be a candidate for removal or reassignment"
+        # sentence is now present on EVERY Tier-1 DORMANT rec (hold or not), with the
+        # helper's CAUTION suffix appended afterward carrying the actual hold-specific
+        # warning. The pre-refactor assertion here ("Should -Not -Match" the generic
+        # sentence) asserted the OLD bespoke wording, which is no longer produced by design
+        # -- confirmed passing before this scenario edit, replaced with the new expectation.
+        $rec.Text | Should -Match 'The license may be a candidate for removal or reassignment\.'
     }
 
     It 'Base DORMANT rec stays High confidence with original removal wording when NOT on litigation hold' {
@@ -11979,6 +12818,204 @@ Describe 'Batch 4a -- 040-Dormant litigation-hold guard on base DORMANT branch' 
         $rec.Confidence | Should -Be 'High'
         $rec.Text | Should -Match 'The license may be a candidate for removal or reassignment\.'
         $rec.Text | Should -Not -Match 'litigation hold'
+    }
+}
+
+# ------------------------------------------------------------
+# 040-Dormant -- ALL Tier-1 branch families adopt the shared Get-HoldDisclosure helper
+# (deep-review Task 4, DR-004a): base DORMANT, verdict-Automation non-admin reclaim,
+# NI-recency AUTOMATION_ACCOUNT, pattern-based AUTOMATION_ACCOUNT, DORMANT_ADMIN.
+# Each family: when Exchange Online was not connected this run (Test-ExoDataVerified
+# false), the hold question itself is unmeasured -- Confidence demotes to Review and the
+# text gains the helper's NOTE suffix, Savings stays unchanged (money/hold policy).
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 040-Dormant hold disclosure via Get-HoldDisclosure (deep-review Task 4)' {
+    BeforeAll {
+        $script:t4s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+    }
+
+    Context 'Base DORMANT branch (truly dormant, zero activity)' {
+        function script:New-T4BaseDormantCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.IsRoomOrEquipment = $false
+            $ctx.IsSharedMailbox = $false
+            $ctx.DaysSinceSignIn = 400
+            $ctx.AnnualCost = 100.00
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 20
+            $ctx.MailboxSizeMB = 50
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $false
+            $ctx.IsAdmin = $false
+            return $ctx
+        }
+
+        It 'Exchange Online not connected: demotes to Review, appends the NOTE suffix, Savings unchanged' {
+            $ctx = New-T4BaseDormantCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:t4s040) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*NOTE*'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+    }
+
+    Context 'Verdict-Automation reclaim branch (NiSignatureVerdict=Automation, non-admin, flat Tier-1 reclaim)' {
+        function script:New-T4AutomationVerdictCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.AnnualCost = 100.00
+            $ctx.IsAdmin = $false
+            $ctx.EmailSend = 50
+            $ctx.EmailReceive = 100
+            $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
+            # adversarial review item 3 (2026-07-19): Get-HoldDisclosure's EXO-unverified
+            # NOTE now gates on real mailbox evidence.
+            $ctx.MailboxSizeMB = 500
+            return $ctx
+        }
+
+        It 'Exchange Online not connected: demotes to Review, appends the NOTE suffix, Savings unchanged' {
+            $ctx = New-T4AutomationVerdictCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:t4s040) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*NOTE*'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+    }
+
+    Context 'NI-recency AUTOMATION_ACCOUNT branch (HasRecentNonInteractive, non-admin, unqueried verdict)' {
+        function script:New-T4NiRecencyCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2025-03-27'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            # adversarial review item 3 (2026-07-19): Get-HoldDisclosure's EXO-unverified
+            # NOTE now gates on real mailbox evidence.
+            $ctx.MailboxSizeMB = 500
+            return $ctx
+        }
+
+        It 'Exchange Online not connected: demotes to Review, appends the NOTE suffix, Savings unchanged' {
+            $ctx = New-T4NiRecencyCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:t4s040) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*NOTE*'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+    }
+
+    Context 'Pattern-based AUTOMATION_ACCOUNT branch (service-account UPN pattern)' {
+        function script:New-T4PatternCtx {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_backup@contoso.com'
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 90
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $false
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            # adversarial review item 3 (2026-07-19): Get-HoldDisclosure's EXO-unverified
+            # NOTE now gates on real mailbox evidence.
+            $ctx.MailboxSizeMB = 500
+            return $ctx
+        }
+
+        It 'Exchange Online not connected: demotes to Review, appends the NOTE suffix, Savings unchanged' {
+            $ctx = New-T4PatternCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:t4s040) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*NOTE*'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+    }
+
+    Context 'DORMANT_ADMIN branch (admin, no non-interactive sign-in)' {
+        function script:New-T4DormantAdminCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+            $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+            $ctx.HasAnyActivity = $false; $ctx.HasRecentNonInteractive = $false
+            $ctx.AnnualCost = 300
+            # adversarial review item 3 (2026-07-19): Get-HoldDisclosure's EXO-unverified
+            # NOTE now gates on real mailbox evidence.
+            $ctx.MailboxSizeMB = 500
+            return $ctx
+        }
+
+        It 'Exchange Online not connected: demotes to Review, appends the NOTE suffix, Savings unchanged' {
+            $ctx = New-T4DormantAdminCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:t4s040) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*NOTE*'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+    }
+
+    # adversarial review item 3 (2026-07-19): Get-HoldDisclosure's EXO-unverified NOTE now
+    # gates on Test-HasMailboxEvidence -- a dormant admin with NO mailbox evidence at all
+    # (e.g. an identity-only Entra ID P1 holder) must not get a meaningless hold disclosure.
+    Context 'DORMANT_ADMIN branch, no mailbox evidence at all (identity-only population)' {
+        function script:New-T4NoMailboxEvidenceCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+            $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+            $ctx.HasAnyActivity = $false; $ctx.HasRecentNonInteractive = $false
+            $ctx.AnnualCost = 300
+            # Every Test-HasMailboxEvidence field left at its zero/null/false default --
+            # MailboxSizeMB ($null), EmailTotal (0), EmailRead (0), HasArchiveMailbox
+            # (false), IsSharedMailbox (false, already false for this scenario's population).
+            return $ctx
+        }
+
+        It 'Exchange Online not connected, no mailbox evidence: stays at its normal confidence, no NOTE suffix' {
+            $ctx = New-T4NoMailboxEvidenceCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:t4s040) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'High' -Because 'a hold question is meaningless with no mailbox evidence, so the unverified-EXO demotion must not fire'
+            $rec.Text | Should -Not -BeLike '*NOTE*'
+            $rec.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
     }
 }
 
@@ -12001,6 +13038,10 @@ Describe 'Batch 4a -- 050-NoActivity litigation-hold guard on flat-removal branc
         $ctx.DaysSinceSignIn = 45   # >=30, avoids the recent-sign-in right-size branch
         $ctx.HasCpcEnterprise = $false
         $ctx.CpcStatus = ''
+        # adversarial review item 3 (2026-07-19): the flat-removal branch's EXO-unverified
+        # NOTE now gates on real mailbox evidence -- this fixture represents a genuine
+        # mailbox-holding user, so give it one.
+        $ctx.MailboxSizeMB = 500
         return $ctx
     }
 
@@ -12023,6 +13064,88 @@ Describe 'Batch 4a -- 050-NoActivity litigation-hold guard on flat-removal branc
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'High'
         $rec.Text | Should -Not -Match 'litigation hold'
+    }
+}
+
+# ------------------------------------------------------------
+# 050-NoActivity -- deep-review 2026-07-19 (Task 5, DR-004b): flat-removal branch gains
+# an EXO-unverified honesty hedge alongside the existing litigation-hold handling.
+# $exoDataVerified050 is hoisted to a single top-of-Evaluate computation shared with the
+# E1/CPC branch above (money/hold policy: Savings stays, Confidence demotes to Review,
+# text gains a disclosure -- existing hold-true wording is untouched and takes priority).
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 050-NoActivity EXO-unverified honesty (deep-review Task 5, DR-004b)' {
+    BeforeAll {
+        $script:t5s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+    }
+
+    It 'Demotes to Review and appends the EXO-unverified NOTE when Exchange Online was not connected this run, keeping Savings unchanged' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t5s050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*NOTE*'
+        $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+    }
+
+    It 'Keeps the existing litigation-hold wording (not the new NOTE text) when IsLitigationHold is true even though Exchange Online was not connected -- hold-true handling takes priority' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.IsLitigationHold = $true
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t5s050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'litigation hold.*30-day grace period'
+        $rec.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+    }
+
+    It 'Stays High confidence with no EXO-unverified NOTE when Exchange Online was connected (regression pin)' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t5s050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+    }
+
+    It 'Stays High confidence with no EXO-unverified NOTE when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:t5s050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+    }
+
+    # adversarial review item 3 (2026-07-19): the flat-removal branch's EXO-unverified NOTE
+    # now gates on Test-HasMailboxEvidence -- a user with no mailbox evidence at all (e.g. an
+    # identity-only paid SKU, such as a standalone Power BI Pro holder) must not get a
+    # meaningless hold disclosure just because Exchange Online was not connected.
+    It 'No mailbox evidence at all: stays High confidence, no NOTE, even when Exchange Online was not connected' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.MailboxSizeMB = $null
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t5s050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High' -Because 'a hold question is meaningless with no mailbox evidence, so the unverified-EXO demotion must not fire'
+        $rec.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+        $rec.Savings | Should -Be $ctx.AnnualCost
     }
 }
 
@@ -12264,11 +13387,14 @@ Describe 'Batch 4a -- 020-SharedMailbox active-archive precedence over MDO-swap'
         $ctx = New-B4SharedMbxContext
         $ctx.ArchiveStatus = 'Active'
         $results = Invoke-Scenarios -Scenarios @($script:b4s020) -Context $ctx -TenantContext $script:b4Tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        # DR-016 (decision D3): the archive-preserving rec is a retain-only branch --
+        # SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX (which now means "books real euros").
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Exchange Online Plan 2'
         $rec.Text | Should -Not -Match 'Defender for Office 365 P1 add-on'
         $rec.Savings | Should -Be 0
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }) | Should -BeNullOrEmpty
     }
 
     It 'Regression guard: without an active archive, the same MDO-covered mailbox still gets the MDO-swap rec' {
@@ -14462,6 +15588,157 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $r[0].Savings | Should -Be $expectedUnclaimed -Because 'must price off the unclaimed SPE_E3 (37.69/mo), not the 070-claimed ENTERPRISEPACK (26.22/mo)'
         }
     }
+
+    Context 'Task 6 -- deep-review 2026-07-19 (DR-014): Plan1/Plan2 routing honesty' {
+        function script:New-T6DowngradeCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.MailboxSizeMB = 1000
+            return $ctx
+        }
+
+        It 'Routes to EXCHANGEENTERPRISE when ArchiveStatus is Active even though HasArchiveMailbox is false (two-field idiom)' {
+            # RC3 two-field idiom (275/205 precedent): ArchiveStatus alone must also route to
+            # Plan 2 -- before this fix, only $ctx.HasArchiveMailbox was checked at :151, so an
+            # archive surfaced only via ArchiveStatus was silently missed and Plan 1 was
+            # recommended for a mailbox whose archive would be stripped by the downgrade.
+            $ctx = New-T6DowngradeCtx
+            $ctx.HasArchiveMailbox = $false
+            $ctx.ArchiveStatus = 'Active'
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -BeLike '*Exchange Online (Plan 2)*'
+        }
+
+        It 'Demotes to Review and discloses the Plan 2 alternative (with both figures) when Exchange Online was not connected this run' {
+            $ctx = New-T6DowngradeCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -BeLike '*NOTE: Exchange Online data was not collected this run*'
+            $r[0].Text | Should -BeLike '*correct downgrade target is Exchange Online Plan 2 instead*'
+            $standardPrice = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+            $plan1Price = $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD']
+            $plan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            $expectedPlan1Save = [math]::Round(($standardPrice - $plan1Price) * 12, 2)
+            $expectedPlan2Save = [math]::Max([decimal]0, [math]::Round(($standardPrice - $plan2Price) * 12, 2))
+            # Savings stays booked at the Plan 1 figure -- the premise (email-only activity)
+            # is Graph-measured and independent of EXO (money/hold policy).
+            $r[0].Savings | Should -Be $expectedPlan1Save
+            $r[0].Text | Should -Match ([regex]::Escape($expectedPlan1Save.ToString('N2')) -replace '\\\.', '[.,]')
+            $r[0].Text | Should -Match ([regex]::Escape($expectedPlan2Save.ToString('N2')) -replace '\\\.', '[.,]')
+        }
+
+        It 'Uses the not-worthwhile wording (no invented delta) when the Plan 2 alternative would be zero/negative, while unverified' {
+            $originalPlan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            try {
+                # Force the Plan 2 delta to exactly zero: EXCHANGEENTERPRISE priced identically
+                # to the held suite means "downgrading to Plan 2 instead" would save nothing.
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+                $ctx = New-T6DowngradeCtx
+                $tenant = New-TestTenantContext
+                $tenant.ExoConnected = $false
+                $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $tenant
+                $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+                $r.Count | Should -Be 1
+                $r[0].Confidence | Should -Be 'Review'
+                $r[0].Text | Should -BeLike '*may not be worthwhile at this price difference*'
+                $r[0].Text | Should -Not -BeLike '*correct downgrade target is Exchange Online Plan 2 instead*'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $originalPlan2Price
+            }
+        }
+
+        # cubic round-1 (item 6, 2026-07-19): if EXCHANGEENTERPRISE has no price row at all,
+        # Get-SkuMonthlyPrice returns 0/unpriced -- the two-figure comparison would then
+        # compute a garbage "Plan 2 saves EUR <full Plan 1 price>" delta (since the code
+        # subtracted 0 for the unpriced target) instead of disclosing that no real figure
+        # is available.
+        It 'Guards against a missing Plan 2 price row: figure-free wording, no invented delta, while unverified' {
+            $originalPlan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            try {
+                $script:minimalSkuData.MonthlyPrices.Remove('EXCHANGEENTERPRISE')
+                $ctx = New-T6DowngradeCtx
+                $tenant = New-TestTenantContext
+                $tenant.ExoConnected = $false
+                $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $tenant
+                $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+                $r.Count | Should -Be 1
+                $r[0].Confidence | Should -Be 'Review'
+                $r[0].Text | Should -BeLike '*correct downgrade target is Exchange Online Plan 2 instead*'
+                $r[0].Text | Should -BeLike '*a Plan 2 savings figure is unavailable because it is not in the current price list*'
+                $r[0].Text | Should -Not -Match '\d[.,]\d\d\s+rather than' -Because 'no invented delta may be cited when the Plan 2 price is unavailable'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $originalPlan2Price
+            }
+        }
+
+        It 'Activation-uncertain else-branch + Exchange Online not connected: figure-free NOTE only, no netAnnualSave/Plan-2 citation, Savings stays 0 (adversarial review item 1)' {
+            # HIGH finding (pre-PR adversarial review): the unverified-EXO note previously
+            # fired regardless of which branch booked the rec, so an else-branch rec (which
+            # never asserts $netAnnualSave -- Savings stays 0 here) still cited "rather than
+            # EUR <netAnnualSave>", a figure the rec's own text never claimed. A desktop
+            # Office activation with zero desktop usage in-window forces activationsUncertain
+            # -> the else branch, independent of whether the Plan 1/Plan 2 delta is positive.
+            $ctx = New-T6DowngradeCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $tenant.Lookups = @{ Activations = @{ $ctx.UPN = @([PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps for enterprise'; 'Windows' = 1; 'Mac' = 0 }) } }
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -BeLike '*NOTE: Exchange Online data was not collected this run*'
+            $r[0].Text | Should -Not -BeLike '*correct downgrade target is Exchange Online Plan 2 instead*'
+            $r[0].Text | Should -Not -BeLike '*may not be worthwhile at this price difference*'
+            $r[0].Text | Should -Not -BeLike '*rather than*'
+        }
+
+        It 'Regression pin: confident branch (Savings booked) + unverified EXO still gets the two-figure Plan 2 comparison note' {
+            # The confident branch (netAnnualSave booked, activations verifiable and no
+            # desktop activation on record) must keep citing both the Plan 1 figure it
+            # actually booked and the computed Plan 2 alternative -- this is the exact
+            # scenario the "Demotes to Review and discloses..." test above already covers;
+            # restated here as an explicit regression pin for the item-1 fix so a future
+            # change to the branch gate cannot silently collapse it back to nothing.
+            $ctx = New-T6DowngradeCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -BeLike '*correct downgrade target is Exchange Online Plan 2 instead*'
+        }
+
+        It 'Stays Medium confidence with no Plan-2-alternative NOTE when Exchange Online was connected (regression pin)' {
+            $ctx = New-T6DowngradeCtx
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $script:pr4aTenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Text | Should -Not -BeLike '*NOTE: Exchange Online data was not collected this run*'
+        }
+
+        It 'Stays unchanged when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+            $ctx = New-T6DowngradeCtx
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Text | Should -Not -BeLike '*NOTE: Exchange Online data was not collected this run*'
+        }
+    }
 }
 
 # ============================================================
@@ -16044,6 +17321,18 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         $ctx.IsSharedMailbox = $true
         $ctx.SkuList = @('EXCHANGEENTERPRISE', 'Microsoft_365_Copilot')
         $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'SHARED_MAILBOX_HOLD'), $script:s026) -Context $ctx -TenantContext $script:nhaTenant
+        ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
+    }
+
+    It 'DR-016 (decision D3): defers when 020 fired a retain-only branch (SHARED_MAILBOX_RETAIN)' {
+        # The add-on rides with the base license whether that base is REMOVED (SHARED_MAILBOX),
+        # held for a HOLD (SHARED_MAILBOX_HOLD), or simply RETAINED for another reason (over
+        # 50 GB / active archive / unknown size -- SHARED_MAILBOX_RETAIN); a separate add-on
+        # reclaim here would still double-claim or contradict whatever 020 already said.
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('EXCHANGEENTERPRISE', 'Microsoft_365_Copilot')
+        $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'SHARED_MAILBOX_RETAIN'), $script:s026) -Context $ctx -TenantContext $script:nhaTenant
         ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
     }
 

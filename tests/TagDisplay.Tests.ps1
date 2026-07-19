@@ -2,6 +2,7 @@
 BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\TagDisplay.psm1" -Force
     Import-Module "$PSScriptRoot\ScenarioTagScanner.psm1" -Force
+    $script:heatmapSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
 }
 Describe 'Get-LoaTagDisplay' {
     BeforeAll { $script:td = Get-LoaTagDisplay }
@@ -114,7 +115,24 @@ Describe 'Get-LoaTagDisplay -- RouteMap (savings-vs-compliance route classificat
         $script:tdRoute.RouteMap['SHARED_MAILBOX_HOLD'] | Should -Be 'info'
     }
 
+    It 'SHARED_MAILBOX_RETAIN is classified info (DR-016/D3: 020 retain-only branches -- mailbox size unknown / over 50 GB / active archive -- are savings-0 Hygiene reviews, never a claimable savings package)' {
+        $script:tdRoute.RouteMap['SHARED_MAILBOX_RETAIN'] | Should -Be 'info'
+    }
+
     It 'PURVIEW_UNDERUTILIZED is classified info (285: E5 Purview-utilization review, savings 0, not a new-compliance-spend ask)' {
         $script:tdRoute.RouteMap['PURVIEW_UNDERUTILIZED'] | Should -Be 'info'
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- Shared Mailbox tile TagKey lockstep (adversarial review item 2, 2026-07-19)' {
+    # SHARED_MAILBOX_RETAIN (020's retain-only branches, DR-016) is a live emitted tag with
+    # RouteMap 'info' and no home in the "Shared Mailbox" tile's TagKey array. Without this
+    # tag listed here, the heatmap's auto-tag-tile pass (M365-Heatmap.ps1 ~:611-633) treats it
+    # as an unclaimed tag and creates a SEPARATE "Shared Mailbox (Retain)" tag-tile (its
+    # TagDisplay label) for the same always-EUR0 users the Shared Mailbox tile already lists
+    # -- a spurious duplicate tile. Source-presence guard (house convention: no JS harness to
+    # exercise the generated tile grid directly).
+    It 'The Shared Mailbox tile TagKey includes SHARED_MAILBOX_RETAIN alongside SHARED_MAILBOX and SHARED_MAILBOX_HOLD' {
+        $script:heatmapSrc | Should -BeLike "*TagKey=@('SHARED_MAILBOX','SHARED_MAILBOX_HOLD','SHARED_MAILBOX_RETAIN')*"
     }
 }
