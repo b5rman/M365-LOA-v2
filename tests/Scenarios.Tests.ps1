@@ -10427,6 +10427,66 @@ Describe 'Scenario evaluation -- 275-StandaloneExoShelfware (deep-review money h
 }
 
 # ------------------------------------------------------------
+# 091-TeamsStandaloneShelfware -- deep-review 2026-07-19 (DR-001b, bonus 2): SPTotal
+# folded into the bundled-activity gate, partial-SKU tier gate
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 091-TeamsStandaloneShelfware (deep-review money honesty)' {
+    BeforeAll {
+        $script:s091dr = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $script:tenant091dr = New-TestTenantContext
+    }
+
+    It 'SharePoint-active user with zero Teams/email/web/OneDrive falls to the Tier-2/Review bundled-activity branch instead of full reclaim (DR-001b)' {
+        # Before the fix, SPTotal was not part of $bundledActive, so a user genuinely working in
+        # the SKU's bundled SharePoint/OneDrive-for-Business web app read as fully idle and got
+        # booked for full-cost removal.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+        $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false; $ctx.ODTotal = 0; $ctx.SPTotal = 7
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:s091dr) -Context $ctx -TenantContext $script:tenant091dr
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 2 -Because 'SharePoint activity is one of the SKUs bundled workloads, same as email/web/OneDrive'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -BeLike '*SharePoint*'
+    }
+
+    It 'Books only the standalone Teams SKU savings and demotes to Tier 2 when another paid SKU is co-held, but stays Tier 1 when it is the sole paid license (DR-001, bonus 2)' {
+        # Co-held + sole-SKU cases asserted in ONE test (not split) so this genuinely fails
+        # before the fix exists -- a bare "stays Tier 1" pin on the sole-SKU half alone would
+        # already pass against the unmodified scenario and violate red-first TDD (same
+        # structure as Task 1's equivalent 275 test).
+        $tsAnnual = [math]::Round((Get-SkuMonthlyPrice 'Microsoft_Teams_Enterprise_New') * 12, 2)
+
+        $ctxCoHeld = New-BaseUserContext
+        $ctxCoHeld.SkuList = @('Microsoft_Teams_Enterprise_New', 'SHAREPOINTSTANDARD')
+        $ctxCoHeld.TeamsTotal = 0; $ctxCoHeld.EmailTotal = 0; $ctxCoHeld.UsesWeb = $false; $ctxCoHeld.ODTotal = 0; $ctxCoHeld.SPTotal = 0
+        $ctxCoHeld.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctxCoHeld.UPN }
+        $coHeldResults = Invoke-Scenarios -Scenarios @($script:s091dr) -Context $ctxCoHeld -TenantContext $script:tenant091dr
+        $coHeldRec = $coHeldResults | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $coHeldRec | Should -Not -BeNullOrEmpty
+        $coHeldRec.Tier | Should -Be 2
+        $coHeldRec.Savings | Should -Be $tsAnnual -Because 'the figure must cover only the standalone Teams SKU, not SHAREPOINTSTANDARD too'
+        $coHeldRec.Text | Should -BeLike '*other paid licenses*'
+        $coHeldRec.Text | Should -BeLike '*SHAREPOINTSTANDARD*'
+
+        $ctxSole = New-BaseUserContext
+        $ctxSole.SkuList = @('Microsoft_Teams_Enterprise_New')
+        $ctxSole.TeamsTotal = 0; $ctxSole.EmailTotal = 0; $ctxSole.UsesWeb = $false; $ctxSole.ODTotal = 0; $ctxSole.SPTotal = 0
+        $ctxSole.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctxSole.UPN }
+        $soleResults = Invoke-Scenarios -Scenarios @($script:s091dr) -Context $ctxSole -TenantContext $script:tenant091dr
+        $soleRec = $soleResults | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $soleRec | Should -Not -BeNullOrEmpty
+        $soleRec.Tier | Should -Be 1 -Because 'no other paid SKU means the OutputWriter Tier-1 override is numerically neutral'
+        $soleRec.Confidence | Should -Be 'Medium'
+        $soleRec.Savings | Should -Be $tsAnnual
+        $soleRec.Text | Should -Not -BeLike '*other paid licenses*'
+    }
+}
+
+# ------------------------------------------------------------
 # 250-AudioConfShelfware -- NON_HUMAN_PREMIUM / TEAMS_UNBUNDLING suppression
 # ------------------------------------------------------------
 Describe 'Scenario evaluation -- 250-AudioConfShelfware (audit-fix regressions)' {

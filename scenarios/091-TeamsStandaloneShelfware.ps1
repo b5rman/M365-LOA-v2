@@ -37,18 +37,39 @@
         $tsCost = Get-SkuMonthlyPrice $tsSku
         $tsAnnual = [math]::Round($tsCost * 12, 2)
 
-        # The SKU bundles an Exchange Online Kiosk mailbox, Office for the Web, and
-        # OneDrive for Business (Basic 2) alongside Teams -- zero Teams activity does
-        # not by itself mean the license is unused if any of the bundled apps are active.
-        $bundledActive = ($ctx.EmailTotal -gt 0) -or $ctx.UsesWeb -or ($ctx.ODTotal -gt 0)
+        # The SKU bundles an Exchange Online Kiosk mailbox, Office for the Web, OneDrive for
+        # Business (Basic 2), and SharePoint alongside Teams -- zero Teams activity does not by
+        # itself mean the license is unused if any of the bundled apps are active. DR-001b
+        # (deep-review 2026-07-19): SPTotal folded in -- SharePoint web activity is delivered by
+        # the SKU's own bundled SharePoint service plan, same class of gap as email/web/OneDrive.
+        $bundledActive = ($ctx.EmailTotal -gt 0) -or $ctx.UsesWeb -or ($ctx.ODTotal -gt 0) -or ($ctx.SPTotal -gt 0)
 
+        # Deliberate asymmetry (bonus 2/3, deep-review 2026-07-19): unlike most Tier-1 removal
+        # scenarios in this codebase, 091 carries no IsLitigationHold guard on purpose. The
+        # bundled mailbox on both standalone Teams SKUs is Exchange Online Kiosk, which does NOT
+        # support In-Place Hold or Litigation Hold at all (verified against Microsoft's Exchange
+        # Online service description feature-availability table, 2026-07-19: "In-Place Hold,
+        # Litigation Hold" = No for the Kiosk plan, unlike Plan 1/Plan 2) -- there is no hold
+        # state this scenario could ever need to check.
         $rec = [Recommendation]::new()
         $rec.Tag = 'TEAMS_STANDALONE_SHELFWARE'
         if (-not $bundledActive) {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, and no use of the bundled Exchange Online Kiosk mailbox, Office for the Web, or OneDrive either. Reclaiming this license may be worth considering. Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2'))"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, and no use of the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive either. Reclaiming this license may be worth considering. Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2'))"
             $rec.Savings = $tsAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 1
+
+            # DR-001 (deep-review 2026-07-19, mirrors 275-StandaloneExoShelfware's identical
+            # fix): a co-held OTHER paid SKU means this rec's savings figure covers only the
+            # standalone Teams license, not the whole account -- OutputWriter's Tier-1 override
+            # books the user's FULL AnnualCost, which would overstate savings by every other paid
+            # license's cost. Tier 1 (override numerically neutral) only when this is the user's
+            # sole paid SKU.
+            $otherPaidSkus = @($ctx.SkuList | Where-Object { $_ -ne $tsSku -and (Get-SkuMonthlyPrice $_) -gt 0 })
+            if ($otherPaidSkus.Count -gt 0) {
+                $rec.Tier = 2
+                $rec.Text += " This assessment covers only the standalone Teams license -- the account's other paid licenses ($($otherPaidSkus -join ', ')) are not included in this figure."
+            }
         } else {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, but the bundled Exchange Online Kiosk mailbox, Office for the Web, or OneDrive shows activity. Full removal would also remove mailbox/web/file access -- review whether Teams is genuinely needed before reclaiming. Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2'))"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, but the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive shows activity. Full removal would also remove mailbox/web/file access -- review whether Teams is genuinely needed before reclaiming. Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2'))"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
         return $rec
