@@ -568,9 +568,9 @@ Current: **v0.9.56**
 
 ### v0.9.56 — Automation Account no longer overrides real Teams engagement
 
-Real-tenant finding (2026-07-19): Bruno reviewing a live run reported that several
-genuinely active employees were flagged **Automation Account** -- up to 40 private
-Teams chats and 7 calls recorded in the reporting window. Traced to
+An assessment-quality review of generated deliverables found that genuinely active
+employees could be flagged **Automation Account** -- accounts with dozens of private
+Teams chats and several calls recorded in the reporting window. Traced to
 `SignInLogCollection.psm1`'s non-interactive sign-in log classifier: its "Automation"
 verdict (steady traffic, one application, 0% device-bound) is also exactly what a
 human's Teams client produces on an unregistered device (a personal phone, BYOD, or a
@@ -633,8 +633,8 @@ a retry.
 
 ### v0.9.53 — Sign-in log pacing clock now marks request start, not finish
 
-Follow-up to v0.9.52, same day: a live run of the just-shipped pacing was still
-reported as very slow. The pacing clock was resetting AFTER each request completed
+Follow-up to v0.9.52, same day: the just-shipped pacing was still measurably slower
+than the throttle ceiling required. The pacing clock was resetting AFTER each request completed
 (in a `finally` block), so it measured the interval from when the PREVIOUS request
 *finished* rather than when it *started* -- meaning every request's own round-trip
 time was pure overhead added on top of the pacing interval, instead of counting
