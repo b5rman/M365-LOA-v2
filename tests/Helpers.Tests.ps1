@@ -793,6 +793,54 @@ Describe 'ConvertTo-CsvSafeRows (Export-Csv path sanitization)' {
     }
 }
 
+Describe 'ConvertTo-XlsxSafeRows (XLSX Export-Excel formula-injection guard, DR-008)' {
+    It 'Quote-prefixes a leading-= string property so Export-Excel cannot read it as a live formula' {
+        $rows = @([PSCustomObject]@{ Name = '=SUM(A1)'; Seats = 5 })
+        $safe = ConvertTo-XlsxSafeRows -Rows $rows
+        $safe[0].Name  | Should -Be "'=SUM(A1)"
+        $safe[0].Seats | Should -Be 5
+    }
+    It 'Leaves a leading-+ string untouched (XLSX Export-Excel only treats a leading = as a live formula)' {
+        $rows = @([PSCustomObject]@{ Name = '+cmd' })
+        (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be '+cmd'
+    }
+    It 'Leaves a leading-- string untouched' {
+        $rows = @([PSCustomObject]@{ Name = '-2+3' })
+        (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be '-2+3'
+    }
+    It 'Leaves a leading-@ string untouched' {
+        $rows = @([PSCustomObject]@{ Name = '@SUM(1+1)' })
+        (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be '@SUM(1+1)'
+    }
+    It 'Leaves an ordinary string untouched' {
+        $rows = @([PSCustomObject]@{ Name = 'john.doe@contoso.com' })
+        (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be 'john.doe@contoso.com'
+    }
+    It 'Returns new row objects rather than mutating the caller''s original rows (immutable copy)' {
+        $original = [PSCustomObject]@{ Name = '=cmd' }
+        $rows = @($original)
+        $safe = ConvertTo-XlsxSafeRows -Rows $rows
+        $safe[0].Name | Should -Be "'=cmd"
+        $original.Name | Should -Be '=cmd' -Because 'the source row must not be mutated in place'
+    }
+    It 'Passes through a null-valued property unchanged' {
+        $rows = @([PSCustomObject]@{ Name = $null; Seats = 5 })
+        $safe = ConvertTo-XlsxSafeRows -Rows $rows
+        $safe[0].Name  | Should -BeNullOrEmpty
+        $safe[0].Seats | Should -Be 5
+    }
+    It 'Returns an empty array for an empty Rows array without throwing' {
+        $safe = ConvertTo-XlsxSafeRows -Rows @()
+        $safe.Count | Should -Be 0
+    }
+    It 'Always returns an array even for a single-row input (no single-element collapse)' {
+        $rows = @([PSCustomObject]@{ Name = 'Alice' })
+        $safe = ConvertTo-XlsxSafeRows -Rows $rows
+        , $safe | Should -BeOfType [System.Array]
+        $safe.Count | Should -Be 1
+    }
+}
+
 Describe 'Get-AvailableDataTokens (AvailableData scenario gating)' {
     # Regression: the orchestrator once built AvailableData as $(if..)+$(if..), which
     # PowerShell collapsed to the concatenated STRING 'ActivityDataSignInData'.

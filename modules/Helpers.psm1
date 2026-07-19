@@ -43,6 +43,40 @@ function ConvertTo-CsvSafeRows {
     }
 }
 
+function ConvertTo-XlsxSafeRows {
+    # Neutralize XLSX formula injection at the ImportExcel Export-Excel row-object export
+    # path. Verified against the installed ImportExcel 7.8.10 source (Public/Export-Excel.ps1,
+    # its per-row/per-property loop): `elseif ($v[0] -eq '=') { $ws.Cells[...].Formula =
+    # ($v -replace '^=', '') }` -- ANY string property whose first character is '=' is
+    # stored as a LIVE formula, unconditionally, with no parameter to opt out. Only '=' is
+    # live in XLSX this way (unlike the CSV/Export-Csv path, where Excel's own import parser
+    # additionally fires on a leading + - @ or control char -- see ConvertTo-CsvSafeValue),
+    # so this only needs to prefix a single quote onto '='-leading string values.
+    # Returns NEW row objects (mirrors ConvertTo-CsvSafeRows's immutable per-row-copy shape)
+    # rather than mutating the caller's original $Rows in place; non-string properties pass
+    # through untouched, matching ConvertTo-CsvSafeRows's convention exactly.
+    # Accepted residual (documented, not fixed): Export-Excel also auto-converts a
+    # well-formed URI string into a live hyperlink -- that is a navigation convenience, not
+    # code execution, and is out of scope for this formula-injection guard.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][array]$Rows)
+    $safe = foreach ($r in $Rows) {
+        $h = [ordered]@{}
+        foreach ($p in $r.PSObject.Properties) {
+            $v = $p.Value
+            if ($v -is [string] -and $v.Length -gt 0 -and $v[0] -eq '=') {
+                $h[$p.Name] = "'" + $v
+            } else {
+                $h[$p.Name] = $v
+            }
+        }
+        [PSCustomObject]$h
+    }
+    # ',@()' idiom (matches Get-AvailableDataTokens's own documented convention in this repo)
+    # guarantees an array return even when $Rows has exactly one element -- a bare pipeline
+    # assignment would otherwise collapse a single emitted object to a scalar.
+    return , @($safe)
+}
+
 function ConvertTo-CsvLine {
     param (
         [PSCustomObject]$Row,
@@ -2009,6 +2043,7 @@ Export-ModuleMember -Function @(
     'ConvertTo-CsvLine',
     'ConvertTo-CsvSafeValue',
     'ConvertTo-CsvSafeRows',
+    'ConvertTo-XlsxSafeRows',
     'Write-Log',
     'Initialize-LogFile',
     'Invoke-GraphWithRetry',

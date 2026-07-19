@@ -130,6 +130,59 @@ Describe 'M365-SummaryXLS.ps1 -- Shared Mailbox tab honors SHARED_MAILBOX_RETAIN
     }
 }
 
+Describe 'M365-SummaryXLS.ps1 -- rebuilt category tab neutralizes leading-= formula injection (DR-008)' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        $script:fiFolder = Join-Path $TestDrive 'sxls-formula-injection'
+        New-Item -ItemType Directory -Path $script:fiFolder -Force | Out-Null
+        $fiSrc = Join-Path $script:fiFolder 'M365_LicenseOptimization_20990101_000000.xlsx'
+
+        # The 'User Report' sheet is built via raw EPPlus .Value assignment (NOT piped
+        # through Export-Excel's row-object path) so the Display Name cell holds the plain
+        # STRING "=2+2" with no live Formula at all -- this simulates a legacy/pre-fix or
+        # externally-produced source workbook where the malicious payload is still a plain
+        # text value by the time Pass 2 reads it back. It isolates the rebuild's OWN
+        # Export-Excel call (below) as the independent formula-injection surface DR-008
+        # targets here, separate from ExcelWriter.psm1's own already-covered write path.
+        $pkg = Open-ExcelPackage -Path $fiSrc -Create
+        $ws = $pkg.Workbook.Worksheets.Add('User Report')
+        $headers = @('User Principal Name', 'Display Name', 'Assessment Category', 'All Tags', 'Annual License Cost (EUR)')
+        for ($c = 1; $c -le $headers.Count; $c++) { $ws.Cells[1, $c].Value = $headers[$c - 1] }
+        $ws.Cells[2, 1].Value = 'cg1@c.com'
+        $ws.Cells[2, 2].Value = '=2+2'
+        $ws.Cells[2, 3].Value = 'Compliance Gap'
+        $ws.Cells[2, 4].Value = 'RISK_CA_COMPLIANCE'
+        $ws.Cells[2, 5].Value = 96
+        $pkg.Save()
+        $pkg.Dispose()
+
+        # Seed a stale placeholder tab with 2 rows unrelated to the fixture user, so the
+        # recomputed count (1) always differs from the stale count (2) and the rebuild path
+        # actually executes (mirrors the SHARED_MAILBOX_RETAIN fixture above -- a 1-row
+        # placeholder here would coincidentally match the recomputed count and never trigger
+        # the rebuild at all).
+        @(
+            [PSCustomObject]@{ 'User Principal Name' = 'stale1@c.com' }
+            [PSCustomObject]@{ 'User Principal Name' = 'stale2@c.com' }
+        ) | Export-Excel -Path $fiSrc -WorksheetName 'Compliance Gap'
+        & $script:scriptPath -OutputFolder $script:fiFolder *> $null
+        $script:fiOutFile = (Get-ChildItem $script:fiFolder -Filter 'M365_LicenseAssessment_*.xlsx' | Select-Object -First 1).FullName
+    }
+
+    It 'Stores the crafted Display Name as literal text on the rebuilt tab, not an evaluated formula' {
+        # Import-Excel would return the NUMBER 4 if '=2+2' had leaked into a live Excel
+        # formula and been evaluated; it returns the literal quote-prefixed string when the
+        # rebuild's own Export-Excel call was sanitized.
+        $rows = @(Import-Excel -Path $script:fiOutFile -WorksheetName 'Compliance Gap')
+        $rows | Should -Not -BeNullOrEmpty
+        $rows[0].'Display Name' | Should -Be "'=2+2"
+        $pkg = Open-ExcelPackage -Path $script:fiOutFile
+        $ws = $pkg.Workbook.Worksheets['Compliance Gap']
+        $colIdx = 1..$ws.Dimension.End.Column | Where-Object { $ws.Cells[1, $_].Text -eq 'Display Name' }
+        $ws.Cells[2, $colIdx].Formula | Should -BeNullOrEmpty -Because 'the rebuild tab must carry no live Formula at all'
+        $pkg.Dispose()
+    }
+}
+
 Describe 'M365-SummaryXLS.ps1 -- legacy pre-rename workbook tolerance' -Skip:(-not $script:hasImportExcel) {
 
     BeforeAll {

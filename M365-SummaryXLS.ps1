@@ -58,6 +58,30 @@ function ConvertTo-LoaDecimal {
     return [decimal]0
 }
 
+# ── XLSX formula-injection guard (DR-008) ────────────────────────────────────
+# KEEP IN SYNC with the identical copy in modules/Helpers.psm1 (ConvertTo-XlsxSafeRows --
+# this standalone post-processor cannot import that module, so the function is
+# duplicated, same reason ConvertTo-LoaDecimal above is duplicated). Neutralizes a
+# leading-'=' string property before Export-Excel's row-object export path (PASS 2's
+# category-tab rebuild below) can store it as a live formula -- see Helpers.psm1's
+# ConvertTo-XlsxSafeRows for the verified ImportExcel 7.8.10 source citation.
+function ConvertTo-XlsxSafeRows {
+    param([Parameter(Mandatory)][AllowEmptyCollection()][array]$Rows)
+    $safe = foreach ($r in $Rows) {
+        $h = [ordered]@{}
+        foreach ($p in $r.PSObject.Properties) {
+            $v = $p.Value
+            if ($v -is [string] -and $v.Length -gt 0 -and $v[0] -eq '=') {
+                $h[$p.Name] = "'" + $v
+            } else {
+                $h[$p.Name] = $v
+            }
+        }
+        [PSCustomObject]$h
+    }
+    return , @($safe)
+}
+
 # ── Locate latest source XLSX ────────────────────────────────────────────────
 $sourceFiles = @(Get-ChildItem -Path $OutputFolder -Filter 'M365_LicenseOptimization_*.xlsx' |
     Sort-Object LastWriteTime -Descending)
@@ -462,7 +486,11 @@ if ($tabRebuildData.Count -gt 0) {
         if ($filtered.Count -eq 0) { continue }
 
         # Export-Excel creates proper table with Medium6 style, frozen row, autofilter
-        $filtered | Export-Excel -Path $customerXlsx -WorksheetName $tabName `
+        # ConvertTo-XlsxSafeRows (DR-008): this rebuild is its own independent Export-Excel
+        # call site, separate from the one ExcelWriter.psm1 already sanitizes -- a value
+        # read back via Import-Excel above could still start with '=' (e.g. a legacy source
+        # workbook produced before that fix), so this must sanitize again here too.
+        (ConvertTo-XlsxSafeRows -Rows $filtered) | Export-Excel -Path $customerXlsx -WorksheetName $tabName `
             -TableName ($tabName -replace '[^A-Za-z0-9]', '') -TableStyle Medium6 `
             -FreezeTopRow -AutoFilter -AutoSize -PassThru | ForEach-Object {
             $ws = $_.Workbook.Worksheets[$tabName]
