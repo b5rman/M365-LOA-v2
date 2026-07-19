@@ -559,6 +559,20 @@ if ($userFailCount -gt 0) {
 # param or a missing UserContext property), the per-user catch would silently swallow
 # all of them and we would write an empty report. Abort loudly instead.
 if ($userFailCount -gt 0 -and $userRows.Count -eq 0) {
+    # Restore privacy before aborting -- mirrors the empty-tenant guard above (Stage 4):
+    # Connect-LOA may have already lowered displayConcealedNames for this run, and the
+    # normal restore point (COMPLETION, further below) never runs once this throw unwinds
+    # the script. Gated on -RestorePrivacySetting like COMPLETION and the empty-tenant
+    # guard (engagements run the LOA multiple times and the setting takes time to
+    # propagate into the usage reports, so an automatic restore would hash the next
+    # run's UPNs). Documented residual: this guard and the empty-tenant guard above are
+    # the only two abort points that restore privacy -- any OTHER uncaught exception
+    # elsewhere in the script still skips the restore. A full try/finally rewrap around
+    # the whole script was judged too high-churn for the one case that actually matters
+    # (the flag-passed engagement-closing run).
+    if ($RestorePrivacySetting -and $ConnectionState.PrivacyChanged) {
+        Restore-LOAPrivacySetting | Out-Null
+    }
     throw "ABORT: all $userFailCount user(s) failed per-user analysis -- no output rows produced. Check the WARN log entries above for the root cause."
 }
 
