@@ -11085,6 +11085,99 @@ Describe 'Scenario evaluation -- 155-UnlicensedData (audit-fix regression)' {
 }
 
 # ------------------------------------------------------------
+# 155-UnlicensedData -- deep-review 2026-07-19 (Task 8, DR-030): EXO-unverified hold
+# wording. The generic (non-litigation-hold-known) branch is reached whenever
+# ctx.IsLitigationHold reads false -- on a run where Exchange Online was not connected
+# that is an unmeasured default, not a confirmed clean read. Wording-only: Savings stays
+# 0 and Tier/Confidence are unchanged in every case below.
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 155-UnlicensedData EXO-unverified honesty (deep-review Task 8, DR-030)' {
+    BeforeAll {
+        $script:t8s155 = $script:allScenarios | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' }
+    }
+
+    It 'Mailbox-only: appends the hold-unverified NOTE when Exchange Online was not connected, Savings/Confidence/Tier unchanged' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB = $null
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -BeLike '*NOTE: litigation hold status could not be verified this run*'
+        $rec.Text | Should -BeLike '*must not be treated as freely convertible*'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'High'
+        $rec.Tier | Should -Be 1
+    }
+
+    It 'Mailbox+OneDrive combined: appends the hold-unverified NOTE when Exchange Online was not connected' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB = 2000
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -BeLike '*NOTE: litigation hold status could not be verified this run*'
+        $rec.Savings | Should -Be 0
+    }
+
+    It 'OneDrive-only: does NOT append the hold-unverified NOTE (no mailbox is in play)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = $null
+        $ctx.ODStorageMB = 117194.3
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -BeLike '*litigation hold status could not be verified*'
+        $rec.Savings | Should -Be 0
+    }
+
+    It 'Mailbox-only: no NOTE when Exchange Online was connected (verified path, regression pin)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB = $null
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -BeLike '*litigation hold status could not be verified*'
+    }
+
+    It 'Mailbox-only: no NOTE when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB = $null
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -BeLike '*litigation hold status could not be verified*'
+    }
+}
+
+# ------------------------------------------------------------
 # 030-NeverSignedIn -- April 2020 signInActivity recording-start date
 # replaces the false 180-day-retention premise
 # ------------------------------------------------------------
