@@ -12206,7 +12206,7 @@ Describe 'Batch 4a -- 040-Dormant litigation-hold guard on base DORMANT branch' 
         return $ctx
     }
 
-    It 'Base DORMANT rec is demoted to Review confidence + hold-warning text when on litigation hold' {
+    It 'Base DORMANT rec is demoted to Review confidence + hold-warning text when on litigation hold (rebaselined onto Get-HoldDisclosure -- deep-review Task 4)' {
         $ctx = New-B4BaseDormantContext
         $ctx.IsLitigationHold = $true
         $results = Invoke-Scenarios -Scenarios @($script:b4s040) -Context $ctx -TenantContext $script:b4Tenant
@@ -12216,7 +12216,16 @@ Describe 'Batch 4a -- 040-Dormant litigation-hold guard on base DORMANT branch' 
         $rec.Savings | Should -Be $ctx.AnnualCost
         $rec.Text | Should -Match 'litigation hold'
         $rec.Text | Should -Match '30-day grace period'
-        $rec.Text | Should -Not -Match 'The license may be a candidate for removal or reassignment\.'
+        $rec.Text | Should -BeLike '*CAUTION*'
+        # Rebaseline (deep-review Task 4, 2026-07-19): the base DORMANT branch now computes
+        # its hold text via the shared Get-HoldDisclosure helper instead of its own bespoke
+        # conditional -- the generic "may be a candidate for removal or reassignment"
+        # sentence is now present on EVERY Tier-1 DORMANT rec (hold or not), with the
+        # helper's CAUTION suffix appended afterward carrying the actual hold-specific
+        # warning. The pre-refactor assertion here ("Should -Not -Match" the generic
+        # sentence) asserted the OLD bespoke wording, which is no longer produced by design
+        # -- confirmed passing before this scenario edit, replaced with the new expectation.
+        $rec.Text | Should -Match 'The license may be a candidate for removal or reassignment\.'
     }
 
     It 'Base DORMANT rec stays High confidence with original removal wording when NOT on litigation hold' {
@@ -12228,6 +12237,162 @@ Describe 'Batch 4a -- 040-Dormant litigation-hold guard on base DORMANT branch' 
         $rec.Confidence | Should -Be 'High'
         $rec.Text | Should -Match 'The license may be a candidate for removal or reassignment\.'
         $rec.Text | Should -Not -Match 'litigation hold'
+    }
+}
+
+# ------------------------------------------------------------
+# 040-Dormant -- ALL Tier-1 branch families adopt the shared Get-HoldDisclosure helper
+# (deep-review Task 4, DR-004a): base DORMANT, verdict-Automation non-admin reclaim,
+# NI-recency AUTOMATION_ACCOUNT, pattern-based AUTOMATION_ACCOUNT, DORMANT_ADMIN.
+# Each family: when Exchange Online was not connected this run (Test-ExoDataVerified
+# false), the hold question itself is unmeasured -- Confidence demotes to Review and the
+# text gains the helper's NOTE suffix, Savings stays unchanged (money/hold policy).
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 040-Dormant hold disclosure via Get-HoldDisclosure (deep-review Task 4)' {
+    BeforeAll {
+        $script:t4s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+    }
+
+    Context 'Base DORMANT branch (truly dormant, zero activity)' {
+        function script:New-T4BaseDormantCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.IsRoomOrEquipment = $false
+            $ctx.IsSharedMailbox = $false
+            $ctx.DaysSinceSignIn = 400
+            $ctx.AnnualCost = 100.00
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 20
+            $ctx.MailboxSizeMB = 50
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $false
+            $ctx.IsAdmin = $false
+            return $ctx
+        }
+
+        It 'Exchange Online not connected: demotes to Review, appends the NOTE suffix, Savings unchanged' {
+            $ctx = New-T4BaseDormantCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:t4s040) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*NOTE*'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+    }
+
+    Context 'Verdict-Automation reclaim branch (NiSignatureVerdict=Automation, non-admin, flat Tier-1 reclaim)' {
+        function script:New-T4AutomationVerdictCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.AnnualCost = 100.00
+            $ctx.IsAdmin = $false
+            $ctx.EmailSend = 50
+            $ctx.EmailReceive = 100
+            $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
+            return $ctx
+        }
+
+        It 'Exchange Online not connected: demotes to Review, appends the NOTE suffix, Savings unchanged' {
+            $ctx = New-T4AutomationVerdictCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:t4s040) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*NOTE*'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+    }
+
+    Context 'NI-recency AUTOMATION_ACCOUNT branch (HasRecentNonInteractive, non-admin, unqueried verdict)' {
+        function script:New-T4NiRecencyCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2025-03-27'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            return $ctx
+        }
+
+        It 'Exchange Online not connected: demotes to Review, appends the NOTE suffix, Savings unchanged' {
+            $ctx = New-T4NiRecencyCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:t4s040) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*NOTE*'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+    }
+
+    Context 'Pattern-based AUTOMATION_ACCOUNT branch (service-account UPN pattern)' {
+        function script:New-T4PatternCtx {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_backup@contoso.com'
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 90
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $false
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            return $ctx
+        }
+
+        It 'Exchange Online not connected: demotes to Review, appends the NOTE suffix, Savings unchanged' {
+            $ctx = New-T4PatternCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:t4s040) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*NOTE*'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+    }
+
+    Context 'DORMANT_ADMIN branch (admin, no non-interactive sign-in)' {
+        function script:New-T4DormantAdminCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+            $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+            $ctx.HasAnyActivity = $false; $ctx.HasRecentNonInteractive = $false
+            $ctx.AnnualCost = 300
+            return $ctx
+        }
+
+        It 'Exchange Online not connected: demotes to Review, appends the NOTE suffix, Savings unchanged' {
+            $ctx = New-T4DormantAdminCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:t4s040) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*NOTE*'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
     }
 }
 
