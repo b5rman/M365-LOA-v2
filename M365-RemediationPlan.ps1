@@ -683,7 +683,7 @@ function crossTileHint(u, currentKey) {
     // Colour-coded bubble (green = done, grey = open) in the 'Other track' column.
     // The word gives the status at a glance; the tooltip + aria-label name the
     // track and the exact action for detail / accessibility.
-    var tip = 'Also in ' + lane + ' — ' + (done ? 'done' : 'not yet done') + ': ' + occ[i].label;
+    var tip = 'Also in ' + lane + ' -- ' + (done ? 'done' : 'not yet done') + ': ' + occ[i].label;
     out += '<span class="xt-bub ' + (done ? 'done' : 'open') + '" title="' + escHtml(tip) + '" aria-label="' + escHtml(tip) + '">' + (done ? 'done' : 'open') + '</span>';
   }
   return out;
@@ -901,10 +901,14 @@ function renderKpis() {
   pkgCount += asArray(REMPLAN.ComplianceLane).length;
   var comp = Number(t.ComplianceCostEUR) || 0;
   var h = '';
-  h += '<div class="kpi good"><div class="label">Recoverable</div><div class="value">' + fmtEur(t.SavingsEUR) + ' &#8364;</div><div class="sub">annual licence savings</div></div>';
-  h += '<div class="kpi"><div class="label">Remediation actions</div><div class="value">' + pkgCount + '</div><div class="sub">across savings &amp; compliance</div></div>';
-  h += '<div class="kpi comp"><div class="label">Compliance</div><div class="value">' + fmtEur(comp) + ' &#8364;</div><div class="sub">annual cost to close gaps</div></div>';
-  h += '<div class="kpi"><div class="label">Users in scope</div><div class="value">' + Number(t.UserCount || 0) + '</div><div class="sub">with at least one action</div></div>';
+  h += '<div class="kpi good" title="Sum of the annual savings attributed to each package. Single-claimant: every user carries at most one savings package, so this total never double-counts a user across packages.">'
+    + '<div class="label">Recoverable</div><div class="value">' + fmtEur(t.SavingsEUR) + ' &#8364;</div><div class="sub">annual licence savings</div></div>';
+  h += '<div class="kpi" title="Remediation actions: every work package shown on this dashboard, across all three savings phases plus the compliance lane.">'
+    + '<div class="label">Remediation actions</div><div class="value">' + pkgCount + '</div><div class="sub">across savings &amp; compliance</div></div>';
+  h += '<div class="kpi comp" title="Estimated annual cost to close licensing or security gaps (Conditional Access, Defender for Office, PIM, Intune enrollment). This is a cost, not a saving, and is never mixed into the Recoverable total.">'
+    + '<div class="label">Compliance</div><div class="value">' + fmtEur(comp) + ' &#8364;</div><div class="sub">annual cost to close gaps</div></div>';
+  h += '<div class="kpi" title="Distinct users who carry at least one action, savings or compliance. Unassigned-seat pool rows are SKUs, not users, and are not counted here.">'
+    + '<div class="label">Users in scope</div><div class="value">' + Number(t.UserCount || 0) + '</div><div class="sub">with at least one action</div></div>';
   document.getElementById('kpis').innerHTML = h;
 }
 
@@ -986,9 +990,9 @@ function renderUnplanned() {
   var up = asArray(REMPLAN.Unplanned);
   var el = document.getElementById('unplanned');
   if (up.length === 0) { el.innerHTML = ''; return; }
-  var h = '<div class="unplanned-section"><h2>Unplanned findings -- categories detected by the audit without a remediation mapping yet</h2>'
-        + '<div class="section-desc">These findings carry money figures but no mapped remediation action. '
-        + 'Review whether each needs a new action mapping -- they must not silently vanish from the proposal.</div>';
+  var h = '<div class="unplanned-section"><h2>Additional findings -- detected by the assessment but not yet part of a remediation package</h2>'
+        + '<div class="section-desc">These categories carry money figures that are not yet grouped into a package above, so they are listed here rather than left out of the total. '
+        + 'Review each one in the per-user assessment.</div>';
   up.forEach(function(u) {
     h += '<div class="unplanned-row">'
       + '<span class="u-tag">' + escHtml(u.Tag) + '</span>'
@@ -1534,6 +1538,10 @@ function showHowItWorks() {
     +   '<li><strong>Phase 2</strong> -- right-sizing that must be confirmed per user before any change; each package carries a verification question.</li>'
     +   '<li><strong>Phase 3</strong> -- structural changes (suite consolidations, mailbox conversions) planned alongside your broader roadmap.</li>'
     + '</ul></div>'
+    + '<div class="modal-section"><div class="m-label">Risk chips</div>'
+    +   '<p>Each package carries a risk chip: <strong>Low</strong> -- a redundant or zero-activity license; no end-user impact expected if the prerequisites hold. <strong>Medium</strong> -- changes what the user is licensed for and needs a case-by-case check (a downgrade, a suite consolidation, or a reclaim on a dormant or held account); confirm with the affected user or owner before acting. <strong>High</strong> -- either closes a licensing compliance or security gap (Conditional Access, Defender for Office, PIM, Intune enrollment) or converts a mailbox under litigation hold; coordinate with the compliance or security owner first. The chip reflects the action class, not any individual user.</p></div>'
+    + '<div class="modal-section"><div class="m-label">Deadline chips</div>'
+    +   '<p>A true-down deadline appears only on the unassigned-license pool package, taken from the earliest renewal date among its enabled subscriptions. Annual subscriptions generally only true down seat counts at renewal, so act before the date shown to avoid paying for the seats another year. A package with no deadline chip -- including every per-user right-sizing, consolidation, or compliance package -- has no known renewal constraint.</p></div>'
     + '<div class="modal-section"><div class="m-label">Compliance -- de-risk, not savings</div>'
     +   '<p>The peach <strong>Compliance</strong> column is separate from savings: it is an estimated annual <em>cost</em> to close licensing gaps (or the gaps can be excluded from policy scope to avoid it). These figures are never mixed into the recoverable-spend totals.</p></div>'
     + '<div class="modal-section"><div class="m-label">Tracking your progress</div><ul class="lic-list">'
@@ -1545,7 +1553,6 @@ function showHowItWorks() {
     +   '<p>A user can have both a savings item and a compliance item. In each affected-user table the right-hand column is named after the <em>other</em> track -- <strong>Compliance</strong> in a savings package, <strong>Savings</strong> in a compliance package -- and a <span class="xt-bub done">done</span> or <span class="xt-bub open">open</span> bubble shows whether the counterpart item is already handled. The two tracks are tracked independently.</p></div>'
     + '<div class="modal-section"><div class="m-label">Good to know</div><ul class="lic-list">'
     +   '<li>Every package is <strong>advisory</strong>: it presents options based on observed usage; the decision for each user stays with your organization.</li>'
-    +   '<li>Renewal <em>deadlines</em> on a card are hard dates -- act before them to true down at renewal.</li>'
     +   '<li>Remediation effort and pricing are scoped <strong>separately</strong> as a fixed-price quotation.</li>'
     + '</ul></div>'
     + '</div>';
