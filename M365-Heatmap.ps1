@@ -1051,6 +1051,16 @@ $jsSkuInventory = To-JsonString $skuInventoryJs
 # non-default run. Falls back to 90d for an unrecognized token, matching that idiom.
 $copilotPeriodLabel = if ($ReportPeriod -match '^[Dd](\d+)$') { "$($Matches[1])d" } else { "90d" }
 
+# ── Assessment Guide modal usage-window phrase -- same -ReportPeriod source as
+# $copilotPeriodLabel above, but rendered as a full prose fragment ("within the
+# reporting window (N days)") for the Workload Usage Matrix legend, which needs a
+# sentence fragment rather than a compact "Nd" label. Kept as its own const (not a
+# reuse of COPILOT_PERIOD_LABEL) since the two consumers' formats are structurally
+# different, not duplicative -- falls back to 90 days for an unrecognized token,
+# matching the same idiom.
+$usagePeriodDays = if ($ReportPeriod -match '^[Dd](\d+)$') { $Matches[1] } else { "90" }
+$usagePeriodText = "within the reporting window ($usagePeriodDays days)"
+
 $jsTopUsers  = To-JsonString $topUsers
 $jsSkuData   = To-JsonString $skuJs
 $jsTileData  = To-JsonString $tileData
@@ -1589,6 +1599,7 @@ const ALL_CATS  = $jsAllCats;
 const SUB_ALERTS = $jsSubAlerts;
 const SKU_INVENTORY = $jsSkuInventory;
 const COPILOT_PERIOD_LABEL = '$copilotPeriodLabel';
+const USAGE_PERIOD_TEXT = '$usagePeriodText';
 const DEPTS      = $jsDepts;
 const COPILOT_ROI = $jsCopilotRoi;
 const CP_HOLDERS  = $jsCpHolders;
@@ -3188,9 +3199,9 @@ function showTileGuide() {
   const tierColor = {1:'#3ddad7', 2:'#8b7ed8', 3:'#ff9f80'};
   const tierSymbol = {1:'\u2702\uFE0F', 2:'\u2696\uFE0F', 3:'\u26A0\uFE0F'};
   const tierAction = {
-    1:'Review for license removal or reassignment \u2014 full cost potentially reclaimable',
-    2:'Downgrade, swap, or consolidate \u2014 Potential partial savings',
-    3:'Add entitlement or consider excluding from policies'
+    1:'Review whether the license is still needed -- the full annual cost may be reclaimable',
+    2:'Consider a downgrade, swap, or consolidation -- partial savings may apply',
+    3:'Review the gap -- closing it may require an added entitlement, or the account may be a candidate for exclusion from policy scope'
   };
   const actionMap = {
     'Unassigned Licenses':'Purchased seats not assigned to any user. Review whether they cover planned onboarding or a seasonal buffer; otherwise consider reducing the seat count at the next renewal -- annual subscriptions can usually only be trued down at renewal, so note the renewal date in the Subscription Alerts panel.',
@@ -3317,10 +3328,10 @@ function showTileGuide() {
   html += '<div style="margin-top:24px;padding-top:16px;border-top:1px solid var(--overlay-med)">';
   html += '<h3 style="color:var(--text-dim);font-size:14px;margin-bottom:8px">\uD83D\uDCCA Workload Usage Matrix</h3>';
   html += '<table style="width:100%;border-collapse:collapse;font-size:13px">';
-  html += '<tr><td style="padding:4px 8px;width:120px"><span style="display:inline-block;background:rgba(61,218,215,.45);color:var(--p-teal);border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">High</span></td><td style="padding:4px 8px;color:#999">Provisioned and actively used with high intensity in the last 90 days.</td></tr>';
+  html += '<tr><td style="padding:4px 8px;width:120px"><span style="display:inline-block;background:rgba(61,218,215,.45);color:var(--p-teal);border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">High</span></td><td style="padding:4px 8px;color:#999">Provisioned and actively used with high intensity ' + USAGE_PERIOD_TEXT + '.</td></tr>';
   html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(61,218,215,.22);color:var(--p-teal);border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Medium</span></td><td style="padding:4px 8px;color:#999">Provisioned and used, but with moderate activity levels.</td></tr>';
   html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(255,209,102,.25);color:#ffd166;border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Low</span></td><td style="padding:4px 8px;color:#999">Provisioned with minimal activity detected. Review whether the workload is still needed.</td></tr>';
-  html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(239,110,167,.25);color:#ef6ea7;border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Unused</span></td><td style="padding:4px 8px;color:#999">Provisioned but zero activity in the last 90 days. License cost with no usage.</td></tr>';
+  html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(239,110,167,.25);color:#ef6ea7;border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Unused</span></td><td style="padding:4px 8px;color:#999">Provisioned but zero activity ' + USAGE_PERIOD_TEXT + '. License cost with no usage.</td></tr>';
   html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:var(--overlay-soft);color:var(--text-dim);border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">N/A</span></td><td style="padding:4px 8px;color:#999">Workload not provisioned for this user.</td></tr>';
   html += '</table></div>';
   html += '</div>';

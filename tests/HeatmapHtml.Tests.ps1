@@ -1160,3 +1160,68 @@ Describe 'M365-Heatmap.ps1 -- tile modal savings attribution (DR-006)' {
         $tileLabelCount | Should -Be 1 -Because 'the two SKU modals switch to the combined-figure relabel; only showTileModal keeps this exact label'
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- Assessment Guide modal chrome (guide-refresh Task 1: advisory tone + real report window)' {
+    BeforeAll {
+        $script:heatmapSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        function script:Get-ShowTileGuideBody([string]$Source) {
+            [regex]::Match($Source, 'function showTileGuide\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        }
+    }
+
+    It 'tierAction uses the locked advisory-tone copy for all three tiers' {
+        $fnBody = Get-ShowTileGuideBody $script:heatmapSrc
+        $fnBody | Should -Match ([regex]::Escape("1:'Review whether the license is still needed -- the full annual cost may be reclaimable'"))
+        $fnBody | Should -Match ([regex]::Escape("2:'Consider a downgrade, swap, or consolidation -- partial savings may apply'"))
+        $fnBody | Should -Match ([regex]::Escape("3:'Review the gap -- closing it may require an added entitlement, or the account may be a candidate for exclusion from policy scope'"))
+    }
+
+    It 'Removes the old directive-tone tierAction copy' {
+        $fnBody = Get-ShowTileGuideBody $script:heatmapSrc
+        $fnBody | Should -Not -Match 'Review for license removal or reassignment' -Because 'old Tier 1 directive-tone copy'
+        $fnBody | Should -Not -Match 'Downgrade, swap, or consolidate' -Because 'old Tier 2 directive-tone copy'
+        $fnBody | Should -Not -Match 'Add entitlement or consider excluding from policies' -Because 'old Tier 3 directive-tone copy'
+    }
+
+    It 'The modal never uses "recommendation" terminology in its rendered copy (assessment terminology only)' {
+        $fnBody = Get-ShowTileGuideBody $script:heatmapSrc
+        # Strip single-line JS comments first -- the internal [Recommendation] class name is
+        # deliberately unchanged (CLAUDE.md), and one source comment references it by name;
+        # that comment is not customer-facing copy and must not fail this pin.
+        $fnBodyNoComments = $fnBody -replace '(?m)//.*$', ''
+        $fnBodyNoComments | Should -Not -Match '(?i)\brecommendation'
+    }
+
+    It 'The Workload Usage Matrix legend no longer hardcodes "in the last 90 days"' {
+        $fnBody = Get-ShowTileGuideBody $script:heatmapSrc
+        $fnBody | Should -Not -Match 'in the last 90 days'
+        $fnBody | Should -Match 'USAGE_PERIOD_TEXT' -Because 'the legend must reference the real -ReportPeriod window, not a literal token'
+    }
+
+    It 'Defines USAGE_PERIOD_TEXT as a JS const derived from -ReportPeriod, alongside COPILOT_PERIOD_LABEL' {
+        # Raw PS source (unexecuted), so the literal PS variable-interpolation token must
+        # still be present verbatim -- mirrors the $copilotPeriodLabel -> COPILOT_PERIOD_LABEL idiom.
+        $script:heatmapSrc | Should -Match ([regex]::Escape('const USAGE_PERIOD_TEXT = ''$usagePeriodText'';'))
+    }
+
+    It 'Renders "within the reporting window (90 days)" for the default D90 period' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'guide-window-default') -ReportPeriod 'D90'
+        $html | Should -BeLike "*const USAGE_PERIOD_TEXT = 'within the reporting window (90 days)';*"
+        $fnBody = Get-ShowTileGuideBody $html
+        $fnBody | Should -Match 'USAGE_PERIOD_TEXT'
+    }
+
+    It 'Renders "within the reporting window (30 days)" (not 90) when the audit ran with -ReportPeriod D30' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'guide-window-d30') -ReportPeriod 'D30'
+        $html | Should -BeLike "*const USAGE_PERIOD_TEXT = 'within the reporting window (30 days)';*"
+        $html | Should -Not -BeLike "*const USAGE_PERIOD_TEXT = 'within the reporting window (90 days)';*"
+    }
+
+    It 'Falls back to 90 days for an unrecognized -ReportPeriod value (never a garbage window)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'guide-window-garbage') -ReportPeriod 'lifetime'
+        $html | Should -BeLike "*const USAGE_PERIOD_TEXT = 'within the reporting window (90 days)';*"
+    }
+}
