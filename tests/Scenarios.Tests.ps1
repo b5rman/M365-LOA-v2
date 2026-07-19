@@ -11034,6 +11034,76 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn (audit-fix regression)' {
 }
 
 # ------------------------------------------------------------
+# 030-NeverSignedIn -- flat zero-activity branch hold disclosure
+# (deep-review Task 3, DR-003/bonus 3): shared Get-HoldDisclosure helper wired in
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 030-NeverSignedIn flat branch hold disclosure (deep-review DR-003)' {
+    BeforeAll {
+        $script:s030hold = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        function script:New-HoldDisclosure030Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SignInDataLoaded = $true
+            $ctx.LastSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.IsLicensed = $true
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.UPN = 'neversignedin@contoso.com'
+            $ctx.AnnualCost = 400
+            $ctx.AccountCreatedDate = '2023-01-15'
+            $ctx.DaysSinceAccountCreated = 900
+            return $ctx
+        }
+    }
+
+    It 'Verified EXO + confirmed litigation hold: demotes to Review and appends the CAUTION suffix, Savings unchanged' {
+        $ctx = New-HoldDisclosure030Ctx
+        $ctx.IsLitigationHold = $true
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s030hold) -Context $ctx -TenantContext $tenant
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*CAUTION*'
+        $rec.Text | Should -BeLike '*litigation hold*'
+        $rec.Savings | Should -Be 400
+        $rec.Tier | Should -Be 1
+    }
+
+    It 'Exchange Online not connected this run: demotes to Review and appends the NOTE suffix, Savings unchanged' {
+        $ctx = New-HoldDisclosure030Ctx
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s030hold) -Context $ctx -TenantContext $tenant
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*NOTE*'
+        $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+        $rec.Savings | Should -Be 400
+        $rec.Tier | Should -Be 1
+    }
+
+    It 'Verified EXO + no hold: byte-identical to the pre-existing wording (regression pin -- no hold suffix appended)' {
+        $ctx = New-HoldDisclosure030Ctx
+        $ctx.IsLitigationHold = $false
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true
+        $results = Invoke-Scenarios -Scenarios @($script:s030hold) -Context $ctx -TenantContext $tenant
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -BeLike '*CAUTION*'
+        $rec.Text | Should -Not -BeLike '*NOTE*'
+        $rec.Text | Should -Match 'sign-in records cover its entire lifetime and none exists'
+        $rec.Savings | Should -Be 400
+    }
+}
+
+# ------------------------------------------------------------
 # 140-SecurityGap -- three-bug fix (SECURITY_GAP/DEFENDER_REVIEW gate
 # split, EEA/no-Teams E3 recognition, ENTERPRISEPACK exclusion)
 # ------------------------------------------------------------

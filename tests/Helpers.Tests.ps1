@@ -1095,6 +1095,59 @@ Describe 'Test-ExoDataVerified (RC2 -- shared EXO-connection-state check)' {
     }
 }
 
+Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for Tier-1 hold safety disclosure)' {
+    <#
+    Single shared helper for the hold-safety disclosure appended to Tier-1 full-removal
+    recs (030-NeverSignedIn's flat branch, 040-Dormant's Tier-1 sub-tags, 050-NoActivity's
+    flat-removal branch). Three states, checked in order: EXO never connected this run
+    (litigation-hold status itself is unmeasured -- can't even ask the hold question) wins
+    over a confirmed hold (both demote and warn, but the wording differs -- unmeasured vs.
+    confirmed-positive) which wins over the clean case (no suffix, no demotion).
+    #>
+    It 'Returns no suffix and no demotion when EXO is verified and there is no hold (clean case)' {
+        $ctx = @{ IsLitigationHold = $false }
+        $tenant = @{ ExoConnected = $true }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $result.Suffix | Should -Be ''
+        $result.Demote | Should -BeFalse
+    }
+    It 'Returns the CAUTION suffix and demotes when EXO is verified and the mailbox IS on litigation hold' {
+        $ctx = @{ IsLitigationHold = $true }
+        $tenant = @{ ExoConnected = $true }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $result.Suffix | Should -BeLike '*CAUTION*'
+        $result.Suffix | Should -BeLike '*litigation hold*'
+        $result.Suffix | Should -BeLike '*30-day grace period*'
+        $result.Demote | Should -BeTrue
+    }
+    It 'Returns the NOTE suffix and demotes when Exchange Online was not connected this run, regardless of the (unmeasured) hold field' {
+        $ctx = @{ IsLitigationHold = $false }
+        $tenant = @{ ExoConnected = $false }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $result.Suffix | Should -BeLike '*NOTE*'
+        $result.Suffix | Should -BeLike '*Exchange Online data was not collected*'
+        $result.Suffix | Should -Not -BeLike '*CAUTION*'
+        $result.Demote | Should -BeTrue
+    }
+    It 'The unverified-EXO NOTE takes precedence over a stale IsLitigationHold=true default when EXO was not connected' {
+        # On a -SkipEXO run, UserContext defaults IsLitigationHold to false anyway, but this
+        # pins the precedence explicitly: the unverified state must win regardless of what
+        # the (unmeasured, so untrustworthy) field happens to hold.
+        $ctx = @{ IsLitigationHold = $true }
+        $tenant = @{ ExoConnected = $false }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $result.Suffix | Should -BeLike '*NOTE*'
+        $result.Suffix | Should -Not -BeLike '*CAUTION*'
+        $result.Demote | Should -BeTrue
+    }
+    It 'Defaults to verified (clean-case eligible) when the tenant fixture predates ExoConnected (back-compat)' {
+        $ctx = @{ IsLitigationHold = $false }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant @{}
+        $result.Suffix | Should -Be ''
+        $result.Demote | Should -BeFalse
+    }
+}
+
 Describe 'Test-FullCostRemovalClaimed' {
     It 'Returns true for each of the full-cost Tier-1 removal tags (030/040)' {
         foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {

@@ -400,15 +400,23 @@
                 }
             }
 
+            # Hold-safety disclosure (deep-review DR-003/bonus 3, 2026-07-19): this branch
+            # books full AnnualCost as a whole-account removal, but neither an unverified
+            # EXO connection nor a confirmed litigation hold was ever surfaced here -- both
+            # are safety-check gaps on this Graph-measured premise (money/hold policy),
+            # not premise gaps, so Savings stays and Confidence demotes to Review instead.
+            # Single source of truth shared with 040-Dormant/050-NoActivity.
+            $hold030 = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+
             $rec = [Recommendation]::new()
             if ($ctx.AnnualCost -gt 0) {
-                $rec.Text = "$activityLine$signInQualifier$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                $rec.Text = "$activityLine$signInQualifier$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030.Suffix)"
                 $rec.Savings = $ctx.AnnualCost
             } else {
-                $rec.Text = "$activityLine$signInQualifier No financial impact -- cleanup candidate."
+                $rec.Text = "$activityLine$signInQualifier No financial impact -- cleanup candidate.$($hold030.Suffix)"
                 $rec.Savings = 0
             }
-            $rec.Confidence = $_signInConfidence
+            $rec.Confidence = if ($hold030.Demote) { 'Review' } else { $_signInConfidence }
             $rec.Tier       = 1
             $results.Add($rec)
         }

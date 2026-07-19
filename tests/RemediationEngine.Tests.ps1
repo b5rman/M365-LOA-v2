@@ -765,7 +765,9 @@ Describe 'Build-RemediationPlan -- hold-verification prerequisite state (dynamic
     It 'JSON: every hold-check prerequisite carries the swappable verified literal' {
         # The engine's could-not-be-verified swap keys on this exact opening literal --
         # a reworded entry that drops it silently loses the degraded-run honesty.
-        foreach ($tag in @('DORMANT','NO_ACTIVITY','AUTOMATION_ACCOUNT','DORMANT_ADMIN','SHARED_MAILBOX','EXO_SHELFWARE','SHARED_MBX_CANDIDATE','DISABLED_ACCOUNT')) {
+        # NEVER_SIGNED_IN added (deep-review DR-003, PR #81 pattern applied to 030's flat
+        # zero-activity branch): 8 -> 9 entries.
+        foreach ($tag in @('DORMANT','NO_ACTIVITY','AUTOMATION_ACCOUNT','DORMANT_ADMIN','SHARED_MAILBOX','EXO_SHELFWARE','SHARED_MBX_CANDIDATE','DISABLED_ACCOUNT','NEVER_SIGNED_IN')) {
             ($script:actionData.Actions[$tag].Prerequisites -join ' | ') |
                 Should -Match '\(already verified by the audit' -Because "$tag must carry the swappable literal"
         }
@@ -816,5 +818,20 @@ Describe 'Build-RemediationPlan -- hold-verification prerequisite state (dynamic
         $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
         $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim dormant-user licenses' })
         $pkg.Prerequisites | Should -Contain 'Manager confirmation per user'
+    }
+
+    It 'NEVER_SIGNED_IN (deep-review DR-003): EXO data present keeps the verified-by-the-audit wording' {
+        $rows = @( (New-HoldRow 'a@c.com' 'NEVER_SIGNED_IN' '400' '') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim never-used licenses' })
+        ($pkg.Prerequisites -join ' | ') | Should -Match 'already verified by the audit'
+    }
+
+    It 'NEVER_SIGNED_IN (deep-review DR-003): EXOConfig in Missing Data Sources swaps to could-not-be-verified' {
+        $rows = @( (New-HoldRow 'a@c.com' 'NEVER_SIGNED_IN' '400' 'MailboxUsage; EXOConfig') )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim never-used licenses' })
+        ($pkg.Prerequisites -join ' | ') | Should -Match 'could not be verified'
+        ($pkg.Prerequisites -join ' | ') | Should -Not -Match 'already verified by the audit'
     }
 }

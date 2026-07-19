@@ -1891,6 +1891,44 @@ function Test-ExoDataVerified {
     return [bool]$Tenant.ExoConnected
 }
 
+function Get-HoldDisclosure {
+    <#
+    .SYNOPSIS
+        Single source of truth for the hold-safety disclosure appended to Tier-1
+        full-removal recs (030-NeverSignedIn's flat branch, 040-Dormant's Tier-1
+        sub-tags, 050-NoActivity's flat-removal branch). Returns @{ Suffix; Demote }.
+    .DESCRIPTION
+        Deep-review money/hold policy (2026-07-19): for a full-account removal whose
+        finding premise (no sign-in / dormancy / no activity) is Graph-measured and
+        independent of Exchange Online, an unverified litigation hold is a SAFETY-CHECK
+        gap, not a premise gap -- the booked Savings stays, but Confidence demotes to
+        'Review' and the text gains a disclosure naming what could not be confirmed.
+        Two demoting states, checked in this order:
+          1. Exchange Online was not connected this run (Test-ExoDataVerified false) --
+             the hold question itself is unmeasured, not just unanswered; this wins
+             over whatever IsLitigationHold happens to hold (UserContext defaults it to
+             false/"not blocked" on a -SkipEXO run, which is not a confirmed clean read).
+          2. IsLitigationHold is confirmed true -- caution wording, since this IS a
+             verified positive (not an unmeasured gap).
+        Neither state fires -> empty suffix, no demotion (today's clean-case behavior,
+        byte-identical).
+    #>
+    param($Ctx, $Tenant)
+    if (-not (Test-ExoDataVerified -Tenant $Tenant)) {
+        return @{
+            Suffix = " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account. Confirm no hold applies before removing the license."
+            Demote = $true
+        }
+    }
+    if ($Ctx.IsLitigationHold) {
+        return @{
+            Suffix = " -- CAUTION: this mailbox is on litigation hold. Removing the license starts Microsoft's 30-day grace period toward permanent deletion; the hold requires the license (or an Inactive Mailbox conversion on a qualifying plan) to be preserved. Resolve the hold question before reclaiming."
+            Demote = $true
+        }
+    }
+    return @{ Suffix = ""; Demote = $false }
+}
+
 function Test-FullCostRemovalClaimed {
     <#
     .SYNOPSIS
@@ -1957,5 +1995,6 @@ Export-ModuleMember -Function @(
     'Test-SkuBundlesEntraP2',
     'Test-FullCostRemovalClaimed',
     'Test-ExoDataVerified',
+    'Get-HoldDisclosure',
     'Get-DuplicateNameLookup'
 )
