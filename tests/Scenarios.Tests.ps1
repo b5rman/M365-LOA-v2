@@ -20184,3 +20184,47 @@ Describe 'Sign-in evidence follow-ups -- AUTOMATION_ACCOUNT deference + 030 patt
         }
     }
 }
+
+Describe 'PR #95 follow-up (decision A) -- 256 e3Suites KEEP-IN-SYNC: HUB in, Unattended out' {
+    BeforeAll {
+        $script:fuTenant = New-TestTenantContext
+        $script:fu256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+    }
+
+    It 'Fires the EXO-only downgrade for an email-only HUB-channel M365 E3 holder (list sync with Helpers e3Suites)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB')
+        $ctx.ActiveUser = 'row'
+        $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+        $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+        $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+        $ctx.MailboxSizeMB = 1000
+        $results = Invoke-Scenarios -Scenarios @($script:fu256) -Context $ctx -TenantContext $script:fuTenant
+        $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+        $r.Count | Should -Be 1 -Because 'the HUB spelling is a genuine M365 E3 (SPE_E3 per planCapabilityAliases) and belongs in the suite gate'
+        # The HUB spelling has no CSP price row yet, so the honest outcome is the
+        # price-guarded Review/savings-0 branch -- with NO false EUR-0.00 rendered
+        # anywhere in the text (250's cubic-P2-era convention, now applied here).
+        $r[0].Savings | Should -Be 0
+        $r[0].Confidence | Should -Be 'Review'
+        $r[0].Text | Should -Not -Match '0[.,]00'
+    }
+
+    It 'Does NOT assess an Unattended-License holder (decision A): unattended Apps automation is invisible to activity reports, so "email-only" is unreliable there' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E3_EEA_(no_Teams)_Unattended_License')
+        $ctx.ActiveUser = 'row'
+        $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+        $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+        $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+        $ctx.MailboxSizeMB = 1000
+        $results = Invoke-Scenarios -Scenarios @($script:fu256) -Context $ctx -TenantContext $script:fuTenant
+        @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
+    }
+
+    It 'Pins the exclusion at source: the Unattended spelling never appears on a CODE line of 256 (comments may explain it)' {
+        $codeLines = Get-Content "$script:scenarioDir\256-ExoOnlyDowngrade.ps1" |
+            Where-Object { $_.TrimStart() -notlike '#*' }
+        ($codeLines -join "`n") | Should -Not -Match 'Unattended_License'
+    }
+}

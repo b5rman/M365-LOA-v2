@@ -81,8 +81,16 @@
         # deliberately excluded (already has its own cheaper bundled Exchange Kiosk tier).
         # Lists copied verbatim 2026-07-05 from modules/Helpers.psm1 $e3Suites/
         # $businessNoSecurity/$businessPremiumSkus/$businessStandardSkus (KEEP-IN-SYNC).
+        # PR #95 follow-up sync (decision A, 2026-07-19): the HUB-channel M3 spelling added
+        # (a genuine M365 E3, SPE_E3 per planCapabilityAliases). Helpers' other new entry,
+        # Microsoft_365_E3_EEA_(no_Teams)_Unattended_License, is deliberately EXCLUDED from
+        # this scenario: the license exists for unattended Office Apps automation (RPA), and
+        # that usage is invisible to every activity report this tool collects -- an
+        # "email-only" reading is structurally unreliable there, and a standalone-Exchange
+        # downgrade would strip the entitlement the SKU was bought for.
         $e3Suites = @("SPE_E3","ENTERPRISEPACK","MICROSOFT365_E3","M365EDU_A3_FACULTY","M365EDU_A3_STUDENT",
                       "Microsoft_365_E3_(no_Teams)","O365_w/o Teams Bundle_M3",
+                      "O365_w/o Teams Bundle_M3_(500_seats_min)_HUB",
                       "O365_w/o_Teams_Bundle_E3","Office_365_E3_(no_Teams)")
         $e5Suites = @("SPE_E5","ENTERPRISEPREMIUM","MICROSOFT365_E5")
         # O365_BUSINESS/SMB_BUSINESS ("Microsoft 365 Apps for Business") deliberately EXCLUDED
@@ -216,11 +224,15 @@
         $netAnnualSave = [math]::Max([decimal]0, [math]::Round($netDelta * 12, 2))
 
         $actNote = if ($ctx.EmailTotal -gt 0) { " ($($ctx.EmailTotal) emails in the reporting period)" } else { "" }
+        # Price guard on the DISPLAYED holder price (250's cubic-P2-era convention): an
+        # unpriced held SKU (e.g. the HUB-channel M3 spelling, no CSP row yet) must omit
+        # the parenthetical, never render a factually false "(EUR 0.00/mo)".
+        $suitePriceLabel = if ($currentPrice -gt 0) { " ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo)" } else { "" }
         $rec = [Recommendation]::new()
         $rec.Tag = 'EXO_ONLY_DOWNGRADE'
 
         if ($netAnnualSave -gt 0 -and -not $activationsUncertain) {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite) ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$complianceNote$exoTeamsAddonNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$complianceNote$exoTeamsAddonNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
             $rec.Savings = $netAnnualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
         } else {
             $uncertainNote = if ($hasDesktopActivation) {
@@ -229,7 +241,9 @@
                 " The Office activations report was unavailable for this run, so a desktop Office dependency could not be ruled out -- verify the user's activation count before any change."
             } else { "" }
             $annualCost = [math]::Round($currentPrice * 12, 2)
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite) ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$complianceNote$exoTeamsAddonNote Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))"
+            # Same guard on the closing figure: no "Annual cost: EUR 0.00" for an unpriced SKU.
+            $annualCostNote = if ($currentPrice -gt 0) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))" } else { "" }
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$complianceNote$exoTeamsAddonNote$annualCostNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
 

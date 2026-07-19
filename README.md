@@ -576,7 +576,19 @@ App registration\
 
 ## Version
 
-Current: **v0.9.59**
+Current: **v0.9.60**
+
+### v0.9.60 — EXO-only downgrade covers HUB-channel E3, protects unattended licenses
+
+- The email-only Exchange downgrade assessment now recognizes the HUB purchasing-channel
+  spelling of Microsoft 365 E3 EEA (no Teams). While that variant has no confirmed price
+  on file, the assessment presents the option without a savings figure — and never
+  renders a false zero price for any unpriced license, matching the convention
+  established elsewhere in v0.9.59.
+- The Microsoft 365 E3 Unattended License is deliberately excluded from this assessment:
+  that license exists for unattended Office Apps automation, which is invisible to the
+  activity reports, so an "email-only" reading is structurally unreliable for it and a
+  standalone-Exchange downgrade could strip the entitlement the license was bought for.
 
 ### v0.9.59 — Deliverable money display and SKU data consistency
 
