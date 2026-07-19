@@ -575,6 +575,48 @@ Describe 'Export-DeltaReport money-cell parsing (culture-invariant, audit crit-g
     }
 }
 
+# ════════════════════════════════════════════════════════════════
+# Exec/delta CSV formula-injection sanitization (DR-019a)
+# ════════════════════════════════════════════════════════════════
+
+Describe 'Export-ExecutiveSummaryCsv / Export-DeltaReport -- CSV formula-injection sanitization (DR-019a)' {
+    It 'Quote-prefixes a formula-leading tenant display-name cell in the exec-summary CSV' {
+        # TenantDisplayName flows into a Users-column cell via Build-ExecutiveSummary's own
+        # "Overview"/"Tenant" row (SummaryEngine.psm1:197) -- it is Entra/customer-supplied
+        # free text, exactly the class of untrusted value ConvertTo-CsvSafeRows already
+        # guards for the SkuInventory/LicenseGroups/ServicePlanDetail Export-Csv paths.
+        $rows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Tenant'; Users = '=HYPERLINK("http://evil.example","click")'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' }
+        )
+        $result = Export-ExecutiveSummaryCsv -SummaryRows $rows -OutputFolder $TestDrive -Timestamp 'SAN-EXEC'
+        $csvOut = Import-Csv $result
+        $csvOut[0].Users | Should -Be "'=HYPERLINK(""http://evil.example"",""click"")"
+    }
+
+    It 'Quote-prefixes a formula-leading display-name cell in the delta CSV' {
+        $priorCsv = Join-Path $TestDrive 'prior-san.csv'
+        [PSCustomObject]@{
+            'User Principal Name'       = 'other@contoso.com'
+            'Display Name'              = 'Harmless Prior User'
+            'Assigned Licenses'         = 'Microsoft 365 E3'
+            'Annual License Cost (EUR)' = '100.00'
+            'Assessment Category'       = 'No Findings'
+            'Dormant Account'           = 'False'
+        } | Export-Csv -Path $priorCsv -NoTypeInformation -Encoding utf8NoBOM
+
+        # 'Display Name' on the CURRENT side is Entra-sourced, untrusted free text -- a
+        # crafted display name reaches the delta CSV's 'Display Name' column verbatim today.
+        $currentRows = @([PSCustomObject]@{
+            'User Principal Name' = 'attacker@contoso.com'
+            'Display Name'        = '=cmd|''/c calc''!A1'
+        })
+        $result = Export-DeltaReport -PriorReportPath $priorCsv -CurrentRows $currentRows -OutputFolder $TestDrive -Timestamp 'SAN-DELTA'
+        $csvOut = Import-Csv $result
+        $row = $csvOut | Where-Object { $_.'User Principal Name' -eq 'attacker@contoso.com' }
+        $row.'Display Name' | Should -Be "'=cmd|'/c calc'!A1"
+    }
+}
+
 Describe 'Build-ExecutiveSummary -- headline reconciliation' {
 
     It 'surfaces an OTHER SAVINGS row so Tier 1 + Tier 2 + Other equals Estimated Optimization Potential' {
