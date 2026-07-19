@@ -29,9 +29,19 @@
         # TEAMS_UNBUNDLING claim keeps 250 and 256 apart) never engaged for it, letting an
         # email-only MICROSOFT365_E5 holder collect BOTH a 250 audio-conf swap AND a 256
         # standalone-Exchange swap with overlapping euros and contradictory targets.
+        # DR-020b (PR-2 Task 17, 2026-07-19): five more Teams-bundled spellings, each verified
+        # against Learn's licensing-service-plan-reference (TEAMS1 in the service-plan list):
+        # SMB_BUSINESS_ESSENTIALS = Business Basic prepaid legacy; SMB_BUSINESS_PREMIUM =
+        # "Microsoft 365 Business Standard - Prepaid Legacy" (Business STANDARD, not Premium --
+        # its no-Teams target below follows the real product); M365_F1 = the base F1 spelling
+        # (only M365_F1_COMM was covered); SPE_E5_NOPSTNCONF / SPE_E5_CALLINGMINUTES = E5
+        # variants, both TEAMS1 + MCOEV. M365_BUSINESS_BASIC deliberately still absent: it is
+        # NOT a Learn string ID (Business Basic = O365_BUSINESS_ESSENTIALS / SMB_BUSINESS_ESSENTIALS).
         $teamsBundledSkus = @("SPE_E3","SPE_E5","MICROSOFT365_E3","MICROSOFT365_E5","Microsoft_365_E3_Extra_Features",
             "ENTERPRISEPACK","ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF",
+            "SPE_E5_NOPSTNCONF","SPE_E5_CALLINGMINUTES",
             "SPB","O365_BUSINESS_PREMIUM","M365_BUSINESS_STANDARD","O365_BUSINESS_ESSENTIALS","DESKLESSPACK","M365_F1_COMM",
+            "SMB_BUSINESS_ESSENTIALS","SMB_BUSINESS_PREMIUM","M365_F1",
             "STANDARDPACK","SPE_F1")
         $teamsUnbundlingMap = @{
             'SPE_E3' = 'Microsoft_365_E3_(no_Teams)'; 'SPE_E5' = 'Microsoft_365_E5_(no_Teams)'
@@ -47,6 +57,18 @@
             'O365_BUSINESS_ESSENTIALS' = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'
             'DESKLESSPACK' = 'Office_365_F3_EEA_(no_Teams)'; 'M365_F1_COMM' = 'Microsoft_365_F1_EEA_(no_Teams)'
             'STANDARDPACK' = 'Office_365_E1_(no_Teams)'; 'SPE_F1' = 'Microsoft_365_F3_EEA_(no_Teams)'
+            'SMB_BUSINESS_ESSENTIALS' = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'
+            # Business STANDARD target -- Learn: SMB_BUSINESS_PREMIUM is Business Standard
+            # Prepaid Legacy despite the partnumber's "PREMIUM" suffix.
+            'SMB_BUSINESS_PREMIUM' = 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'
+            'M365_F1' = 'Microsoft_365_F1_EEA_(no_Teams)'
+            # Variant-preserving (RC4 class): the without-Audio-Conferencing base maps to the
+            # no-Teams twin that is ALSO without Audio Conferencing -- never to the plain
+            # no-Teams E5, which would silently re-add Audio Conferencing to the comparison.
+            'SPE_E5_NOPSTNCONF' = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+            # SPE_E5_CALLINGMINUTES has NO map entry on purpose: no no-Teams variant with
+            # Calling Minutes exists, so it takes the savings-0 informational branch instead
+            # of being pointed at a target that would drop the calling plan.
         }
         $tuSku = $ctx.SkuList | Where-Object { $_ -in $teamsBundledSkus } | Select-Object -First 1
         if (-not $tuSku) { return $null }
@@ -60,7 +82,10 @@
         # every other SKU here has PhoneSystem false or unmodeled. MICROSOFT365_E5 joined
         # the trigger list 2026-07-12 and belongs here too: planCapabilityAliases maps it
         # to SPE_E5 (PhoneSystem true) and its suiteIncludes carry MCOEV.
-        $teamsPhoneSkus = @('SPE_E5', 'MICROSOFT365_E5', 'ENTERPRISEPREMIUM', 'ENTERPRISEPREMIUM_NOPSTNCONF')
+        # SPE_E5_NOPSTNCONF / SPE_E5_CALLINGMINUTES (DR-020b): both carry MCOEV per Learn's
+        # service-plan list -- "without Audio Conferencing" removes MCOMEETADV, not Phone System.
+        $teamsPhoneSkus = @('SPE_E5', 'MICROSOFT365_E5', 'ENTERPRISEPREMIUM', 'ENTERPRISEPREMIUM_NOPSTNCONF',
+            'SPE_E5_NOPSTNCONF', 'SPE_E5_CALLINGMINUTES')
         $tuPstnCaveat = ""
         if ($tuSku -in $teamsPhoneSkus) {
             $pstnEvidence = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant

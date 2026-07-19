@@ -12848,6 +12848,96 @@ Describe 'RC6 -- 090-TeamsUnbundling PSTN evidence on Teams-Phone-bearing suites
     }
 }
 
+Describe 'PR-2 Task 17 -- 090-TeamsUnbundling DR-020b trigger-list additions' {
+    BeforeAll {
+        $script:t17s090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:t17Tenant = New-TestTenantContext
+    }
+
+    It 'Fires for SMB_BUSINESS_ESSENTIALS (Business Basic prepaid legacy) with the Business Basic EEA (no Teams) delta' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SMB_BUSINESS_ESSENTIALS')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:t17s090) -Context $ctx -TenantContext $script:t17Tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'TEAMS_UNBUNDLING'
+        $results[0].Text | Should -Match 'Microsoft 365 Business Basic EEA \(no Teams\)'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'SMB_BUSINESS_ESSENTIALS') - (Get-SkuMonthlyPrice 'Microsoft_365_Business_Basic_EEA_(no_Teams)')) * 12, 2)
+        $results[0].Savings | Should -Be $expected
+    }
+
+    It 'Maps SMB_BUSINESS_PREMIUM to Business STANDARD (no Teams) -- Learn names it "Business Standard - Prepaid Legacy", never Business Premium' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SMB_BUSINESS_PREMIUM')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:t17s090) -Context $ctx -TenantContext $script:t17Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Microsoft 365 Business Standard \(no Teams\)'
+        $results[0].Text | Should -Not -Match 'Business Premium \(no Teams\)'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'SMB_BUSINESS_PREMIUM') - (Get-SkuMonthlyPrice 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS')) * 12, 2)
+        $results[0].Savings | Should -Be $expected
+    }
+
+    It 'Fires for M365_F1 (base spelling, previously only M365_F1_COMM) with the F1 EEA (no Teams) delta' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_F1')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:t17s090) -Context $ctx -TenantContext $script:t17Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Microsoft 365 F1 EEA \(no Teams\)'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'M365_F1') - (Get-SkuMonthlyPrice 'Microsoft_365_F1_EEA_(no_Teams)')) * 12, 2)
+        $results[0].Savings | Should -Be $expected
+    }
+
+    It 'SPE_E5_NOPSTNCONF: variant-preserving target (no-Teams WITHOUT Audio Conferencing, RC4 class) plus the PSTN caveat when call records are unavailable' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5_NOPSTNCONF')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:t17s090) -Context $ctx -TenantContext $script:t17Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'Microsoft 365 E5 EEA \(no Teams\) without Audio Conferencing'
+        $results[0].Text | Should -Match 'Teams Phone'
+        $results[0].Text | Should -Match 'verify'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E5_NOPSTNCONF') - (Get-SkuMonthlyPrice 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing')) * 12, 2)
+        $results[0].Savings | Should -Be $expected
+    }
+
+    It 'SPE_E5_NOPSTNCONF is suppressed when the authoritative PSTN log shows real usage (phone line must not be stripped)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5_NOPSTNCONF')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4 } }
+        $results = Invoke-Scenarios -Scenarios @($script:t17s090) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'SPE_E5_CALLINGMINUTES: fires the savings-0 informational branch (no no-Teams-with-Calling-Minutes variant exists) with the PSTN caveat' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5_CALLINGMINUTES')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:t17s090) -Context $ctx -TenantContext $script:t17Tenant
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -Be 0
+        $results[0].Text | Should -Match 'Teams Phone'
+        $results[0].Text | Should -Match 'verify'
+    }
+
+    It 'M365_BUSINESS_BASIC stays OUT of the trigger list -- it is not a Learn string ID (Business Basic = O365_BUSINESS_ESSENTIALS / SMB_BUSINESS_ESSENTIALS)' {
+        # Comments may explain the exclusion; only CODE lines must stay free of the literal.
+        $codeLines = Get-Content "$script:scenarioDir\090-TeamsUnbundling.ps1" |
+            Where-Object { $_.TrimStart() -notlike '#*' }
+        ($codeLines -join "`n") | Should -Not -Match 'M365_BUSINESS_BASIC'
+    }
+}
+
 Describe 'Batch 2 -- 070-DuplicateDetection EXCHANGEARCHIVE_ADDON alias' {
     BeforeAll {
         $script:b2s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
