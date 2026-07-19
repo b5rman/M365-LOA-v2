@@ -13032,6 +13032,29 @@ Describe 'PR-2 Task 18 -- SKU trigger-list completions (DR-020a/c/d, DR-010)' {
         $src | Should -Not -Match ([regex]::Escape("'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes'") + "\s*=")
     }
 
+    It 'cubic PR #95 P2: 250 prefers a MAPPED E5 SKU when the unmapped with-Calling-Minutes spelling sits first in SkuList (dual-E5 co-hold)' {
+        # First-match order dependence (same class as the Extra Features HIGH): the
+        # unmapped informational SKU ahead of a genuinely downgradable SPE_E5 must not
+        # degrade the whole assessment to the savings-0 branch.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes', 'SPE_E5')
+        $results = Invoke-Scenarios -Scenarios @($script:t18s250) -Context $ctx -TenantContext $script:t18Tenant
+        $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -BeGreaterThan 0 -Because 'the mappable SPE_E5 -> SPE_E5_NOPSTNCONF delta must win over the unmapped spelling'
+        $rec[0].Text | Should -Match 'without Audio Conferencing'
+    }
+
+    It 'cubic PR #95 P2 (same class): 180 prefers a MAPPED E5 SKU over the unmapped with-Calling-Minutes spelling instead of returning nothing' {
+        $t180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes', 'SPE_E5')
+        $results = Invoke-Scenarios -Scenarios @($t180) -Context $ctx -TenantContext $script:t18Tenant
+        $rec = @($results | Where-Object { $_.Tag -eq 'E5_VOICE' })
+        $rec.Count | Should -Be 1 -Because 'the co-held mappable SPE_E5 must not be silently suppressed by the unmapped first match'
+        $rec[0].Savings | Should -BeGreaterThan 0
+    }
+
     It 'DR-010: 180 still emits nothing for a no-Teams E5 base while the without-AC twin is identically priced (no zero-savings noise)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('Microsoft_365_E5_(no_Teams)')

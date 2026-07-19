@@ -21,7 +21,20 @@
         $e5Suites = @('SPE_E5','MICROSOFT365_E5','ENTERPRISEPREMIUM',
                       'Microsoft_365_E5_(no_Teams)','O365_w/o_Teams_Bundle_M5',
                       'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes')
-        $userE5 = $ctx.SkuList | Where-Object { $_ -in $e5Suites } | Select-Object -First 1
+        # DR-010: no-Teams bases map to their own no-Teams without-AC twin (RC4 class --
+        # SPE_E5_NOPSTNCONF would silently re-bundle Teams). The with-Calling-Minutes
+        # spelling has NO entry on purpose: no no-Teams-with-Calling-Minutes-without-AC
+        # variant exists, so it takes the informational savings-0 branch below.
+        # (Hoisted above the SKU pick for the cubic P2 mapped-preferred selection.)
+        $noAudioMap = @{ 'ENTERPRISEPREMIUM' = 'ENTERPRISEPREMIUM_NOPSTNCONF'; 'SPE_E5' = 'SPE_E5_NOPSTNCONF'; 'MICROSOFT365_E5' = 'SPE_E5_NOPSTNCONF'
+                         'Microsoft_365_E5_(no_Teams)' = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+                         'O365_w/o_Teams_Bundle_M5'    = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing' }
+        # cubic PR #95 P2: on a multi-E5 co-hold, prefer a candidate with a downgrade
+        # target -- a bare first-match could pick the unmapped with-Calling-Minutes
+        # spelling and degrade a real savings finding to the informational branch.
+        $e5Candidates = @($ctx.SkuList | Where-Object { $_ -in $e5Suites })
+        $userE5 = $e5Candidates | Where-Object { $noAudioMap.ContainsKey($_) } | Select-Object -First 1
+        if (-not $userE5) { $userE5 = $e5Candidates | Select-Object -First 1 }
         if (-not $userE5) { return $null }
 
         # PSTN authority: PstnCallProfile (getPstnCalls) covers calling-plan calls AND
@@ -81,13 +94,7 @@
         }
         # Map each E5 family to its no-PSTN-conferencing variant (SPE_E5 was previously
         # unmapped, zeroing out real savings).
-        # DR-010: no-Teams bases map to their own no-Teams without-AC twin (RC4 class --
-        # SPE_E5_NOPSTNCONF would silently re-bundle Teams). The with-Calling-Minutes
-        # spelling has NO entry on purpose: no no-Teams-with-Calling-Minutes-without-AC
-        # variant exists, so it takes the informational savings-0 branch below.
-        $noAudioMap = @{ 'ENTERPRISEPREMIUM' = 'ENTERPRISEPREMIUM_NOPSTNCONF'; 'SPE_E5' = 'SPE_E5_NOPSTNCONF'; 'MICROSOFT365_E5' = 'SPE_E5_NOPSTNCONF'
-                         'Microsoft_365_E5_(no_Teams)' = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
-                         'O365_w/o_Teams_Bundle_M5'    = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing' }
+        # ($noAudioMap hoisted above the SKU pick -- see the cubic P2 comment there.)
         $noAudioSku = if ($noAudioMap.ContainsKey($userE5)) { $noAudioMap[$userE5] } else { $null }
         $noAudioPrice = if ($noAudioSku) { Get-SkuMonthlyPrice $noAudioSku } else { [decimal]0 }
         $annualSave = if ($noAudioSku) { [math]::Round(($e5Price - $noAudioPrice) * 12, 2) } else { [decimal]0 }

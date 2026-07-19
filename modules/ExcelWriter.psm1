@@ -8,6 +8,16 @@
 
 Set-StrictMode -Version Latest
 
+# -- Dependency guard (cubic PR #95 P1): the DR-008 sanitizer ConvertTo-XlsxSafeRows
+# lives in Helpers.psm1. The orchestrator imports Helpers into the session before this
+# module, but the standalone M365-MakeXLS.ps1 path imports ExcelWriter ALONE -- without
+# this guard every sanitized Export-Excel call site would throw CommandNotFound there.
+# Deliberately NOT -Force: a forced re-import mid-pipeline would reset Helpers'
+# script-scope logging state (log path, VerboseLog).
+if (-not (Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue)) {
+    Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
+}
+
 # ── Private helper: locale-robust decimal parse ─────────────────────────────────
 # KEEP IN SYNC with the identical copy in M365-SummaryXLS.ps1 (that standalone
 # post-processor cannot import this module, so the function is duplicated).

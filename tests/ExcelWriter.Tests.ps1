@@ -319,3 +319,18 @@ Describe 'Review 2026-07 -- all-No-Findings tenant does not crash the workbook (
         $pkg.Dispose()
     }
 }
+
+Describe 'cubic PR #95 P1 -- ExcelWriter resolves ConvertTo-XlsxSafeRows standalone' {
+    It 'A fresh session importing ONLY ExcelWriter.psm1 (the M365-MakeXLS.ps1 shape) can resolve ConvertTo-XlsxSafeRows' {
+        # M365-MakeXLS.ps1 imports ExcelWriter alone; the DR-008 sanitizer lives in
+        # Helpers.psm1, so without a dependency guard every Export-Excel call site
+        # would throw CommandNotFound in the standalone regeneration path. Spawn a
+        # clean pwsh so the parent test session's Helpers import cannot mask it.
+        # Probe resolution from INSIDE ExcelWriter's module scope -- that is where the
+        # sanitized Export-Excel call sites execute, and where the nested Helpers
+        # import (deliberately not -Global) makes the command visible.
+        $modPath = (Resolve-Path "$PSScriptRoot\..\modules\ExcelWriter.psm1").Path
+        $probe = pwsh -NoProfile -NonInteractive -Command "Import-Module '$modPath' -Force -DisableNameChecking -WarningAction SilentlyContinue; & (Get-Module ExcelWriter) { [bool](Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue) }"
+        $probe | Should -Contain 'True'
+    }
+}

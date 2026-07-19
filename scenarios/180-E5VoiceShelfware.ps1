@@ -44,14 +44,12 @@
         $pstnEvidence = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
         if ($pstnEvidence.HasUsage) { return $null }  # Using voice features (confirmed or proxy)
 
-        $e5Sku = $ctx.SkuList | Where-Object { $_ -in $e5VoiceSkus } | Select-Object -First 1
-        $e5Price = Get-SkuMonthlyPrice $e5Sku
         # DR-010: variant-preserving target map (RC4 class). A no-Teams base maps to its
         # own no-Teams without-Audio-Conferencing twin -- NEVER to SPE_E5_NOPSTNCONF,
         # which would silently re-bundle Teams. The with-Calling-Minutes spelling has NO
         # entry on purpose (no no-Teams-with-Calling-Minutes-without-AC variant exists);
-        # its null target zeroes the delta and the -le-0 guard below stays silent rather
-        # than proposing a swap that would drop the calling plan.
+        # its null target keeps the price guard below silent rather than proposing a
+        # swap that would drop the calling plan.
         $noVoiceMap = @{
             'ENTERPRISEPREMIUM' = 'ENTERPRISEPREMIUM_NOPSTNCONF'
             'SPE_E5'            = 'SPE_E5_NOPSTNCONF'
@@ -59,6 +57,13 @@
             'Microsoft_365_E5_(no_Teams)' = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
             'O365_w/o_Teams_Bundle_M5'    = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
         }
+        # cubic PR #95 P2 (same class as 250): on a multi-E5 co-hold, prefer a candidate
+        # with a swap target -- a bare first-match could pick the unmapped
+        # with-Calling-Minutes spelling and silently suppress a real E5 Voice finding.
+        $e5VoiceCandidates = @($ctx.SkuList | Where-Object { $_ -in $e5VoiceSkus })
+        $e5Sku = $e5VoiceCandidates | Where-Object { $noVoiceMap.ContainsKey($_) } | Select-Object -First 1
+        if (-not $e5Sku) { $e5Sku = $e5VoiceCandidates | Select-Object -First 1 }
+        $e5Price = Get-SkuMonthlyPrice $e5Sku
         $noVoiceSku = if ($noVoiceMap.ContainsKey($e5Sku)) { $noVoiceMap[$e5Sku] } else { $null }
         # Price guard (repo convention 106/232/026): no target, or an unpriced target,
         # must not fall through to a delta computed against 0 -- that would book the
