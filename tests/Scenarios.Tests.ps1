@@ -7204,6 +7204,83 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $rec.Text | Should -Match 'hold'
     }
 
+    # DR-015 (decision D2, 2026-07-19): unlike Tasks 3-6's kept-savings policy for scenarios
+    # whose finding premise is Graph-measured and independent of EXO, here "assigned but no
+    # archive provisioned" IS the hold-purchase signature -- the premise itself is
+    # hold-dependent. An unverified EXO connection means hold status is unmeasured, not just
+    # unconfirmed, so this branch demotes to Review AND zeroes Savings (matching the
+    # confirmed-hold branch's treatment), moving the euro figure into prose as a conditional.
+    Context 'DR-015 (decision D2) -- hold status unverified when Exchange Online was not connected' {
+        It 'Demotes to Review and zeroes Savings when ExoConnected is false' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*could not be verified*'
+        }
+
+        It 'Keeps the EOA figure in prose as a conditional even though Savings is zeroed' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+            $rec.Text | Should -Match '\d/yr'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+        }
+
+        It 'The unverified check takes precedence over IsLitigationHold state (hold status is unmeasured either way)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            $ctx.IsLitigationHold = $true
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*could not be verified*'
+            $rec.Text | Should -Not -BeLike '*CAUTION*'
+        }
+
+        It 'Stays byte-identical (High confidence, full savings, no unverified NOTE) when ExoConnected is true (verified path)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+            $rec.Savings | Should -Be 31.20
+            $rec.Confidence | Should -Be 'High'
+            $rec.Text | Should -Not -BeLike '*could not be verified*'
+        }
+
+        It 'Stays byte-identical when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
+            $rec.Savings | Should -Be 31.20
+            $rec.Confidence | Should -Be 'High'
+        }
+    }
+
     It 'Returns null when SkuList has no archive add-on partnumber (suite-bundled EXCHANGE_ARCHIVE service-plan token is not misread as the standalone add-on)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('ENTERPRISEPACK')
