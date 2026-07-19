@@ -596,19 +596,19 @@ Describe 'M365-RemediationPlan.ps1 -- select all (per-package)' {
 
 Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D4)' {
     BeforeAll {
-        $script:htmlDemoBase = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'demosafety-base'))
+        $script:htmlSharedJsBase = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'demosafety-base'))
     }
 
     It 'Rewrites Dept using a generic department pool in the client-side quick fix (JS source pin)' {
-        $script:htmlDemoBase | Should -BeLike '*function DEMO_GetDeptName(key)*'
-        $script:htmlDemoBase | Should -BeLike "*user.Dept = DEMO_GetDeptName(user.Dept || '');*"
+        $script:htmlSharedJsBase | Should -BeLike '*function DEMO_GetDeptName(key)*'
+        $script:htmlSharedJsBase | Should -BeLike "*user.Dept = DEMO_GetDeptName(user.Dept || '');*"
     }
 
     It 'Ships the visible "not share-safe" banner for the client-side quick-fix view' {
-        $script:htmlDemoBase | Should -BeLike '*id="demo-banner"*'
-        $script:htmlDemoBase | Should -BeLike '*function renderDemoBanner*'
-        $script:htmlDemoBase | Should -BeLike '*NOT share-safe*'
-        $script:htmlDemoBase | Should -BeLike '*Use the demo export for sharing.*'
+        $script:htmlSharedJsBase | Should -BeLike '*id="demo-banner"*'
+        $script:htmlSharedJsBase | Should -BeLike '*function renderDemoBanner*'
+        $script:htmlSharedJsBase | Should -BeLike '*NOT share-safe*'
+        $script:htmlSharedJsBase | Should -BeLike '*Use the demo export for sharing.*'
     }
 
     It 'Does not write a _DEMO.html file when -DemoOutput is not supplied (real file unaffected)' {
@@ -647,6 +647,23 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
         $r.Real | Should -BeLike '*PLANTED-ASSESSMENT-MARKER-7f3a9c*'
     }
 
+    It 'The demo file never renders the real tenant name anywhere in its content, including the visible header (DR-012 CRITICAL)' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'demosafety-tenantname')
+        $r = Invoke-RendererDemo -Folder $folder -TenantName 'Zzyzx Tenant Corp BV'
+        $r.Demo | Should -Not -BeLike '*Zzyzx Tenant Corp BV*'
+        # positive control: the real file DOES carry it (proves the planted name
+        # actually flows through -TenantName rather than the assertion above
+        # passing vacuously on a broken renderer)
+        $r.Real | Should -BeLike '*Zzyzx Tenant Corp BV*'
+    }
+
+    It 'Demo file header renders the generic "Demo Tenant (anonymized)" label instead of the real tenant name' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'demosafety-tenantlabel')
+        $r = Invoke-RendererDemo -Folder $folder -TenantName 'Zzyzx Tenant Corp BV'
+        $r.Demo | Should -BeLike '*Demo Tenant (anonymized)*'
+        $r.Real | Should -Not -BeLike '*Demo Tenant (anonymized)*'
+    }
+
     It 'Replaces Rec (assessment text) with a fixed hidden-in-demo placeholder in the demo file REMPLAN payload' {
         $folder = New-DemoPiiFixtureRun -Folder (Join-Path $TestDrive 'demosafety-recplaceholder')
         $r = Invoke-RendererDemo -Folder $folder
@@ -677,14 +694,14 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
     }
 
     It 'Disables the progress Export/Import/Reset controls in the demo file (source-pinned conditional)' {
-        $fn = [regex]::Match($script:htmlDemoBase, 'function renderProgressToolbar\(\)\s*\{[\s\S]*?\n\}').Value
+        $fn = [regex]::Match($script:htmlSharedJsBase, 'function renderProgressToolbar\(\)\s*\{[\s\S]*?\n\}').Value
         $fn | Should -Not -BeNullOrEmpty
         $fn | Should -BeLike "*IS_DEMO_OUTPUT !== 'undefined' && IS_DEMO_OUTPUT) ? '' :*"
     }
 
     It 'Forces demo state on load for a -DemoOutput file without needing ?demo=1 (source-pinned)' {
-        $script:htmlDemoBase | Should -BeLike '*_isDemoOutputFile = (typeof IS_DEMO_OUTPUT*'
-        $script:htmlDemoBase | Should -BeLike '*if (_isDemoOutputFile) {*DEMO_applied = true;*'
+        $script:htmlSharedJsBase | Should -BeLike '*_isDemoOutputFile = (typeof IS_DEMO_OUTPUT*'
+        $script:htmlSharedJsBase | Should -BeLike '*if (_isDemoOutputFile) {*DEMO_applied = true;*'
     }
 
     It 'Anonymizes more than 40 distinct users without collision (PR #76 wrap-suffix parity, PS-side port)' {
@@ -702,8 +719,8 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
     }
 
     It 'Fixes the stale comment claiming anonymize_heatmap.py still matches this file''s demo-machinery contract' {
-        $script:htmlDemoBase | Should -Not -BeLike '*Mirrors the heatmap demo-machinery contract*'
-        $script:htmlDemoBase | Should -BeLike '*anonymize_heatmap.py is unrelated and stale*'
+        $script:htmlSharedJsBase | Should -Not -BeLike '*Mirrors the heatmap demo-machinery contract*'
+        $script:htmlSharedJsBase | Should -BeLike '*anonymize_heatmap.py is unrelated and stale*'
     }
 }
 
