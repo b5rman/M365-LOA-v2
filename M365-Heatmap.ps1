@@ -384,7 +384,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Onboarding Watch';       Desc='New account (30-59d), no sign-in yet'; CatKey='^onboarding.watch$';           TagKey=@('ONBOARDING_WATCH');       Color='#5b89b6'; Tier=2 }
     [PSCustomObject]@{ Label='Zero M365 Usage';        Desc='No app activity in period';        CatKey='no.activity|zero.*usage';          TagKey=@('NO_ACTIVITY');            Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Admin Review';           Desc='Admin with productivity license';  CatKey='^admin review$';                   TagKey=@('ADMIN_REVIEW');           Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Shared Mailbox';         Desc='Licensed shared mailbox, review'; CatKey='^shared.mailbox$';              TagKey=@('SHARED_MAILBOX','SHARED_MAILBOX_HOLD'); Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Shared Mailbox';         Desc='Licensed shared mailbox, review'; CatKey='^shared.mailbox$';              TagKey=@('SHARED_MAILBOX','SHARED_MAILBOX_HOLD','SHARED_MAILBOX_RETAIN'); Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Shared Mailbox Candidate'; Desc='Distribution-style mailbox'; CatKey='^shared.mailbox.candidate$'; TagKey=@('SHARED_MBX_CANDIDATE'); Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Guest w/ Paid Licenses'; Desc='B2B guest holding a paid license'; CatKey='guest';                            TagKey=@('GUEST_REVIEW');           Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Automation Accounts';    Desc='Service/automation account';       CatKey='^automation.account$';             TagKey=@('AUTOMATION_ACCOUNT');     Color='#3ddad7'; Tier=1 }

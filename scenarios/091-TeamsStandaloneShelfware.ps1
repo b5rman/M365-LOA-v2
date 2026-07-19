@@ -36,6 +36,20 @@
 
         $tsCost = Get-SkuMonthlyPrice $tsSku
         $tsAnnual = [math]::Round($tsCost * 12, 2)
+        $tsName = Resolve-SkuFriendlyName $tsSku
+
+        # Price guard (adversarial review item 5, mirrors 275-StandaloneExoShelfware's
+        # bonus-1 guard): must fire BEFORE the reclaim branch below can emit a Tier-1 rec
+        # with Savings=0 for an unpriced SKU -- OutputWriter's Tier-1 override would then
+        # silently inflate that Savings=0 to the user's full AnnualCost in the CSV (the
+        # same RC1 bug class 275/106/026 already guard against).
+        if ($tsCost -le 0) {
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'TEAMS_STANDALONE_SHELFWARE'
+            $rec.Text = "Holds $tsName with 0 Teams activity, but a savings figure is unavailable because $tsName is not in the current price list."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            return $rec
+        }
 
         # The SKU bundles an Exchange Online Kiosk mailbox, Office for the Web, OneDrive for
         # Business (Basic 2), and SharePoint alongside Teams -- zero Teams activity does not by

@@ -633,12 +633,13 @@ a retry.
 
 ### v0.9.53 — Sign-in log pacing clock now marks request start, not finish
 
-Follow-up to v0.9.52, same day: the just-shipped pacing was still measurably slower
-than the throttle ceiling required. The pacing clock was resetting AFTER each request completed
-(in a `finally` block), so it measured the interval from when the PREVIOUS request
-*finished* rather than when it *started* -- meaning every request's own round-trip
-time was pure overhead added on top of the pacing interval, instead of counting
-toward it. A request that took 500ms plus a 2200ms wait cost 2700ms total, not 2200ms.
+Follow-up to v0.9.52, same day: the just-shipped pacing was still measurably
+slower than the throttle ceiling required. The pacing clock was resetting AFTER
+each request completed (in a `finally` block), so it measured the interval from
+when the PREVIOUS request *finished* rather than when it *started* -- meaning
+every request's own round-trip time was pure overhead added on top of the pacing
+interval, instead of counting toward it. A request that took 500ms plus a 2200ms
+wait cost 2700ms total, not 2200ms.
 
 - The clock now marks the moment a request is about to fire, not when the previous
   one finished. A request that already took `MinRequestIntervalMs` (e.g. it hit an

@@ -10743,6 +10743,32 @@ Describe 'Scenario evaluation -- 091-TeamsStandaloneShelfware (deep-review money
         $soleRec.Savings | Should -Be $tsAnnual
         $soleRec.Text | Should -Not -BeLike '*other paid licenses*'
     }
+
+    It 'Price guard: an unpriced standalone Teams SKU never books an invented Tier-1 savings figure (adversarial review item 5)' {
+        # LOW money-class finding: unlike 275-StandaloneExoShelfware (Task 1/bonus 1) and
+        # 190/026's Get-SkuMonthlyPrice-guarded targets, this scenario had no guard against
+        # $tsCost being 0 (unpriced SKU) -- the reclaim branch would still fire Tier 1 with
+        # Savings=0, which OutputWriter's Tier-1 override then silently inflates to the
+        # user's full AnnualCost in the CSV (the exact RC1 bug class). Must fire BEFORE the
+        # bundled-activity reclaim branch, mirroring 275's bonus-1 guard.
+        $originalPrice = $script:minimalSkuData.MonthlyPrices['Microsoft_Teams_Enterprise_New']
+        try {
+            $script:minimalSkuData.MonthlyPrices['Microsoft_Teams_Enterprise_New'] = 0
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:s091dr) -Context $ctx -TenantContext $script:tenant091dr
+            $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+            $rec.Text | Should -BeLike '*not in the current price list*'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['Microsoft_Teams_Enterprise_New'] = $originalPrice
+        }
+    }
 }
 
 # ------------------------------------------------------------
@@ -11452,6 +11478,110 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn flat branch hold disclosure (
         $rec.Text | Should -Not -BeLike '*NOTE*'
         $rec.Text | Should -Match 'sign-in records cover its entire lifetime and none exists'
         $rec.Savings | Should -Be 400
+    }
+}
+
+# ------------------------------------------------------------
+# 030-NeverSignedIn -- verdict-Automation + pattern-based AUTOMATION_ACCOUNT branches
+# migrated onto the shared Get-HoldDisclosure helper (adversarial review item 3,
+# 2026-07-19). Both branches previously gated hold handling on $ctx.IsLitigationHold
+# alone (no Test-ExoDataVerified check), unlike the flat branch above (Task 3, DR-003)
+# and every one of 040-Dormant's Tier-1 branches (Task 4) which already went through
+# this migration. Byte-identical on the clean case (verified EXO, no hold); the
+# hold-true wording changes from each branch's own bespoke suffix to the helper's
+# CAUTION text -- the pre-existing pins for that case use loose '-Match'/'-BeLike'
+# matching on 'litigation hold', which the helper's text still satisfies, so no
+# rebaseline was required (verified: both pre-existing hold-true assertions -- the
+# "matrix d"/"FIX 2 pin" tests above and the pattern-branch "mirrors the verdict
+# branch above it" tests near the deference-cleanup Describe -- still pass unchanged).
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 030-NeverSignedIn verdict/pattern hold disclosure via Get-HoldDisclosure (adversarial review item 3)' {
+    BeforeAll {
+        $script:s030item3 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+    }
+
+    Context 'Verdict-Automation branch (NiSignatureVerdict=Automation)' {
+        function script:New-Item3VerdictCtx {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 250.00
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
+            return $ctx
+        }
+
+        It 'Exchange Online not connected: demotes to Review, appends the NOTE suffix, Savings unchanged' {
+            $ctx = New-Item3VerdictCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:s030item3) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*NOTE*'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+
+        It 'Confirmed litigation hold, Exchange Online verified: demotes to Review with the shared-helper CAUTION wording, Savings unchanged' {
+            $ctx = New-Item3VerdictCtx
+            $ctx.IsLitigationHold = $true
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:s030item3) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*CAUTION*'
+            $rec.Text | Should -BeLike '*litigation hold*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+
+        It 'Exchange Online verified, no hold: no suffix appended (regression pin)' {
+            $ctx = New-Item3VerdictCtx
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:s030item3) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Text | Should -Not -BeLike '*CAUTION*'
+            $rec.Text | Should -Not -BeLike '*NOTE*'
+        }
+    }
+
+    Context 'Pattern-based branch (unqueried verdict, service-account UPN pattern)' {
+        function script:New-Item3PatternCtx {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_scanner@contoso.com'
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 250.00
+            return $ctx
+        }
+
+        It 'Exchange Online not connected: demotes to Review, appends the NOTE suffix, Savings unchanged' {
+            $ctx = New-Item3PatternCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:s030item3) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*NOTE*'
+            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+        }
+
+        It 'Exchange Online verified, no hold: no suffix appended (regression pin)' {
+            $ctx = New-Item3PatternCtx
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:s030item3) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Text | Should -Not -BeLike '*CAUTION*'
+            $rec.Text | Should -Not -BeLike '*NOTE*'
+        }
     }
 }
 
@@ -15362,6 +15492,45 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             } finally {
                 $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $originalPlan2Price
             }
+        }
+
+        It 'Activation-uncertain else-branch + Exchange Online not connected: figure-free NOTE only, no netAnnualSave/Plan-2 citation, Savings stays 0 (adversarial review item 1)' {
+            # HIGH finding (pre-PR adversarial review): the unverified-EXO note previously
+            # fired regardless of which branch booked the rec, so an else-branch rec (which
+            # never asserts $netAnnualSave -- Savings stays 0 here) still cited "rather than
+            # EUR <netAnnualSave>", a figure the rec's own text never claimed. A desktop
+            # Office activation with zero desktop usage in-window forces activationsUncertain
+            # -> the else branch, independent of whether the Plan 1/Plan 2 delta is positive.
+            $ctx = New-T6DowngradeCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $tenant.Lookups = @{ Activations = @{ $ctx.UPN = @([PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps for enterprise'; 'Windows' = 1; 'Mac' = 0 }) } }
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -BeLike '*NOTE: Exchange Online data was not collected this run*'
+            $r[0].Text | Should -Not -BeLike '*correct downgrade target is Exchange Online Plan 2 instead*'
+            $r[0].Text | Should -Not -BeLike '*may not be worthwhile at this price difference*'
+            $r[0].Text | Should -Not -BeLike '*rather than*'
+        }
+
+        It 'Regression pin: confident branch (Savings booked) + unverified EXO still gets the two-figure Plan 2 comparison note' {
+            # The confident branch (netAnnualSave booked, activations verifiable and no
+            # desktop activation on record) must keep citing both the Plan 1 figure it
+            # actually booked and the computed Plan 2 alternative -- this is the exact
+            # scenario the "Demotes to Review and discloses..." test above already covers;
+            # restated here as an explicit regression pin for the item-1 fix so a future
+            # change to the branch gate cannot silently collapse it back to nothing.
+            $ctx = New-T6DowngradeCtx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -BeLike '*correct downgrade target is Exchange Online Plan 2 instead*'
         }
 
         It 'Stays Medium confidence with no Plan-2-alternative NOTE when Exchange Online was connected (regression pin)' {

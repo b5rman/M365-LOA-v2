@@ -242,16 +242,29 @@
         # Graph-measured and independent of EXO, so Savings stays booked at the Plan 1 figure
         # (money/hold policy) -- Confidence demotes to Review and the text discloses the real
         # Plan 2 alternative, computed with the same netting math, never an invented number.
+        #
+        # Adversarial review item 1 (pre-PR, HIGH): this note used to fire unconditionally
+        # regardless of which branch above actually fired. The else-branch (activations
+        # uncertain, or the Plan 1 delta itself is zero/negative) books Savings=0 and never
+        # asserts $netAnnualSave in its own text -- so citing "rather than EUR <netAnnualSave>"
+        # referenced a figure the rec never claimed. Gate the two-figure comparison on the
+        # CONFIDENT branch actually having booked it ($rec.Savings -gt 0); the else-branch gets
+        # a figure-free disclosure instead -- the hold/archive gap is still surfaced, just
+        # without inventing a referent for a number nobody promised.
         if ((-not $exoVerified) -and (-not $needsPlan2)) {
-            $eur = [char]0x20AC
-            $plan2Price = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
-            $plan2GrossDelta = $currentPrice - $plan2Price
-            $plan2NetDelta = $plan2GrossDelta - $compAddon
-            $plan2NetAnnualSave = [math]::Max([decimal]0, [math]::Round($plan2NetDelta * 12, 2))
-            $exoUnverifiedNote = if ($plan2NetAnnualSave -gt 0) {
-                " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2'))). Verify before acting."
+            if ($rec.Savings -gt 0) {
+                $eur = [char]0x20AC
+                $plan2Price = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
+                $plan2GrossDelta = $currentPrice - $plan2Price
+                $plan2NetDelta = $plan2GrossDelta - $compAddon
+                $plan2NetAnnualSave = [math]::Max([decimal]0, [math]::Round($plan2NetDelta * 12, 2))
+                $exoUnverifiedNote = if ($plan2NetAnnualSave -gt 0) {
+                    " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2'))). Verify before acting."
+                } else {
+                    " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- verify before acting."
+                }
             } else {
-                " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- verify before acting."
+                $exoUnverifiedNote = " -- NOTE: Exchange Online data was not collected this run; litigation hold and archive status could not be verified."
             }
             $rec.Text += $exoUnverifiedNote
             $rec.Confidence = 'Review'
