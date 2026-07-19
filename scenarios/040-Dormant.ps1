@@ -56,6 +56,20 @@
             $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
             $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or
             $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile)
+        # Real-tenant finding (2026-07-19): a profiled NI-log 'Automation' verdict
+        # (steady traffic, one app, 0% device-bound) is also exactly what a human's
+        # Teams client on an unregistered device produces -- several genuinely active
+        # employees (up to 40 private chats, 7 calls in the window) were flagged
+        # AUTOMATION_ACCOUNT below before this guard existed. Test-HasHumanTeamsSignal
+        # gates the verdict on the absence of direct human-interaction evidence.
+        $hasHumanTeamsSignal = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
+        # cubic P1: TeamsMeetingsOrganized is NOT one of TeamsTotal's summands
+        # (UserContext.psm1: TeamsChatMsg + TeamsPrivateMsg + TeamsCalls + TeamsMeetings),
+        # so an account whose ONLY human signal is an organized-but-unattended meeting
+        # left $hasInteractiveActivity false and fell into the truly-dormant branch below
+        # -- full-cost DORMANT/pattern-matched AUTOMATION_ACCOUNT, bypassing this guard
+        # entirely instead of reaching the STALE_SIGNIN path it was meant to redirect to.
+        if ($hasHumanTeamsSignal) { $hasInteractiveActivity = $true }
         # Initialize $baseRec so the post-sub-tag fallback at the end of this scenario
         # has a defined variable in either branch (STALE_SIGNIN never assigns it).
         $baseRec = $null
@@ -92,19 +106,25 @@
                 $src = @(if ($ctx.UsesMobile) { 'Office apps' }; if ($ctx.TeamsUsesMobile) { 'Teams' })
                 [void]$activityDetails.Add("mobile app usage: $($src -join ' and ')")
             }
+            # TeamsMeetingsOrganized isn't part of TeamsTotal (cubic P1) -- name it
+            # explicitly, since it can be the ONLY activity signal an account has.
+            if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityDetails.Add("organized Teams meetings") }
             # Channels join on ';' -- each entry now carries its own ':' source list
             $activityStr = if ($activityDetails.Count -gt 0) { " ($($activityDetails -join '; '))" } else { "" }
             $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
             # Full workload summary for consultant reference
             $wlSummary = " Workload activity (last ${rpDays}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
 
-            if ($ctx.NiSignatureVerdict -eq 'Automation') {
+            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal) {
                 # NI sign-in log evidence says this "working" account is a machine, not a
                 # human riding background token refreshes -- the exact real-tenant case
                 # STALE_SIGNIN was built to describe (interactive-quiet but workload-active)
                 # is better explained here as an automation/service account. Fire
                 # AUTOMATION_ACCOUNT instead of STALE_SIGNIN; $ctx.NiEvidence is the richer
-                # superset of $staleNiNote below and replaces it in this branch.
+                # superset of $staleNiNote below and replaces it in this branch. Gated on
+                # -not $hasHumanTeamsSignal: a real Teams call, private chat, or organized
+                # meeting is direct evidence of live human interaction that the automation
+                # verdict cannot explain away (see Test-HasHumanTeamsSignal).
                 $rec = [Recommendation]::new()
                 $rec.Tag       = 'AUTOMATION_ACCOUNT'
                 $rec.Category  = 'Automation Account'
@@ -138,7 +158,14 @@
                 $staleNiNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
                     " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago) -- background token refreshes keep this account working without an interactive prompt."
                 } else { "" }
-                $rec.Text       = "No interactive sign-in for $daysSinceSignIn days, however M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary$staleNiNote Review whether sign-in hygiene needs attention before considering any license changes."
+                # The NI log itself read as automation (steady traffic, one app, no device),
+                # but this account also shows direct evidence of live human interaction --
+                # name both so the reader sees why the automation reading is not being
+                # asserted here despite the same evidence that flags it elsewhere.
+                $automationOverrideNote = if ($ctx.NiSignatureVerdict -eq 'Automation' -and $hasHumanTeamsSignal) {
+                    "$($ctx.NiEvidence) However, this account also shows real Teams calls, private chats, or organized meetings in the selected M365 reporting period -- evidence of human use -- so the automation pattern is treated as inconclusive here rather than confirmed."
+                } else { "" }
+                $rec.Text       = "No interactive sign-in for $daysSinceSignIn days, however M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary$staleNiNote$automationOverrideNote Review whether sign-in hygiene needs attention before considering any license changes."
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2
