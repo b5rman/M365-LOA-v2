@@ -19,6 +19,10 @@ function Get-LoaTagDisplay {
         'DISABLED_ACCOUNT_REVIEW' = 'Disabled Account'
         'SHARED_MAILBOX'       = 'Shared Mailbox'
         'SHARED_MAILBOX_HOLD'  = 'Shared Mailbox'
+        # DR-016/D3 (2026-07-19): 020's retain-only branches (mailbox size unknown, over
+        # 50 GB, active archive -- all Savings=0) split off SHARED_MAILBOX (which now means
+        # "books real euros") onto this dedicated Hygiene:true tag.
+        'SHARED_MAILBOX_RETAIN'= 'Shared Mailbox (Retain)'
         'NON_HUMAN_PREMIUM'    = 'Non-Human Account Review'
         'NON_HUMAN_ADDON'      = 'Non-Human Add-On'
         'NEVER_SIGNED_IN'      = 'Never Signed In'
@@ -179,7 +183,7 @@ function Get-LoaTagDisplay {
         'EXO_SHELFWARE'='teal'; 'COPILOT_RECLAIM'='dteal'
         # Tier 1 — steel (admin/automation/shared)
         'ADMIN_REVIEW'='steel'; 'AUTOMATION_ACCOUNT'='steel'; 'NON_HUMAN_PREMIUM'='steel'; 'NON_HUMAN_ADDON'='steel'
-        'SHARED_MAILBOX'='steel'; 'SHARED_MAILBOX_HOLD'='steel'
+        'SHARED_MAILBOX'='steel'; 'SHARED_MAILBOX_HOLD'='steel'; 'SHARED_MAILBOX_RETAIN'='steel'
         'LEGACY_SERVICE'='steel'; 'FORWARDING_MAILBOX'='steel'
         # Tier 2 — purple (right-sizing / frontline / downgrades)
         'FRONTLINE'='purple'; 'FRONTLINE_RESCUE'='purple'; 'FRONTLINE_BLOCKED'='purple'
@@ -370,6 +374,7 @@ function Get-LoaTagDisplay {
         'PURVIEW_DLP_SCOPE'='info'
         'PURVIEW_UNDERUTILIZED'='info'
         'SHARED_MAILBOX_HOLD'='info'
+        'SHARED_MAILBOX_RETAIN'='info'
         'SPO_PLAN_MISMATCH'='info'
         'STALE_ACTIVATION'='info'
         'STALE_SIGNIN'='info'

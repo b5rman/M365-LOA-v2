@@ -74,17 +74,20 @@
         # has a defined variable in either branch (STALE_SIGNIN never assigns it).
         $baseRec = $null
 
-        # RC3: litigation-hold guard for the Tier-1 full-savings sub-tag branches below
-        # (AUTOMATION_ACCOUNT non-admin/pattern variants, DORMANT_ADMIN). Mirrors the base
-        # DORMANT branch's own treatment below: Savings stays at full AnnualCost (no clean
-        # reclaim path exists until the hold lifts), but Confidence demotes to 'Review' and
-        # the text warns about the 30-day grace-then-permanent-deletion timer. Without this,
+        # RC3/deep-review Task 4 (2026-07-19): hold-safety disclosure for EVERY Tier-1
+        # full-savings branch in this scenario (base DORMANT, verdict-Automation reclaim,
+        # NI-recency AUTOMATION_ACCOUNT, pattern AUTOMATION_ACCOUNT, DORMANT_ADMIN). Savings
+        # stays at full AnnualCost (no clean reclaim path exists until the hold question is
+        # resolved), but Confidence demotes to 'Review' and the text gains a disclosure
+        # naming what could not be confirmed. Originally a file-local $holdWarningSuffix
+        # guarding only IsLitigationHold; now the shared Get-HoldDisclosure helper (single
+        # source of truth with 030-NeverSignedIn/050-NoActivity) ALSO demotes when Exchange
+        # Online was never connected this run -- an unverified hold is a safety-check gap on
+        # this Graph-measured premise, not a premise gap (money/hold policy). Without this,
         # a fired sub-tag (which REPLACES $baseRec, discarding its hold text) gave a
         # hold-bound dormant admin/service account unqualified full-confidence "reassign the
         # license" advice with zero hold warning.
-        $holdWarningSuffix = if ($ctx.IsLitigationHold) {
-            " This mailbox is on litigation hold -- removing the license before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which content is permanently deleted. Review the hold before any license change."
-        } else { "" }
+        $hold = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
 
         if ($hasInteractiveActivity) {
             # Build specific activity details, naming the SOURCE per channel: a bare
@@ -131,18 +134,19 @@
                 $rec.Priority  = 38
                 if ($ctx.IsAdmin) {
                     $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
-                    $rec.Text = "Admin account$adminDisplay has no interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$holdWarningSuffix"
+                    $rec.Text = "Admin account$adminDisplay has no interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$($hold.Suffix)"
                     $rec.Savings    = 0
                     $rec.Confidence = 'Review'
                     $rec.Tier       = 2
                 } else {
-                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$holdWarningSuffix"
+                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)"
                     $rec.Savings    = $ctx.AnnualCost
-                    # RC3-consistent: this is the same AUTOMATION_ACCOUNT non-admin Tier-1
-                    # full-savings tag the litigation-hold guard below already protects --
-                    # demote Confidence to Review on hold so this occurrence doesn't slip
-                    # through with unqualified full-confidence advice.
-                    $rec.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
+                    # RC3/Task 4-consistent: this is the same AUTOMATION_ACCOUNT non-admin
+                    # Tier-1 full-savings tag the hold-disclosure guard below already
+                    # protects -- demote Confidence to Review on $hold.Demote (confirmed
+                    # hold OR unverified EXO) so this occurrence doesn't slip through with
+                    # unqualified full-confidence advice.
+                    $rec.Confidence = if ($hold.Demote) { 'Review' } else { 'Medium' }
                     $rec.Tier       = 1
                 }
                 $results.Add($rec)
@@ -187,18 +191,29 @@
             $retentionNote = if ([int]$daysSinceSignIn -gt 365) {
                 ' Note: the last-sign-in date comes from the Entra signInActivity property, which is retained for the life of the account -- dates older than a year remain reliable, though the property only reflects sign-in attempts recorded since April 2020.'
             } else { '' }
-            # Litigation-hold guard: removing a license from a mailbox under litigation hold
-            # triggers Microsoft's 30-day grace period, after which content is permanently
-            # deleted -- the account remaining enabled does not change this. 010 and 020
-            # enforce the same guard for their own populations (disabled accounts and shared
-            # mailboxes); the SHARED_MBX_CANDIDATE sub-tag above enforces it within this file.
-            # RC3: this was originally the ONLY guarded path in this scenario -- the three
-            # Tier-1 full-savings sub-tag branches below (AUTOMATION_ACCOUNT non-admin/pattern
-            # variants, DORMANT_ADMIN) REPLACE this base rec via $hasSubTag whenever they
-            # fire, discarding its hold text entirely, so a hold-bound dormant admin/service
-            # account got unqualified full-confidence/full-savings "reassign the license"
-            # advice with no hold warning at all. Extended to all three via a shared
-            # $holdWarningSuffix (see just above the sub-tag detection block below).
+            # Hold-safety disclosure guard: removing a license from a mailbox under
+            # litigation hold triggers Microsoft's 30-day grace period, after which content
+            # is permanently deleted -- the account remaining enabled does not change this;
+            # an EXO-unverified run means the hold question itself was never checked. 010
+            # and 020 enforce the same guard for their own populations (disabled accounts
+            # and shared mailboxes); the SHARED_MBX_CANDIDATE sub-tag above enforces it
+            # within this file. RC3: this was originally the ONLY guarded path in this
+            # scenario -- the Tier-1 full-savings sub-tag branches below (AUTOMATION_ACCOUNT
+            # non-admin/pattern variants, DORMANT_ADMIN) REPLACE this base rec via
+            # $hasSubTag whenever they fire, discarding its hold text entirely, so a
+            # hold-bound dormant admin/service account got unqualified full-confidence/
+            # full-savings "reassign the license" advice with no hold warning at all.
+            # Extended to all of them via the shared $hold (Get-HoldDisclosure) computed
+            # once above, near the top of this scenario.
+            #
+            # deep-review Task 4 (2026-07-19): $removalNote is now a flat, unconditional
+            # sentence -- the bespoke on-hold wording this branch used to carry ("Review
+            # the hold before any license change; the license may need to remain in place
+            # until it is.") collapsed into $hold.Suffix (appended at the end of
+            # $baseRec.Text below), the single source of truth shared with 030/050. This is
+            # a deliberate wording rebaseline: the generic "may be a candidate for removal
+            # or reassignment" sentence now appears on every base DORMANT rec regardless of
+            # hold state, with $hold.Suffix carrying the hold-specific CAUTION/NOTE text.
             #
             # This branch keeps Savings at full annual cost (not 0, unlike 010/020's
             # no-reclaim-path branches) with Confidence demoted to 'Review': this is an ENABLED
@@ -207,11 +222,7 @@
             # mechanism until the hold lifts or the account later becomes a genuine offboarding
             # candidate -- see the DESIGN NOTE in 010-DisabledAccount.ps1's litigation-hold block
             # for the full rationale across all five hold-handling scenarios.
-            $removalNote = if ($ctx.IsLitigationHold) {
-                " This mailbox is on litigation hold -- removing the license before the hold is lifted or reassigned triggers Microsoft's 30-day grace period, after which content is permanently deleted. Review the hold before any license change; the license may need to remain in place until it is."
-            } else {
-                " The license may be a candidate for removal or reassignment."
-            }
+            $removalNote = " The license may be a candidate for removal or reassignment."
             $workloadHistoryNote = if ($ctx.MissingDataSources -contains 'ActiveUserDetail') {
                 " Workload activity history could not be verified for this account (ActiveUserDetail data unavailable)."
             } elseif ($ctx.LastWorkloadActivity) {
@@ -230,9 +241,9 @@
             # shape (HasAnyActivity true blocks every sub-tag, EmailReceive below the
             # SHARED_MBX_CANDIDATE gate) and on licensed dormant guests (IsGuest blocks the
             # AUTOMATION_ACCOUNT sub-tag), breaking the byte-identical-to-master contract.
-            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$costSuffix$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })"
+            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$costSuffix$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$($hold.Suffix)"
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
-            $baseRec.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'High' }
+            $baseRec.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
             $baseRec.Tier       = 1
         }
 
@@ -276,16 +287,16 @@
                 $rec2.Confidence = 'Review'
                 $rec2.Tier       = 2
             } else {
-                $rec2.Text = "User has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$holdWarningSuffix"
+                $rec2.Text = "User has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)"
                 $rec2.Savings = $ctx.AnnualCost
                 # NiSignatureVerdict 'Automation' is direct sign-in log evidence (vs. the
-                # indirect NI-recency heuristic alone) -- bump Confidence to High, but a
-                # litigation hold still demotes to Review same as every other Tier-1
-                # full-savings branch in this scenario (RC3).
+                # indirect NI-recency heuristic alone) -- bump Confidence to High, but
+                # $hold.Demote (confirmed hold OR unverified EXO) still demotes to Review
+                # same as every other Tier-1 full-savings branch in this scenario (RC3/Task 4).
                 $rec2.Confidence = if ($ctx.NiSignatureVerdict -eq 'Automation') {
-                    if ($ctx.IsLitigationHold) { 'Review' } else { 'High' }
+                    if ($hold.Demote) { 'Review' } else { 'High' }
                 } else {
-                    if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
+                    if ($hold.Demote) { 'Review' } else { 'Medium' }
                 }
                 $rec2.Tier       = 1
             }
@@ -296,9 +307,9 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'AUTOMATION_ACCOUNT'
             $rec2.Category   = 'Automation Account'
-            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$holdWarningSuffix"
+            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)"
             $rec2.Savings    = $ctx.AnnualCost
-            $rec2.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'Medium' }
+            $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'Medium' }
             $rec2.Tier       = 1
             $rec2.Priority   = 38
             $results.Add($rec2)
@@ -315,9 +326,9 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'DORMANT_ADMIN'
             $rec2.Category   = 'Dormant Admin Review'
-            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Consider removing the admin role or reassigning the license.$workloadHistoryNote$holdWarningSuffix"
+            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Consider removing the admin role or reassigning the license.$workloadHistoryNote$($hold.Suffix)"
             $rec2.Savings    = $ctx.AnnualCost
-            $rec2.Confidence = if ($ctx.IsLitigationHold) { 'Review' } else { 'High' }
+            $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
             $rec2.Tier       = 1
             $rec2.Priority   = 39
             $results.Add($rec2)

@@ -67,19 +67,31 @@
                 $quotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus $ctx.SkuList
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'OVER_LICENSED_ARCHIVE'
-                # RC3: on a Plan 1-tier mailbox the Archiving add-on is the entitlement that
-                # AUTHORIZES In-Place/Litigation Hold (Learn: assigning EOA is required to
-                # place a Plan-1 mailbox on hold) -- "assigned but no archive provisioned" is
-                # exactly the signature of an add-on bought for hold rights, not storage.
-                # ctx.IsLitigationHold is EXO-sourced (LkpLitigationHold stays empty on
-                # -SkipEXO, reading false for every user), so the caveat stays in the text on
-                # BOTH paths -- silently suppressing this branch on hold would leave a
-                # -SkipEXO run with zero signal for 100% of users, hold-bound or not. This
-                # branch is deliberately zeroed (not just demoted) on a confirmed hold,
-                # unlike 040-Dormant's whole-account sub-tags: there the account is merely
-                # dormant-for-now, but here a real hold makes the "unprovisioned, reclaimable
-                # add-on" premise actively false, not just uncertain.
-                if ($ctx.IsLitigationHold) {
+                # RC3 + DR-015 (decision D2, 2026-07-19): on a Plan 1-tier mailbox the
+                # Archiving add-on is the entitlement that AUTHORIZES In-Place/Litigation
+                # Hold (Learn: assigning EOA is required to place a Plan-1 mailbox on hold)
+                # -- "assigned but no archive provisioned" is exactly the signature of an
+                # add-on bought for hold rights, not storage. Unlike Tasks 3-6's kept-savings
+                # policy elsewhere in this codebase (an unverified EXO connection there is a
+                # safety-check gap on an otherwise Graph-measured premise, so Savings stays
+                # and only Confidence demotes), HERE the finding's own premise depends on
+                # hold status -- so an UNMEASURED hold zeros Savings too, not only a
+                # CONFIRMED one. Three states, checked in this order:
+                #   1. Test-ExoDataVerified false (Exchange Online was not connected this
+                #      run) -- hold status is unmeasured, not just unconfirmed; wins over
+                #      whatever ctx.IsLitigationHold happens to hold (UserContext defaults it
+                #      to false/"not blocked" on a -SkipEXO run, not a confirmed clean read).
+                #      The euro figure moves into prose as a conditional ("if no hold
+                #      applies...") and Savings zeros, same outcome as state 2 but for an
+                #      unmeasured reason instead of a confirmed one.
+                #   2. ctx.IsLitigationHold true (confirmed positive) -- CAUTION wording,
+                #      Savings zeros.
+                #   3. Neither -- today's clean-case behavior, byte-identical.
+                $exoVerified = Test-ExoDataVerified -Tenant $tenant
+                if (-not $exoVerified) {
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and no archive has been provisioned. Exchange Online data was not collected during this run, so litigation or in-place hold status could not be verified for this mailbox -- if no hold applies, removing the add-on would free approximately $([char]0x20AC)$($eoaCost.ToString('N2'))/yr. Confirm hold status before treating this as reclaimable."
+                    $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
+                } elseif ($ctx.IsLitigationHold) {
                     # Self-review correction: removing this add-on does NOT cleanly lift the
                     # hold -- per Microsoft's own guidance on license removal from held
                     # mailboxes, Exchange Online refuses to disable a held mailbox and the

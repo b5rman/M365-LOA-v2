@@ -2,6 +2,13 @@
 # Source: M365-LOA.ps1 lines 4394-4431
 # Detects: shared mailboxes that may not need a paid license.
 # Sub-cases: litigation hold, over 50 GB, MDO coverage, active archive, safe removal.
+# DR-016 (decision D3, 2026-07-19): the 3 retain-only branches (mailbox size unknown,
+# over 50 GB, active archive -- all Savings=0) emit SHARED_MAILBOX_RETAIN, a dedicated
+# Hygiene:true tag distinct from SHARED_MAILBOX (which now means "books real euros" --
+# safe-remove and the MDO-netted swap only). Every scenario that deferred on SHARED_MAILBOX
+# also checks SHARED_MAILBOX_RETAIN: 025-NonHumanPremium, 026-NonHumanAddon,
+# 110-ComplianceGaps (the only 3 real ContainsKey('SHARED_MAILBOX') consumers as of this
+# change -- confirmed by grep, not assumed).
 
 @{
     Tag        = 'SHARED_MAILBOX'
@@ -47,10 +54,15 @@
             return $results.ToArray()
         }
 
-        # Mailbox size unknown
+        # Mailbox size unknown -- retain-only (DR-016/D3): this branch never books savings and
+        # must not share a tag with the two branches below that DO (safe-remove, MDO-netted
+        # swap) -- otherwise a row that also carries a real savings tag (e.g. 210-ArchiveWaste's
+        # REDUNDANT_ARCHIVE) risks this $0 review winning the remediation engine's single-
+        # claimant race just because it fires first (Priority 20). SHARED_MAILBOX_RETAIN is a
+        # dedicated Hygiene:true tag (remediation/RemediationActions.json) for exactly this.
         if ($null -eq $mbSizeMB) {
             $rec = [Recommendation]::new()
-            $rec.Tag        = 'SHARED_MAILBOX'
+            $rec.Tag        = 'SHARED_MAILBOX_RETAIN'
             $rec.Text       = "Shared mailbox size unknown (usage report missing). Review whether the mailbox is under 50 GB and not on hold before removing the license. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Confidence = 'Review'
             $rec.Tier       = 2
@@ -71,8 +83,10 @@
             # as a PRIMARY/user-mailbox quota change -- it does not apply to shared mailboxes,
             # so a customer licensing this mailbox with Business Premium expecting 100 GB
             # would stay capped at 50 GB. Only the two Learn-confirmed targets remain.
+            # Retain-only (DR-016/D3, see the mailbox-size-unknown branch above for the full
+            # rationale): SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX.
             $rec = [Recommendation]::new()
-            $rec.Tag        = 'SHARED_MAILBOX'
+            $rec.Tag        = 'SHARED_MAILBOX_RETAIN'
             $rec.Text       = "Shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive) or an E3/E5 suite. Exchange Plan 1 and Business Basic/Standard/Premium all cap shared mailboxes at 50 GB."
             $rec.Savings    = 0
             $rec.Confidence = 'High'
@@ -117,8 +131,10 @@
             # as if it were the option's total cost, omitting the required Plan 1 base -- the
             # reader misread it as 62% cheaper than Plan 2 when it's actually ~12% cheaper.
             $exo1PlusEoa = $exo1Price + $eoaPrice
+            # Retain-only (DR-016/D3, see the mailbox-size-unknown branch above for the full
+            # rationale): SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX.
             $rec = [Recommendation]::new()
-            $rec.Tag        = 'SHARED_MAILBOX'
+            $rec.Tag        = 'SHARED_MAILBOX_RETAIN'
             $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but has an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined). Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
             $rec.Savings    = 0
             $rec.Confidence = 'High'

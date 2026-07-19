@@ -143,12 +143,21 @@
         }
         $activationsUncertain = (-not $activationsVerifiable) -or $hasDesktopActivation
 
+        # DR-014 (deep-review Task 6): whether Exchange Online was connected this run --
+        # gates both the archive/hold routing below and the Plan-2-alternative disclosure
+        # appended near the end of this scriptblock.
+        $exoVerified = Test-ExoDataVerified -Tenant $tenant
+
         # Archive/hold routing: Plan 1 (EXCHANGESTANDARD) supports neither Litigation Hold
         # nor Exchange Online Archiving, and its mailbox limit is 50 GB -- any of these push
         # the target to Plan 2 (EXCHANGEENTERPRISE) instead.
         $plan2Why = [System.Collections.Generic.List[string]]::new()
         if ($ctx.IsLitigationHold) { [void]$plan2Why.Add("an active litigation hold") }
-        if ($ctx.HasArchiveMailbox) { [void]$plan2Why.Add("an active archive mailbox") }
+        # DR-014 (deep-review Task 6): two-field archive idiom (RC3/275/205 precedent) --
+        # ArchiveStatus alone must also route to Plan 2. HasArchiveMailbox by itself missed an
+        # archive surfaced only via ArchiveStatus=='Active', silently recommending Plan 1 for a
+        # mailbox whose archive would be stripped by the downgrade.
+        if ($ctx.HasArchiveMailbox -or ($ctx.ArchiveStatus -eq 'Active')) { [void]$plan2Why.Add("an active archive mailbox") }
         if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -ge 50000) { [void]$plan2Why.Add("a mailbox at or above the 50 GB Plan 1 limit") }
         $needsPlan2 = ($plan2Why.Count -gt 0)
         $targetSku = if ($needsPlan2) { 'EXCHANGEENTERPRISE' } else { 'EXCHANGESTANDARD' }
@@ -222,6 +231,53 @@
             $annualCost = [math]::Round($currentPrice * 12, 2)
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite) ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$complianceNote$exoTeamsAddonNote Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+        }
+
+        # DR-014 (deep-review Task 6): the Plan 1/Plan 2 routing above (:154-161) assumed
+        # IsLitigationHold/HasArchiveMailbox/ArchiveStatus are all confirmed-clear -- on a run
+        # where Exchange Online was not connected, UserContext.psm1 defaults those fields to
+        # false/absent (the "not blocked" default), not a confirmed clean read. Only meaningful
+        # when Plan 1 is the CURRENT target: if mailbox size alone already routed to Plan 2,
+        # there is no unverified ambiguity left to disclose. The email-only premise itself is
+        # Graph-measured and independent of EXO, so Savings stays booked at the Plan 1 figure
+        # (money/hold policy) -- Confidence demotes to Review and the text discloses the real
+        # Plan 2 alternative, computed with the same netting math, never an invented number.
+        #
+        # Adversarial review item 1 (pre-PR, HIGH): this note used to fire unconditionally
+        # regardless of which branch above actually fired. The else-branch (activations
+        # uncertain, or the Plan 1 delta itself is zero/negative) books Savings=0 and never
+        # asserts $netAnnualSave in its own text -- so citing "rather than EUR <netAnnualSave>"
+        # referenced a figure the rec never claimed. Gate the two-figure comparison on the
+        # CONFIDENT branch actually having booked it ($rec.Savings -gt 0); the else-branch gets
+        # a figure-free disclosure instead -- the hold/archive gap is still surfaced, just
+        # without inventing a referent for a number nobody promised.
+        if ((-not $exoVerified) -and (-not $needsPlan2)) {
+            if ($rec.Savings -gt 0) {
+                $eur = [char]0x20AC
+                $plan2Price = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
+                # cubic round-1 (item 6, 2026-07-19): an unpriced EXCHANGEENTERPRISE row
+                # (Get-SkuMonthlyPrice returns 0) would otherwise subtract 0 from the current
+                # price below and compute a garbage "Plan 2 saves the full Plan 1 price"
+                # delta -- guard against it with a figure-free variant instead (mirrors the
+                # price-guard convention already used elsewhere in this codebase, e.g.
+                # 275/026/106's unpriced-target branches).
+                if ($plan2Price -le 0) {
+                    $exoUnverifiedNote = " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, the correct downgrade target is Exchange Online Plan 2 instead; a Plan 2 savings figure is unavailable because it is not in the current price list. Verify before acting."
+                } else {
+                    $plan2GrossDelta = $currentPrice - $plan2Price
+                    $plan2NetDelta = $plan2GrossDelta - $compAddon
+                    $plan2NetAnnualSave = [math]::Max([decimal]0, [math]::Round($plan2NetDelta * 12, 2))
+                    $exoUnverifiedNote = if ($plan2NetAnnualSave -gt 0) {
+                        " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2'))). Verify before acting."
+                    } else {
+                        " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- verify before acting."
+                    }
+                }
+            } else {
+                $exoUnverifiedNote = " -- NOTE: Exchange Online data was not collected this run; litigation hold and archive status could not be verified."
+            }
+            $rec.Text += $exoUnverifiedNote
+            $rec.Confidence = 'Review'
         }
         return $rec
     }

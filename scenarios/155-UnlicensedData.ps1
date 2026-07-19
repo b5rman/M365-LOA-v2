@@ -25,6 +25,18 @@
             if ($ctx.LastSignIn) { " Last interactive sign-in: $($ctx.LastSignIn) ($($ctx.DaysSinceSignIn) days ago) -- staleness context only; the retention clocks above run from the license-removal date, which this audit does not capture." } else { " No interactive sign-in on record for this account." }
         } else { "" }
 
+        # Deep-review Task 8 (DR-030): the generic (non-litigation-hold-known) branch below is
+        # reached whenever ctx.IsLitigationHold reads false -- but on a run where Exchange
+        # Online was not connected, UserContext.psm1 defaults that field to false (the "not
+        # blocked" default), not a confirmed clean read. Only relevant when a mailbox is
+        # actually in play (the OneDrive-only branch never offers a mailbox-conversion option,
+        # so a hold caveat there would be a non-sequitur). Wording-only: Savings stays 0 and
+        # Tier/Confidence are unchanged everywhere in this file -- this is a disclosure, not a
+        # money or safety-gate change.
+        $holdUnverifiedNote = if ($hasOrphanedMail -and -not (Test-ExoDataVerified -Tenant $tenant)) {
+            " -- NOTE: litigation hold status could not be verified this run (Exchange Online was not connected); a hold-bound mailbox must not be treated as freely convertible."
+        } else { "" }
+
         $rec = [Recommendation]::new()
         $rec.Tier = 1; $rec.Confidence = 'High'
 
@@ -84,13 +96,19 @@
             "convert to a Shared Mailbox (not viable at this size -- unlicensed Shared Mailboxes are capped at 50 GB)"
         }
         if ($hasOrphanedMail -and $hasOrphanedOD) {
-            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal; unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Options: back up the data, $sharedMbxOption (mail/calendar only -- does not cover OneDrive), or re-license.$udSignInAnchor"
+            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal; unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Options: back up the data, $sharedMbxOption (mail/calendar only -- does not cover OneDrive), or re-license.$udSignInAnchor$holdUnverifiedNote"
         } elseif ($hasOrphanedMail) {
-            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal. Options: back up the data, $sharedMbxOption, or re-license.$udSignInAnchor"
+            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal. Options: back up the data, $sharedMbxOption, or re-license.$udSignInAnchor$holdUnverifiedNote"
         } else {
             $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Options: transfer or grant another user access to the files, back up the data, enable Microsoft 365 Archive billing, or re-license.$udSignInAnchor"
         }
         $rec.Savings = 0
+        # cubic round-1 (P2): the unverified-hold NOTE above disclosed the gap in prose but
+        # left Confidence at 'High' -- an unconfirmed hold is a safety-check gap on this
+        # rec's "freely convertible" premise, so it must demote Confidence the same way
+        # Get-HoldDisclosure does for 030/040/050 (money/hold policy: Savings is unaffected,
+        # this scenario never books a positive Savings figure).
+        if ($holdUnverifiedNote) { $rec.Confidence = 'Review' }
         return $rec
     }
 }

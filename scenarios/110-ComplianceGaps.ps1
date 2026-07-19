@@ -85,11 +85,17 @@
         $riskCaAlreadyNeedsP2 = ($ctx.MatchedScopedRiskPolicy -and $ctx.RiskPolicies -and -not $hasIdProtection)
         $_hasCaGap = ($ctx.CaPolicies -and -not $hasEntraP1 -and -not $guestCoveredByRatio -and -not $riskCaAlreadyNeedsP2)
 
-        # C3: Suppress MDO gap when shared mailbox scenarios (010/020) already handled MDO guidance
+        # C3: Suppress MDO gap when shared mailbox scenarios (010/020) already handled MDO
+        # guidance. SHARED_MAILBOX_RETAIN (DR-016/D3) keeps the pre-split suppression
+        # behavior byte-identical: these branches emitted SHARED_MAILBOX before the tag
+        # split, so the MDO gap was already suppressed for them; revisiting whether
+        # retain-only mailboxes should get their own MDO_COMPLIANCE card is a tracked
+        # follow-up, not this PR.
         $sharedMbxMdoHandled = ($ctx.IsSharedMailbox -and (
             $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
             $priorResults.ContainsKey('SHARED_MAILBOX') -or
             $priorResults.ContainsKey('SHARED_MAILBOX_HOLD') -or
+            $priorResults.ContainsKey('SHARED_MAILBOX_RETAIN') -or
             $priorResults.ContainsKey('DISABLED_SHARED_MAILBOX')))
         # B2B guests don't have a home-tenant mailbox; the DomainScope:*.onmicrosoft.com
         # fallback in MdoPolicyCoverage matches their synthetic #ext#@onmicrosoft.com UPN

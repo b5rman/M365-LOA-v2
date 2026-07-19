@@ -21,11 +21,14 @@
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
         # Defer when 010/020 already claimed this account for license REMOVAL, or its license
-        # must be RETAINED for a litigation hold: the add-on rides with the base license, so a
-        # separate add-on reclaim here would double-claim or contradict the hold.
+        # must be RETAINED for a litigation hold or another reason (over 50 GB / active
+        # archive / unknown size -- SHARED_MAILBOX_RETAIN, DR-016/D3): the add-on rides with
+        # the base license, so a separate add-on reclaim here would double-claim or contradict
+        # whatever 020 already said about it.
         if (Test-DisabledForRemoval $priorResults) { return $null }
         if ($priorResults.ContainsKey('SHARED_MAILBOX') -or
             $priorResults.ContainsKey('SHARED_MAILBOX_HOLD') -or
+            $priorResults.ContainsKey('SHARED_MAILBOX_RETAIN') -or
             $priorResults.ContainsKey('DISABLED_SHARED_MAILBOX')) { return $null }
         # Defer when 025-NonHumanPremium (Priority 25, runs first) already recommended
         # downgrading this account to Exchange Online Plan 2. That reclaim = (whole-account

@@ -67,11 +67,63 @@
         $exoPrice = Get-SkuMonthlyPrice $userExo
         $exoAnnual = [math]::Round($exoPrice * 12, 2)
         $exoName = Resolve-SkuFriendlyName $userExo
+        $eur = [char]0x20AC
+
+        $tier = 1
+        $confidence = 'High'
+
+        # DR-001a (deep-review 2026-07-19): a co-held OTHER paid SKU means this rec's savings
+        # figure covers only the standalone Exchange license, not the whole account -- OutputWriter's
+        # Tier-1 override books the user's FULL AnnualCost, which would overstate savings by every
+        # other paid license's cost. Tier 1 (override numerically neutral) only when this is the
+        # user's sole paid SKU.
+        $otherPaidSkus = @($ctx.SkuList | Where-Object { $_ -ne $userExo -and (Get-SkuMonthlyPrice $_) -gt 0 })
+        $otherSkuNote = ""
+        if ($otherPaidSkus.Count -gt 0) {
+            $tier = 2
+            $otherSkuNote = " This assessment covers only the standalone Exchange license -- the account's other paid licenses ($($otherPaidSkus -join ', ')) are not included in this figure."
+        }
+
+        # Bonus 1: price guard (106/026 idiom) -- never assert a Tier-1 rec with an invented
+        # savings figure for a SKU that has no price on file.
+        $priceGuardNote = ""
+        if ($exoPrice -le 0) {
+            $tier = 2
+            $confidence = 'Review'
+            $priceGuardNote = " A savings figure is unavailable because $exoName is not in the current price list."
+        }
+
+        # DR-002: on a -SkipEXO/failed-EXO run, IsLitigationHold/ArchiveStatus/HasArchiveMailbox
+        # silently read as "not blocked" (UserContext.psm1 defaults), not "unmeasured". The
+        # zero-email-activity premise is Graph-measured and independent of EXO, so the savings
+        # stay booked -- but demote to Review and disclose the gap so the finding is not read as
+        # a confirmed-clear hold/archive check.
+        $exoVerified = Test-ExoDataVerified -Tenant $tenant
+        $exoUnverifiedNote = ""
+        if (-not $exoVerified) {
+            $tier = 2
+            $confidence = 'Review'
+            $exoUnverifiedNote = " -- NOTE: Exchange Online data was not collected during this run, so litigation hold and archive status could not be verified for this mailbox. Confirm neither applies before removing the license."
+        }
+
+        # DR-002 compound: an active archive requires the license (or Exchange Online Plan 2) to
+        # be retained -- the free-shared-mailbox conversion claim below does not hold for this
+        # mailbox. Savings stays (removal is still a both-options path once the archive is
+        # migrated), but the specific conversion claim must not be asserted.
+        $archiveActive = $ctx.HasArchiveMailbox -or ($ctx.ArchiveStatus -eq 'Active')
+        $archiveNote = ""
+        $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting -- it may be a candidate for conversion to a free shared mailbox (under 50 GB) rather than outright removal, preserving the primary SMTP address and aliases."
+        if ($exoVerified -and $archiveActive) {
+            $confidence = 'Review'
+            $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting."
+            $archiveNote = " An active archive mailbox requires the license to be retained (or Exchange Online Plan 2) -- removing the license would strip the archive."
+        }
 
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+        $savingsLine = if ($exoPrice -gt 0) { " Potential annual savings: $eur$($exoAnnual.ToString('N2'))" } else { "" }
         $rec = [Recommendation]::new()
-        $rec.Text = "Standalone $exoName ($([char]0x20AC)$($exoPrice.ToString('N2'))/mo) with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting -- it may be a candidate for conversion to a free shared mailbox (under 50 GB) rather than outright removal, preserving the primary SMTP address and aliases. Removing the license outright starts Microsoft's 30-day grace period, after which the mailbox content is permanently deleted and cannot be recovered.$policyWarning Potential annual savings: $([char]0x20AC)$($exoAnnual.ToString('N2'))"
-        $rec.Savings = $exoAnnual; $rec.Confidence = 'High'; $rec.Tier = 1
+        $rec.Text = "Standalone $exoName ($eur$($exoPrice.ToString('N2'))/mo) with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. $considerSentence Removing the license outright starts Microsoft's 30-day grace period, after which the mailbox content is permanently deleted and cannot be recovered.$policyWarning$otherSkuNote$priceGuardNote$exoUnverifiedNote$archiveNote$savingsLine"
+        $rec.Savings = $exoAnnual; $rec.Confidence = $confidence; $rec.Tier = $tier
         return $rec
     }
 }

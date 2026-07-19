@@ -117,7 +117,13 @@ $tabTagMap = @{
     'Admin Review'       = @('ADMIN_REVIEW', 'DORMANT_ADMIN')
     'Dormant'            = @('DORMANT', 'STALE_SIGNIN')
     'Disabled Account'   = @('DISABLED_ACCOUNT', 'DISABLED_ACCOUNT_REVIEW', 'DISABLED_SHARED_MAILBOX')
-    'Shared Mailbox'     = @('SHARED_MAILBOX', 'SHARED_MAILBOX_HOLD', 'SHARED_MBX_CANDIDATE')
+    # SHARED_MAILBOX_RETAIN (DR-016/D3, deep-review 2026-07-19 item 4): 020-SharedMailbox's
+    # retain-only branches (mailbox size unknown / over 50 GB / active archive -- savings-0
+    # Hygiene reviews) emit this dedicated tag instead of SHARED_MAILBOX so the remediation
+    # engine can't book their euros as a claimable savings package; the tag-based tab union
+    # must recognize it here too, or a retain-only carrier whose primary category went
+    # elsewhere silently drops out of this tab (defense-in-depth, mirrors the heatmap fix).
+    'Shared Mailbox'     = @('SHARED_MAILBOX', 'SHARED_MAILBOX_HOLD', 'SHARED_MAILBOX_RETAIN', 'SHARED_MBX_CANDIDATE')
     'Automation Account' = @('AUTOMATION_ACCOUNT')
     'Never Signed In'    = @('NEVER_SIGNED_IN')
     'Compliance Gap'     = @('COMPLIANCE_GAP', 'PIM_COMPLIANCE', 'RISK_CA_COMPLIANCE', 'CA_COMPLIANCE', 'MDO_COMPLIANCE', 'CA_MDO_COMBINED')

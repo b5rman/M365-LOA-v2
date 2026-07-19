@@ -14,11 +14,13 @@
         if ($ctx.AnnualCost -le 0) { return $null }
 
         # Skip if shared mailbox was already handled by 020-SharedMailbox / 010-DisabledAccount:
-        # full removal recommended (SHARED_MAILBOX / DISABLED_SHARED_MAILBOX), or the license
-        # must be RETAINED for a litigation hold (SHARED_MAILBOX_HOLD) -- a downgrade rec with
-        # savings would contradict the hold requirement.
+        # full removal recommended (SHARED_MAILBOX / DISABLED_SHARED_MAILBOX), the license must
+        # be RETAINED for a litigation hold (SHARED_MAILBOX_HOLD), or retained for another
+        # reason -- over 50 GB / active archive / unknown size (SHARED_MAILBOX_RETAIN, DR-016/
+        # D3) -- a downgrade rec with savings would contradict any of these.
         if ($priorResults.ContainsKey('SHARED_MAILBOX') -or
             $priorResults.ContainsKey('SHARED_MAILBOX_HOLD') -or
+            $priorResults.ContainsKey('SHARED_MAILBOX_RETAIN') -or
             $priorResults.ContainsKey('DISABLED_SHARED_MAILBOX')) { return $null }
 
         $premiumSuites = @(

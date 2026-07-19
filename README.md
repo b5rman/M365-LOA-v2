@@ -523,7 +523,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 23 Pester test files, 2,028 tests
+tests/                                   # 23 Pester test files, 2,120 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -564,13 +564,51 @@ App registration\
 
 ## Version
 
-Current: **v0.9.56**
+Current: **v0.9.57**
+
+### v0.9.57 — Assessment money truth and Exchange-data honesty across reclaim assessments
+
+A residual-risk review of the assessment catalog found two classes of money-accuracy
+defects, both now closed:
+
+- **Partial-license savings no longer book the whole account.** The standalone Exchange
+  shelfware (275) and standalone Teams shelfware (091) assessments price a single
+  license, but were classified so that the report booked the account's ENTIRE license
+  cost as savings whenever other paid licenses were co-held. Both now book exactly the
+  figure their own text states, name the co-held licenses excluded from it, and carry a
+  price guard so an unpriced license can never inflate the booked amount. The Teams
+  assessment also now recognizes SharePoint activity as use of the SKU's bundled
+  workloads before proposing full reclaim.
+- **"Hold status was never checked" is no longer treated as "no hold".** On runs where
+  Exchange Online data was not collected, litigation-hold status is unknowable -- yet
+  full-removal assessments (never-signed-in 030 incl. its automation-account branches,
+  dormant 040, no-activity 050, Exchange Kiosk right-size 205, Exchange-only downgrade
+  256, archive add-on review 210, standalone Exchange shelfware 275, unlicensed-data 155)
+  previously read that as confirmed clear. Every affected assessment now discloses the
+  gap explicitly and demotes to Review; the archive add-on review's hold-dependent branch
+  (add-on assigned but no archive provisioned) additionally books no savings amount (the
+  figure appears only as a conditional in the assessment text), since an unverified hold
+  undermines that branch's own premise -- its Plan 2 redundant-archive branch is
+  hold-independent and unaffected. A shared helper (`Get-HoldDisclosure`) drives the never-signed-in and dormant
+  assessments (030/040) and is gated on real mailbox evidence so it stays silent for
+  accounts with no mailbox at all; the remaining assessments carry the same disclosure
+  inline, and the never-signed-in remediation package gains the same hold-verification
+  prerequisite its siblings carry.
+- **Shared-mailbox retain findings can no longer absorb other savings.** Assessment
+  branches that conclude a shared mailbox's license must be KEPT (oversize, active
+  archive, size unknown) now carry their own tag, so the remediation plan attributes any
+  co-occurring savings (for example a redundant archive add-on) to the action that earns
+  them instead of the "unlicense shared mailboxes" package the assessment itself argues
+  against. Dashboards group the new tag under the existing Shared Mailbox tile.
+
+Verified with expanded automated coverage (2,028 -> 2,120 tests) and regenerated
+deliverable previews; assessments with unchanged inputs render identically.
 
 ### v0.9.56 — Automation Account no longer overrides real Teams engagement
 
-Real-tenant finding (2026-07-19): Bruno reviewing a live run reported that several
-genuinely active employees were flagged **Automation Account** -- up to 40 private
-Teams chats and 7 calls recorded in the reporting window. Traced to
+An assessment-quality review of generated deliverables found that genuinely active
+employees could be flagged **Automation Account** -- accounts with dozens of private
+Teams chats and several calls recorded in the reporting window. Traced to
 `SignInLogCollection.psm1`'s non-interactive sign-in log classifier: its "Automation"
 verdict (steady traffic, one application, 0% device-bound) is also exactly what a
 human's Teams client produces on an unregistered device (a personal phone, BYOD, or a
@@ -633,12 +671,13 @@ a retry.
 
 ### v0.9.53 — Sign-in log pacing clock now marks request start, not finish
 
-Follow-up to v0.9.52, same day: a live run of the just-shipped pacing was still
-reported as very slow. The pacing clock was resetting AFTER each request completed
-(in a `finally` block), so it measured the interval from when the PREVIOUS request
-*finished* rather than when it *started* -- meaning every request's own round-trip
-time was pure overhead added on top of the pacing interval, instead of counting
-toward it. A request that took 500ms plus a 2200ms wait cost 2700ms total, not 2200ms.
+Follow-up to v0.9.52, same day: the just-shipped pacing was still measurably
+slower than the throttle ceiling required. The pacing clock was resetting AFTER
+each request completed (in a `finally` block), so it measured the interval from
+when the PREVIOUS request *finished* rather than when it *started* -- meaning
+every request's own round-trip time was pure overhead added on top of the pacing
+interval, instead of counting toward it. A request that took 500ms plus a 2200ms
+wait cost 2700ms total, not 2200ms.
 
 - The clock now marks the moment a request is about to fire, not when the previous
   one finished. A request that already took `MinRequestIntervalMs` (e.g. it hit an
