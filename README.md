@@ -397,6 +397,18 @@ Both remediation deliverables are pure transforms over the CSVs already produced
 regenerate from any past output folder without re-connecting to the tenant, and carry no
 effort-hours or payback pricing (that is scoped separately as a fixed-price engagement quote).
 
+### Sharing Deliverables Outside the Engagement
+
+The HTML heatmap (file 9 above) embeds real display names, UPNs, and per-user assessment
+text directly in the page and has no demo or anonymized variant — do not send it, or a
+screenshot of it, outside the engagement team. The remediation plan HTML (file 12) is
+similar: its default output also embeds real data, and the in-browser `?demo=1` view only
+masks names on screen (the underlying page source is unchanged, so it is not safe to hand
+over as a file). Generating `M365-RemediationPlan.ps1` with the `-DemoOutput` switch writes
+a second, separate file with every identifier replaced server-side before the page is
+written — that file is the only deliverable in this pipeline that is safe to share outside
+the engagement.
+
 #### Excel Worksheets
 
 | # | Sheet | Content |
