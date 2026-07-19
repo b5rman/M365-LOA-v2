@@ -94,14 +94,18 @@
         # Only emit the savings-bearing variant when there is a real positive delta --
         # identically-priced variants (e.g. ENTERPRISEPREMIUM vs its NOPSTN twin) would
         # otherwise produce "savings: EUR 0.00" text.
+        # Adversarial-review MEDIUM: an unpriced held SKU (e.g. the with-Calling-Minutes
+        # spelling, no pricing row) must not render a factually false "(EUR 0.00/mo)" --
+        # omit the price parenthetical entirely (232's price-guard convention).
+        $e5PriceLabel = if ($e5Price -gt 0) { " ($([char]0x20AC)$($e5Price.ToString('N2'))/mo)" } else { "" }
         if ($noAudioSku -and $noAudioPrice -gt 0 -and $annualSave -gt 0) {
             $noAudioName = Resolve-SkuFriendlyName $noAudioSku
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e5Name ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but $usageCtx. If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo) may be a better fit. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+            $rec.Text = "Holds $e5Name$e5PriceLabel but $usageCtx. If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo) may be a better fit. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
             $rec.Savings = $annualSave
         } else {
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e5Name ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) which includes Teams Audio Conferencing (PSTN dial-in), but $usageCtx. If Audio Conferencing is not required, a license without this entitlement may be worth considering."
+            $rec.Text = "Holds $e5Name$e5PriceLabel which includes Teams Audio Conferencing (PSTN dial-in), but $usageCtx. If Audio Conferencing is not required, a license without this entitlement may be worth considering."
             $rec.Savings = 0
         }
         $rec.Confidence = 'Medium'; $rec.Tier = 2

@@ -2604,7 +2604,10 @@ function showTileModal(idx) {
   const primaryMatched = matched.filter(isPrimaryMatch);
   const totalSav = primaryMatched.reduce((s,u) => s + u.Savings, 0);
   const totalComp = matched.reduce((s,u) => s + (u.CompCost||0), 0);
-  const hasUnattributedSavings = totalSav === 0 && matched.some(u => !isPrimaryMatch(u) && u.Savings > 0);
+  // Adversarial-review LOW: the em-dash placeholder renders for EVERY tag-only carrier
+  // row, so the explanatory footer must accompany it whenever such rows exist -- not
+  // only when the primary-summed total happens to be exactly zero.
+  const hasUnattributedSavings = matched.some(u => !isPrimaryMatch(u) && u.Savings > 0);
   const tableRows = matched.map((u, i) => {
     const savCell = isPrimaryMatch(u)
       ? fmtEur(u.Savings)
@@ -2634,7 +2637,7 @@ function showTileModal(idx) {
       <tbody>${tableRows || '<tr><td colspan="6" style="padding:16px;text-align:center;color:var(--text-dim)">No matching users found</td></tr>'}</tbody>
     </table>
     ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
-    ${hasUnattributedSavings ? `<div style="margin-top:12px;text-align:right;font-size:12px;color:var(--text-dim)">Savings for these users are attributed under their primary category tiles.</div>` : ''}
+    ${hasUnattributedSavings ? `<div style="margin-top:12px;text-align:right;font-size:12px;color:var(--text-dim)">Users marked \u2014 have their savings attributed under their primary category tile.</div>` : ''}
     ${totalComp > 0 ? `<div style="margin-top:4px;text-align:right;font-size:13px;font-weight:700;color:var(--p-peach)">Total potential compliance cost: ${fmtEur(totalComp)}/yr</div>` : ''}
     <div style="margin-top:8px;font-size:11px;color:var(--text-dim)">Click any row to view the full assessment.</div>`;
   document.getElementById('modal-overlay').classList.add('open');

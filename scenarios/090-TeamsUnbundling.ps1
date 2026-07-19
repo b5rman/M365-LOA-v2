@@ -37,7 +37,14 @@
         # (only M365_F1_COMM was covered); SPE_E5_NOPSTNCONF / SPE_E5_CALLINGMINUTES = E5
         # variants, both TEAMS1 + MCOEV. M365_BUSINESS_BASIC deliberately still absent: it is
         # NOT a Learn string ID (Business Basic = O365_BUSINESS_ESSENTIALS / SMB_BUSINESS_ESSENTIALS).
-        $teamsBundledSkus = @("SPE_E3","SPE_E5","MICROSOFT365_E3","MICROSOFT365_E5","Microsoft_365_E3_Extra_Features",
+        # Microsoft_365_E3_Extra_Features REMOVED (adversarial-review fix, 2026-07-19): Learn
+        # (GUID f5b15d67) shows it bundles NO TEAMS1 at all (Avatars/Bing Chat Enterprise/
+        # Clipchamp/Loop/Universal Print/Autopatch only), so it never belonged in a
+        # Teams-bundled trigger list -- and because this scenario evaluates only the FIRST
+        # matched SkuList entry, the unpriced add-on ahead of a genuine E3 forced the
+        # Savings=0 branch and suppressed the real priced no-Teams finding for exactly the
+        # co-hold shape every EA "Original" customer has.
+        $teamsBundledSkus = @("SPE_E3","SPE_E5","MICROSOFT365_E3","MICROSOFT365_E5",
             "ENTERPRISEPACK","ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF",
             "SPE_E5_NOPSTNCONF","SPE_E5_CALLINGMINUTES",
             "SPB","O365_BUSINESS_PREMIUM","M365_BUSINESS_STANDARD","O365_BUSINESS_ESSENTIALS","DESKLESSPACK","M365_F1_COMM",
@@ -46,7 +53,7 @@
         $teamsUnbundlingMap = @{
             'SPE_E3' = 'Microsoft_365_E3_(no_Teams)'; 'SPE_E5' = 'Microsoft_365_E5_(no_Teams)'
             'MICROSOFT365_E5' = 'Microsoft_365_E5_(no_Teams)'
-            'MICROSOFT365_E3' = 'Microsoft_365_E3_(no_Teams)'; 'Microsoft_365_E3_Extra_Features' = 'Microsoft_365_E3_(no_Teams)'
+            'MICROSOFT365_E3' = 'Microsoft_365_E3_(no_Teams)'
             'ENTERPRISEPACK' = 'O365_w/o_Teams_Bundle_E3'; 'ENTERPRISEPREMIUM' = 'O365_w/o_Teams_Bundle_E5'
             'ENTERPRISEPREMIUM_NOPSTNCONF' = 'O365_w/o_Teams_Bundle_E5'
             'SPB' = 'Microsoft_365_Business_Premium_(no_Teams)'; 'O365_BUSINESS_PREMIUM' = 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'

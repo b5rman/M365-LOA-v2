@@ -2415,11 +2415,17 @@ Describe 'PR-2 Task 18 -- Initialize-SkuData E3Suites completions (DR-020a)' {
         $script:t18Sku = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
     }
 
-    It 'E3Suites contains the EEA Unattended, HUB M3, and Extra Features spellings' {
+    It 'E3Suites contains the EEA Unattended and HUB M3 spellings' {
         foreach ($spelling in @('Microsoft_365_E3_EEA_(no_Teams)_Unattended_License',
-                                'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB',
-                                'Microsoft_365_E3_Extra_Features')) {
+                                'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB')) {
             $script:t18Sku.E3Suites | Should -Contain $spelling
         }
+    }
+
+    It 'E3Suites does NOT contain Microsoft_365_E3_Extra_Features (adversarial-review HIGH: Learn shows it is an add-on with no Office/Exchange/Teams service plan, not an E3 base)' {
+        # 082 unions E3Suites into its desktop-entitling exclusion set and 085 picks
+        # $hasE3 from it order-dependently -- listing this unpriced add-on as an E3 base
+        # created a compliance false-negative and a savings-suppression risk.
+        $script:t18Sku.E3Suites | Should -Not -Contain 'Microsoft_365_E3_Extra_Features'
     }
 }

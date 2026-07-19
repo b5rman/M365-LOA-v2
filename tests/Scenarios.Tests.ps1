@@ -12946,10 +12946,9 @@ Describe 'PR-2 Task 18 -- SKU trigger-list completions (DR-020a/c/d, DR-010)' {
         $script:t18Tenant = New-TestTenantContext
     }
 
-    It 'DR-020c: 232 Intune Suite E3/EMS leg fires for the E3 EEA Unattended / HUB M3 / Extra Features spellings' {
+    It 'DR-020c: 232 Intune Suite E3/EMS leg fires for the E3 EEA Unattended / HUB M3 spellings' {
         foreach ($e3Spelling in @('Microsoft_365_E3_EEA_(no_Teams)_Unattended_License',
-                                  'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB',
-                                  'Microsoft_365_E3_Extra_Features')) {
+                                  'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB')) {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @($e3Spelling, 'INTUNE_SUITE')
             $results = & $script:t18s232.Evaluate $ctx @{} $script:t18Tenant
@@ -12958,6 +12957,31 @@ Describe 'PR-2 Task 18 -- SKU trigger-list completions (DR-020a/c/d, DR-010)' {
             $r[0].Savings | Should -Be 0
             $r[0].Confidence | Should -Be 'Review'
         }
+    }
+
+    It 'Adversarial-review HIGH: 232 does NOT claim Intune Plan 2 coverage for Microsoft_365_E3_Extra_Features (add-on only -- Avatars/Clipchamp/Loop/Universal Print/Autopatch, no Intune service plan per Learn)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E3_Extra_Features', 'INTUNE_SUITE')
+        $results = & $script:t18s232.Evaluate $ctx @{} $script:t18Tenant
+        @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' }).Count | Should -Be 0
+    }
+
+    It 'Adversarial-review HIGH: an Extra Features + SPE_E3 co-hold no longer lets the unpriced add-on steal 090''s match -- the REAL E3 no-Teams savings finding fires' {
+        # Pre-existing 090 entry: Microsoft_365_E3_Extra_Features sat in $teamsBundledSkus
+        # (mapped to the E3 no-Teams target) despite bundling NO TEAMS1 per Learn
+        # (f5b15d67: Avatars/Bing Chat Enterprise/Clipchamp/Loop/Universal Print/Autopatch).
+        # Because 090 evaluates only the FIRST matched SkuList entry, the unpriced add-on
+        # ahead of a genuine E3 forced the Savings=0 branch -- suppressing the real priced
+        # finding for exactly the co-hold shape every EA "Original" customer has.
+        $t090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E3_Extra_Features', 'SPE_E3')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($t090) -Context $ctx -TenantContext $script:t18Tenant
+        $results.Count | Should -Be 1
+        $results[0].Savings | Should -BeGreaterThan 0
+        $results[0].Text | Should -Match 'Microsoft 365 E3 \(no Teams\)'
     }
 
     It 'DR-020d: 230 recognizes O365_w/o_Teams_Bundle_M5 (M365 E5 EEA no Teams) and its HUB spelling as full-security-stack suites' {
@@ -12985,6 +13009,10 @@ Describe 'PR-2 Task 18 -- SKU trigger-list completions (DR-020a/c/d, DR-010)' {
             # all three take the informational savings-0 branch -- never an invented delta.
             $rec[0].Savings | Should -Be 0
             $rec[0].Text | Should -Match 'Audio Conferencing'
+            # Adversarial-review MEDIUM: an unpriced held SKU (the with-Calling-Minutes
+            # spelling has no pricing row) must OMIT the price parenthetical, never render
+            # a factually false "(EUR 0.00/mo)" -- the 232/180 price-guard convention.
+            $rec[0].Text | Should -Not -Match '0[.,]00'
         }
     }
 
@@ -15627,19 +15655,19 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             ($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0 -Because '256 must defer once E3_TO_E1 has fired'
         }
         It 'Does NOT defer to 090-TeamsUnbundling when it fired with Savings=0 (savings-aware deference)' {
-            # 090's Savings=0 branch (scenarios/090-TeamsUnbundling.ps1:59-65) fires when the
-            # mapped no-Teams SKU price is missing or the delta is not positive. Verified against
-            # M365SkuPricing.csv (2026-07-05): every no-Teams variant mapped from a suite that is
-            # ALSO in 256's own suite gate is priced with a positive delta, so no single SKU can
-            # drive both 090's Savings=0 branch and 256's suite gate. Microsoft_365_E3_Extra_Features
-            # (the EEA-unbundling-era E3 companion SKU) IS in 090's $teamsBundledSkus but has NO
-            # price row (Get-SkuMonthlyPrice returns 0 -> delta negative -> Savings=0 branch), and
-            # is NOT in 256's suite set. 090 evaluates only the FIRST matched SKU in SkuList order,
-            # so an Extra Features + SPE_E3 co-hold drives 090 down the Savings=0 branch while
-            # 256 keys on the SPE_E3.
+            # 090's Savings=0 branch fires when the held SKU has no no-Teams map entry or the
+            # delta is not positive. SPE_E5_CALLINGMINUTES (PR-2 Task 17) is in 090's
+            # $teamsBundledSkus but deliberately has NO map entry (no no-Teams-with-Calling-
+            # Minutes variant exists -> Savings=0 informational branch), and is NOT in 256's
+            # own suite gate ($e5Suites there = SPE_E5/ENTERPRISEPREMIUM/MICROSOFT365_E5).
+            # 090 evaluates only the FIRST matched SKU in SkuList order, so a Calling-Minutes
+            # + SPE_E3 co-hold drives 090 down the Savings=0 branch while 256 keys on the
+            # SPE_E3. (This test previously used Microsoft_365_E3_Extra_Features, whose 090
+            # trigger entry was removed by the adversarial-review fix -- Learn shows that SKU
+            # bundles no TEAMS1 at all.)
             $scenario090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
             $ctx = New-BaseUserContext
-            $ctx.SkuList = @('Microsoft_365_E3_Extra_Features', 'SPE_E3')
+            $ctx.SkuList = @('SPE_E5_CALLINGMINUTES', 'SPE_E3')
             $ctx.HasTeamsEntitlement = $true
             $ctx.ActiveUser = 'row'
             $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0

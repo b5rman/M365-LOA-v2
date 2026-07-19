@@ -1139,8 +1139,15 @@ Describe 'M365-Heatmap.ps1 -- tile modal savings attribution (DR-006)' {
     }
 
     It 'Footer discloses that tag-only carriers'' savings live under their primary tile when the tile total itself is zero' {
-        $script:heatmapSrc | Should -Match 'Savings for these users are attributed under their primary category tiles\.'
+        $script:heatmapSrc | Should -Match 'Users marked \\u2014 have their savings attributed under their primary category tile\.'
         $script:heatmapSrc | Should -Match 'hasUnattributedSavings'
+    }
+
+    It 'Adversarial-review LOW: the unattributed-savings footer is not gated on a zero tile total -- any tag-only carrier with savings triggers the disclosure' {
+        # The em-dash placeholder renders for every tag-only carrier row regardless of the
+        # tile total, so the explanatory footer must accompany it whenever such rows exist,
+        # not only when the primary-summed total happens to be exactly zero.
+        $script:heatmapSrc | Should -Not -Match 'hasUnattributedSavings\s*=\s*totalSav\s*===\s*0'
     }
 
     It 'Both SKU modals relabel their total as a combined, possibly-overlapping figure rather than implying it is the SKU''s own savings' {
