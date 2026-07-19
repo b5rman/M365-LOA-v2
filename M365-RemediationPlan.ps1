@@ -10,7 +10,12 @@
 param(
     [string]$OutputFolder = (Join-Path $PSScriptRoot 'output'),
     [string]$ReportCsv,          # explicit user CSV; else newest M365_LicenseOptimization_*.csv in OutputFolder
-    [string]$TenantName = ''     # optional display name; orchestrator passes it; else derived (see below)
+    [string]$TenantName = '',    # optional display name; orchestrator passes it; else derived (see below)
+    # DR-012 (D4): also write a second, fully share-safe M365_RemediationPlan_<ts>_DEMO.html
+    # -- the plan is anonymized in PowerShell BEFORE serialization (see
+    # ConvertTo-DemoAnonymizedPlan below), unlike the client-side ?demo=1 quick fix, whose
+    # raw page source still carries the real data underneath.
+    [switch]$DemoOutput
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -41,6 +46,115 @@ function To-JsonString([object]$obj) {
     $bs = [string][char]92   # backslash, built from its char code so no editor/tooling
                              # ever collapses a literal backslash-u escape in this source
     return $json.Replace('&', $bs + 'u0026').Replace('<', $bs + 'u003c').Replace('>', $bs + 'u003e')
+}
+
+# ── Demo share-safe export (DR-012, decision D4) ────────────────────────────────
+# The embedded JS ships a client-side ?demo=1 quick fix (DEMO_Anonymize / see the
+# "Demo anonymization" section far below) that rewrites names on screen -- but the
+# page's raw HTML source still carries the real names/UPNs/departments/assessment
+# text underneath, so that view is explicitly NOT share-safe (opening it and using
+# View Source, or reading the REMPLAN const, still exposes real data). This section
+# is the SERVER-SIDE port of the same anonymization used only by -DemoOutput, which
+# anonymizes the plan object BEFORE it is ever serialized into a page, so the
+# resulting M365_RemediationPlan_<ts>_DEMO.html file's raw source never contains
+# real identifiers or assessment prose at all.
+
+# KEEP IN SYNC with DEMO_CHARACTER_NAMES in the embedded JS below (same pool, so a
+# tenant that regenerates both a live view and a demo export sees the same style
+# of fake identity). Not a hard requirement -- the two anonymization passes never
+# run against the same data -- but keeping them aligned avoids confusion.
+$script:DemoCharacterNames = @(
+    'Tony Stark', 'Steve Rogers', 'Natasha Romanoff', 'Bruce Banner', 'Peter Parker',
+    'Wanda Maximoff', 'Stephen Strange', 'Carol Danvers', 'Scott Lang', 'Hope Van Dyne',
+    'Sam Wilson', 'Bucky Barnes', 'Clint Barton', 'Nick Fury', 'Maria Hill',
+    'Pepper Potts', 'Happy Hogan', 'May Parker', 'Shuri Udaku', 'Okoye Milaje',
+    'Peter Quill', 'Gamora Zen', 'Drax Destroyer', 'Rocket Raccoon', 'Groot Flora',
+    'Nebula Luphomoid', 'Mantis Empath', 'Thor Odinson', 'Loki Laufeyson', 'Valkyrie Brunnhilde',
+    'Heimdall Watcher', 'Jane Foster', 'Darcy Lewis', 'Erik Selvig', 'Matt Murdock',
+    'Jessica Jones', 'Luke Cage', 'Danny Rand', 'Frank Castle', 'Wade Wilson'
+)
+# Generic department pool -- KEEP IN SYNC with DEMO_DEPT_NAMES in the embedded JS below.
+$script:DemoDeptNames = @(
+    'Operations', 'Finance', 'Marketing', 'Engineering', 'Sales', 'Support',
+    'Human Resources', 'Legal', 'Product', 'IT', 'Procurement', 'Facilities'
+)
+
+function Get-Sha256Hex {
+    # Deterministic, non-reversible tenant-name hash for the demo file's PROGRESS_KEY
+    # (DR-012) -- the real tenant name must not appear anywhere in a file meant for
+    # external sharing, not even inside a localStorage key literal.
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+    $hashBytes = [System.Security.Cryptography.SHA256]::HashData($bytes)
+    return -join ($hashBytes | ForEach-Object { $_.ToString('x2') })
+}
+
+function Get-DemoAnonValue {
+    # Deterministic first-encounter assignment from $Pool, keyed by $Key. Mirrors the
+    # embedded JS DEMO_GetCharacterName()'s wrap-suffix rule (PR #76, cubic P2): once
+    # $Pool cycles, a bare modulo would hand two DIFFERENT keys the identical
+    # anonymized value -- for names that silently re-merges two real people into one
+    # demo identity. Appending "<n+1>" once the pool has wrapped keeps every distinct
+    # key mapped to a UNIQUE anonymized value, however many distinct keys there are.
+    param(
+        [Parameter(Mandatory)][string]$Key,
+        [Parameter(Mandatory)][string[]]$Pool,
+        [Parameter(Mandatory)][hashtable]$Map,
+        [Parameter(Mandatory)][ref]$Index
+    )
+    $Key = "$Key".Trim()
+    if (-not $Map.ContainsKey($Key)) {
+        $base = $Pool[$Index.Value % $Pool.Count]
+        $wrap = [math]::Floor($Index.Value / $Pool.Count)
+        $Map[$Key] = if ($wrap -gt 0) { "$base $($wrap + 1)" } else { $base }
+        $Index.Value = $Index.Value + 1
+    }
+    return $Map[$Key]
+}
+
+function ConvertTo-DemoAnonymizedPlan {
+    # Deep-anonymizes a RemediationEngine plan object for the share-safe -DemoOutput
+    # export: rewrites every real user's Name/UPN/Dept and replaces Rec (the
+    # assessment text -- can embed real identifiers the demo rewrite cannot reach)
+    # with a fixed placeholder. Pool package rows (SKU pseudo-rows, tag
+    # UNASSIGNED_POOL) are left untouched -- SKU names and seat counts are not
+    # personal data. Returns a DEEP COPY; never mutates $Plan (project immutability
+    # convention) -- the real file is still built from the untouched original.
+    param([Parameter(Mandatory)]$Plan)
+
+    # Deep clone via JSON round-trip: simplest correct deep-copy for this nested
+    # hashtable/array structure. -Depth 12 matches To-JsonString's own depth so
+    # nothing here silently flattens into the literal string "System.Collections.Hashtable".
+    $clone = ConvertTo-Json -InputObject $Plan -Depth 12 | ConvertFrom-Json -Depth 12
+
+    $nameMap = @{}; $nameIdx = 0
+    $deptMap = @{}; $deptIdx = 0
+    $recPlaceholder = '[assessment hidden in demo]'
+
+    # Every package that can carry real people, across all three phases plus the
+    # independent compliance lane (single-claimant rule means a user's savings and
+    # compliance items are tracked as separate package memberships).
+    $packages = [System.Collections.Generic.List[object]]::new()
+    foreach ($ph in @($clone.Phases)) { foreach ($pkg in @($ph.Packages)) { $packages.Add($pkg) } }
+    foreach ($pkg in @($clone.ComplianceLane)) { $packages.Add($pkg) }
+
+    foreach ($pkg in $packages) {
+        if (@($pkg.Tags) -contains 'UNASSIGNED_POOL') { continue }   # SKU rows, not people
+        foreach ($u in @($pkg.Users)) {
+            # Mirrors the JS anonPackageUsers() key: UPN first, Name as fallback.
+            $origKey = if ("$($u.UPN)".Trim()) { "$($u.UPN)" } elseif ("$($u.Name)".Trim()) { "$($u.Name)" } else { '' }
+            $charName = Get-DemoAnonValue -Key $origKey -Pool $script:DemoCharacterNames -Map $nameMap -Index ([ref]$nameIdx)
+            $u.Name = $charName
+            $u.UPN  = ($charName.ToLowerInvariant() -replace '\s+', '.') + '@redacted.local'
+            if ($u.PSObject.Properties.Match('Dept').Count -gt 0) {
+                $u.Dept = Get-DemoAnonValue -Key "$($u.Dept)" -Pool $script:DemoDeptNames -Map $deptMap -Index ([ref]$deptIdx)
+            }
+            if ($u.PSObject.Properties.Match('Rec').Count -gt 0) {
+                $u.Rec = $recPlaceholder
+            }
+        }
+    }
+    return $clone
 }
 
 # ── Resolve ReportCsv ────────────────────────────────────────────────────────────
@@ -133,11 +247,10 @@ if (-not (Test-Path -LiteralPath $OutputFolder)) {
 }
 $htmlOutput = Join-Path $OutputFolder "M365_RemediationPlan_$runStamp.html"
 
-# ── Serialize plan as single-line JSON ──────────────────────────────────────────
-$jsRemPlan = To-JsonString $plan
-
 # Tag label/style data shared with the heatmap (modules/TagDisplay.psm1 = single
 # source of truth) -- feeds the formatRec() assessment renderer in the user modal.
+# Identical for the real file and the -DemoOutput file (not personal data), so it
+# is computed once here rather than inside New-RemediationPlanScriptHead below.
 $jsTagDisplayLabels = To-JsonString (Get-LoaTagDisplay).DisplayMap
 $jsTagLabelStyleMap = To-JsonString (Get-LoaTagDisplay).StyleMap
 
@@ -152,11 +265,14 @@ $safeReportDate = ConvertTo-HtmlSafe $reportDate
 
 # ── Build HTML ───────────────────────────────────────────────────────────────────
 # Structure: interpolated @"..."@ carries head + static HTML up to (but NOT including)
-# the <script> tag. The REMPLAN const is then appended via plain string concatenation
-# so that PS metacharacters ($( backtick) in $jsRemPlan can never be expanded by the
-# interpolated here-string engine -- critical if RemediationActions.json ever gains
-# Steps strings containing $( or backtick sequences.
-# The literal @'...'@ section carries all JavaScript logic (no PS variable expansion).
+# the <script> tag -- this shell is REUSED for both the real file and, when
+# -DemoOutput is set, the second share-safe file below. The REMPLAN const (built
+# per-output by New-RemediationPlanScriptHead) is appended via plain string
+# concatenation so that PS metacharacters ($( backtick) in the serialized plan
+# JSON can never be expanded by the interpolated here-string engine -- critical if
+# RemediationActions.json ever gains Steps strings containing $( or backtick
+# sequences. The literal @'...'@ section ($literalJsBlock) carries all JavaScript
+# logic (no PS variable expansion) and is likewise shared verbatim between outputs.
 # KEEP IN SYNC with M365-Heatmap.ps1 here-string split convention.
 $html = @"
 <!DOCTYPE html>
@@ -326,6 +442,10 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .guide-lead{font-size:13px;color:var(--text-secondary);line-height:1.6;margin-bottom:14px}
 .guide-modal .m-label{color:var(--p-teal)}
 .guide-modal ul.lic-list li strong{color:var(--text-primary)}
+/* Demo share-safety banner (DR-012) -- shown only while the page is in demo mode */
+.demo-banner{margin-top:14px;padding:10px 16px;border-radius:10px;font-size:12px;font-weight:600;line-height:1.5;position:relative}
+.demo-banner-unsafe{background:var(--pink-dim);border:1px solid var(--p-pink);color:var(--p-pink)}
+.demo-banner-safe{background:var(--teal-dim);border:1px solid var(--teal-glow);color:var(--p-teal)}
 </style>
 </head>
 <body>
@@ -351,6 +471,7 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
   <h1><span style="background:linear-gradient(135deg,var(--p-teal),#8b7ed8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">M365 Remediation Plan</span></h1>
   <p>$safeTenantName &mdash; $safeReportDate <button type="button" class="info-btn" id="howitworks-btn">&#x1F4A1; How it works</button> <button type="button" class="info-btn" id="theme-toggle" onclick="toggleTheme()" data-tip="Toggle light / dark theme">&#x1F319; Theme</button></p>
   <div class="kpis" id="kpis"></div>
+  <div id="demo-banner"></div>
 </header>
 
 <main>
@@ -361,31 +482,52 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 </main>
 "@
 
-# REMPLAN const injected via plain concatenation -- NOT inside the interpolated here-string.
-# This ensures PS metacharacters ($( backtick) inside $jsRemPlan are never expanded,
-# regardless of what RemediationActions.json Steps strings may contain.
-# The test regex `const REMPLAN\s*=\s*(\{.*\});` matches this concatenated form unchanged.
-$html += "<script>`nconst REMPLAN = " + $jsRemPlan + ";`n"
-# Tag display consts injected the same concatenation-way as REMPLAN (never through
-# the interpolated here-string) -- consumed by formatRec() in the literal JS below.
-$html += "const TAG_DISPLAY_LABELS = " + $jsTagDisplayLabels + ";`n"
-$html += "const TAG_LABEL_STYLE_MAP = " + $jsTagLabelStyleMap + ";`n"
-# Per-report progress namespace (tenant + run stamp). localStorage key for the
-# client's "addressed" checkmarks -- unique per report so two customers' dashboards
-# on the same machine never collide. Serialized via To-JsonString so a tenant name
-# containing '</script>' or other markup is \uXXXX-hardened (S1 XSS contract) --
-# raw ConvertTo-Json would let '<'/'>' through. Injected by concatenation like REMPLAN.
-# PROGRESS_KEY itself stays `const` and holds the real value for non-demo use;
-# ACTIVE_PROGRESS_KEY is the mutable key everything actually reads/writes --
-# DEMO_Anonymize() repoints it at a redacted placeholder when ?demo=1 is active
-# so the real tenant name never reaches localStorage, an exported progress
-# file, or view-source in a shared demo dashboard.
-$html += "const PROGRESS_KEY = " + (To-JsonString "loa-remplan::$TenantName::$runStamp") + ";`n"
-$html += "var ACTIVE_PROGRESS_KEY = PROGRESS_KEY;`n"
+# REMPLAN/tag-display/PROGRESS_KEY head, injected via plain concatenation -- NOT
+# inside the interpolated here-string. This ensures PS metacharacters ($( backtick)
+# inside the serialized plan JSON are never expanded, regardless of what
+# RemediationActions.json Steps strings may contain. The test regex
+# `const REMPLAN\s*=\s*(\{.*\});` matches this concatenated form unchanged.
+# Built once per OUTPUT (the real file and, when -DemoOutput is set, the second
+# share-safe file) since REMPLAN/PROGRESS_KEY/IS_DEMO_OUTPUT differ between the
+# two; TAG_DISPLAY_LABELS/TAG_LABEL_STYLE_MAP are identical for both (not personal
+# data) and were already computed once, above.
+function New-RemediationPlanScriptHead {
+    param(
+        [Parameter(Mandatory)]$Plan,
+        [Parameter(Mandatory)][string]$ProgressKeyValue,
+        [Parameter(Mandatory)][bool]$IsDemoOutput
+    )
+    $planJson = To-JsonString $Plan
+    $head  = "<script>`nconst REMPLAN = " + $planJson + ";`n"
+    $head += "const TAG_DISPLAY_LABELS = " + $jsTagDisplayLabels + ";`n"
+    $head += "const TAG_LABEL_STYLE_MAP = " + $jsTagLabelStyleMap + ";`n"
+    # Per-report progress namespace (tenant + run stamp, or the -DemoOutput file's
+    # SHA256-hashed tenant substitute -- see ConvertTo-DemoAnonymizedPlan's header
+    # comment). localStorage key for the client's "addressed" checkmarks -- unique
+    # per report so two customers' dashboards on the same machine never collide.
+    # Serialized via To-JsonString so a tenant name containing '</script>' or other
+    # markup is \uXXXX-hardened (S1 XSS contract) -- raw ConvertTo-Json would let
+    # '<'/'>' through. Injected by concatenation like REMPLAN.
+    # PROGRESS_KEY itself stays `const` and holds the real value for non-demo use;
+    # ACTIVE_PROGRESS_KEY is the mutable key everything actually reads/writes --
+    # DEMO_Anonymize() repoints it at a redacted placeholder when ?demo=1 is active
+    # on the REAL file, so the real tenant name never reaches localStorage, an
+    # exported progress file, or view-source in that (still not share-safe) view.
+    $head += "const PROGRESS_KEY = " + (To-JsonString $ProgressKeyValue) + ";`n"
+    # IS_DEMO_OUTPUT (DR-012, decision D4): true only in the server-generated
+    # -DemoOutput file -- forces demo state on load (no ?demo=1 needed) and hides
+    # the progress Export/Import/Reset controls entirely (see renderProgressToolbar
+    # and the demo-detection block in the literal JS below).
+    $head += "const IS_DEMO_OUTPUT = " + $(if ($IsDemoOutput) { 'true' } else { 'false' }) + ";`n"
+    $head += "var ACTIVE_PROGRESS_KEY = PROGRESS_KEY;`n"
+    return $head
+}
 
 # Literal JS section -- no PS variable expansion; escHtml and all rendering logic.
 # KEEP IN SYNC with escHtml() in M365-Heatmap.ps1 (JS layer XSS protection).
-$html += @'
+# Shared VERBATIM between the real file and the -DemoOutput file (only the head
+# built by New-RemediationPlanScriptHead, above, differs between the two).
+$literalJsBlock = @'
 
 // escHtml -- KEEP IN SYNC with escHtml() usage convention in M365-Heatmap.ps1
 function escHtml(s) {
@@ -527,16 +669,22 @@ function renderProgressToolbar() {
   if (c.total === 0) { el.innerHTML = ''; return; }
   var pct = Math.round(c.done / c.total * 100);
   var demoNote = DEMO_applied ? ' <span class="pt-demo">&middot; demo: not saved</span>' : '';
-  el.innerHTML = '<div class="progress-toolbar">'
-    + '<span class="pt-label">Progress</span>'
-    + '<div class="pt-bar"><div class="pt-fill" style="width:' + pct + '%"></div></div>'
-    + '<span class="pt-count">' + c.done + ' / ' + c.total + ' addressed' + demoNote + '</span>'
-    + '<span class="pt-actions">'
+  // DR-012: a -DemoOutput file has nothing to persist or export -- the data was
+  // already anonymized before the page was written, and there is no real progress
+  // to carry between this throwaway file and anywhere else. Drop the controls
+  // entirely rather than leave clickable-but-no-op buttons in a shared file.
+  var actionsHtml = (typeof IS_DEMO_OUTPUT !== 'undefined' && IS_DEMO_OUTPUT) ? '' :
+      '<span class="pt-actions">'
     +   '<button type="button" class="prog-btn" data-prog="export">Export progress</button>'
     +   '<button type="button" class="prog-btn" data-prog="import">Import progress</button>'
     +   '<button type="button" class="prog-btn ghost" data-prog="reset">Reset</button>'
     +   '<input type="file" id="prog-file" accept="application/json,.json" style="display:none">'
-    + '</span></div>';
+    + '</span>';
+  el.innerHTML = '<div class="progress-toolbar">'
+    + '<span class="pt-label">Progress</span>'
+    + '<div class="pt-bar"><div class="pt-fill" style="width:' + pct + '%"></div></div>'
+    + '<span class="pt-count">' + c.done + ' / ' + c.total + ' addressed' + demoNote + '</span>'
+    + actionsHtml + '</div>';
 }
 function progExport() {
   if (DEMO_applied) return;   // demo is throwaway -- never export progress under the anonymized view
@@ -1146,12 +1294,18 @@ document.getElementById('phases').addEventListener('click', function(e) {
   showPackageModal(parseInt(card.getAttribute('data-phase'), 10), parseInt(card.getAttribute('data-pkg'), 10));
 });
 
-// ---- Demo anonymization ---------------------------------------------------------
-// Mirrors the heatmap demo-machinery contract (see anonymize_heatmap.py, which
-// consumes exactly these conventions): a DEMO_CHARACTER_NAMES const pool,
-// deterministic first-encounter index assignment per unique UPN via
-// DEMO_GetCharacterName(), and '<character>@redacted.local' UPN rewriting.
-// KEEP IN SYNC with anonymize_heatmap.py expectations.
+// ---- Demo anonymization (client-side quick fix -- NOT share-safe by itself) ----
+// Rewrites Name/UPN/Dept on screen when ?demo=1 is present, so a live screen-share
+// of the REAL file doesn't show real identifiers. This does NOT scrub the page's
+// raw HTML source: REMPLAN, the assessment text, and this file's View Source all
+// still carry the real data underneath -- hence the visible "NOT share-safe"
+// banner (renderDemoBanner, below) whenever this quick fix is the active mode.
+// For an ACTUALLY share-safe file, generate the report with -DemoOutput instead:
+// it anonymizes the plan in PowerShell BEFORE the page is ever written (see
+// ConvertTo-DemoAnonymizedPlan near the top of this script), so the exported
+// _DEMO.html's raw source never contains real names/UPNs/departments/assessment
+// text at all. anonymize_heatmap.py is unrelated and stale (see its own top-of-file
+// banner) -- it targeted a retired heatmap demo mechanism, not this one.
 var DEMO_CHARACTER_NAMES = ['Tony Stark', 'Steve Rogers', 'Natasha Romanoff', 'Bruce Banner', 'Peter Parker', 'Wanda Maximoff', 'Stephen Strange', 'Carol Danvers', 'Scott Lang', 'Hope Van Dyne', 'Sam Wilson', 'Bucky Barnes', 'Clint Barton', 'Nick Fury', 'Maria Hill', 'Pepper Potts', 'Happy Hogan', 'May Parker', 'Shuri Udaku', 'Okoye Milaje', 'Peter Quill', 'Gamora Zen', 'Drax Destroyer', 'Rocket Raccoon', 'Groot Flora', 'Nebula Luphomoid', 'Mantis Empath', 'Thor Odinson', 'Loki Laufeyson', 'Valkyrie Brunnhilde', 'Heimdall Watcher', 'Jane Foster', 'Darcy Lewis', 'Erik Selvig', 'Matt Murdock', 'Jessica Jones', 'Luke Cage', 'Danny Rand', 'Frank Castle', 'Wade Wilson'];
 var DEMO_nameMap = {};
 var DEMO_nameIndex = 0;
@@ -1170,6 +1324,40 @@ function DEMO_GetCharacterName(key) {
     DEMO_nameIndex++;
   }
   return DEMO_nameMap[key];
+}
+
+// Generic department pool (DR-012) -- KEEP IN SYNC with $script:DemoDeptNames
+// (the PS-side -DemoOutput port) near the top of this script. Same deterministic
+// first-encounter + wrap-suffix discipline as DEMO_GetCharacterName, keyed by the
+// ORIGINAL department string rather than by user, so every user in the same real
+// department still shows the same fake one.
+var DEMO_DEPT_NAMES = ['Operations', 'Finance', 'Marketing', 'Engineering', 'Sales', 'Support', 'Human Resources', 'Legal', 'Product', 'IT', 'Procurement', 'Facilities'];
+var DEMO_deptMap = {};
+var DEMO_deptIndex = 0;
+function DEMO_GetDeptName(key) {
+  key = String(key || '').trim();
+  if (!Object.prototype.hasOwnProperty.call(DEMO_deptMap, key)) {
+    var base = DEMO_DEPT_NAMES[DEMO_deptIndex % DEMO_DEPT_NAMES.length];
+    var wrap = Math.floor(DEMO_deptIndex / DEMO_DEPT_NAMES.length);
+    DEMO_deptMap[key] = wrap > 0 ? (base + ' ' + (wrap + 1)) : base;
+    DEMO_deptIndex++;
+  }
+  return DEMO_deptMap[key];
+}
+
+// Renders (or clears) the demo-mode banner. IS_DEMO_OUTPUT (injected PS-side,
+// true only in a -DemoOutput file) takes a different, "safe to share" message --
+// that file was anonymized before it was ever written, unlike this quick fix.
+function renderDemoBanner() {
+  var el = document.getElementById('demo-banner');
+  if (!el) return;
+  if (typeof IS_DEMO_OUTPUT !== 'undefined' && IS_DEMO_OUTPUT) {
+    el.innerHTML = '<div class="demo-banner demo-banner-safe">Demo export -- names, UPNs, departments, and assessment text were anonymized before this file was generated. Safe to share externally.</div>';
+  } else if (DEMO_applied) {
+    el.innerHTML = '<div class="demo-banner demo-banner-unsafe">Demo view -- names anonymized on screen only. This file is NOT share-safe (source contains real data). Use the demo export for sharing.</div>';
+  } else {
+    el.innerHTML = '';
+  }
 }
 
 var DEMO_applied = false;
@@ -1194,6 +1382,7 @@ function DEMO_Anonymize() {
       var charName = DEMO_GetCharacterName(user.UPN || user.Name || '');
       user.Name = charName;
       user.UPN  = charName.toLowerCase().replace(/\s+/g, '.') + '@redacted.local';
+      user.Dept = DEMO_GetDeptName(user.Dept || '');
     });
   }
   asArray(REMPLAN.Phases).forEach(function(ph) { asArray(ph.Packages).forEach(anonPackageUsers); });
@@ -1207,6 +1396,7 @@ function DEMO_Anonymize() {
   renderPhases();
   renderUnplanned();
   renderProgressToolbar();
+  renderDemoBanner();
 }
 
 // ---- Per-package filter (inside each modal, not on the main page) ---------------
@@ -1309,15 +1499,24 @@ function showHowItWorks() {
   if (b) b.addEventListener('click', showHowItWorks);
 })();
 
-// Demo trigger: ?demo=1 URL param (works on file:// -- append it to the file URL).
-// Must run BEFORE progLoad()/the first render -- DEMO_Anonymize() repoints
-// ACTIVE_PROGRESS_KEY at a redacted placeholder, and progLoad() must never
-// read real localStorage progress (under the real-tenant key) into a demo
-// view, even for the very first paint.
+// Demo trigger: EITHER the ?demo=1 URL param (client-side quick fix on the real
+// file -- NOT share-safe, see the comment above DEMO_Anonymize) OR this being a
+// server-generated -DemoOutput file (IS_DEMO_OUTPUT, injected PS-side -- already
+// fully anonymized before this page was ever written, so the client-side rewrite
+// pass is unnecessary; only the state flags need to flip). Must run BEFORE
+// progLoad()/the first render -- DEMO_Anonymize() repoints ACTIVE_PROGRESS_KEY at
+// a redacted placeholder, and progLoad() must never read real localStorage
+// progress (under the real-tenant key) into a demo view, even for the very first
+// paint.
 var _isDemoView = false;
 try {
-  _isDemoView = /[?&]demo=1(&|$)/.test(window.location.search);
-  if (_isDemoView) { DEMO_Anonymize(); }
+  var _isDemoOutputFile = (typeof IS_DEMO_OUTPUT !== 'undefined' && IS_DEMO_OUTPUT);
+  _isDemoView = /[?&]demo=1(&|$)/.test(window.location.search) || _isDemoOutputFile;
+  if (_isDemoOutputFile) {
+    DEMO_applied = true;
+  } else if (_isDemoView) {
+    DEMO_Anonymize();
+  }
 } catch (demoErr) { /* location unavailable in exotic embeddings -- demo stays off */ }
 
 progLoad();
@@ -1325,6 +1524,7 @@ renderKpis();
 renderPhases();
 renderUnplanned();
 renderProgressToolbar();
+renderDemoBanner();
 
 // Auto-open the guide on first visit (once per browser; skipped in demo mode so it
 // never lands in a presentation screenshot). Mirrors the heatmap welcome behaviour:
@@ -1343,8 +1543,36 @@ if (!_isDemoView) {
 '@
 
 # ── Write output ─────────────────────────────────────────────────────────────────
-[System.IO.File]::WriteAllText($htmlOutput, $html, [System.Text.Encoding]::UTF8)
+# $html at this point is only the static shell (head/CSS/body markup) built above --
+# the REMPLAN/PROGRESS_KEY head and the literal JS body are appended per-output so
+# the same shell can back both the real file and the -DemoOutput file below.
+$realScriptHead = New-RemediationPlanScriptHead -Plan $plan -ProgressKeyValue "loa-remplan::$TenantName::$runStamp" -IsDemoOutput:$false
+$realHtml = $html + $realScriptHead + $literalJsBlock
+
+[System.IO.File]::WriteAllText($htmlOutput, $realHtml, [System.Text.Encoding]::UTF8)
 $size = [math]::Round((Get-Item -LiteralPath $htmlOutput).Length / 1KB, 1)
 Write-Host ""
 Write-Host "  Remediation plan written: $htmlOutput ($size KB)" -ForegroundColor Green
+
+if ($DemoOutput) {
+    # Share-safe export (DR-012, decision D4): the plan is anonymized BEFORE
+    # serialization (ConvertTo-DemoAnonymizedPlan, defined near the top of this
+    # script) so this file's raw HTML source never carries real names/UPNs/
+    # departments/assessment text -- unlike the client-side ?demo=1 quick fix on
+    # the real file above, which only hides the data on screen.
+    $demoPlan = ConvertTo-DemoAnonymizedPlan -Plan $plan
+    $demoProgressKeyValue = "loa-remplan::demo-" + (Get-Sha256Hex $TenantName) + "::$runStamp"
+    $demoScriptHead = New-RemediationPlanScriptHead -Plan $demoPlan -ProgressKeyValue $demoProgressKeyValue -IsDemoOutput:$true
+    $demoHtml = $html + $demoScriptHead + $literalJsBlock
+
+    # NOTE: deliberately NOT named $demoOutput -- PowerShell variable names are
+    # case-insensitive, and the [switch]$DemoOutput parameter above is declared
+    # with an explicit type that constrains any SAME-NAME (case-insensitive)
+    # reassignment in this scope back to [SwitchParameter], which throws when
+    # handed a plain path string.
+    $demoOutputPath = Join-Path $OutputFolder "M365_RemediationPlan_${runStamp}_DEMO.html"
+    [System.IO.File]::WriteAllText($demoOutputPath, $demoHtml, [System.Text.Encoding]::UTF8)
+    $demoSize = [math]::Round((Get-Item -LiteralPath $demoOutputPath).Length / 1KB, 1)
+    Write-Host "  Share-safe demo export written: $demoOutputPath ($demoSize KB)" -ForegroundColor Green
+}
 Write-Host ""

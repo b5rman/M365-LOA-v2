@@ -42,9 +42,73 @@ BeforeAll {
     function script:Invoke-Renderer {
         param([string]$Folder, [string]$TenantName = 'Contoso & Co')
         & $script:scriptPath -OutputFolder $Folder -TenantName $TenantName *> $null
-        $html = Get-ChildItem $Folder -Filter 'M365_RemediationPlan_*.html' | Select-Object -First 1
+        # Excludes the -DemoOutput file so a folder containing both never confuses
+        # this "just give me the real file" helper.
+        $html = Get-ChildItem $Folder -Filter 'M365_RemediationPlan_*.html' |
+            Where-Object { $_.Name -notlike '*_DEMO.html' } | Select-Object -First 1
         if (-not $html) { throw 'renderer produced no HTML file' }
         return (Get-Content $html.FullName -Raw)
+    }
+
+    # -- DR-012 (Task 20) fixtures/helpers --------------------------------------------
+    function script:Invoke-RendererDemo {
+        param([string]$Folder, [string]$TenantName = 'Contoso & Co', [string]$Ts = '20990101_000000')
+        & $script:scriptPath -OutputFolder $Folder -TenantName $TenantName -DemoOutput *> $null
+        $realPath = Join-Path $Folder "M365_RemediationPlan_$Ts.html"
+        $demoPath = Join-Path $Folder "M365_RemediationPlan_${Ts}_DEMO.html"
+        return @{ Real = (Get-Content $realPath -Raw); Demo = (Get-Content $demoPath -Raw); DemoPath = $demoPath; RealPath = $realPath }
+    }
+
+    # Distinctive, obviously-planted strings so a grep-negative assertion cannot
+    # accidentally pass against innocuous fixture data reused elsewhere in this file.
+    function script:New-DemoPiiFixtureRun {
+        param([string]$Folder, [string]$Ts = '20990101_000000')
+        New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+        @(
+            [PSCustomObject]@{
+                'User Principal Name' = 'zzyzx.quibblewocket@planted-domain-example.test'
+                'Display Name' = 'Zzyzx Quibblewocket'; 'Department' = 'Uranium Enrichment Skunkworks'
+                'All Tags' = 'DISABLED_ACCOUNT'
+                'Estimated Annual Savings (EUR)' = '500'; 'Estimated Compliance Cost (EUR)' = '0'
+                'Assigned Licenses' = 'Microsoft 365 E3'; 'Annual License Cost (EUR)' = '500'
+                'Assessment' = 'PLANTED-ASSESSMENT-MARKER-7f3a9c: account sign-in is blocked, no litigation hold detected. Review whether the license can be removed.'
+            }
+        ) | Export-Csv -Path (Join-Path $Folder "M365_LicenseOptimization_$Ts.csv") -NoTypeInformation -Encoding UTF8
+        @(
+            [PSCustomObject]@{
+                'SkuPartNumber' = 'SPE_E3'; 'Friendly Name' = 'Microsoft 365 E3'; 'AppliesTo' = 'User'
+                'Total' = 100; 'ConsumedUnits' = 95; 'Available' = 5
+                'Monthly Unit Price (EUR)' = '33.10'
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+        ) | Export-Csv -Path (Join-Path $Folder "M365_SkuInventory_$Ts.csv") -NoTypeInformation -Encoding UTF8
+        return $Folder
+    }
+
+    # 41 distinct users under one package -- one more than the 40-name character
+    # pool, mirroring the JS-side wrap-suffix regression fixture (PR #76).
+    function script:New-DemoWrapFixtureRun {
+        param([string]$Folder, [string]$Ts = '20990101_000000', [int]$Count = 41)
+        New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+        $rows = 1..$Count | ForEach-Object {
+            [PSCustomObject]@{
+                'User Principal Name' = "user$_@contoso.com"; 'Display Name' = "User Number $_"; 'Department' = "Dept$_"
+                'All Tags' = 'DISABLED_ACCOUNT'
+                'Estimated Annual Savings (EUR)' = '10'; 'Estimated Compliance Cost (EUR)' = '0'
+                'Assigned Licenses' = 'Microsoft 365 E3'; 'Annual License Cost (EUR)' = '10'
+                'Assessment' = "Assessment text for user $_."
+            }
+        }
+        $rows | Export-Csv -Path (Join-Path $Folder "M365_LicenseOptimization_$Ts.csv") -NoTypeInformation -Encoding UTF8
+        @(
+            [PSCustomObject]@{
+                'SkuPartNumber' = 'SPE_E3'; 'Friendly Name' = 'Microsoft 365 E3'; 'AppliesTo' = 'User'
+                'Total' = 100; 'ConsumedUnits' = 95; 'Available' = 5
+                'Monthly Unit Price (EUR)' = '33.10'
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+        ) | Export-Csv -Path (Join-Path $Folder "M365_SkuInventory_$Ts.csv") -NoTypeInformation -Encoding UTF8
+        return $Folder
     }
 }
 
@@ -527,6 +591,119 @@ Describe 'M365-RemediationPlan.ps1 -- select all (per-package)' {
         $allIdx | Should -BeGreaterThan -1
         $rowIdx | Should -BeGreaterThan -1
         $allIdx | Should -BeLessThan $rowIdx -Because 'data-chk-all must be checked first, or its click would also match the looser [data-chk] selector'
+    }
+}
+
+Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D4)' {
+    BeforeAll {
+        $script:htmlDemoBase = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'demosafety-base'))
+    }
+
+    It 'Rewrites Dept using a generic department pool in the client-side quick fix (JS source pin)' {
+        $script:htmlDemoBase | Should -BeLike '*function DEMO_GetDeptName(key)*'
+        $script:htmlDemoBase | Should -BeLike "*user.Dept = DEMO_GetDeptName(user.Dept || '');*"
+    }
+
+    It 'Ships the visible "not share-safe" banner for the client-side quick-fix view' {
+        $script:htmlDemoBase | Should -BeLike '*id="demo-banner"*'
+        $script:htmlDemoBase | Should -BeLike '*function renderDemoBanner*'
+        $script:htmlDemoBase | Should -BeLike '*NOT share-safe*'
+        $script:htmlDemoBase | Should -BeLike '*Use the demo export for sharing.*'
+    }
+
+    It 'Does not write a _DEMO.html file when -DemoOutput is not supplied (real file unaffected)' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'demosafety-noswitch')
+        & $script:scriptPath -OutputFolder $folder -TenantName 'Contoso' *> $null
+        Get-ChildItem $folder -Filter '*_DEMO.html' | Should -BeNullOrEmpty
+        Test-Path (Join-Path $folder 'M365_RemediationPlan_20990101_000000.html') | Should -BeTrue
+    }
+
+    It '-DemoOutput writes a second M365_RemediationPlan_<ts>_DEMO.html file alongside the real one' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'demosafety-writes')
+        $r = Invoke-RendererDemo -Folder $folder
+        Test-Path $r.RealPath | Should -BeTrue
+        Test-Path $r.DemoPath | Should -BeTrue
+    }
+
+    It 'IS_DEMO_OUTPUT is false in the real file and true in the demo file' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'demosafety-flag')
+        $r = Invoke-RendererDemo -Folder $folder
+        $r.Real | Should -BeLike '*const IS_DEMO_OUTPUT = false;*'
+        $r.Demo | Should -BeLike '*const IS_DEMO_OUTPUT = true;*'
+    }
+
+    It 'The demo file is grep-negative for the planted real display name, UPN, department, and assessment text' {
+        $folder = New-DemoPiiFixtureRun -Folder (Join-Path $TestDrive 'demosafety-pii')
+        $r = Invoke-RendererDemo -Folder $folder -TenantName 'Contoso & Co'
+        $r.Demo | Should -Not -BeLike '*Zzyzx Quibblewocket*'
+        $r.Demo | Should -Not -BeLike '*zzyzx.quibblewocket*'
+        $r.Demo | Should -Not -BeLike '*planted-domain-example.test*'
+        $r.Demo | Should -Not -BeLike '*Uranium Enrichment Skunkworks*'
+        $r.Demo | Should -Not -BeLike '*PLANTED-ASSESSMENT-MARKER-7f3a9c*'
+        # positive control: the real file DOES carry all of it (proves the fixture
+        # actually flows through the plan/JSON pipeline rather than the assertions
+        # above passing vacuously on a broken renderer)
+        $r.Real | Should -BeLike '*Zzyzx Quibblewocket*'
+        $r.Real | Should -BeLike '*PLANTED-ASSESSMENT-MARKER-7f3a9c*'
+    }
+
+    It 'Replaces Rec (assessment text) with a fixed hidden-in-demo placeholder in the demo file REMPLAN payload' {
+        $folder = New-DemoPiiFixtureRun -Folder (Join-Path $TestDrive 'demosafety-recplaceholder')
+        $r = Invoke-RendererDemo -Folder $folder
+        $m = [regex]::Match($r.Demo, 'const REMPLAN\s*=\s*(\{.*\});')
+        $m.Success | Should -BeTrue
+        $demoPlan = $m.Groups[1].Value | ConvertFrom-Json
+        # Exclude the pool package (SKU pseudo-rows, no Rec field, sorts first here
+        # since its seat-truedown savings exceed the single fixture user's).
+        $u = $demoPlan.Phases | ForEach-Object { $_.Packages } |
+            Where-Object { @($_.Tags) -notcontains 'UNASSIGNED_POOL' } |
+            ForEach-Object { $_.Users } | Select-Object -First 1
+        $u.Rec | Should -Be '[assessment hidden in demo]'
+    }
+
+    It 'Derives the demo file PROGRESS_KEY from a SHA256 hash of the tenant name, not the raw tenant name' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'demosafety-progresskey')
+        $r = Invoke-RendererDemo -Folder $folder -TenantName 'Contoso & Co'
+        $mReal = [regex]::Match($r.Real, 'const PROGRESS_KEY = "([^"]*)";')
+        $mDemo = [regex]::Match($r.Demo, 'const PROGRESS_KEY = "([^"]*)";')
+        $mReal.Success | Should -BeTrue
+        $mDemo.Success | Should -BeTrue
+        $mReal.Groups[1].Value | Should -BeLike 'loa-remplan::*::20990101_000000'
+        # 64 lowercase hex chars = SHA256 digest, prefixed 'demo-' so it can never be
+        # mistaken for a real tenant-name-based key at a glance
+        $mDemo.Groups[1].Value | Should -Match '^loa-remplan::demo-[0-9a-f]{64}::20990101_000000$'
+        $mDemo.Groups[1].Value | Should -Not -BeLike '*Contoso*'
+        $mDemo.Groups[1].Value | Should -Not -Be $mReal.Groups[1].Value
+    }
+
+    It 'Disables the progress Export/Import/Reset controls in the demo file (source-pinned conditional)' {
+        $fn = [regex]::Match($script:htmlDemoBase, 'function renderProgressToolbar\(\)\s*\{[\s\S]*?\n\}').Value
+        $fn | Should -Not -BeNullOrEmpty
+        $fn | Should -BeLike "*IS_DEMO_OUTPUT !== 'undefined' && IS_DEMO_OUTPUT) ? '' :*"
+    }
+
+    It 'Forces demo state on load for a -DemoOutput file without needing ?demo=1 (source-pinned)' {
+        $script:htmlDemoBase | Should -BeLike '*_isDemoOutputFile = (typeof IS_DEMO_OUTPUT*'
+        $script:htmlDemoBase | Should -BeLike '*if (_isDemoOutputFile) {*DEMO_applied = true;*'
+    }
+
+    It 'Anonymizes more than 40 distinct users without collision (PR #76 wrap-suffix parity, PS-side port)' {
+        $folder = New-DemoWrapFixtureRun -Folder (Join-Path $TestDrive 'demosafety-wrap') -Count 41
+        $r = Invoke-RendererDemo -Folder $folder
+        $m = [regex]::Match($r.Demo, 'const REMPLAN\s*=\s*(\{.*\});')
+        $demoPlan = $m.Groups[1].Value | ConvertFrom-Json
+        # Exclude the pool package -- its SKU pseudo-row is not one of the 41 people.
+        $upns = @($demoPlan.Phases | ForEach-Object { $_.Packages } |
+            Where-Object { @($_.Tags) -notcontains 'UNASSIGNED_POOL' } |
+            ForEach-Object { $_.Users } | ForEach-Object { $_.UPN })
+        $upns.Count | Should -Be 41
+        ($upns | Select-Object -Unique).Count | Should -Be 41 -Because 'a bare modulo over the 40-name pool would collide the 41st user with the 1st'
+        $upns | Should -Not -Contain 'user1@contoso.com'
+    }
+
+    It 'Fixes the stale comment claiming anonymize_heatmap.py still matches this file''s demo-machinery contract' {
+        $script:htmlDemoBase | Should -Not -BeLike '*Mirrors the heatmap demo-machinery contract*'
+        $script:htmlDemoBase | Should -BeLike '*anonymize_heatmap.py is unrelated and stale*'
     }
 }
 
