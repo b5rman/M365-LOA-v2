@@ -22,7 +22,15 @@
 # invisible to this outer pacing can't undercut it either. A live Write-Progress status
 # bar reports progress across a run, since a 100+ candidate run genuinely takes minutes no
 # matter how the code is written -- Graph itself won't go faster than its own documented
-# limit.
+# limit. Pacing clock fix (2026-07-19, Bruno-reported live-run slowness): the clock now
+# marks request START, not finish -- an earlier version reset it AFTER the request
+# completed, so a request's own round-trip time was pure overhead stacked on top of the
+# interval instead of counting toward it, making every run measurably slower than the
+# throttle actually requires. cubic then caught a second gap in the same area: if
+# Invoke-GraphWithRetry retries internally, the true last HTTP attempt fires later than
+# this call's own start, so the outer clock (anchored to that start) can understate how
+# recently a request actually fired -- closed via Invoke-GraphWithRetry's new
+# -LastAttemptStopwatch [ref] param, which the outer clock re-syncs from after the call.
 
 function Get-NiCandidateUpns {
     <#
@@ -195,14 +203,18 @@ function Get-SignInLogData {
         number of Graph queries issued per run; any overflow is recorded in
         SkippedWarnings rather than silently dropped. Every individual request (across
         candidates and across a candidate's own pages) is paced at least
-        MinRequestIntervalMs apart to stay under Graph's documented 5-requests-per-10-
-        seconds-per-app-per-tenant limit for the signIn resource, and progress is
-        reported live via Write-Progress. The pacing clock resets after every attempt --
-        successful or failed -- so a mid-run failure never leaves a stale reference point
-        that lets the next real request fire far sooner than MinRequestIntervalMs after it.
-        Invoke-GraphWithRetry's own internal 429/5xx retries are floored at the same
-        interval (-MinRetryDelaySeconds), so a retry the outer pacing can't see doesn't
-        undercut it either.
+        MinRequestIntervalMs apart, START-to-START, to stay under Graph's documented
+        5-requests-per-10-seconds-per-app-per-tenant limit for the signIn resource, and
+        progress is reported live via Write-Progress. The pacing clock marks the moment
+        a request is ABOUT TO fire (not when the previous one finished), so a request's
+        own round-trip time counts toward the interval instead of adding on top of it,
+        and it fires unconditionally before every attempt -- success or failure -- so a
+        mid-run failure can never leave it stale. Invoke-GraphWithRetry's own internal
+        429/5xx retries are floored at the same interval (-MinRetryDelaySeconds), so a
+        retry the outer pacing can't see doesn't undercut it either; -LastAttemptStopwatch
+        additionally re-syncs the outer clock to the true last internal attempt after the
+        call returns, so a request that DID retry internally doesn't make the next
+        request appear more overdue than it really is.
     #>
     [CmdletBinding()]
     param(
@@ -245,23 +257,34 @@ function Get-SignInLogData {
                 $page++
                 # Pace every individual request (not just once per candidate) -- a
                 # multi-page candidate's 2nd/3rd page counts against the same signIn
-                # throttle ceiling as the next candidate's first page.
+                # throttle ceiling as the next candidate's first page. The clock marks
+                # request START, not finish -- 2026-07-19 fix: an earlier version reset
+                # it AFTER the request completed, so a request's own round-trip time was
+                # pure overhead stacked on top of MinRequestIntervalMs (observed: ~102
+                # candidates took far longer than the ceiling implies) instead of counting
+                # toward it. Marking start-to-start means a request that already took
+                # MinRequestIntervalMs (e.g. it hit an internal retry) needs zero extra
+                # wait before the next one fires, while still never going faster than the
+                # floor. This also fires unconditionally before every attempt, success or
+                # failure, so it structurally can't go stale across a failure the way a
+                # post-completion reset could (the earlier bug this replaces).
                 $elapsedMs = if ($paceStopwatch) { $paceStopwatch.ElapsedMilliseconds } else { $null }
                 $sleepMs = Get-PaceSleepMs -ElapsedSinceLastRequestMs $elapsedMs -MinIntervalMs $MinRequestIntervalMs
                 if ($sleepMs -gt 0) { Start-Sleep -Milliseconds $sleepMs }
-                # Reset the pacing clock in a finally block so it covers a FAILED request
-                # too, not just a successful one -- otherwise the clock goes stale across
-                # any failure and the very next real request (often the next candidate,
-                # right after a throttling-flavored error) can fire far sooner than
-                # MinRequestIntervalMs after it, undermining the very pacing this failure
-                # is most likely to need. MinRetryDelaySeconds floors Invoke-GraphWithRetry's
-                # OWN internal retries too (cubic finding) -- its default backoff (2s base)
-                # is otherwise invisible to this outer pacing and can undercut it on a 429/5xx
-                # with no or a short Retry-After header.
+                $paceStopwatch = New-PaceStopwatch
+                # MinRetryDelaySeconds floors Invoke-GraphWithRetry's OWN internal retries
+                # too (cubic finding) -- its default backoff (2s base) is otherwise invisible
+                # to this outer pacing and can undercut it on a 429/5xx with no or a short
+                # Retry-After header. LastAttemptStopwatch closes a second cubic finding: if
+                # an internal retry DOES happen, the true last HTTP attempt fires later than
+                # this call's own start (the line above), so re-syncing $paceStopwatch from
+                # the ref after the call keeps the outer clock anchored to the ACTUAL last
+                # attempt instead of understating how recently a request really fired.
+                $lastAttemptRef = [ref]$null
                 try {
-                    $resp = Invoke-GraphWithRetry -Method GET -Uri $uri -MinRetryDelaySeconds ($MinRequestIntervalMs / 1000.0)
+                    $resp = Invoke-GraphWithRetry -Method GET -Uri $uri -MinRetryDelaySeconds ($MinRequestIntervalMs / 1000.0) -LastAttemptStopwatch $lastAttemptRef
                 } finally {
-                    $paceStopwatch = New-PaceStopwatch
+                    if ($lastAttemptRef.Value) { $paceStopwatch = $lastAttemptRef.Value }
                 }
                 if ($resp -and $resp.value) { foreach ($r in $resp.value) { [void]$rows.Add($r) } }
                 $uri = if ($resp) { $resp.'@odata.nextLink' } else { $null }

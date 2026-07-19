@@ -523,7 +523,7 @@ scenarios/                               # 65 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 23 Pester test files, 2,020 tests
+tests/                                   # 23 Pester test files, 2,026 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -564,9 +564,9 @@ App registration\
 
 ## Version
 
-Current: **v0.9.55**
+Current: **v0.9.56**
 
-### v0.9.55 — Automation Account no longer overrides real Teams engagement
+### v0.9.56 — Automation Account no longer overrides real Teams engagement
 
 Real-tenant finding (2026-07-19): Bruno reviewing a live run reported that several
 genuinely active employees were flagged **Automation Account** -- up to 40 private
@@ -590,9 +590,61 @@ real workload-activity evidence outright.
 - No change to the Automation verdict's role elsewhere (UPN-pattern-based
   detection, litigation-hold handling, or any other scenario) -- this is scoped to
   the two places a profiled NI-log verdict alone could override direct evidence.
-- Test coverage: 2,016 → 2,020 Pester tests. All 4 new tests verified meaningful
+- Test coverage: 2,022 → 2,026 Pester tests. All 4 new tests verified meaningful
   the same way as the two same-day pacing fixes: temporarily reverted the change,
   confirmed all four failed, restored it.
+
+### v0.9.54 — Sign-in log pacing survives internal retries too
+
+cubic follow-up on v0.9.53's same-day fix: the pacing clock now correctly marks
+request start, but only accounted for `Invoke-GraphWithRetry`'s single, outermost
+call -- if that function retried internally (a 429/5xx), the true last HTTP attempt
+fired later than the call's own start, so the outer clock could still understate how
+recently a request actually happened and let the next one fire too soon right after
+a retry.
+
+- `Invoke-GraphWithRetry` gained an optional `-LastAttemptStopwatch` `[ref]`
+  parameter (Helpers.psm1, default unset -- no-op for its ~40 other call sites),
+  updated to a fresh marker at the start of *every* internal attempt. By the time the
+  function returns or throws, the ref reflects the most recent attempt, not the
+  first.
+- `SignInLogCollection.psm1` reads this back after each call and re-syncs its outer
+  pacing clock from it, so a request that retried internally is measured from its
+  real last attempt instead of the call's original start.
+- A `[ref]` parameter cannot carry an explicit `= $null` default in PowerShell --
+  the default expression itself is run through the same type-transformation
+  pipeline as a supplied argument, and `$null` cannot transform into a `[ref]`,
+  throwing for every one of the ~40 existing callers that omit the parameter. Caught
+  by running the new tests before assuming they passed; fixed by omitting the
+  default entirely (PowerShell's normal not-supplied-so-`$null` behavior applies
+  without it).
+- Test coverage: 2,017 → 2,022 Pester tests. New regression tests verified
+  meaningful the same way as v0.9.53's: temporarily reverted the fix, confirmed all
+  four new tests failed, restored it.
+
+### v0.9.53 — Sign-in log pacing clock now marks request start, not finish
+
+Follow-up to v0.9.52, same day: a live run of the just-shipped pacing was still
+reported as very slow. The pacing clock was resetting AFTER each request completed
+(in a `finally` block), so it measured the interval from when the PREVIOUS request
+*finished* rather than when it *started* -- meaning every request's own round-trip
+time was pure overhead added on top of the pacing interval, instead of counting
+toward it. A request that took 500ms plus a 2200ms wait cost 2700ms total, not 2200ms.
+
+- The clock now marks the moment a request is about to fire, not when the previous
+  one finished. A request that already took `MinRequestIntervalMs` (e.g. it hit an
+  internal retry) needs zero extra wait before the next one -- the actual safety
+  margin under Graph's 5-requests-per-10-seconds ceiling is unchanged, this only
+  removes padding that was never necessary.
+- This also fully subsumes v0.9.52's mid-run-failure clock-reset fix: marking the
+  clock unconditionally *before* every attempt (rather than *after*, in a `finally`)
+  structurally can't skip a failed attempt, so the extra `try/finally` wrapping
+  around the reset is no longer needed.
+- New test proves the fix directly via an ordered call log (asserts the sequence is
+  reset-then-request for every attempt, never request-then-reset) -- verified
+  meaningful by temporarily reverting the fix and confirming the test fails with
+  exactly the expected mismatch before restoring it.
+- Test coverage: 2,016 → 2,017 Pester tests.
 
 ### v0.9.52 — Throttle-aware pacing and a live status bar for sign-in log profiling
 
