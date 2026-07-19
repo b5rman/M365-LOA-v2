@@ -576,7 +576,31 @@ App registration\
 
 ## Version
 
-Current: **v0.9.57**
+Current: **v0.9.58**
+
+### v0.9.58 — Share-safe demo export, privacy-restore completeness, and setup-script accuracy
+
+Security and operational hardening batch (deep-review batch 3):
+
+- **A genuinely share-safe remediation demo file.** `M365-RemediationPlan.ps1 -DemoOutput`
+  now writes a second HTML file whose raw source contains no real identifiers at all:
+  names, UPNs, and departments are anonymized in PowerShell before the file is written
+  (deterministic pools, empty fields stay empty), assessment text is replaced with a
+  placeholder, the progress key is a hash, the visible header shows a generic tenant
+  label, and progress/export controls are disabled. The in-browser `?demo=1` view now
+  also anonymizes departments and displays a banner stating that view is NOT share-safe
+  (it masks on screen only). A new README section documents which deliverables may be
+  shared outside an engagement -- the demo export is the only one.
+- **Privacy restore on catastrophic abort.** When `-RestorePrivacySetting` is passed,
+  the all-users-failed abort now restores the tenant's report-privacy setting before
+  terminating, matching the empty-tenant abort's existing behavior.
+- **Setup-script accuracy.** The app-registration script's generated details file now
+  builds its permissions list from the same array the grant loop uses (two granted
+  permissions were previously missing from the customer-facing list), and it explicitly
+  documents that the signing certificate stays installed for repeat audit runs.
+
+Verified with expanded automated coverage and a regenerated demo export checked for
+identifier leakage against real report data.
 
 ### v0.9.57 — Assessment money truth and Exchange-data honesty across reclaim assessments
 
