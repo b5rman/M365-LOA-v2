@@ -67,7 +67,7 @@
         # reused from 155-UnlicensedData.ps1:83 (unlicensed OneDrive read-only at 60 days,
         # archived at 93 days). A never-signed-in account with OneDrive data is unusual
         # (OneDrive provisions on first use) but possible via delegated/migration writes --
-        # this note only renders when data exists, so it is self-gating. "Data retention:"
+        # this note only renders when data exists, so it is self-gating. "IMPORTANT:"
         # is the lead-in (not "Note:") so this text can never collide with
         # Get-HoldDisclosure's own NOTE/CAUTION keywords, which several existing pinned
         # tests in this file assert the ABSENCE of on the clean (no-hold, EXO-verified) path.
@@ -80,7 +80,7 @@
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $backupParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             if ($backupParts.Count -gt 0) {
                 $odSuffix = if ($hasOdBackupData) { "; an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days." } else { "." }
-                $dataBackupNote = " Data retention: this account has data ($($backupParts -join ', ')) -- consider backing up or migrating this content before removing the license$odSuffix"
+                $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- consider backing up or migrating this content before removing the license$odSuffix"
             }
         }
 

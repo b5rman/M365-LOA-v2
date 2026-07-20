@@ -21237,7 +21237,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
     # Dormant/disabled/never-signed-in accounts advising license removal must warn when
     # the account still holds OneDrive or mailbox data (>100 MB either store, same
     # threshold as 050-NoActivity.ps1:89-97). Retention fact reused from
-    # 155-UnlicensedData.ps1:83. "Data retention:" is the note's lead-in (deliberately
+    # 155-UnlicensedData.ps1:83. "IMPORTANT:" is the note's lead-in (deliberately
     # NOT "Note:") so it never collides with Get-HoldDisclosure's own NOTE/CAUTION
     # keywords -- several pre-existing pinned tests in this file assert the ABSENCE of
     # '*NOTE*'/'*CAUTION*' on the clean (no-hold, EXO-verified) path for these exact
@@ -21288,7 +21288,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Not -Match 'back(ing)? up'
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
 
         It 'Does NOT append the data-backup note when both stores are at/below the 100 MB threshold' {
@@ -21298,7 +21298,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
             $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
     }
 
@@ -21345,7 +21345,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
             $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
     }
 
@@ -21400,7 +21400,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -Be 0
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
     }
 
@@ -21415,7 +21415,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
             $rec = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
     }
 
@@ -21453,7 +21453,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
             $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
     }
 
@@ -21476,7 +21476,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -Be 0
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
     }
 
@@ -21508,7 +21508,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Not -Match 'Litigation Hold protects the mailbox but not OneDrive'
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
     }
 
@@ -21524,7 +21524,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $results = Invoke-Scenarios -Scenarios @($script:s010disabled) -Context $ctx -TenantContext $script:dbTenant
             $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_HOLD' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
     }
 
@@ -21568,7 +21568,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $results = Invoke-Scenarios -Scenarios @($script:s010disabled) -Context $ctx -TenantContext $script:dbTenant
             $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
     }
 
@@ -21603,7 +21603,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -Be 0
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
 
         It 'Active-archive branch stays silent on the data note' {
@@ -21618,7 +21618,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -Be 0
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
 
         It 'MDO-swap branch stays silent on the data note' {
@@ -21634,7 +21634,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $results = Invoke-Scenarios -Scenarios @($script:s010disabled) -Context $ctx -TenantContext $script:dbTenant
             $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
     }
 
@@ -21663,7 +21663,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $results = Invoke-Scenarios -Scenarios @($script:s030neversignedin) -Context $ctx -TenantContext $script:dbTenant
             $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
             $rec.Text | Should -Not -Match 'back(ing)? up'
         }
     }
@@ -21707,7 +21707,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $results = Invoke-Scenarios -Scenarios @($script:s030neversignedin) -Context $ctx -TenantContext $script:dbTenant
             $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
     }
 
@@ -21726,7 +21726,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $results = Invoke-Scenarios -Scenarios @($script:s030neversignedin) -Context $ctx -TenantContext $script:dbTenant
             $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
 
         It 'Activity-detected (Savings=0/Review) branch stays silent on the data note even with mailbox data present' {
@@ -21740,7 +21740,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -Be 0
-            $rec.Text | Should -Not -Match 'Data retention'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
         }
     }
 }

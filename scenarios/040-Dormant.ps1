@@ -94,7 +94,7 @@
         # from 050-NoActivity.ps1:89-97 (null-guarded, >100 MB threshold on either store,
         # GB display via [math]::Round(x/1024, 1)); OneDrive retention fact reused from
         # 155-UnlicensedData.ps1:83 (unlicensed OneDrive read-only at 60 days, archived at
-        # 93 days). "Data retention:" is the lead-in (not "Note:") so this text can never
+        # 93 days). "IMPORTANT:" is the lead-in (not "Note:") so this text can never
         # collide with Get-HoldDisclosure's own NOTE/CAUTION keywords.
         $hasMbBackupData = ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100)
         $hasOdBackupData = ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100)
@@ -105,7 +105,7 @@
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $backupParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             if ($backupParts.Count -gt 0) {
                 $odSuffix = if ($hasOdBackupData) { "; an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days." } else { "." }
-                $dataBackupNote = " Data retention: this account has data ($($backupParts -join ', ')) -- consider backing up or migrating this content before removing the license$odSuffix"
+                $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- consider backing up or migrating this content before removing the license$odSuffix"
             }
         }
         # SHARED_MBX_CANDIDATE preserves the mailbox via conversion -- only OneDrive is at
@@ -114,7 +114,7 @@
         $odConversionNote = ""
         if ($hasOdBackupData) {
             $odGB = [math]::Round($ctx.ODStorageMB / 1024, 1)
-            $odConversionNote = " Data retention: the mailbox is preserved by conversion, but this account's OneDrive has data ($odGB GB); consider backing up or migrating this content before removing the license, as an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days."
+            $odConversionNote = " IMPORTANT: the mailbox is preserved by conversion, but this account's OneDrive has data ($odGB GB); consider backing up or migrating this content before removing the license, as an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days."
         }
 
         if ($hasInteractiveActivity) {
