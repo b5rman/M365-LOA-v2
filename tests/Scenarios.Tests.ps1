@@ -21088,3 +21088,134 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
         }
     }
 }
+
+# ============================================================
+# Task B6 (PR #99 final-review follow-up): 085-SuiteInversion and
+# 095-Shelfware still carried the OLD blanket ContainsKey deference for
+# the four dormancy-family tags (DORMANT/DORMANT_ADMIN/AUTOMATION_ACCOUNT/
+# NEVER_SIGNED_IN) after 966d569/Task D2 made Test-FullCostRemovalClaimed
+# savings-aware for every other consumer (070/100/150/175/210/230/232/240).
+# Net effect before this fix: a Savings=0 admin dormancy card (e.g. 040's
+# admin AUTOMATION_ACCOUNT branches) silently suppressed a genuine
+# downstream 085/095 finding with nothing replacing it -- the exact
+# over-suppression class Task D2 closed for the other 7 scenarios. The
+# swap is surgical: ONLY the four dormancy tags move onto the helper;
+# NO_ACTIVITY/BACKGROUND_SYNC/ONBOARDING_WATCH stay blanket ContainsKey
+# checks, a separate deliberate convention, untouched.
+# ============================================================
+Describe 'Task B6 -- 085/095 dormancy deference is savings-aware (closes the PR #99 asymmetry)' {
+    BeforeAll {
+        $script:b6s085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $script:b6s095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:b6Tenant = New-TestTenantContext
+
+        function script:New-B6Suite085Fixture {
+            $ctx = New-BaseUserContext
+            # SPE_E3 (39.67) + POWER_BI_PRO (12.10) + INFORMATION_PROTECTION_COMPLIANCE
+            # (10.40) = 62.17 > SPE_E5 (61.04) => savings-bearing SUITE_INVERSION. Same
+            # fixture as the pinned 085-extended 'Batch 2b' test (:8717-8728), minus EMS.
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE')
+            return $ctx
+        }
+
+        function script:New-B6Shelf095Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT')
+            return $ctx
+        }
+
+        function script:New-B6AdminAutomationPrior {
+            # Exactly 040-Dormant's admin AUTOMATION_ACCOUNT branch shape: Savings=0,
+            # Tier=2, Confidence=Review -- the real trigger this task closes.
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'AUTOMATION_ACCOUNT'; $rec.Savings = 0; $rec.Tier = 2; $rec.Confidence = 'Review'
+            return $rec
+        }
+    }
+
+    Context '085-SuiteInversion: the four dormancy tags now go through Test-FullCostRemovalClaimed' {
+        It 'Fires SUITE_INVERSION with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $ctx = New-B6Suite085Fixture
+            $results = Invoke-Scenarios -Scenarios @($script:b6s085) -Context $ctx -TenantContext $script:b6Tenant
+            ($results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'FIRES SUITE_INVERSION (does not defer) on a Savings=0 AUTOMATION_ACCOUNT prior -- the real 040 admin-branch shape. Tag presence alone must not silently suppress a real Tier-2 finding (this is the bug)' {
+            $ctx = New-B6Suite085Fixture
+            $priorRec = New-B6AdminAutomationPrior
+            $result = & $script:b6s085.Evaluate $ctx @{ 'AUTOMATION_ACCOUNT' = @($priorRec) } $script:b6Tenant
+            ($result | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Control: still DEFERS when the prior DORMANT rec books real Savings -gt 0 (unchanged behavior for a genuine full-cost removal)' {
+            $ctx = New-B6Suite085Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'DORMANT'; $priorRec.Savings = 500; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
+            $result = & $script:b6s085.Evaluate $ctx @{ 'DORMANT' = @($priorRec) } $script:b6Tenant
+            $result | Should -BeNullOrEmpty
+        }
+
+        It 'Untouched blanket tag: NO_ACTIVITY presence alone (even at Savings=0) still suppresses -- deliberately not swapped onto the helper' {
+            $ctx = New-B6Suite085Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'NO_ACTIVITY'; $priorRec.Savings = 0; $priorRec.Tier = 1; $priorRec.Confidence = 'Review'
+            $result = & $script:b6s085.Evaluate $ctx @{ 'NO_ACTIVITY' = @($priorRec) } $script:b6Tenant
+            $result | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '095-Shelfware: the four dormancy tags now go through Test-FullCostRemovalClaimed' {
+        It 'Fires INACTIVE_ADDON with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $ctx = New-B6Shelf095Fixture
+            $results = Invoke-Scenarios -Scenarios @($script:b6s095) -Context $ctx -TenantContext $script:b6Tenant
+            ($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'FIRES INACTIVE_ADDON (does not defer) on a Savings=0 AUTOMATION_ACCOUNT prior -- the real 040 admin-branch shape. Tag presence alone must not silently suppress a real Tier-2 finding (this is the bug)' {
+            $ctx = New-B6Shelf095Fixture
+            $priorRec = New-B6AdminAutomationPrior
+            $result = & $script:b6s095.Evaluate $ctx @{ 'AUTOMATION_ACCOUNT' = @($priorRec) } $script:b6Tenant
+            ($result | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Control: still DEFERS when the prior NEVER_SIGNED_IN rec books real Savings -gt 0 (unchanged behavior for a genuine full-cost removal)' {
+            $ctx = New-B6Shelf095Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'NEVER_SIGNED_IN'; $priorRec.Savings = 500; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
+            $result = & $script:b6s095.Evaluate $ctx @{ 'NEVER_SIGNED_IN' = @($priorRec) } $script:b6Tenant
+            $result | Should -BeNullOrEmpty
+        }
+
+        It 'Untouched blanket tag: ONBOARDING_WATCH presence alone (even at Savings=0) still suppresses -- deliberately not swapped onto the helper' {
+            $ctx = New-B6Shelf095Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'ONBOARDING_WATCH'; $priorRec.Savings = 0; $priorRec.Tier = 1; $priorRec.Confidence = 'Review'
+            $result = & $script:b6s095.Evaluate $ctx @{ 'ONBOARDING_WATCH' = @($priorRec) } $script:b6Tenant
+            $result | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Single-claimant chain: 085 now fires under a Savings=0 dormancy prior and absorbs Power BI Pro into SUITE_INVERSION; 095 must still defer on that SKU SKU-precisely rather than double-booking it as INACTIVE_ADDON shelfware' {
+        It 'On a Savings=0 AUTOMATION_ACCOUNT stack where BOTH 085 and 095 now evaluate, each euro is attributed exactly once' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $stubAutomationAccount = @{
+                Tag = 'AUTOMATION_ACCOUNT'; Category = 'Stub AUTOMATION_ACCOUNT'; Tier = 2; Confidence = 'Review'; Priority = 1; DependsOn = @()
+                Evaluate = {
+                    param($ctx, $pr, $tenant)
+                    $r = [Recommendation]::new(); $r.Tag = 'AUTOMATION_ACCOUNT'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'
+                    return $r
+                }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stubAutomationAccount, $script:b6s085, $script:b6s095) -Context $ctx -TenantContext $script:b6Tenant
+
+            $suiteRec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+            $suiteRec | Should -Not -BeNullOrEmpty -Because '085 must actually fire for this test to prove anything about the chain'
+            $suiteRec.Metadata.FlaggedSkus | Should -Contain 'POWER_BI_PRO'
+
+            $shelfRecs = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            ($shelfRecs | Where-Object { $_.Text -match 'Power BI' }) | Should -BeNullOrEmpty -Because '095 must defer SKU-precisely on POWER_BI_PRO once 085 claimed it via Metadata.FlaggedSkus'
+        }
+    }
+}
