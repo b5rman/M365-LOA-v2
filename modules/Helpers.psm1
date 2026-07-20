@@ -2101,9 +2101,10 @@ function Test-DisabledForRemoval {
 function Test-ExoDataVerified {
     <#
     .SYNOPSIS
-        True when Exchange Online was connected for this run, so EXO-sourced fields
-        (IsLitigationHold, ArchiveStatus, AutoExpandingArchive) reflect real data rather
-        than the "not blocked" defaults UserContext.psm1 assigns when the key is absent.
+        True when Exchange Online was connected for this run AND the mailbox sweep
+        actually populated data, so EXO-sourced fields (IsLitigationHold, ArchiveStatus,
+        AutoExpandingArchive) reflect real data rather than the "not blocked" defaults
+        UserContext.psm1 assigns when the key is absent.
     .DESCRIPTION
         SkuInventory.psm1 populates LkpLitigationHold/LkpArchiveStatus/
         LkpAutoExpandingArchive ONLY inside "if ($exoConnected)" -- on a -SkipEXO run or a
@@ -2116,10 +2117,19 @@ function Test-ExoDataVerified {
         pre-existing inline idiom -- back-compat default $true when the key is absent
         (every $tenant fixture across the test suite that predates this field, and every
         real run before -SkipEXO existed, must keep behaving exactly as before).
+
+        B4a (cubic PR #93 follow-up): ExoConnected alone only proves the connection
+        succeeded, not that the per-mailbox sweep returned anything -- a partial failure
+        (connected, sweep empty) previously still read as "verified." TenantContext now
+        also carries ExoDataPopulated ([bool], stamped by the orchestrator from
+        LkpMailboxType.Count -gt 0). Same absent-key back-compat idiom as ExoConnected
+        itself: a $Tenant without the key (every pre-existing fixture) is unaffected.
     #>
     param($Tenant)
     if ($null -eq $Tenant -or -not $Tenant.ContainsKey('ExoConnected')) { return $true }
-    return [bool]$Tenant.ExoConnected
+    if (-not [bool]$Tenant.ExoConnected) { return $false }
+    if (-not $Tenant.ContainsKey('ExoDataPopulated')) { return $true }
+    return [bool]$Tenant.ExoDataPopulated
 }
 
 function Test-HasMailboxEvidence {

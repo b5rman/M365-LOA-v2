@@ -302,6 +302,13 @@ $TenantContext = @{
     Lookups         = $Lookups
     ReportPeriod    = $ReportPeriod
     ExoConnected    = $ConnectionState.ExoConnected
+    # B4a (cubic PR #93 follow-up): ExoConnected alone doesn't prove the per-mailbox
+    # sweep actually populated anything -- a run where EXO connected but the sweep
+    # returned nothing (partial failure) must not read as "verified" by
+    # Test-ExoDataVerified. LkpMailboxType is populated in the same per-mailbox loop
+    # iteration as LkpLitigationHold (SkuInventory.psm1), so a non-zero count here is a
+    # reliable proxy for "the sweep ran and returned rows."
+    ExoDataPopulated = ($SkuInventoryData.LkpMailboxType.Count -gt 0)
     # ActivityData requires ALL four core activity reports to have DOWNLOADED
     # successfully (per-report status from Get-GraphReports) -- a single failed report
     # (e.g. Email) would otherwise read as genuine zero usage and emit false Tier-1

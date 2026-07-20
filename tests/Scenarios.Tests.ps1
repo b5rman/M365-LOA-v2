@@ -11029,6 +11029,25 @@ Describe 'Scenario evaluation -- 275-StandaloneExoShelfware (deep-review money h
         $rec.Text | Should -BeLike '*could not be verified*'
     }
 
+    It 'Renders the unverified NOTE wording, not the confident-verified wording, when EXO connected but the mailbox sweep returned nothing (B4a: ExoDataPopulated=$false)' {
+        # A connected-but-empty mailbox sweep is a distinct failure mode from
+        # -SkipEXO/never-connected -- ExoConnected alone must not read as "verified."
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true
+        $tenant.ExoDataPopulated = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+        $exoAnnual = [math]::Round((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') * 12, 2)
+        $rec.Savings | Should -Be $exoAnnual -Because 'the zero-email-activity premise is Graph-measured, independent of EXO -- keep the savings, only demote confidence'
+        $rec.Text | Should -BeLike '*could not be verified*'
+    }
+
     It 'Stays Review/full-savings when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('EXCHANGESTANDARD')
