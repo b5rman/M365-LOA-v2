@@ -576,7 +576,34 @@ App registration\
 
 ## Version
 
-Current: **v0.9.62**
+Current: **v0.9.63**
+
+### v0.9.63 — Duplicate-suite detection with disabled plans; one claimant per euro
+
+- Duplicate-suite detection no longer goes silent for users holding two overlapping
+  suites when the duplicate service plans (typically the second Exchange/Teams plan)
+  are disabled on one of the assignments — that disablement is the standard
+  dual-suite configuration and the strongest evidence *of* redundancy, not evidence
+  against it. The assessment now names the disabled duplicate plans as evidence and
+  adds a caution to verify which suite currently provides the mailbox/Teams service
+  (and re-enable the retained suite's corresponding plans) before removing the
+  redundant one. A child suite whose every service plan is disabled for the user is
+  still flagged, with hedged wording at Review confidence.
+- An idle add-on's cost is never claimed twice: when the suite-inversion assessment
+  folds an add-on's cost into its E5-consolidation figure, the shelfware assessment
+  now defers on that same add-on instead of booking its full cost a second time.
+- Right-sizing and overlap assessments (Windows licensing, archive add-on, Defender
+  overlap, Entra Suite overlap, bundle opportunity, Copilot, Cloud PC) now defer to
+  a prior full-account removal finding on the same user — and only when that prior
+  finding actually books savings, so a zero-savings review card (for example on an
+  admin account) no longer silently suppresses a genuine reclaim opportunity.
+- Copilot and Cloud PC informational findings still appear for dormant accounts:
+  a confirmed "Copilot actively used" observation and a Cloud PC licensing
+  prerequisite gap are independent signals, so only the money advice defers to the
+  removal finding, never the informational or compliance card.
+- The SharePoint plan-mismatch assessment no longer reads VoIP/video call counts as
+  telephony evidence; it now uses the same verified PSTN-evidence check as the other
+  telephony-aware assessments.
 
 ### v0.9.62 — Remediation guide restyled and completed; pricing line simplified
 
