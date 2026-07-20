@@ -613,7 +613,7 @@ Current: **v0.9.66**
   removal finding only when that finding actually books savings — a zero-savings
   review card (for example on an admin account under automation review) no
   longer silently suppresses a genuine consolidation or reclaim opportunity,
-  matching the behavior every other assessment already has.
+  matching the behavior of the other savings-aware deference checks.
 - Internal quality guards: the two spreadsheet-sanitizer copies are now
   drift-guarded against diverging, and the duplicated PSTN-completeness checks
   are consolidated behind one helper.
