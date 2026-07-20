@@ -261,6 +261,12 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*High*'
         $script:html | Should -BeLike '*compliance or security gap*'
         $script:html | Should -Not -BeLike '*telephony*'
+        # Task-7 review finding: "redundant or zero-activity license" is not the
+        # cause of ALL 37 Low actions (APPS_ARBITRAGE is a cost-arbitrage swap on
+        # an actively-used license; ROOM_EQUIPMENT / TEAMS_PHONE_RIGHTSIZE are
+        # entitlement-mismatch fixes; EXO_RIGHTSIZE / EXO_KIOSK are downgrades).
+        # The Low description must claim only the shared consequence, no cause.
+        $script:html | Should -Not -BeLike '*Low</strong> -- a redundant or zero-activity license*'
     }
     It 'Guide modal explains deadline chips as pool-package-only, sourced from renewal dates' {
         # Build-RemediationPlan (RemediationEngine.psm1): DeadlineDate is populated
