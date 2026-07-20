@@ -237,6 +237,16 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         # subtitle now reads "annual cost to close gaps").
         $script:html | Should -BeLike '*de-risk, not savings*'
     }
+    It 'Guide modal explains BOTH money figures: savings (single-claimant attribution) and compliance (Bruno 2026-07-20)' {
+        $script:html | Should -BeLike '*Savings and compliance figures*'
+        $script:html | Should -BeLike '*attributed to exactly one*'
+        # The de-risk framing survives inside the combined section (and the lane header).
+        $script:html | Should -BeLike '*de-risk, not savings*'
+    }
+    It 'Good-to-know pricing line no longer names a fixed-price quotation (Bruno 2026-07-20)' {
+        $script:html | Should -BeLike '*Remediation effort and pricing are scoped <strong>separately</strong>.*'
+        $script:html | Should -Not -BeLike '*separately</strong> as a fixed-price quotation*'
+    }
     It 'Ships a "How it works" guide button + orientation modal that auto-opens once' {
         $script:html | Should -BeLike '*id="howitworks-btn"*'
         $script:html | Should -BeLike '*function showHowItWorks*'

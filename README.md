@@ -576,7 +576,16 @@ App registration\
 
 ## Version
 
-Current: **v0.9.61**
+Current: **v0.9.62**
+
+### v0.9.62 — Remediation guide explains both money figures; pricing line simplified
+
+- The remediation plan's "How it works" guide now has a combined "Savings and
+  compliance figures" section explaining both tracks side by side: the teal savings
+  amount (each user attributed to exactly one package, so totals never double-count)
+  and the peach compliance figure (a cost to close gaps, never mixed into savings).
+- The closing note on effort and pricing simplified to "Remediation effort and
+  pricing are scoped separately."
 
 ### v0.9.61 — Customer-facing guide content refreshed across both HTML deliverables
 

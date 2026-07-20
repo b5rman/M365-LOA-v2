@@ -1542,8 +1542,8 @@ function showHowItWorks() {
     +   '<p>Each package carries a risk chip: <strong>Low</strong> -- no end-user impact expected when the prerequisites listed on the package hold. <strong>Medium</strong> -- changes what the user is licensed for and needs a case-by-case check (a downgrade, a suite consolidation, or a reclaim on a dormant or held account); confirm with the affected user or owner before acting. <strong>High</strong> -- either closes a licensing compliance or security gap (Conditional Access, Defender for Office, PIM, Intune enrollment) or converts a mailbox under litigation hold; coordinate with the compliance or security owner first. The chip reflects the action class, not any individual user.</p></div>'
     + '<div class="modal-section"><div class="m-label">Deadline chips</div>'
     +   '<p>A true-down deadline appears only on the unassigned-license pool package, taken from the earliest renewal date among its enabled subscriptions. Annual subscriptions generally only true down seat counts at renewal, so act before the date shown to avoid paying for the seats another year. A package with no deadline chip -- including every per-user right-sizing, consolidation, or compliance package -- has no known renewal constraint.</p></div>'
-    + '<div class="modal-section"><div class="m-label">Compliance -- de-risk, not savings</div>'
-    +   '<p>The peach <strong>Compliance</strong> column is separate from savings: it is an estimated annual <em>cost</em> to close licensing gaps (or the gaps can be excluded from policy scope to avoid it). These figures are never mixed into the recoverable-spend totals.</p></div>'
+    + '<div class="modal-section"><div class="m-label">Savings and compliance figures</div>'
+    +   '<p>Every figure on this dashboard belongs to one of two tracks. The teal <strong>Savings</strong> amount on a package card is the estimated annual spend that could be recovered by that package; each user is attributed to exactly one savings package, so package totals and the header total never double-count anyone. The peach <strong>Compliance</strong> figure is the opposite direction -- de-risk, not savings: an estimated annual <em>cost</em> to close licensing gaps (or the gaps can be excluded from policy scope to avoid it). The two are never mixed: compliance figures are not subtracted from, or added to, the recoverable-spend totals.</p></div>'
     + '<div class="modal-section"><div class="m-label">Tracking your progress</div><ul class="lic-list">'
     +   '<li>Tick the box next to a user or SKU as you address them -- each tick <strong>auto-saves to this browser instantly</strong> (no Save button).</li>'
     +   '<li>Progress survives a reload and the next day on the same machine. Use <strong>Export progress</strong> for a portable backup or to move to another PC; <strong>Import</strong> restores it.</li>'
@@ -1553,7 +1553,7 @@ function showHowItWorks() {
     +   '<p>A user can have both a savings item and a compliance item. In each affected-user table the right-hand column is named after the <em>other</em> track -- <strong>Compliance</strong> in a savings package, <strong>Savings</strong> in a compliance package -- and a <span class="xt-bub done">done</span> or <span class="xt-bub open">open</span> bubble shows whether the counterpart item is already handled. The two tracks are tracked independently.</p></div>'
     + '<div class="modal-section"><div class="m-label">Good to know</div><ul class="lic-list">'
     +   '<li>Every package is <strong>advisory</strong>: it presents options based on observed usage; the decision for each user stays with your organization.</li>'
-    +   '<li>Remediation effort and pricing are scoped <strong>separately</strong> as a fixed-price quotation.</li>'
+    +   '<li>Remediation effort and pricing are scoped <strong>separately</strong>.</li>'
     + '</ul></div>'
     + '</div>';
   document.getElementById('modal-content').innerHTML = h;
