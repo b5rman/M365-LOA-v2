@@ -576,7 +576,36 @@ App registration\
 
 ## Version
 
-Current: **v0.9.60**
+Current: **v0.9.61**
+
+### v0.9.61 — Customer-facing guide content refreshed across both HTML deliverables
+
+A full editorial and accuracy pass over every explanatory surface in the heatmap
+dashboard and the remediation plan — content only, the visual design is unchanged:
+
+- **Complete Assessment Guide coverage.** Every category and tag a report can surface
+  now has a real tile subtitle and a real "Considerations" entry — more than forty
+  entries were written for findings that previously fell back to a generic placeholder,
+  and every entry (new and existing) was verified against what the assessment logic
+  actually checks today. A new automated coverage guard fails the test suite if a
+  future assessment ships without its guide text.
+- **Advisory tone throughout.** The guide's tier descriptions, considerations, and
+  overlay copy consistently present options rather than instructions, matching the
+  assessments themselves.
+- **Accuracy fixes.** Stale claims corrected — including a tile that described a
+  "declining usage" check that never existed, Cloud PC wording that asserted a
+  measurement window the underlying report does not have, and time-window statements
+  that now follow the report period the audit actually ran with instead of a
+  hardcoded 90 days. The welcome overlay's worked example now computes its prices
+  from the live pricing data at generation time, so it can never drift stale again.
+- **Remediation plan guide additions.** The "How it works" guide now explains the
+  risk chips (verified against how every action is actually classified), the renewal
+  deadline chips, and each headline figure via hover tooltips — including that the
+  recoverable total never double-counts a user. The additional-findings section is
+  reworded in customer language.
+
+Verified with expanded automated coverage and both deliverables regenerated and
+inspected against reference report data.
 
 ### v0.9.60 — EXO-only downgrade covers HUB-channel E3, protects unattended licenses
 
