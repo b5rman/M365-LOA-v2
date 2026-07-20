@@ -248,8 +248,47 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*Cross-track status*'
         $script:html | Should -Not -BeLike '*The "Other track" column*'
     }
-    It 'Renders the unplanned appendix section markup' {
+    It 'Guide modal explains risk chips (verified against RemediationActions.json RiskClass semantics)' {
+        # RiskClass audit (2026-07-20): 8 of 9 High-risk actions are Compliance-lane
+        # gap-closing actions (CA/MDO/PIM/Intune enrollment); the one Savings-lane
+        # High action is INACTIVE_HOLD (mailbox hold conversion). Every telephony
+        # action (E5_VOICE, AUDIO_CONF_SHELFWARE, TEAMS_PHONE_RIGHTSIZE,
+        # CALLING_PLAN_SHELFWARE, PSTN_RIGHTSIZE) is Low -- so "High" must not claim
+        # telephony as a consequence; it never is one.
+        $script:html | Should -BeLike '*Risk chips*'
+        $script:html | Should -BeLike '*Low*'
+        $script:html | Should -BeLike '*Medium*'
+        $script:html | Should -BeLike '*High*'
+        $script:html | Should -BeLike '*compliance or security gap*'
+        $script:html | Should -Not -BeLike '*telephony*'
+        # Task-7 review finding: "redundant or zero-activity license" is not the
+        # cause of ALL 37 Low actions (APPS_ARBITRAGE is a cost-arbitrage swap on
+        # an actively-used license; ROOM_EQUIPMENT / TEAMS_PHONE_RIGHTSIZE are
+        # entitlement-mismatch fixes; EXO_RIGHTSIZE / EXO_KIOSK are downgrades).
+        # The Low description must claim only the shared consequence, no cause.
+        $script:html | Should -Not -BeLike '*Low</strong> -- a redundant or zero-activity license*'
+    }
+    It 'Guide modal explains deadline chips as pool-package-only, sourced from renewal dates' {
+        # Build-RemediationPlan (RemediationEngine.psm1): DeadlineDate is populated
+        # ONLY on the unassigned-license pool package (earliest Enabled subscription's
+        # Next Lifecycle Date); every per-user package hardcodes DeadlineDate = $null.
+        $script:html | Should -BeLike '*Deadline chips*'
+        $script:html | Should -BeLike '*unassigned-license pool package*'
+        $script:html | Should -BeLike '*renewal*'
+    }
+    It 'Renders the unplanned appendix section markup with a customer-facing heading' {
         $script:html | Should -BeLike '*unplanned*'
+        $script:html | Should -BeLike '*Additional findings*'
+        # old dev-voiced heading ("without a remediation mapping yet") must be gone
+        $script:html | Should -Not -BeLike '*without a remediation mapping yet*'
+    }
+    It 'KPI cards carry title tooltips explaining the Totals computation' {
+        $script:html | Should -BeLike '*<div class="kpi good" title="*'
+        $script:html | Should -BeLike '*<div class="kpi" title="*Remediation actions*'
+        $script:html | Should -BeLike '*<div class="kpi comp" title="*'
+        # UserCount = distinct real people (RemediationEngine.psm1 $distinctUsers),
+        # never a sum of package UserCount -- must not claim otherwise.
+        $script:html | Should -BeLike '*distinct*'
     }
     It 'formatRec must not skip COPILOT_ACTIVE segments (parity with the heatmap card fix)' {
         # Same render-layer suppression existed in this KEEP-IN-SYNC formatRec copy: a

@@ -1160,3 +1160,296 @@ Describe 'M365-Heatmap.ps1 -- tile modal savings attribution (DR-006)' {
         $tileLabelCount | Should -Be 1 -Because 'the two SKU modals switch to the combined-figure relabel; only showTileModal keeps this exact label'
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- Assessment Guide modal chrome (guide-refresh Task 1: advisory tone + real report window)' {
+    BeforeAll {
+        $script:heatmapSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        function script:Get-ShowTileGuideBody([string]$Source) {
+            [regex]::Match($Source, 'function showTileGuide\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        }
+    }
+
+    It 'tierAction uses the locked advisory-tone copy for all three tiers' {
+        $fnBody = Get-ShowTileGuideBody $script:heatmapSrc
+        $fnBody | Should -Match ([regex]::Escape("1:'Review whether the license is still needed -- the full annual cost may be reclaimable'"))
+        $fnBody | Should -Match ([regex]::Escape("2:'Consider a downgrade, swap, or consolidation -- partial savings may apply'"))
+        $fnBody | Should -Match ([regex]::Escape("3:'Review the gap -- closing it may require an added entitlement, or the account may be a candidate for exclusion from policy scope'"))
+    }
+
+    It 'Removes the old directive-tone tierAction copy' {
+        $fnBody = Get-ShowTileGuideBody $script:heatmapSrc
+        $fnBody | Should -Not -Match 'Review for license removal or reassignment' -Because 'old Tier 1 directive-tone copy'
+        $fnBody | Should -Not -Match 'Downgrade, swap, or consolidate' -Because 'old Tier 2 directive-tone copy'
+        $fnBody | Should -Not -Match 'Add entitlement or consider excluding from policies' -Because 'old Tier 3 directive-tone copy'
+    }
+
+    It 'The modal never uses "recommendation" terminology in its rendered copy (assessment terminology only)' {
+        $fnBody = Get-ShowTileGuideBody $script:heatmapSrc
+        # Strip single-line JS comments first -- the internal [Recommendation] class name is
+        # deliberately unchanged (CLAUDE.md), and one source comment references it by name;
+        # that comment is not customer-facing copy and must not fail this pin.
+        $fnBodyNoComments = $fnBody -replace '(?m)//.*$', ''
+        $fnBodyNoComments | Should -Not -Match '(?i)\brecommendation'
+    }
+
+    It 'The Workload Usage Matrix legend no longer hardcodes "in the last 90 days"' {
+        $fnBody = Get-ShowTileGuideBody $script:heatmapSrc
+        $fnBody | Should -Not -Match 'in the last 90 days'
+        $fnBody | Should -Match 'USAGE_PERIOD_TEXT' -Because 'the legend must reference the real -ReportPeriod window, not a literal token'
+    }
+
+    It 'Defines USAGE_PERIOD_TEXT as a JS const derived from -ReportPeriod, alongside COPILOT_PERIOD_LABEL' {
+        # Raw PS source (unexecuted), so the literal PS variable-interpolation token must
+        # still be present verbatim -- mirrors the $copilotPeriodLabel -> COPILOT_PERIOD_LABEL idiom.
+        $script:heatmapSrc | Should -Match ([regex]::Escape('const USAGE_PERIOD_TEXT = ''$usagePeriodText'';'))
+    }
+
+    It 'Renders "within the reporting window (90 days)" for the default D90 period' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'guide-window-default') -ReportPeriod 'D90'
+        $html | Should -BeLike "*const USAGE_PERIOD_TEXT = 'within the reporting window (90 days)';*"
+        $fnBody = Get-ShowTileGuideBody $html
+        $fnBody | Should -Match 'USAGE_PERIOD_TEXT'
+    }
+
+    It 'Renders "within the reporting window (30 days)" (not 90) when the audit ran with -ReportPeriod D30' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'guide-window-d30') -ReportPeriod 'D30'
+        $html | Should -BeLike "*const USAGE_PERIOD_TEXT = 'within the reporting window (30 days)';*"
+        $html | Should -Not -BeLike "*const USAGE_PERIOD_TEXT = 'within the reporting window (90 days)';*"
+    }
+
+    It 'Falls back to 90 days for an unrecognized -ReportPeriod value (never a garbage window)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'guide-window-garbage') -ReportPeriod 'lifetime'
+        $html | Should -BeLike "*const USAGE_PERIOD_TEXT = 'within the reporting window (90 days)';*"
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- Assessment Guide actionMap (guide-refresh Task 2: locked new entries + Viral Cleanup rewrite)' {
+    BeforeAll {
+        $script:heatmapSrc2 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        function script:Get-ShowTileGuideBody2([string]$Source) {
+            [regex]::Match($Source, 'function showTileGuide\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        }
+        $script:actionMapBody = Get-ShowTileGuideBody2 $script:heatmapSrc2
+    }
+
+    It 'Carries the "Stale Intune Device" entry verbatim (locked copy corrected for 226''s mixed-fleet allUnhealthy branch)' {
+        # Review-authorized correction to the plan's locked copy: INTUNE_DEVICE_STALE also
+        # fires from 226-IntuneDeviceStale.ps1's mixed-fleet branch (never-synced + stale,
+        # none actively syncing), so "Every ... last synced more than 90 days ago" was not
+        # true of every firing -- some devices may never have synced at all.
+        # "within the past 90 days" (not "in the last 90 days") -- Task 1's chrome pin scans
+        # the whole showTileGuide body for that exact literal and must stay green.
+        $script:actionMapBody | Should -Match ([regex]::Escape("'Stale Intune Device':'No enrolled Intune device on this account has synced within the past 90 days -- some may never have connected at all. Consider whether the devices are still in service -- retiring stale enrollments can free per-device Intune licenses and keeps the compliance picture accurate. Verify with the device owner before retiring anything.'"))
+    }
+
+    It 'Carries the locked "E5 Consolidation" entry verbatim' {
+        $script:actionMapBody | Should -Match ([regex]::Escape("'E5 Consolidation':'Either the add-on stack was confirmed not to exceed the E5 price, or pricing for one side of the comparison was unavailable and the delta could not be computed. No savings are booked -- consider whether consolidating to a single E5 SKU is worth it for simpler assignment and reduced duplicate-coverage risk.'"))
+    }
+
+    It 'Carries the locked "Intune Compliance Gap" entry verbatim' {
+        $script:actionMapBody | Should -Match ([regex]::Escape("'Intune Compliance Gap':'Devices are enrolled in Intune for this user, but no assigned license carries an Intune entitlement. Consider adding an Intune-bearing license, or review whether the enrollment is still needed -- enrolled devices without entitlement are a licensing compliance exposure, not a savings opportunity.'"))
+    }
+
+    It 'Carries the locked "Viral Cleanup" advisory-tone rewrite (no more directive "should be removed")' {
+        $script:actionMapBody | Should -Match ([regex]::Escape("'Viral Cleanup':'Self-service or exploratory SKU (Teams Exploratory, Power Apps Viral, Flow Viral) assigned alongside a paid suite. These free SKUs can conflict with the paid service plans during provisioning -- consider whether removing the viral assignment is appropriate. There is no cost impact either way.'"))
+        $script:actionMapBody | Should -Not -Match 'should be removed'
+    }
+
+    It 'Adds a "Shared Mailbox (Retain)" entry for SHARED_MAILBOX_RETAIN' {
+        $script:actionMapBody | Should -Match "'Shared Mailbox \(Retain\)':'"
+    }
+
+    It 'Every one of the 43 previously-missing coverage-gap labels now has a real actionMap entry' {
+        $expectedNewLabels = @(
+            'AI Add-On Overlap','App Arbitrage','Bundle Consolidation','Business Downgrade',
+            'Business Premium Inversion','Calling Plan Review','Cloud PC Prerequisite',
+            'Compliance Coverage Review','Copilot Active','Copilot Prerequisite','Copilot Security',
+            'Defender Coverage Review','E1 to Business Basic','E3 to Business Premium','E5 Consolidation',
+            'Entra P2 Downgrade','Entra Suite Overlap','EXO Plan 2 Review','External Sharing Review',
+            'Frontline Add-On Stacking','Frontline Compliance','Frontline Review','Inactive Hold',
+            'Intune Compliance Gap','Intune Review','Legacy Service Account','Never-Synced Intune Device',
+            'OneDrive Kiosk Warning','Over-Licensed Archive','PBI PPU Overlap','Power BI Pro Overlap',
+            'Power BI Pro Review','Purview Add-On Review','Redundant Archive','Room/Equipment Review',
+            'Security Gap','Seeded Visio Overlap','Stale Activation','Stale Intune Device','Storage Warning',
+            'Teams Phone Review','Teams Phone Right-Sizing','Visio Overlap'
+        )
+        $missing = @($expectedNewLabels | Where-Object { $script:actionMapBody -notmatch [regex]::Escape("'$_':'") })
+        $missing | Should -BeNullOrEmpty -Because "these labels must have a real actionMap entry: $($missing -join ', ')"
+    }
+
+    It 'No actionMap value contains a literal em-dash or en-dash glyph (regression pin, guide-refresh Task 2)' {
+        $offenders = @('Defender Overlap','Intune Suite Overlap','Power BI Review','Usage Observation','Teams Standalone Shelfware','Duplicate Person Review') |
+            Where-Object { $script:actionMapBody -match ("(?s)'" + [regex]::Escape($_) + "':'((?:[^'\\]|\\.)*)'") -and $Matches[1] -match "[$([char]0x2014)$([char]0x2013)]" }
+        $offenders | Should -BeNullOrEmpty -Because "these entries previously carried a literal em/en-dash glyph instead of ASCII '--': $($offenders -join ', ')"
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- $_autoTileDesc / tileDefs subtitles (guide-refresh Task 3: stale fixes + coverage completion)' {
+    BeforeAll {
+        $script:heatmapSrc3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapLines3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1"
+        # Scope $_autoTileDesc assertions to the map's own block -- the file also has an
+        # unrelated $categorySkuPattern map (~line 309) using the same 'Label' = 'value'
+        # shape (e.g. 'Cloud PC Review' = '(?i)Windows 365|Cloud PC'), which a whole-file
+        # regex with \s* (matches across newlines) can false-positive-match against.
+        $startIdx = ($script:heatmapLines3 | Select-String -Pattern '^\$_autoTileDesc = @\{').LineNumber[0]
+        $endIdx = -1
+        for ($i = $startIdx; $i -lt $script:heatmapLines3.Count; $i++) {
+            if ($script:heatmapLines3[$i].Trim() -eq '}') { $endIdx = $i; break }
+        }
+        $script:autoTileDescBody = ($script:heatmapLines3[($startIdx - 1)..$endIdx]) -join "`n"
+    }
+
+    It "Fixes the 'Copilot Watchlist' subtitle -- 100 checks zero usage, not decline" {
+        $script:autoTileDescBody | Should -Not -Match "'Copilot Watchlist'\s*=\s*'Copilot usage declining'"
+        $script:autoTileDescBody | Should -Match "'Copilot Watchlist'\s*=\s*'Zero Copilot usage, active in M365'"
+    }
+
+    It "Cloud PC tileDefs Desc strings drop the false 'in 90 days' window claim (TotalUsageInHour has no date-range parameter)" {
+        $script:heatmapSrc3 | Should -Not -Match ([regex]::Escape("Desc='0 hours connected in 90 days'"))
+        $script:heatmapSrc3 | Should -Not -Match ([regex]::Escape("Desc='< 10 hrs connected in 90 days'"))
+        $script:heatmapSrc3 | Should -Match ([regex]::Escape("Desc='0 hours in the connection report window'"))
+        $script:heatmapSrc3 | Should -Match ([regex]::Escape("Desc='Under 10 connected hours recorded'"))
+    }
+
+    It "Adds the locked 'Cloud PC Prerequisite' subtitle verbatim" {
+        $script:autoTileDescBody | Should -Match "'Cloud PC Prerequisite'\s*=\s*'Cloud PC missing base license'"
+    }
+
+    It "Adds the locked 'Purview Add-On Review' subtitle verbatim" {
+        $script:autoTileDescBody | Should -Match "'Purview Add-On Review'\s*=\s*'Purview add-on, features unused'"
+    }
+
+    It "Adds the locked 'Stale Intune Device' subtitle verbatim" {
+        $script:autoTileDescBody | Should -Match "'Stale Intune Device'\s*=\s*'All enrolled devices stopped syncing'"
+    }
+
+    It 'Adds all 16 previously-missing $_autoTileDesc subtitle labels' {
+        $expectedNewLabels = @(
+            'Cloud PC Prerequisite','Cloud PC Review','Copilot Security','E5 Consolidation',
+            'Frontline Compliance','Inactive Audio Conferencing','Intune Compliance Gap',
+            'Never-Synced Intune Device','OneDrive Kiosk Warning','Power BI Pro Overlap',
+            'Purview Add-On Review','Room/Equipment Review','Stale Activation',
+            'Stale Intune Device','Storage Warning','Visio Overlap'
+        )
+        $missing = @($expectedNewLabels | Where-Object { $script:autoTileDescBody -notmatch ("'" + [regex]::Escape($_) + "'\s*=\s*'") })
+        $missing | Should -BeNullOrEmpty -Because "these labels must have a real `$_autoTileDesc entry: $($missing -join ', ')"
+    }
+
+    It 'tests/GuideCoverage.Tests.ps1 is fully green after this task (both $_autoTileDesc assertions pass)' {
+        $result = Invoke-Pester -Path "$PSScriptRoot\GuideCoverage.Tests.ps1" -PassThru -Output None
+        $result.FailedCount | Should -Be 0 -Because "GuideCoverage.Tests.ps1 must be fully green -- this is the last coverage task"
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- Welcome overlay (guide-refresh Task 4: live pricing, softened overclaim, KPI tooltip button name)' {
+    BeforeAll {
+        function script:Get-PricingCsvRow([string]$Sku) {
+            Import-Csv "$PSScriptRoot\..\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq $Sku } | Select-Object -First 1
+        }
+    }
+
+    It 'Computes the worked-example Exchange Online Plan 1 annual figure live from M365SkuPricing.csv' {
+        $exoRow = Get-PricingCsvRow 'EXCHANGESTANDARD'
+        [decimal]$exoRow.MonthlyPriceEUR | Should -BeGreaterThan 0 -Because 'this test is meaningless if the reference SKU has no price'
+        $expectedAnnual = [int][math]::Round([decimal]$exoRow.MonthlyPriceEUR * 12, 0)
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'welcome-price-exo')
+        $html | Should -Match ([regex]::Escape("Exchange Online Plan 1 (&euro;$expectedAnnual/yr)"))
+        $html | Should -Match ([regex]::Escape("&rarr; &minus;&euro;$expectedAnnual/yr saved"))
+    }
+
+    It 'Computes the worked-example Entra ID P1 / MDO P1 figures live, not the stale hardcoded 5.40/1.80/86' {
+        $entraRow = Get-PricingCsvRow 'AAD_PREMIUM'
+        $mdoRow   = Get-PricingCsvRow 'ATP_ENTERPRISE'
+        [decimal]$entraRow.MonthlyPriceEUR | Should -BeGreaterThan 0
+        [decimal]$mdoRow.MonthlyPriceEUR | Should -BeGreaterThan 0
+        $ic = [System.Globalization.CultureInfo]::InvariantCulture
+        $expectedEntraMonthly = ([decimal]$entraRow.MonthlyPriceEUR).ToString('0.00', $ic)
+        $expectedMdoMonthly   = ([decimal]$mdoRow.MonthlyPriceEUR).ToString('0.00', $ic)
+        $expectedAddAnnual    = [int][math]::Round(([decimal]$entraRow.MonthlyPriceEUR + [decimal]$mdoRow.MonthlyPriceEUR) * 12, 0)
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'welcome-price-addon')
+        $html | Should -Match ([regex]::Escape("Add Entra ID P1 (&euro;$expectedEntraMonthly/mo) for CA"))
+        $html | Should -Match ([regex]::Escape("Add MDO P1 (&euro;$expectedMdoMonthly/mo) for Defender"))
+        $html | Should -Match ([regex]::Escape("&rarr; +&euro;$expectedAddAnnual/yr additional cost"))
+        $html | Should -Not -Match ([regex]::Escape('&euro;5.40/mo')) -Because 'the historically stale hardcoded Entra ID P1 figure must not survive'
+        $html | Should -Not -Match ([regex]::Escape('&euro;1.80/mo')) -Because 'the historically stale hardcoded MDO P1 figure must not survive'
+    }
+
+    It 'Softens the "every user" overclaim and names the informational third path' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'welcome-overclaim')
+        $html | Should -Not -Match 'Every user flagged in the analysis'
+        $html | Should -Match 'purely informational' -Because 'a third RouteMap result type (informational, savings-0) must be acknowledged'
+    }
+
+    It 'References the actual How It Works button, not the old "Decision Framework guide" name' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Compliance Gap' -AllTags 'COMPLIANCE_GAP' -CompCost '120')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'welcome-guide-name')
+        $html | Should -Not -Match 'Decision Framework guide'
+        $html | Should -Match 'the How It Works guide' -Because 'must name the real button label shown in the header'
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- disclaimer4 usage window (guide-refresh Task 4: reuse $usagePeriodDays, no third derivation)' {
+    BeforeAll {
+        $script:heatmapSrc4b = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+    }
+
+    It 'disclaimer4 source reuses $usagePeriodDays rather than a hardcoded 90 or a new derivation' {
+        $script:heatmapSrc4b | Should -Match ([regex]::Escape('$disclaimer4 = "Usage data is based on the last $usagePeriodDays days'))
+    }
+
+    It 'Renders "last 90 days" for the default D90 period' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'disclaimer4-d90') -ReportPeriod 'D90'
+        $html | Should -Match 'last 90 days of Microsoft 365 activity reports'
+    }
+
+    It 'Renders "last 180 days" (not 90) when the audit ran with -ReportPeriod D180' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'disclaimer4-d180') -ReportPeriod 'D180'
+        $html | Should -Match 'last 180 days of Microsoft 365 activity reports'
+        $html | Should -Not -Match 'last 90 days of Microsoft 365 activity reports'
+    }
+
+    It 'Falls back to "last 90 days" for an unrecognized -ReportPeriod value' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'disclaimer4-garbage') -ReportPeriod 'lifetime'
+        $html | Should -Match 'last 90 days of Microsoft 365 activity reports'
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- tab/section intro copy sweep (guide-refresh Task 5: trend-window accuracy + advisory tone)' {
+    It 'Copilot trend heading and idle-callout tooltip use the real -ReportPeriod label, not a hardcoded "90-day" claim' {
+        # Get-CopilotAdoptionTrend (GraphCollection.psm1) genuinely threads -ReportPeriod into
+        # the Graph call (period='$ReportPeriod'), so this is NOT the hard-D90 exception the
+        # plan flagged as a possible reason to leave the heading alone -- it must follow the
+        # real window like every other Copilot period label in this file (COPILOT_PERIOD_LABEL).
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-heading-period') -ReportPeriod 'D30'
+        $html | Should -Not -BeLike '*90-day trend*'
+        $html | Should -Not -BeLike '*full 90-day history*'
+        $fnBody = [regex]::Match($html, 'function renderCopilotTrendChart\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match "Daily Active Users &mdash; ' \+ COPILOT_PERIOD_LABEL \+ ' trend" -Because 'the h3 must be built from the real period, matching the hero/matrix convention'
+        $fnBody | Should -Match "See the full ' \+ COPILOT_PERIOD_LABEL \+ ' history" -Because 'the idle-callout deep-dive tooltip must name the real window too'
+    }
+
+    It 'Subscription Alerts auto-renewal note reads advisory ("consider planning"), not a bare imperative' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '0')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'sub-alert-tone')
+        $fnBody = [regex]::Match($html, 'function renderSubAlerts\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Match 'consider planning seat reductions before these dates' -Because 'the auto-renewal line must match the "Consider reducing..." advisory convention already used by the pool-SKU modal'
+        $fnBody | Should -Not -BeLike '*-- plan seat reductions before these dates*' -Because 'the bare-imperative wording it replaces must not survive'
+    }
+
+    It 'Pool-SKU modal intro stays advisory ("Consider reducing...") -- unchanged, verified not rewritten' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Unassigned' -AllTags 'DISABLED_ACCOUNT' -Savings '0')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'pool-sku-intro-unchanged')
+        $html | Should -BeLike '*Consider reducing the subscription quantity at renewal or assigning them to users who need them.*'
+    }
+}

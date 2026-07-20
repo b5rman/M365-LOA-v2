@@ -153,11 +153,27 @@ if ($skuInvCsv) {
     Write-Host "  Loaded $($skuInvRows.Count) SKU inventory row(s)" -ForegroundColor Gray
 }
 
+# ── Report-period-derived window labels -- computed early (right after $ReportPeriod
+# is available) so both the disclaimer ticker below and the later Copilot Adoption tab /
+# Assessment Guide modal consumers share a single derivation (guide-content-refresh
+# Task 4: moved up from just before $jsTopUsers so $disclaimer4 can reuse $usagePeriodDays
+# instead of a third parallel derivation -- KEEP IN SYNC, do not re-derive elsewhere).
+# KEEP-IN-SYNC with OutputWriter.psm1's $cpcPeriodLabel, the established idiom for this
+# exact problem class in this repo, so "Ever used (Nd)" etc. never claims 90d on a
+# non-default run. Falls back to 90d for an unrecognized token, matching that idiom.
+$copilotPeriodLabel = if ($ReportPeriod -match '^[Dd](\d+)$') { "$($Matches[1])d" } else { "90d" }
+# Full prose fragment ("within the reporting window (N days)") for the Workload Usage
+# Matrix legend and (Task 4) the usage-window disclaimer, which need a sentence fragment
+# rather than a compact "Nd" label. Falls back to 90 days for an unrecognized token,
+# matching the same idiom.
+$usagePeriodDays = if ($ReportPeriod -match '^[Dd](\d+)$') { $Matches[1] } else { "90" }
+$usagePeriodText = "within the reporting window ($usagePeriodDays days)"
+
 # ── Disclaimer text (hardcoded — not tenant-specific) ────────────────────────
 $disclaimer1 = 'All cost figures are indicative estimates based on public Microsoft list prices. — Actual costs may differ due to EA/CSP/volume pricing.'
 $disclaimer2 = 'Cloud PC analytics use a Microsoft Graph beta endpoint. — Data may be incomplete or unavailable on some tenants.'
 $disclaimer3 = 'All findings are advisory. — Validate each assessment with the affected user or team before making license changes.'
-$disclaimer4 = 'Usage data is based on the last 90 days of Microsoft 365 activity reports. — Users on leave or seasonal workers may appear as dormant or inactive in the assessment.'
+$disclaimer4 = "Usage data is based on the last $usagePeriodDays days of Microsoft 365 activity reports. — Users on leave or seasonal workers may appear as dormant or inactive in the assessment."
 
 # ── Helper: parse EUR amount ─────────────────────────────────────────────────
 # Handles both European (16560,0 / 1.234,56) and standard (1,234.56) formats
@@ -391,8 +407,8 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Dormant Admin Accounts'; Desc='Admin with no sign-in detected';   CatKey='dormant.admin';                    TagKey=@('DORMANT_ADMIN');          Color='#3ddad7'; Tier=1 }
     # CPC_DORMANT/CPC_NEVER_SIGNED_IN keep 150's default category 'Cloud PC Review', so
     # this tile is tag-driven (its old '^dormant.cloud.pc$' CatKey matched no category).
-    [PSCustomObject]@{ Label='Dormant Cloud PC';       Desc='0 hours connected in 90 days';     CatKey='';                                 TagKey=@('CPC_DORMANT','CPC_NEVER_SIGNED_IN'); Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Cloud PC Review';        Desc='< 10 hrs connected in 90 days';    CatKey='^cloud.pc.review$';                TagKey=@('CPC_LOW_USAGE');          Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Dormant Cloud PC';       Desc='0 hours in the connection report window'; CatKey='';                          TagKey=@('CPC_DORMANT','CPC_NEVER_SIGNED_IN'); Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Cloud PC Review';        Desc='Under 10 connected hours recorded';    CatKey='^cloud.pc.review$';           TagKey=@('CPC_LOW_USAGE');          Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Unused Add-Ons';           Desc='No activation detected';          CatKey='^shelfware$';                     TagKey=@('INACTIVE_ADDON');         Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Copilot Reclaim';        Desc='Zero usage & zero readiness';      CatKey='^copilot.reclaim$';               TagKey=@('COPILOT_RECLAIM');        Color='#3ddad7'; Tier=1 }
     # COLD_STORAGE/BACKGROUND_SYNC keep 050's default category 'No Activity' -- tag-driven.
@@ -479,7 +495,7 @@ $_autoTileDesc = @{
     'No Desktop'                       = 'Web-only Office usage detected'
     'Mobile Only'                      = 'Mobile-only Office usage detected'
     'Copilot'                          = 'Copilot license holder'
-    'Copilot Watchlist'                = 'Copilot usage declining'
+    'Copilot Watchlist'                = 'Zero Copilot usage, active in M365'
     'Copilot Prerequisite'             = 'Missing prerequisite for Copilot'
     'Copilot Studio'                   = 'Copilot Studio license holder'
     'AI Add-On Overlap'                = 'AI add-on covered by existing suite'
@@ -529,6 +545,33 @@ $_autoTileDesc = @{
     'Usage Observation'                = 'Per-workload usage observation'
     'Teams Standalone Shelfware'       = 'Standalone Teams SKU, zero Teams usage'
     'Duplicate Person Review'          = 'Display name matches another licensed user'
+    # guide-refresh Task 3 (2026-07-20): 16 labels the GuideCoverage.Tests.ps1 drift-guard
+    # flagged as auto-tiled (via category default or a tag not claimed by a predefined
+    # tileDefs entry) with no subtitle -- each verified against its emitting scenario's
+    # current Evaluate block, not assumed from the label name alone.
+    'Cloud PC Prerequisite'            = 'Cloud PC missing base license'
+    'Cloud PC Review'                  = 'Low Cloud PC connection activity'
+    'Copilot Security'                 = 'Security Copilot license holder'
+    # E5_CONSOLIDATION fires from TWO 085 branches: priced delta<=0 (non-exceeding
+    # confirmed) AND the price-guard (unpriced -- comparison never computed), so the
+    # subtitle must not assert the comparison's outcome.
+    'E5 Consolidation'                 = 'Add-on stack vs E5 cost review'
+    'Frontline Compliance'             = 'F-series desktop use, licensing violation'
+    # Label matches the predefined 'Inactive Audio Conferencing' tileDefs entry, whose
+    # Desc currently wins by label match at runtime -- keep this aligned with BOTH
+    # emitters (180-E5VoiceShelfware and 250-AudioConfShelfware) so the two can never
+    # disagree if the runtime path ever changes.
+    'Inactive Audio Conferencing'      = 'E5 voice or conferencing unused'
+    'Intune Compliance Gap'            = 'Enrolled device missing Intune license'
+    'Never-Synced Intune Device'       = 'No enrolled device ever connected'
+    'OneDrive Kiosk Warning'           = 'F1/F3 approaching 2 GB OneDrive cap'
+    'Power BI Pro Overlap'             = 'Power BI Pro redundant with E5'
+    'Purview Add-On Review'            = 'Purview add-on, features unused'
+    'Room/Equipment Review'            = 'Non-room SKU on resource mailbox'
+    'Stale Activation'                 = 'Activated but zero usage in period'
+    'Stale Intune Device'              = 'All enrolled devices stopped syncing'
+    'Storage Warning'                  = 'Mailbox or OneDrive nearing limit'
+    'Visio Overlap'                    = 'Visio Plan 1, seeded app available'
 }
 
 $liveCategories = @($rows | ForEach-Object { $_.'Assessment Category' } |
@@ -999,6 +1042,48 @@ foreach ($ch in $copilotHolders) {
     }
 }
 
+# -- Welcome overlay worked-example prices (guide-content-refresh Task 4, Decision D3) --
+# Computed live from M365SkuPricing.csv rather than hardcoded stale figures -- this file
+# is a standalone CSV post-processor (no Initialize-SkuData import), so read the pricing
+# CSV directly, same idiom as $copilotPrices above. EXCHANGESTANDARD = Exchange Online
+# Plan 1, AAD_PREMIUM = Entra ID P1, ATP_ENTERPRISE = Defender for Office 365 P1 -- the
+# three SKUs the worked example is actually about. A missing/unpriced row must never
+# render as a false EUR 0.00 (repo convention) -- $welcomeExPriced tracks whether all
+# three resolved so the markup below can fall back to wording with no figure instead.
+$welcomeExSkus = @('EXCHANGESTANDARD', 'AAD_PREMIUM', 'ATP_ENTERPRISE')
+$welcomeExPrices = @{}
+if (Test-Path "$PSScriptRoot\M365SkuPricing.csv") {
+    foreach ($priceRow in Import-Csv "$PSScriptRoot\M365SkuPricing.csv") {
+        if ($priceRow.SkuPartNumber -in $welcomeExSkus) {
+            $_welcomeExPrice = [decimal]0
+            if ([decimal]::TryParse($priceRow.MonthlyPriceEUR, [System.Globalization.NumberStyles]::Number,
+                [System.Globalization.CultureInfo]::InvariantCulture, [ref]$_welcomeExPrice) -and $_welcomeExPrice -gt 0) {
+                $welcomeExPrices[$priceRow.SkuPartNumber] = $_welcomeExPrice
+            }
+        }
+    }
+}
+$welcomeExPriced = @($welcomeExSkus | Where-Object { $welcomeExPrices.ContainsKey($_) }).Count -eq $welcomeExSkus.Count
+$_welcomeIc = [System.Globalization.CultureInfo]::InvariantCulture
+if ($welcomeExPriced) {
+    $welcomeExoAnnual    = [int][math]::Round($welcomeExPrices['EXCHANGESTANDARD'] * 12, 0)
+    $welcomeEntraMonthly = $welcomeExPrices['AAD_PREMIUM'].ToString('0.00', $_welcomeIc)
+    $welcomeMdoMonthly   = $welcomeExPrices['ATP_ENTERPRISE'].ToString('0.00', $_welcomeIc)
+    $welcomeAddAnnual    = [int][math]::Round(($welcomeExPrices['AAD_PREMIUM'] + $welcomeExPrices['ATP_ENTERPRISE']) * 12, 0)
+    $welcomeExoIntro     = " (&euro;$welcomeExoAnnual/yr)"
+    $welcomeSaveResult   = "&rarr; &minus;&euro;$welcomeExoAnnual/yr saved"
+    $welcomeEntraLine    = "&bull; Add Entra ID P1 (&euro;$welcomeEntraMonthly/mo) for CA<br>"
+    $welcomeMdoLine      = "&bull; Add MDO P1 (&euro;$welcomeMdoMonthly/mo) for Defender<br>"
+    $welcomeCostResult   = "&rarr; +&euro;$welcomeAddAnnual/yr additional cost"
+} else {
+    # Fall back to wording with no figure -- never render a false EUR 0.00 (repo convention).
+    $welcomeExoIntro     = ""
+    $welcomeSaveResult   = "&rarr; License cost saved"
+    $welcomeEntraLine    = "&bull; Add Entra ID P1 for CA<br>"
+    $welcomeMdoLine      = "&bull; Add MDO P1 for Defender<br>"
+    $welcomeCostResult   = "&rarr; Additional compliance cost (exact figure depends on your CSP/EA pricing)"
+}
+
 # Was the Copilot usage report actually measured this run? A failed download makes
 # every holder's per-user usage row absent, which reads identically to genuine zero
 # usage (100-CopilotAdoption.ps1's own $copilotMeasured gate exists for exactly this
@@ -1044,12 +1129,6 @@ $skuInventoryJs = @($skuInvRows | ForEach-Object {
     }
 })
 $jsSkuInventory = To-JsonString $skuInventoryJs
-
-# ── Copilot Adoption tab window label -- derived from the audit's real -ReportPeriod
-# (KEEP-IN-SYNC with OutputWriter.psm1's $cpcPeriodLabel, the established idiom for this
-# exact problem class in this repo) so "Ever used (Nd)" etc. never claims 90d on a
-# non-default run. Falls back to 90d for an unrecognized token, matching that idiom.
-$copilotPeriodLabel = if ($ReportPeriod -match '^[Dd](\d+)$') { "$($Matches[1])d" } else { "90d" }
 
 $jsTopUsers  = To-JsonString $topUsers
 $jsSkuData   = To-JsonString $skuJs
@@ -1321,7 +1400,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 <div class="welcome-overlay" id="welcome-overlay" onclick="if(event.target===this)closeWelcome()">
   <div class="welcome-box">
     <h2>Understanding This Assessment</h2>
-    <p>This assessment presents <strong>options, not decisions</strong>. Every user flagged in the analysis sits at a decision point where one path leads to a cost saving and the other leads to a compliance investment. The financial outcome depends entirely on the decisions your organization makes for each user.</p>
+    <p>This assessment presents <strong>options, not decisions</strong>. Most users flagged in the analysis sit at a decision point where one path leads to a cost saving and the other leads to a compliance investment; a smaller share of findings are purely informational, carrying no savings or compliance cost on either path, and simply flag something worth a closer look. The financial outcome depends entirely on the decisions your organization makes for each user.</p>
     <p>The two headline figures in this report are <strong>not additive</strong>. They represent the outer bounds of a decision matrix:</p>
     <div class="welcome-paths">
       <div class="welcome-path save">
@@ -1347,7 +1426,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 
     <div class="welcome-example">
       <h4>Example: Exchange Online Plan 1 User</h4>
-      <p style="font-size:12px;color:var(--text-dim);margin:0 0 10px">A user holds Exchange Online Plan 1 (&euro;42/yr) and is in scope of Conditional Access and Defender for Office 365 policies, but has neither entitlement assigned.</p>
+      <p style="font-size:12px;color:var(--text-dim);margin:0 0 10px">A user holds Exchange Online Plan 1$welcomeExoIntro and is in scope of Conditional Access and Defender for Office 365 policies, but has neither entitlement assigned.</p>
       <div class="ex-cols">
         <div class="ex-col save">
           <strong>Option A &mdash; Optimize &amp; Save</strong>
@@ -1355,15 +1434,15 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
           &bull; Convert mailbox to Shared Mailbox<br>
           &bull; Remove from MDO &amp; CA scope<br>
           &bull; Disable sign-in if no longer active<br>
-          <div class="ex-result save">&rarr; &minus;&euro;42/yr saved</div>
+          <div class="ex-result save">$welcomeSaveResult</div>
         </div>
         <div class="ex-col cost">
           <strong>Option B &mdash; Remediate &amp; Comply</strong>
           &bull; Keep Exchange Online Plan 1<br>
-          &bull; Add Entra ID P1 (&euro;5.40/mo) for CA<br>
-          &bull; Add MDO P1 (&euro;1.80/mo) for Defender<br>
+          $welcomeEntraLine
+          $welcomeMdoLine
           &bull; User is now fully compliant<br>
-          <div class="ex-result cost">&rarr; +&euro;86/yr additional cost</div>
+          <div class="ex-result cost">$welcomeCostResult</div>
         </div>
       </div>
     </div>
@@ -1402,7 +1481,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
       <div class="sub">$kpiSavingsPct% of annual spend</div>
     </div>
 $(if ($kpiCompCost -gt 0) {
-    "    <div class=`"kpi`" title=`"Cost to close compliance gaps (CA P1, MDO P1, PIM P2) for users covered by security policies but missing the required license entitlement.&#10;&#10;This figure is not additive with savings — see the Decision Framework guide for details.`">
+    "    <div class=`"kpi`" title=`"Cost to close compliance gaps (CA P1, MDO P1, PIM P2) for users covered by security policies but missing the required license entitlement.&#10;&#10;This figure is not additive with savings — see the How It Works guide for details.`">
       <div class=`"label`">Potential Compliance Costs</div>
       <div class=`"value`" style=`"color:var(--p-peach)`">&euro;$([string]::Format('{0:N0}', $kpiCompCost))/yr</div>
       <div class=`"sub`">across $kpiCompUsers user$(if ($kpiCompUsers -ne 1) {'s'})</div>
@@ -1589,6 +1668,7 @@ const ALL_CATS  = $jsAllCats;
 const SUB_ALERTS = $jsSubAlerts;
 const SKU_INVENTORY = $jsSkuInventory;
 const COPILOT_PERIOD_LABEL = '$copilotPeriodLabel';
+const USAGE_PERIOD_TEXT = '$usagePeriodText';
 const DEPTS      = $jsDepts;
 const COPILOT_ROI = $jsCopilotRoi;
 const CP_HOLDERS  = $jsCpHolders;
@@ -1744,7 +1824,7 @@ function renderSubAlerts() {
     ? `${warnAlerts.length} SKU(s) require attention`
     : 'no subscriptions require attention';
   const infoBlock = infoAlerts.length
-    ? `<div style="margin-top:14px"><div style="font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Upcoming auto-renewals (${infoAlerts.length}) -- plan seat reductions before these dates</div>${infoRows}</div>`
+    ? `<div style="margin-top:14px"><div style="font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Upcoming auto-renewals (${infoAlerts.length}) -- consider planning seat reductions before these dates</div>${infoRows}</div>`
     : '';
   box.innerHTML = `<div class="card" style="margin-bottom:20px">
     <h3 style="color:var(--p-pink)">Subscription Alerts <span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">${headerNote}</span></h3>
@@ -2054,9 +2134,12 @@ function trendSeriesFor(appKey) {
   return COPILOT_TREND.map(d => Number(d[appKey]) || 0);
 }
 
-// ── Zone 2: promoted 90-day trend (always visible; the deep-dive modal below is
-// opt-in detail, not the only way to see the chart -- this reverses PR #69's
-// "hide the chart behind a per-app tile click" decision per explicit request) ──
+// ── Zone 2: promoted daily-active trend, real -ReportPeriod window (always visible;
+// the deep-dive modal below is opt-in detail, not the only way to see the chart --
+// this reverses PR #69's "hide the chart behind a per-app tile click" decision per
+// explicit request). Get-CopilotAdoptionTrend genuinely threads -ReportPeriod into
+// the Graph call (period='$ReportPeriod'), so the heading uses COPILOT_PERIOD_LABEL,
+// not a hardcoded "90-day" claim (guide-refresh Task 5 verification) ──
 function renderCopilotTrendChart() {
   const box = document.getElementById('copilot-trend-section');
   if (!box) return;
@@ -2124,10 +2207,10 @@ function renderCopilotTrendChart() {
 
   const idle = Math.max(0, enabledNow - Math.round(avgLast));
   const idleCallout = '<div class="cp-idle-callout"><b>' + enabledNow + '</b> owned &middot; <b>' + Math.round(avgLast) + '</b> used on a typical day &middot; <b>~' + idle + '</b> idle'
-    + '<span class="cp-idle-link" onclick="showCopilotTrendModal(\'ALL\')" data-tip="See the full 90-day history, including the enabled-seat ceiling drawn to scale">Full history &amp; per-app breakdown &rarr;</span></div>';
+    + '<span class="cp-idle-link" onclick="showCopilotTrendModal(\'ALL\')" data-tip="See the full ' + COPILOT_PERIOD_LABEL + ' history, including the enabled-seat ceiling drawn to scale">Full history &amp; per-app breakdown &rarr;</span></div>';
 
   box.innerHTML = '<div class="card">'
-    + '<h3>Daily Active Users &mdash; 90-day trend'
+    + '<h3>Daily Active Users &mdash; ' + COPILOT_PERIOD_LABEL + ' trend'
     + '<span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + firstDate + ' &rarr; ' + lastDate + ' &bull; ' + n + ' day(s)</span></h3>'
     + '<div class="cp-eyebrow" style="margin:8px 0 4px">Bold line = 7-day average &middot; faint line = raw daily &middot; shaded columns = weekends</div>'
     + idleCallout
@@ -3188,9 +3271,9 @@ function showTileGuide() {
   const tierColor = {1:'#3ddad7', 2:'#8b7ed8', 3:'#ff9f80'};
   const tierSymbol = {1:'\u2702\uFE0F', 2:'\u2696\uFE0F', 3:'\u26A0\uFE0F'};
   const tierAction = {
-    1:'Review for license removal or reassignment \u2014 full cost potentially reclaimable',
-    2:'Downgrade, swap, or consolidate \u2014 Potential partial savings',
-    3:'Add entitlement or consider excluding from policies'
+    1:'Review whether the license is still needed -- the full annual cost may be reclaimable',
+    2:'Consider a downgrade, swap, or consolidation -- partial savings may apply',
+    3:'Review the gap -- closing it may require an added entitlement, or the account may be a candidate for exclusion from policy scope'
   };
   const actionMap = {
     'Unassigned Licenses':'Purchased seats not assigned to any user. Review whether they cover planned onboarding or a seasonal buffer; otherwise consider reducing the seat count at the next renewal -- annual subscriptions can usually only be trued down at renewal, so note the renewal date in the Subscription Alerts panel.',
@@ -3201,23 +3284,24 @@ function showTileGuide() {
     'Onboarding Watch':'New account (30-59 days old) that has not signed in yet -- likely onboarding lag, not license waste. Check with the provisioning owner whether the rollout is on track; a stalled batch can often be trued down before the seats age into shelfware. Accounts under 30 days are not flagged at all; at 60+ days the account gets the full Never Signed In assessment.',
     'Zero M365 Usage':'Licensed but no workload activity detected. Review whether the account is still in use.',
     'Admin Review':'Admin accounts typically require only identity and security SKUs, not full productivity suites.',
-    'Shared Mailbox':'Shared mailboxes under 50 GB do not require a user license unless MDO policy coverage is needed.',
-    'Shared Mailbox Candidate':'Licensed user mailbox showing the shape of a group/distribution endpoint (zero outbound, inbound only, no interactive sign-in). Converting to a SharedMailbox makes it free under 50 GB; if the mailbox is in MDO scope, retain a standalone Defender for Office 365 P1 add-on so policies stay enforceable.',
+    'Shared Mailbox':'Shared mailboxes under 50 GB typically do not need a paid license, unless Defender for Office 365 policy coverage is needed -- in that case a standalone Defender for Office 365 P1 add-on may keep the protection at a lower cost.',
+    'Shared Mailbox Candidate':'Licensed mailbox showing the shape of a group/distribution endpoint (zero outbound, meaningful inbound, no interactive sign-in). Converting to a shared mailbox is free under 50 GB; when the mailbox has an active archive or is at/over the 50 GB unlicensed cap, conversion is blocked and the license must be retained instead -- and if the mailbox is in MDO policy scope, a standalone Defender for Office 365 P1 add-on keeps policies enforceable after conversion.',
+    'Shared Mailbox (Retain)':'Shared mailbox must keep its license -- its size is unknown, it is over the 50 GB unlicensed cap, or it has an active in-place archive. An over-50 GB shared mailbox requires Exchange Online Plan 2 or an E3/E5 suite (Plan 1 plus Archiving does not raise the 50 GB primary cap); an archive-only case can be maintained with Plan 2 or Plan 1 plus the Archiving add-on. No savings are booked here; review size, hold, and archive status before assuming the license can be removed.',
     'Device Account Review':'Device-managed account holding only device-class licenses (e.g. per-device Intune, Defender for Endpoint). The device itself is enrolled (phone, tablet, kiosk, or shared device); the account authenticates via the enrolled device rather than as an interactive user. Typical path is to scope-exclude from CA/MDO policies (which cannot enforce on non-interactive accounts) rather than buying P1/MDO add-ons.',
     'Guest w/ Paid Licenses':'Guests are typically covered for basic access, but paid licenses or metered charges may be required depending on their activity. Guests accessing Power Platform services must be explicitly licensed.',
-    'Automation Accounts':'Non-interactive sign-in pattern detected. Review whether a Workload Identity would be more appropriate.',
-    'Dormant Admin Accounts':'Represents both unused license spend and a potential security exposure.',
-    'Dormant Cloud PC':'Zero connected hours in 90 days. Review whether the Cloud PC assignment is still needed.',
-    'Cloud PC Review':'Minimal usage detected. User is active in M365 but may not require the Cloud PC.',
+    'Automation Accounts':'Sign-in log evidence (steady non-interactive traffic, a narrow application set, no device-bound sign-ins) points to an automation or service account rather than a human user -- guarded against real Teams calls, private chats, or organized meetings, which override the automation reading. Review the account purpose and consider converting to a dedicated Workload Identity; when the sign-in log itself was unavailable this run, the finding falls back to a weaker UPN-pattern or activity-based signal instead.',
+    'Dormant Admin Accounts':'Admin account has not signed in interactively beyond the inactivity threshold. Represents both unused license spend and a security exposure -- review whether removing the admin role or the license is appropriate.',
+    'Dormant Cloud PC':'Zero connected hours in the Cloud PC connection report\'s recent window (the report is not scoped to a fixed day count). Review whether the Cloud PC assignment is still needed, or whether reassigning it to an active user makes more sense.',
+    'Cloud PC Review':'Low or no Cloud PC connection hours detected, though the user may be active in other M365 services. Consider whether downsizing to a smaller configuration in the same Cloud PC family, or reassigning the license, fits the usage pattern.',
     'Unused Add-Ons':'No activation detected for this add-on. Review whether the license is still required.',
     'Add-On Usage Review':'Web-only activity detected. Verify whether the desktop-tier license is justified.',
     'Right-Sizing Opportunities':'User only uses web and mobile apps. A lighter SKU may provide the same functionality.',
-    'Copilot Reclaim':'No Copilot or M365 activity detected. The license can potentially be reassigned to an active user.',
+    'Copilot Reclaim':'Zero Copilot activity and zero M365 workload activity detected -- the license may be worth reallocating to a more active user. When the Copilot usage report was unavailable this run, the finding demotes to Review since Copilot activity specifically could not be measured, even though workload activity was confirmed zero.',
     'Expensive Cold Storage':'License retained only for archive or litigation hold with no user activity. A lower-cost SKU may be sufficient to maintain the hold.',
     'Background Sync Only':'Zero interactive M365 activity (no emails, chats, or files viewed) but OneDrive sync is running in the background. This usually indicates an abandoned, powered-on device. Review device status before removing the license.',
     'Duplicate Coverage':'Standalone license already covered by a parent suite. The standalone may be redundant.',
     'Duplicate Review':'A potential license overlap was detected but requires manual verification to confirm whether both assignments are needed.',
-    'Duplicate Assignment':'Same SKU assigned via both direct and group-based licensing. Only one seat is consumed, but the double assignment may cause confusion when managing licenses.',
+    'Duplicate Assignment':'License is assigned in more than one way -- either the same SKU held both directly and via group, or a standalone SKU already covered by an assigned suite. Only one is consumed at cost, but simplifying the assignment reduces confusion when managing licenses.',
     'Standalone Licenses':'Individual product licenses (e.g., Exchange, SharePoint) that could be consolidated into a suite (e.g., M365 E3) for better value or simpler management.',
     'Inactive Teams Entitlement':'Suite bundles Teams but zero Teams activity detected. A "Without Teams" variant may reduce cost.',
     'Inactive Audio Conferencing':'No calling or conferencing usage detected. The "No Audio Conferencing" variant is lower cost.',
@@ -3248,13 +3332,13 @@ function showTileGuide() {
     'Compliance Posture Review':'E5 compliance entitlement (Purview DLP, eDiscovery, Insider Risk) is available but either not deployed, only covering E3-level workloads, or scoped to specific groups. Users not found in any scoped DLP policy may not need the E5 compliance premium. Users who ARE in scope show which policies and workloads apply.',
     'Never Activated':'License was assigned but no app activations have been recorded on any platform (desktop, web, mobile). Verify the user has installed and signed into the required applications.',
     'Overlapping License':'Standalone license is redundant with an assigned suite, or the same SKU is assigned via both direct and group-based licensing. Review whether the overlap is intentional.',
-    'Viral Cleanup':'Self-service or exploratory SKU (Teams Exploratory, Power Apps Viral, Flow Viral) assigned alongside a paid suite. May cause provisioning conflicts and should be removed.',
+    'Viral Cleanup':'Self-service or exploratory SKU (Teams Exploratory, Power Apps Viral, Flow Viral) assigned alongside a paid suite. These free SKUs can conflict with the paid service plans during provisioning -- consider whether removing the viral assignment is appropriate. There is no cost impact either way.',
     'Shared Mailbox Gap':'Unlicensed shared mailbox targeted by Conditional Access or Defender for Office 365 policies. Either assign the required entitlement (Entra P1, MDO P1) or exclude the mailbox from policy scope.',
     // Auto-tile categories (label = Recommendation.Category emitted by the scenario)
     'Archive Waste':'Exchange Online Archiving add-on either redundant (suite already provides a 50 GB archive), assigned without an archive mailbox provisioned, or over-licensed for the actual archive size. Review whether the add-on is still required.',
     'Business Premium Review':'Business Premium adds Intune device management, Entra ID P1, and Defender for Business over Business Standard. If no Intune enrollment or Conditional Access policy is in place, those premium features are unused. Verify before downgrading.',
     'Copilot Adoption':'Copilot license assigned. Review prerequisites (qualifying base license), actual usage signals (Word/Excel/Teams/Outlook), and any overlap with other AI add-ons (e.g., Teams Premium AI, Copilot Studio).',
-    'Defender Overlap':'Standalone Defender add-on (MDO P1/P2, MDE, Cloud Apps, or Identity) assigned to a user who already holds an E5 suite. The suite already includes equivalent capability — the standalone is redundant.',
+    'Defender Overlap':'Standalone Defender add-on (MDO P1/P2, MDE, Cloud Apps, or Identity) assigned to a user who already holds an E5 suite. The suite already includes equivalent capability -- the standalone is redundant.',
     'E3 to E1 Review':'E3 user with web/mobile-only app activity and a small mailbox. Office 365 E1 may provide equivalent functionality at a lower price (no desktop apps, 50 GB mailbox).',
     'Exchange Kiosk Candidate':'User holds Exchange Online Plan 1 but only uses Outlook on the Web with a small mailbox. Exchange Online Kiosk (2 GB) may match the actual usage at a lower cost.',
     'Exchange Shelfware':'Standalone Exchange Online plan assigned but zero email activity in the reporting period. Verify whether the mailbox is still in use.',
@@ -3264,16 +3348,60 @@ function showTileGuide() {
     'Forwarding Mailbox':'Mailbox is configured to forward inbound mail externally with little or no direct user activity. A Mail Contact or shared mailbox may be a more appropriate fit, depending on the use case.',
     'Frankenstein Suite':'F-series license stacked with enough add-ons that the combined cost exceeds an E3 (or Business Basic + Apps exceeds Business Standard) suite. Consolidating into the bundled suite may be cheaper.',
     'Intune Shelfware':'Intune entitlement is part of the user licensing but no enrolled devices were found. Either enroll the device(s), or move to a SKU without Intune.',
-    'Intune Suite Overlap':'Intune Suite add-on alongside a suite that now bundles most of its components (Microsoft summer 2026 packaging update: Plan 2, Remote Help, and Advanced Analytics in M365 E3/E5 and EMS; additionally EPM, Cloud PKI, and Enterprise App Management in M365 E5). Next to M365 E5 only Microsoft Tunnel for MAM stays unique — verify Tunnel is not deployed before removing. Next to E3/EMS the add-on still provides real unique capabilities; review actual use.',
+    'Intune Suite Overlap':'Intune Suite add-on alongside a suite that now bundles most of its components (Microsoft summer 2026 packaging update: Plan 2, Remote Help, and Advanced Analytics in M365 E3/E5 and EMS; additionally EPM, Cloud PKI, and Enterprise App Management in M365 E5). Next to M365 E5 only Microsoft Tunnel for MAM stays unique -- verify Tunnel is not deployed before removing. Next to E3/EMS the add-on still provides real unique capabilities; review actual use.',
     'License Arbitrage':'User holds an Enterprise SKU (E1, E3, Apps Enterprise) at a tenant size where the Business-family equivalent is still available (combined eligible seats under 250). Switching family may reduce per-seat cost while delivering equivalent functionality.',
     'OneDrive Kiosk Risk':'F1/F3 user is approaching the 2 GB OneDrive Kiosk ceiling. Sync stops at the limit. Upgrading the user, or migrating files to a shared SharePoint location, may prevent data loss.',
-    'Power BI Review':'User holds both Power BI Premium Per User (PPU) and Power BI Pro. PPU is a superset of Pro — the Pro assignment is redundant unless intentionally retained for a specific licensing scenario.',
+    'Power BI Review':'User holds both Power BI Premium Per User (PPU) and Power BI Pro. PPU is a superset of Pro -- the Pro assignment is redundant unless intentionally retained for a specific licensing scenario.',
     'SharePoint Underutilization':'E3/E5 user with no SharePoint activity in the reporting period. Verify whether the SharePoint entitlement is actually required for this user.',
     'Stale App Activation':'Office apps were activated long ago but no current usage was detected. Review whether the desktop entitlement is still needed, or whether the user has moved off the device.',
     'Unlicensed Data Risk':'Account is unlicensed but still has a mailbox and/or OneDrive with data. Microsoft purges unlicensed mailboxes after 30 days. Either re-license, convert to an Inactive Mailbox (requires Litigation Hold + qualifying license at the time of conversion), or accept the data loss timeline.',
-    'Usage Observation':'Per-workload observation on a user with standalone (non-suite) licensing. Examples: low Exchange or Teams volume, web/mobile-only, no app client detected. Informational — no automated savings, but worth a manual sanity check.',
-    'Teams Standalone Shelfware':'Standalone Microsoft Teams SKU with zero Teams activity in the reporting period. The SKU also bundles an Exchange Online Kiosk mailbox, Office for the Web, and OneDrive — verify those are unused too before reclaiming; if any is active, only a partial (Review) finding applies.',
-    'Duplicate Person Review':'Display name matches another licensed account in the tenant. Common names can coincidentally match, so verify before acting — but this can also indicate a rehire, name change, or a leftover account from a role transition worth consolidating.'
+    'Usage Observation':'Per-workload observation on a user with standalone (non-suite) licensing. Examples: low Exchange or Teams volume, web/mobile-only, no app client detected. Informational -- no automated savings, but worth a manual sanity check.',
+    'Teams Standalone Shelfware':'Standalone Microsoft Teams SKU with zero Teams activity in the reporting period. The SKU also bundles an Exchange Online Kiosk mailbox, Office for the Web, and OneDrive -- verify those are unused too before reclaiming; if any is active, only a partial (Review) finding applies.',
+    'Duplicate Person Review':'Display name matches another licensed account in the tenant. Common names can coincidentally match, so verify before acting -- but this can also indicate a rehire, name change, or a leftover account from a role transition worth consolidating.',
+    // New entries added for coverage completion (guide-content-refresh, 2026-07)
+    'AI Add-On Overlap':'Teams Premium and Microsoft 365 Copilot are both assigned, and the user organized zero meetings in the reporting period -- Copilot already includes Teams Intelligent Recap, and none of the Premium meeting-organizer features (webinar tools, custom branding) were used. Consider whether the Teams Premium add-on is still needed.',
+    'App Arbitrage':'User holds Apps for Enterprise while the tenant still has spare Business-tier seat capacity. Apps for Business covers the same core desktop applications at a lower price, though Shared Computer Activation and a few advanced features differ -- review whether those are relied on before switching.',
+    'Bundle Consolidation':'A la carte Office 365 or Microsoft 365, EMS, and Windows Enterprise licenses are assigned separately and together cost more than the equivalent unified E3 or E5 bundle. Consolidating into one suite may be worth considering -- any other paid license this user holds is priced separately and named in the assessment.',
+    'Business Downgrade':'Business Standard user shows no desktop Office app usage in the reporting period (web and mobile only). A downgrade to Business Basic may be worth considering -- verify Teams desktop usage separately, since Office app usage alone does not cover it.',
+    'Business Premium Inversion':'Business Standard plus standalone Intune, Entra ID P1, or Defender for Business add-ons together cost more than Microsoft 365 Business Premium, which bundles all three natively. Consolidating to Business Premium may reduce cost -- any higher-tier E5-grade security or compliance add-on held alongside remains separate and is not absorbed by this consolidation.',
+    'Calling Plan Review':'User holds a Microsoft Calling Plan but recorded zero PSTN calls (or, when PSTN call data was unavailable, zero Teams VoIP/video calls as a fallback proxy) in the reporting window. Review whether the calling plan is still needed before removing it.',
+    'Cloud PC Prerequisite':'Windows 365 Enterprise is assigned, but the license stack is missing one or more required prerequisites (Windows 10/11 Enterprise, Microsoft Intune, Entra ID P1). A qualifying bundle (M365 E3, E5, F3, or Business Premium) covers all three, or the missing standalone license(s) can be added individually.',
+    'Compliance Coverage Review':'User has Defender for Office 365 or Defender for Endpoint coverage but no advanced Purview compliance capabilities (DLP, Information Protection, eDiscovery Premium, Insider Risk). Consider whether Purview add-ons, or an E5 upgrade for the E5-exclusive workloads, fit the data-handling requirements of this user.',
+    'Copilot Active':'Microsoft 365 Copilot license shows activity in at least one app (Teams, Word, Excel, PowerPoint, Outlook, OneNote, Loop, or Chat) in the reporting period. Informational -- monitor adoption depth across more apps to gauge return on the license.',
+    'Copilot Prerequisite':'Microsoft 365 Copilot is assigned but no qualifying base license (a paid M365 or O365 plan, Business tier, Education plan, Apps, or standalone Exchange/SharePoint/Teams license) was detected. Consider assigning a qualifying base license, or reallocating the Copilot license to a user who has one.',
+    'Copilot Security':'Microsoft Security Copilot is assigned -- a SOC/security-analyst tool billed by Security Compute Units, not a per-user productivity license. Review whether this user actively uses Defender or Sentinel investigations; from August 2026 Microsoft 365 E5 includes Security Copilot natively, so a co-held E5 may make the standalone assignment worth reviewing.',
+    'Defender Coverage Review':'User holds two or more standalone Defender add-ons (Endpoint, Office 365, Identity, or Cloud Apps) that a consolidated Defender Suite for the same base license (E3, Business Premium, or F1/F3) would cover at a lower combined cost. Consolidating may be worth considering -- only fires when there is a real, positive cost difference.',
+    'E1 to Business Basic':'User holds Office 365 E1 while the tenant is under the 300-seat Business-family cap. Microsoft 365 Business Basic offers equivalent web and mobile capabilities at a lower price -- consider switching.',
+    'E3 to Business Premium':'User holds Microsoft 365 E3, uses desktop apps, and the tenant has spare Business-tier seat capacity with a mailbox well within Business Premium capacity. Business Premium includes the same core desktop applications and adds Defender for Business at a lower price, though SharePoint drops from Plan 2 to Plan 1 and a few Intune capabilities added to E3 in 2026 are not included -- review before switching.',
+    'E5 Consolidation':'Either the add-on stack was confirmed not to exceed the E5 price, or pricing for one side of the comparison was unavailable and the delta could not be computed. No savings are booked -- consider whether consolidating to a single E5 SKU is worth it for simpler assignment and reduced duplicate-coverage risk.',
+    'Entra P2 Downgrade':'Standalone Entra ID P2 is assigned to a non-admin user with no PIM eligibility and no Risk-Based Conditional Access scope. A downgrade to Entra ID P1 may be worth considering -- verify no other admin or PIM dependency exists first.',
+    'Entra Suite Overlap':'User holds a combination of Entra ID P2, Entra ID Governance, and/or Entra Suite that overlaps or could consolidate into a single Entra Suite license (or its Step-Up add-on when the current P2 is the only Entra ID P1 source). Review whether consolidating reduces the combined cost.',
+    'EXO Plan 2 Review':'Exchange Online Plan 2 is assigned; either mailbox and activity data confirm it is well under the 50 GB Plan 1 limit with no hold or archive, or that data was unavailable this run and needs manual review. A downgrade to Plan 1 may be worth considering.',
+    'External Sharing Review':'User shared more than 25 files externally (OneDrive and SharePoint combined) in the reporting period without any Purview compliance capability (DLP, Information Protection) detected. If this volume or data sensitivity warrants compliance controls, adding Purview add-ons may be appropriate.',
+    'Frontline Add-On Stacking':'F-series base license plus add-ons together cost as much as or more than a full M365 E3 or Business Premium suite. Upgrading to the bundled suite -- which also removes F-series storage and screen-size restrictions -- may be worth considering; any add-on not covered by the target suite is named separately since it remains a cost on top of it.',
+    'Frontline Compliance':'F-series (F1/F3) user shows desktop Office activations on Windows or Mac. F-series licenses only entitle web and mobile apps -- desktop use requires E3, E5, Business Standard/Premium, or a standalone Apps license. Review whether the F-series assignment is still appropriate for this user.',
+    'Frontline Review':'Premium suite (E3/E5/Business Premium) user shows only web and mobile activity, with no active archive, multi-device Office activation, or Cloud PC dependency blocking the move. A Frontline (F1/F3) license may cover the same usage at a lower cost -- when a blocker is present instead, the assessment names it and no downgrade is proposed.',
+    'Inactive Hold':'Disabled account is on litigation hold. Removing the license alone is not safe -- it starts a 30-day grace period after which mailbox content is permanently deleted. On a qualifying Enterprise, Education, or Government subscription, deleting the account while the hold remains active converts the mailbox to a no-cost Inactive Mailbox; confirm the entitlement and obtain legal or records-owner approval before proceeding.',
+    'Intune Compliance Gap':'Devices are enrolled in Intune for this user, but no assigned license carries an Intune entitlement. Consider adding an Intune-bearing license, or review whether the enrollment is still needed -- enrolled devices without entitlement are a licensing compliance exposure, not a savings opportunity.',
+    'Intune Review':'Standalone Intune or EMS license is assigned but zero devices are enrolled for this user. If the license is a suite (EMS or EMS E5), removing it also drops its bundled identity and information-protection workloads -- review whether those are still needed before reclaiming; a per-device Intune license with no enrolled device is a more straightforward candidate.',
+    'Legacy Service Account':'Account shows email activity via legacy POP3, IMAP4, or SMTP protocols only -- no Outlook Desktop, web, or mobile client in use. A lower-cost Exchange plan (Plan 1, or Kiosk when POP-only) may be a better fit; review litigation hold, archive, and mailbox size first, since not every target supports all three.',
+    'Never-Synced Intune Device':'Every device enrolled to this account under a per-device Intune license was provisioned but has never connected since enrollment -- typically a failed delivery or a stuck enrollment. Consider reclaiming the per-device license or investigating why the device never checked in.',
+    'OneDrive Kiosk Warning':'Frontline (F1/F3) user is approaching or has reached the 2 GB OneDrive Kiosk storage ceiling. Sync stops once the limit is reached, though existing data is preserved -- restoring a license with OneDrive Plan 1 (1 TB), or migrating files to a shared location, may be worth considering.',
+    'Over-Licensed Archive':'Exchange Online Archiving add-on is assigned to a small mailbox with no archive actually provisioned. On a Plan 1-tier mailbox, this add-on is also what authorizes litigation or in-place hold -- confirm no hold applies before treating it as reclaimable; when Exchange Online data was not collected this run, hold status is unverified and the savings figure stays conditional.',
+    'PBI PPU Overlap':'User holds the full Power BI Premium Per User SKU alongside Power BI Pro obtained separately or through a suite -- PPU is a superset of Pro. Swapping to the cheaper PPU Add-On (which layers Premium features on top of an included Pro), or removing the redundant Pro, may be worth considering; verify how the license was assigned before changing it.',
+    'Power BI Pro Overlap':'Standalone Power BI Pro is assigned alongside an E5 suite that already includes Power BI Pro natively. The standalone license appears redundant and may be a candidate for removal.',
+    'Power BI Pro Review':'User holds Power BI Pro (or Premium Per User) in a tenant with Power BI Premium capacity. Report viewers can use the Free license on capacity-backed workspaces, but creators, publishers, and PPU-type workspace users still need Pro or PPU -- review the role this user plays before deciding whether the license is required.',
+    'Purview Add-On Review':'Purview Suite for Business (or a Business Premium security add-on) is assigned; whether it earns its cost depends on whether DLP, sensitivity labels, or retention policies are actually deployed tenant-wide -- confirmed-unused, partially measured, and unmeasured runs are each called out separately, since a failed data collection must not be read as a confirmed zero.',
+    'Redundant Archive':'Mailbox has both Exchange Online Plan 2 and a standalone Exchange Online Archiving add-on. Plan 2 already includes an auto-expanding archive natively (1.5 TB for user mailboxes), so the standalone add-on may be removable.',
+    'Room/Equipment Review':'Room or equipment resource account carries a license other than what a Teams Rooms device or PSTN calling add-on requires. Booking-only resources need no license at all; a Teams Rooms Basic/Pro license applies only when a Teams Rooms device signs in -- review whether the held license(s) match the actual resource type.',
+    'Security Gap':'Business Basic or Standard user has no endpoint or email threat protection at all (no Defender for Business, no MDO P1). Options include upgrading to Business Premium, or adding standalone Defender for Business and MDO P1 separately -- Business Premium is the required base for the higher-tier Defender Suite for Business Premium add-on.',
+    'Seeded Visio Overlap':'Visio Plan 1 is assigned alongside a Microsoft 365 or Office 365 suite that already seeds the Visio-in-Microsoft-365 web app. Low SharePoint activity suggests the standalone plan may be unused, though actual Visio usage (including diagrams saved to OneDrive) is not captured by the reports this tool collects -- confirm via the Visio activity report before removing.',
+    'Stale Activation':'M365 Apps is activated on one or more devices, but shows zero app usage in the reporting period. The activations may be on devices no longer in active use -- when the user remains active elsewhere (email, Teams, OneDrive, SharePoint), that points to stale device activations rather than an unused account.',
+    'Stale Intune Device':'No enrolled Intune device on this account has synced within the past 90 days -- some may never have connected at all. Consider whether the devices are still in service -- retiring stale enrollments can free per-device Intune licenses and keeps the compliance picture accurate. Verify with the device owner before retiring anything.',
+    'Storage Warning':'Mailbox or OneDrive storage is approaching or has reached its plan ceiling (50/100 GB for Exchange Plan 1/2, 2 GB for Kiosk, 1 TB default for OneDrive). Mail flow or sync stops at the limit -- archiving, upgrading to a higher-tier plan, or raising the tenant OneDrive storage limit may be worth considering, depending on which ceiling applies.',
+    'Teams Phone Review':'Teams Phone Standard is assigned but no Microsoft Calling Plan was detected. This is expected if the user relies on Direct Routing, Operator Connect, or Teams Phone Mobile -- when the tenant PSTN call log also shows no calls for this user, review with the Teams administrator whether a phone route is actually configured.',
+    'Teams Phone Right-Sizing':'Shared mailbox or room/equipment account holds Teams Phone Standard. A shared mailbox can typically move to the lower-cost Teams Shared Devices license; a Teams Rooms device is not eligible for that swap (Teams Shared Devices is unsupported on Rooms hardware) and should instead be reviewed against Teams Rooms Basic or Pro licensing.',
+    'Visio Overlap':'Visio Plan 1 assigned to a user on a suite that already provides the seeded Visio web app, with low measured SharePoint activity. Review whether the standalone desktop-capable plan is still needed, keeping in mind that Visio usage saved to OneDrive is not visible to the reports this tool collects.'
   };
   let html = '<div style="width:100%;text-align:left">';
   html += '<h2 style="color:var(--p-teal);margin-bottom:4px">Assessment Guide</h2>';
@@ -3317,10 +3445,10 @@ function showTileGuide() {
   html += '<div style="margin-top:24px;padding-top:16px;border-top:1px solid var(--overlay-med)">';
   html += '<h3 style="color:var(--text-dim);font-size:14px;margin-bottom:8px">\uD83D\uDCCA Workload Usage Matrix</h3>';
   html += '<table style="width:100%;border-collapse:collapse;font-size:13px">';
-  html += '<tr><td style="padding:4px 8px;width:120px"><span style="display:inline-block;background:rgba(61,218,215,.45);color:var(--p-teal);border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">High</span></td><td style="padding:4px 8px;color:#999">Provisioned and actively used with high intensity in the last 90 days.</td></tr>';
+  html += '<tr><td style="padding:4px 8px;width:120px"><span style="display:inline-block;background:rgba(61,218,215,.45);color:var(--p-teal);border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">High</span></td><td style="padding:4px 8px;color:#999">Provisioned and actively used with high intensity ' + USAGE_PERIOD_TEXT + '.</td></tr>';
   html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(61,218,215,.22);color:var(--p-teal);border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Medium</span></td><td style="padding:4px 8px;color:#999">Provisioned and used, but with moderate activity levels.</td></tr>';
   html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(255,209,102,.25);color:#ffd166;border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Low</span></td><td style="padding:4px 8px;color:#999">Provisioned with minimal activity detected. Review whether the workload is still needed.</td></tr>';
-  html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(239,110,167,.25);color:#ef6ea7;border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Unused</span></td><td style="padding:4px 8px;color:#999">Provisioned but zero activity in the last 90 days. License cost with no usage.</td></tr>';
+  html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(239,110,167,.25);color:#ef6ea7;border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Unused</span></td><td style="padding:4px 8px;color:#999">Provisioned but zero activity ' + USAGE_PERIOD_TEXT + '. License cost with no usage.</td></tr>';
   html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:var(--overlay-soft);color:var(--text-dim);border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">N/A</span></td><td style="padding:4px 8px;color:#999">Workload not provisioned for this user.</td></tr>';
   html += '</table></div>';
   html += '</div>';
