@@ -594,7 +594,23 @@ App registration\
 
 ## Version
 
-Current: **v0.9.66**
+Current: **v0.9.68**
+
+### v0.9.68 — Idle add-ons on retained shared mailboxes; MDE P2 joins the E5 comparison
+
+- Shared mailboxes whose base license must stay in place (litigation hold, mailbox
+  size, or an active archive) are no longer skipped by the non-human add-on check:
+  an idle user-interactive add-on (Copilot, Visio, Project, or a Power BI license)
+  on such a mailbox is now surfaced as an independent reclaim candidate, with the
+  assessment stating explicitly that retaining the mailbox does not require the
+  add-on. Shared mailboxes already assessed for whole-account removal are still
+  left to that assessment (no double-counting).
+- The E3-to-E5 suite-inversion comparison now counts a standalone Microsoft
+  Defender for Endpoint P2 license toward the add-on total for Microsoft 365
+  family targets (Microsoft 365 E5 includes the same protection), instead of
+  only noting it as contained. Office 365 family targets are unaffected. The
+  Business-family downgrade checks recognize the same license spelling, so its
+  holders are consistently excluded from those downgrade suggestions.
 
 ### v0.9.66 — Honest data-provenance wording; one source of truth for shared checks
 

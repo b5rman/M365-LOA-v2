@@ -111,7 +111,7 @@
         # D3 item 3: only appended when a retain-family prior (Savings=0 HOLD/RETAIN) exists --
         # no such prior means this account's shared-mailbox status was never separately
         # assessed for retention, so the sentence would have nothing to refer back to.
-        $retainDisclosure = if ($retainOnlyPrior) { " The mailbox's own license must be retained per its separate assessment -- retaining it does not require this add-on, which is independently reclaimable." } else { "" }
+        $retainDisclosure = if ($retainOnlyPrior) { ". The mailbox's own license must be retained per its separate assessment -- retaining it does not require this add-on, which is independently reclaimable." } else { "" }
 
         # High-confidence leg first (added before the hedged PBI leg) so a mixed finding's
         # top-line/primary rec reflects the more certain claim. Both recs are explicitly

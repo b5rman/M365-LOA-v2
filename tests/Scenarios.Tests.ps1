@@ -9093,6 +9093,30 @@ Describe 'Scenario evaluation -- 190-Arbitrage extended' {
         $rec.Text | Should -Match "Business Premium's mailbox capacity"
     }
 
+    It 'Task C2 (D4, M-5 final-review fix): E3_TO_BP does NOT fire for an M365 E3 holder co-holding MDATP_XPLAT (mirrors the E1_TO_BASIC guard -- same $e5AddOns read at 190-Arbitrage.ps1:152)' {
+        # M-5 (final whole-branch review): the E1_TO_BASIC guard test (line ~6587) pinned
+        # D4's MDATP_XPLAT addition to Helpers.psm1's shared E5AddOns list, but E3_TO_BP
+        # reads the identical $enterpriseAddOnsE3 = @($ctx.SkuList | Where-Object { $_ -in
+        # $e5AddOns }) gate (190-Arbitrage.ps1:152) with no test of its own. Confirmed via
+        # source read: MDATP_XPLAT is in the shared E5AddOns list (Helpers.psm1:1505), so a
+        # co-held MDATP_XPLAT makes $enterpriseAddOnsE3.Count -gt 0 and the branch's own
+        # `-eq 0` gate (line 159) suppresses E3_TO_BP the same way it already does for
+        # WIN_DEF_ATP/DEFENDER_ENDPOINT_P2. Removing MDATP_XPLAT from SkuList reproduces the
+        # sibling "Fires E3_TO_BP..." test above -- ad-hoc-probed to confirm the rec fires
+        # without it, before adding it here to prove the guard is what suppresses it.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'MDATP_XPLAT')
+        $ctx.UsesDesktop = $true; $ctx.TeamsUsesDesktop = $false
+        $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+        $ctx.MailboxSizeMB = 10000
+        $tenant = New-TestTenantContext
+        $tenant.TenantFamily = 'Business'
+        $tenant.E3ToBpEligible = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_BP' }
+        $rec | Should -BeNullOrEmpty
+    }
+
     It 'RC7 (ordinal 68): E3_TO_BP drops the refuted "same apps" claim and names the Apps-for-Business/SharePoint/Intune caveats' {
         # Business Premium is Apps for BUSINESS, not Apps for Enterprise (Shared Computer
         # Activation loss -- same defect class as this file's own APPS_ARBITRAGE fix), and
