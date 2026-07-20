@@ -585,7 +585,9 @@ Current: **v0.9.62**
   amount (each user attributed to exactly one package, so totals never double-count)
   and the peach compliance figure (a cost to close gaps, never mixed into savings).
 - The closing note on effort and pricing simplified to "Remediation effort and
-  pricing are scoped separately."
+  pricing are scoped separately." — in the dashboard and in the Word proposal's
+  methodology note and closing page alike (the commercial model is discussed
+  per engagement, not pre-stated in the deliverables).
 
 ### v0.9.61 — Customer-facing guide content refreshed across both HTML deliverables
 
