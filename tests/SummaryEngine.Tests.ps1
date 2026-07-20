@@ -1068,3 +1068,44 @@ Describe 'ACCOUNT & ROLE FLAGS inventory lines carry their basis (2026-07-13)' {
         $content | Should -Match 'Shared mailboxes\s+: 1 \(0 licensed\)'
     }
 }
+
+Describe 'Advisory tone in .txt narrative (rename-PR2)' {
+    # Source-invariant: the exec-summary .txt narrative still carried four directive-tone
+    # lines (leftover from before the advisory-tone-only house rule was enforced elsewhere).
+    # Asserted against the module SOURCE, not rendered output, per this suite's convention
+    # for static wording checks (see SkippedWarningsGuard.Tests.ps1's source-shape idiom) --
+    # these four lines are simple literal AppendLine strings, no per-user branching to drive.
+
+    BeforeAll {
+        $script:summaryEngineSource = Get-Content "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Raw
+    }
+
+    It 'Does not contain the directive "should only have Entra ID" phrasing' {
+        $script:summaryEngineSource | Should -Not -Match 'should only have Entra ID'
+    }
+
+    It 'Does not contain the directive "should be removed" phrasing' {
+        $script:summaryEngineSource | Should -Not -Match 'should be removed'
+    }
+
+    It 'Does not contain the directive "Reduce seat count at next renewal or assign to users" phrasing' {
+        $script:summaryEngineSource | Should -Not -Match 'Reduce seat count at next renewal or assign to users'
+    }
+
+    It 'Carries the advisory TENANT POOL note replacement (split across its two AppendLine calls, matching the original layout)' {
+        $script:summaryEngineSource | Should -Match ([regex]::Escape('Note: Unassigned licenses are paid but unused. Consider whether to reduce'))
+        $script:summaryEngineSource | Should -Match ([regex]::Escape('the seat count at the next renewal or assign them to users. Included in Estimated Optimization Potential total.'))
+    }
+
+    It 'Carries the advisory ACCOUNT & ROLE FLAGS admin-accounts line replacement' {
+        $script:summaryEngineSource | Should -Match ([regex]::Escape('Admin accounts               : $adminCount   <- consider limiting to Entra ID P1/P2'))
+    }
+
+    It 'Carries the advisory NOTES admin-role-detection bullet replacement' {
+        $script:summaryEngineSource | Should -Match ([regex]::Escape('admin accounts are candidates for Entra ID P1/P2-only licensing,'))
+    }
+
+    It 'Carries the advisory NOTES overlapping-license bullet replacement' {
+        $script:summaryEngineSource | Should -Match ([regex]::Escape('the direct assignment may be redundant and is a candidate for review.'))
+    }
+}
