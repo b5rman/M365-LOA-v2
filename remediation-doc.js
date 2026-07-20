@@ -483,16 +483,13 @@ children.push(para([
 children.push(new Paragraph({ children: [new PageBreak()] }));
 children.push(heading('Proposed next step'));
 children.push(para([
-  txt('[Account manager: adapt this section to the customer]', { bold: true, color: 'D94070', size: 20, italics: true })
-], { after: 200 }));
-children.push(para([
   txt('We propose a phased remediation engagement, starting with the Phase 1 actions -- these require no end-user interaction. Phase 2 follows once the verification round with the affected users has been completed, and the Phase 3 changes can be planned alongside your broader roadmap.', { color: DARK, size: 22 })
 ], { after: 200 }));
 children.push(para([
   txt('EASI will provide a quotation for the selected phases, scoped and discussed with you separately. The final commercial proposal will reflect the agreed scope and your contractual pricing.', { color: DARK, size: 22 })
 ], { after: 200 }));
 children.push(para([
-  txt('We recommend reviewing this proposal alongside the interactive remediation dashboard, which provides per-user drill-down for every work package.', { color: GREY, size: 20, italics: true })
+  txt('For per-user detail, see the interactive remediation dashboard, which provides drill-down for every work package.', { color: GREY, size: 20, italics: true })
 ]));
 
 // ── HEADER / FOOTER ─────────────────────────────────────────────────────────

@@ -576,7 +576,34 @@ App registration\
 
 ## Version
 
-Current: **v0.9.63**
+Current: **v0.9.64**
+
+### v0.9.64 — Advisory wording completed across every deliverable; exec-summary display accuracy
+
+- The executive summary's narrative text now uses advisory phrasing throughout —
+  the last directive lines ("should only have…", "should be removed", "Reduce
+  seat count…") are reworded as considerations, matching the assessment tone used
+  everywhere else.
+- Exec-summary display accuracy: the "Device Account / Stale Intune" line now
+  shows its euro amount (it always had one — it just wasn't displayed), the
+  Windows License Waste line gains its amount, standalone-Teams shelfware gets
+  its own named Tier 1 line (its euros previously sat anonymously in the Tier 2
+  subtotal), and the Copilot At Risk line is count-only (the tag itself is
+  always a zero-savings watch item, so any amount shown there belonged to a
+  different finding). Tier subtotals still reconcile exactly with the Estimated
+  Optimization Potential.
+- The Word proposal's closing page no longer contains an internal placeholder
+  line, and its closing sentence now simply points at the interactive
+  remediation dashboard for per-user detail.
+- Heatmap text polish: the "No Audio Conferencing" guide note says the variant
+  is *typically* lower cost (the audit itself flags the cases where it isn't),
+  and all remaining special-dash characters in generated text were normalized
+  for encoding safety.
+- The Teams Shared Devices license (MCOCAP) is now named by its real Microsoft
+  product name everywhere (one assessment previously called it "Teams Shared
+  Space", a product that does not exist), and the calling-plan remediation
+  prerequisite names the actual PSTN evidence the audit checks — including the
+  caveat when only the unverified VoIP/video proxy was available.
 
 ### v0.9.63 — Duplicate-suite detection with disabled plans; one claimant per euro
 

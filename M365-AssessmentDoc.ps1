@@ -346,7 +346,11 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
                 if ($label -match 'WATCHLIST') { $result.copilot.watchlistCount = [int]$count }
                 if ($label -match 'RECLAIM') { $result.copilot.reclaimCount = [int]$count }
             }
-            if ($trimmed -match 'Reclaim savings|Watchlist at-risk') {
+            # Dual pattern (PR #85 precedent): 'Watchlist at-risk' matches pre-v0.9.64
+            # .txt outputs on re-runs of old folders; 'Watchlist \(at risk\)' matches the
+            # current count-only wording (the euro figure was dropped from that line --
+            # it was always another finding's money).
+            if ($trimmed -match 'Reclaim savings|Watchlist at-risk|Watchlist \(at risk\)') {
                 $parts = $trimmed -split '\s*:\s*', 2
                 if ($parts.Count -eq 2) {
                     $result.copilot.items += @(, @($parts[0].Trim(), ($parts[1] -split '←')[0].Trim()))

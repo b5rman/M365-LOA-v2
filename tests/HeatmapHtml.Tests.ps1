@@ -1262,6 +1262,11 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide actionMap (guide-refresh Task 2: 
         $script:actionMapBody | Should -Match "'Shared Mailbox \(Retain\)':'"
     }
 
+    It 'Softens the "Inactive Audio Conferencing" entry to "typically lower cost" (task A3: 250''s price-guarded informational branch can render a zero/negative delta)' {
+        $script:actionMapBody | Should -Match ([regex]::Escape('''Inactive Audio Conferencing'':''No calling or conferencing usage detected. The "No Audio Conferencing" variant is typically lower cost.'''))
+        $script:actionMapBody | Should -Not -Match ([regex]::Escape('The "No Audio Conferencing" variant is lower cost.''')) -Because 'the old flat claim is false when 250''s price guard finds a zero/negative delta'
+    }
+
     It 'Every one of the 43 previously-missing coverage-gap labels now has a real actionMap entry' {
         $expectedNewLabels = @(
             'AI Add-On Overlap','App Arbitrage','Bundle Consolidation','Business Downgrade',
@@ -1451,5 +1456,36 @@ Describe 'M365-Heatmap.ps1 -- tab/section intro copy sweep (guide-refresh Task 5
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Unassigned' -AllTags 'DISABLED_ACCOUNT' -Savings '0')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'pool-sku-intro-unchanged')
         $html | Should -BeLike '*Consider reducing the subscription quantity at renewal or assigning them to users who need them.*'
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- source invariant: no literal em-dash glyph anywhere (task A4)' {
+    BeforeAll {
+        $script:heatmapSrcRaw = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+    }
+
+    It 'Contains zero literal U+2014 (em-dash) characters anywhere in the file' {
+        # Probe char is built at runtime, never pasted as a literal glyph into this test file.
+        $emDash = [string][char]0x2014
+        $hitCount = ([regex]::Matches($script:heatmapSrcRaw, [regex]::Escape($emDash))).Count
+        $hitCount | Should -Be 0 -Because 'all literal em-dash glyphs must be normalized to ASCII "--" (or a bare "-" for a single-character empty-value placeholder); the JS backslash-u2014 escape-text sequences are unaffected since they are not the real codepoint'
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- ReportPeriod-days derivation dedup (task A5)' {
+    BeforeAll {
+        $script:heatmapSrcRaw = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+    }
+
+    It 'The ReportPeriod day-count regex literal appears exactly once in the file' {
+        $regexLiteral = "'\^\[Dd\]\(\\d\+\)\$'"
+        $hitCount = ([regex]::Matches($script:heatmapSrcRaw, $regexLiteral)).Count
+        $hitCount | Should -Be 1 -Because 'copilotPeriodLabel and usagePeriodDays must derive from one shared $reportPeriodDays computation, not two independent -match calls'
+    }
+
+    It 'copilotPeriodLabel and usagePeriodDays both derive from the single $reportPeriodDays variable' {
+        $script:heatmapSrcRaw | Should -Match '\$reportPeriodDays\s*=\s*if\s*\(\$ReportPeriod\s*-match'
+        $script:heatmapSrcRaw | Should -Match '\$copilotPeriodLabel\s*=\s*"\$\{reportPeriodDays\}d"'
+        $script:heatmapSrcRaw | Should -Match '\$usagePeriodDays\s*=\s*\$reportPeriodDays'
     }
 }

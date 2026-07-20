@@ -763,6 +763,80 @@ Describe 'Copilot adoption -- tag-based counting (not primary-category-only)' {
 }
 
 # ════════════════════════════════════════════════════════════════
+# CSV / .txt narrative consistency -- final-review fix wave (2026-07-20)
+# ════════════════════════════════════════════════════════════════
+# Task A6c fixed four money-display defects in Build-ExecutiveSummary (the exec CSV) but
+# Export-OptimizationSummaryText (the .txt narrative, same file) re-derives the same
+# figures through separate local variables -- three of the four disagreed between CSV
+# and the customer Word doc (M365-AssessmentDoc.ps1 regex-parses the .txt). This block
+# pins CSV/.txt agreement structurally so the two can never silently drift again.
+
+Describe 'CSV / .txt narrative consistency -- final-review fix wave' {
+
+    BeforeAll {
+        function Get-TxtCurrencyAmount {
+            param([string]$Content, [string]$LabelPattern)
+            if ($Content -match "$LabelPattern\s*:\s*.(\d+)[.,](\d{2})") {
+                return [decimal]"$($Matches[1]).$($Matches[2])"
+            }
+            throw "Label pattern not found in .txt content: $LabelPattern"
+        }
+
+        $script:consistencyRows = @(
+            # (a) Teams Standalone Shelfware primary user with Savings -- must join Tier 1
+            # in BOTH the CSV and the .txt (twin of finding #14).
+            (New-MockUserRow -UPN 'tss@c.com'    -AnnualCost 100 -Savings 100 -Category 'Teams Standalone Shelfware' -Tags 'TEAMS_STANDALONE_SHELFWARE')
+            # (b) Device Account Review + Intune Shelfware users -- the Device-Account line
+            # must sum BOTH categories in the .txt, matching the CSV row exactly (finding #12).
+            (New-MockUserRow -UPN 'dev@c.com'    -AnnualCost 80  -Savings 80  -Category 'Device Account Review' -Tags 'DEVICE_ACCOUNT')
+            (New-MockUserRow -UPN 'intune@c.com' -AnnualCost 40  -Savings 40  -Category 'Intune Shelfware' -Tags 'INTUNE_DEVICE_STALE')
+            # (c) COPILOT_WATCHLIST-tagged user whose real, already-counted-elsewhere money
+            # comes from a DIFFERENT primary category (Admin Review) -- reproduces the old bug
+            # where the .txt's tagSavings(@('COPILOT_WATCHLIST')) rendered this Admin Review
+            # money a SECOND time as "Watchlist at-risk spend", even though COPILOT_WATCHLIST
+            # itself is unconditionally Savings=0.
+            (New-MockUserRow -UPN 'watch@c.com'  -AnnualCost 75  -Savings 75  -Category 'Admin Review' -Tags 'ADMIN_REVIEW;COPILOT_WATCHLIST')
+        )
+        $script:consistencySummary = Build-ExecutiveSummary -UserRows $script:consistencyRows -SkuInventoryData @{}
+        $script:consistencyOutPath = Export-OptimizationSummaryText -UserRows $script:consistencyRows -SummaryRows $script:consistencySummary -OutputFolder $TestDrive -Timestamp 'TXTSYNC01'
+        $script:consistencyContent = Get-Content $script:consistencyOutPath -Raw
+    }
+
+    It 'txt Tier 1 Subtotal equals the CSV TIER 1 SUBTOTAL amount' {
+        $csvTier1 = ($script:consistencySummary | Where-Object { $_.Category -eq 'TIER 1 SUBTOTAL' }).'Annual Amount (EUR)'
+        $txtTier1 = Get-TxtCurrencyAmount -Content $script:consistencyContent -LabelPattern 'Tier 1 Subtotal'
+        $csvTier1 | Should -Be 100 -Because 'only the Teams Standalone Shelfware row is a Tier-1 category in this fixture'
+        $txtTier1 | Should -Be $csvTier1
+    }
+
+    It 'txt Tier 2 Subtotal equals the CSV TIER 2 SUBTOTAL amount' {
+        $csvTier2 = ($script:consistencySummary | Where-Object { $_.Category -eq 'TIER 2 SUBTOTAL' }).'Annual Amount (EUR)'
+        $txtTier2 = Get-TxtCurrencyAmount -Content $script:consistencyContent -LabelPattern 'Tier 2 Subtotal'
+        $csvTier2 | Should -Be 195 -Because 'Device Account Review (80) + Intune Shelfware (40) + Admin Review (75), none of which are Tier-1 categories'
+        $txtTier2 | Should -Be $csvTier2
+    }
+
+    It 'txt Device-Account line amount equals the CSV Device Account / Stale Intune row Amount' {
+        $csvDeviceRow = $script:consistencySummary | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Device Account*Stale Intune*' }
+        $csvDeviceRow | Should -Not -BeNullOrEmpty
+        $csvDeviceRow.'Annual Amount (EUR)' | Should -Be 120 -Because 'Device Account Review (80) + Intune Shelfware (40)'
+        $txtDevice = Get-TxtCurrencyAmount -Content $script:consistencyContent -LabelPattern 'Device account / Stale Intune device reclaim'
+        $txtDevice | Should -Be $csvDeviceRow.'Annual Amount (EUR)'
+        $script:consistencyContent | Should -Match 'Device account / Stale Intune device reclaim\s*:\s*.\d+[.,]\d{2}\s*\(2 users\)'
+    }
+
+    It 'txt Watchlist line carries no EUR amount (COPILOT_WATCHLIST is unconditionally Savings=0, matching the CSV row)' {
+        # Matches the COPILOT RECLAIM PIPELINE summary line specifically (distinct from the
+        # "+-- WATCHLIST (at risk)" per-item breakdown line a few lines above it).
+        $watchMatch = [regex]::Match($script:consistencyContent, '(?im)^\s*Watchlist \(at risk\)\s*:.*$')
+        $watchMatch.Success | Should -BeTrue
+        $watchLine = $watchMatch.Value
+        $watchLine | Should -Not -Match '\d[.,]\d{2}' -Because 'no currency amount should ever be rendered on this line -- it would always be someone else''s (already-counted) money'
+        $watchLine | Should -Match '\b1 users?\b'
+    }
+}
+
+# ════════════════════════════════════════════════════════════════
 # Subscription alerts -- no fabricated day counts, no zero-seat noise
 # ════════════════════════════════════════════════════════════════
 
@@ -972,6 +1046,10 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $daRow = $result | Where-Object { $_.Category -like 'Device Account*' }
         $daRow.Users | Should -Be 2
+        # Finding #12: Amount used to read catSavings('Device Account Review') ONLY --
+        # 226's own euros book under category 'Intune Shelfware', so the row's title
+        # claimed both reclaim types but the money column silently dropped 226's half.
+        [decimal]$daRow.'Annual Amount (EUR)' | Should -Be ([decimal]22) -Because '226 books its euros under Intune Shelfware, not Device Account Review'
     }
 
     It 'Emits a Teams Phone / Calling Plan row counting all 105/106 tags' {
@@ -1040,6 +1118,122 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
     }
 }
 
+# ================================================================
+# Exec-summary display accuracy fixes (2026-07-20, verified findings #12/#13/#14/#3)
+# ================================================================
+
+Describe 'Windows License Waste row shows its savings amount (finding #13)' {
+    It 'Windows License Waste is a money-showing Tier-2 peer, not blank like the Product section' {
+        $rows = @(
+            (New-MockUserRow -UPN 'ww@c.com' -AnnualCost 90 -Savings 90 -Category 'Windows License Waste' -Tags 'WINDOWS_WASTE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $wwRow = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Windows License Waste*' }
+        $wwRow | Should -Not -BeNullOrEmpty
+        $wwRow.Users | Should -Be 1
+        [decimal]$wwRow.'Annual Amount (EUR)' | Should -Be ([decimal]90)
+    }
+}
+
+Describe 'Product section stays count-only by design (decision D7)' {
+    It 'A Product-section row shows no Amount even when its underlying finding carries real savings' {
+        # Contrast the Windows License Waste fix above: WINDOWS_WASTE was an ISOLATED
+        # blank-amount gap among money-showing Tier-2 peers. The 'Product' section
+        # (:381-393) is a uniform, documented count-only convention (decision D7) --
+        # this fixture proves the blank is deliberate (non-zero savings still renders
+        # blank), not an artifact of an all-zero-savings fixture.
+        $rows = @(
+            (New-MockUserRow -UPN 'sa@c.com' -AnnualCost 60 -Savings 60 -Category 'Stale App Activation' -Tags 'STALE_ACTIVATION')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $saRow = $result | Where-Object { $_.Tier -eq 'Product' -and $_.Category -like 'Stale App Activation*' }
+        $saRow | Should -Not -BeNullOrEmpty
+        $saRow.Users | Should -Be 1
+        $saRow.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'the Product section is documented count-only, even when real savings exist'
+    }
+
+    It 'Product section source carries the count-only convention comment (D7 documentation requirement)' {
+        $source = Get-Content (Join-Path $PSScriptRoot '..' 'modules' 'SummaryEngine.psm1') -Raw
+        $source | Should -Match 'D7' -Because 'the Product section blank-amount convention must be documented in source, not left implicit'
+    }
+}
+
+Describe 'Teams Standalone Shelfware gets a named Tier-1 row (finding #14)' {
+    It 'A sole-paid-SKU 091 holder gets a named Tier-1 row and its euros move out of TIER 2 SUBTOTAL' {
+        # Before this fix, 'Teams Standalone Shelfware' was absent from both the Tier-1
+        # display list AND the $tier1Savings inclusion filter -- the rec is Tier=1 in its
+        # own scenario (091, PR #93 sole-paid-SKU shape) but its euros landed anonymously
+        # in TIER 2 SUBTOTAL (not excluded from that filter either) with no named row
+        # anywhere. CRITICAL invariant: Tier1 + Tier2 + Other + Pool must still reconcile
+        # exactly to Estimated Optimization Potential after the partition changes.
+        $rows = @(
+            (New-MockUserRow -UPN 'teams091@c.com' -AnnualCost 88.80 -Savings 88.80 -Category 'Teams Standalone Shelfware' -Tags 'TEAMS_STANDALONE_SHELFWARE')
+            (New-MockUserRow -UPN 'rightsize@c.com' -AnnualCost 300 -Savings 100 -Category 'EXO Right-Sizing' -Tags 'EXO_RIGHTSIZE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+
+        $tssRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Teams Standalone Shelfware*' }
+        $tssRow | Should -Not -BeNullOrEmpty -Because 'finding #14 was that no named row existed anywhere for this Tier-1 category'
+        $tssRow.Users | Should -Be 1
+        [decimal]$tssRow.'Annual Amount (EUR)' | Should -Be ([decimal]88.80)
+
+        $tier1 = $result | Where-Object { $_.Category -eq 'TIER 1 SUBTOTAL' }
+        $tier2 = $result | Where-Object { $_.Category -eq 'TIER 2 SUBTOTAL' }
+        $otherRow = $result | Where-Object { $_.Category -like 'OTHER SAVINGS*' }
+        $optPot = $result | Where-Object { $_.Category -eq 'Estimated Optimization Potential' }
+
+        [decimal]$tier1.'Annual Amount (EUR)' | Should -Be ([decimal]88.80) -Because 'Teams Standalone Shelfware money must now sit in Tier 1'
+        [decimal]$tier2.'Annual Amount (EUR)' | Should -Be ([decimal]100) -Because 'the same euros must no longer double-count in Tier 2'
+        $otherAmount = if ($otherRow) { [decimal]$otherRow.'Annual Amount (EUR)' } else { [decimal]0 }
+        $otherAmount | Should -Be ([decimal]0)
+
+        # Reconciliation invariant (no pool in this fixture).
+        ([decimal]$tier1.'Annual Amount (EUR)' + [decimal]$tier2.'Annual Amount (EUR)' + $otherAmount) |
+            Should -Be ([decimal]$optPot.'Annual Amount (EUR)')
+    }
+}
+
+Describe 'Copilot Watchlist and arbitrage row money attribution (finding #3, narrow scope)' {
+    It 'Watchlist row shows count only -- COPILOT_WATCHLIST is unconditionally Savings=0/Hygiene, so any amount shown was always someone ELSE''s money' {
+        $rows = @(
+            (New-MockUserRow -UPN 'wl@c.com' -AnnualCost 400 -Category 'Automation Account' -Savings 400 -Tags 'AUTOMATION_ACCOUNT;COPILOT_WATCHLIST')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $watchRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Watchlist (zero Copilot, active M365)' }
+        $watchRow.Users | Should -Be 1
+        $watchRow.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'the 400 belongs to Automation Account, not to the always-Savings-0 Watchlist tag'
+    }
+
+    It 'Reclaim row is untouched (regression-locked intent, PR #31 -- do not touch)' {
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'Dormant' -Savings 400 -Tags 'DORMANT;COPILOT_RECLAIM')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $copilotReclaimRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (zero Copilot, zero M365)' }
+        $copilotReclaimRow.'Annual Amount (EUR)' | Should -Be 400
+    }
+
+    It 'Documents current arbitrage cross-scenario attribution: E1_TO_BASIC primary with an unrelated secondary INACTIVE_ADDON tag shows the whole row on the arbitrage line (tracked structural follow-up, out of scope here)' {
+        # $tagSavings sums each tagged user's ENTIRE row savings -- it does not attempt a
+        # per-tag split. A user whose PRIMARY category is 'License Arbitrage' (E1_TO_BASIC)
+        # but who also carries an unrelated secondary INACTIVE_ADDON tag shows their full
+        # row amount on the E1_TO_BASIC line; the Unused Premium Add-Ons row counts them
+        # (tag-based Users) but shows Amount=0 for them (category-based Amount, and their
+        # primary category is not 'Shelfware'). This pin documents TODAY'S semantics --
+        # full per-tag savings attribution is a tracked structural follow-up, not fixed here.
+        $rows = @(
+            (New-MockUserRow -UPN 'arb@c.com' -AnnualCost 200 -Savings 90 -Category 'License Arbitrage' -Tags 'E1_TO_BASIC;INACTIVE_ADDON')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $e1Row = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'O365 E1 to Business Basic*' }
+        $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Unused Premium Add-Ons*' }
+
+        [decimal]$e1Row.'Annual Amount (EUR)' | Should -Be ([decimal]90) -Because 'tagSavings attributes the whole row to E1_TO_BASIC'
+        $addOnRow.Users | Should -Be 1 -Because 'tagCount picks up the secondary INACTIVE_ADDON tag'
+        [decimal]$addOnRow.'Annual Amount (EUR)' | Should -Be ([decimal]0) -Because 'catSavings keys on primary category, which is License Arbitrage here, not Shelfware'
+    }
+}
+
 Describe 'ACCOUNT & ROLE FLAGS inventory lines carry their basis (2026-07-13)' {
 
     It 'Shared mailboxes line shows total AND licensed count so deliverables visibly reconcile' {
@@ -1066,5 +1260,46 @@ Describe 'ACCOUNT & ROLE FLAGS inventory lines carry their basis (2026-07-13)' {
             -OutputFolder $TestDrive -Timestamp 'BASIS02' -SkuInventoryData @{} -SubscribedSkus @()
         $content = Get-Content $outPath -Raw
         $content | Should -Match 'Shared mailboxes\s+: 1 \(0 licensed\)'
+    }
+}
+
+Describe 'Advisory tone in .txt narrative (rename-PR2)' {
+    # Source-invariant: the exec-summary .txt narrative still carried four directive-tone
+    # lines (leftover from before the advisory-tone-only house rule was enforced elsewhere).
+    # Asserted against the module SOURCE, not rendered output, per this suite's convention
+    # for static wording checks (see SkippedWarningsGuard.Tests.ps1's source-shape idiom) --
+    # these four lines are simple literal AppendLine strings, no per-user branching to drive.
+
+    BeforeAll {
+        $script:summaryEngineSource = Get-Content "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Raw
+    }
+
+    It 'Does not contain the directive "should only have Entra ID" phrasing' {
+        $script:summaryEngineSource | Should -Not -Match 'should only have Entra ID'
+    }
+
+    It 'Does not contain the directive "should be removed" phrasing' {
+        $script:summaryEngineSource | Should -Not -Match 'should be removed'
+    }
+
+    It 'Does not contain the directive "Reduce seat count at next renewal or assign to users" phrasing' {
+        $script:summaryEngineSource | Should -Not -Match 'Reduce seat count at next renewal or assign to users'
+    }
+
+    It 'Carries the advisory TENANT POOL note replacement (split across its two AppendLine calls, matching the original layout)' {
+        $script:summaryEngineSource | Should -Match ([regex]::Escape('Note: Unassigned licenses are paid but unused. Consider whether to reduce'))
+        $script:summaryEngineSource | Should -Match ([regex]::Escape('the seat count at the next renewal or assign them to users. Included in Estimated Optimization Potential total.'))
+    }
+
+    It 'Carries the advisory ACCOUNT & ROLE FLAGS admin-accounts line replacement' {
+        $script:summaryEngineSource | Should -Match ([regex]::Escape('Admin accounts               : $adminCount   <- consider limiting to Entra ID P1/P2'))
+    }
+
+    It 'Carries the advisory NOTES admin-role-detection bullet replacement' {
+        $script:summaryEngineSource | Should -Match ([regex]::Escape('admin accounts are candidates for Entra ID P1/P2-only licensing,'))
+    }
+
+    It 'Carries the advisory NOTES overlapping-license bullet replacement' {
+        $script:summaryEngineSource | Should -Match ([regex]::Escape('the direct assignment may be redundant and is a candidate for review.'))
     }
 }

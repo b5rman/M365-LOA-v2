@@ -101,4 +101,26 @@ Describe 'remediation-doc.js customer wording (Bruno 2026-07-20)' {
             Where-Object { $_.TrimStart() -notlike '//*' }
         ($codeLines -join "`n") | Should -Not -Match 'fixed-price'
     }
+
+    It 'Never leaks the internal account-manager placeholder into the delivered docx' {
+        # [Account manager: adapt this section to the customer] is an internal stage
+        # direction that was rendered as literal bold pink italic text on the closing
+        # page -- must never reach a customer deliverable.
+        $codeLines = Get-Content "$PSScriptRoot\..\remediation-doc.js" |
+            Where-Object { $_.TrimStart() -notlike '//*' }
+        ($codeLines -join "`n") | Should -Not -Match ([regex]::Escape('[Account manager:'))
+    }
+
+    It 'No customer-facing txt() carries "We recommend" (advisory tone / terminology rule)' {
+        # "We recommend" is directive tone and pre-empts the customer's own decision --
+        # banned the same way "recommendation" is banned elsewhere in this deliverable.
+        $codeLines = Get-Content "$PSScriptRoot\..\remediation-doc.js" |
+            Where-Object { $_.TrimStart() -notlike '//*' }
+        ($codeLines -join "`n") | Should -Not -Match 'We recommend'
+    }
+
+    It 'Closing page points readers at the interactive dashboard without directive tone' {
+        $codeLines = Get-Content "$PSScriptRoot\..\remediation-doc.js"
+        ($codeLines -join "`n") | Should -Match ([regex]::Escape('For per-user detail, see the interactive remediation dashboard, which provides drill-down for every work package.'))
+    }
 }

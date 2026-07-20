@@ -14100,7 +14100,7 @@ Describe 'Batch 4a -- 105-TeamsPhone CALLING_PLAN_SHELFWARE dormancy suppression
         }
     }
 
-    It 'FIX2: non-human TEAMS_PHONE_RIGHTSIZE text uses "Teams Shared Space" (not the old "Teams Shared Devices")' {
+    It 'non-human TEAMS_PHONE_RIGHTSIZE text uses "Teams Shared Devices" (the real Microsoft product name, MCOCAP -- not "Teams Shared Space")' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MCOEV')
         $ctx.IsSharedMailbox = $true
@@ -14108,8 +14108,8 @@ Describe 'Batch 4a -- 105-TeamsPhone CALLING_PLAN_SHELFWARE dormancy suppression
         $results = Invoke-Scenarios -Scenarios @($script:b4s105) -Context $ctx -TenantContext $script:b4Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'Teams Shared Space'
-        $rec.Text | Should -Not -Match 'Teams Shared Devices'
+        $rec.Text | Should -Match 'Teams Shared Devices'
+        $rec.Text | Should -Not -Match 'Teams Shared Space'
     }
 
     It 'RC4: a room/equipment MCOEV holder is NOT told to move to Shared Devices -- Savings=0 Review pointing at Teams Rooms plans' {
@@ -14127,7 +14127,7 @@ Describe 'Batch 4a -- 105-TeamsPhone CALLING_PLAN_SHELFWARE dormancy suppression
         $rec.Text | Should -Not -Match 'only need'
     }
 
-    It 'RC4 byte-stability: a shared-mailbox MCOEV holder still gets the Shared Space downgrade (High, 74.40)' {
+    It 'RC4 byte-stability: a shared-mailbox MCOEV holder still gets the Shared Devices downgrade (High, 74.40)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MCOEV')
         $ctx.IsSharedMailbox = $true; $ctx.IsRoomOrEquipment = $false
@@ -14137,7 +14137,7 @@ Describe 'Batch 4a -- 105-TeamsPhone CALLING_PLAN_SHELFWARE dormancy suppression
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'High'
         $rec.Savings | Should -Be 74.40
-        $rec.Text | Should -Match 'Teams Shared Space'
+        $rec.Text | Should -Match 'Teams Shared Devices'
         $rec.Text | Should -Not -Match 'Teams Rooms'
     }
 }

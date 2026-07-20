@@ -226,13 +226,22 @@ function Build-ExecutiveSummary {
     # license -- it has its own "License Assignment Errors" row in the Admin section.
     & $addRow "Tier 1" "Duplicate Licenses (standalone included in suite)" (& $tagCount @('DUPLICATE','DUPLICATE_REVIEW','OVERLAPPING')) ((& $catSavings "Duplicate Coverage") + (& $catSavings "Overlapping License")) ""
     & $addRow "Tier 1" "Exchange Shelfware (standalone EXO, zero email)" (& $tagCount @('EXO_SHELFWARE')) (& $catSavings "Exchange Shelfware") ""
+    # Finding #14 (2026-07-20): 'Teams Standalone Shelfware' (091 -- Tier=1 in its
+    # full-reclaim branch, which fires only when the standalone Teams SKU is the user's
+    # SOLE paid SKU, PR #93; co-holder branches emit Tier 2 with partial savings under
+    # the SAME category, and like every sibling row here the partition is by primary
+    # CATEGORY, not per-rec Tier) had no named display row anywhere and was absent from
+    # the $tier1Savings inclusion list below, so its euros landed anonymously in TIER 2
+    # SUBTOTAL despite the rec's own Tier=1. Now has its own row, matching every
+    # sibling Tier-1 category.
+    & $addRow "Tier 1" "Teams Standalone Shelfware (standalone Teams SKU with no measured Teams usage)" (& $tagCount @('TEAMS_STANDALONE_SHELFWARE')) (& $catSavings "Teams Standalone Shelfware") ""
 
     # Note: "Copilot At Risk" is intentionally excluded from the Tier 1 subtotal.
     # It is advisory only (savings=0 by design), matching v0.7 behavior.
     # 'Shared Mailbox Candidate' and 'Automation Account' added to Tier 1 -- both
     # are full-reclaim recommendations (Tier=1 in their scenarios) so they belong
     # in the Quick Wins subtotal alongside Never Signed In etc.
-    $tier1Savings = ($UserRows | Where-Object { $_.'Assessment Category' -in @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review') } |
+    $tier1Savings = ($UserRows | Where-Object { $_.'Assessment Category' -in @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware') } |
         Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Savings) { $tier1Savings = 0 }
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -275,13 +284,19 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "Standalone Desktop Apps (web/mobile only)" (& $tagCount @('STANDALONE_APPS')) "" ""
     & $addRow "Tier 2" "Bundle Consolidation (a la carte -> suite)" (& $tagCount @('BUNDLE_OPPORTUNITY')) (& $catSavings "Bundle Opportunity") ""
     & $addRow "Tier 2" "Business Premium Inversion (Standard + add-ons)" (& $tagCount @('FRANKENSTEIN','FRANKENSTEIN_FRONTLINE','FRANKENSTEIN_BUNDLE','BIZ_PREMIUM_INVERSION')) (& $catSavings "Frankenstein Suite") ""
-    & $addRow "Tier 2" "Windows License Waste (no Windows activation)" (& $tagCount @('WINDOWS_WASTE')) "" ""
+    # Finding #13 (2026-07-20): this was the one isolated blank-amount gap among Tier-2
+    # money-showing peers -- 'Windows License Waste' never reached catSavings, so the
+    # row showed a count with no euros next to every sibling row that does. Fixed.
+    & $addRow "Tier 2" "Windows License Waste (no Windows activation)" (& $tagCount @('WINDOWS_WASTE')) (& $catSavings "Windows License Waste") ""
     & $addRow "Tier 2" "E5 Voice Review (0 PSTN calls)" (& $tagCount @('E5_VOICE')) (& $catSavings "E5 Voice Review") ""
     & $addRow "Tier 2" "Teams Unbundling (zero Teams activity on bundled suite)" (& $tagCount @('TEAMS_UNBUNDLING')) (& $catSavings "Teams Unbundling") ""
     # 226-IntuneDeviceStale's tags carry category 'Intune Shelfware', so the old
     # catCount('Device Account Review') never counted the stale-device half of this
-    # row's own title; the tag set finally matches what the label claims.
-    & $addRow "Tier 2" "Device Account / Stale Intune device reclaim" (& $tagCount @('DEVICE_ACCOUNT','INTUNE_DEVICE_STALE','INTUNE_DEVICE_NEVER_SYNCED')) (& $catSavings "Device Account Review") ""
+    # row's own title; the tag set finally matches what the label claims. Finding #12
+    # (2026-07-20): the Amount had the identical gap -- 226's own euros book under
+    # 'Intune Shelfware', never read by catSavings('Device Account Review') alone --
+    # fixed with the same two-category sum idiom already used at :227/:268.
+    & $addRow "Tier 2" "Device Account / Stale Intune device reclaim" (& $tagCount @('DEVICE_ACCOUNT','INTUNE_DEVICE_STALE','INTUNE_DEVICE_NEVER_SYNCED')) ((& $catSavings "Device Account Review") + (& $catSavings "Intune Shelfware")) ""
     & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $tagCount @('ADMIN_REVIEW')) (& $catSavings "Admin Review") ""
     & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $tagCount @('FORWARDING_MAILBOX')) (& $catSavings "Forwarding Mailbox") ""
     & $addRow "Tier 2" "Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)" (& $tagCount @('NON_HUMAN_ADDON')) (& $catSavings "Non-Human Add-On") ""
@@ -290,9 +305,13 @@ function Build-ExecutiveSummary {
     # 'Compliance Gap' is excluded from the Tier 2 subtotal: it is a Tier 3 category
     # (compliance-cost focus) and any savings on those rows come from secondary recs --
     # they would inflate the displayed Tier 2 total without a matching display line.
+    # 'Teams Standalone Shelfware' excluded here too (finding #14, 2026-07-20): it now
+    # joins the $tier1Savings inclusion list above, so it must be excluded from Tier 2's
+    # sum or its euros would double-count across both subtotals and break the
+    # Tier1+Tier2+Other+Pool reconciliation invariant.
     $tier2Savings = ($UserRows | Where-Object {
         $_.'Estimated Annual Savings (EUR)' -gt 0 -and
-        $_.'Assessment Category' -notin @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review','Compliance Gap')
+        $_.'Assessment Category' -notin @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review','Compliance Gap','Teams Standalone Shelfware')
     } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier2Savings) { $tier2Savings = 0 }
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -378,6 +397,13 @@ function Build-ExecutiveSummary {
     }
 
     # -- Product-Specific --
+    # Decision D7 (2026-07-20, finding #13): every row in this section is DELIBERATELY
+    # count-only -- Amount is always "" here, even for rows whose underlying tag books
+    # real per-user savings (e.g. STALE_ACTIVATION, ARCHIVE_WASTE). This section is an
+    # informational product-level dashboard, not a partition member of any reconciled
+    # subtotal (contrast the money-showing Tier 1/Tier 2 sections above). Do not "fix"
+    # individual rows here to show money one at a time -- if this ever needs euros, do
+    # it uniformly across the whole section in one pass, not row by row.
     & $addRow "Product" "Teams Phone Without Calling Plan (verify PSTN route)" (& $tagCount @('TEAMS_PHONE','TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE')) "" ""
     & $addRow "Product" "Entra P2 to P1 (no admin roles, no PIM, no risk CA)" (& $tagCount @('ENTRA_P2_DOWNGRADE')) "" ""
     & $addRow "Product" "Premium Add-On Unused (no activity detected)" (& $tagCount @('PBI_REVIEW')) "" ""
@@ -401,7 +427,12 @@ function Build-ExecutiveSummary {
     $cpTotal = & $tagCount @('COPILOT_ACTIVE', 'COPILOT_WATCHLIST', 'COPILOT_RECLAIM')
     & $addRow "Copilot" "Total Copilot Holders" $cpTotal "" ""
     & $addRow "Copilot" "Active Users (Copilot usage detected)" (& $tagCount @('COPILOT_ACTIVE')) "" ""
-    & $addRow "Copilot" "Watchlist (zero Copilot, active M365)" (& $tagCount @('COPILOT_WATCHLIST')) (& $tagSavings @('COPILOT_WATCHLIST')) ""
+    # Finding #3 (2026-07-20, narrow scope): COPILOT_WATCHLIST is unconditionally
+    # Savings=0/Hygiene (100-CopilotAdoption.ps1 sets $rec.Savings = 0 on every branch),
+    # so the $tagSavings figure previously shown here was ALWAYS some other finding's
+    # euros (e.g. a co-fired Automation Account reclaim), never the Watchlist tag's own
+    # money. Count-only now. Reclaim stays untouched -- regression-locked, PR #31.
+    & $addRow "Copilot" "Watchlist (zero Copilot, active M365)" (& $tagCount @('COPILOT_WATCHLIST')) "" ""
     & $addRow "Copilot" "Reclaim (zero Copilot, zero M365)" (& $tagCount @('COPILOT_RECLAIM')) (& $tagSavings @('COPILOT_RECLAIM')) ""
 
     # -- Cloud PC --
@@ -613,7 +644,10 @@ function Export-OptimizationSummaryText {
     $copilotAtRiskTag      = & $tagCount @('COPILOT_WATCHLIST')
     $copilotReclaimTag     = & $tagCount @('COPILOT_RECLAIM')
     $copilotReclaimSavTag  = & $tagSavings @('COPILOT_RECLAIM')
-    $copilotAtRiskSavTag   = & $tagSavings @('COPILOT_WATCHLIST')
+    # $copilotAtRiskSavTag intentionally NOT computed: COPILOT_WATCHLIST is unconditionally
+    # Savings=0 (100-CopilotAdoption.ps1), so a tag-based tagSavings sum here would only ever
+    # be someone ELSE's money from a co-fired tag on the same user -- mirrors the CSV's own
+    # Watchlist row (Build-ExecutiveSummary :435), which renders count-only with no Amount.
 
     # -- Tag-level counters (from the structured 'All Tags' column) --
     # Patterns that have no corresponding structured tag (pure rec-text sub-classifications
@@ -730,7 +764,11 @@ function Export-OptimizationSummaryText {
     # ── Tier 1 / Tier 2 subtotals ──
     # 'Shared Mailbox Candidate' and 'Automation Account' added to Tier 1 -- both
     # are full-reclaim categories (Tier=1 in their scenarios) belonging in Quick Wins.
-    $tier1Cats = @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review')
+    # 'Teams Standalone Shelfware' added (twin of Build-ExecutiveSummary :237/:244, finding
+    # #14 2026-07-20): 091's full-reclaim branch is Tier=1, so it belongs in Quick Wins like
+    # every sibling Tier-1 category, and MUST also be excluded from $tier2Total below (:774)
+    # or its euros would double-count across both subtotals.
+    $tier1Cats = @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware')
     $tier1Total = ($UserRows | Where-Object { $_.'Assessment Category' -in $tier1Cats } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Total) { $tier1Total = 0 }
     $tier1Total = [math]::Round($tier1Total, 2)
@@ -775,8 +813,15 @@ function Export-OptimizationSummaryText {
     $nonHumanCount            = & $catCount   "Non-Human Account Review"
     $exoShelfwareSav          = & $catSavings "Exchange Shelfware"
     $exoShelfwareCount        = & $catCount   "Exchange Shelfware"
-    $deviceAcctSav            = & $catSavings "Device Account Review"   # mostly from INTUNE_DEVICE_STALE co-fires
-    $deviceAcctCount          = & $catCount   "Device Account Review"
+    # Twin of Build-ExecutiveSummary :237 -- same tagCount/catSavings idiom.
+    $teamsStandaloneShelfwareSav   = & $catSavings "Teams Standalone Shelfware"
+    $teamsStandaloneShelfwareCount = & $tagCount   @('TEAMS_STANDALONE_SHELFWARE')
+    # Mirrors Build-ExecutiveSummary's "Device Account / Stale Intune device reclaim" row
+    # (:299) exactly: 226-IntuneDeviceStale's tags carry category 'Intune Shelfware', so
+    # catCount/catSavings('Device Account Review') alone misses that half of both the
+    # count and the euros. Same two-category-sum idiom.
+    $deviceAcctSav            = (& $catSavings "Device Account Review") + (& $catSavings "Intune Shelfware")
+    $deviceAcctCount          = & $tagCount   @('DEVICE_ACCOUNT','INTUNE_DEVICE_STALE','INTUNE_DEVICE_NEVER_SYNCED')
     $adminReviewSav           = & $catSavings "Admin Review"
     $adminReviewCount         = & $catCount   "Admin Review"
     $forwardingSav            = & $catSavings "Forwarding Mailbox"
@@ -948,6 +993,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Non-human premium (shared/room on premium) : $E$($nonHumanSav.ToString('N2'))  ($nonHumanCount flagged)")
     [void]$sb.AppendLine("    Exchange shelfware (zero email)    : $E$($exoShelfwareSav.ToString('N2'))  ($exoShelfwareCount flagged)")
     [void]$sb.AppendLine("    Duplicate licenses (standalone in suite)  : $E$($duplicateSav.ToString('N2'))  ($duplicateCov flagged)")
+    [void]$sb.AppendLine("    Teams standalone shelfware (no measured Teams usage) : $E$($teamsStandaloneShelfwareSav.ToString('N2'))  ($teamsStandaloneShelfwareCount flagged)")
     [void]$sb.AppendLine("    ----------------------------------------")
     [void]$sb.AppendLine("    Tier 1 Subtotal             : $E$($tier1Total.ToString('N2'))/yr  ($tier1Pct%)")
     [void]$sb.AppendLine("")
@@ -998,8 +1044,8 @@ function Export-OptimizationSummaryText {
         }
         [void]$sb.AppendLine("    ----------------------------------------")
         [void]$sb.AppendLine("    Pool waste total              : $E$($unassignedPoolTotal.ToString('N2'))/yr  ($poolPercentage%)")
-        [void]$sb.AppendLine("    Note: Unassigned licenses are paid but unused. Reduce seat count at next")
-        [void]$sb.AppendLine("    renewal or assign to users. Included in Estimated Optimization Potential total.")
+        [void]$sb.AppendLine("    Note: Unassigned licenses are paid but unused. Consider whether to reduce")
+        [void]$sb.AppendLine("    the seat count at the next renewal or assign them to users. Included in Estimated Optimization Potential total.")
     }
     [void]$sb.AppendLine("================================================================")
     [void]$sb.AppendLine("")
@@ -1051,7 +1097,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("ACCOUNT & ROLE FLAGS:")
     [void]$sb.AppendLine("  Total users analyzed         : $totalUsers")
     [void]$sb.AppendLine("  Unlicensed users             : $unlicensed")
-    [void]$sb.AppendLine("  Admin accounts               : $adminCount   <- should only have Entra ID P1/P2")
+    [void]$sb.AppendLine("  Admin accounts               : $adminCount   <- consider limiting to Entra ID P1/P2")
     [void]$sb.AppendLine("  Guest users with licenses    : $guestsLicensed <- verify if guests need paid licenses")
     [void]$sb.AppendLine("  Shared mailboxes             : $sharedMbxCount ($sharedMbxLicensed licensed) <- licensed ones may not need a license (under 50 GB)")
     [void]$sb.AppendLine("  Litigation Hold (active)     : $litHoldCount <- review whether the account can be deleted to trigger free Inactive Mailbox conversion")
@@ -1129,7 +1175,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  +-- Prerequisite missing        : $copilotPrereq <- Copilot assigned without qualifying base license")
     [void]$sb.AppendLine("  +-- Copilot Studio              : $copilotStudioUsers <- admin/developer tool, separate from productivity Copilot")
     [void]$sb.AppendLine("  Reclaim savings                : $E$($copilotReclaimSavTag.ToString('N2'))/yr  (immediate -- no usage, no readiness)")
-    [void]$sb.AppendLine("  Watchlist at-risk spend        : $E$($copilotAtRiskSavTag.ToString('N2'))/yr  (at-risk -- needs enablement or reclaim)")
+    [void]$sb.AppendLine("  Watchlist (at risk)             : $copilotAtRiskTag users  (zero Copilot usage but active in M365 workloads -- enablement candidates)")
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("  Power BI Pro (Premium Cap.)  : $pbiProReview <- consumers may use Free; creators/publishers still need Pro")
     [void]$sb.AppendLine("  Mailbox storage warnings     : $mailboxStorageWarn <- Plan 1/Plan 2 mailbox approaching storage limit")
@@ -1252,11 +1298,11 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  - Mailbox type detection requires the ExchangeOnlineManagement module (optional).")
     [void]$sb.AppendLine("    Shared mailboxes under 50 GB do not need a license; over 50 GB they need one for")
     [void]$sb.AppendLine("    auto-expanding archive. Room/Equipment mailboxes only need a Room license.")
-    [void]$sb.AppendLine("  - Admin role detection: admin accounts should only have Entra ID P1/P2,")
+    [void]$sb.AppendLine("  - Admin role detection: admin accounts are candidates for Entra ID P1/P2-only licensing,")
     [void]$sb.AppendLine("    not full productivity suites. Consider using a separate daily-driver account for productivity.")
     [void]$sb.AppendLine("  - License Assignment Path uses the beta API licenseAssignmentStates property.")
-    [void]$sb.AppendLine("    `"Overlapping`" means the same SKU is assigned both directly and via group -- the")
-    [void]$sb.AppendLine("    direct assignment is redundant and should be removed.")
+    [void]$sb.AppendLine("    `"Overlapping`" means the same SKU is assigned both directly and via group --")
+    [void]$sb.AppendLine("    the direct assignment may be redundant and is a candidate for review.")
     [void]$sb.AppendLine("  - Duplicate Coverage: if a user has a suite (e.g. M365 E3) AND a standalone SKU that")
     [void]$sb.AppendLine("    the suite already includes (e.g. Exchange Online Plan 2), the standalone is redundant.")
     [void]$sb.AppendLine("  - E5 Upgrade: if a user has E3 + E5-only add-ons (MDO P2, Defender for Endpoint P2,")
