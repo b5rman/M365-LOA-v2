@@ -16858,13 +16858,28 @@ Describe 'Review 2026-07 -- Tier-1 deference alignment (S4 091, S5 070/175/240)'
         (& $script:t1d091.Evaluate $ctx @{} $script:t1dTenant) | Should -Not -BeNullOrEmpty
     }
 
-    It '070 defers to the full-cost Tier-1 removals (DORMANT/DORMANT_ADMIN/AUTOMATION_ACCOUNT/NEVER_SIGNED_IN)' {
+    It '070 defers to the full-cost Tier-1 removals (DORMANT/DORMANT_ADMIN/AUTOMATION_ACCOUNT/NEVER_SIGNED_IN) when the prior rec books real savings' {
+        # REBASELINED (Task D2 fix round, savings-aware Test-FullCostRemovalClaimed): the
+        # prior pin used '$t1 = @()' (a tag present with zero rec objects, so no Savings to
+        # check) which only exercised the OLD tag-presence-only behavior the fix corrects.
+        # A real prior rec with Savings>0 is the production shape (e.g. 040's non-admin
+        # DORMANT/AUTOMATION_ACCOUNT branches book the full AnnualCost).
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
         foreach ($t1 in @('DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN')) {
-            (& $script:t1d070.Evaluate $ctx @{ $t1 = @() } $script:t1dTenant) | Should -BeNullOrEmpty -Because "a prior $t1 already claims the whole AnnualCost"
+            $priorRec = [Recommendation]::new(); $priorRec.Tag = $t1; $priorRec.Savings = 100
+            (& $script:t1d070.Evaluate $ctx @{ $t1 = @($priorRec) } $script:t1dTenant) | Should -BeNullOrEmpty -Because "a prior $t1 with Savings>0 already claims the whole AnnualCost"
         }
         (& $script:t1d070.Evaluate $ctx @{} $script:t1dTenant) | Should -Not -BeNullOrEmpty
+    }
+
+    It '070 does NOT defer to a Savings=0 prior under those same tags (savings-aware fix -- 040''s admin branches book Savings=0 under AUTOMATION_ACCOUNT/DORMANT and must not silently suppress a real 070 finding)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
+        foreach ($t1 in @('DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN')) {
+            $priorRec = [Recommendation]::new(); $priorRec.Tag = $t1; $priorRec.Savings = 0
+            (& $script:t1d070.Evaluate $ctx @{ $t1 = @($priorRec) } $script:t1dTenant) | Should -Not -BeNullOrEmpty -Because "a Savings=0 prior $t1 claimed nothing, so 070's finding must still surface"
+        }
     }
 
     It '070 deliberately still fires on STALE_SIGNIN (savings-0 hygiene on a workload-ACTIVE user, structural dupe stays valid)' {
@@ -16873,18 +16888,34 @@ Describe 'Review 2026-07 -- Tier-1 deference alignment (S4 091, S5 070/175/240)'
         (& $script:t1d070.Evaluate $ctx @{ 'STALE_SIGNIN' = @() } $script:t1dTenant) | Should -Not -BeNullOrEmpty
     }
 
-    It '175 defers to DORMANT (previously fired PBI_OVERLAP alongside a full-cost removal)' {
+    It '175 defers to DORMANT with Savings -gt 0 (previously fired PBI_OVERLAP alongside a full-cost removal)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('PBI_PREMIUM_PER_USER', 'POWER_BI_PRO')
-        (& $script:t1d175.Evaluate $ctx @{ 'DORMANT' = @() } $script:t1dTenant) | Should -BeNullOrEmpty
+        $priorRec = [Recommendation]::new(); $priorRec.Tag = 'DORMANT'; $priorRec.Savings = 100
+        (& $script:t1d175.Evaluate $ctx @{ 'DORMANT' = @($priorRec) } $script:t1dTenant) | Should -BeNullOrEmpty
         (& $script:t1d175.Evaluate $ctx @{} $script:t1dTenant) | Should -Not -BeNullOrEmpty
     }
 
-    It '240 defers to DORMANT (previously fired PBI_PRO_WASTE alongside a full-cost removal)' {
+    It '175 does NOT defer to a Savings=0 DORMANT prior (savings-aware fix)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('PBI_PREMIUM_PER_USER', 'POWER_BI_PRO')
+        $priorRec = [Recommendation]::new(); $priorRec.Tag = 'DORMANT'; $priorRec.Savings = 0
+        (& $script:t1d175.Evaluate $ctx @{ 'DORMANT' = @($priorRec) } $script:t1dTenant) | Should -Not -BeNullOrEmpty
+    }
+
+    It '240 defers to DORMANT with Savings -gt 0 (previously fired PBI_PRO_WASTE alongside a full-cost removal)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E5', 'POWER_BI_PRO')
-        (& $script:t1d240.Evaluate $ctx @{ 'DORMANT' = @() } $script:t1dTenant) | Should -BeNullOrEmpty
+        $priorRec = [Recommendation]::new(); $priorRec.Tag = 'DORMANT'; $priorRec.Savings = 100
+        (& $script:t1d240.Evaluate $ctx @{ 'DORMANT' = @($priorRec) } $script:t1dTenant) | Should -BeNullOrEmpty
         (& $script:t1d240.Evaluate $ctx @{} $script:t1dTenant) | Should -Not -BeNullOrEmpty
+    }
+
+    It '240 does NOT defer to a Savings=0 DORMANT prior (savings-aware fix)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'POWER_BI_PRO')
+        $priorRec = [Recommendation]::new(); $priorRec.Tag = 'DORMANT'; $priorRec.Savings = 0
+        (& $script:t1d240.Evaluate $ctx @{ 'DORMANT' = @($priorRec) } $script:t1dTenant) | Should -Not -BeNullOrEmpty
     }
 }
 
@@ -20582,6 +20613,24 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             $f = New-D2Defender230Fixture
             $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DORMANT_ADMIN'), $script:d2s230) -Context $f.Ctx -TenantContext $f.Tenant
             ($supp | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty
+        }
+
+        It 'FIRES (does not defer) on an admin whose prior AUTOMATION_ACCOUNT rec books Savings=0 -- the real 040 admin-branch shape (Savings=0/Tier=2/Confidence=Review). This is the bug the savings-aware fix closes: tag presence alone was silently suppressing a real Tier-2 DEFENDER_OVERLAP finding with nothing replacing it' {
+            $f = New-D2Defender230Fixture
+            $f.Ctx.IsAdmin = $true
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'AUTOMATION_ACCOUNT'; $priorRec.Savings = 0; $priorRec.Tier = 2; $priorRec.Confidence = 'Review'
+            $result = & $script:d2s230.Evaluate $f.Ctx @{ 'AUTOMATION_ACCOUNT' = @($priorRec) } $f.Tenant
+            ($result | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Control: still DEFERS on the same admin-shaped stack when the prior DORMANT rec books real Savings -gt 0' {
+            $f = New-D2Defender230Fixture
+            $f.Ctx.IsAdmin = $true
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'DORMANT'; $priorRec.Savings = 500; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
+            $result = & $script:d2s230.Evaluate $f.Ctx @{ 'DORMANT' = @($priorRec) } $f.Tenant
+            ($result | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty
         }
     }
 
