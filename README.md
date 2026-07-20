@@ -596,12 +596,13 @@ App registration\
 
 Current: **v0.9.68**
 
-### v0.9.68 — Idle add-ons on retained shared mailboxes; MDE P2 joins the E5 comparison
+### v0.9.68 — Add-on reclaims on retained shared mailboxes; MDE P2 joins the E5 comparison
 
 - Shared mailboxes whose base license must stay in place (litigation hold, mailbox
   size, or an active archive) are no longer skipped by the non-human add-on check:
-  an idle user-interactive add-on (Copilot, Visio, Project, or a Power BI license)
-  on such a mailbox is now surfaced as an independent reclaim candidate, with the
+  a user-interactive add-on (Copilot, Visio, Project, or a Power BI license) that
+  such an account cannot use interactively is now surfaced as an independent
+  reclaim candidate, with the
   assessment stating explicitly that retaining the mailbox does not require the
   add-on. Shared mailboxes already assessed for whole-account removal are still
   left to that assessment (no double-counting).
