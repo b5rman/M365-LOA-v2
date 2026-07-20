@@ -14,9 +14,12 @@
         # kiosks with no enrolled device -- no need for a redundant shelfware finding.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
-        # Only check STANDALONE Intune/EMS SKUs (keep in sync with 227)
+        # Only check STANDALONE Intune/EMS SKUs. Task D3: centralized in Helpers.psm1's
+        # Get-IntuneStandaloneSkus (single source of truth shared with 227-
+        # IntuneEnrollmentGap.ps1 -- was an inline literal with a "keep in sync" comment
+        # on each side, which is exactly the drift that caused verified finding #17).
         # INTUNE_A_D is the per-device license -- still shelfware when the device count is 0.
-        $intuneStandaloneSkus = @("INTUNE_A","INTUNE_A_D","EMS","EMSPREMIUM","INTUNE_SMB","INTUNE_P1","INTUNE_EDU")
+        $intuneStandaloneSkus = Get-IntuneStandaloneSkus
         $matchedIntuneSkus = @($ctx.SkuList | Where-Object { $_ -in $intuneStandaloneSkus })
         if ($matchedIntuneSkus.Count -eq 0) { return $null }
         $hasDeviceLicenseOnly = ($matchedIntuneSkus.Count -eq 1 -and $matchedIntuneSkus[0] -eq 'INTUNE_A_D')

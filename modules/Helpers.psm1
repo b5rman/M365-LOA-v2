@@ -410,6 +410,56 @@ function Get-StandaloneAppsSkus {
     return @("OFFICESUBSCRIPTION","O365_BUSINESS","SMB_BUSINESS")
 }
 
+function Get-WindowsStandaloneSkus {
+    <#
+    .SYNOPSIS
+        Single source of truth for the standalone per-user/VDA Windows 10/11 Enterprise
+        SKU list (Task D3, PR-3 -- centralizes 215-WindowsLicenseWaste.ps1's own inline
+        literal, the sole consumer).
+    .DESCRIPTION
+        WIN10_PRO_ENT_SUB / WIN10_VDA_E5 / WIN10_VDA_E3 / E3_VDA_only match the prior
+        inline list verbatim (215 keeps its own separate VDA-channel subset for the
+        Cloud PC/AVD dependency hedge -- unaffected by this centralization).
+        WIN_ENT_E5 ("Windows 10/11 Enterprise E5 (Original)") was added after Microsoft
+        Learn's licensing-service-plan-reference confirmed it carries the same
+        WIN10_PRO_ENT_SUB service plan GUID (21b439ba-a0ca-424f-a6cc-52f954a5b111) as
+        the already-recognized WIN10_PRO_ENT_SUB SKU's own included plan -- the same
+        underlying per-user Windows entitlement, not a VDA-channel license (it does
+        NOT carry the "Virtualization Rights for Windows 10 (E3/E5+VDA)" plan
+        e7c91390-7625-45be-94e0-e16907e03118 that WIN10_VDA_E5/WIN10_VDA_E3/E3_VDA_only
+        DO carry).
+    #>
+    return @("WIN10_PRO_ENT_SUB","WIN10_VDA_E5","WIN10_VDA_E3","E3_VDA_only","WIN_ENT_E5")
+}
+
+function Get-IntuneStandaloneSkus {
+    <#
+    .SYNOPSIS
+        Single source of truth for the standalone Intune/EMS SKU list shared by
+        225-IntuneShelfware.ps1 and 227-IntuneEnrollmentGap.ps1 (Task D3, PR-3 --
+        both files carried an identical inline literal with a "keep in sync with
+        22x" comment; this closes the drift risk that caused verified finding #17).
+    .DESCRIPTION
+        INTUNE_A / INTUNE_A_D / EMS / EMSPREMIUM / INTUNE_SMB / INTUNE_P1 /
+        INTUNE_EDU match the prior inline list verbatim.
+        INTUNE_A_GOV / INTUNE_A_D_GOV / INTUNE_A_VL were added after Microsoft Learn's
+        licensing-service-plan-reference confirmed all three are real, currently
+        Learn-listed products: "Microsoft Intune Government" (INTUNE_A_GOV),
+        "Microsoft Intune Device for Government" (INTUNE_A_D_GOV), and "Microsoft
+        Intune Plan 1 A VL" (INTUNE_A_VL). None of the three resolve through
+        M365SkuData.json's planCapabilityAliases to INTUNE_A -- INTUNE_A_GOV and
+        INTUNE_A_VL each carry their OWN distinct service plan GUID (not INTUNE_A's),
+        and while INTUNE_A_D_GOV does carry the literal INTUNE_A service plan (same
+        as INTUNE_A_D), INTUNE_A_D itself has no planCapabilities entry either, so an
+        alias would be a functional no-op -- see the alias-decision note in
+        M365SkuData.json's planCapabilityAliases block. 227-IntuneEnrollmentGap.ps1's
+        guard previously missed all three GOV/VL spellings, which meant a
+        correctly-licensed INTUNE_A_GOV holder with an enrolled device was booked a
+        false compliance cost as if unlicensed (verified finding #17).
+    #>
+    return @("INTUNE_A","INTUNE_A_D","EMS","EMSPREMIUM","INTUNE_SMB","INTUNE_P1","INTUNE_EDU","INTUNE_A_GOV","INTUNE_A_D_GOV","INTUNE_A_VL")
+}
+
 function Get-StandaloneEntraP1Note {
     <#
     .SYNOPSIS
@@ -2156,6 +2206,8 @@ Export-ModuleMember -Function @(
     'Get-SkuMonthlyPrice',
     'Get-CpcFamilyFloorPrice',
     'Get-StandaloneAppsSkus',
+    'Get-WindowsStandaloneSkus',
+    'Get-IntuneStandaloneSkus',
     'Get-StandaloneEntraP1Note',
     'Get-TeamsDependentAddonNote',
     'Get-AppsForBusinessScaNote',

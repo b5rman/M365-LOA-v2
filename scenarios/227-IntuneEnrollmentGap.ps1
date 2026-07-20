@@ -31,10 +31,16 @@
         $hasIntuneEntitlement = ($ctx.Capabilities -and $ctx.Capabilities['IntunePlan1'] -eq $true)
         if ($hasIntuneEntitlement) { return $null }
 
-        # Also check standalone Intune/EMS SKUs not in PlanCapabilities mapping (keep in sync with 225)
+        # Also check standalone Intune/EMS SKUs not in PlanCapabilities mapping. Task D3:
+        # centralized in Helpers.psm1's Get-IntuneStandaloneSkus (single source of truth
+        # shared with 225-IntuneShelfware.ps1 -- was an inline literal with a "keep in
+        # sync" comment on each side; the drift previously missed the GOV/VL Intune
+        # spellings entirely and booked a false compliance cost against a
+        # correctly-licensed INTUNE_A_GOV/INTUNE_A_D_GOV/INTUNE_A_VL holder -- verified
+        # finding #17).
         # INTUNE_A_D is the per-device license -- entitles the device's enrolled state, so an enrolled
         # device on a user with only INTUNE_A_D is NOT a compliance gap.
-        $intuneStandaloneSkus = @("INTUNE_A","INTUNE_A_D","EMS","EMSPREMIUM","INTUNE_SMB","INTUNE_P1","INTUNE_EDU")
+        $intuneStandaloneSkus = Get-IntuneStandaloneSkus
         foreach ($sku in $ctx.SkuList) {
             if ($sku -in $intuneStandaloneSkus) { return $null }
         }

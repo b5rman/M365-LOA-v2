@@ -16,7 +16,9 @@
         if (Test-DisabledForRemoval $priorResults) { return $null }
         if (Test-FullCostRemovalClaimed $priorResults) { return $null }
 
-        $windowsStandaloneSkus = @("WIN10_PRO_ENT_SUB","WIN10_VDA_E5","WIN10_VDA_E3","E3_VDA_only")
+        # Task D3: centralized in Helpers.psm1's Get-WindowsStandaloneSkus (was this file's
+        # own inline literal; also gained the Learn-verified WIN_ENT_E5 addition there).
+        $windowsStandaloneSkus = Get-WindowsStandaloneSkus
         $hasWinStandalone = @($ctx.SkuList | Where-Object { $_ -in $windowsStandaloneSkus }).Count -gt 0
         if (-not $hasWinStandalone) { return $null }
 
