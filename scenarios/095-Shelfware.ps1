@@ -47,8 +47,12 @@
             # Single-claimant: 070-DuplicateDetection (Priority 70) may already have
             # claimed this SKU's full annual cost as DUPLICATE/DUPLICATE_REVIEW
             # (FlaggedSkus names it, e.g. a suite that already includes Power BI Pro).
-            # Firing shelfware on top would double-claim the same euros.
-            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON') -Sku $sku) { continue }
+            # Firing shelfware on top would double-claim the same euros. 085-SuiteInversion
+            # (Priority 85, 2026-07-20 deep review Slice 1 CRITICAL fix) may likewise have
+            # already folded this add-on's cost into its E5-inversion delta as SUITE_INVERSION
+            # -- E5_CONSOLIDATION is included for future-proofing only; it never carries
+            # FlaggedSkus today, so it is a no-op here, not a blanket suppression.
+            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON', 'SUITE_INVERSION', 'E5_CONSOLIDATION') -Sku $sku) { continue }
 
             # Teams Premium: organizer-driven. TP also carries genuine attendee-level
             # features (AI-generated chapters, personalized timeline markers, live-

@@ -10,6 +10,25 @@
         if (-not $ctx.IsLicensed) { return $null }
         # Defer to 010 when it claimed this account for license removal (not SHARED_MAILBOX_HOLD).
         if (Test-DisabledForRemoval $priorResults) { return $null }
+        # Task D2 (2026-07-20 deep review Slice 2), scoped by the final whole-branch review
+        # (2026-07-20): a full-cost Tier-1 removal (030/040) already claims the user's entire
+        # AnnualCost, so a MONEY-BEARING Copilot rec (COPILOT_RECLAIM / AI_ADDON_OVERLAP) on
+        # the same row would be contradictory. COPILOT_ACTIVE / COPILOT_WATCHLIST /
+        # COPILOT_PREREQUISITE / AI_OVERLAP_REVIEW / COPILOT_SECURITY / COPILOT_STUDIO are all
+        # independent, savings-0 informational signals -- the Copilot usage report is
+        # structurally disjoint from ctx.HasAnyActivity (050-NoActivity's own text even points
+        # the reader at this exact signal to verify Copilot usage), so a blanket early return
+        # would silently suppress them too. This flag is therefore applied ONLY at the
+        # money-bearing branches below, never as a top-of-Evaluate return.
+        # 050-NoActivity's right-size path (Metadata.NoActRightsizeSave) is NOT covered by
+        # Test-FullCostRemovalClaimed above (it only checks DORMANT/DORMANT_ADMIN/
+        # AUTOMATION_ACCOUNT/NEVER_SIGNED_IN) -- but OutputWriter's savings cap REPLACES the
+        # summed Tier-2 total with that single right-size figure whenever it is present, so a
+        # co-fired money-bearing 100 rec's euros would silently vanish from the report rather
+        # than being summed. Defer on ANY NO_ACTIVITY/BACKGROUND_SYNC (full-removal or
+        # right-size alike), matching the flat idiom the majority of right-sizers already carry.
+        $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults) -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
         $copilotProductivitySkus = $tenant.SkuData.CopilotProductivitySkus
@@ -116,17 +135,22 @@
                     $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 } elseif (-not $workloadReady) {
-                    # RECLAIM - zero Copilot AND zero workload activity
-                    $rec = [Recommendation]::new()
-                    $rec.Tag = 'COPILOT_RECLAIM'; $rec.Category = 'Copilot Reclaim'
-                    if ($copilotMeasured) {
-                        $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Reallocating to a more active user may be worth considering. Savings: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
-                        $rec.Savings = $copilotAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
-                    } else {
-                        $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned and zero M365 workload activity, but the Copilot usage report was unavailable this run -- Copilot activity could not be measured. Verify Copilot usage before reclaiming. Annual cost: $([char]0x20AC)$($copilotAnnual.ToString('N2'))"
-                        $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    # RECLAIM - zero Copilot AND zero workload activity. Money-bearing (both
+                    # its measured and unmeasured-usage forms are the same reclaim advice) --
+                    # deferred when a full-cost removal already claimed this account (see
+                    # $deferMoneyToRemoval above).
+                    if (-not $deferMoneyToRemoval) {
+                        $rec = [Recommendation]::new()
+                        $rec.Tag = 'COPILOT_RECLAIM'; $rec.Category = 'Copilot Reclaim'
+                        if ($copilotMeasured) {
+                            $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Reallocating to a more active user may be worth considering. Savings: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
+                            $rec.Savings = $copilotAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                        } else {
+                            $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned and zero M365 workload activity, but the Copilot usage report was unavailable this run -- Copilot activity could not be measured. Verify Copilot usage before reclaiming. Annual cost: $([char]0x20AC)$($copilotAnnual.ToString('N2'))"
+                            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                        }
+                        $results.Add($rec)
                     }
-                    $results.Add($rec)
                 } else {
                     # WATCHLIST - zero Copilot but active workloads (training candidate)
                     $wlParts = [System.Collections.Generic.List[string]]::new()
@@ -177,7 +201,9 @@
                 $tpCost = Get-SkuMonthlyPrice $matchedTeamsPremiumSku
                 $tpAnnual = [math]::Round($tpCost * 12, 2)
                 if ($ctx.TeamsMeetingsOrganized -eq 0) {
-                    if (-not $_tpClaimedByShelfware) {
+                    # Money-bearing (full TP annual cost) -- deferred when a full-cost removal
+                    # already claimed this account (see $deferMoneyToRemoval above).
+                    if (-not $_tpClaimedByShelfware -and -not $deferMoneyToRemoval) {
                         $rec = [Recommendation]::new()
                         $rec.Tag = 'AI_ADDON_OVERLAP'; $rec.Category = 'Copilot Adoption'
                         $rec.Text = "Has both Teams Premium ($([char]0x20AC)$($tpCost.ToString('N2'))/mo) and Microsoft 365 Copilot. Copilot natively includes Teams Intelligent Recap, and this user organized 0 meetings (no Premium webinar/branding features used). Teams Premium may be redundant. Annual savings: $([char]0x20AC)$($tpAnnual.ToString('N2'))"

@@ -8,6 +8,13 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # Task D2 (2026-07-20 deep review Slice 2): this scenario had ZERO priorResults
+        # checks -- defer to 010 when it claimed this account for license removal, and
+        # defer to a full-cost Tier-1 removal (030/040 via Test-FullCostRemovalClaimed)
+        # so a partial Windows-license removal rec is never offered alongside a rec that
+        # already removes the whole license stack.
+        if (Test-DisabledForRemoval $priorResults) { return $null }
+        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
 
         $windowsStandaloneSkus = @("WIN10_PRO_ENT_SUB","WIN10_VDA_E5","WIN10_VDA_E3","E3_VDA_only")
         $hasWinStandalone = @($ctx.SkuList | Where-Object { $_ -in $windowsStandaloneSkus }).Count -gt 0

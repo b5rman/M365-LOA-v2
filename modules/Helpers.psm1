@@ -2114,11 +2114,24 @@ function Test-FullCostRemovalClaimed {
         previously copied in 070-DuplicateDetection.ps1, 175-PowerBIReview.ps1, and
         240-PowerBIProWaste.ps1 (review 2026-07 S5), following the Test-DisabledForRemoval/
         Test-SkuClaimedByPrior pattern for single-claimant guards.
+        SAVINGS-AWARE (Task D2 review fix): a prior rec under one of the four tags only
+        counts as a "full-cost removal claimed" when it actually books Savings -gt 0.
+        Several emitters produce Savings=0 cards under these same tags -- e.g. 040-Dormant's
+        verdict-Automation ADMIN branch, its NI-recency ADMIN branch, and the base DORMANT
+        rec for an admin all emit AUTOMATION_ACCOUNT/DORMANT at Savings=0/Tier=2/Review.
+        Tag-presence-only matching made those Savings=0 cards silently suppress a genuinely
+        savings-bearing downstream Tier-2 finding (e.g. DEFENDER_OVERLAP) with nothing
+        replacing it. Mirrors the repo's established savings-aware-deference idiom (PR #87's
+        130-LegacyServiceAccount sign-in-family guard; 256-ExoOnlyDowngrade's AUDIO_CONF_SHELFWARE
+        defer) -- Confidence is deliberately NOT checked: RC3's hold-demoted AUTOMATION_ACCOUNT/
+        DORMANT_ADMIN branches keep Savings at full AnnualCost with Confidence=Review and must
+        still count as a claim.
     #>
     param($priorResults)
     if ($null -eq $priorResults) { return $false }
     foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
-        if ($priorResults.ContainsKey($t)) { return $true }
+        if (-not $priorResults.ContainsKey($t)) { continue }
+        if (@($priorResults[$t] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $true }
     }
     return $false
 }

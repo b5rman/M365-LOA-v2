@@ -30,7 +30,16 @@
 
         # Suppress when user is anchored to E5 by active E5-exclusive workloads
         # In these cases "zero SharePoint" is noise — the user needs E5 regardless
-        if ($ctx.TeamsCalls -gt 0) { return $null }           # Active Teams Phone/PSTN
+        # Task D2 (2026-07-20 deep review Slice 2): ctx.TeamsCalls ("1:1 Call Count") is
+        # VoIP/video usage available on ANY Teams license -- it says nothing about whether
+        # this user needs PSTN telephony (Phone System/Calling Plan), so reading it as
+        # "E5-anchoring" evidence was a category error (raw TeamsCalls read as if it meant
+        # something it does not). Test-HasPstnEvidence's authoritative branch (the real
+        # getPstnCalls log, when CallRecords.Read.All is granted) is the only signal
+        # trusted to anchor this user to the suite; its VoIP/video proxy fallback is not
+        # PSTN-relevant evidence and must not suppress this finding.
+        $pstnEvidence245 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        if ($pstnEvidence245.Authoritative -and $pstnEvidence245.HasUsage) { return $null }  # Confirmed active PSTN calling
         if ($ctx.UsesDesktop) { return $null }                 # Desktop app activations (E3+ feature)
 
         # Resolve the friendly name of the assigned SKU that actually carries SharePoint

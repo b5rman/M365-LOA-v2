@@ -1311,13 +1311,32 @@ Describe 'Test-HasMailboxEvidence (adversarial review item 3 -- Graph-sourced ma
 }
 
 Describe 'Test-FullCostRemovalClaimed' {
-    It 'Returns true for each of the full-cost Tier-1 removal tags (030/040)' {
+    # Savings-aware contract (Task D2 fix): a prior rec under one of the four tags only
+    # counts as a full-cost removal claim when it actually books Savings -gt 0. Tag
+    # presence alone is NOT enough -- several 040-Dormant admin branches (verdict-Automation
+    # ADMIN, NI-recency ADMIN, base DORMANT-for-an-admin) emit these same tags at Savings=0.
+    It 'Returns true for each of the full-cost Tier-1 removal tags when the prior rec books Savings -gt 0 (pin)' {
         foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
-            Test-FullCostRemovalClaimed @{ $t = @() } | Should -BeTrue -Because "$t claims the whole AnnualCost"
+            $prior = @{ $t = @([PSCustomObject]@{ Savings = [decimal]100 }) }
+            Test-FullCostRemovalClaimed $prior | Should -BeTrue -Because "$t with Savings>0 claims the whole AnnualCost"
         }
     }
+    It 'Returns FALSE for AUTOMATION_ACCOUNT when the prior rec books Savings=0 (040''s admin branches -- the bug this fix closes)' {
+        $prior = @{ 'AUTOMATION_ACCOUNT' = @([PSCustomObject]@{ Savings = [decimal]0 }) }
+        Test-FullCostRemovalClaimed $prior | Should -BeFalse
+    }
+    It 'Returns false for ALL FOUR tags when every prior rec under them books Savings=0' {
+        foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
+            $prior = @{ $t = @([PSCustomObject]@{ Savings = [decimal]0 }) }
+            Test-FullCostRemovalClaimed $prior | Should -BeFalse -Because "$t with Savings=0 books no money to defer to"
+        }
+    }
+    It 'Returns true for an array-shaped prior where only ONE of several recs under the tag books Savings -gt 0' {
+        $prior = @{ 'DORMANT' = @([PSCustomObject]@{ Savings = [decimal]0 }, [PSCustomObject]@{ Savings = [decimal]250 }) }
+        Test-FullCostRemovalClaimed $prior | Should -BeTrue
+    }
     It 'Returns FALSE for STALE_SIGNIN (savings-0 hygiene review on a workload-active user)' {
-        Test-FullCostRemovalClaimed @{ 'STALE_SIGNIN' = @() } | Should -BeFalse
+        Test-FullCostRemovalClaimed @{ 'STALE_SIGNIN' = @([PSCustomObject]@{ Savings = [decimal]100 }) } | Should -BeFalse
     }
     It 'Returns false for empty or null priorResults' {
         Test-FullCostRemovalClaimed @{} | Should -BeFalse

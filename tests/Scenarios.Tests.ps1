@@ -1715,6 +1715,98 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
             $dup.Metadata.FlaggedSkus | Should -Contain 'MDATP_XPLAT'
         }
     }
+
+    Context 'Task D0: Pass 2 no longer suppressed by disabled duplicate service plans (real-tenant finding, 20260719_112950)' {
+        # Root cause: a user holding two overlapping suites (e.g. O365_BUSINESS_PREMIUM +
+        # STANDARDPACK) normally has the duplicate Exchange/Teams service plans
+        # (EXCHANGESTANDARD, MCOSTANDARD) disabled on one of the two assignments -- the
+        # standard dual-suite configuration, since two Exchange Online plans cannot both
+        # provision. Pass 2 used to filter the PARENT suite's components by the user-level
+        # UserDisabledPlansMap but test the CHILD suite's components unfiltered, so the
+        # strongest evidence OF redundancy (the disabled duplicate plan) was read as
+        # evidence AGAINST coverage and the finding was silently suppressed.
+
+        It 'Fires DUPLICATE when the duplicate Exchange/Teams plans are disabled for the user (O365 Business Premium + Office 365 E1)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'STANDARDPACK', 'FLOW_FREE')
+            $localTenant = New-TestTenantContext
+            $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('EXCHANGESTANDARD', 'MCOSTANDARD') }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $localTenant
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $dup.Count | Should -Be 1 -Because 'disabled duplicate Exchange/Teams plans are the standard signature of two overlapping suites, not evidence of non-coverage'
+            $dup[0].Metadata.FlaggedSkus | Should -Be @('STANDARDPACK')
+            $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'STANDARDPACK') * 12, 2))
+        }
+
+        It 'Same SKU pair with NO disabled plans still fires unchanged (regression pin, matches the live control case)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'STANDARDPACK', 'FLOW_FREE')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $script:tenant
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $dup.Count | Should -Be 1
+            $dup[0].Metadata.FlaggedSkus | Should -Be @('STANDARDPACK')
+            $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'STANDARDPACK') * 12, 2))
+        }
+
+        It 'Fires for Business Basic + Business Standard with the same disabled duplicate plans' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'O365_BUSINESS_ESSENTIALS')
+            $localTenant = New-TestTenantContext
+            $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('EXCHANGESTANDARD', 'MCOSTANDARD') }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $localTenant
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $dup.Count | Should -Be 1
+            $dup[0].Metadata.FlaggedSkus | Should -Be @('O365_BUSINESS_ESSENTIALS')
+            $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS') * 12, 2))
+        }
+
+        It 'Still flags a child suite whose every service plan is disabled for this user, with distinct hedged wording instead of a vacuous "fully covered" claim' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'STANDARDPACK')
+            $localTenant = New-TestTenantContext
+            $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('EXCHANGESTANDARD', 'SHAREPOINTSTANDARD', 'MCOSTANDARD', 'TEAMS1', 'TEAMS_EXPLORATORY') }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $localTenant
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $dup.Count | Should -Be 1
+            $dup[0].Metadata.FlaggedSkus | Should -Be @('STANDARDPACK')
+            $dup[0].Text | Should -Match 'all of its service plans are disabled for this user'
+            $dup[0].Text | Should -Not -Match 'fully covered by'
+            $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'STANDARDPACK') * 12, 2))
+            $dup[0].Confidence | Should -Be 'Review' -Because 'the branch hedges with "likely redundant", so Confidence must be demoted to match instead of staying at the fully-covered branch''s High'
+        }
+
+        It 'Mixed hits on one rec (one vacuous child + one fully-covered child) demote the whole rec to Review -- Confidence is a single scalar, so any hedged hit governs' {
+            # SPE_E3 strictly covers both EMS and STANDARDPACK. Disabling every EMS
+            # component makes the EMS hit vacuous ("all of its service plans are
+            # disabled") while the STANDARDPACK hit stays fully covered; the combined
+            # rec carries both sentences and must take the conservative Confidence.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'EMS', 'STANDARDPACK')
+            $localTenant = New-TestTenantContext
+            $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('INTUNE_A', 'AAD_PREMIUM', 'RIGHTSMANAGEMENT', 'INTUNE_P2', 'INTUNE_REMOTE_HELP', 'INTUNE_ADVANCED_ANALYTICS') }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $localTenant
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $dup.Count | Should -Be 1
+            $dup[0].Metadata.FlaggedSkus.Count | Should -Be 2 -Because 'both child suites are redundant under SPE_E3; the mixed test is vacuous unless both hits landed on the same rec'
+            $dup[0].Metadata.FlaggedSkus | Should -Contain 'EMS'
+            $dup[0].Metadata.FlaggedSkus | Should -Contain 'STANDARDPACK'
+            $dup[0].Text | Should -Match 'all of its service plans are disabled for this user'
+            $dup[0].Text | Should -Match 'fully covered by'
+            $dup[0].Confidence | Should -Be 'Review' -Because 'a rec containing any hedged (vacuous) hit must not carry the fully-covered branch''s High'
+        }
+
+        It 'Names the disabled duplicate plans as evidence and adds a re-enable caution to the rec text' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'STANDARDPACK', 'FLOW_FREE')
+            $localTenant = New-TestTenantContext
+            $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('EXCHANGESTANDARD', 'MCOSTANDARD') }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $localTenant
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $dup[0].Text | Should -Match 'Exchange Online \(Plan 1\)'
+            $dup[0].Text | Should -Match 'verify which suite is actually providing'
+            $dup[0].Text | Should -Match 're-enable'
+        }
+    }
 }
 
 # ============================================================
@@ -16787,13 +16879,28 @@ Describe 'Review 2026-07 -- Tier-1 deference alignment (S4 091, S5 070/175/240)'
         (& $script:t1d091.Evaluate $ctx @{} $script:t1dTenant) | Should -Not -BeNullOrEmpty
     }
 
-    It '070 defers to the full-cost Tier-1 removals (DORMANT/DORMANT_ADMIN/AUTOMATION_ACCOUNT/NEVER_SIGNED_IN)' {
+    It '070 defers to the full-cost Tier-1 removals (DORMANT/DORMANT_ADMIN/AUTOMATION_ACCOUNT/NEVER_SIGNED_IN) when the prior rec books real savings' {
+        # REBASELINED (Task D2 fix round, savings-aware Test-FullCostRemovalClaimed): the
+        # prior pin used '$t1 = @()' (a tag present with zero rec objects, so no Savings to
+        # check) which only exercised the OLD tag-presence-only behavior the fix corrects.
+        # A real prior rec with Savings>0 is the production shape (e.g. 040's non-admin
+        # DORMANT/AUTOMATION_ACCOUNT branches book the full AnnualCost).
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
         foreach ($t1 in @('DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN')) {
-            (& $script:t1d070.Evaluate $ctx @{ $t1 = @() } $script:t1dTenant) | Should -BeNullOrEmpty -Because "a prior $t1 already claims the whole AnnualCost"
+            $priorRec = [Recommendation]::new(); $priorRec.Tag = $t1; $priorRec.Savings = 100
+            (& $script:t1d070.Evaluate $ctx @{ $t1 = @($priorRec) } $script:t1dTenant) | Should -BeNullOrEmpty -Because "a prior $t1 with Savings>0 already claims the whole AnnualCost"
         }
         (& $script:t1d070.Evaluate $ctx @{} $script:t1dTenant) | Should -Not -BeNullOrEmpty
+    }
+
+    It '070 does NOT defer to a Savings=0 prior under those same tags (savings-aware fix -- 040''s admin branches book Savings=0 under AUTOMATION_ACCOUNT/DORMANT and must not silently suppress a real 070 finding)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
+        foreach ($t1 in @('DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN')) {
+            $priorRec = [Recommendation]::new(); $priorRec.Tag = $t1; $priorRec.Savings = 0
+            (& $script:t1d070.Evaluate $ctx @{ $t1 = @($priorRec) } $script:t1dTenant) | Should -Not -BeNullOrEmpty -Because "a Savings=0 prior $t1 claimed nothing, so 070's finding must still surface"
+        }
     }
 
     It '070 deliberately still fires on STALE_SIGNIN (savings-0 hygiene on a workload-ACTIVE user, structural dupe stays valid)' {
@@ -16802,18 +16909,34 @@ Describe 'Review 2026-07 -- Tier-1 deference alignment (S4 091, S5 070/175/240)'
         (& $script:t1d070.Evaluate $ctx @{ 'STALE_SIGNIN' = @() } $script:t1dTenant) | Should -Not -BeNullOrEmpty
     }
 
-    It '175 defers to DORMANT (previously fired PBI_OVERLAP alongside a full-cost removal)' {
+    It '175 defers to DORMANT with Savings -gt 0 (previously fired PBI_OVERLAP alongside a full-cost removal)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('PBI_PREMIUM_PER_USER', 'POWER_BI_PRO')
-        (& $script:t1d175.Evaluate $ctx @{ 'DORMANT' = @() } $script:t1dTenant) | Should -BeNullOrEmpty
+        $priorRec = [Recommendation]::new(); $priorRec.Tag = 'DORMANT'; $priorRec.Savings = 100
+        (& $script:t1d175.Evaluate $ctx @{ 'DORMANT' = @($priorRec) } $script:t1dTenant) | Should -BeNullOrEmpty
         (& $script:t1d175.Evaluate $ctx @{} $script:t1dTenant) | Should -Not -BeNullOrEmpty
     }
 
-    It '240 defers to DORMANT (previously fired PBI_PRO_WASTE alongside a full-cost removal)' {
+    It '175 does NOT defer to a Savings=0 DORMANT prior (savings-aware fix)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('PBI_PREMIUM_PER_USER', 'POWER_BI_PRO')
+        $priorRec = [Recommendation]::new(); $priorRec.Tag = 'DORMANT'; $priorRec.Savings = 0
+        (& $script:t1d175.Evaluate $ctx @{ 'DORMANT' = @($priorRec) } $script:t1dTenant) | Should -Not -BeNullOrEmpty
+    }
+
+    It '240 defers to DORMANT with Savings -gt 0 (previously fired PBI_PRO_WASTE alongside a full-cost removal)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E5', 'POWER_BI_PRO')
-        (& $script:t1d240.Evaluate $ctx @{ 'DORMANT' = @() } $script:t1dTenant) | Should -BeNullOrEmpty
+        $priorRec = [Recommendation]::new(); $priorRec.Tag = 'DORMANT'; $priorRec.Savings = 100
+        (& $script:t1d240.Evaluate $ctx @{ 'DORMANT' = @($priorRec) } $script:t1dTenant) | Should -BeNullOrEmpty
         (& $script:t1d240.Evaluate $ctx @{} $script:t1dTenant) | Should -Not -BeNullOrEmpty
+    }
+
+    It '240 does NOT defer to a Savings=0 DORMANT prior (savings-aware fix)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5', 'POWER_BI_PRO')
+        $priorRec = [Recommendation]::new(); $priorRec.Tag = 'DORMANT'; $priorRec.Savings = 0
+        (& $script:t1d240.Evaluate $ctx @{ 'DORMANT' = @($priorRec) } $script:t1dTenant) | Should -Not -BeNullOrEmpty
     }
 }
 
@@ -17443,11 +17566,11 @@ Describe 'Review 2026-07 -- 245-SharePointMismatch additional coverage' {
         $ctx = New-Spo245Ctx
         (& $script:t245.Evaluate $ctx @{ 'DORMANT_ADMIN' = @() } $script:tenant245) | Should -BeNullOrEmpty
     }
-    It 'Suppressed when the user has active Teams Phone/PSTN calling (E5-anchored regardless of SharePoint use)' {
+    It 'Task D2 rebaseline: NOT suppressed by Teams VoIP/video calls alone -- TeamsCalls is not PSTN-relevant evidence without an authoritative PSTN call log (see Task D2 -- 245-SharePointMismatch for the corrected gate)' {
         $ctx = New-Spo245Ctx
         $ctx.TeamsCalls = 5
         $results = Invoke-Scenarios -Scenarios @($script:t245) -Context $ctx -TenantContext $script:tenant245
-        $results | Should -BeNullOrEmpty
+        ($results | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }) | Should -Not -BeNullOrEmpty
     }
 }
 
@@ -20226,5 +20349,572 @@ Describe 'PR #95 follow-up (decision A) -- 256 e3Suites KEEP-IN-SYNC: HUB in, Un
         $codeLines = Get-Content "$script:scenarioDir\256-ExoOnlyDowngrade.ps1" |
             Where-Object { $_.TrimStart() -notlike '#*' }
         ($codeLines -join "`n") | Should -Not -Match 'Unattended_License'
+    }
+}
+
+# ============================================================
+# Task D1 (2026-07-20 deep review Slice 1, verified findings #1/#10/#11) --
+# 085/095 double-claim closed via Metadata.FlaggedSkus + SKU-precise defer;
+# 105 CALLING_PLAN_SHELFWARE gains the same per-SKU metadata hygiene.
+# ============================================================
+Describe 'Task D1 -- 085 claims absorbed add-ons via Metadata.FlaggedSkus; 095 defers (single-claimant)' {
+    BeforeAll {
+        $script:d1s085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $script:d1s095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:d1Tenant = New-TestTenantContext
+    }
+
+    function script:New-D1InversionCtx {
+        # SPE_E3 (34.90) + THREAT_INTELLIGENCE (4.30) + POWER_BI_PRO (12.10) + WIN_DEF_ATP (5.20)
+        # = 56.50/mo vs SPE_E5 (55.20/mo) -> positive delta, exercises the savings-bearing
+        # SUITE_INVERSION branch (identical fixture to the pinned test at :15973-15989).
+        # POWER_BI_PRO is also in ExpensiveStandalone (095's PBI branch); with zero app
+        # activity below, BOTH scenarios would independently claim it absent the fix --
+        # the verified CRITICAL repro from BUGS/VERIFICATION-2026-07-20.md Slice 1.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'THREAT_INTELLIGENCE', 'POWER_BI_PRO', 'WIN_DEF_ATP')
+        $ctx.ActiveUser = 'row'
+        $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+        $ctx.SPTotal = 0; $ctx.ODTotal = 0
+        $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+        $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+        $ctx.MailboxSizeMB = 1000
+        return $ctx
+    }
+
+    It 'CRITICAL repro (grounding): 085 and 095 each independently fire and book POWER_BI_PRO euros when run solo' {
+        # Proves the double-claim shape is real on this fixture before asserting the
+        # chained deference below -- if either fired solo does not book PBI, the chained
+        # assertion would be vacuous.
+        $ctx = New-D1InversionCtx
+        $solo085 = Invoke-Scenarios -Scenarios @($script:d1s085) -Context $ctx -TenantContext $script:d1Tenant
+        $solo095 = Invoke-Scenarios -Scenarios @($script:d1s095) -Context $ctx -TenantContext $script:d1Tenant
+        $siRec = $solo085 | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $siRec | Should -Not -BeNullOrEmpty -Because '085 must actually fire for the double-claim to be real'
+        $siRec.Savings | Should -BeGreaterThan 0
+        $pbiRec = $solo095 | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }
+        $pbiRec | Should -Not -BeNullOrEmpty -Because '095 must actually fire on POWER_BI_PRO for the double-claim to be real'
+        $pbiRec.Savings | Should -BeGreaterThan 0
+    }
+
+    It '(a) 095 defers on POWER_BI_PRO when a prior 085 SUITE_INVERSION carries it in Metadata.FlaggedSkus, chained' {
+        $ctx = New-D1InversionCtx
+        $chained = Invoke-Scenarios -Scenarios @($script:d1s085, $script:d1s095) -Context $ctx -TenantContext $script:d1Tenant
+        $siRec = $chained | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $siRec | Should -Not -BeNullOrEmpty -Because 'the deference test is only meaningful if 085 actually fired'
+        @($chained | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }).Count |
+            Should -Be 0 -Because '085 claimed POWER_BI_PRO first (Priority 85 < 95); the double-claim must be closed'
+    }
+
+    It '(b) pin: the savings-bearing SUITE_INVERSION rec carries Metadata.FlaggedSkus naming every absorbed add-on' {
+        $ctx = New-D1InversionCtx
+        $results = Invoke-Scenarios -Scenarios @($script:d1s085) -Context $ctx -TenantContext $script:d1Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -Be $true
+        @($rec.Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+        @($rec.Metadata['FlaggedSkus']) | Should -Contain 'THREAT_INTELLIGENCE'
+        @($rec.Metadata['FlaggedSkus']) | Should -Contain 'WIN_DEF_ATP'
+    }
+
+    It '(b) pin: the delta<=0 E5_CONSOLIDATION branch carries NO FlaggedSkus' {
+        $ctx = New-BaseUserContext
+        # E3 (34.9) + THREAT_INTELLIGENCE (4.3) = 39.2 < E5 (55.2) => delta < 0 => E5_CONSOLIDATION
+        # (identical fixture to the pinned test at :8579-8588).
+        $ctx.SkuList = @('SPE_E3', 'THREAT_INTELLIGENCE')
+        $ctx.AnnualCost = 500
+        $results = Invoke-Scenarios -Scenarios @($script:d1s085) -Context $ctx -TenantContext $script:d1Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'this test is vacuous if 085 did not fire E5_CONSOLIDATION'
+        $rec.Savings | Should -Be 0
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -Be $false -Because 'a savings-0 E5_CONSOLIDATION rec must not claim any SKU -- 095 must remain free to fire a real reclaim'
+    }
+
+    It '(b) pin: the price-guard E5_CONSOLIDATION branch carries NO FlaggedSkus (even though it names absorbed add-ons in text)' {
+        $ctx = New-BaseUserContext
+        # Office_365_E3_(no_Teams) is unpriced -> price-guard fires. MCOEV is absorbed by the
+        # Office_365_w/o_Teams_Bundle_E5 target's SuiteIncludes (identical fixture to :8756-8766).
+        $ctx.SkuList = @('Office_365_E3_(no_Teams)', 'MCOEV', 'Microsoft_365_Copilot')
+        $results = Invoke-Scenarios -Scenarios @($script:d1s085) -Context $ctx -TenantContext $script:d1Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'this test is vacuous if 085 did not fire the price-guard branch'
+        $rec.Text | Should -Match 'Not absorbed by' -Because 'confirms this is the branch that DOES name absorbed add-ons in text, making a missing FlaggedSkus meaningful'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -Be $false -Because 'the price-guard branch never books real savings -- it must not claim SKUs a later scenario could still reclaim'
+    }
+
+    It '(c) regression guard: 095 still fires on an unrelated idle add-on when 085 fires a savings-0 E5_CONSOLIDATION (SKU-precise, not tag-blanket)' {
+        # SPE_E3 + THREAT_INTELLIGENCE -> E5_CONSOLIDATION savings=0 (delta<=0 branch, no
+        # FlaggedSkus per the pin above). VISIOCLIENT is a completely separate idle add-on
+        # 095 must still be free to claim -- proves the defer is SKU-precise, not a blanket
+        # priorResults.ContainsKey('E5_CONSOLIDATION') suppression.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'THREAT_INTELLIGENCE', 'VISIOCLIENT')
+        $ctx.ActiveUser = 'row'
+        $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+        $ctx.SPTotal = 0; $ctx.ODTotal = 0
+        $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+        $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+        $ctx.MailboxSizeMB = 1000
+        $chained = Invoke-Scenarios -Scenarios @($script:d1s085, $script:d1s095) -Context $ctx -TenantContext $script:d1Tenant
+        @($chained | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }).Count | Should -Be 1 -Because 'this test is vacuous if 085 did not actually fire E5_CONSOLIDATION'
+        $visioRec = $chained | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Metadata.FlaggedSkus -contains 'VISIOCLIENT' }
+        $visioRec | Should -Not -BeNullOrEmpty -Because '095 must still claim the unrelated idle VISIOCLIENT add-on -- E5_CONSOLIDATION carries no FlaggedSkus for it to defer against'
+    }
+
+    It '(d) preserves the PR #83 exclusion: a prior 070 DUPLICATE claim stays excluded from 085 math, and 085''s own FlaggedSkus never re-claims it' {
+        # Identical fixture to the existing pinned test at :8702-8721 (Batch 2b cubic r4) --
+        # EMSPREMIUM covers the co-held standalone AAD_PREMIUM_P2, so 070 claims it first;
+        # PBI Pro/MCOEV/THREAT_INTELLIGENCE are unclaimed and absorbed by SPE_E5.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'MCOEV', 'THREAT_INTELLIGENCE', 'AAD_PREMIUM_P2', 'EMSPREMIUM')
+        $scenario070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $results = Invoke-Scenarios -Scenarios @($scenario070, $script:d1s085) -Context $ctx -TenantContext $script:d1Tenant
+        $dup = $results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
+        $dup | Should -Not -BeNullOrEmpty -Because 'this test is vacuous if 070 did not actually claim AAD_PREMIUM_P2'
+        @($dup.Metadata['FlaggedSkus']) | Should -Contain 'AAD_PREMIUM_P2'
+        $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        @($rec.Metadata['FlaggedSkus']) | Should -Not -Contain 'AAD_PREMIUM_P2' -Because '070 already claimed it -- 085''s own FlaggedSkus metadata must not re-claim the same SKU'
+        @($rec.Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+        @($rec.Metadata['FlaggedSkus']) | Should -Contain 'MCOEV'
+        @($rec.Metadata['FlaggedSkus']) | Should -Contain 'THREAT_INTELLIGENCE'
+    }
+}
+
+Describe 'Task D1 -- 105 CALLING_PLAN_SHELFWARE per-SKU FlaggedSkus hygiene (latent-only, no money change)' {
+    BeforeAll {
+        $script:d1s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+    }
+
+    It 'Each CALLING_PLAN_SHELFWARE rec carries Metadata.FlaggedSkus naming its own SKU' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'd1phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN1')
+        $ctx.Teams = $true
+        $ctx.TeamsCalls = 0
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $recs = & $script:d1s105.Evaluate $ctx @{} $tenant
+        $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'this test is vacuous if the shelfware rec did not fire'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -Be $true
+        @($rec.Metadata['FlaggedSkus']) | Should -Be @('MCOPSTN1')
+    }
+
+    It 'Source pin: the CALLING_PLAN_SHELFWARE loop assigns per-SKU Metadata.FlaggedSkus (mirrors 095''s per-SKU idiom)' {
+        $codeLines = Get-Content "$script:scenarioDir\105-TeamsPhone.ps1"
+        ($codeLines -join "`n") | Should -Match 'FlaggedSkus\s*=\s*\[string\[\]\]@\(\$cpSku\)'
+    }
+}
+
+# ============================================================
+# Task D2 (2026-07-20 deep review Slice 2, verified findings) --
+# full-cost-removal deference sweep (215/278/230/232/210/100/150) +
+# 245 PSTN evidence gate. Verified nuance: DORMANT-family co-fires today
+# produce CONTRADICTORY CARDS, not inflated totals (OutputWriter's Tier-1
+# override absorbs the euros); the one genuine numeric loss is 100/150 x
+# 050's right-size path (NoActRightsizeSave REPLACES the summed savings,
+# so a co-fired 100/150 rec's euros silently vanish). Zero existing tests
+# pinned the buggy co-fires, so this sweep is rebaseline-free EXCEPT the
+# one 245 test explicitly named below (raw TeamsCalls proxy premise).
+# ============================================================
+Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate' {
+    BeforeAll {
+        $script:d2s215 = $script:allScenarios | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $script:d2s278 = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
+        $script:d2s230 = $script:allScenarios | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
+        $script:d2s232 = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }
+        $script:d2s210 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARCHIVE_WASTE' }
+        $script:d2s100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:d2s150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        $script:d2s245 = $script:allScenarios | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }
+
+        # New-StubScenario is defined in an earlier Describe's BeforeAll (Batch B) and
+        # leaks via script scope (Pester runs Describes in file order). Define a local
+        # fallback so this block still runs standalone under a -TestName/tag filter.
+        if (-not (Get-Command New-StubScenario -ErrorAction SilentlyContinue)) {
+            function script:New-StubScenario {
+                param([string]$Tag, [int]$Priority = 1, [switch]$RightSize)
+                $rs = [bool]$RightSize
+                $sb = {
+                    param($ctx, $pr, $tenant)
+                    $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Savings = 100; $r.Tier = 1; $r.Confidence = 'High'
+                    if ($rs) { $r.Metadata['NoActRightsizeSave'] = [decimal]50 }
+                    return $r
+                }.GetNewClosure()
+                return @{ Tag = $Tag; Category = "Stub $Tag"; Tier = 1; Confidence = 'High'; Priority = $Priority; DependsOn = @(); Evaluate = $sb }
+            }
+        }
+
+        function script:New-D2Spo245Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTENTERPRISE')
+            $ctx.SPTotal = 0
+            $ctx.UsesDesktop = $false
+            return $ctx
+        }
+    }
+
+    Context '215-WindowsLicenseWaste (had ZERO priorResults checks before this task)' {
+        function script:New-D2Win215Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('WIN10_PRO_ENT_SUB')
+            $tenant = New-TestTenantContext
+            $tenant.Lookups = @{ Activations = @{ ($ctx.UPN) = @(@{ Windows = 0; Mac = 1; iOS = 0; Android = 0 }) } }
+            return @{ Ctx = $ctx; Tenant = $tenant }
+        }
+
+        It 'Fires WINDOWS_WASTE with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $f = New-D2Win215Fixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s215) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when 010 claimed the account for removal (Test-DisabledForRemoval)' {
+            $f = New-D2Win215Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DISABLED_ACCOUNT'), $script:d2s215) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Defers when a full-cost DORMANT removal already claimed the account (Test-FullCostRemovalClaimed)' {
+            $f = New-D2Win215Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DORMANT'), $script:d2s215) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Defers when DORMANT_ADMIN claimed the account (040 emits this INSTEAD OF plain DORMANT)' {
+            $f = New-D2Win215Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DORMANT_ADMIN'), $script:d2s215) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }) | Should -BeNullOrEmpty
+        }
+
+        It 'FIRES (does not defer) on a Savings=0 AUTOMATION_ACCOUNT prior -- the real 040 admin-branch shape (Savings=0/Tier=2/Confidence=Review). Tag presence alone must not silently suppress a real Tier-2 WINDOWS_WASTE finding' {
+            # 215's else-branch (the one this fixture exercises) relies on ScenarioEngine's
+            # rec.Tag fallback (Invoke-Scenarios assigns $scenario.Tag when the Evaluate
+            # scriptblock leaves rec.Tag unset), unlike 210/230/232/100/150 which all set
+            # rec.Tag explicitly -- so this test goes through Invoke-Scenarios (with an
+            # inline Savings=0 stub) rather than a direct Evaluate call.
+            $f = New-D2Win215Fixture
+            $stubAutomationAccount = @{
+                Tag = 'AUTOMATION_ACCOUNT'; Category = 'Stub AUTOMATION_ACCOUNT'; Tier = 2; Confidence = 'Review'; Priority = 1; DependsOn = @()
+                Evaluate = {
+                    param($ctx, $pr, $tenant)
+                    $r = [Recommendation]::new(); $r.Tag = 'AUTOMATION_ACCOUNT'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'
+                    return $r
+                }
+            }
+            $result = Invoke-Scenarios -Scenarios @($stubAutomationAccount, $script:d2s215) -Context $f.Ctx -TenantContext $f.Tenant
+            ($result | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }) | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    Context '278-BundleOpportunity gains DORMANT_ADMIN in its existing deference set' {
+        function script:New-D2Bundle278Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $true
+            $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'
+            $tenant.BusinessFamilyConsumed = 10
+            return @{ Ctx = $ctx; Tenant = $tenant }
+        }
+
+        It 'Fires BUNDLE_OPPORTUNITY with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $f = New-D2Bundle278Fixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s278) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when DORMANT_ADMIN already claimed this account (was missing from the deference set)' {
+            $f = New-D2Bundle278Fixture
+            $result = & $script:d2s278.Evaluate $f.Ctx @{ 'DORMANT_ADMIN' = @() } $f.Tenant
+            $result | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '230-DefenderOverlap gains Test-FullCostRemovalClaimed' {
+        function script:New-D2Defender230Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'ATP_ENTERPRISE')
+            $ctx.AnnualCost = 900
+            return @{ Ctx = $ctx; Tenant = New-TestTenantContext }
+        }
+
+        It 'Fires DEFENDER_OVERLAP with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $f = New-D2Defender230Fixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s230) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when a full-cost DORMANT_ADMIN removal already claimed the account' {
+            $f = New-D2Defender230Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DORMANT_ADMIN'), $script:d2s230) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty
+        }
+
+        It 'FIRES (does not defer) on an admin whose prior AUTOMATION_ACCOUNT rec books Savings=0 -- the real 040 admin-branch shape (Savings=0/Tier=2/Confidence=Review). This is the bug the savings-aware fix closes: tag presence alone was silently suppressing a real Tier-2 DEFENDER_OVERLAP finding with nothing replacing it' {
+            $f = New-D2Defender230Fixture
+            $f.Ctx.IsAdmin = $true
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'AUTOMATION_ACCOUNT'; $priorRec.Savings = 0; $priorRec.Tier = 2; $priorRec.Confidence = 'Review'
+            $result = & $script:d2s230.Evaluate $f.Ctx @{ 'AUTOMATION_ACCOUNT' = @($priorRec) } $f.Tenant
+            ($result | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Control: still DEFERS on the same admin-shaped stack when the prior DORMANT rec books real Savings -gt 0' {
+            $f = New-D2Defender230Fixture
+            $f.Ctx.IsAdmin = $true
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'DORMANT'; $priorRec.Savings = 500; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
+            $result = & $script:d2s230.Evaluate $f.Ctx @{ 'DORMANT' = @($priorRec) } $f.Tenant
+            ($result | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '232-EntraSuiteOverlap gains Test-FullCostRemovalClaimed' {
+        function script:New-D2Entra232Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Entra_Suite', 'Microsoft_Entra_ID_Governance')
+            return @{ Ctx = $ctx; Tenant = New-TestTenantContext }
+        }
+
+        It 'Fires ENTRA_SUITE_OVERLAP with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $f = New-D2Entra232Fixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s232) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when a full-cost AUTOMATION_ACCOUNT removal already claimed the account' {
+            $f = New-D2Entra232Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'AUTOMATION_ACCOUNT'), $script:d2s232) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }) | Should -BeNullOrEmpty
+        }
+
+        It 'FIRES (does not defer) on a Savings=0 AUTOMATION_ACCOUNT prior -- the real 040 admin-branch shape (Savings=0/Tier=2/Confidence=Review). Tag presence alone must not silently suppress a real Tier-2 ENTRA_SUITE_OVERLAP finding' {
+            $f = New-D2Entra232Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'AUTOMATION_ACCOUNT'; $priorRec.Savings = 0; $priorRec.Tier = 2; $priorRec.Confidence = 'Review'
+            $result = & $script:d2s232.Evaluate $f.Ctx @{ 'AUTOMATION_ACCOUNT' = @($priorRec) } $f.Tenant
+            ($result | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }) | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    Context '210-ArchiveWaste gains Test-FullCostRemovalClaimed' {
+        function script:New-D2Archive210Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            return @{ Ctx = $ctx; Tenant = New-TestTenantContext }
+        }
+
+        It 'Fires OVER_LICENSED_ARCHIVE with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $f = New-D2Archive210Fixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s210) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when a full-cost NEVER_SIGNED_IN removal already claimed the account' {
+            $f = New-D2Archive210Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NEVER_SIGNED_IN'), $script:d2s210) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
+        }
+
+        It 'FIRES (does not defer) on a Savings=0 AUTOMATION_ACCOUNT prior -- the real 040 admin-branch shape (Savings=0/Tier=2/Confidence=Review). Tag presence alone must not silently suppress a real Tier-2 OVER_LICENSED_ARCHIVE finding' {
+            $f = New-D2Archive210Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'AUTOMATION_ACCOUNT'; $priorRec.Savings = 0; $priorRec.Tier = 2; $priorRec.Confidence = 'Review'
+            $result = & $script:d2s210.Evaluate $f.Ctx @{ 'AUTOMATION_ACCOUNT' = @($priorRec) } $f.Tenant
+            ($result | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    Context '100-CopilotAdoption gains Test-FullCostRemovalClaimed AND a NO_ACTIVITY/BACKGROUND_SYNC guard' {
+        function script:New-D2Copilot100Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+            $ctx.HasAnyActivity = $false
+            $ctx.CopilotUsage = $null
+            return @{ Ctx = $ctx; Tenant = New-TestTenantContext }
+        }
+
+        It 'Fires COPILOT_RECLAIM with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $f = New-D2Copilot100Fixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s100) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when a full-cost DORMANT removal already claimed the account (Test-FullCostRemovalClaimed)' {
+            $f = New-D2Copilot100Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DORMANT'), $script:d2s100) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -ne 'DORMANT' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Defers to a prior NO_ACTIVITY right-size rec (Metadata.NoActRightsizeSave) -- Test-FullCostRemovalClaimed alone does not check NO_ACTIVITY, so a dedicated guard closes the money-vanishing path' {
+            $f = New-D2Copilot100Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY' -RightSize), $script:d2s100) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -ne 'NO_ACTIVITY' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Also defers to a plain full-removal NO_ACTIVITY (flat idiom, not scoped to the right-size sub-case only)' {
+            $f = New-D2Copilot100Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $script:d2s100) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -ne 'NO_ACTIVITY' }) | Should -BeNullOrEmpty
+        }
+
+        It 'FIRES COPILOT_RECLAIM (does not defer) on a Savings=0 AUTOMATION_ACCOUNT prior -- the real 040 admin-branch shape (Savings=0/Tier=2/Confidence=Review). Tag presence alone must not silently suppress a real Tier-2 Copilot finding (final-review fix: the deference is now scoped to the money-bearing branch only, so this exercises the scoped guard)' {
+            $f = New-D2Copilot100Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'AUTOMATION_ACCOUNT'; $priorRec.Savings = 0; $priorRec.Tier = 2; $priorRec.Confidence = 'Review'
+            $result = & $script:d2s100.Evaluate $f.Ctx @{ 'AUTOMATION_ACCOUNT' = @($priorRec) } $f.Tenant
+            ($result | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }) | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    Context '150-CloudPcUtilization gains Test-FullCostRemovalClaimed AND the NO_ACTIVITY/BACKGROUND_SYNC guard (closes the real money loss via 050''s right-size override)' {
+        function script:New-D2Cpc150DormantFixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $true; $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = 60
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 60 }
+            return @{ Ctx = $ctx; Tenant = $tenant }
+        }
+        function script:New-D2Cpc150LowUsageFixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 5
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 60 }
+            return @{ Ctx = $ctx; Tenant = $tenant }
+        }
+
+        It 'Fires CPC_DORMANT/CPC_NEVER_SIGNED_IN with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $f = New-D2Cpc150DormantFixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN') }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers to a prior full-cost DORMANT removal (reachability guaranteed -- both scenarios gate on ctx.IsDormant)' {
+            $f = New-D2Cpc150DormantFixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DORMANT'), $script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -ne 'DORMANT' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Fires CPC_LOW_USAGE with no prior results (control for the right-size-defer test below)' {
+            $f = New-D2Cpc150LowUsageFixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers to a prior NO_ACTIVITY right-size rec (Metadata.NoActRightsizeSave) -- the documented real money loss (NoActRightsizeSave silently overrides a co-fired 150 rec''s euros)' {
+            $f = New-D2Cpc150LowUsageFixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY' -RightSize), $script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -ne 'NO_ACTIVITY' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Also defers to a plain full-removal NO_ACTIVITY (flat idiom, not scoped to the right-size sub-case only)' {
+            $f = New-D2Cpc150LowUsageFixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -ne 'NO_ACTIVITY' }) | Should -BeNullOrEmpty
+        }
+
+        It 'FIRES CPC_DORMANT/CPC_NEVER_SIGNED_IN (does not defer) on a Savings=0 AUTOMATION_ACCOUNT prior -- the real 040 admin-branch shape (Savings=0/Tier=2/Confidence=Review). Tag presence alone must not silently suppress a real Tier-2 Cloud PC finding (final-review fix: the deference is now scoped to the money-bearing utilization block only, so this exercises the scoped guard)' {
+            $f = New-D2Cpc150DormantFixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'AUTOMATION_ACCOUNT'; $priorRec.Savings = 0; $priorRec.Tier = 2; $priorRec.Confidence = 'Review'
+            $result = & $script:d2s150.Evaluate $f.Ctx @{ 'AUTOMATION_ACCOUNT' = @($priorRec) } $f.Tenant
+            ($result | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN') }) | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    Context '245-SharePointMismatch: TeamsCalls proxy replaced by Test-HasPstnEvidence (raw VoIP/video call count is not PSTN telephony evidence)' {
+        It 'TeamsCalls>0 with NO authoritative PSTN evidence does NOT suppress (the VoIP/video proxy is not PSTN-relevant here)' {
+            $ctx = New-D2Spo245Ctx
+            $ctx.TeamsCalls = 5
+            $tenant = New-TestTenantContext   # default AvailableData carries no 'PstnData'
+            $results = Invoke-Scenarios -Scenarios @($script:d2s245) -Context $ctx -TenantContext $tenant
+            ($results | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Suppressed when authoritative PSTN evidence (real call log) shows real usage' {
+            $ctx = New-D2Spo245Ctx
+            $ctx.TeamsCalls = 0
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'PstnData')
+            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4 } }
+            $results = Invoke-Scenarios -Scenarios @($script:d2s245) -Context $ctx -TenantContext $tenant
+            ($results | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Authoritative PSTN data confirming ZERO usage still fires (a nonzero VoIP proxy alone must not have suppressed it)' {
+            $ctx = New-D2Spo245Ctx
+            $ctx.TeamsCalls = 5   # would have suppressed under the old raw-proxy gate
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'PstnData')
+            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+            $results = Invoke-Scenarios -Scenarios @($script:d2s245) -Context $ctx -TenantContext $tenant
+            ($results | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }) | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    # Final whole-branch review (2026-07-20) of Task D2: the blanket top-of-Evaluate
+    # early-return guards on 100/150 also suppressed money-FREE, independent branches
+    # (COPILOT_ACTIVE / COPILOT_WATCHLIST / COPILOT_PREREQUISITE / AI_OVERLAP_REVIEW /
+    # COPILOT_SECURITY / COPILOT_STUDIO on 100; CPC_PREREQUISITE / DATA_GAP on 150) --
+    # collateral damage the review reproduced directly. Fixed by scoping the deference
+    # to only the money-bearing branches. These four tests prove both halves: the
+    # informational branches survive a full-cost-removal prior, and the money branches
+    # still correctly defer (matching the existing D2 fixtures' shape, which stays green).
+    Context 'Final-review fix: 100/150 deference scoped to money-bearing branches only' {
+        It 'a) COPILOT_ACTIVE still fires under a prior NO_ACTIVITY right-size rec (Tier 1, Metadata.NoActRightsizeSave=50) for a user with a real Copilot usage row -- the Copilot usage report is a structurally independent signal from ctx.HasAnyActivity' {
+            $f = New-D2Copilot100Fixture
+            $f.Ctx.CopilotUsage = [PSCustomObject]@{ 'Copilot Chat Last Activity Date' = '2025-03-22' }
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'NO_ACTIVITY'; $priorRec.Savings = 100; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
+            $priorRec.Metadata['NoActRightsizeSave'] = [decimal]50
+            $result = & $script:d2s100.Evaluate $f.Ctx @{ 'NO_ACTIVITY' = @($priorRec) } $f.Tenant
+            ($result | Where-Object { $_.Tag -eq 'COPILOT_ACTIVE' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'b) 100 stays silent for the reclaim-shaped user (CopilotUsage=$null) under the same NO_ACTIVITY right-size prior -- existing D2 behavior preserved (RECLAIM is money-bearing and correctly deferred)' {
+            $f = New-D2Copilot100Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'NO_ACTIVITY'; $priorRec.Savings = 100; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
+            $priorRec.Metadata['NoActRightsizeSave'] = [decimal]50
+            $result = & $script:d2s100.Evaluate $f.Ctx @{ 'NO_ACTIVITY' = @($priorRec) } $f.Tenant
+            $result | Should -BeNullOrEmpty
+        }
+
+        It 'c) CPC_PREREQUISITE still fires under a prior NO_ACTIVITY right-size rec for a user missing Cloud PC Enterprise prerequisites -- a Tier-3 licensing-compliance gap is independent of dormancy' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('CPC_E_2C8GB128GB')
+            $tenant = New-TestTenantContext
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'NO_ACTIVITY'; $priorRec.Savings = 100; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
+            $priorRec.Metadata['NoActRightsizeSave'] = [decimal]50
+            $result = & $script:d2s150.Evaluate $ctx @{ 'NO_ACTIVITY' = @($priorRec) } $tenant
+            ($result | Where-Object { $_.Tag -eq 'CPC_PREREQUISITE' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'd) 150 stays silent for the zero-usage Cloud PC money shape (prerequisites already satisfied) under the same NO_ACTIVITY right-size prior -- existing D2 behavior preserved' {
+            $f = New-D2Cpc150DormantFixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'NO_ACTIVITY'; $priorRec.Savings = 100; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
+            $priorRec.Metadata['NoActRightsizeSave'] = [decimal]50
+            $result = & $script:d2s150.Evaluate $f.Ctx @{ 'NO_ACTIVITY' = @($priorRec) } $f.Tenant
+            $result | Should -BeNullOrEmpty
+        }
     }
 }

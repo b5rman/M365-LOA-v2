@@ -15,6 +15,10 @@
         # Defer to 050-NoActivity (Priority 50): a user already flagged for FULL license
         # removal (zero workload activity) must not also get a partial add-on-removal rec.
         if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
+        # Task D2 (2026-07-20 deep review Slice 2): a full-cost Tier-1 removal (030/040)
+        # already claims the user's entire AnnualCost, so a partial add-on-removal rec on
+        # the same row would be contradictory.
+        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 

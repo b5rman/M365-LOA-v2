@@ -22,6 +22,10 @@
             }
         }
         if ($noActFullRemoval -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
+        # Task D2 (2026-07-20 deep review Slice 2): a full-cost Tier-1 removal (030/040)
+        # already claims the user's entire AnnualCost, so a partial archive-removal rec on
+        # the same row would be contradictory.
+        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         # Real Graph skuPartNumber IDs for the standalone Exchange Online Archiving add-on
