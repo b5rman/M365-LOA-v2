@@ -51,7 +51,7 @@
             # Paging-truncation guard (PR #84 deferred cubic finding): zero rows for this
             # user on a truncated PSTN log does not prove PSTN absence -- fall back to the
             # Teams proxy below exactly as if PstnData were unavailable (existing branch).
-            $pstnComplete = (-not $tenant.ContainsKey('PstnDataComplete')) -or ($tenant.PstnDataComplete -eq $true)
+            $pstnComplete = Test-PstnDataComplete -Tenant $tenant
             if (-not $pstnComplete) { $pstnAvailable = $false }
         }
         if (-not $pstnAvailable) {

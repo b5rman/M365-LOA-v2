@@ -1990,6 +1990,37 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
     }
 }
 
+Describe 'Test-PstnDataComplete (Task B1 -- PR #87 follow-up, consolidates 5 duplicated inline sites)' {
+    # Pure extraction of the completeness expression duplicated across Test-HasPstnEvidence
+    # (this file), 105-TeamsPhone.ps1 (x2), 106-PstnCallingPlanRightsize.ps1, and
+    # 250-AudioConfShelfware.ps1. Zero behavior change from the original inline semantics:
+    # an ABSENT PstnDataComplete key is treated as complete (legacy contract).
+    It 'Returns true when PstnData is available and PstnDataComplete is explicitly true' {
+        $tenant = @{ AvailableData = @('PstnData'); PstnDataComplete = $true }
+        Test-PstnDataComplete -Tenant $tenant | Should -BeTrue
+    }
+
+    It 'Returns false when PstnData is available and PstnDataComplete is explicitly false (truncated)' {
+        $tenant = @{ AvailableData = @('PstnData'); PstnDataComplete = $false }
+        Test-PstnDataComplete -Tenant $tenant | Should -BeFalse
+    }
+
+    It 'Returns true (legacy contract) when PstnData is available and the PstnDataComplete key is absent entirely' {
+        $tenant = @{ AvailableData = @('PstnData') }
+        Test-PstnDataComplete -Tenant $tenant | Should -BeTrue
+    }
+
+    It 'Returns false when the PstnData AvailableData token itself is absent, even if PstnDataComplete is true' {
+        $tenant = @{ AvailableData = @('ActivityData'); PstnDataComplete = $true }
+        Test-PstnDataComplete -Tenant $tenant | Should -BeFalse
+    }
+
+    It 'Returns false when AvailableData itself is entirely absent from the tenant' {
+        $tenant = @{ PstnDataComplete = $true }
+        Test-PstnDataComplete -Tenant $tenant | Should -BeFalse
+    }
+}
+
 Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 1.4)' {
     # The orchestrator's inline tenant-family/arbitrage-seat regexes missed the modern
     # MICROSOFT365_E3/E5 partnumbers, modern M365_BUSINESS_*, and every EEA no-Teams

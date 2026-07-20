@@ -1036,6 +1036,40 @@ function Test-PbiPremiumCapacitySku {
     return [bool]($SkuPartNumber -match '^(PBI_PREMIUM|BI_AZURE_P|POWER_BI_PREMIUM)')
 }
 
+function Test-PstnDataComplete {
+    <#
+    .SYNOPSIS
+        Task B1 (PR #87 follow-up): single source of truth for whether the tenant's PSTN
+        call-log collection (getPstnCalls, modules/PstnCollection.psm1) is complete for
+        this run -- i.e. the getPstnCalls paging backstop did not trip mid-run.
+    .DESCRIPTION
+        Pure extraction of the completeness expression that had drifted into ~5 duplicated
+        inline copies after PR #87 introduced $Tenant.PstnDataComplete: Test-HasPstnEvidence
+        (this module), 105-TeamsPhone.ps1 (two sites), 106-PstnCallingPlanRightsize.ps1, and
+        250-AudioConfShelfware.ps1. Zero behavior change from the original inline semantics
+        -- an ABSENT PstnDataComplete key (legacy callers, and every fixture predating the
+        flag) is treated as complete.
+
+        Also requires the 'PstnData' AvailableData token itself: a tenant that never
+        collected PSTN data at all (CallRecords.Read.All absent, or the collection failed
+        outright) does not satisfy this helper's "complete" claim either. This means a
+        $false return has two distinct causes -- PSTN data was never collected, or it was
+        collected but truncated -- which this helper alone cannot disambiguate; a caller
+        that needs to tell those two apart (e.g. 180-E5VoiceShelfware's proxy-branch
+        wording) must additionally check for PstnData's own presence in AvailableData.
+    .OUTPUTS
+        [bool] -- $true only when 'PstnData' is present in $Tenant.AvailableData AND the
+        collection's PstnDataComplete flag is not explicitly $false.
+    #>
+    param(
+        [Parameter(Mandatory)][hashtable]$Tenant
+    )
+    $pstnTokenPresent = ($Tenant -and $Tenant.ContainsKey('AvailableData') -and
+                         (@($Tenant.AvailableData) -contains 'PstnData'))
+    if (-not $pstnTokenPresent) { return $false }
+    return ((-not $Tenant.ContainsKey('PstnDataComplete')) -or ($Tenant.PstnDataComplete -eq $true))
+}
+
 function Test-HasPstnEvidence {
     <#
     .SYNOPSIS
@@ -1088,7 +1122,7 @@ function Test-HasPstnEvidence {
         $pstnProfile = $null
         if ($Tenant.PstnCallProfile.ContainsKey($Ctx.UPN)) { $pstnProfile = $Tenant.PstnCallProfile[$Ctx.UPN] }
         $callCount = if ($pstnProfile) { [int]$pstnProfile.Total } else { 0 }
-        $complete = (-not $Tenant.ContainsKey('PstnDataComplete')) -or ($Tenant.PstnDataComplete -eq $true)
+        $complete = Test-PstnDataComplete -Tenant $Tenant
         if ($callCount -gt 0 -or $complete) {
             return @{ Authoritative = $true; HasUsage = ($callCount -gt 0); CallCount = $callCount; Complete = $complete }
         }
@@ -2246,6 +2280,7 @@ Export-ModuleMember -Function @(
     'Test-IsPremiumSuite',
     'Test-PbiPremiumCapacitySku',
     'Test-HasPstnEvidence',
+    'Test-PstnDataComplete',
     'Get-ComplianceNettingAddon',
     'Get-MailboxQuotaGB',
     'Test-SkuKnown',

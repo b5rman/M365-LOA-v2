@@ -103,7 +103,22 @@
             } elseif ($ctx.TeamsTotal -eq 0) {
                 " No Teams activity at all in the report period."
             } else { "" }
-            $verifyNote = " PSTN call records were not available; this finding is based on the Teams VoIP/video call count as a proxy for Audio Conferencing usage -- verify actual dial-in conferencing usage before switching."
+            # Task B2: Test-HasPstnEvidence's Authoritative=$false covers two different
+            # provenance states -- PSTN data was never collected at all, or it WAS
+            # collected but the getPstnCalls paging backstop tripped (truncated). Naming
+            # the wrong one as "not available" is a false provenance claim when the data
+            # actually exists, just incomplete. $pstnCollected checks presence directly
+            # (mirrors the pstnAvailable idiom in 105/250) since Test-PstnDataComplete
+            # alone cannot distinguish "never collected" from "collected but truncated" --
+            # both read as $false from that helper.
+            $pstnCollected = $tenant -and $tenant.ContainsKey('AvailableData') -and
+                             (@($tenant.AvailableData) -contains 'PstnData') -and
+                             $tenant.ContainsKey('PstnCallProfile')
+            $verifyNote = if ($pstnCollected -and -not (Test-PstnDataComplete -Tenant $tenant)) {
+                " PSTN call records were collected but incomplete for this run; this finding falls back to the Teams VoIP/video call count as a proxy -- verify actual dial-in conferencing usage before switching."
+            } else {
+                " PSTN call records were not available; this finding is based on the Teams VoIP/video call count as a proxy for Audio Conferencing usage -- verify actual dial-in conferencing usage before switching."
+            }
             $confidence = 'Review'
         }
 

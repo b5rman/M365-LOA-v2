@@ -7392,6 +7392,26 @@ Describe 'RC6 -- 180-E5VoiceShelfware PSTN evidence + confidence demotion (ord 6
         $results.Count | Should -Be 1
         $results[0].Confidence | Should -Be 'Review'
         $results[0].Text | Should -Match 'verify'
+        # Task B2: PSTN data was never collected here (no PstnData AvailableData token) --
+        # the "not available" wording must stay, and must NOT be confused with the
+        # collected-but-truncated wording pinned in the sibling test below.
+        $results[0].Text | Should -Match 'PSTN call records were not available'
+        $results[0].Text | Should -Not -Match 'collected but incomplete'
+    }
+
+    It 'Task B2: distinguishes a collected-but-truncated PSTN log from a never-collected one in the verify note' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.PstnDataComplete = $false
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Text | Should -Match ([regex]::Escape('PSTN call records were collected but incomplete for this run; this finding falls back to the Teams VoIP/video call count as a proxy -- verify actual dial-in conferencing usage before switching.'))
+        $results[0].Text | Should -Not -Match 'PSTN call records were not available'
     }
 
     It 'Never claims "voice specifically is unused" from meeting/chat counts alone (ord 62)' {

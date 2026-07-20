@@ -97,7 +97,7 @@
                 # the missing pages may hold them. Presence ($tpCallCount -gt 0) is
                 # unaffected; only the confident-absence sentence is gated, falling back to
                 # no note at all (same as when PstnData itself is unavailable).
-                $tpComplete = (-not $tenant.ContainsKey('PstnDataComplete')) -or ($tenant.PstnDataComplete -eq $true)
+                $tpComplete = Test-PstnDataComplete -Tenant $tenant
                 if ($tpCallCount -gt 0) {
                     $tpRouteNote = " PSTN route check: $tpCallCount PSTN call record$(if ($tpCallCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days -- PSTN usage is demonstrably present. Note this log aggregates Calling Plan, Operator Connect, and Teams Phone Mobile calls plus Audio Conferencing dial-in/out (conferencing rows alone do not prove a phone route is configured); Direct Routing calls are logged separately and are not counted here."
                 } elseif ($tpComplete) {
@@ -138,7 +138,7 @@
             # user on a truncated PSTN log is not authoritative for absence -- fall back to
             # the existing Teams-calls proxy/hedged path exactly as if PstnData were
             # unavailable. Presence ($cpCallCount -gt 0) is unaffected.
-            $cpComplete = (-not $tenant.ContainsKey('PstnDataComplete')) -or ($tenant.PstnDataComplete -eq $true)
+            $cpComplete = Test-PstnDataComplete -Tenant $tenant
             if ($cpCallCount -le 0 -and -not $cpComplete) {
                 $pstnAvailable = $false
                 $noPstnCalls = ($ctx.Teams -and $ctx.TeamsCalls -eq 0)
