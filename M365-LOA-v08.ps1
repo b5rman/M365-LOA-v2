@@ -811,10 +811,14 @@ if ($ConnectionState.PrivacyChanged) {
 # never fail an otherwise-successful run -- worst case the operator's session just
 # stays open a little longer, same as every prior run before this fix existed.
 Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-if ($ConnectionState.ExoConnected) {
-    # Also ends any Security & Compliance session from this run (Get-CompliancePosture's
-    # Connect-IPPSSession reuses the same ExchangeOnlineManagement connection -- see
-    # ComplianceCollection.psm1's own comment at its Purview-collection exit point).
+if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
+    # Gated on command availability, NOT $ConnectionState.ExoConnected (cubic PR #101):
+    # ComplianceCollection's Connect-IPPSSession establishes its Security & Compliance
+    # session independently, so a run where the EXO connect failed but Purview connected
+    # would leave the S&C session open under an ExoConnected gate. Disconnect-ExchangeOnline
+    # ends BOTH session kinds of the ExchangeOnlineManagement module; when the module was
+    # never loaded (-SkipEXO + -SkipCompliance) the cmdlet doesn't resolve and this block
+    # is skipped entirely (a bare call would CommandNotFound-throw before -ErrorAction applies).
     Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
 }
 

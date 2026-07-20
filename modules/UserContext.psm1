@@ -282,7 +282,12 @@ function Build-UserContext {
     # a failed/skipped fetch is distinguishable from a genuine zero). Consumers reading
     # ClAssignmentErrors/ClWaitingMembers via SkuInventoryData without this marker would
     # otherwise read a failed 403/beta-unavailable fetch as a confirmed empty result.
-    if (-not $SkuInventoryData.CloudLicensingLoaded) { $missingDataSources.Add("CloudLicensing") }
+    # ClAssignmentErrorsLoaded (cubic PR #101): the assignmentErrors sub-fetch can fail
+    # AFTER allotments succeeded, so the primary flag alone misses a partial failure.
+    # Null-guarded read -- absent key (trimmed fixtures, pre-fix contracts) means "no
+    # partial-failure signal", NOT fail-safe: the primary flag above owns fail-safe.
+    if (-not $SkuInventoryData.CloudLicensingLoaded -or
+        ($null -ne $SkuInventoryData.ClAssignmentErrorsLoaded -and -not $SkuInventoryData.ClAssignmentErrorsLoaded)) { $missingDataSources.Add("CloudLicensing") }
     $ctx.MissingDataSources    = $missingDataSources.ToArray()
     $ctx.MissingDataSourcesStr = if ($missingDataSources.Count -gt 0) { $missingDataSources -join "; " } else { "" }
 

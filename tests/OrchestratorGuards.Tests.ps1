@@ -376,10 +376,11 @@ Describe 'M365-LOA-v08.ps1 session disconnect at COMPLETION (#23, D9, source-sha
         $tail | Should -Match 'Disconnect-MgGraph\s+-ErrorAction\s+SilentlyContinue'
     }
 
-    It 'Calls Disconnect-ExchangeOnline in the COMPLETION region, gated on $ConnectionState.ExoConnected, best-effort' {
+    It 'Calls Disconnect-ExchangeOnline in the COMPLETION region, gated on cmdlet availability (not ExoConnected -- S&C connects independently; cubic PR #101), best-effort' {
         $completionIdx = $script:orchestratorSource.IndexOf('# COMPLETION')
         $tail = $script:orchestratorSource.Substring($completionIdx)
-        $tail | Should -Match 'if\s*\(\$ConnectionState\.ExoConnected\)\s*\{'
+        $tail | Should -Match 'if\s*\(Get-Command\s+Disconnect-ExchangeOnline\s+-ErrorAction\s+SilentlyContinue\)\s*\{'
+        $tail | Should -Not -Match 'if\s*\(\$ConnectionState\.ExoConnected\)\s*\{'
         $tail | Should -Match 'Disconnect-ExchangeOnline\s+-Confirm:\$false\s+-ErrorAction\s+SilentlyContinue'
     }
 
