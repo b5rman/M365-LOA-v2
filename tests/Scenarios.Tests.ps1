@@ -11554,15 +11554,17 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
     }
 
     Context 'Task D3 -- WIN_ENT_E5 centralization (Learn-verified addition, verified finding #17)' {
-        It 'WIN_ENT_E5-only holder with no Windows activations fires WINDOWS_WASTE on the confident (non-VDA) path' {
-            # WIN_ENT_E5 ("Windows 10/11 Enterprise E5 (Original)") carries the same
-            # WIN10_PRO_ENT_SUB service plan GUID as WIN10_PRO_ENT_SUB itself (Learn-verified)
-            # and does NOT carry the VDA "Virtualization Rights for Windows 10" plan that
-            # WIN10_VDA_E3/E5/E3_VDA_only do -- so it must follow WIN10_PRO_ENT_SUB's
-            # confident Medium/full-savings path, not the VDA-channel Review/Savings=0 demotion.
-            # M365SkuPricing.csv carries WIN_ENT_E5 at the Bruno-confirmed CSP price since
-            # 2026-07-21 (it was unpriced when this test was written) -- the injected override
-            # below is kept anyway so the assertion stays price-agnostic via the live
+        It 'WIN_ENT_E5-only holder with no Windows activations demotes to Review/Savings=0 (product-terms virtualization rights, Bruno-confirmed 2026-07-21)' {
+            # HISTORY: this test originally pinned the confident Medium/full-savings path,
+            # reasoning from Learn's service-plan table (WIN_ENT_E5 carries the (Original)
+            # Windows plan 21b439ba and NOT the e7c91390 VDA-rights token). Bruno then
+            # confirmed (2026-07-21) that Windows Enterprise E5's PRODUCT TERMS grant
+            # virtualization use rights regardless of the missing service-plan token --
+            # VDA, Azure Virtual Desktop, 4 local VM instances, 5 devices per user -- so a
+            # zero-Windows-activation holder may be a correctly-used VDI seat, exactly the
+            # unverifiable premise the VDA-channel demotion exists for. Product terms
+            # override the token here; the price row still feeds the conditional figure.
+            # The injected override keeps the assertion price-agnostic via the live
             # Get-SkuMonthlyPrice read, matching the established override idiom in this file.
             $ctx = New-Windows215Ctx
             $ctx.SkuList = @('WIN_ENT_E5')
@@ -11575,9 +11577,11 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
                 $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
                 $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
                 $rec | Should -Not -BeNullOrEmpty
-                $rec.Confidence | Should -Be 'Medium'
-                $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN_ENT_E5') * 12, 2))
-                $rec.Text | Should -Not -Match 'VDA-channel'
+                $rec.Confidence | Should -Be 'Review'
+                $rec.Savings | Should -Be 0
+                $rec.Text | Should -Match 'virtualization use rights'
+                $rec.Text | Should -Match 'would free approximately' -Because 'the conditional reclaim figure must stay visible in prose (RC1 house pattern)'
+                $rec.Text | Should -Not -Match 'VDA-channel license' -Because 'WIN_ENT_E5 is a per-user E5 subscription with product-terms rights, not one of the three VDA-channel SKUs -- the text must not misdescribe it'
             } finally {
                 # Restore the pre-test state exactly: the CSV now carries a real price
                 # (2026-07-21), so a remove-only cleanup would leak the 12.34 override

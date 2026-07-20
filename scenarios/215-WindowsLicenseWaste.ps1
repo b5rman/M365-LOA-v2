@@ -99,12 +99,26 @@
         # Savings=0/Review treatment for consistency. WIN10_PRO_ENT_SUB is not VDA-channel
         # (a genuine per-user OS entitlement) and keeps the confident path.
         $isVdaChannelSku = $winSku -in @('WIN10_VDA_E5', 'WIN10_VDA_E3', 'E3_VDA_only')
+        # WIN_ENT_E5 (Bruno-confirmed 2026-07-21): Learn's service-plan table does NOT list
+        # the e7c91390 VDA-rights token on this String ID (verified live), but Windows
+        # Enterprise E5's PRODUCT TERMS grant virtualization use rights anyway -- VDA,
+        # Azure Virtual Desktop, up to 4 local VM instances, access on up to 5 devices per
+        # licensed user. Product terms govern over the token here: a zero-Windows-activation
+        # holder may be a correctly-used VDI seat (invisible to every report this tool
+        # collects), the exact unverifiable premise the VDA-channel demotion exists for.
+        # Kept as its own branch so the text describes the E5 reality instead of
+        # mislabeling it a VDA-channel SKU. NOTE: WIN10_PRO_ENT_SUB (E3) keeps the
+        # confident path pending Bruno's explicit call on the E3 twin question.
+        $isE5ProductTermsVirt = $winSku -eq 'WIN_ENT_E5'
 
         if ($cpcActivelyUsed) {
             $rec.Text = $baseText + " -- this user's Cloud PC shows recent use, so this license is likely the required VDA/Windows 365 Enterprise prerequisite for it. Verify the Cloud PC/AVD dependency before treating the license as removable; if the dependency is ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         } elseif ($cpcUnverifiedGap) {
             $rec.Text = $baseText + " -- this user also holds a Cloud PC SKU but its usage data was unavailable in this run, so the VDA/Windows 365 dependency could not be verified. Confirm the Cloud PC/AVD dependency before treating the license as removable; if the dependency is ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+        } elseif ($isE5ProductTermsVirt) {
+            $rec.Text = $baseText + " -- $(Resolve-SkuFriendlyName $winSku) carries Windows virtualization use rights under its product terms (Virtual Desktop Access, Azure Virtual Desktop, and local virtual instances), so a zero-Windows-activation profile may reflect a correctly-used virtual desktop seat rather than waste; on-premises VDI/RDS/Citrix usage is not visible to any report this tool collects. Verify whether the user works through a virtual desktop before treating this license as removable; if ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         } elseif ($isVdaChannelSku) {
             $rec.Text = $baseText + " -- $(Resolve-SkuFriendlyName $winSku) is a VDA-channel license, designed for Windows access from a non-Windows endpoint (Cloud PC, AVD, or an on-premises virtual desktop such as RDS/Citrix) -- a zero-Windows-activation profile is the expected pattern for a correctly-used VDA seat, not evidence of waste. On-premises VDI/RDS/Citrix usage is not visible to any report this tool collects. Verify the on-premises/Cloud PC/AVD dependency before treating this license as removable; if ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr."
