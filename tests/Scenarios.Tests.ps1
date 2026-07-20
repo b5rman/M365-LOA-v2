@@ -11509,6 +11509,35 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
             $rec.Savings | Should -Be 0
         }
     }
+
+    Context 'Task D3 -- WIN_ENT_E5 centralization (Learn-verified addition, verified finding #17)' {
+        It 'WIN_ENT_E5-only holder with no Windows activations fires WINDOWS_WASTE on the confident (non-VDA) path' {
+            # WIN_ENT_E5 ("Windows 10/11 Enterprise E5 (Original)") carries the same
+            # WIN10_PRO_ENT_SUB service plan GUID as WIN10_PRO_ENT_SUB itself (Learn-verified)
+            # and does NOT carry the VDA "Virtualization Rights for Windows 10" plan that
+            # WIN10_VDA_E3/E5/E3_VDA_only do -- so it must follow WIN10_PRO_ENT_SUB's
+            # confident Medium/full-savings path, not the VDA-channel Review/Savings=0 demotion.
+            # M365SkuPricing.csv has no price row for WIN_ENT_E5 yet (pre-existing gap, out of
+            # this task's scope) -- inject one for this test only, matching the established
+            # $script:minimalSkuData.MonthlyPrices[...] override idiom used elsewhere in this file.
+            $ctx = New-Windows215Ctx
+            $ctx.SkuList = @('WIN_ENT_E5')
+            $tenant = New-TestTenantContext
+            Set-MacOnlyActivations $ctx $tenant
+            $hadPrice = $script:minimalSkuData.MonthlyPrices.ContainsKey('WIN_ENT_E5')
+            $script:minimalSkuData.MonthlyPrices['WIN_ENT_E5'] = 12.34
+            try {
+                $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
+                $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+                $rec | Should -Not -BeNullOrEmpty
+                $rec.Confidence | Should -Be 'Medium'
+                $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN_ENT_E5') * 12, 2))
+                $rec.Text | Should -Not -Match 'VDA-channel'
+            } finally {
+                if (-not $hadPrice) { $script:minimalSkuData.MonthlyPrices.Remove('WIN_ENT_E5') }
+            }
+        }
+    }
 }
 
 # ------------------------------------------------------------
@@ -17546,6 +17575,96 @@ Describe 'Review 2026-07 -- 227-IntuneEnrollmentGap additional coverage' {
         $tenant.ManagedDevicesLoaded = $false
         $results = Invoke-Scenarios -Scenarios @($script:t227) -Context $ctx -TenantContext $tenant
         $results | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Task D3 -- 227-IntuneEnrollmentGap GOV/VL false compliance cost (verified finding #17)' {
+    BeforeAll {
+        $script:d3t227 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }
+        function script:New-D3Ieg227Tenant {
+            $t = New-TestTenantContext
+            $t.ManagedDevicesLoaded = $true
+            return $t
+        }
+    }
+
+    It 'Byte-equivalence pin: plain INTUNE_A (pre-existing spelling) holder with an enrolled device -> no gap' {
+        # Proves the swap to Get-IntuneStandaloneSkus preserves the scenario's prior behavior
+        # for every spelling that was already recognized before this task.
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $true
+        $ctx.SkuList = @('INTUNE_A')
+        $ctx.IsRoomOrEquipment = $false; $ctx.IsPhoneResource = $false
+        $ctx.ManagedDeviceCount = 1
+        $ctx.Capabilities = @{}
+        $results = Invoke-Scenarios -Scenarios @($script:d3t227) -Context $ctx -TenantContext (New-D3Ieg227Tenant)
+        ($results | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }).Count | Should -Be 0
+    }
+
+    It 'INTUNE_A_GOV holder with an enrolled device -> no INTUNE_ENROLLMENT_GAP / no false compliance cost' {
+        # Before the fix: INTUNE_A_GOV was absent from 227's inline standalone-Intune guard
+        # list AND carries no IntunePlan1 Capabilities entry (no planCapabilityAliases entry
+        # points at it) -- so a correctly-licensed INTUNE_A_GOV holder with an enrolled device
+        # read as unlicensed and was booked a false compliance cost.
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $true
+        $ctx.SkuList = @('INTUNE_A_GOV')
+        $ctx.IsRoomOrEquipment = $false; $ctx.IsPhoneResource = $false
+        $ctx.ManagedDeviceCount = 1
+        $ctx.Capabilities = @{}
+        $results = Invoke-Scenarios -Scenarios @($script:d3t227) -Context $ctx -TenantContext (New-D3Ieg227Tenant)
+        ($results | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }).Count | Should -Be 0
+    }
+
+    It 'Control: a genuinely unlicensed user with an enrolled device is still flagged (Compliance Cost stays 0)' {
+        # Proves the fix is scoped to the specific GOV/VL Intune spellings, not a blanket
+        # suppression -- a real enrollment gap (no Intune entitlement anywhere) must still fire.
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.SkuList = @()
+        $ctx.IsRoomOrEquipment = $false; $ctx.IsPhoneResource = $false
+        $ctx.ManagedDeviceCount = 1
+        $ctx.Capabilities = @{}
+        $results = Invoke-Scenarios -Scenarios @($script:d3t227) -Context $ctx -TenantContext (New-D3Ieg227Tenant)
+        $rec = $results | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.ComplianceCost | Should -Be 0
+    }
+
+    It 'Control: a user holding only an UNRELATED SKU (STANDARDPACK) with an enrolled device is still flagged (final-review minor e)' {
+        # The zero-SKU control alone leaves a gap: the new Get-IntuneStandaloneSkus guard
+        # iterates SkuList, so this pins that a held-but-Intune-irrelevant SKU falls
+        # through the guard and the genuine enrollment gap still fires.
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $true
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.IsRoomOrEquipment = $false; $ctx.IsPhoneResource = $false
+        $ctx.ManagedDeviceCount = 1
+        $ctx.Capabilities = @{}
+        $results = Invoke-Scenarios -Scenarios @($script:d3t227) -Context $ctx -TenantContext (New-D3Ieg227Tenant)
+        ($results | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }).Count | Should -Be 1
+    }
+
+    It 'INTUNE_A_D_GOV (device license) holder with an enrolled device -> no gap' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $true
+        $ctx.SkuList = @('INTUNE_A_D_GOV')
+        $ctx.IsRoomOrEquipment = $false; $ctx.IsPhoneResource = $false
+        $ctx.ManagedDeviceCount = 1
+        $ctx.Capabilities = @{}
+        $results = Invoke-Scenarios -Scenarios @($script:d3t227) -Context $ctx -TenantContext (New-D3Ieg227Tenant)
+        ($results | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }).Count | Should -Be 0
+    }
+
+    It 'INTUNE_A_VL holder with an enrolled device -> no gap' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $true
+        $ctx.SkuList = @('INTUNE_A_VL')
+        $ctx.IsRoomOrEquipment = $false; $ctx.IsPhoneResource = $false
+        $ctx.ManagedDeviceCount = 1
+        $ctx.Capabilities = @{}
+        $results = Invoke-Scenarios -Scenarios @($script:d3t227) -Context $ctx -TenantContext (New-D3Ieg227Tenant)
+        ($results | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }).Count | Should -Be 0
     }
 }
 

@@ -140,7 +140,13 @@ function Get-EntraData {
                         $lkpAdminRoles[$memberUpnKey].Add($role.DisplayName)
                         if ($rtId) { [void]$lkpRoleTemplateMembers[$rtId].Add($memberUpnKey) }
                     }
-                } catch { }
+                } catch {
+                    # This feeds admin classification (110/060/etc. treat a role holder as
+                    # privileged) -- a silently swallowed per-member parse failure would
+                    # under-count admins with no trace in the log. Non-fatal: continue to
+                    # the next member/role.
+                    Write-Log "Admin role member parse failed for role '$($role.DisplayName)' (member skipped)" -Level WARN -ErrorRecord $_
+                }
             }
         }
         $adminRolesLoaded = $true

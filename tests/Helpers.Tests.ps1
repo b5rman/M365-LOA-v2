@@ -761,6 +761,44 @@ Describe 'ConvertTo-CsvSafeValue (CSV formula injection)' {
         ConvertTo-CsvSafeValue 'john.doe@contoso.com' | Should -Be 'john.doe@contoso.com'
         ConvertTo-CsvSafeValue '' | Should -Be ''
     }
+
+    Context 'Fullwidth Unicode formula-trigger characters (defense-in-depth, L1)' {
+        # A crafted display name using the fullwidth forms of =/+/-/@ (U+FF1D/FF0B/FF0D/FF20)
+        # renders near-identical to the ASCII trigger characters but bypassed the ASCII-only
+        # checks above. [char] codepoint literals used throughout (never paste the fullwidth
+        # glyphs into source -- house rule: ASCII-only PS strings).
+        It 'Neutralizes a leading fullwidth = (U+FF1D)' {
+            $v = [string]([char]0xFF1D) + 'cmd'
+            ConvertTo-CsvSafeValue $v | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth @ (U+FF20)' {
+            $v = [string]([char]0xFF20) + 'SUM(1+1)'
+            ConvertTo-CsvSafeValue $v | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth + (U+FF0B) even though it is not a parseable number' {
+            $v = [string]([char]0xFF0B) + 'cmd'
+            ConvertTo-CsvSafeValue $v | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth - (U+FF0D) even though it is not a parseable number' {
+            $v = [string]([char]0xFF0D) + 'cmd'
+            ConvertTo-CsvSafeValue $v | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth + even when the REST of the value looks numeric (no numeric exemption for fullwidth)' {
+            # Contrast with the ASCII case above ('+1234.50' is left untouched): fullwidth
+            # digits are not recognized by [double]::TryParse under either culture, so this
+            # can never be a legitimate parsed number and must always neutralize.
+            $v = [string]([char]0xFF0B) + '1234.50'
+            ConvertTo-CsvSafeValue $v | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth - even when the REST of the value looks numeric' {
+            $v = [string]([char]0xFF0D) + '50.00'
+            ConvertTo-CsvSafeValue $v | Should -Be ("'" + $v)
+        }
+        It 'Still leaves a legitimate ASCII negative/positive NUMBER untouched (fullwidth additions do not disturb ASCII +/- semantics)' {
+            ConvertTo-CsvSafeValue '-50.00'   | Should -Be '-50.00'
+            ConvertTo-CsvSafeValue '+1234.50' | Should -Be '+1234.50'
+        }
+    }
 }
 
 Describe 'ConvertTo-CsvLine (formula neutralization + quoting)' {
@@ -838,6 +876,37 @@ Describe 'ConvertTo-XlsxSafeRows (XLSX Export-Excel formula-injection guard, DR-
         $safe = ConvertTo-XlsxSafeRows -Rows $rows
         , $safe | Should -BeOfType [System.Array]
         $safe.Count | Should -Be 1
+    }
+
+    Context 'Fullwidth Unicode formula-trigger characters (defense-in-depth, L1)' {
+        # Added alongside ASCII '=' even though only ASCII '=' is confirmed live against the
+        # installed ImportExcel version -- see the function's own doc comment. [char]
+        # codepoint literals throughout (house rule: never paste fullwidth glyphs into source).
+        It 'Neutralizes a leading fullwidth = (U+FF1D)' {
+            $v = [string]([char]0xFF1D) + 'SUM(A1)'
+            $rows = @([PSCustomObject]@{ Name = $v })
+            (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth + (U+FF0B)' {
+            $v = [string]([char]0xFF0B) + 'cmd'
+            $rows = @([PSCustomObject]@{ Name = $v })
+            (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth - (U+FF0D)' {
+            $v = [string]([char]0xFF0D) + 'cmd'
+            $rows = @([PSCustomObject]@{ Name = $v })
+            (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth @ (U+FF20)' {
+            $v = [string]([char]0xFF20) + 'SUM(1+1)'
+            $rows = @([PSCustomObject]@{ Name = $v })
+            (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be ("'" + $v)
+        }
+        It 'Still leaves ASCII leading +/-/@ untouched (fullwidth additions do not widen the confirmed ASCII scope)' {
+            (ConvertTo-XlsxSafeRows -Rows @([PSCustomObject]@{ Name = '+cmd' }))[0].Name       | Should -Be '+cmd'
+            (ConvertTo-XlsxSafeRows -Rows @([PSCustomObject]@{ Name = '-2+3' }))[0].Name       | Should -Be '-2+3'
+            (ConvertTo-XlsxSafeRows -Rows @([PSCustomObject]@{ Name = '@SUM(1+1)' }))[0].Name  | Should -Be '@SUM(1+1)'
+        }
     }
 }
 
@@ -1612,6 +1681,111 @@ Describe 'Get-StandaloneAppsSkus (CodeRabbit DRY finding, PR #46)' {
         $skus | Should -Contain 'O365_BUSINESS'
         $skus | Should -Contain 'SMB_BUSINESS'
         $skus.Count | Should -Be 3
+    }
+}
+
+Describe 'Get-WindowsStandaloneSkus (Task D3 -- centralizes the 215-WindowsLicenseWaste inline list)' {
+    It 'Returns the pre-existing 4 spellings plus the Learn-verified WIN_ENT_E5 addition' {
+        $skus = Get-WindowsStandaloneSkus
+        $skus | Should -Contain 'WIN10_PRO_ENT_SUB'
+        $skus | Should -Contain 'WIN10_VDA_E5'
+        $skus | Should -Contain 'WIN10_VDA_E3'
+        $skus | Should -Contain 'E3_VDA_only'
+        $skus | Should -Contain 'WIN_ENT_E5'
+        $skus.Count | Should -Be 5
+    }
+}
+
+Describe 'Get-IntuneStandaloneSkus (Task D3 -- centralizes the 225/227 duplicated inline list)' {
+    It 'Returns the pre-existing 7 spellings plus the Learn-verified GOV/VL additions (verified finding #17)' {
+        $skus = Get-IntuneStandaloneSkus
+        $skus | Should -Contain 'INTUNE_A'
+        $skus | Should -Contain 'INTUNE_A_D'
+        $skus | Should -Contain 'EMS'
+        $skus | Should -Contain 'EMSPREMIUM'
+        $skus | Should -Contain 'INTUNE_SMB'
+        $skus | Should -Contain 'INTUNE_P1'
+        $skus | Should -Contain 'INTUNE_EDU'
+        $skus | Should -Contain 'INTUNE_A_GOV'
+        $skus | Should -Contain 'INTUNE_A_D_GOV'
+        $skus | Should -Contain 'INTUNE_A_VL'
+        $skus.Count | Should -Be 10
+    }
+}
+
+Describe 'Windows/Intune standalone SKU drift-guard (Task D3)' {
+    # Rationale: 215-WindowsLicenseWaste.ps1 / 225-IntuneShelfware.ps1 / 227-IntuneEnrollmentGap.ps1
+    # used to carry independent inline copies of these lists with a "keep in sync" comment --
+    # exactly the drift that caused verified finding #17 (227 silently missed the GOV/VL Intune
+    # spellings and booked a false compliance cost against a correctly-licensed INTUNE_A_GOV
+    # holder). Get-WindowsStandaloneSkus / Get-IntuneStandaloneSkus are now the single source of
+    # truth, but a helper list is only as good as its own upkeep -- this test re-derives the same
+    # drift risk one level up: a FUTURE M365SkuData.json addition for a standalone Windows/Intune
+    # SKU that nobody remembers to also add to the helper.
+    #
+    # Pattern scoping (deliberately narrow, matched by FRIENDLY NAME text, not by partnumber
+    # prefix -- INTUNE_ADVANCED_ANALYTICS / INTUNE_SUITE / INTUNE_P2 / INTUNE_REMOTE_HELP /
+    # INTUNE_CLOUD_PKI / INTUNE_EAM / INTUNE_EPM all share the "INTUNE_" partnumber prefix with
+    # the genuine standalone SKUs but are Intune Suite ADD-ON COMPONENTS, not a standalone base
+    # Intune entitlement a user holds on its own -- catching those here would be a false-positive
+    # drift alarm, not a real gap):
+    #   - Windows: friendly name is exactly "Windows 10/11 Enterprise E3"/"E5", or that with a
+    #     " VDA" or " (Original)" suffix (E3_VDA_only / WIN_ENT_E5's own spellings) -- EXCLUDES
+    #     the education A3/A5-for-faculty/-students variants and any GCC/Government Windows
+    #     Enterprise spelling (neither Learn-verified for this list; a future addition there
+    #     needs its own verification pass, not silent inclusion via a broad regex).
+    #   - Intune: friendly name is the bare "Intune"/"Intune for Education", or "Microsoft
+    #     Intune" followed by Device/Device-for-Government/Government/SMB/Plan-1-A-VL --
+    #     EXCLUDES Suite-level add-on components (Plan 2, Remote Help, Advanced Analytics,
+    #     Cloud PKI, EAM, EPM, Suite itself, Tunnel) AND deliberately excludes the
+    #     INTUNE_A_VL_USGOV_GCCHIGH sovereign-cloud variant of INTUNE_A_VL -- Learn-verified
+    #     as real during Task D3 but out of the brief's scoped addition list (INTUNE_A_GOV /
+    #     INTUNE_A_D_GOV / INTUNE_A_VL only); a future GCCHIGH/sovereign-cloud pass should
+    #     verify and widen this deliberately, not be silently swept in by a broad regex.
+    BeforeAll {
+        $script:d3SkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        $script:windowsNamePattern = '^Windows 10/11 Enterprise E[35]( VDA| \(Original\))?$'
+        $script:intuneNamePattern  = '^(Intune|Intune for Education|Microsoft Intune( Device( for Government)?| Government| SMB| Plan 1 A VL))$'
+    }
+
+    It 'Every M365SkuData.json friendly name matching the standalone Windows pattern is in Get-WindowsStandaloneSkus' {
+        $helperList = Get-WindowsStandaloneSkus
+        $missing = @()
+        foreach ($kv in $script:d3SkuData.FriendlyNames.GetEnumerator()) {
+            if ($kv.Value -match $script:windowsNamePattern -and $kv.Key -notin $helperList) {
+                $missing += $kv.Key
+            }
+        }
+        $missing | Should -BeNullOrEmpty -Because "these SKUs match the standalone Windows Enterprise E3/E5 naming pattern but are missing from Get-WindowsStandaloneSkus: $($missing -join ', ')"
+    }
+
+    It 'Every M365SkuData.json friendly name matching the standalone Intune pattern is in Get-IntuneStandaloneSkus' {
+        $helperList = Get-IntuneStandaloneSkus
+        $missing = @()
+        foreach ($kv in $script:d3SkuData.FriendlyNames.GetEnumerator()) {
+            if ($kv.Value -match $script:intuneNamePattern -and $kv.Key -notin $helperList) {
+                $missing += $kv.Key
+            }
+        }
+        $missing | Should -BeNullOrEmpty -Because "these SKUs match the standalone Intune naming pattern but are missing from Get-IntuneStandaloneSkus: $($missing -join ', ')"
+    }
+
+    It 'Sanity: the Windows pattern does not match education A3/A5 variants (documents the intentional exclusion)' {
+        $script:d3SkuData.FriendlyNames['WIN10_ENT_A3_FAC'] | Should -Not -Match $script:windowsNamePattern
+    }
+
+    It 'Sanity: the Windows pattern does not match the GCC-compatible variant (documents the intentional exclusion -- WINE5_GCC_COMPAT is VDA-channel per Learn, out of 215''s standalone scope)' {
+        $script:d3SkuData.FriendlyNames['WINE5_GCC_COMPAT'] | Should -Not -BeNullOrEmpty
+        $script:d3SkuData.FriendlyNames['WINE5_GCC_COMPAT'] | Should -Not -Match $script:windowsNamePattern
+    }
+
+    It 'Sanity: the Intune pattern does not match Intune Suite add-on components (documents the intentional exclusion)' {
+        $script:d3SkuData.FriendlyNames['INTUNE_SUITE'] | Should -Not -Match $script:intuneNamePattern
+        $script:d3SkuData.FriendlyNames['INTUNE_P2'] | Should -Not -Match $script:intuneNamePattern
+    }
+
+    It 'Sanity: the Intune pattern does not match the INTUNE_A_VL_USGOV_GCCHIGH sovereign-cloud variant (documents the intentional exclusion)' {
+        $script:d3SkuData.FriendlyNames['INTUNE_A_VL_USGOV_GCCHIGH'] | Should -Not -Match $script:intuneNamePattern
     }
 }
 

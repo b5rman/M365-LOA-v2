@@ -12,10 +12,22 @@ function ConvertTo-CsvSafeValue {
     # Leading +/- are left alone when the value is a valid number (legitimate negative/positive
     # amounts) so numeric columns the downstream post-processors parse are never corrupted;
     # = / @ / control chars never lead a real number, so they are always neutralized.
+    #
+    # Fullwidth Unicode variants (defense-in-depth, L1): a crafted display name using the
+    # fullwidth forms U+FF1D (=), U+FF0B (+), U+FF0D (-), U+FF20 (@) renders visually
+    # near-identical to the ASCII trigger characters above but was not caught by the
+    # ASCII-only checks -- neutralize them too, via [char] codepoint literals (ASCII-only
+    # source per house rules, never paste the fullwidth glyphs themselves). Fullwidth = and
+    # @ mirror ASCII =/@ exactly (always dangerous). Fullwidth + and - deliberately do NOT
+    # get the ASCII +/- numeric exemption below: [double]::TryParse does not recognize
+    # fullwidth digit or sign characters under InvariantCulture or CurrentCulture, so a
+    # fullwidth-signed value can never be a legitimate parsed number in the first place --
+    # it must always neutralize, unconditionally.
     param([string]$Value)
     if ([string]::IsNullOrEmpty($Value)) { return $Value }
     $c = $Value[0]
-    $danger = ($c -eq '=' -or $c -eq '@' -or $c -eq "`t" -or $c -eq "`r" -or $c -eq "`n")
+    $danger = ($c -eq '=' -or $c -eq '@' -or $c -eq "`t" -or $c -eq "`r" -or $c -eq "`n" -or
+               $c -eq [char]0xFF1D -or $c -eq [char]0xFF20 -or $c -eq [char]0xFF0B -or $c -eq [char]0xFF0D)
     if (-not $danger -and ($c -eq '+' -or $c -eq '-')) {
         $n = 0.0
         $styles = [System.Globalization.NumberStyles]::Any
@@ -48,10 +60,22 @@ function ConvertTo-XlsxSafeRows {
     # path. Verified against the installed ImportExcel 7.8.10 source (Public/Export-Excel.ps1,
     # its per-row/per-property loop): `elseif ($v[0] -eq '=') { $ws.Cells[...].Formula =
     # ($v -replace '^=', '') }` -- ANY string property whose first character is '=' is
-    # stored as a LIVE formula, unconditionally, with no parameter to opt out. Only '=' is
-    # live in XLSX this way (unlike the CSV/Export-Csv path, where Excel's own import parser
-    # additionally fires on a leading + - @ or control char -- see ConvertTo-CsvSafeValue),
-    # so this only needs to prefix a single quote onto '='-leading string values.
+    # stored as a LIVE formula, unconditionally, with no parameter to opt out. Only ASCII '='
+    # is a CONFIRMED live trigger in XLSX this way (unlike the CSV/Export-Csv path, where
+    # Excel's own import parser additionally fires on a leading + - @ or control char -- see
+    # ConvertTo-CsvSafeValue) -- ASCII +/-/@ are deliberately left untouched here, matching
+    # that verified scope exactly (pinned by tests/Helpers.Tests.ps1).
+    #
+    # Fullwidth Unicode variants (defense-in-depth, L1): U+FF1D (=), U+FF0B (+), U+FF0D (-),
+    # U+FF20 (@) are added as neutralization triggers alongside ASCII '=' even though only
+    # ASCII '=' is confirmed live against the installed ImportExcel version -- a value that
+    # passes through this sanitizer may also reach a CSV export elsewhere, other spreadsheet
+    # tools opening this workbook, or a future ImportExcel release, and a fullwidth character
+    # is not caught by the ASCII-only check above. Via [char] codepoint literals (ASCII-only
+    # source per house rules, never paste the fullwidth glyphs themselves). This sanitizer has
+    # no numeric-leading exemption for ANY of +/-/@ (ASCII or fullwidth) -- that exemption is
+    # exclusive to ConvertTo-CsvSafeValue's ASCII +/- handling, so there is nothing to
+    # preserve or extend here.
     # Returns NEW row objects (mirrors ConvertTo-CsvSafeRows's immutable per-row-copy shape)
     # rather than mutating the caller's original $Rows in place; non-string properties pass
     # through untouched, matching ConvertTo-CsvSafeRows's convention exactly.
@@ -63,7 +87,9 @@ function ConvertTo-XlsxSafeRows {
         $h = [ordered]@{}
         foreach ($p in $r.PSObject.Properties) {
             $v = $p.Value
-            if ($v -is [string] -and $v.Length -gt 0 -and $v[0] -eq '=') {
+            if ($v -is [string] -and $v.Length -gt 0 -and
+                ($v[0] -eq '=' -or $v[0] -eq [char]0xFF1D -or $v[0] -eq [char]0xFF0B -or
+                 $v[0] -eq [char]0xFF0D -or $v[0] -eq [char]0xFF20)) {
                 $h[$p.Name] = "'" + $v
             } else {
                 $h[$p.Name] = $v
@@ -408,6 +434,57 @@ function Get-StandaloneAppsSkus {
         FrontlineComplianceBreach.ps1, and 279-StandaloneAppsReview.ps1.
     #>
     return @("OFFICESUBSCRIPTION","O365_BUSINESS","SMB_BUSINESS")
+}
+
+function Get-WindowsStandaloneSkus {
+    <#
+    .SYNOPSIS
+        Single source of truth for the standalone per-user/VDA Windows 10/11 Enterprise
+        SKU list (Task D3, PR-3 -- centralizes 215-WindowsLicenseWaste.ps1's own inline
+        literal, the sole consumer).
+    .DESCRIPTION
+        WIN10_PRO_ENT_SUB / WIN10_VDA_E5 / WIN10_VDA_E3 / E3_VDA_only match the prior
+        inline list verbatim (215 keeps its own separate VDA-channel subset for the
+        Cloud PC/AVD dependency hedge -- unaffected by this centralization).
+        WIN_ENT_E5 ("Windows 10/11 Enterprise E5 (Original)") was added after Microsoft
+        Learn's licensing-service-plan-reference confirmed it carries the same
+        WIN10_PRO_ENT_SUB service plan GUID (21b439ba-a0ca-424f-a6cc-52f954a5b111) as
+        the already-recognized WIN10_PRO_ENT_SUB SKU's own included plan -- the same
+        underlying per-user Windows entitlement, not a VDA-channel license (it does
+        NOT carry the "Virtualization Rights for Windows 10 (E3/E5+VDA)" plan
+        e7c91390-7625-45be-94e0-e16907e03118 that WIN10_VDA_E5/WIN10_VDA_E3/E3_VDA_only
+        DO carry).
+    #>
+    return @("WIN10_PRO_ENT_SUB","WIN10_VDA_E5","WIN10_VDA_E3","E3_VDA_only","WIN_ENT_E5")
+}
+
+function Get-IntuneStandaloneSkus {
+    <#
+    .SYNOPSIS
+        Single source of truth for the standalone Intune/EMS SKU list shared by
+        225-IntuneShelfware.ps1 and 227-IntuneEnrollmentGap.ps1 (Task D3, PR-3 --
+        both files carried an identical inline literal with a "keep in sync with
+        22x" comment; this closes the drift risk that caused verified finding #17).
+    .DESCRIPTION
+        INTUNE_A / INTUNE_A_D / EMS / EMSPREMIUM / INTUNE_SMB / INTUNE_P1 /
+        INTUNE_EDU match the prior inline list verbatim.
+        INTUNE_A_GOV / INTUNE_A_D_GOV / INTUNE_A_VL were added after Microsoft Learn's
+        licensing-service-plan-reference confirmed all three are real, currently
+        Learn-listed products: "Microsoft Intune Government" (INTUNE_A_GOV),
+        "Microsoft Intune Device for Government" (INTUNE_A_D_GOV), and "Microsoft
+        Intune Plan 1 A VL" (INTUNE_A_VL). None of the three resolve through
+        M365SkuData.json's planCapabilityAliases to INTUNE_A -- INTUNE_A_GOV and
+        INTUNE_A_VL each carry their OWN distinct service plan GUID (not INTUNE_A's),
+        and while INTUNE_A_D_GOV does carry the literal INTUNE_A service plan (same
+        as INTUNE_A_D), INTUNE_A_D itself has no planCapabilities entry either, so an
+        alias would be a functional no-op -- M365SkuData.json was therefore
+        deliberately left untouched; this docstring is the alias-decision record.
+        227-IntuneEnrollmentGap.ps1's
+        guard previously missed all three GOV/VL spellings, which meant a
+        correctly-licensed INTUNE_A_GOV holder with an enrolled device was booked a
+        false compliance cost as if unlicensed (verified finding #17).
+    #>
+    return @("INTUNE_A","INTUNE_A_D","EMS","EMSPREMIUM","INTUNE_SMB","INTUNE_P1","INTUNE_EDU","INTUNE_A_GOV","INTUNE_A_D_GOV","INTUNE_A_VL")
 }
 
 function Get-StandaloneEntraP1Note {
@@ -2156,6 +2233,8 @@ Export-ModuleMember -Function @(
     'Get-SkuMonthlyPrice',
     'Get-CpcFamilyFloorPrice',
     'Get-StandaloneAppsSkus',
+    'Get-WindowsStandaloneSkus',
+    'Get-IntuneStandaloneSkus',
     'Get-StandaloneEntraP1Note',
     'Get-TeamsDependentAddonNote',
     'Get-AppsForBusinessScaNote',

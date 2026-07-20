@@ -379,6 +379,12 @@ function Get-TenantSkuInventory {
     $clAssignmentErrors   = @{}
     $clWaitingMembers     = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $cloudLicensingLoaded = $false
+    # Sub-fetch completeness (cubic PR #101): the assignmentErrors fetch has its own
+    # catch below, so allotments can succeed (CloudLicensingLoaded=$true) while the
+    # errors map is silently empty. This flag lets UserContext's per-row CloudLicensing
+    # marker fire on that partial failure too. Defaults $true -- the outer catch path is
+    # already covered by CloudLicensingLoaded staying $false.
+    $clAssignmentErrorsLoaded = $true
     try {
         Write-Host "  Loading Cloud Licensing API (beta) ..." -ForegroundColor DarkGray
         $allotUri = "https://graph.microsoft.com/beta/admin/cloudLicensing/allotments"
@@ -452,6 +458,7 @@ function Get-TenantSkuInventory {
             # otherwise read as "no errors" when the truth is "could not check".
             Write-Log "Cloud Licensing assignmentErrors fetch failed -- the per-user 'Cloud License Errors' column may be incomplete for this run" -Level WARN -ErrorRecord $_
             if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud Licensing assignmentErrors - $($_.Exception.Message)") }
+            $clAssignmentErrorsLoaded = $false
         }
         $cloudLicensingLoaded = $true
         $trialCount = @($cloudLicensingData.GetEnumerator() | Where-Object { $_.Value.IsTrial }).Count
@@ -756,6 +763,7 @@ function Get-TenantSkuInventory {
         B2bGuestsCovered      = $b2bGuestsCovered
         LkpSubscription       = $lkpSubscription
         CloudLicensingData    = $cloudLicensingData
+        ClAssignmentErrorsLoaded = $clAssignmentErrorsLoaded
         ClAssignmentErrors    = $clAssignmentErrors
         ClWaitingMembers      = $clWaitingMembers
         CloudLicensingLoaded  = $cloudLicensingLoaded

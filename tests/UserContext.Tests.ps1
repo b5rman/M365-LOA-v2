@@ -362,6 +362,60 @@ Describe 'Build-UserContext' {
         }
     }
 
+    Context 'Missing data sources -- CloudLicensing marker (#24, tenant-wide flag mirrored per-row like EXOConfig)' {
+        It 'Carries the CloudLicensing token when SkuInventoryData.CloudLicensingLoaded is $false' {
+            $ski = New-MockSkuInventoryData
+            $ski.CloudLicensingLoaded = $false
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.MissingDataSources | Should -Contain 'CloudLicensing'
+        }
+
+        It 'Does NOT carry the CloudLicensing token when SkuInventoryData.CloudLicensingLoaded is $true' {
+            $ski = New-MockSkuInventoryData
+            $ski.CloudLicensingLoaded = $true
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.MissingDataSources | Should -Not -Contain 'CloudLicensing'
+        }
+
+        It 'Treats an absent CloudLicensingLoaded key the same as $false (fails safe -- back-compat with trimmed fixtures)' {
+            $ski = New-MockSkuInventoryData
+            # Deliberately no CloudLicensingLoaded key at all.
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.MissingDataSources | Should -Contain 'CloudLicensing'
+        }
+
+        It 'Carries the token on a PARTIAL failure: allotments loaded but ClAssignmentErrorsLoaded is $false (cubic PR #101)' {
+            # The assignmentErrors sub-fetch has its own catch in SkuInventory.psm1, so
+            # CloudLicensingLoaded=$true does not prove the errors map was collected.
+            $ski = New-MockSkuInventoryData
+            $ski.CloudLicensingLoaded = $true
+            $ski.ClAssignmentErrorsLoaded = $false
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.MissingDataSources | Should -Contain 'CloudLicensing'
+        }
+
+        It 'Does NOT carry the token when both flags are $true, and an ABSENT sub-flag key stays clean (null-guarded -- the primary flag owns fail-safe)' {
+            $ski = New-MockSkuInventoryData
+            $ski.CloudLicensingLoaded = $true
+            $ski.ClAssignmentErrorsLoaded = $true
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.MissingDataSources | Should -Not -Contain 'CloudLicensing'
+            # Absent sub-flag (pre-fix contract / trimmed fixture): must NOT add the marker
+            # when the primary flag is $true -- pinned by the unchanged 'Does NOT carry' test
+            # above, which sets only CloudLicensingLoaded.
+        }
+    }
+
     Context 'Admin detection' {
         It 'Detects admin user with roles' {
             $entra = New-MockEntraData

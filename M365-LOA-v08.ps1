@@ -42,6 +42,12 @@ using module .\modules\Classes.psm1
     run makes the NEXT run's reports come back with hashed UPNs. Pass this switch on
     the engagement's FINAL run to close out (GDPR: the unhidden state should not
     outlive the engagement).
+.PARAMETER KeepHashedUPNs
+    Skip unhiding user data in Graph usage reports (leave displayConcealedNames as-is).
+    OFF by default: v0.8 unhides reports automatically like v0.7.1 did. Pass this switch
+    to opt OUT of that behavior on a run where hashed/pseudonymized UPNs are acceptable
+    or required (e.g. a quick scoping pass before the customer has approved the full
+    engagement).
 #>
 
 #Requires -Version 7.0
@@ -58,6 +64,7 @@ param(
     [switch]$VerboseLog,
     [switch]$NoHeatmap,
     [switch]$RestorePrivacySetting,
+    [switch]$KeepHashedUPNs,
     [string]$PriorReportPath
 )
 
@@ -144,7 +151,7 @@ $ConnectionState = Connect-LOA -Params @{
     SkipEXO               = $SkipEXO
     NoExcel               = $false
     AutoInstallModules    = $false
-    KeepHashedUPNs        = $false
+    KeepHashedUPNs        = $KeepHashedUPNs
     ClientId              = $null
     TenantId              = $null
     CertificateThumbprint = $null
@@ -154,6 +161,25 @@ $ConnectionState = Connect-LOA -Params @{
 }
 $tenantDisplayName = $ConnectionState.TenantDisplayName
 Write-Log "Connected to tenant: $tenantDisplayName (EXO=$($ConnectionState.ExoConnected))"
+
+# ==============================================================================
+# STAGE 3-6 CRASH-SAFE PRIVACY RESTORE WRAP (D8/D9, opt-in only)
+# ==============================================================================
+# Wraps data collection through post-processing (Stages 3-6, closed below right before
+# the COMPLETION section starts) so that ANY uncaught exception in this region -- not
+# just the two known abort points inside it (empty-tenant guard, catastrophic-failure
+# guard, which already restore-then-throw on their own) -- gets a chance to restore the
+# privacy setting before the script exits. Gated exactly like every other restore call site on
+# $RestorePrivacySetting: the standing no-auto-restore decision is untouchable
+# (engagements run the LOA multiple times and an unconditional restore would hash the
+# next run's UPNs) -- this wrap only makes the EXISTING opt-in more crash-safe, it does
+# not change default (no-switch) behavior at all. The two guards below flip
+# $ConnectionState.PrivacyChanged to $false immediately after their own restore attempt
+# (a hashtable mutation visible here since $ConnectionState is passed by reference) so
+# this catch can never fire a second, redundant restore behind a guard that already
+# handled it. Deliberately NOT reindented (the enclosed Stage 3-6 code is unchanged) to
+# keep this diff a pure wrap, not a restructure.
+try {
 
 # ==============================================================================
 # STAGE 3: DATA COLLECTION
@@ -226,6 +252,9 @@ if ($allUPNs.Count -eq 0) {
     # reports, so an automatic restore would hash the next run's UPNs.
     if ($RestorePrivacySetting -and $ConnectionState.PrivacyChanged) {
         Restore-LOAPrivacySetting | Out-Null
+        # Flip so the Stage 3-6 crash-safe wrap's catch (which this throw unwinds into)
+        # never fires a second, redundant restore on top of this one.
+        $ConnectionState.PrivacyChanged = $false
     }
     throw "ABORT: no users found in tenant inventory -- aborting. This likely indicates a Graph permission gap, wrong tenant connection, or an upstream data-collection failure."
 }
@@ -565,13 +594,21 @@ if ($userFailCount -gt 0 -and $userRows.Count -eq 0) {
     # the script. Gated on -RestorePrivacySetting like COMPLETION and the empty-tenant
     # guard (engagements run the LOA multiple times and the setting takes time to
     # propagate into the usage reports, so an automatic restore would hash the next
-    # run's UPNs). Documented residual: this guard and the empty-tenant guard above are
-    # the only two abort points that restore privacy -- any OTHER uncaught exception
-    # elsewhere in the script still skips the restore. A full try/finally rewrap around
-    # the whole script was judged too high-churn for the one case that actually matters
-    # (the flag-passed engagement-closing run).
+    # run's UPNs). Narrowed documented residual (D4 task -- the Stage 3-6 crash-safe wrap
+    # opened after Stage 2 above now also catches any OTHER uncaught exception between
+    # Connect-LOA and the end of Stage 6, closing the gap this comment used to describe).
+    # This guard still restores inline rather than relying solely on that outer catch, so
+    # the restore happens as close to the failure as possible; it flips PrivacyChanged to
+    # $false below so the outer catch's own restore check is a no-op once this one has
+    # already run. What remains genuinely unrestorable even now: a non-terminating error
+    # that never unwinds the script, and the process being killed externally (Ctrl+C,
+    # task kill) -- both bypass try/catch entirely, an inherent limitation of any
+    # try/catch-based safety net that a wider wrap could not close.
     if ($RestorePrivacySetting -and $ConnectionState.PrivacyChanged) {
         Restore-LOAPrivacySetting | Out-Null
+        # Flip so the Stage 3-6 crash-safe wrap's catch (which this throw unwinds into)
+        # never fires a second, redundant restore on top of this one.
+        $ConnectionState.PrivacyChanged = $false
     }
     throw "ABORT: all $userFailCount user(s) failed per-user analysis -- no output rows produced. Check the WARN log entries above for the root cause."
 }
@@ -728,6 +765,24 @@ if (Test-Path $remediationDocScript) {
     }
 }
 
+} catch {
+    # Closes the Stage 3-6 crash-safe privacy restore wrap opened after Stage 2 above.
+    # Any uncaught exception in Stages 3-6 that ISN'T one of the two inline abort guards
+    # (empty-tenant, catastrophic-failure -- both already restored and flipped
+    # PrivacyChanged to $false before their own throw, so this branch is a no-op for
+    # them) lands here. Same opt-in gate as every other restore call site; restore
+    # failures are swallowed with a WARN so they can never mask the real failure below.
+    if ($RestorePrivacySetting -and $ConnectionState.PrivacyChanged) {
+        try {
+            Restore-LOAPrivacySetting | Out-Null
+        } catch {
+            Write-Log "Crash-safe privacy restore failed" -Level WARN -ErrorRecord $_
+        }
+        $ConnectionState.PrivacyChanged = $false
+    }
+    throw
+}
+
 # ==============================================================================
 # COMPLETION
 # ==============================================================================
@@ -745,6 +800,26 @@ if ($ConnectionState.PrivacyChanged) {
         Write-Host "    or restore manually: M365 admin center > Settings > Org settings > Reports." -ForegroundColor Yellow
         Write-Log "Report privacy setting left lowered (no -RestorePrivacySetting) -- restore on the engagement's final run"
     }
+}
+
+# Best-effort session cleanup (#23, v0.7->v0.8 CLI regression: the v0.7.1 monolith
+# explicitly disconnected Graph + EXO/S&C at completion; v0.8 never did, leaving the
+# operator's PowerShell session connected after every run). COMPLETION-only by design
+# (per D9) -- the abort paths above (empty-tenant, catastrophic-failure guards) unwind
+# via throw and the process is exiting regardless, so there is no successful-run
+# summary to reach cleanly for them. Swallowed by design: a disconnect failure must
+# never fail an otherwise-successful run -- worst case the operator's session just
+# stays open a little longer, same as every prior run before this fix existed.
+Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
+if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
+    # Gated on command availability, NOT $ConnectionState.ExoConnected (cubic PR #101):
+    # ComplianceCollection's Connect-IPPSSession establishes its Security & Compliance
+    # session independently, so a run where the EXO connect failed but Purview connected
+    # would leave the S&C session open under an ExoConnected gate. Disconnect-ExchangeOnline
+    # ends BOTH session kinds of the ExchangeOnlineManagement module; when the module was
+    # never loaded (-SkipEXO + -SkipCompliance) the cmdlet doesn't resolve and this block
+    # is skipped entirely (a bare call would CommandNotFound-throw before -ErrorAction applies).
+    Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
 }
 
 $totalSavings = ($userRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
