@@ -972,6 +972,10 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $daRow = $result | Where-Object { $_.Category -like 'Device Account*' }
         $daRow.Users | Should -Be 2
+        # Finding #12: Amount used to read catSavings('Device Account Review') ONLY --
+        # 226's own euros book under category 'Intune Shelfware', so the row's title
+        # claimed both reclaim types but the money column silently dropped 226's half.
+        [decimal]$daRow.'Annual Amount (EUR)' | Should -Be ([decimal]22) -Because '226 books its euros under Intune Shelfware, not Device Account Review'
     }
 
     It 'Emits a Teams Phone / Calling Plan row counting all 105/106 tags' {
@@ -1037,6 +1041,122 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
         [decimal]$t1.'Annual Amount (EUR)' | Should -Be ([decimal]104)
         $potential = $result | Where-Object { $_.Category -eq 'Estimated Optimization Potential' }
         [decimal]$potential.'Annual Amount (EUR)' | Should -Be ([decimal]174)
+    }
+}
+
+# ================================================================
+# Exec-summary display accuracy fixes (2026-07-20, verified findings #12/#13/#14/#3)
+# ================================================================
+
+Describe 'Windows License Waste row shows its savings amount (finding #13)' {
+    It 'Windows License Waste is a money-showing Tier-2 peer, not blank like the Product section' {
+        $rows = @(
+            (New-MockUserRow -UPN 'ww@c.com' -AnnualCost 90 -Savings 90 -Category 'Windows License Waste' -Tags 'WINDOWS_WASTE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $wwRow = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Windows License Waste*' }
+        $wwRow | Should -Not -BeNullOrEmpty
+        $wwRow.Users | Should -Be 1
+        [decimal]$wwRow.'Annual Amount (EUR)' | Should -Be ([decimal]90)
+    }
+}
+
+Describe 'Product section stays count-only by design (decision D7)' {
+    It 'A Product-section row shows no Amount even when its underlying finding carries real savings' {
+        # Contrast the Windows License Waste fix above: WINDOWS_WASTE was an ISOLATED
+        # blank-amount gap among money-showing Tier-2 peers. The 'Product' section
+        # (:381-393) is a uniform, documented count-only convention (decision D7) --
+        # this fixture proves the blank is deliberate (non-zero savings still renders
+        # blank), not an artifact of an all-zero-savings fixture.
+        $rows = @(
+            (New-MockUserRow -UPN 'sa@c.com' -AnnualCost 60 -Savings 60 -Category 'Stale App Activation' -Tags 'STALE_ACTIVATION')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $saRow = $result | Where-Object { $_.Tier -eq 'Product' -and $_.Category -like 'Stale App Activation*' }
+        $saRow | Should -Not -BeNullOrEmpty
+        $saRow.Users | Should -Be 1
+        $saRow.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'the Product section is documented count-only, even when real savings exist'
+    }
+
+    It 'Product section source carries the count-only convention comment (D7 documentation requirement)' {
+        $source = Get-Content (Join-Path $PSScriptRoot '..' 'modules' 'SummaryEngine.psm1') -Raw
+        $source | Should -Match 'D7' -Because 'the Product section blank-amount convention must be documented in source, not left implicit'
+    }
+}
+
+Describe 'Teams Standalone Shelfware gets a named Tier-1 row (finding #14)' {
+    It 'A sole-paid-SKU 091 holder gets a named Tier-1 row and its euros move out of TIER 2 SUBTOTAL' {
+        # Before this fix, 'Teams Standalone Shelfware' was absent from both the Tier-1
+        # display list AND the $tier1Savings inclusion filter -- the rec is Tier=1 in its
+        # own scenario (091, PR #93 sole-paid-SKU shape) but its euros landed anonymously
+        # in TIER 2 SUBTOTAL (not excluded from that filter either) with no named row
+        # anywhere. CRITICAL invariant: Tier1 + Tier2 + Other + Pool must still reconcile
+        # exactly to Estimated Optimization Potential after the partition changes.
+        $rows = @(
+            (New-MockUserRow -UPN 'teams091@c.com' -AnnualCost 88.80 -Savings 88.80 -Category 'Teams Standalone Shelfware' -Tags 'TEAMS_STANDALONE_SHELFWARE')
+            (New-MockUserRow -UPN 'rightsize@c.com' -AnnualCost 300 -Savings 100 -Category 'EXO Right-Sizing' -Tags 'EXO_RIGHTSIZE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+
+        $tssRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Teams Standalone Shelfware*' }
+        $tssRow | Should -Not -BeNullOrEmpty -Because 'finding #14 was that no named row existed anywhere for this Tier-1 category'
+        $tssRow.Users | Should -Be 1
+        [decimal]$tssRow.'Annual Amount (EUR)' | Should -Be ([decimal]88.80)
+
+        $tier1 = $result | Where-Object { $_.Category -eq 'TIER 1 SUBTOTAL' }
+        $tier2 = $result | Where-Object { $_.Category -eq 'TIER 2 SUBTOTAL' }
+        $otherRow = $result | Where-Object { $_.Category -like 'OTHER SAVINGS*' }
+        $optPot = $result | Where-Object { $_.Category -eq 'Estimated Optimization Potential' }
+
+        [decimal]$tier1.'Annual Amount (EUR)' | Should -Be ([decimal]88.80) -Because 'Teams Standalone Shelfware money must now sit in Tier 1'
+        [decimal]$tier2.'Annual Amount (EUR)' | Should -Be ([decimal]100) -Because 'the same euros must no longer double-count in Tier 2'
+        $otherAmount = if ($otherRow) { [decimal]$otherRow.'Annual Amount (EUR)' } else { [decimal]0 }
+        $otherAmount | Should -Be ([decimal]0)
+
+        # Reconciliation invariant (no pool in this fixture).
+        ([decimal]$tier1.'Annual Amount (EUR)' + [decimal]$tier2.'Annual Amount (EUR)' + $otherAmount) |
+            Should -Be ([decimal]$optPot.'Annual Amount (EUR)')
+    }
+}
+
+Describe 'Copilot Watchlist and arbitrage row money attribution (finding #3, narrow scope)' {
+    It 'Watchlist row shows count only -- COPILOT_WATCHLIST is unconditionally Savings=0/Hygiene, so any amount shown was always someone ELSE''s money' {
+        $rows = @(
+            (New-MockUserRow -UPN 'wl@c.com' -AnnualCost 400 -Category 'Automation Account' -Savings 400 -Tags 'AUTOMATION_ACCOUNT;COPILOT_WATCHLIST')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $watchRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Watchlist (zero Copilot, active M365)' }
+        $watchRow.Users | Should -Be 1
+        $watchRow.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'the 400 belongs to Automation Account, not to the always-Savings-0 Watchlist tag'
+    }
+
+    It 'Reclaim row is untouched (regression-locked intent, PR #31 -- do not touch)' {
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'Dormant' -Savings 400 -Tags 'DORMANT;COPILOT_RECLAIM')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $copilotReclaimRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (zero Copilot, zero M365)' }
+        $copilotReclaimRow.'Annual Amount (EUR)' | Should -Be 400
+    }
+
+    It 'Documents current arbitrage cross-scenario attribution: E1_TO_BASIC primary with an unrelated secondary INACTIVE_ADDON tag shows the whole row on the arbitrage line (tracked structural follow-up, out of scope here)' {
+        # $tagSavings sums each tagged user's ENTIRE row savings -- it does not attempt a
+        # per-tag split. A user whose PRIMARY category is 'License Arbitrage' (E1_TO_BASIC)
+        # but who also carries an unrelated secondary INACTIVE_ADDON tag shows their full
+        # row amount on the E1_TO_BASIC line; the Unused Premium Add-Ons row counts them
+        # (tag-based Users) but shows Amount=0 for them (category-based Amount, and their
+        # primary category is not 'Shelfware'). This pin documents TODAY'S semantics --
+        # full per-tag savings attribution is a tracked structural follow-up, not fixed here.
+        $rows = @(
+            (New-MockUserRow -UPN 'arb@c.com' -AnnualCost 200 -Savings 90 -Category 'License Arbitrage' -Tags 'E1_TO_BASIC;INACTIVE_ADDON')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $e1Row = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'O365 E1 to Business Basic*' }
+        $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Unused Premium Add-Ons*' }
+
+        [decimal]$e1Row.'Annual Amount (EUR)' | Should -Be ([decimal]90) -Because 'tagSavings attributes the whole row to E1_TO_BASIC'
+        $addOnRow.Users | Should -Be 1 -Because 'tagCount picks up the secondary INACTIVE_ADDON tag'
+        [decimal]$addOnRow.'Annual Amount (EUR)' | Should -Be ([decimal]0) -Because 'catSavings keys on primary category, which is License Arbitrage here, not Shelfware'
     }
 }
 
