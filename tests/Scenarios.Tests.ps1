@@ -1775,6 +1775,26 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
             $dup[0].Confidence | Should -Be 'Review' -Because 'the branch hedges with "likely redundant", so Confidence must be demoted to match instead of staying at the fully-covered branch''s High'
         }
 
+        It 'Mixed hits on one rec (one vacuous child + one fully-covered child) demote the whole rec to Review -- Confidence is a single scalar, so any hedged hit governs' {
+            # SPE_E3 strictly covers both EMS and STANDARDPACK. Disabling every EMS
+            # component makes the EMS hit vacuous ("all of its service plans are
+            # disabled") while the STANDARDPACK hit stays fully covered; the combined
+            # rec carries both sentences and must take the conservative Confidence.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'EMS', 'STANDARDPACK')
+            $localTenant = New-TestTenantContext
+            $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('INTUNE_A', 'AAD_PREMIUM', 'RIGHTSMANAGEMENT', 'INTUNE_P2', 'INTUNE_REMOTE_HELP', 'INTUNE_ADVANCED_ANALYTICS') }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $localTenant
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $dup.Count | Should -Be 1
+            $dup[0].Metadata.FlaggedSkus.Count | Should -Be 2 -Because 'both child suites are redundant under SPE_E3; the mixed test is vacuous unless both hits landed on the same rec'
+            $dup[0].Metadata.FlaggedSkus | Should -Contain 'EMS'
+            $dup[0].Metadata.FlaggedSkus | Should -Contain 'STANDARDPACK'
+            $dup[0].Text | Should -Match 'all of its service plans are disabled for this user'
+            $dup[0].Text | Should -Match 'fully covered by'
+            $dup[0].Confidence | Should -Be 'Review' -Because 'a rec containing any hedged (vacuous) hit must not carry the fully-covered branch''s High'
+        }
+
         It 'Names the disabled duplicate plans as evidence and adds a re-enable caution to the rec text' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'STANDARDPACK', 'FLOW_FREE')
