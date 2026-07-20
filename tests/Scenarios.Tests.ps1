@@ -6583,6 +6583,22 @@ Describe 'Scenario evaluation -- 190-Arbitrage' {
         $arb = $results | Where-Object { $_.Tag -in @('E1_TO_BASIC','E3_TO_E1','E3_TO_BP','APPS_ARBITRAGE') }
         $arb | Should -BeNullOrEmpty
     }
+
+    It 'Task C2 (D4): E1_TO_BASIC does NOT fire for an E1 holder co-holding MDATP_XPLAT (the e5AddOns guard now catches the xplat spelling)' {
+        # D4 adds MDATP_XPLAT to the shared E5AddOns list (Helpers.psm1) and to this
+        # scenario's own hardcoded fallback copy, consistent with its existing
+        # WIN_DEF_ATP/DEFENDER_ENDPOINT_P2 entries -- a co-held MDATP_XPLAT now excludes the
+        # user from the E1->Business Basic arbitrage path the same way those two already do.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MDATP_XPLAT')
+        $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+        $tenant = New-TestTenantContext
+        $tenant.TenantFamily = 'Business'
+        $tenant.E1ToBasicEligible = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }
+        $rec | Should -BeNullOrEmpty
+    }
 }
 
 # ============================================================
@@ -8893,22 +8909,41 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
         }
     }
 
-    Context 'Task 2: MDATP_XPLAT -> WIN_DEF_ATP coverage alias (Learn-verified 2026-07-18)' {
-        It 'M365-family target (SPE_E5): co-held MDATP_XPLAT is superseded-contained, not an uncovered survivor' {
+    Context 'Task C2 (D4, 2026-07-21): MDATP_XPLAT joins the shared E5AddOns list -- rebaselines the 2026-07-18 pin' {
+        It 'M365-family target (SPE_E5): MDATP_XPLAT is now counted as an ABSORBED add-on, not a superseded-contained survivor' {
+            # SANCTIONED REBASELINE of the PR #87-era pin ("co-held MDATP_XPLAT is
+            # superseded-contained, not an uncovered survivor"). D4 adds MDATP_XPLAT to
+            # Helpers.psm1's $e5AddOns list, so it now flows through the SAME paid/priced/
+            # absorbed pipeline as POWER_BI_PRO/INFORMATION_PROTECTION_COMPLIANCE instead of
+            # being classified in 085's separate co-held-SKU loop via its WIN_DEF_ATP coverage
+            # alias -- it must no longer render via the "fully contained in" superseded note.
+            # INFORMATION_PROTECTION_COMPLIANCE is added (vs. the old fixture's 2-SKU stack) so
+            # the combined cost clears SPE_E5 and the savings-bearing SUITE_INVERSION branch
+            # (not E5_CONSOLIDATION) is reached, letting this test also assert the single-
+            # claimant Metadata.FlaggedSkus plumbing (PR #99) now names MDATP_XPLAT.
             $ctx = New-BaseUserContext
-            # SPE_E3 + POWER_BI_PRO qualifies (paid E5 add-on); MDATP_XPLAT is not itself an
-            # e5AddOn (Helpers' $e5AddOns is untouched by this fix) but is a paid co-held SKU
-            # that resolves (WIN_DEF_ATP alias) to a component SPE_E5's suiteIncludes carries.
-            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'MDATP_XPLAT')
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE', 'MDATP_XPLAT')
             $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
-            $rec = $results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }
+            $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match 'fully contained in'
             $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MDATP_XPLAT')))
+            $rec.Text | Should -Match 'plus 3 add-on'
+            $rec.Text | Should -Not -Match 'fully contained in' -Because 'MDATP_XPLAT must be counted directly as an absorbed add-on now, not routed through the superseded-co-held classification loop'
             $rec.Text | Should -Not -Match 'Not absorbed by'
+            # Live-price-map expression so a future CSP price sweep recomputes this automatically.
+            $stack = (Get-SkuMonthlyPrice 'SPE_E3') + (Get-SkuMonthlyPrice 'POWER_BI_PRO') + (Get-SkuMonthlyPrice 'INFORMATION_PROTECTION_COMPLIANCE') + (Get-SkuMonthlyPrice 'MDATP_XPLAT')
+            $expected = [math]::Round(($stack - (Get-SkuMonthlyPrice 'SPE_E5')) * 12, 2)
+            $rec.Savings | Should -Be $expected
+            @($rec.Metadata['FlaggedSkus']) | Should -Contain 'MDATP_XPLAT' -Because 'the single-claimant plumbing (PR #99) must name every SKU whose euros this savings-bearing rec claimed'
         }
 
-        It 'O365-family target (ENTERPRISEPREMIUM): MDATP_XPLAT stays an uncovered survivor (O365 E5 has no WINDEFATP)' {
+        It 'O365-family target (ENTERPRISEPREMIUM): MDATP_XPLAT stays an uncovered survivor (O365 E5 has no WINDEFATP) -- UNCHANGED' {
+            # Untouched sibling pin, confirmed still green byte-for-byte: D4 only widens
+            # Helpers' $e5AddOns list; the family-aware absorbed-set in 085-SuiteInversion.ps1
+            # already restricts absorption to M365-family targets, so an O365-family target
+            # (whose suiteIncludes carries no WINDEFATP) still refuses to absorb MDATP_XPLAT
+            # even though it is now a listed e5AddOn -- it falls through to the same
+            # co-held-SKU classification loop and lands as an uncovered survivor, unchanged.
             $ctx = New-BaseUserContext
             # ENTERPRISEPACK (O365 E3) + MCOEV (paid e5AddOn ENTERPRISEPREMIUM absorbs) +
             # MDATP_XPLAT. Office 365 E5's suiteIncludes (M365SkuData.json:668) does not
