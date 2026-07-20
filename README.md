@@ -594,7 +594,22 @@ App registration\
 
 ## Version
 
-Current: **v0.9.66**
+Current: **v0.9.68**
+
+### v0.9.68 — Data-backup reminder on removal assessments
+
+- Dormant, disabled, and never-signed-in accounts that still hold data now say
+  so on their license-removal assessments: when the mailbox or OneDrive holds
+  more than a trivial amount, the card shows the sizes and asks to consider
+  backing up or migrating the content first — including the fact that an
+  unlicensed OneDrive becomes read-only after 60 days and is archived after
+  93 days. For accounts on litigation hold slated for deletion, the card
+  additionally points out that the hold protects the mailbox but not OneDrive.
+  (The no-activity assessment already carried a data note; this brings the
+  other removal assessments in line, rendered with the same highlighted
+  callout styling in the dashboards.)
+- (v0.9.67 is the Windows Enterprise E5 pricing/virtualization change,
+  delivered separately.)
 
 ### v0.9.66 — Honest data-provenance wording; one source of truth for shared checks
 
