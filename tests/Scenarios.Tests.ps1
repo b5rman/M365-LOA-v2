@@ -11560,14 +11560,16 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
             # and does NOT carry the VDA "Virtualization Rights for Windows 10" plan that
             # WIN10_VDA_E3/E5/E3_VDA_only do -- so it must follow WIN10_PRO_ENT_SUB's
             # confident Medium/full-savings path, not the VDA-channel Review/Savings=0 demotion.
-            # M365SkuPricing.csv has no price row for WIN_ENT_E5 yet (pre-existing gap, out of
-            # this task's scope) -- inject one for this test only, matching the established
-            # $script:minimalSkuData.MonthlyPrices[...] override idiom used elsewhere in this file.
+            # M365SkuPricing.csv carries WIN_ENT_E5 at the Bruno-confirmed CSP price since
+            # 2026-07-21 (it was unpriced when this test was written) -- the injected override
+            # below is kept anyway so the assertion stays price-agnostic via the live
+            # Get-SkuMonthlyPrice read, matching the established override idiom in this file.
             $ctx = New-Windows215Ctx
             $ctx.SkuList = @('WIN_ENT_E5')
             $tenant = New-TestTenantContext
             Set-MacOnlyActivations $ctx $tenant
             $hadPrice = $script:minimalSkuData.MonthlyPrices.ContainsKey('WIN_ENT_E5')
+            $origPrice = if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['WIN_ENT_E5'] } else { $null }
             $script:minimalSkuData.MonthlyPrices['WIN_ENT_E5'] = 12.34
             try {
                 $results = Invoke-Scenarios -Scenarios @($script:s215fix) -Context $ctx -TenantContext $tenant
@@ -11577,7 +11579,11 @@ Describe 'Scenario evaluation -- 215-WindowsLicenseWaste (audit-fix regressions)
                 $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN_ENT_E5') * 12, 2))
                 $rec.Text | Should -Not -Match 'VDA-channel'
             } finally {
-                if (-not $hadPrice) { $script:minimalSkuData.MonthlyPrices.Remove('WIN_ENT_E5') }
+                # Restore the pre-test state exactly: the CSV now carries a real price
+                # (2026-07-21), so a remove-only cleanup would leak the 12.34 override
+                # into every later test in this file's run.
+                if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['WIN_ENT_E5'] = $origPrice }
+                else { $script:minimalSkuData.MonthlyPrices.Remove('WIN_ENT_E5') }
             }
         }
     }

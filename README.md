@@ -594,7 +594,14 @@ App registration\
 
 ## Version
 
-Current: **v0.9.66**
+Current: **v0.9.67**
+
+### v0.9.67 — Windows 10/11 Enterprise E5 (Original) priced
+
+- The `WIN_ENT_E5` license now has its confirmed CSP price (€14.59/month), so
+  the Windows license waste assessment can book real savings for holders of
+  this SKU — its detection coverage was added in v0.9.65 but stayed silent
+  behind the price guard until a verified price was available.
 
 ### v0.9.66 — Honest data-provenance wording; one source of truth for shared checks
 
