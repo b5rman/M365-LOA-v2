@@ -2683,7 +2683,11 @@ Describe 'ConvertTo-XlsxSafeRows KEEP-IN-SYNC drift-guard (PR #101 final-review 
     copy alone would drift silently. This extracts both function bodies via brace-counting
     (same idiom as RemediationPlanHtml.Tests.ps1's Get-JsFunction, adapted for PowerShell
     syntax: single/double-quoted strings and both comment forms are tracked so a brace
-    inside a string or comment is never miscounted), strips comment-only lines and
+    inside a string or comment is never miscounted; NOTE a limitation, harmless today:
+    here-strings are treated as plain double-quote boundaries, so an unbalanced brace
+    inside a here-string containing an internal quote could miscount -- neither tracked
+    copy uses here-strings; revisit if this extractor is ever reused for one that does),
+    strips comment-only lines and
     normalizes whitespace (the two copies deliberately carry different comment verbosity --
     Helpers.psm1 has the full docstring, M365-SummaryXLS.ps1 references it instead), and
     asserts the remaining logic lines are identical.
