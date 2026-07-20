@@ -763,6 +763,80 @@ Describe 'Copilot adoption -- tag-based counting (not primary-category-only)' {
 }
 
 # ════════════════════════════════════════════════════════════════
+# CSV / .txt narrative consistency -- final-review fix wave (2026-07-20)
+# ════════════════════════════════════════════════════════════════
+# Task A6c fixed four money-display defects in Build-ExecutiveSummary (the exec CSV) but
+# Export-OptimizationSummaryText (the .txt narrative, same file) re-derives the same
+# figures through separate local variables -- three of the four disagreed between CSV
+# and the customer Word doc (M365-AssessmentDoc.ps1 regex-parses the .txt). This block
+# pins CSV/.txt agreement structurally so the two can never silently drift again.
+
+Describe 'CSV / .txt narrative consistency -- final-review fix wave' {
+
+    BeforeAll {
+        function Get-TxtCurrencyAmount {
+            param([string]$Content, [string]$LabelPattern)
+            if ($Content -match "$LabelPattern\s*:\s*.(\d+)[.,](\d{2})") {
+                return [decimal]"$($Matches[1]).$($Matches[2])"
+            }
+            throw "Label pattern not found in .txt content: $LabelPattern"
+        }
+
+        $script:consistencyRows = @(
+            # (a) Teams Standalone Shelfware primary user with Savings -- must join Tier 1
+            # in BOTH the CSV and the .txt (twin of finding #14).
+            (New-MockUserRow -UPN 'tss@c.com'    -AnnualCost 100 -Savings 100 -Category 'Teams Standalone Shelfware' -Tags 'TEAMS_STANDALONE_SHELFWARE')
+            # (b) Device Account Review + Intune Shelfware users -- the Device-Account line
+            # must sum BOTH categories in the .txt, matching the CSV row exactly (finding #12).
+            (New-MockUserRow -UPN 'dev@c.com'    -AnnualCost 80  -Savings 80  -Category 'Device Account Review' -Tags 'DEVICE_ACCOUNT')
+            (New-MockUserRow -UPN 'intune@c.com' -AnnualCost 40  -Savings 40  -Category 'Intune Shelfware' -Tags 'INTUNE_DEVICE_STALE')
+            # (c) COPILOT_WATCHLIST-tagged user whose real, already-counted-elsewhere money
+            # comes from a DIFFERENT primary category (Admin Review) -- reproduces the old bug
+            # where the .txt's tagSavings(@('COPILOT_WATCHLIST')) rendered this Admin Review
+            # money a SECOND time as "Watchlist at-risk spend", even though COPILOT_WATCHLIST
+            # itself is unconditionally Savings=0.
+            (New-MockUserRow -UPN 'watch@c.com'  -AnnualCost 75  -Savings 75  -Category 'Admin Review' -Tags 'ADMIN_REVIEW;COPILOT_WATCHLIST')
+        )
+        $script:consistencySummary = Build-ExecutiveSummary -UserRows $script:consistencyRows -SkuInventoryData @{}
+        $script:consistencyOutPath = Export-OptimizationSummaryText -UserRows $script:consistencyRows -SummaryRows $script:consistencySummary -OutputFolder $TestDrive -Timestamp 'TXTSYNC01'
+        $script:consistencyContent = Get-Content $script:consistencyOutPath -Raw
+    }
+
+    It 'txt Tier 1 Subtotal equals the CSV TIER 1 SUBTOTAL amount' {
+        $csvTier1 = ($script:consistencySummary | Where-Object { $_.Category -eq 'TIER 1 SUBTOTAL' }).'Annual Amount (EUR)'
+        $txtTier1 = Get-TxtCurrencyAmount -Content $script:consistencyContent -LabelPattern 'Tier 1 Subtotal'
+        $csvTier1 | Should -Be 100 -Because 'only the Teams Standalone Shelfware row is a Tier-1 category in this fixture'
+        $txtTier1 | Should -Be $csvTier1
+    }
+
+    It 'txt Tier 2 Subtotal equals the CSV TIER 2 SUBTOTAL amount' {
+        $csvTier2 = ($script:consistencySummary | Where-Object { $_.Category -eq 'TIER 2 SUBTOTAL' }).'Annual Amount (EUR)'
+        $txtTier2 = Get-TxtCurrencyAmount -Content $script:consistencyContent -LabelPattern 'Tier 2 Subtotal'
+        $csvTier2 | Should -Be 195 -Because 'Device Account Review (80) + Intune Shelfware (40) + Admin Review (75), none of which are Tier-1 categories'
+        $txtTier2 | Should -Be $csvTier2
+    }
+
+    It 'txt Device-Account line amount equals the CSV Device Account / Stale Intune row Amount' {
+        $csvDeviceRow = $script:consistencySummary | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Device Account*Stale Intune*' }
+        $csvDeviceRow | Should -Not -BeNullOrEmpty
+        $csvDeviceRow.'Annual Amount (EUR)' | Should -Be 120 -Because 'Device Account Review (80) + Intune Shelfware (40)'
+        $txtDevice = Get-TxtCurrencyAmount -Content $script:consistencyContent -LabelPattern 'Device account / Stale Intune device reclaim'
+        $txtDevice | Should -Be $csvDeviceRow.'Annual Amount (EUR)'
+        $script:consistencyContent | Should -Match 'Device account / Stale Intune device reclaim\s*:\s*.\d+[.,]\d{2}\s*\(2 users\)'
+    }
+
+    It 'txt Watchlist line carries no EUR amount (COPILOT_WATCHLIST is unconditionally Savings=0, matching the CSV row)' {
+        # Matches the COPILOT RECLAIM PIPELINE summary line specifically (distinct from the
+        # "+-- WATCHLIST (at risk)" per-item breakdown line a few lines above it).
+        $watchMatch = [regex]::Match($script:consistencyContent, '(?im)^\s*Watchlist \(at risk\)\s*:.*$')
+        $watchMatch.Success | Should -BeTrue
+        $watchLine = $watchMatch.Value
+        $watchLine | Should -Not -Match '\d[.,]\d{2}' -Because 'no currency amount should ever be rendered on this line -- it would always be someone else''s (already-counted) money'
+        $watchLine | Should -Match '\b1 users?\b'
+    }
+}
+
+# ════════════════════════════════════════════════════════════════
 # Subscription alerts -- no fabricated day counts, no zero-seat noise
 # ════════════════════════════════════════════════════════════════
 

@@ -644,7 +644,10 @@ function Export-OptimizationSummaryText {
     $copilotAtRiskTag      = & $tagCount @('COPILOT_WATCHLIST')
     $copilotReclaimTag     = & $tagCount @('COPILOT_RECLAIM')
     $copilotReclaimSavTag  = & $tagSavings @('COPILOT_RECLAIM')
-    $copilotAtRiskSavTag   = & $tagSavings @('COPILOT_WATCHLIST')
+    # $copilotAtRiskSavTag intentionally NOT computed: COPILOT_WATCHLIST is unconditionally
+    # Savings=0 (100-CopilotAdoption.ps1), so a tag-based tagSavings sum here would only ever
+    # be someone ELSE's money from a co-fired tag on the same user -- mirrors the CSV's own
+    # Watchlist row (Build-ExecutiveSummary :435), which renders count-only with no Amount.
 
     # -- Tag-level counters (from the structured 'All Tags' column) --
     # Patterns that have no corresponding structured tag (pure rec-text sub-classifications
@@ -761,7 +764,11 @@ function Export-OptimizationSummaryText {
     # ── Tier 1 / Tier 2 subtotals ──
     # 'Shared Mailbox Candidate' and 'Automation Account' added to Tier 1 -- both
     # are full-reclaim categories (Tier=1 in their scenarios) belonging in Quick Wins.
-    $tier1Cats = @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review')
+    # 'Teams Standalone Shelfware' added (twin of Build-ExecutiveSummary :237/:244, finding
+    # #14 2026-07-20): 091's full-reclaim branch is Tier=1, so it belongs in Quick Wins like
+    # every sibling Tier-1 category, and MUST also be excluded from $tier2Total below (:774)
+    # or its euros would double-count across both subtotals.
+    $tier1Cats = @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware')
     $tier1Total = ($UserRows | Where-Object { $_.'Assessment Category' -in $tier1Cats } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Total) { $tier1Total = 0 }
     $tier1Total = [math]::Round($tier1Total, 2)
@@ -806,8 +813,15 @@ function Export-OptimizationSummaryText {
     $nonHumanCount            = & $catCount   "Non-Human Account Review"
     $exoShelfwareSav          = & $catSavings "Exchange Shelfware"
     $exoShelfwareCount        = & $catCount   "Exchange Shelfware"
-    $deviceAcctSav            = & $catSavings "Device Account Review"   # mostly from INTUNE_DEVICE_STALE co-fires
-    $deviceAcctCount          = & $catCount   "Device Account Review"
+    # Twin of Build-ExecutiveSummary :237 -- same tagCount/catSavings idiom.
+    $teamsStandaloneShelfwareSav   = & $catSavings "Teams Standalone Shelfware"
+    $teamsStandaloneShelfwareCount = & $tagCount   @('TEAMS_STANDALONE_SHELFWARE')
+    # Mirrors Build-ExecutiveSummary's "Device Account / Stale Intune device reclaim" row
+    # (:299) exactly: 226-IntuneDeviceStale's tags carry category 'Intune Shelfware', so
+    # catCount/catSavings('Device Account Review') alone misses that half of both the
+    # count and the euros. Same two-category-sum idiom.
+    $deviceAcctSav            = (& $catSavings "Device Account Review") + (& $catSavings "Intune Shelfware")
+    $deviceAcctCount          = & $tagCount   @('DEVICE_ACCOUNT','INTUNE_DEVICE_STALE','INTUNE_DEVICE_NEVER_SYNCED')
     $adminReviewSav           = & $catSavings "Admin Review"
     $adminReviewCount         = & $catCount   "Admin Review"
     $forwardingSav            = & $catSavings "Forwarding Mailbox"
@@ -979,6 +993,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Non-human premium (shared/room on premium) : $E$($nonHumanSav.ToString('N2'))  ($nonHumanCount flagged)")
     [void]$sb.AppendLine("    Exchange shelfware (zero email)    : $E$($exoShelfwareSav.ToString('N2'))  ($exoShelfwareCount flagged)")
     [void]$sb.AppendLine("    Duplicate licenses (standalone in suite)  : $E$($duplicateSav.ToString('N2'))  ($duplicateCov flagged)")
+    [void]$sb.AppendLine("    Teams standalone shelfware (no measured Teams usage) : $E$($teamsStandaloneShelfwareSav.ToString('N2'))  ($teamsStandaloneShelfwareCount flagged)")
     [void]$sb.AppendLine("    ----------------------------------------")
     [void]$sb.AppendLine("    Tier 1 Subtotal             : $E$($tier1Total.ToString('N2'))/yr  ($tier1Pct%)")
     [void]$sb.AppendLine("")
@@ -1160,7 +1175,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  +-- Prerequisite missing        : $copilotPrereq <- Copilot assigned without qualifying base license")
     [void]$sb.AppendLine("  +-- Copilot Studio              : $copilotStudioUsers <- admin/developer tool, separate from productivity Copilot")
     [void]$sb.AppendLine("  Reclaim savings                : $E$($copilotReclaimSavTag.ToString('N2'))/yr  (immediate -- no usage, no readiness)")
-    [void]$sb.AppendLine("  Watchlist at-risk spend        : $E$($copilotAtRiskSavTag.ToString('N2'))/yr  (at-risk -- needs enablement or reclaim)")
+    [void]$sb.AppendLine("  Watchlist (at risk)             : $copilotAtRiskTag users  (zero usage, active elsewhere -- needs enablement or reclaim; no cost booked, matches CSV)")
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("  Power BI Pro (Premium Cap.)  : $pbiProReview <- consumers may use Free; creators/publishers still need Pro")
     [void]$sb.AppendLine("  Mailbox storage warnings     : $mailboxStorageWarn <- Plan 1/Plan 2 mailbox approaching storage limit")
