@@ -594,7 +594,29 @@ App registration\
 
 ## Version
 
-Current: **v0.9.65**
+Current: **v0.9.66**
+
+### v0.9.66 — Honest data-provenance wording; one source of truth for shared checks
+
+- Assessments that reference the PSTN call log now distinguish "collected but
+  incomplete for this run" from "not available" — a truncated call-log download
+  no longer reads as if no records existed (the E5 voice assessment previously
+  made that claim).
+- The litigation-hold safety disclosure on full-removal assessments now comes
+  from one shared source across all scenarios that use it, so wording stays
+  consistent between cards; the no-activity assessment's hold caution regains
+  its explicit note about obtaining legal/records-owner approval.
+- An audit run where Exchange Online connected but returned no mailbox data is
+  no longer treated as "verified" — affected assessments now carry the
+  could-not-be-verified note instead of confident hold-checked wording.
+- Suite-inversion and shelfware assessments now defer to a prior full-account
+  removal finding only when that finding actually books savings — a zero-savings
+  review card (for example on an admin account under automation review) no
+  longer silently suppresses a genuine consolidation or reclaim opportunity,
+  matching the behavior every other assessment already has.
+- Internal quality guards: the two spreadsheet-sanitizer copies are now
+  drift-guarded against diverging, and the duplicated PSTN-completeness checks
+  are consolidated behind one helper.
 
 ### v0.9.65 — Government/VL license coverage, restored CLI switch, session hygiene
 
