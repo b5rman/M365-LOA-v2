@@ -373,6 +373,18 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
 .lic-list li{font-size:13px;color:var(--text-primary);padding:3px 0 3px 14px;position:relative;border-bottom:1px solid var(--overlay-2)}
 .lic-list li:last-child{border-bottom:none}
 .lic-list li::before{content:'';position:absolute;left:0;top:10px;width:5px;height:5px;border-radius:50%;background:var(--p-teal)}
+/* Guide-modal legend lists: chip-anchored rows instead of paragraph walls.
+   Fixed label column so every description starts at the same x regardless of
+   the chip/label width -- the rows read as an aligned two-column legend. */
+.guide-legend{list-style:none;margin:8px 0 0;padding:0}
+.guide-legend li{display:grid;grid-template-columns:104px 1fr;column-gap:14px;align-items:start;padding:7px 0;font-size:12.5px;line-height:1.55;color:var(--text-primary);border-bottom:1px solid var(--overlay-2)}
+.guide-legend li:last-child{border-bottom:none}
+.guide-legend .chip{justify-self:start;margin-top:2px;white-space:nowrap}
+.guide-legend .trk{justify-self:start;margin-top:1px}
+.guide-note{font-size:11.5px;color:var(--text-dim);margin:4px 0 2px}
+.trk{font-family:'Sora',sans-serif;font-weight:700}
+.trk-sav{color:var(--p-teal)}
+.trk-comp{color:var(--p-peach)}
 .verify-box{background:var(--teal-dim);border:1px solid var(--teal-glow);border-left:4px solid var(--p-teal);border-radius:8px;padding:10px 14px;font-size:13px;margin-bottom:14px}
 .modal-table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
 .modal-table th{text-align:left;font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px;padding:6px 8px;border-bottom:1px solid var(--navy-border)}
@@ -1539,21 +1551,38 @@ function showHowItWorks() {
     +   '<li><strong>Phase 3</strong> -- structural changes (suite consolidations, mailbox conversions) planned alongside your broader roadmap.</li>'
     + '</ul></div>'
     + '<div class="modal-section"><div class="m-label">Risk chips</div>'
-    +   '<p>Each package carries a risk chip: <strong>Low</strong> -- no end-user impact expected when the prerequisites listed on the package hold. <strong>Medium</strong> -- changes what the user is licensed for and needs a case-by-case check (a downgrade, a suite consolidation, or a reclaim on a dormant or held account); confirm with the affected user or owner before acting. <strong>High</strong> -- either closes a licensing compliance or security gap (Conditional Access, Defender for Office, PIM, Intune enrollment) or converts a mailbox under litigation hold; coordinate with the compliance or security owner first. The chip reflects the action class, not any individual user.</p></div>'
+    +   '<p class="guide-note">Each package carries a risk chip. It reflects the action class, not any individual user.</p>'
+    +   '<ul class="guide-legend">'
+    +     '<li><span class="chip chip-risk-low">risk: Low</span><span>No end-user impact expected when the prerequisites listed on the package hold.</span></li>'
+    +     '<li><span class="chip chip-risk-medium">risk: Medium</span><span>Changes what the user is licensed for and needs a case-by-case check (a downgrade, a suite consolidation, or a reclaim on a dormant or held account) -- confirm with the affected user or owner before acting.</span></li>'
+    +     '<li><span class="chip chip-risk-high">risk: High</span><span>Either closes a licensing compliance or security gap (Conditional Access, Defender for Office, PIM, Intune enrollment) or converts a mailbox under litigation hold -- coordinate with the compliance or security owner first.</span></li>'
+    +   '</ul></div>'
     + '<div class="modal-section"><div class="m-label">Deadline chips</div>'
-    +   '<p>A true-down deadline appears only on the unassigned-license pool package, taken from the earliest renewal date among its enabled subscriptions. Annual subscriptions generally only true down seat counts at renewal, so act before the date shown to avoid paying for the seats another year. A package with no deadline chip -- including every per-user right-sizing, consolidation, or compliance package -- has no known renewal constraint.</p></div>'
-    + '<div class="modal-section"><div class="m-label">Compliance -- de-risk, not savings</div>'
-    +   '<p>The peach <strong>Compliance</strong> column is separate from savings: it is an estimated annual <em>cost</em> to close licensing gaps (or the gaps can be excluded from policy scope to avoid it). These figures are never mixed into the recoverable-spend totals.</p></div>'
+    +   '<p class="guide-note">A <span class="chip chip-deadline">true-down before [date]</span> chip appears only on the unassigned-license pool package, taken from the earliest renewal date among its enabled subscriptions.</p>'
+    +   '<ul class="lic-list">'
+    +     '<li>Annual subscriptions generally only true down seat counts at renewal -- act before the date shown to avoid paying for the seats another year.</li>'
+    +     '<li>A package with no deadline chip -- including every per-user right-sizing, consolidation, or compliance package -- has no known renewal constraint.</li>'
+    +   '</ul></div>'
+    + '<div class="modal-section"><div class="m-label">Savings and compliance figures</div>'
+    +   '<p class="guide-note">Every figure on this dashboard belongs to one of two tracks. The two are never mixed: compliance figures are not subtracted from, or added to, the recoverable-spend totals.</p>'
+    +   '<ul class="guide-legend">'
+    +     '<li><span class="trk trk-sav">Savings</span><span>The teal amount on a package card is the estimated annual spend that could be recovered by that package. Each user is attributed to exactly one savings package, so package totals and the header total never double-count anyone.</span></li>'
+    +     '<li><span class="trk trk-comp">Compliance</span><span>The peach figure is the opposite direction -- de-risk, not savings: an estimated annual <em>cost</em> to close licensing gaps (or the gaps can be excluded from policy scope to avoid it).</span></li>'
+    +   '</ul></div>'
     + '<div class="modal-section"><div class="m-label">Tracking your progress</div><ul class="lic-list">'
     +   '<li>Tick the box next to a user or SKU as you address them -- each tick <strong>auto-saves to this browser instantly</strong> (no Save button).</li>'
     +   '<li>Progress survives a reload and the next day on the same machine. Use <strong>Export progress</strong> for a portable backup or to move to another PC; <strong>Import</strong> restores it.</li>'
     +   '<li>Each package shows an <strong>X / Y addressed</strong> bar; the header shows your overall progress.</li>'
     + '</ul></div>'
     + '<div class="modal-section"><div class="m-label">Cross-track status</div>'
-    +   '<p>A user can have both a savings item and a compliance item. In each affected-user table the right-hand column is named after the <em>other</em> track -- <strong>Compliance</strong> in a savings package, <strong>Savings</strong> in a compliance package -- and a <span class="xt-bub done">done</span> or <span class="xt-bub open">open</span> bubble shows whether the counterpart item is already handled. The two tracks are tracked independently.</p></div>'
+    +   '<p class="guide-note">A user can have both a savings item and a compliance item; the two tracks are tracked independently.</p>'
+    +   '<ul class="lic-list">'
+    +     '<li>In each affected-user table the right-hand column is named after the <em>other</em> track -- <strong>Compliance</strong> in a savings package, <strong>Savings</strong> in a compliance package.</li>'
+    +     '<li>A <span class="xt-bub done">done</span> or <span class="xt-bub open">open</span> bubble shows whether the counterpart item is already handled.</li>'
+    +   '</ul></div>'
     + '<div class="modal-section"><div class="m-label">Good to know</div><ul class="lic-list">'
     +   '<li>Every package is <strong>advisory</strong>: it presents options based on observed usage; the decision for each user stays with your organization.</li>'
-    +   '<li>Remediation effort and pricing are scoped <strong>separately</strong> as a fixed-price quotation.</li>'
+    +   '<li>Remediation effort and pricing are scoped <strong>separately</strong>.</li>'
     + '</ul></div>'
     + '</div>';
   document.getElementById('modal-content').innerHTML = h;

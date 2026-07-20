@@ -476,7 +476,7 @@ for (const a of assumptions) {
 children.push(emptyPara());
 children.push(heading('Methodology note', HeadingLevel.HEADING_2));
 children.push(para([
-  txt('Recoverable-spend and compliance figures in this proposal derive from the License Optimization Assessment at the audit point in time; usage patterns may have changed since. Every work package is presented for review and prioritization -- the appropriate decision for each user remains with your organization. Remediation effort and pricing are scoped separately as a fixed-price engagement quotation.', { color: GREY, size: 18, italics: true })
+  txt('Recoverable-spend and compliance figures in this proposal derive from the License Optimization Assessment at the audit point in time; usage patterns may have changed since. Every work package is presented for review and prioritization -- the appropriate decision for each user remains with your organization. Remediation effort and pricing are scoped separately.', { color: GREY, size: 18, italics: true })
 ]));
 
 // ── PROPOSED NEXT STEP (closing page) ───────────────────────────────────────
@@ -489,7 +489,7 @@ children.push(para([
   txt('We propose a phased remediation engagement, starting with the Phase 1 actions -- these require no end-user interaction. Phase 2 follows once the verification round with the affected users has been completed, and the Phase 3 changes can be planned alongside your broader roadmap.', { color: DARK, size: 22 })
 ], { after: 200 }));
 children.push(para([
-  txt('EASI will provide a fixed-price quotation for the selected phases, scoped and discussed with you separately. The final commercial proposal will reflect the agreed scope and your contractual pricing.', { color: DARK, size: 22 })
+  txt('EASI will provide a quotation for the selected phases, scoped and discussed with you separately. The final commercial proposal will reflect the agreed scope and your contractual pricing.', { color: DARK, size: 22 })
 ], { after: 200 }));
 children.push(para([
   txt('We recommend reviewing this proposal alongside the interactive remediation dashboard, which provides per-user drill-down for every work package.', { color: GREY, size: 20, italics: true })

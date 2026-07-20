@@ -237,6 +237,16 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         # subtitle now reads "annual cost to close gaps").
         $script:html | Should -BeLike '*de-risk, not savings*'
     }
+    It 'Guide modal explains BOTH money figures: savings (single-claimant attribution) and compliance (Bruno 2026-07-20)' {
+        $script:html | Should -BeLike '*Savings and compliance figures*'
+        $script:html | Should -BeLike '*attributed to exactly one*'
+        # The de-risk framing survives inside the combined section (and the lane header).
+        $script:html | Should -BeLike '*de-risk, not savings*'
+    }
+    It 'Good-to-know pricing line no longer names a fixed-price quotation (Bruno 2026-07-20)' {
+        $script:html | Should -BeLike '*Remediation effort and pricing are scoped <strong>separately</strong>.*'
+        $script:html | Should -Not -BeLike '*separately</strong> as a fixed-price quotation*'
+    }
     It 'Ships a "How it works" guide button + orientation modal that auto-opens once' {
         $script:html | Should -BeLike '*id="howitworks-btn"*'
         $script:html | Should -BeLike '*function showHowItWorks*'
@@ -267,6 +277,14 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         # entitlement-mismatch fixes; EXO_RIGHTSIZE / EXO_KIOSK are downgrades).
         # The Low description must claim only the shared consequence, no cause.
         $script:html | Should -Not -BeLike '*Low</strong> -- a redundant or zero-activity license*'
+    }
+    It 'Guide legend sections render as scannable lists anchored by the REAL chip styles, not paragraph walls (Bruno 2026-07-20)' {
+        $script:html | Should -BeLike '*guide-legend*'
+        # The risk legend shows the actual card chips it explains
+        $script:html | Should -BeLike '*class="chip chip-risk-low">risk: Low</span>*'
+        $script:html | Should -BeLike '*class="chip chip-risk-high">risk: High</span>*'
+        # The deadline legend shows a sample of the real deadline chip
+        $script:html | Should -BeLike '*class="chip chip-deadline">true-down before*'
     }
     It 'Guide modal explains deadline chips as pool-package-only, sourced from renewal dates' {
         # Build-RemediationPlan (RemediationEngine.psm1): DeadlineDate is populated

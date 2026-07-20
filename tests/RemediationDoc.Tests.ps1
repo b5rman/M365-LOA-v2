@@ -91,3 +91,14 @@ Describe 'M365-RemediationDoc.ps1 -- payload generation' {
         { & $script:scriptPath -OutputFolder $empty -CustomerName 'X' -PayloadOnly *> $null } | Should -Throw '*LicenseOptimization*'
     }
 }
+
+Describe 'remediation-doc.js customer wording (Bruno 2026-07-20)' {
+    It 'No customer-facing string mentions fixed-price (comments may document the internal model)' {
+        # Effort/pricing is scoped separately; the deliverable must not pre-commit the
+        # commercial model in customer text. Only CODE lines are checked -- the two
+        # engineering comments explaining the no-hours design decision may stay.
+        $codeLines = Get-Content "$PSScriptRoot\..\remediation-doc.js" |
+            Where-Object { $_.TrimStart() -notlike '//*' }
+        ($codeLines -join "`n") | Should -Not -Match 'fixed-price'
+    }
+}
