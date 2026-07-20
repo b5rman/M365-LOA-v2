@@ -368,6 +368,7 @@ CLI override.
 | `-VerboseLog` | Off | Enable DEBUG-level logging for per-user/per-scenario tracing |
 | `-NoHeatmap` | Off | Skip automatic heatmap HTML generation after CSV export |
 | `-RestorePrivacySetting` | Off | Restore the tenant report privacy setting (`displayConcealedNames = true`) at run completion. Leave off for every run except the engagement's last — `displayConcealedNames` changes take time to propagate into Graph usage reports, so restoring after every run would return hashed UPNs on the *next* run. Pass this switch only on the final run of an engagement (GDPR: the unhidden state should not outlive the engagement) |
+| `-KeepHashedUPNs` | Off | Skip unhiding user data in Graph usage reports (leave `displayConcealedNames` as-is). By default the setting is unhidden automatically, same as v0.7.1. Pass this switch to opt OUT on a run where hashed/pseudonymized UPNs are acceptable or required |
 | `-PriorReportPath` | (none) | Previous run's main CSV for delta analysis |
 
 ## Output Files
@@ -555,11 +556,28 @@ App registration\
 ## Notes
 
 - Usage data has ~48 hour reporting latency from Microsoft
-- UPNs are unhidden automatically for the run (this is a tenant-wide setting; there is no
-  parameter to skip it) — pass `-RestorePrivacySetting` on the engagement's *final* run to
-  restore hashing, or restore it manually in M365 Admin Center. Leave it off on every
-  earlier run: `displayConcealedNames` changes take time to propagate into Graph usage
-  reports, so restoring after every run would return hashed UPNs on the next one
+- UPNs are unhidden automatically for the run (this is a tenant-wide setting; pass
+  `-KeepHashedUPNs` to opt out and leave it as-is) — pass `-RestorePrivacySetting` on the
+  engagement's *final* run to restore hashing, or restore it manually in M365 Admin
+  Center. Leave `-RestorePrivacySetting` off on every earlier run: `displayConcealedNames`
+  changes take time to propagate into Graph usage reports, so restoring after every run
+  would return hashed UPNs on the next one
+- **Closing out an engagement — privacy and data-handling checklist.** The `output` folder
+  produced by a run (CSVs, XLSX workbooks, the heatmap/remediation HTML, the assessment and
+  remediation Word documents) is customer data, and so is the log file the run writes
+  alongside it — both name real users, mailboxes, and license assignments. Before handing
+  the engagement off as complete:
+  - Run the final audit with `-RestorePrivacySetting` so `displayConcealedNames` is restored
+    (GDPR: the unhidden state should not outlive the engagement) — see the parameter table
+    above; verify in M365 Admin Center > Settings > Org settings > Reports if the run
+    reported a restore failure
+  - Move or archive the `output` folder (CSVs, XLSX, HTML, Word documents, the run log) to
+    wherever the engagement's customer data is retained, and remove it from any local/shared
+    location it isn't meant to persist in
+  - Never send a standard-output deliverable, a screenshot of one, or the log file outside
+    the engagement team — see "Sharing Deliverables Outside the Engagement" above for which
+    deliverable (only the remediation plan's `-DemoOutput` file) is safe to hand over as-is,
+    and which (the HTML heatmap) has no safe variant at all
 - Sign-in activity uses the beta Graph API and requires `AuditLog.Read.All`
 - Non-interactive sign-in log profiling (for the 030/040 automation-vs-user-device evidence)
   uses the beta `auditLogs/signIns` endpoint over a 7-day window, capped per user, and requires

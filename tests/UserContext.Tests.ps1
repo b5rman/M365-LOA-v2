@@ -362,6 +362,35 @@ Describe 'Build-UserContext' {
         }
     }
 
+    Context 'Missing data sources -- CloudLicensing marker (#24, tenant-wide flag mirrored per-row like EXOConfig)' {
+        It 'Carries the CloudLicensing token when SkuInventoryData.CloudLicensingLoaded is $false' {
+            $ski = New-MockSkuInventoryData
+            $ski.CloudLicensingLoaded = $false
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.MissingDataSources | Should -Contain 'CloudLicensing'
+        }
+
+        It 'Does NOT carry the CloudLicensing token when SkuInventoryData.CloudLicensingLoaded is $true' {
+            $ski = New-MockSkuInventoryData
+            $ski.CloudLicensingLoaded = $true
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.MissingDataSources | Should -Not -Contain 'CloudLicensing'
+        }
+
+        It 'Treats an absent CloudLicensingLoaded key the same as $false (fails safe -- back-compat with trimmed fixtures)' {
+            $ski = New-MockSkuInventoryData
+            # Deliberately no CloudLicensingLoaded key at all.
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.MissingDataSources | Should -Contain 'CloudLicensing'
+        }
+    }
+
     Context 'Admin detection' {
         It 'Detects admin user with roles' {
             $entra = New-MockEntraData

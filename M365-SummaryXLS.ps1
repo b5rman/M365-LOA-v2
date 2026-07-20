@@ -64,14 +64,17 @@ function ConvertTo-LoaDecimal {
 # duplicated, same reason ConvertTo-LoaDecimal above is duplicated). Neutralizes a
 # leading-'=' string property before Export-Excel's row-object export path (PASS 2's
 # category-tab rebuild below) can store it as a live formula -- see Helpers.psm1's
-# ConvertTo-XlsxSafeRows for the verified ImportExcel 7.8.10 source citation.
+# ConvertTo-XlsxSafeRows for the verified ImportExcel 7.8.10 source citation, and for the
+# reasoning behind the fullwidth =/+/-/@ additions below (L1, defense-in-depth).
 function ConvertTo-XlsxSafeRows {
     param([Parameter(Mandatory)][AllowEmptyCollection()][array]$Rows)
     $safe = foreach ($r in $Rows) {
         $h = [ordered]@{}
         foreach ($p in $r.PSObject.Properties) {
             $v = $p.Value
-            if ($v -is [string] -and $v.Length -gt 0 -and $v[0] -eq '=') {
+            if ($v -is [string] -and $v.Length -gt 0 -and
+                ($v[0] -eq '=' -or $v[0] -eq [char]0xFF1D -or $v[0] -eq [char]0xFF0B -or
+                 $v[0] -eq [char]0xFF0D -or $v[0] -eq [char]0xFF20)) {
                 $h[$p.Name] = "'" + $v
             } else {
                 $h[$p.Name] = $v

@@ -9,6 +9,12 @@
 
 BeforeAll {
     $script:orchestratorSource = Get-Content "$PSScriptRoot\..\M365-LOA-v08.ps1" -Raw
+    # D4 task: a couple of source-pin Describe blocks below assert module-level fixes
+    # (ComplianceCollection.psm1 / EntraCollection.psm1) that are adjacent to the
+    # orchestrator's own privacy/session-cleanup guards but live in their own files --
+    # kept here rather than in per-module test files per this task's constrained file list.
+    $script:complianceCollectionSource = Get-Content "$PSScriptRoot\..\modules\ComplianceCollection.psm1" -Raw
+    $script:entraCollectionSource = Get-Content "$PSScriptRoot\..\modules\EntraCollection.psm1" -Raw
 }
 
 Describe 'M365-LOA-v08.ps1 empty-tenant guard (Stage 4, source-shape assertions)' {
@@ -131,7 +137,9 @@ Describe 'M365-LOA-v08.ps1 privacy-setting restore is opt-in (review 2026-07 S15
 
     It 'Every Restore-LOAPrivacySetting call site is gated on $RestorePrivacySetting' {
         $calls = [regex]::Matches($script:orchestratorSource, 'Restore-LOAPrivacySetting \| Out-Null')
-        $calls.Count | Should -Be 3   # empty-tenant abort path + catastrophic-failure abort path + COMPLETION
+        # empty-tenant abort path + catastrophic-failure abort path + COMPLETION + the D4
+        # Stage 3-6 crash-safe wrap's outer catch (added on top of the pre-existing 3).
+        $calls.Count | Should -Be 4
         foreach ($m in $calls) {
             $preceding = $script:orchestratorSource.Substring([math]::Max(0, $m.Index - 500), 500)
             $preceding | Should -Match '\$RestorePrivacySetting' -Because 'an ungated restore would hash the next run''s UPNs'
@@ -175,18 +183,92 @@ Describe 'M365-LOA-v08.ps1 catastrophic-failure guard (source-shape assertions)'
         $restoreGateWindow | Should -Match '\$RestorePrivacySetting\s+-and\s+\$ConnectionState\.PrivacyChanged'
     }
 
-    It 'Documents the residual any-other-uncaught-exception gap instead of a try/finally rewrap (DR-017)' {
-        # Decided scope (plan D4/Task 21): only the two known abort points (empty-tenant,
-        # catastrophic-failure) restore privacy on abort; a full try/finally rewrap around
-        # the whole script was judged too high-churn for the one case that actually
-        # matters (the flag-passed final engagement run). This must stay a documented
-        # residual, not a silent gap.
+    It 'Flips PrivacyChanged to $false after its own restore so the outer crash-safe wrap cannot double-restore (D4 task)' {
+        $guardIdx   = $script:orchestratorSource.IndexOf('$userFailCount -gt 0 -and $userRows.Count -eq 0')
+        $restoreIdx = $script:orchestratorSource.IndexOf('Restore-LOAPrivacySetting | Out-Null', $guardIdx)
+        $throwIdx   = $script:orchestratorSource.IndexOf('throw "ABORT: all $userFailCount user(s) failed per-user analysis', $guardIdx)
+        $flipIdx    = $script:orchestratorSource.IndexOf('$ConnectionState.PrivacyChanged = $false', $restoreIdx)
+        $flipIdx | Should -BeGreaterThan $restoreIdx -Because 'must flip AFTER the restore call, not before'
+        $flipIdx | Should -BeLessThan $throwIdx -Because 'must flip before the throw unwinds into the outer wrap''s catch'
+    }
+
+    It 'Documents the NARROWED residual (D4 task): the Stage 3-6 crash-safe wrap now covers any other uncaught exception in that region' {
+        # Superseded (D4 task) the old "only the two known abort points restore privacy;
+        # a full rewrap was judged too high-churn" framing -- a Stage 3-6 crash-safe wrap
+        # now exists (opened after Stage 2, closed just before COMPLETION) and catches any
+        # OTHER uncaught exception between Connect-LOA and the end of Stage 6. This guard's
+        # own comment must describe that narrower reality, not the old, now-stale gap.
         $guardIdx = $script:orchestratorSource.IndexOf('$userFailCount -gt 0 -and $userRows.Count -eq 0')
         $throwIdx = $script:orchestratorSource.IndexOf('throw "ABORT: all $userFailCount user(s) failed per-user analysis', $guardIdx)
         $guardIdx | Should -BeGreaterThan -1
         $throwIdx | Should -BeGreaterThan $guardIdx
         $guardBlockComment = $script:orchestratorSource.Substring($guardIdx, $throwIdx - $guardIdx)
-        $guardBlockComment | Should -Match 'documented residual'
+        $guardBlockComment | Should -Match 'Narrowed documented residual'
+        $guardBlockComment | Should -Match 'Stage 3-6 crash-safe wrap'
+        # The old blanket claim ("any OTHER uncaught exception elsewhere in the script
+        # still skips the restore") must be gone -- that is no longer true.
+        $guardBlockComment | Should -Not -Match 'any OTHER uncaught exception\s+elsewhere in the script'
+    }
+}
+
+Describe 'M365-LOA-v08.ps1 Stage 3-6 crash-safe privacy restore wrap (D8/D9, source-shape assertions)' {
+    # Per D4 task decisions D8 (opt-in catch-rethrow) + D9 (best-effort disconnect at
+    # COMPLETION only): the two pre-existing inline abort guards (empty-tenant,
+    # catastrophic-failure) already restore-then-throw on their own; this wrap makes the
+    # EXISTING -RestorePrivacySetting opt-in crash-safe for every OTHER uncaught exception
+    # in Stages 3-6 too, without changing default (no-switch) behavior at all.
+
+    It 'Opens a try block after Connect-LOA (Stage 2) and before Stage 3 begins' {
+        $connectIdx = $script:orchestratorSource.IndexOf('Write-Log "Connected to tenant:')
+        $tryIdx     = $script:orchestratorSource.IndexOf('try {', $connectIdx)
+        $stage3Idx  = $script:orchestratorSource.IndexOf('# STAGE 3: DATA COLLECTION')
+        $connectIdx | Should -BeGreaterThan -1
+        $tryIdx     | Should -BeGreaterThan $connectIdx
+        $stage3Idx  | Should -BeGreaterThan $tryIdx -Because 'the try block must open before Stage 3 starts, not inside it'
+    }
+
+    It 'Closes the try block and rethrows (bare throw, not a re-wrapped exception) before the COMPLETION banner' {
+        $stage6Idx      = $script:orchestratorSource.IndexOf('# STAGE 6: POST-PROCESSORS')
+        $completionIdx  = $script:orchestratorSource.IndexOf('# COMPLETION')
+        $stage6Idx     | Should -BeGreaterThan -1
+        $completionIdx | Should -BeGreaterThan $stage6Idx
+
+        $wrapTail = $script:orchestratorSource.Substring($stage6Idx, $completionIdx - $stage6Idx)
+        $wrapTail | Should -Match '(?m)^\}\s*catch\s*\{' -Because 'the catch must close the try opened after Stage 2'
+        $wrapTail | Should -Match '(?m)^\s*throw\s*$' -Because 'must be a bare rethrow (no argument), preserving the original exception'
+    }
+
+    It 'Gates its restore call on $RestorePrivacySetting AND $ConnectionState.PrivacyChanged, same as every other restore site' {
+        $stage6Idx     = $script:orchestratorSource.IndexOf('# STAGE 6: POST-PROCESSORS')
+        $completionIdx = $script:orchestratorSource.IndexOf('# COMPLETION')
+        $wrapTail = $script:orchestratorSource.Substring($stage6Idx, $completionIdx - $stage6Idx)
+        $wrapTail | Should -Match '\$RestorePrivacySetting\s+-and\s+\$ConnectionState\.PrivacyChanged'
+    }
+
+    It 'Swallows a restore failure with a WARN log inside its own inner try/catch (restore errors never mask the original exception)' {
+        $stage6Idx     = $script:orchestratorSource.IndexOf('# STAGE 6: POST-PROCESSORS')
+        $completionIdx = $script:orchestratorSource.IndexOf('# COMPLETION')
+        $wrapTail = $script:orchestratorSource.Substring($stage6Idx, $completionIdx - $stage6Idx)
+        $wrapTail | Should -Match 'try\s*\{\s*Restore-LOAPrivacySetting \| Out-Null\s*\}\s*catch\s*\{\s*Write-Log[^}]*-Level\s+WARN'
+    }
+
+    It 'Does not change behavior when -RestorePrivacySetting is not passed (the if-gate textually wraps the restore call, not the other way around)' {
+        # Regression guard against the standing no-auto-restore decision being weakened:
+        # every Restore-LOAPrivacySetting call site (asserted count = 4 in the "privacy-
+        # setting restore is opt-in" Describe block above, each individually gate-checked
+        # there via a preceding-500-chars window) must remain gated -- the wrap only adds
+        # crash-safety to the opt-in, it must never restore unconditionally. Here we assert
+        # ordering specifically within the wrap's own catch: the gate opens BEFORE the
+        # restore call and there is exactly one restore call in this region (so the gate
+        # cannot be a decoy elsewhere in the block with an ungated call slipped in after it).
+        $stage6Idx     = $script:orchestratorSource.IndexOf('# STAGE 6: POST-PROCESSORS')
+        $completionIdx = $script:orchestratorSource.IndexOf('# COMPLETION')
+        $wrapTail = $script:orchestratorSource.Substring($stage6Idx, $completionIdx - $stage6Idx)
+        $gateIdx    = $wrapTail.IndexOf('if ($RestorePrivacySetting -and $ConnectionState.PrivacyChanged)')
+        $restoreIdx = $wrapTail.IndexOf('Restore-LOAPrivacySetting | Out-Null')
+        $gateIdx    | Should -BeGreaterThan -1
+        $restoreIdx | Should -BeGreaterThan $gateIdx
+        ([regex]::Matches($wrapTail, 'Restore-LOAPrivacySetting \| Out-Null')).Count | Should -Be 1
     }
 }
 
@@ -261,5 +343,121 @@ Describe 'M365-LOA-v08.ps1 tenant-family/arbitrage-seat pre-computation (externa
         # E1ToBasicEligible/E3ToBpEligible/AppsEntToBizEligible are, so they need the raw
         # count to apply the same 250-seat cap inline (seat-cap protection sweep, 2026-07-12).
         $script:orchestratorSource | Should -Match 'CombinedArbitrageSeats\s*=\s*\$_combinedArbitrageSeats'
+    }
+}
+
+Describe 'M365-LOA-v08.ps1 -KeepHashedUPNs CLI switch (v0.7->v0.8 regression, #7)' {
+    # v0.7.1's monolith exposed -KeepHashedUPNs so an operator could opt OUT of the
+    # automatic privacy-unhide behavior; the v0.8 orchestrator dropped the parameter but
+    # kept passing a hardcoded $false into Connect-LOA's -Params splat, so the switch
+    # silently could never be honored even though SummaryEngine.psm1's own customer-facing
+    # advisory text ("Re-run without -KeepHashedUPNs") already assumed it existed.
+
+    It 'Declares the [switch]$KeepHashedUPNs parameter' {
+        $script:orchestratorSource | Should -Match '\[switch\]\$KeepHashedUPNs'
+    }
+
+    It 'Threads the parameter into the Connect-LOA -Params splat instead of a hardcoded $false' {
+        $script:orchestratorSource | Should -Match 'KeepHashedUPNs\s*=\s*\$KeepHashedUPNs'
+        $script:orchestratorSource | Should -Not -Match 'KeepHashedUPNs\s*=\s*\$false'
+    }
+}
+
+Describe 'M365-LOA-v08.ps1 session disconnect at COMPLETION (#23, D9, source-shape assertions)' {
+    # v0.7.1 explicitly disconnected Graph + EXO/S&C sessions at completion; v0.8 never
+    # did, leaving the operator's PowerShell session connected indefinitely after every
+    # run. D9 decision: best-effort cleanup, COMPLETION path only (not the abort paths --
+    # those already unwind via throw and the process exits regardless).
+
+    It 'Calls Disconnect-MgGraph in the COMPLETION region, best-effort (SilentlyContinue)' {
+        $completionIdx = $script:orchestratorSource.IndexOf('# COMPLETION')
+        $completionIdx | Should -BeGreaterThan -1
+        $tail = $script:orchestratorSource.Substring($completionIdx)
+        $tail | Should -Match 'Disconnect-MgGraph\s+-ErrorAction\s+SilentlyContinue'
+    }
+
+    It 'Calls Disconnect-ExchangeOnline in the COMPLETION region, gated on $ConnectionState.ExoConnected, best-effort' {
+        $completionIdx = $script:orchestratorSource.IndexOf('# COMPLETION')
+        $tail = $script:orchestratorSource.Substring($completionIdx)
+        $tail | Should -Match 'if\s*\(\$ConnectionState\.ExoConnected\)\s*\{'
+        $tail | Should -Match 'Disconnect-ExchangeOnline\s+-Confirm:\$false\s+-ErrorAction\s+SilentlyContinue'
+    }
+
+    It 'Both disconnect calls are placed in the COMPLETION region, not one of the earlier abort paths (D9: COMPLETION only)' {
+        $completionIdx  = $script:orchestratorSource.IndexOf('# COMPLETION')
+        $mgDisconnectIdx  = $script:orchestratorSource.IndexOf('Disconnect-MgGraph')
+        $exoDisconnectIdx = $script:orchestratorSource.IndexOf('Disconnect-ExchangeOnline')
+        $mgDisconnectIdx  | Should -BeGreaterThan $completionIdx
+        $exoDisconnectIdx | Should -BeGreaterThan $completionIdx
+    }
+}
+
+Describe 'ComplianceCollection.psm1 session-cleanup comment reflects the real COMPLETION disconnect (#23)' {
+    It 'No longer claims the orchestrator "handles cleanup at the end" without saying how' {
+        # The old wording was accurate in INTENT but false in practice before this task's
+        # Step 2 fix -- the orchestrator never actually disconnected anything at
+        # completion. Pin the vague old phrasing gone and a concrete replacement present.
+        $script:complianceCollectionSource | Should -Not -Match 'let the orchestrator handle cleanup at the end\.'
+        $script:complianceCollectionSource | Should -Match "orchestrator's COMPLETION block"
+        $script:complianceCollectionSource | Should -Match 'Disconnect-ExchangeOnline'
+    }
+}
+
+Describe 'EntraCollection.psm1 admin-role member parse catch is traceable (L4, source-shape assertion)' {
+    It 'Logs a WARN with the ErrorRecord instead of silently swallowing a per-member parse failure' {
+        # This feeds admin classification (which scenarios treat a user as privileged) --
+        # a silently swallowed per-member parse failure previously left no trace in the
+        # log, distinct from the OUTER catch a few lines below (line ~148 in the source
+        # at task-start) which already logs an ERROR for the whole role's retrieval.
+        $memberLoopIdx = $script:entraCollectionSource.IndexOf('foreach ($member in $members)')
+        $memberLoopIdx | Should -BeGreaterThan -1
+        $window = $script:entraCollectionSource.Substring($memberLoopIdx, [Math]::Min(1800, $script:entraCollectionSource.Length - $memberLoopIdx))
+        $window | Should -Match 'catch\s*\{\s*(?:#[^\n]*\n\s*)*Write-Log\s+"[^"]*"\s+-Level\s+WARN\s+-ErrorRecord\s+\$_'
+    }
+
+    It 'Is textually distinct from the outer per-role retrieval catch (different message, does not just duplicate it)' {
+        $script:entraCollectionSource | Should -Match 'Admin role member parse failed'
+        $script:entraCollectionSource | Should -Match 'Admin role assignments retrieval failed'
+    }
+}
+
+Describe 'ComplianceCollection.psm1 DLP scope-resolution silent catches now log DEBUG (L4, source-shape assertions)' {
+    # Three previously-empty `catch { }` blocks in the per-scope-entry resolution loop
+    # (user-name Strategy 1, group-filter Strategy 2, fuzzy-search Strategy 2b) -- each is
+    # expected flow control (most entries fail one strategy before matching the next), so
+    # DEBUG is the right level (matches the module's existing 'all' entry DEBUG log), not
+    # WARN/ERROR which would fire noise on every normal run.
+
+    It 'Strategy 1 (user-name resolution) catch logs DEBUG with the ErrorRecord' {
+        $anchorIdx = $script:complianceCollectionSource.IndexOf('$dlpMembersAdded++')
+        $anchorIdx | Should -BeGreaterThan -1
+        $window = $script:complianceCollectionSource.Substring($anchorIdx, [Math]::Min(700, $script:complianceCollectionSource.Length - $anchorIdx))
+        $window | Should -Match 'catch\s*\{\s*(?:#[^\n]*\n\s*)*Write-Log[^}]*-Level\s+DEBUG[^}]*-ErrorRecord\s+\$_'
+    }
+
+    It 'Strategy 2 (group filter) catch logs DEBUG with the ErrorRecord' {
+        $anchorIdx = $script:complianceCollectionSource.IndexOf("Get-MgGroup -Filter `$filterStr")
+        $anchorIdx | Should -BeGreaterThan -1
+        $window = $script:complianceCollectionSource.Substring($anchorIdx, [Math]::Min(700, $script:complianceCollectionSource.Length - $anchorIdx))
+        $window | Should -Match 'catch\s*\{\s*(?:#[^\n]*\n\s*)*Write-Log[^}]*-Level\s+DEBUG[^}]*-ErrorRecord\s+\$_'
+    }
+
+    It 'Strategy 2b (fuzzy search) catch logs DEBUG with the ErrorRecord' {
+        $anchorIdx = $script:complianceCollectionSource.IndexOf('Get-MgGroup -Search $searchStr')
+        $anchorIdx | Should -BeGreaterThan -1
+        $window = $script:complianceCollectionSource.Substring($anchorIdx, [Math]::Min(900, $script:complianceCollectionSource.Length - $anchorIdx))
+        $window | Should -Match 'catch\s*\{\s*(?:#[^\n]*\n\s*)*Write-Log[^}]*-Level\s+DEBUG[^}]*-ErrorRecord\s+\$_'
+    }
+
+    It 'No longer contains any empty catch blocks in the DLP scope-resolution region' {
+        $regionStart = $script:complianceCollectionSource.IndexOf('# Strategy 1: Try as a USER display name')
+        # '$dlpMembersAdded += $memberCount' sits just after the group-resolution branch's
+        # last catch (Strategy 2's outer catch, pre-existing and already non-empty) -- a
+        # generous end-of-region anchor that comfortably covers all three fixed catches.
+        $regionEnd   = $script:complianceCollectionSource.IndexOf('$dlpMembersAdded += $memberCount')
+        $regionStart | Should -BeGreaterThan -1
+        $regionEnd   | Should -BeGreaterThan $regionStart
+        $region = $script:complianceCollectionSource.Substring($regionStart, $regionEnd - $regionStart)
+        $region | Should -Not -Match 'catch\s*\{\s*\}'
     }
 }

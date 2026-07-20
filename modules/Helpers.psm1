@@ -12,10 +12,22 @@ function ConvertTo-CsvSafeValue {
     # Leading +/- are left alone when the value is a valid number (legitimate negative/positive
     # amounts) so numeric columns the downstream post-processors parse are never corrupted;
     # = / @ / control chars never lead a real number, so they are always neutralized.
+    #
+    # Fullwidth Unicode variants (defense-in-depth, L1): a crafted display name using the
+    # fullwidth forms U+FF1D (=), U+FF0B (+), U+FF0D (-), U+FF20 (@) renders visually
+    # near-identical to the ASCII trigger characters above but was not caught by the
+    # ASCII-only checks -- neutralize them too, via [char] codepoint literals (ASCII-only
+    # source per house rules, never paste the fullwidth glyphs themselves). Fullwidth = and
+    # @ mirror ASCII =/@ exactly (always dangerous). Fullwidth + and - deliberately do NOT
+    # get the ASCII +/- numeric exemption below: [double]::TryParse does not recognize
+    # fullwidth digit or sign characters under InvariantCulture or CurrentCulture, so a
+    # fullwidth-signed value can never be a legitimate parsed number in the first place --
+    # it must always neutralize, unconditionally.
     param([string]$Value)
     if ([string]::IsNullOrEmpty($Value)) { return $Value }
     $c = $Value[0]
-    $danger = ($c -eq '=' -or $c -eq '@' -or $c -eq "`t" -or $c -eq "`r" -or $c -eq "`n")
+    $danger = ($c -eq '=' -or $c -eq '@' -or $c -eq "`t" -or $c -eq "`r" -or $c -eq "`n" -or
+               $c -eq [char]0xFF1D -or $c -eq [char]0xFF20 -or $c -eq [char]0xFF0B -or $c -eq [char]0xFF0D)
     if (-not $danger -and ($c -eq '+' -or $c -eq '-')) {
         $n = 0.0
         $styles = [System.Globalization.NumberStyles]::Any
@@ -48,10 +60,22 @@ function ConvertTo-XlsxSafeRows {
     # path. Verified against the installed ImportExcel 7.8.10 source (Public/Export-Excel.ps1,
     # its per-row/per-property loop): `elseif ($v[0] -eq '=') { $ws.Cells[...].Formula =
     # ($v -replace '^=', '') }` -- ANY string property whose first character is '=' is
-    # stored as a LIVE formula, unconditionally, with no parameter to opt out. Only '=' is
-    # live in XLSX this way (unlike the CSV/Export-Csv path, where Excel's own import parser
-    # additionally fires on a leading + - @ or control char -- see ConvertTo-CsvSafeValue),
-    # so this only needs to prefix a single quote onto '='-leading string values.
+    # stored as a LIVE formula, unconditionally, with no parameter to opt out. Only ASCII '='
+    # is a CONFIRMED live trigger in XLSX this way (unlike the CSV/Export-Csv path, where
+    # Excel's own import parser additionally fires on a leading + - @ or control char -- see
+    # ConvertTo-CsvSafeValue) -- ASCII +/-/@ are deliberately left untouched here, matching
+    # that verified scope exactly (pinned by tests/Helpers.Tests.ps1).
+    #
+    # Fullwidth Unicode variants (defense-in-depth, L1): U+FF1D (=), U+FF0B (+), U+FF0D (-),
+    # U+FF20 (@) are added as neutralization triggers alongside ASCII '=' even though only
+    # ASCII '=' is confirmed live against the installed ImportExcel version -- a value that
+    # passes through this sanitizer may also reach a CSV export elsewhere, other spreadsheet
+    # tools opening this workbook, or a future ImportExcel release, and a fullwidth character
+    # is not caught by the ASCII-only check above. Via [char] codepoint literals (ASCII-only
+    # source per house rules, never paste the fullwidth glyphs themselves). This sanitizer has
+    # no numeric-leading exemption for ANY of +/-/@ (ASCII or fullwidth) -- that exemption is
+    # exclusive to ConvertTo-CsvSafeValue's ASCII +/- handling, so there is nothing to
+    # preserve or extend here.
     # Returns NEW row objects (mirrors ConvertTo-CsvSafeRows's immutable per-row-copy shape)
     # rather than mutating the caller's original $Rows in place; non-string properties pass
     # through untouched, matching ConvertTo-CsvSafeRows's convention exactly.
@@ -63,7 +87,9 @@ function ConvertTo-XlsxSafeRows {
         $h = [ordered]@{}
         foreach ($p in $r.PSObject.Properties) {
             $v = $p.Value
-            if ($v -is [string] -and $v.Length -gt 0 -and $v[0] -eq '=') {
+            if ($v -is [string] -and $v.Length -gt 0 -and
+                ($v[0] -eq '=' -or $v[0] -eq [char]0xFF1D -or $v[0] -eq [char]0xFF0B -or
+                 $v[0] -eq [char]0xFF0D -or $v[0] -eq [char]0xFF20)) {
                 $h[$p.Name] = "'" + $v
             } else {
                 $h[$p.Name] = $v

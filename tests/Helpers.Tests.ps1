@@ -761,6 +761,44 @@ Describe 'ConvertTo-CsvSafeValue (CSV formula injection)' {
         ConvertTo-CsvSafeValue 'john.doe@contoso.com' | Should -Be 'john.doe@contoso.com'
         ConvertTo-CsvSafeValue '' | Should -Be ''
     }
+
+    Context 'Fullwidth Unicode formula-trigger characters (defense-in-depth, L1)' {
+        # A crafted display name using the fullwidth forms of =/+/-/@ (U+FF1D/FF0B/FF0D/FF20)
+        # renders near-identical to the ASCII trigger characters but bypassed the ASCII-only
+        # checks above. [char] codepoint literals used throughout (never paste the fullwidth
+        # glyphs into source -- house rule: ASCII-only PS strings).
+        It 'Neutralizes a leading fullwidth = (U+FF1D)' {
+            $v = [string]([char]0xFF1D) + 'cmd'
+            ConvertTo-CsvSafeValue $v | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth @ (U+FF20)' {
+            $v = [string]([char]0xFF20) + 'SUM(1+1)'
+            ConvertTo-CsvSafeValue $v | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth + (U+FF0B) even though it is not a parseable number' {
+            $v = [string]([char]0xFF0B) + 'cmd'
+            ConvertTo-CsvSafeValue $v | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth - (U+FF0D) even though it is not a parseable number' {
+            $v = [string]([char]0xFF0D) + 'cmd'
+            ConvertTo-CsvSafeValue $v | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth + even when the REST of the value looks numeric (no numeric exemption for fullwidth)' {
+            # Contrast with the ASCII case above ('+1234.50' is left untouched): fullwidth
+            # digits are not recognized by [double]::TryParse under either culture, so this
+            # can never be a legitimate parsed number and must always neutralize.
+            $v = [string]([char]0xFF0B) + '1234.50'
+            ConvertTo-CsvSafeValue $v | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth - even when the REST of the value looks numeric' {
+            $v = [string]([char]0xFF0D) + '50.00'
+            ConvertTo-CsvSafeValue $v | Should -Be ("'" + $v)
+        }
+        It 'Still leaves a legitimate ASCII negative/positive NUMBER untouched (fullwidth additions do not disturb ASCII +/- semantics)' {
+            ConvertTo-CsvSafeValue '-50.00'   | Should -Be '-50.00'
+            ConvertTo-CsvSafeValue '+1234.50' | Should -Be '+1234.50'
+        }
+    }
 }
 
 Describe 'ConvertTo-CsvLine (formula neutralization + quoting)' {
@@ -838,6 +876,37 @@ Describe 'ConvertTo-XlsxSafeRows (XLSX Export-Excel formula-injection guard, DR-
         $safe = ConvertTo-XlsxSafeRows -Rows $rows
         , $safe | Should -BeOfType [System.Array]
         $safe.Count | Should -Be 1
+    }
+
+    Context 'Fullwidth Unicode formula-trigger characters (defense-in-depth, L1)' {
+        # Added alongside ASCII '=' even though only ASCII '=' is confirmed live against the
+        # installed ImportExcel version -- see the function's own doc comment. [char]
+        # codepoint literals throughout (house rule: never paste fullwidth glyphs into source).
+        It 'Neutralizes a leading fullwidth = (U+FF1D)' {
+            $v = [string]([char]0xFF1D) + 'SUM(A1)'
+            $rows = @([PSCustomObject]@{ Name = $v })
+            (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth + (U+FF0B)' {
+            $v = [string]([char]0xFF0B) + 'cmd'
+            $rows = @([PSCustomObject]@{ Name = $v })
+            (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth - (U+FF0D)' {
+            $v = [string]([char]0xFF0D) + 'cmd'
+            $rows = @([PSCustomObject]@{ Name = $v })
+            (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be ("'" + $v)
+        }
+        It 'Neutralizes a leading fullwidth @ (U+FF20)' {
+            $v = [string]([char]0xFF20) + 'SUM(1+1)'
+            $rows = @([PSCustomObject]@{ Name = $v })
+            (ConvertTo-XlsxSafeRows -Rows $rows)[0].Name | Should -Be ("'" + $v)
+        }
+        It 'Still leaves ASCII leading +/-/@ untouched (fullwidth additions do not widen the confirmed ASCII scope)' {
+            (ConvertTo-XlsxSafeRows -Rows @([PSCustomObject]@{ Name = '+cmd' }))[0].Name       | Should -Be '+cmd'
+            (ConvertTo-XlsxSafeRows -Rows @([PSCustomObject]@{ Name = '-2+3' }))[0].Name       | Should -Be '-2+3'
+            (ConvertTo-XlsxSafeRows -Rows @([PSCustomObject]@{ Name = '@SUM(1+1)' }))[0].Name  | Should -Be '@SUM(1+1)'
+        }
     }
 }
 

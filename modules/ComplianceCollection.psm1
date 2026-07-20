@@ -366,7 +366,12 @@ function Get-CompliancePosture {
                     $dlpMembersAdded++
                     $resolved = $true
                 }
-            } catch { }
+            } catch {
+                # Strategy 1 (user-name lookup) failed for this entry -- non-fatal, Strategy 2
+                # (group resolution) is tried next below. DEBUG only: this is expected flow
+                # control (most scope entries are groups, not users), not an error worth a WARN.
+                Write-Log "  DLP scope '$entryName': user-name resolution failed, trying group strategies" -Level DEBUG -ErrorRecord $_
+            }
 
             if ($resolved) { continue }
 
@@ -375,7 +380,13 @@ function Get-CompliancePosture {
                 $grp = $null
                 foreach ($filterProp in @('displayName','mail','mailNickname')) {
                     $filterStr = "$filterProp eq '$escapedName'"
-                    try { $grp = Get-MgGroup -Filter $filterStr -Property Id,DisplayName,Mail -Top 1 -ErrorAction Stop } catch { }
+                    try {
+                        $grp = Get-MgGroup -Filter $filterStr -Property Id,DisplayName,Mail -Top 1 -ErrorAction Stop
+                    } catch {
+                        # Expected: not every entry matches every filter property -- the loop
+                        # tries the next one. DEBUG only, same reasoning as Strategy 1 above.
+                        Write-Log "  DLP scope '$entryName': group filter '$filterProp' lookup failed, trying next" -Level DEBUG -ErrorRecord $_
+                    }
                     if ($grp) { break }
                 }
                 # Strategy 2b: fuzzy search with -Search (ConsistencyLevel eventual)
@@ -385,7 +396,12 @@ function Get-CompliancePosture {
                         $searchResults = @(Get-MgGroup -Search $searchStr -ConsistencyLevel eventual -Property Id,DisplayName,Mail -Top 5 -ErrorAction Stop)
                         $grp = $searchResults | Where-Object { $_.DisplayName -ieq $entryName } | Select-Object -First 1
                         if (-not $grp -and $searchResults.Count -eq 1) { $grp = $searchResults[0] }
-                    } catch { }
+                    } catch {
+                        # Exhausted all resolution strategies for this entry -- it falls through
+                        # to the unresolvable-group-scope count below. DEBUG only, same
+                        # reasoning as the two catches above.
+                        Write-Log "  DLP scope '$entryName': fuzzy group search failed" -Level DEBUG -ErrorRecord $_
+                    }
                 }
                 if ($grp) {
                     $groupId = if ($grp -is [array]) { $grp[0].Id } else { $grp.Id }
@@ -456,9 +472,12 @@ function Get-CompliancePosture {
     }
 
     # Disconnect S&C (shares the EXO module, so use Disconnect-ExchangeOnline carefully)
-    # Note: Connect-IPPSSession reuses the ExchangeOnlineManagement module.
-    # Disconnecting here would kill the EXO session too. We leave it connected
-    # and let the orchestrator handle cleanup at the end.
+    # Note: Connect-IPPSSession reuses the ExchangeOnlineManagement module -- disconnecting
+    # here would kill the EXO session too, which other in-flight collection could still need.
+    # We leave it connected here; the orchestrator's COMPLETION block (M365-LOA-v08.ps1) is
+    # the one that calls Disconnect-ExchangeOnline (best-effort, gated on
+    # $ConnectionState.ExoConnected), which also ends this S&C session since they share the
+    # same underlying connection.
 
     $hasAnyPurview = ($dlpPolicies.Count -gt 0 -or $labels.Count -gt 0 -or $retentionPolicies.Count -gt 0)
 
