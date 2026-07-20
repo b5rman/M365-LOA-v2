@@ -1705,6 +1705,11 @@ Describe 'Windows/Intune standalone SKU drift-guard (Task D3)' {
         $script:d3SkuData.FriendlyNames['WIN10_ENT_A3_FAC'] | Should -Not -Match $script:windowsNamePattern
     }
 
+    It 'Sanity: the Windows pattern does not match the GCC-compatible variant (documents the intentional exclusion -- WINE5_GCC_COMPAT is VDA-channel per Learn, out of 215''s standalone scope)' {
+        $script:d3SkuData.FriendlyNames['WINE5_GCC_COMPAT'] | Should -Not -BeNullOrEmpty
+        $script:d3SkuData.FriendlyNames['WINE5_GCC_COMPAT'] | Should -Not -Match $script:windowsNamePattern
+    }
+
     It 'Sanity: the Intune pattern does not match Intune Suite add-on components (documents the intentional exclusion)' {
         $script:d3SkuData.FriendlyNames['INTUNE_SUITE'] | Should -Not -Match $script:intuneNamePattern
         $script:d3SkuData.FriendlyNames['INTUNE_P2'] | Should -Not -Match $script:intuneNamePattern

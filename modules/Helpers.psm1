@@ -451,8 +451,9 @@ function Get-IntuneStandaloneSkus {
         INTUNE_A_VL each carry their OWN distinct service plan GUID (not INTUNE_A's),
         and while INTUNE_A_D_GOV does carry the literal INTUNE_A service plan (same
         as INTUNE_A_D), INTUNE_A_D itself has no planCapabilities entry either, so an
-        alias would be a functional no-op -- see the alias-decision note in
-        M365SkuData.json's planCapabilityAliases block. 227-IntuneEnrollmentGap.ps1's
+        alias would be a functional no-op -- M365SkuData.json was therefore
+        deliberately left untouched; this docstring is the alias-decision record.
+        227-IntuneEnrollmentGap.ps1's
         guard previously missed all three GOV/VL spellings, which meant a
         correctly-licensed INTUNE_A_GOV holder with an enrolled device was booked a
         false compliance cost as if unlicensed (verified finding #17).
