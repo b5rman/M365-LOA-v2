@@ -17514,11 +17514,11 @@ Describe 'Review 2026-07 -- 245-SharePointMismatch additional coverage' {
         $ctx = New-Spo245Ctx
         (& $script:t245.Evaluate $ctx @{ 'DORMANT_ADMIN' = @() } $script:tenant245) | Should -BeNullOrEmpty
     }
-    It 'Suppressed when the user has active Teams Phone/PSTN calling (E5-anchored regardless of SharePoint use)' {
+    It 'Task D2 rebaseline: NOT suppressed by Teams VoIP/video calls alone -- TeamsCalls is not PSTN-relevant evidence without an authoritative PSTN call log (see Task D2 -- 245-SharePointMismatch for the corrected gate)' {
         $ctx = New-Spo245Ctx
         $ctx.TeamsCalls = 5
         $results = Invoke-Scenarios -Scenarios @($script:t245) -Context $ctx -TenantContext $script:tenant245
-        $results | Should -BeNullOrEmpty
+        ($results | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }) | Should -Not -BeNullOrEmpty
     }
 }
 
@@ -20454,5 +20454,297 @@ Describe 'Task D1 -- 105 CALLING_PLAN_SHELFWARE per-SKU FlaggedSkus hygiene (lat
     It 'Source pin: the CALLING_PLAN_SHELFWARE loop assigns per-SKU Metadata.FlaggedSkus (mirrors 095''s per-SKU idiom)' {
         $codeLines = Get-Content "$script:scenarioDir\105-TeamsPhone.ps1"
         ($codeLines -join "`n") | Should -Match 'FlaggedSkus\s*=\s*\[string\[\]\]@\(\$cpSku\)'
+    }
+}
+
+# ============================================================
+# Task D2 (2026-07-20 deep review Slice 2, verified findings) --
+# full-cost-removal deference sweep (215/278/230/232/210/100/150) +
+# 245 PSTN evidence gate. Verified nuance: DORMANT-family co-fires today
+# produce CONTRADICTORY CARDS, not inflated totals (OutputWriter's Tier-1
+# override absorbs the euros); the one genuine numeric loss is 100/150 x
+# 050's right-size path (NoActRightsizeSave REPLACES the summed savings,
+# so a co-fired 100/150 rec's euros silently vanish). Zero existing tests
+# pinned the buggy co-fires, so this sweep is rebaseline-free EXCEPT the
+# one 245 test explicitly named below (raw TeamsCalls proxy premise).
+# ============================================================
+Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate' {
+    BeforeAll {
+        $script:d2s215 = $script:allScenarios | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $script:d2s278 = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
+        $script:d2s230 = $script:allScenarios | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
+        $script:d2s232 = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }
+        $script:d2s210 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARCHIVE_WASTE' }
+        $script:d2s100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:d2s150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        $script:d2s245 = $script:allScenarios | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }
+
+        # New-StubScenario is defined in an earlier Describe's BeforeAll (Batch B) and
+        # leaks via script scope (Pester runs Describes in file order). Define a local
+        # fallback so this block still runs standalone under a -TestName/tag filter.
+        if (-not (Get-Command New-StubScenario -ErrorAction SilentlyContinue)) {
+            function script:New-StubScenario {
+                param([string]$Tag, [int]$Priority = 1, [switch]$RightSize)
+                $rs = [bool]$RightSize
+                $sb = {
+                    param($ctx, $pr, $tenant)
+                    $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Savings = 100; $r.Tier = 1; $r.Confidence = 'High'
+                    if ($rs) { $r.Metadata['NoActRightsizeSave'] = [decimal]50 }
+                    return $r
+                }.GetNewClosure()
+                return @{ Tag = $Tag; Category = "Stub $Tag"; Tier = 1; Confidence = 'High'; Priority = $Priority; DependsOn = @(); Evaluate = $sb }
+            }
+        }
+
+        function script:New-D2Spo245Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            [void]$ctx.EffectiveSkuSet.Add('SHAREPOINTENTERPRISE')
+            $ctx.SPTotal = 0
+            $ctx.UsesDesktop = $false
+            return $ctx
+        }
+    }
+
+    Context '215-WindowsLicenseWaste (had ZERO priorResults checks before this task)' {
+        function script:New-D2Win215Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('WIN10_PRO_ENT_SUB')
+            $tenant = New-TestTenantContext
+            $tenant.Lookups = @{ Activations = @{ ($ctx.UPN) = @(@{ Windows = 0; Mac = 1; iOS = 0; Android = 0 }) } }
+            return @{ Ctx = $ctx; Tenant = $tenant }
+        }
+
+        It 'Fires WINDOWS_WASTE with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $f = New-D2Win215Fixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s215) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when 010 claimed the account for removal (Test-DisabledForRemoval)' {
+            $f = New-D2Win215Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DISABLED_ACCOUNT'), $script:d2s215) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Defers when a full-cost DORMANT removal already claimed the account (Test-FullCostRemovalClaimed)' {
+            $f = New-D2Win215Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DORMANT'), $script:d2s215) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Defers when DORMANT_ADMIN claimed the account (040 emits this INSTEAD OF plain DORMANT)' {
+            $f = New-D2Win215Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DORMANT_ADMIN'), $script:d2s215) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '278-BundleOpportunity gains DORMANT_ADMIN in its existing deference set' {
+        function script:New-D2Bundle278Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $true
+            $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'
+            $tenant.BusinessFamilyConsumed = 10
+            return @{ Ctx = $ctx; Tenant = $tenant }
+        }
+
+        It 'Fires BUNDLE_OPPORTUNITY with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $f = New-D2Bundle278Fixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s278) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when DORMANT_ADMIN already claimed this account (was missing from the deference set)' {
+            $f = New-D2Bundle278Fixture
+            $result = & $script:d2s278.Evaluate $f.Ctx @{ 'DORMANT_ADMIN' = @() } $f.Tenant
+            $result | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '230-DefenderOverlap gains Test-FullCostRemovalClaimed' {
+        function script:New-D2Defender230Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'ATP_ENTERPRISE')
+            $ctx.AnnualCost = 900
+            return @{ Ctx = $ctx; Tenant = New-TestTenantContext }
+        }
+
+        It 'Fires DEFENDER_OVERLAP with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $f = New-D2Defender230Fixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s230) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when a full-cost DORMANT_ADMIN removal already claimed the account' {
+            $f = New-D2Defender230Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DORMANT_ADMIN'), $script:d2s230) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '232-EntraSuiteOverlap gains Test-FullCostRemovalClaimed' {
+        function script:New-D2Entra232Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Entra_Suite', 'Microsoft_Entra_ID_Governance')
+            return @{ Ctx = $ctx; Tenant = New-TestTenantContext }
+        }
+
+        It 'Fires ENTRA_SUITE_OVERLAP with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $f = New-D2Entra232Fixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s232) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when a full-cost AUTOMATION_ACCOUNT removal already claimed the account' {
+            $f = New-D2Entra232Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'AUTOMATION_ACCOUNT'), $script:d2s232) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '210-ArchiveWaste gains Test-FullCostRemovalClaimed' {
+        function script:New-D2Archive210Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            return @{ Ctx = $ctx; Tenant = New-TestTenantContext }
+        }
+
+        It 'Fires OVER_LICENSED_ARCHIVE with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $f = New-D2Archive210Fixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s210) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when a full-cost NEVER_SIGNED_IN removal already claimed the account' {
+            $f = New-D2Archive210Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NEVER_SIGNED_IN'), $script:d2s210) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '100-CopilotAdoption gains Test-FullCostRemovalClaimed AND a NO_ACTIVITY/BACKGROUND_SYNC guard' {
+        function script:New-D2Copilot100Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+            $ctx.HasAnyActivity = $false
+            $ctx.CopilotUsage = $null
+            return @{ Ctx = $ctx; Tenant = New-TestTenantContext }
+        }
+
+        It 'Fires COPILOT_RECLAIM with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $f = New-D2Copilot100Fixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s100) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers when a full-cost DORMANT removal already claimed the account (Test-FullCostRemovalClaimed)' {
+            $f = New-D2Copilot100Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DORMANT'), $script:d2s100) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -ne 'DORMANT' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Defers to a prior NO_ACTIVITY right-size rec (Metadata.NoActRightsizeSave) -- Test-FullCostRemovalClaimed alone does not check NO_ACTIVITY, so a dedicated guard closes the money-vanishing path' {
+            $f = New-D2Copilot100Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY' -RightSize), $script:d2s100) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -ne 'NO_ACTIVITY' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Also defers to a plain full-removal NO_ACTIVITY (flat idiom, not scoped to the right-size sub-case only)' {
+            $f = New-D2Copilot100Fixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $script:d2s100) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -ne 'NO_ACTIVITY' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '150-CloudPcUtilization gains Test-FullCostRemovalClaimed AND the NO_ACTIVITY/BACKGROUND_SYNC guard (closes the real money loss via 050''s right-size override)' {
+        function script:New-D2Cpc150DormantFixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $true; $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = 60
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 60 }
+            return @{ Ctx = $ctx; Tenant = $tenant }
+        }
+        function script:New-D2Cpc150LowUsageFixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 5
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 60 }
+            return @{ Ctx = $ctx; Tenant = $tenant }
+        }
+
+        It 'Fires CPC_DORMANT/CPC_NEVER_SIGNED_IN with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $f = New-D2Cpc150DormantFixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN') }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers to a prior full-cost DORMANT removal (reachability guaranteed -- both scenarios gate on ctx.IsDormant)' {
+            $f = New-D2Cpc150DormantFixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DORMANT'), $script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -ne 'DORMANT' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Fires CPC_LOW_USAGE with no prior results (control for the right-size-defer test below)' {
+            $f = New-D2Cpc150LowUsageFixture
+            $fires = Invoke-Scenarios -Scenarios @($script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
+            ($fires | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Defers to a prior NO_ACTIVITY right-size rec (Metadata.NoActRightsizeSave) -- the documented real money loss (NoActRightsizeSave silently overrides a co-fired 150 rec''s euros)' {
+            $f = New-D2Cpc150LowUsageFixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY' -RightSize), $script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -ne 'NO_ACTIVITY' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Also defers to a plain full-removal NO_ACTIVITY (flat idiom, not scoped to the right-size sub-case only)' {
+            $f = New-D2Cpc150LowUsageFixture
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
+            ($supp | Where-Object { $_.Tag -ne 'NO_ACTIVITY' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '245-SharePointMismatch: TeamsCalls proxy replaced by Test-HasPstnEvidence (raw VoIP/video call count is not PSTN telephony evidence)' {
+        It 'TeamsCalls>0 with NO authoritative PSTN evidence does NOT suppress (the VoIP/video proxy is not PSTN-relevant here)' {
+            $ctx = New-D2Spo245Ctx
+            $ctx.TeamsCalls = 5
+            $tenant = New-TestTenantContext   # default AvailableData carries no 'PstnData'
+            $results = Invoke-Scenarios -Scenarios @($script:d2s245) -Context $ctx -TenantContext $tenant
+            ($results | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Suppressed when authoritative PSTN evidence (real call log) shows real usage' {
+            $ctx = New-D2Spo245Ctx
+            $ctx.TeamsCalls = 0
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'PstnData')
+            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4 } }
+            $results = Invoke-Scenarios -Scenarios @($script:d2s245) -Context $ctx -TenantContext $tenant
+            ($results | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }) | Should -BeNullOrEmpty
+        }
+
+        It 'Authoritative PSTN data confirming ZERO usage still fires (a nonzero VoIP proxy alone must not have suppressed it)' {
+            $ctx = New-D2Spo245Ctx
+            $ctx.TeamsCalls = 5   # would have suppressed under the old raw-proxy gate
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'PstnData')
+            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+            $results = Invoke-Scenarios -Scenarios @($script:d2s245) -Context $ctx -TenantContext $tenant
+            ($results | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }) | Should -Not -BeNullOrEmpty
+        }
     }
 }

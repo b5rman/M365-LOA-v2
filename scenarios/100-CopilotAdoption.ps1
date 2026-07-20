@@ -10,6 +10,18 @@
         if (-not $ctx.IsLicensed) { return $null }
         # Defer to 010 when it claimed this account for license removal (not SHARED_MAILBOX_HOLD).
         if (Test-DisabledForRemoval $priorResults) { return $null }
+        # Task D2 (2026-07-20 deep review Slice 2): a full-cost Tier-1 removal (030/040)
+        # already claims the user's entire AnnualCost, so a partial Copilot-reclaim/watchlist
+        # rec on the same row would be contradictory.
+        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # 050-NoActivity's right-size path (Metadata.NoActRightsizeSave) is NOT covered by
+        # Test-FullCostRemovalClaimed above (it only checks DORMANT/DORMANT_ADMIN/
+        # AUTOMATION_ACCOUNT/NEVER_SIGNED_IN) -- but OutputWriter's savings cap REPLACES the
+        # summed Tier-2 total with that single right-size figure whenever it is present, so a
+        # co-fired 100 rec's euros would silently vanish from the report rather than being
+        # summed. Defer on ANY NO_ACTIVITY/BACKGROUND_SYNC (full-removal or right-size alike),
+        # matching the flat idiom the majority of right-sizers already carry.
+        if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
         $copilotProductivitySkus = $tenant.SkuData.CopilotProductivitySkus

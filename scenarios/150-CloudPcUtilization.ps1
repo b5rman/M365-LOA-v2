@@ -13,6 +13,18 @@
         # reclaim/prerequisite rec on a license already slated for removal is contradictory
         # noise. SHARED_MAILBOX_HOLD is not suppressed (the base license is retained).
         if (Test-DisabledForRemoval $priorResults) { return $null }
+        # Task D2 (2026-07-20 deep review Slice 2): a full-cost Tier-1 removal (030/040)
+        # already claims the user's entire AnnualCost, so a partial Cloud PC reclaim rec on
+        # the same row would be contradictory.
+        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # 050-NoActivity's right-size path (Metadata.NoActRightsizeSave) is NOT covered by
+        # Test-FullCostRemovalClaimed above -- but OutputWriter's savings cap REPLACES the
+        # summed Tier-2 total with that single right-size figure whenever it is present, so a
+        # co-fired 150 rec's euros would silently vanish from the report instead of being
+        # summed (the one genuine money loss this task closes). Defer on ANY NO_ACTIVITY/
+        # BACKGROUND_SYNC (full-removal or right-size alike), matching the flat idiom the
+        # majority of right-sizers already carry.
+        if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
 
         # Detect ALL Cloud PC SKUs (not just Enterprise)
         $userCpcSkus = @($ctx.SkuList | ForEach-Object { $_ -replace '[\u200B\uFEFF]', '' } | Where-Object { $_ -match '^(CPC_|Windows_365_)' })
