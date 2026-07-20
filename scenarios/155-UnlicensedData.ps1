@@ -25,17 +25,28 @@
             if ($ctx.LastSignIn) { " Last interactive sign-in: $($ctx.LastSignIn) ($($ctx.DaysSinceSignIn) days ago) -- staleness context only; the retention clocks above run from the license-removal date, which this audit does not capture." } else { " No interactive sign-in on record for this account." }
         } else { "" }
 
-        # Deep-review Task 8 (DR-030): the generic (non-litigation-hold-known) branch below is
-        # reached whenever ctx.IsLitigationHold reads false -- but on a run where Exchange
-        # Online was not connected, UserContext.psm1 defaults that field to false (the "not
-        # blocked" default), not a confirmed clean read. Only relevant when a mailbox is
-        # actually in play (the OneDrive-only branch never offers a mailbox-conversion option,
-        # so a hold caveat there would be a non-sequitur). Wording-only: Savings stays 0 and
-        # Tier/Confidence are unchanged everywhere in this file -- this is a disclosure, not a
-        # money or safety-gate change.
-        $holdUnverifiedNote = if ($hasOrphanedMail -and -not (Test-ExoDataVerified -Tenant $tenant)) {
-            " -- NOTE: litigation hold status could not be verified this run (Exchange Online was not connected); a hold-bound mailbox must not be treated as freely convertible."
-        } else { "" }
+        # Deep-review Task 8 (DR-030), migrated onto the shared Get-HoldDisclosure helper
+        # (Task B3, PR #93 tracked follow-up, 2026-07-20): the generic (non-litigation-
+        # hold-known) branch below is reached whenever ctx.IsLitigationHold reads false --
+        # but on a run where Exchange Online was not connected, UserContext.psm1 defaults
+        # that field to false (the "not blocked" default), not a confirmed clean read.
+        # Only relevant when a mailbox is actually in play (the OneDrive-only branch never
+        # offers a mailbox-conversion option, so a hold caveat there would be a
+        # non-sequitur) -- the helper call is gated on $hasOrphanedMail for exactly that
+        # reason. That gate also makes the helper's confirmed-hold CAUTION branch
+        # unreachable here: the EARLY RETURN above (line 43, `$hasOrphanedMail -and
+        # $ctx.IsLitigationHold`) already handles every case where BOTH are true with its
+        # own bespoke INACTIVE_MAILBOX_FREE finding, so by the time this generic branch is
+        # reached with $hasOrphanedMail true, IsLitigationHold is guaranteed false and only
+        # the helper's unverified-EXO NOTE can fire. Savings stays 0 (this scenario never
+        # books a positive figure); only Confidence demotes (below) and the text gains a
+        # disclosure. The "must not be treated as freely convertible" clause is this
+        # scenario's own extra fact (ties directly to the $sharedMbxOption conversion
+        # advice offered a few lines down) -- kept as a supplemental sentence per the
+        # judgment rule to preserve information the shared helper's generic wording
+        # ("before removing the license") does not carry.
+        $hold155 = if ($hasOrphanedMail) { Get-HoldDisclosure -Ctx $ctx -Tenant $tenant } else { @{ Suffix = ''; Demote = $false } }
+        $holdUnverifiedNote = if ($hold155.Suffix) { "$($hold155.Suffix) A hold-bound mailbox must not be treated as freely convertible." } else { "" }
 
         $rec = [Recommendation]::new()
         $rec.Tier = 1; $rec.Confidence = 'High'
@@ -107,8 +118,9 @@
         # left Confidence at 'High' -- an unconfirmed hold is a safety-check gap on this
         # rec's "freely convertible" premise, so it must demote Confidence the same way
         # Get-HoldDisclosure does for 030/040/050 (money/hold policy: Savings is unaffected,
-        # this scenario never books a positive Savings figure).
-        if ($holdUnverifiedNote) { $rec.Confidence = 'Review' }
+        # this scenario never books a positive Savings figure). Now reads $hold155.Demote
+        # directly (Task B3) rather than the truthiness of the rendered note text.
+        if ($hold155.Demote) { $rec.Confidence = 'Review' }
         return $rec
     }
 }

@@ -10874,7 +10874,11 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk EXO-unverified honesty (deep-
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -BeLike '*NOTE*'
-        $rec.Text | Should -BeLike '*litigation hold and archive status could not be verified*'
+        # Task B3: wording now sourced from the shared Get-HoldDisclosure helper (hold
+        # clause) plus a supplemental archive-specific sentence this scenario appends
+        # alongside it (the helper covers hold only, not archive).
+        $rec.Text | Should -BeLike '*litigation hold status could not be verified*'
+        $rec.Text | Should -BeLike '*Archive status also could not be verified*'
         $rec.Text | Should -BeLike '*supports neither holds nor archives*'
         $rec.Savings | Should -BeGreaterThan 0
     }
@@ -10886,7 +10890,7 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk EXO-unverified honesty (deep-
         $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Medium'
-        $rec.Text | Should -Not -BeLike '*litigation hold and archive status could not be verified*'
+        $rec.Text | Should -Not -BeLike '*litigation hold status could not be verified*'
     }
 
     It 'Also demotes when EmailAppUsageData is missing AND Exchange Online was not connected (both hedges compose, Savings stays zeroed by the client-usage gap)' {
@@ -10898,7 +10902,7 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk EXO-unverified honesty (deep-
         $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -BeLike '*litigation hold and archive status could not be verified*'
+        $rec.Text | Should -BeLike '*litigation hold status could not be verified*'
         $rec.Savings | Should -Be 0
     }
 
@@ -11693,7 +11697,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData EXO-unverified honesty (deep
         $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -BeLike '*NOTE: litigation hold status could not be verified this run*'
+        $rec.Text | Should -BeLike '*litigation hold status could not be verified*'  # Task B3: wording now sourced from Get-HoldDisclosure
         $rec.Text | Should -BeLike '*must not be treated as freely convertible*'
         $rec.Savings | Should -Be 0
         # cubic round-1 (2026-07-19): an unverified hold is a safety-check gap on this
@@ -11716,7 +11720,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData EXO-unverified honesty (deep
         $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -BeLike '*NOTE: litigation hold status could not be verified this run*'
+        $rec.Text | Should -BeLike '*litigation hold status could not be verified*'  # Task B3: wording now sourced from Get-HoldDisclosure
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
     }
@@ -13678,7 +13682,15 @@ Describe 'Scenario evaluation -- 050-NoActivity EXO-unverified honesty (deep-rev
         $rec.Savings | Should -Be $ctx.AnnualCost
     }
 
-    It 'Keeps the existing litigation-hold wording (not the new NOTE text) when IsLitigationHold is true even though Exchange Online was not connected -- hold-true handling takes priority' {
+    It 'Renders the EXO-unverified NOTE (not the hold-CAUTION text) when both IsLitigationHold and EXO-unverified are true in the same run -- Task B3: migrated onto Get-HoldDisclosure, which checks the unverified-EXO state first (matching 030/040), Confidence/Savings unaffected either way' {
+        # Pre-Task-B3, this scenario's own inline check tested IsLitigationHold before the
+        # unverified-EXO note, so hold-true wording won this combination. Get-HoldDisclosure
+        # (the shared helper 030/040 already use) checks the unverified-EXO state FIRST by
+        # design ("wins over whatever IsLitigationHold happens to hold" -- see its docstring),
+        # since on a real run IsLitigationHold can only ever be genuinely true when Exchange
+        # Online WAS connected -- this combination is synthetic/unreachable in production.
+        # Confidence and Savings are identical under either priority order (both demote /
+        # both keep the full annual cost); only the disclosed sentence differs.
         $ctx = New-B4FlatRemovalContext
         $ctx.IsLitigationHold = $true
         $tenant = New-TestTenantContext
@@ -13687,8 +13699,8 @@ Describe 'Scenario evaluation -- 050-NoActivity EXO-unverified honesty (deep-rev
         $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'litigation hold.*30-day grace period'
-        $rec.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+        $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+        $rec.Text | Should -Not -Match 'litigation hold.*30-day grace period'
         $rec.Savings | Should -Be $ctx.AnnualCost
     }
 

@@ -71,6 +71,12 @@
                 $quotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus $ctx.SkuList
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'OVER_LICENSED_ARCHIVE'
+                # Task B3 parity review (2026-07-20): confirmed NOT consolidated onto the
+                # shared Get-HoldDisclosure helper, by design (per the PR #93 contract this
+                # task was scoped against) -- this branch ZEROES Savings on BOTH the
+                # unverified-EXO state AND the confirmed-hold state (see states 1 and 2
+                # below), unlike the helper's "Savings stays, only Confidence demotes"
+                # contract used everywhere else this pattern appears (030/040/050/205/155).
                 # RC3 + DR-015 (decision D2, 2026-07-19): on a Plan 1-tier mailbox the
                 # Archiving add-on is the entitlement that AUTHORIZES In-Place/Litigation
                 # Hold (Learn: assigning EOA is required to place a Plan-1 mailbox on hold)

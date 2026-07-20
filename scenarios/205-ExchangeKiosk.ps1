@@ -114,18 +114,24 @@
             $rec.Confidence = 'Review'
         }
 
-        # Deep-review Task 5 (DR-005): both the litigation-hold guard (:15) and the archive
-        # guard (:25) above read $ctx.IsLitigationHold/$ctx.HasArchiveMailbox/$ctx.ArchiveStatus
-        # as confirmed-false to even reach this point -- but on a run where Exchange Online was
-        # not connected, UserContext.psm1 defaults those fields to false/absent (the "not
-        # blocked" default), not a confirmed clean read. Exchange Online Kiosk supports neither
-        # holds nor archives, so an unverified read here is a safety-check gap on this
-        # scenario's Graph-measured OWA-only-usage premise -- Savings stays whatever the
-        # client-usage branch above already booked, Confidence demotes to Review, and the text
-        # gains a disclosure naming both unverifiable facts (money/hold policy, 030/040/050
-        # precedent).
-        if (-not (Test-ExoDataVerified -Tenant $tenant)) {
-            $rec.Text += " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. Exchange Online Kiosk supports neither holds nor archives -- confirm before downgrading."
+        # Deep-review Task 5 (DR-005), migrated onto the shared Get-HoldDisclosure helper
+        # (Task B3, PR #93 tracked follow-up, 2026-07-20): both the litigation-hold guard
+        # (:15) and the archive guard (:25) above read $ctx.IsLitigationHold/
+        # $ctx.HasArchiveMailbox/$ctx.ArchiveStatus as confirmed-false to even reach this
+        # point -- but on a run where Exchange Online was not connected, UserContext.psm1
+        # defaults those fields to false/absent (the "not blocked" default), not a
+        # confirmed clean read. Same money/hold policy as 030/040/050: Savings stays
+        # whatever the client-usage branch above already booked, Confidence demotes to
+        # Review. The helper's own confirmed-hold CAUTION branch can never fire here --
+        # a confirmed-true hold already returned $null at the litigation-hold guard (:15)
+        # before this point is reached -- so only its unverified-EXO NOTE is reachable.
+        # Exchange Online Kiosk supports neither holds NOR archives (unlike the helper's
+        # hold-only scope), so the archive half of this scenario's own disclosure is kept
+        # as a supplemental sentence alongside the helper's Suffix, per the judgment rule
+        # to preserve extra scenario-specific information.
+        $hold205 = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        if ($hold205.Demote) {
+            $rec.Text += "$($hold205.Suffix) Archive status also could not be verified this run -- Exchange Online Kiosk supports neither holds nor archives; confirm both before downgrading."
             $rec.Confidence = 'Review'
         }
 
