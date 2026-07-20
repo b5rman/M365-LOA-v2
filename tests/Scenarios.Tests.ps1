@@ -1772,6 +1772,7 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
             $dup[0].Text | Should -Match 'all of its service plans are disabled for this user'
             $dup[0].Text | Should -Not -Match 'fully covered by'
             $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'STANDARDPACK') * 12, 2))
+            $dup[0].Confidence | Should -Be 'Review' -Because 'the branch hedges with "likely redundant", so Confidence must be demoted to match instead of staying at the fully-covered branch''s High'
         }
 
         It 'Names the disabled duplicate plans as evidence and adds a re-enable caution to the rec text' {
@@ -20569,6 +20570,25 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DORMANT_ADMIN'), $script:d2s215) -Context $f.Ctx -TenantContext $f.Tenant
             ($supp | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }) | Should -BeNullOrEmpty
         }
+
+        It 'FIRES (does not defer) on a Savings=0 AUTOMATION_ACCOUNT prior -- the real 040 admin-branch shape (Savings=0/Tier=2/Confidence=Review). Tag presence alone must not silently suppress a real Tier-2 WINDOWS_WASTE finding' {
+            # 215's else-branch (the one this fixture exercises) relies on ScenarioEngine's
+            # rec.Tag fallback (Invoke-Scenarios assigns $scenario.Tag when the Evaluate
+            # scriptblock leaves rec.Tag unset), unlike 210/230/232/100/150 which all set
+            # rec.Tag explicitly -- so this test goes through Invoke-Scenarios (with an
+            # inline Savings=0 stub) rather than a direct Evaluate call.
+            $f = New-D2Win215Fixture
+            $stubAutomationAccount = @{
+                Tag = 'AUTOMATION_ACCOUNT'; Category = 'Stub AUTOMATION_ACCOUNT'; Tier = 2; Confidence = 'Review'; Priority = 1; DependsOn = @()
+                Evaluate = {
+                    param($ctx, $pr, $tenant)
+                    $r = [Recommendation]::new(); $r.Tag = 'AUTOMATION_ACCOUNT'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'
+                    return $r
+                }
+            }
+            $result = Invoke-Scenarios -Scenarios @($stubAutomationAccount, $script:d2s215) -Context $f.Ctx -TenantContext $f.Tenant
+            ($result | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }) | Should -Not -BeNullOrEmpty
+        }
     }
 
     Context '278-BundleOpportunity gains DORMANT_ADMIN in its existing deference set' {
@@ -20652,6 +20672,14 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'AUTOMATION_ACCOUNT'), $script:d2s232) -Context $f.Ctx -TenantContext $f.Tenant
             ($supp | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }) | Should -BeNullOrEmpty
         }
+
+        It 'FIRES (does not defer) on a Savings=0 AUTOMATION_ACCOUNT prior -- the real 040 admin-branch shape (Savings=0/Tier=2/Confidence=Review). Tag presence alone must not silently suppress a real Tier-2 ENTRA_SUITE_OVERLAP finding' {
+            $f = New-D2Entra232Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'AUTOMATION_ACCOUNT'; $priorRec.Savings = 0; $priorRec.Tier = 2; $priorRec.Confidence = 'Review'
+            $result = & $script:d2s232.Evaluate $f.Ctx @{ 'AUTOMATION_ACCOUNT' = @($priorRec) } $f.Tenant
+            ($result | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }) | Should -Not -BeNullOrEmpty
+        }
     }
 
     Context '210-ArchiveWaste gains Test-FullCostRemovalClaimed' {
@@ -20673,6 +20701,14 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             $f = New-D2Archive210Fixture
             $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NEVER_SIGNED_IN'), $script:d2s210) -Context $f.Ctx -TenantContext $f.Tenant
             ($supp | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
+        }
+
+        It 'FIRES (does not defer) on a Savings=0 AUTOMATION_ACCOUNT prior -- the real 040 admin-branch shape (Savings=0/Tier=2/Confidence=Review). Tag presence alone must not silently suppress a real Tier-2 OVER_LICENSED_ARCHIVE finding' {
+            $f = New-D2Archive210Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'AUTOMATION_ACCOUNT'; $priorRec.Savings = 0; $priorRec.Tier = 2; $priorRec.Confidence = 'Review'
+            $result = & $script:d2s210.Evaluate $f.Ctx @{ 'AUTOMATION_ACCOUNT' = @($priorRec) } $f.Tenant
+            ($result | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -Not -BeNullOrEmpty
         }
     }
 
@@ -20707,6 +20743,14 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             $f = New-D2Copilot100Fixture
             $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $script:d2s100) -Context $f.Ctx -TenantContext $f.Tenant
             ($supp | Where-Object { $_.Tag -ne 'NO_ACTIVITY' }) | Should -BeNullOrEmpty
+        }
+
+        It 'FIRES COPILOT_RECLAIM (does not defer) on a Savings=0 AUTOMATION_ACCOUNT prior -- the real 040 admin-branch shape (Savings=0/Tier=2/Confidence=Review). Tag presence alone must not silently suppress a real Tier-2 Copilot finding (final-review fix: the deference is now scoped to the money-bearing branch only, so this exercises the scoped guard)' {
+            $f = New-D2Copilot100Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'AUTOMATION_ACCOUNT'; $priorRec.Savings = 0; $priorRec.Tier = 2; $priorRec.Confidence = 'Review'
+            $result = & $script:d2s100.Evaluate $f.Ctx @{ 'AUTOMATION_ACCOUNT' = @($priorRec) } $f.Tenant
+            ($result | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }) | Should -Not -BeNullOrEmpty
         }
     }
 
@@ -20765,6 +20809,14 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
             ($supp | Where-Object { $_.Tag -ne 'NO_ACTIVITY' }) | Should -BeNullOrEmpty
         }
+
+        It 'FIRES CPC_DORMANT/CPC_NEVER_SIGNED_IN (does not defer) on a Savings=0 AUTOMATION_ACCOUNT prior -- the real 040 admin-branch shape (Savings=0/Tier=2/Confidence=Review). Tag presence alone must not silently suppress a real Tier-2 Cloud PC finding (final-review fix: the deference is now scoped to the money-bearing utilization block only, so this exercises the scoped guard)' {
+            $f = New-D2Cpc150DormantFixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'AUTOMATION_ACCOUNT'; $priorRec.Savings = 0; $priorRec.Tier = 2; $priorRec.Confidence = 'Review'
+            $result = & $script:d2s150.Evaluate $f.Ctx @{ 'AUTOMATION_ACCOUNT' = @($priorRec) } $f.Tenant
+            ($result | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN') }) | Should -Not -BeNullOrEmpty
+        }
     }
 
     Context '245-SharePointMismatch: TeamsCalls proxy replaced by Test-HasPstnEvidence (raw VoIP/video call count is not PSTN telephony evidence)' {
@@ -20794,6 +20846,55 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
             $results = Invoke-Scenarios -Scenarios @($script:d2s245) -Context $ctx -TenantContext $tenant
             ($results | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }) | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    # Final whole-branch review (2026-07-20) of Task D2: the blanket top-of-Evaluate
+    # early-return guards on 100/150 also suppressed money-FREE, independent branches
+    # (COPILOT_ACTIVE / COPILOT_WATCHLIST / COPILOT_PREREQUISITE / AI_OVERLAP_REVIEW /
+    # COPILOT_SECURITY / COPILOT_STUDIO on 100; CPC_PREREQUISITE / DATA_GAP on 150) --
+    # collateral damage the review reproduced directly. Fixed by scoping the deference
+    # to only the money-bearing branches. These four tests prove both halves: the
+    # informational branches survive a full-cost-removal prior, and the money branches
+    # still correctly defer (matching the existing D2 fixtures' shape, which stays green).
+    Context 'Final-review fix: 100/150 deference scoped to money-bearing branches only' {
+        It 'a) COPILOT_ACTIVE still fires under a prior NO_ACTIVITY right-size rec (Tier 1, Metadata.NoActRightsizeSave=50) for a user with a real Copilot usage row -- the Copilot usage report is a structurally independent signal from ctx.HasAnyActivity' {
+            $f = New-D2Copilot100Fixture
+            $f.Ctx.CopilotUsage = [PSCustomObject]@{ 'Copilot Chat Last Activity Date' = '2025-03-22' }
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'NO_ACTIVITY'; $priorRec.Savings = 100; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
+            $priorRec.Metadata['NoActRightsizeSave'] = [decimal]50
+            $result = & $script:d2s100.Evaluate $f.Ctx @{ 'NO_ACTIVITY' = @($priorRec) } $f.Tenant
+            ($result | Where-Object { $_.Tag -eq 'COPILOT_ACTIVE' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'b) 100 stays silent for the reclaim-shaped user (CopilotUsage=$null) under the same NO_ACTIVITY right-size prior -- existing D2 behavior preserved (RECLAIM is money-bearing and correctly deferred)' {
+            $f = New-D2Copilot100Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'NO_ACTIVITY'; $priorRec.Savings = 100; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
+            $priorRec.Metadata['NoActRightsizeSave'] = [decimal]50
+            $result = & $script:d2s100.Evaluate $f.Ctx @{ 'NO_ACTIVITY' = @($priorRec) } $f.Tenant
+            $result | Should -BeNullOrEmpty
+        }
+
+        It 'c) CPC_PREREQUISITE still fires under a prior NO_ACTIVITY right-size rec for a user missing Cloud PC Enterprise prerequisites -- a Tier-3 licensing-compliance gap is independent of dormancy' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('CPC_E_2C8GB128GB')
+            $tenant = New-TestTenantContext
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'NO_ACTIVITY'; $priorRec.Savings = 100; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
+            $priorRec.Metadata['NoActRightsizeSave'] = [decimal]50
+            $result = & $script:d2s150.Evaluate $ctx @{ 'NO_ACTIVITY' = @($priorRec) } $tenant
+            ($result | Where-Object { $_.Tag -eq 'CPC_PREREQUISITE' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'd) 150 stays silent for the zero-usage Cloud PC money shape (prerequisites already satisfied) under the same NO_ACTIVITY right-size prior -- existing D2 behavior preserved' {
+            $f = New-D2Cpc150DormantFixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'NO_ACTIVITY'; $priorRec.Savings = 100; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
+            $priorRec.Metadata['NoActRightsizeSave'] = [decimal]50
+            $result = & $script:d2s150.Evaluate $f.Ctx @{ 'NO_ACTIVITY' = @($priorRec) } $f.Tenant
+            $result | Should -BeNullOrEmpty
         }
     }
 }

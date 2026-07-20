@@ -37,6 +37,12 @@
         # caution note below). Named as evidence rather than silently absorbed into the
         # coverage math.
         $disabledPlanEvidence = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        # True when at least one hit came from the "every one of the child suite's service
+        # plans is disabled" vacuous-coverage branch below -- Confidence is set once for the
+        # whole rec (all hit sentences share one card), so a single vacuous-coverage hit
+        # demotes the entire rec, matching that branch's own hedged "likely redundant" wording
+        # instead of leaving it at the fully-covered branch's High.
+        $hasVacuousChildHit = $false
 
         # Process the biggest held suite (most SuiteIncludes components) FIRST -- a proxy
         # for "most durable / least likely itself redundant". Without this, a real-tenant
@@ -114,6 +120,7 @@
                         $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku) -- all of its service plans are disabled for this user)")
                         [void]$alreadyFlagged.Add($otherSku)
                         foreach ($p in $childComponents) { [void]$disabledPlanEvidence.Add($p) }
+                        $hasVacuousChildHit = $true
                     } else {
                         $allCovered = $true
                         foreach ($comp in $childEnabledComponents) {
@@ -163,7 +170,10 @@
         } else {
             $rec.Tag  = 'DUPLICATE'
             $rec.Text = "Redundant with suite: $($duplicateHits -join '; '). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution"
-            $rec.Confidence = 'High'
+            # A vacuous-coverage hit (above) hedges with "likely redundant" rather than a
+            # verified "fully covered" claim -- Confidence must match that hedge rather than
+            # stay High. A genuinely fully-covered-only rec is unaffected.
+            $rec.Confidence = if ($hasVacuousChildHit) { 'Review' } else { 'High' }
         }
         $rec.Savings = $dupAnnualWaste
         $rec.Tier    = 2

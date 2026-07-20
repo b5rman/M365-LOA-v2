@@ -13,18 +13,22 @@
         # reclaim/prerequisite rec on a license already slated for removal is contradictory
         # noise. SHARED_MAILBOX_HOLD is not suppressed (the base license is retained).
         if (Test-DisabledForRemoval $priorResults) { return $null }
-        # Task D2 (2026-07-20 deep review Slice 2): a full-cost Tier-1 removal (030/040)
-        # already claims the user's entire AnnualCost, so a partial Cloud PC reclaim rec on
-        # the same row would be contradictory.
-        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # Task D2 (2026-07-20 deep review Slice 2), scoped by the final whole-branch review
+        # (2026-07-20): a full-cost Tier-1 removal (030/040) already claims the user's entire
+        # AnnualCost, so a MONEY-BEARING Cloud PC rec (CPC_NEVER_SIGNED_IN / CPC_LOW_USAGE /
+        # CPC_DORMANT) on the same row would be contradictory. CPC_PREREQUISITE (a Tier-3
+        # licensing-compliance gap, independent of dormancy) and DATA_GAP are unrelated
+        # findings that must stay reachable, so this flag is applied ONLY at the money-bearing
+        # utilization-assessment block below, never as a top-of-Evaluate return.
         # 050-NoActivity's right-size path (Metadata.NoActRightsizeSave) is NOT covered by
         # Test-FullCostRemovalClaimed above -- but OutputWriter's savings cap REPLACES the
         # summed Tier-2 total with that single right-size figure whenever it is present, so a
-        # co-fired 150 rec's euros would silently vanish from the report instead of being
-        # summed (the one genuine money loss this task closes). Defer on ANY NO_ACTIVITY/
-        # BACKGROUND_SYNC (full-removal or right-size alike), matching the flat idiom the
-        # majority of right-sizers already carry.
-        if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
+        # co-fired money-bearing 150 rec's euros would silently vanish from the report instead
+        # of being summed (the one genuine money loss this task closes). Defer on ANY
+        # NO_ACTIVITY/BACKGROUND_SYNC (full-removal or right-size alike), matching the flat
+        # idiom the majority of right-sizers already carry.
+        $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults) -or
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')
 
         # Detect ALL Cloud PC SKUs (not just Enterprise)
         $userCpcSkus = @($ctx.SkuList | ForEach-Object { $_ -replace '[\u200B\uFEFF]', '' } | Where-Object { $_ -match '^(CPC_|Windows_365_)' })
@@ -81,8 +85,11 @@
             $results.Add($rec)
         }
 
-        # -- Utilization assessment when usage data is loaded --
-        if ($cloudPcUsageLoaded -and -not $cpcRecentConnection) {
+        # -- Utilization assessment when usage data is loaded -- money-bearing (every branch
+        # inside books CPC_NEVER_SIGNED_IN / CPC_LOW_USAGE / CPC_DORMANT), so it is deferred
+        # when a full-cost removal already claimed this account (see $deferMoneyToRemoval
+        # above); CPC_PREREQUISITE and DATA_GAP above are NOT gated on this flag.
+        if ($cloudPcUsageLoaded -and -not $cpcRecentConnection -and -not $deferMoneyToRemoval) {
             [decimal]$cpcMonthlyCost = 0
             foreach ($csku in $userCpcSkus) { $cpcMonthlyCost += Get-SkuMonthlyPrice $csku }
             $cpcAnnualCost = [math]::Round($cpcMonthlyCost * 12, 2)
