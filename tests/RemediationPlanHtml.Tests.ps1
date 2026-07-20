@@ -278,6 +278,14 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         # The Low description must claim only the shared consequence, no cause.
         $script:html | Should -Not -BeLike '*Low</strong> -- a redundant or zero-activity license*'
     }
+    It 'Guide legend sections render as scannable lists anchored by the REAL chip styles, not paragraph walls (Bruno 2026-07-20)' {
+        $script:html | Should -BeLike '*guide-legend*'
+        # The risk legend shows the actual card chips it explains
+        $script:html | Should -BeLike '*class="chip chip-risk-low">risk: Low</span>*'
+        $script:html | Should -BeLike '*class="chip chip-risk-high">risk: High</span>*'
+        # The deadline legend shows a sample of the real deadline chip
+        $script:html | Should -BeLike '*class="chip chip-deadline">true-down before*'
+    }
     It 'Guide modal explains deadline chips as pool-package-only, sourced from renewal dates' {
         # Build-RemediationPlan (RemediationEngine.psm1): DeadlineDate is populated
         # ONLY on the unassigned-license pool package (earliest Enabled subscription's

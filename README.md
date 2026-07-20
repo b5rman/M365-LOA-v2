@@ -578,7 +578,12 @@ App registration\
 
 Current: **v0.9.62**
 
-### v0.9.62 — Remediation guide explains both money figures; pricing line simplified
+### v0.9.62 — Remediation guide restyled and completed; pricing line simplified
+
+- The "How it works" guide's dense paragraph sections are now scannable legends:
+  the risk section shows the actual Low/Medium/High chips it explains, the deadline
+  section shows a sample deadline chip, and the money and cross-track sections use
+  short bulleted rows instead of walls of text.
 
 - The remediation plan's "How it works" guide now has a combined "Savings and
   compliance figures" section explaining both tracks side by side: the teal savings
