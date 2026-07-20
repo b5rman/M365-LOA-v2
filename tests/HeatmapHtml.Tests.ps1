@@ -1246,7 +1246,7 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide actionMap (guide-refresh Task 2: 
     }
 
     It 'Carries the locked "E5 Consolidation" entry verbatim' {
-        $script:actionMapBody | Should -Match ([regex]::Escape("'E5 Consolidation':'The E3 base plus its standalone add-ons does not exceed the E5 price, but a single E5 SKU would cover the same capabilities. No savings are booked -- consider whether consolidating to one SKU is worth it for simpler assignment and reduced duplicate-coverage risk.'"))
+        $script:actionMapBody | Should -Match ([regex]::Escape("'E5 Consolidation':'Either the add-on stack was confirmed not to exceed the E5 price, or pricing for one side of the comparison was unavailable and the delta could not be computed. No savings are booked -- consider whether consolidating to a single E5 SKU is worth it for simpler assignment and reduced duplicate-coverage risk.'"))
     }
 
     It 'Carries the locked "Intune Compliance Gap" entry verbatim' {
