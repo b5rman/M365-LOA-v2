@@ -122,7 +122,7 @@
             # completely unknown -- zero Savings and keep the euro figure in prose only as a
             # conditional, matching 120-ExoRightSizing's RC2 fix for the identical gap.
             if (-not $exoDataVerified130) {
-                $exoCaveat = " Litigation hold and auto-expanding archive state could not be verified this run (Exchange Online was not connected) -- confirm neither applies before downgrading."
+                $exoCaveat = " Litigation hold and auto-expanding archive state could not be verified this run (Exchange Online data was not collected this run) -- confirm neither applies before downgrading."
                 $savingsNote = if ($lsaSavings -gt 0) { " If clear, would free approximately $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { "" }
                 $lsaSavings = 0
             } else {

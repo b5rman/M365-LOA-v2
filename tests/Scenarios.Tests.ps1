@@ -21219,3 +21219,16 @@ Describe 'Task B6 -- 085/095 dormancy deference is savings-aware (closes the PR 
         }
     }
 }
+
+Describe 'PR-4 final-review guard -- no rendered string claims "Exchange Online was not connected" as the unverified cause' {
+    # After Test-ExoDataVerified went depth-aware (B4a: connected-but-empty mailbox sweep
+    # also reads unverified), the parenthetical "(Exchange Online was not connected)" is a
+    # FALSE provenance claim on that partial-failure path. Five scenarios carried it
+    # (050/120/130/190/255, fixed on this branch); this pin keeps the class closed.
+    # Comments may still describe the not-connected case in prose -- the guard targets the
+    # exact parenthetical form used in rendered rec text.
+    It 'No scenario file carries the "(Exchange Online was not connected)" parenthetical' {
+        $hits = Select-String -Path (Join-Path $PSScriptRoot '..\scenarios\*.ps1') -Pattern '\(Exchange Online was not connected\)' -SimpleMatch:$false
+        @($hits | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) | Should -BeNullOrEmpty -Because 'use the cause-neutral "(Exchange Online data was not collected this run)" -- the not-connected claim is false on a connected-but-empty-sweep run'
+    }
+}

@@ -233,7 +233,7 @@
                     # so this note only ever carries the unverified-EXO half of the pattern.
                     # Behavioral divergence, not a wording-only difference -- stays local.
                     $holdUnverifiedNote = if (-not $exoDataVerified050) {
-                        " Litigation hold status could not be verified this run (Exchange Online was not connected) -- confirm the mailbox is not on hold before downgrading."
+                        " Litigation hold status could not be verified this run (Exchange Online data was not collected this run) -- confirm the mailbox is not on hold before downgrading."
                     } else { "" }
                     if ($netSave -gt 0) {
                         if ($exoDataVerified050) {
