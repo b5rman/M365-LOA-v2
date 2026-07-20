@@ -1175,7 +1175,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  +-- Prerequisite missing        : $copilotPrereq <- Copilot assigned without qualifying base license")
     [void]$sb.AppendLine("  +-- Copilot Studio              : $copilotStudioUsers <- admin/developer tool, separate from productivity Copilot")
     [void]$sb.AppendLine("  Reclaim savings                : $E$($copilotReclaimSavTag.ToString('N2'))/yr  (immediate -- no usage, no readiness)")
-    [void]$sb.AppendLine("  Watchlist (at risk)             : $copilotAtRiskTag users  (zero usage, active elsewhere -- needs enablement or reclaim; no cost booked, matches CSV)")
+    [void]$sb.AppendLine("  Watchlist (at risk)             : $copilotAtRiskTag users  (zero Copilot usage but active in M365 workloads -- enablement candidates)")
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("  Power BI Pro (Premium Cap.)  : $pbiProReview <- consumers may use Free; creators/publishers still need Pro")
     [void]$sb.AppendLine("  Mailbox storage warnings     : $mailboxStorageWarn <- Plan 1/Plan 2 mailbox approaching storage limit")
