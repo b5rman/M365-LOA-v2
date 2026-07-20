@@ -14,9 +14,9 @@
 .DESCRIPTION
     Reads the CSV files produced by M365-LOA.ps1 and creates a
     self-contained HTML file with three visual views:
-      1. Potential Savings by User — quick-win tiles + sortable user table with recommendation popup
-      2. Potential Savings by SKU  — horizontal bar chart of waste per license type
-      3. Over/Under-Licensed — per-user workload capability matrix
+      1. Potential Savings by User -- quick-win tiles + sortable user table with recommendation popup
+      2. Potential Savings by SKU  -- horizontal bar chart of waste per license type
+      3. Over/Under-Licensed -- per-user workload capability matrix
 
 .PARAMETER OutputFolder
     Folder containing the M365_LicenseOptimization_*.csv files. Defaults to .\output
@@ -161,19 +161,20 @@ if ($skuInvCsv) {
 # KEEP-IN-SYNC with OutputWriter.psm1's $cpcPeriodLabel, the established idiom for this
 # exact problem class in this repo, so "Ever used (Nd)" etc. never claims 90d on a
 # non-default run. Falls back to 90d for an unrecognized token, matching that idiom.
-$copilotPeriodLabel = if ($ReportPeriod -match '^[Dd](\d+)$') { "$($Matches[1])d" } else { "90d" }
+$reportPeriodDays = if ($ReportPeriod -match '^[Dd](\d+)$') { $Matches[1] } else { "90" }
+$copilotPeriodLabel = "${reportPeriodDays}d"
 # Full prose fragment ("within the reporting window (N days)") for the Workload Usage
 # Matrix legend and (Task 4) the usage-window disclaimer, which need a sentence fragment
 # rather than a compact "Nd" label. Falls back to 90 days for an unrecognized token,
 # matching the same idiom.
-$usagePeriodDays = if ($ReportPeriod -match '^[Dd](\d+)$') { $Matches[1] } else { "90" }
+$usagePeriodDays = $reportPeriodDays
 $usagePeriodText = "within the reporting window ($usagePeriodDays days)"
 
-# ── Disclaimer text (hardcoded — not tenant-specific) ────────────────────────
-$disclaimer1 = 'All cost figures are indicative estimates based on public Microsoft list prices. — Actual costs may differ due to EA/CSP/volume pricing.'
-$disclaimer2 = 'Cloud PC analytics use a Microsoft Graph beta endpoint. — Data may be incomplete or unavailable on some tenants.'
-$disclaimer3 = 'All findings are advisory. — Validate each assessment with the affected user or team before making license changes.'
-$disclaimer4 = "Usage data is based on the last $usagePeriodDays days of Microsoft 365 activity reports. — Users on leave or seasonal workers may appear as dormant or inactive in the assessment."
+# ── Disclaimer text (hardcoded -- not tenant-specific) ────────────────────────
+$disclaimer1 = 'All cost figures are indicative estimates based on public Microsoft list prices. -- Actual costs may differ due to EA/CSP/volume pricing.'
+$disclaimer2 = 'Cloud PC analytics use a Microsoft Graph beta endpoint. -- Data may be incomplete or unavailable on some tenants.'
+$disclaimer3 = 'All findings are advisory. -- Validate each assessment with the affected user or team before making license changes.'
+$disclaimer4 = "Usage data is based on the last $usagePeriodDays days of Microsoft 365 activity reports. -- Users on leave or seasonal workers may appear as dormant or inactive in the assessment."
 
 # ── Helper: parse EUR amount ─────────────────────────────────────────────────
 # Handles both European (16560,0 / 1.234,56) and standard (1,234.56) formats
@@ -201,17 +202,17 @@ function Parse-Decimal([string]$s) {
 # 'Estimated Annual Savings (EUR)' and 'Estimated Compliance Cost (EUR)' are pre-computed
 # by M365-LOA.ps1 per user. This eliminates fragile regex extraction from recommendation text.
 # The deprecated functions below are retained only for backward compatibility with older CSVs
-# that lack the new columns — in that case, the heatmap falls back to €0 (safe default).
+# that lack the new columns -- in that case, the heatmap falls back to €0 (safe default).
 
 function _DEPRECATED_Get-EstimatedSavings([string]$category,[decimal]$annualCost,[string]$recommendation) {
     # Tier 1 categories normally return full annual cost (license removal).
     # Exception: right-sized NO ACTIVITY recs contain "Potential savings: €X.XX/yr"
-    # instead of "Annual cost" — use the net savings, not the full license cost.
+    # instead of "Annual cost" -- use the net savings, not the full license cost.
     # IMPORTANT: Only check the PRIMARY recommendation segment (before the first pipe)
     # to avoid secondary recs (e.g. E5 VOICE REVIEW) overriding the full savings.
     # Also promote to Tier 1 when the rec contains a secondary Tier-1 tag (e.g. DORMANT)
     # that indicates the full license is reclaimable, even if the primary category is
-    # more specific (e.g. "Dormant Cloud PC" with secondary "DORMANT — ...").
+    # more specific (e.g. "Dormant Cloud PC" with secondary "DORMANT -- ...").
     $isTier1 = $tier1.Contains($category) -or
                ($recommendation -match '(^|\| )(DORMANT|DISABLED ACCOUNT|DISABLED SHARED|NO ACTIVITY|NEVER SIGNED IN) -')
     if ($isTier1) {
@@ -221,7 +222,7 @@ function _DEPRECATED_Get-EstimatedSavings([string]$category,[decimal]$annualCost
         }
         return $annualCost
     }
-    # Strip LICENSING CHECK segments — those amounts are compliance costs (licenses
+    # Strip LICENSING CHECK segments -- those amounts are compliance costs (licenses
     # to ADD), not savings. Without this, a Room/Equipment or other non-cost category
     # with LICENSING CHECK findings would show compliance cost as "savings".
     $recForSavings = $recommendation -replace 'LICENSING CHECK[^|]*', ''
@@ -236,9 +237,9 @@ function _DEPRECATED_Get-EstimatedSavings([string]$category,[decimal]$annualCost
     foreach ($m in [regex]::Matches($recForSavings, 'Annual (?:waste|overlap cost|savings): \u20AC([\d.,]+)')) {
         $total += Parse-Decimal $m.Groups[1].Value
     }
-    # Pattern 3: "Annual cost: €X.XX" (no /yr suffix) — ONLY from item-specific tags.
+    # Pattern 3: "Annual cost: €X.XX" (no /yr suffix) -- ONLY from item-specific tags.
     # Tags like DORMANT, AUTOMATION ACCOUNT, NEVER SIGNED IN cite the full user license
-    # cost for context — these are NOT independent savings. Only these tags cite a specific
+    # cost for context -- these are NOT independent savings. Only these tags cite a specific
     # add-on/subscription cost that represents genuine additional savings:
     $itemCostTags = 'INACTIVE ADD-ON|DORMANT CLOUD PC|CLOUD PC REVIEW|WINDOWS LICENSE REVIEW|FORWARDING MAILBOX REVIEW'
     foreach ($m in [regex]::Matches($recForSavings, "(?:^|\| )\s*(?:$itemCostTags)[^|]*Annual cost: \u20AC([\d.,]+)")) {
@@ -353,7 +354,7 @@ $categorySkuPattern = @{
 $skuRollup = @{}
 foreach ($u in $userData) {
     $allLicenses = @($u.Licenses -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-    # Only attribute waste to paid SKUs — free/zero-cost licenses don't contribute to savings
+    # Only attribute waste to paid SKUs -- free/zero-cost licenses don't contribute to savings
     $licenses = @($allLicenses | Where-Object { $_ -notmatch '(?i)\bFree\b|\bTrial\b|\bDeveloper\b|\bExploratory\b|\bAdhoc\b|\bCredits\b|\bResource Account\b|\bClipchamp\b|\bTeams Rooms Basic\b' })
     if (-not $licenses) { $licenses = $allLicenses }  # fallback if all are free
     if (-not $licenses) { $licenses = @('Unknown') }
@@ -731,7 +732,7 @@ $tileData = @($tileData |
                @{Expression='savings'; Descending=$true},
                @{Expression='users'; Descending=$true})
 
-# ── Unassigned Licenses tile (Pool waste — no per-user rows) ─────────────────
+# ── Unassigned Licenses tile (Pool waste -- no per-user rows) ─────────────────
 $poolDataRows = @($summaryRows | Where-Object { $_.'Tier' -eq 'Pool' -and $_.'Category' -notmatch 'TOTAL' })
 $unassignedWaste = [decimal]0
 $unassignedSKUs  = 0
@@ -1481,7 +1482,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
       <div class="sub">$kpiSavingsPct% of annual spend</div>
     </div>
 $(if ($kpiCompCost -gt 0) {
-    "    <div class=`"kpi`" title=`"Cost to close compliance gaps (CA P1, MDO P1, PIM P2) for users covered by security policies but missing the required license entitlement.&#10;&#10;This figure is not additive with savings — see the How It Works guide for details.`">
+    "    <div class=`"kpi`" title=`"Cost to close compliance gaps (CA P1, MDO P1, PIM P2) for users covered by security policies but missing the required license entitlement.&#10;&#10;This figure is not additive with savings -- see the How It Works guide for details.`">
       <div class=`"label`">Potential Compliance Costs</div>
       <div class=`"value`" style=`"color:var(--p-peach)`">&euro;$([string]::Format('{0:N0}', $kpiCompCost))/yr</div>
       <div class=`"sub`">across $kpiCompUsers user$(if ($kpiCompUsers -ne 1) {'s'})</div>
@@ -1867,8 +1868,8 @@ function renderSkuInventory() {
       + '<td style="white-space:nowrap">' + s.consumed + ' / ' + s.total + '</td>'
       + '<td style="color:' + availColor + ';font-weight:600">' + s.available + '</td>'
       + '<td><div class="bd-track" style="min-width:90px"><div class="bd-fill" style="width:' + barW + '%;background:linear-gradient(90deg,var(--p-purple),var(--p-teal))"></div></div><div style="font-size:10px;color:var(--text-dim)">' + utilPct + '%</div></td>'
-      + '<td style="white-space:nowrap">' + (s.price > 0 ? fmtEur2(s.price) : '—') + '</td>'
-      + '<td style="white-space:nowrap">' + (s.annual > 0 ? fmtEur(s.annual) : '—') + '</td>'
+      + '<td style="white-space:nowrap">' + (s.price > 0 ? fmtEur2(s.price) : '-') + '</td>'
+      + '<td style="white-space:nowrap">' + (s.annual > 0 ? fmtEur(s.annual) : '-') + '</td>'
       + '<td style="text-align:left">' + (chips.join(' ') || '') + '</td>'
       + '</tr>';
   };
@@ -1878,7 +1879,7 @@ function renderSkuInventory() {
   const trialHeader = trialPriced.length ? sectionHeader('Trial (not yet billed)', trialPriced.length) : '';
   const freeHeader = free.length ? sectionHeader('Free &amp; unpriced', free.length) : '';
   box.innerHTML = '<div class="card">'
-    + '<h3>License Inventory <span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + SKU_INVENTORY.length + ' license type(s) — ' + paidConsumed + ' of ' + paidTotal + ' paid seats in use</span></h3>'
+    + '<h3>License Inventory <span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + SKU_INVENTORY.length + ' license type(s) -- ' + paidConsumed + ' of ' + paidTotal + ' paid seats in use</span></h3>'
     + '<div class="tbl-wrap" style="margin-top:12px"><table>'
     + '<thead><tr><th style="text-align:left">License</th><th>Assigned / Total</th><th>Available</th><th>Utilization</th><th>&euro;/mo per seat</th><th>&euro;/yr assigned</th><th style="text-align:left">Status</th></tr></thead>'
     + '<tbody>' + paid.map(rowHtml).join('') + trialHeader + trialPriced.map(rowHtml).join('') + freeHeader + free.map(rowHtml).join('') + '</tbody>'
@@ -2467,7 +2468,7 @@ function extractAmount(body) {
 }
 // Label → border + badge colors
 const REC_LABEL_COLORS = {
-  // Pink — dormant / inactive / never signed in
+  // Pink -- dormant / inactive / never signed in
   'DORMANT':              { border:'#ef6ea7', bg:'rgba(239,110,167,.12)', text:'#ef6ea7' },
   'DORMANT ADMIN REVIEW': { border:'#ef6ea7', bg:'rgba(239,110,167,.12)', text:'#ef6ea7' },
   'DORMANT CLOUD PC':     { border:'#ef6ea7', bg:'rgba(239,110,167,.12)', text:'#ef6ea7' },
@@ -2475,47 +2476,47 @@ const REC_LABEL_COLORS = {
   'NEVER SIGNED IN':      { border:'#ef6ea7', bg:'rgba(239,110,167,.12)', text:'#ef6ea7' },
   'INACTIVE HOLD':        { border:'#ef6ea7', bg:'rgba(239,110,167,.12)', text:'#ef6ea7' },
   'INACTIVE MAILBOX':     { border:'#ef6ea7', bg:'rgba(239,110,167,.12)', text:'#ef6ea7' },
-  // Peach — disabled / compliance / licensing
+  // Peach -- disabled / compliance / licensing
   'DISABLED ACCOUNT':     { border:'#ff9f80', bg:'rgba(255,159,128,.12)', text:'#ff9f80' },
   'DISABLED SHARED MAILBOX': { border:'#ff9f80', bg:'rgba(255,159,128,.12)', text:'#ff9f80' },
   'LICENSING CHECK':      { border:'#ff9f80', bg:'rgba(255,159,128,.12)', text:'#ff9f80' },
   'LICENSING ERROR':      { border:'#ff9f80', bg:'rgba(255,159,128,.12)', text:'#ff9f80' },
   'CLOUD PC REVIEW':      { border:'#ff9f80', bg:'rgba(255,159,128,.12)', text:'#ff9f80' },
   'SECURITY GAP':         { border:'#ef6ea7', bg:'rgba(239,110,167,.12)', text:'#ef6ea7' },
-  // Warm peach — activity warnings
+  // Warm peach -- activity warnings
   'NO ACTIVITY':          { border:'#ff8a65', bg:'rgba(255,138,101,.12)', text:'#ff8a65' },
   'BACKGROUND SYNC ONLY': { border:'#ff8a65', bg:'rgba(255,138,101,.12)', text:'#ff8a65' },
   'EXPENSIVE COLD STORAGE': { border:'#ff8a65', bg:'rgba(255,138,101,.12)', text:'#ff8a65' },
   'FORWARDING MAILBOX':   { border:'#ff8a65', bg:'rgba(255,138,101,.12)', text:'#ff8a65' },
-  // Teal — shared mailbox
+  // Teal -- shared mailbox
   'SHARED MAILBOX HOLD':  { border:'#3ddad7', bg:'rgba(61,218,215,.12)', text:'#3ddad7' },
   'SHARED MAILBOX':       { border:'#3ddad7', bg:'rgba(61,218,215,.12)', text:'#3ddad7' },
   'SHARED MAILBOX REVIEW': { border:'#3ddad7', bg:'rgba(61,218,215,.12)', text:'#3ddad7' },
-  // Navy — duplicates / overlaps / right-sizing
+  // Navy -- duplicates / overlaps / right-sizing
   'DUPLICATE COVERAGE':   { border:'#5b89b6', bg:'rgba(91,137,182,.12)', text:'#5b89b6' },
   'DUPLICATE REVIEW':     { border:'#5b89b6', bg:'rgba(91,137,182,.12)', text:'#5b89b6' },
   'OVERLAPPING LICENSE':  { border:'#5b89b6', bg:'rgba(91,137,182,.12)', text:'#5b89b6' },
   'SUITE INVERSION':      { border:'#5b89b6', bg:'rgba(91,137,182,.12)', text:'#5b89b6' },
   'BUNDLE CONSOLIDATION': { border:'#5b89b6', bg:'rgba(91,137,182,.12)', text:'#5b89b6' },
   'BUNDLE OPPORTUNITY':   { border:'#5b89b6', bg:'rgba(91,137,182,.12)', text:'#5b89b6' },
-  // Steel blue — admin / automation / service accounts
+  // Steel blue -- admin / automation / service accounts
   'ADMIN':                { border:'#5b89b6', bg:'rgba(91,137,182,.12)', text:'#5b89b6' },
   'AUTOMATION ACCOUNT':   { border:'#5b89b6', bg:'rgba(91,137,182,.12)', text:'#5b89b6' },
   'NON-HUMAN ACCOUNT REVIEW': { border:'#5b89b6', bg:'rgba(91,137,182,.12)', text:'#5b89b6' },
   'LEGACY SERVICE ACCOUNT': { border:'#5b89b6', bg:'rgba(91,137,182,.12)', text:'#5b89b6' },
   'GUEST ACCOUNT':        { border:'#5b89b6', bg:'rgba(91,137,182,.12)', text:'#5b89b6' },
-  // Deep teal — Copilot
+  // Deep teal -- Copilot
   'COPILOT RECLAIM':      { border:'#2ec4b6', bg:'rgba(46,196,182,.12)', text:'#2ec4b6' },
   'COPILOT WATCHLIST':    { border:'#2ec4b6', bg:'rgba(46,196,182,.12)', text:'#2ec4b6' },
   'COPILOT PREREQUISITE': { border:'#2ec4b6', bg:'rgba(46,196,182,.12)', text:'#2ec4b6' },
   'COPILOT STUDIO':       { border:'#3ddad7', bg:'rgba(61,218,215,.12)', text:'#3ddad7' },
-  // Soft purple — frontline / right-sizing
+  // Soft purple -- frontline / right-sizing
   'FRONTLINE CANDIDATE':  { border:'#8b7ed8', bg:'rgba(139,126,216,.12)', text:'#8b7ed8' },
   'FRONTLINE RESCUE':     { border:'#8b7ed8', bg:'rgba(139,126,216,.12)', text:'#8b7ed8' },
   'FRONTLINE ADD-ON STACKING': { border:'#8b7ed8', bg:'rgba(139,126,216,.12)', text:'#8b7ed8' },
   'INACTIVE ADD-ON':      { border:'#8b7ed8', bg:'rgba(139,126,216,.12)', text:'#8b7ed8' },
   'INACTIVE ADD-ON REVIEW': { border:'#8b7ed8', bg:'rgba(139,126,216,.12)', text:'#8b7ed8' },
-  // Muted — data / info
+  // Muted -- data / info
   'DATA GAP':             { border:'var(--text-dim)', bg:'rgba(106,106,142,.12)', text:'var(--text-dim)' },
 };
 function getLabelStyle(label) {
@@ -2807,7 +2808,7 @@ function renderUserTable() {
   const dept = document.getElementById('dept-filter') ? document.getElementById('dept-filter').value : '';
   const isFiltered = q || cat || dept;
   let data = USERS.filter(u => {
-    // All users with assessments are shown — zero-impact rows included for completeness
+    // All users with assessments are shown -- zero-impact rows included for completeness
     if (q && !(u.Name||'').toLowerCase().includes(q) && !(u.UPN||'').toLowerCase().includes(q) && !(u.Dept||'').toLowerCase().includes(q)) return false;
     if (cat && u.Category !== cat) return false;
     if (dept && (u.Dept||'') !== dept) return false;
@@ -2848,7 +2849,7 @@ function showUserDetail(u) {
   const licenses = (u.Licenses||'').split(';').map(l => l.trim()).filter(l => l);
   const licHtml = licenses.length
     ? '<ul style="padding-left:16px;margin:0">' + licenses.map(l => `<li>${escHtml(l)}</li>`).join('') + '</ul>'
-    : '<span class="text-muted">—</span>';
+    : '<span class="text-muted">-</span>';
   const mc = document.getElementById('modal-content');
   const mb = document.getElementById('modal-box');
   mc.innerHTML = `
@@ -2857,7 +2858,7 @@ function showUserDetail(u) {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px">
       <div class="modal-field">
         <div class="mf-label">Department</div>
-        <div class="mf-value">${escHtml(u.Dept||'—')}</div>
+        <div class="mf-value">${escHtml(u.Dept||'-')}</div>
       </div>
       <div class="modal-field">
         <div class="mf-label">Category</div>
@@ -3304,7 +3305,7 @@ function showTileGuide() {
     'Duplicate Assignment':'License is assigned in more than one way -- either the same SKU held both directly and via group, or a standalone SKU already covered by an assigned suite. Only one is consumed at cost, but simplifying the assignment reduces confusion when managing licenses.',
     'Standalone Licenses':'Individual product licenses (e.g., Exchange, SharePoint) that could be consolidated into a suite (e.g., M365 E3) for better value or simpler management.',
     'Inactive Teams Entitlement':'Suite bundles Teams but zero Teams activity detected. A "Without Teams" variant may reduce cost.',
-    'Inactive Audio Conferencing':'No calling or conferencing usage detected. The "No Audio Conferencing" variant is lower cost.',
+    'Inactive Audio Conferencing':'No calling or conferencing usage detected. The "No Audio Conferencing" variant is typically lower cost.',
     'Calling Plan Right-Sizing':'User holds the Domestic and International Calling Plan but every PSTN call in the reporting window was confirmed domestic. The domestic-only plan may fit -- verify whether occasional international calling is required before downgrading. Note: getPstnCalls does not report Telstra calling plans.',
     'Bundle Opportunity':'Multiple standalone licenses assigned separately. Combining them into a single suite (e.g., M365 E3 or Business Premium) may reduce overall cost.',
     'Web-Only Mailbox':'Web-only access with minimal mailbox usage. A lighter plan provides the same functionality at lower cost.',
