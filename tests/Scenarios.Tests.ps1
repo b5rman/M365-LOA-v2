@@ -1715,6 +1715,77 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
             $dup.Metadata.FlaggedSkus | Should -Contain 'MDATP_XPLAT'
         }
     }
+
+    Context 'Task D0: Pass 2 no longer suppressed by disabled duplicate service plans (real-tenant finding, 20260719_112950)' {
+        # Root cause: a user holding two overlapping suites (e.g. O365_BUSINESS_PREMIUM +
+        # STANDARDPACK) normally has the duplicate Exchange/Teams service plans
+        # (EXCHANGESTANDARD, MCOSTANDARD) disabled on one of the two assignments -- the
+        # standard dual-suite configuration, since two Exchange Online plans cannot both
+        # provision. Pass 2 used to filter the PARENT suite's components by the user-level
+        # UserDisabledPlansMap but test the CHILD suite's components unfiltered, so the
+        # strongest evidence OF redundancy (the disabled duplicate plan) was read as
+        # evidence AGAINST coverage and the finding was silently suppressed.
+
+        It 'Fires DUPLICATE when the duplicate Exchange/Teams plans are disabled for the user (O365 Business Premium + Office 365 E1)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'STANDARDPACK', 'FLOW_FREE')
+            $localTenant = New-TestTenantContext
+            $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('EXCHANGESTANDARD', 'MCOSTANDARD') }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $localTenant
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $dup.Count | Should -Be 1 -Because 'disabled duplicate Exchange/Teams plans are the standard signature of two overlapping suites, not evidence of non-coverage'
+            $dup[0].Metadata.FlaggedSkus | Should -Be @('STANDARDPACK')
+            $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'STANDARDPACK') * 12, 2))
+        }
+
+        It 'Same SKU pair with NO disabled plans still fires unchanged (regression pin, matches the live control case)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'STANDARDPACK', 'FLOW_FREE')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $script:tenant
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $dup.Count | Should -Be 1
+            $dup[0].Metadata.FlaggedSkus | Should -Be @('STANDARDPACK')
+            $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'STANDARDPACK') * 12, 2))
+        }
+
+        It 'Fires for Business Basic + Business Standard with the same disabled duplicate plans' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'O365_BUSINESS_ESSENTIALS')
+            $localTenant = New-TestTenantContext
+            $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('EXCHANGESTANDARD', 'MCOSTANDARD') }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $localTenant
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $dup.Count | Should -Be 1
+            $dup[0].Metadata.FlaggedSkus | Should -Be @('O365_BUSINESS_ESSENTIALS')
+            $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS') * 12, 2))
+        }
+
+        It 'Still flags a child suite whose every service plan is disabled for this user, with distinct hedged wording instead of a vacuous "fully covered" claim' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'STANDARDPACK')
+            $localTenant = New-TestTenantContext
+            $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('EXCHANGESTANDARD', 'SHAREPOINTSTANDARD', 'MCOSTANDARD', 'TEAMS1', 'TEAMS_EXPLORATORY') }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $localTenant
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $dup.Count | Should -Be 1
+            $dup[0].Metadata.FlaggedSkus | Should -Be @('STANDARDPACK')
+            $dup[0].Text | Should -Match 'all of its service plans are disabled for this user'
+            $dup[0].Text | Should -Not -Match 'fully covered by'
+            $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'STANDARDPACK') * 12, 2))
+        }
+
+        It 'Names the disabled duplicate plans as evidence and adds a re-enable caution to the rec text' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'STANDARDPACK', 'FLOW_FREE')
+            $localTenant = New-TestTenantContext
+            $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('EXCHANGESTANDARD', 'MCOSTANDARD') }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $localTenant
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $dup[0].Text | Should -Match 'Exchange Online \(Plan 1\)'
+            $dup[0].Text | Should -Match 'verify which suite is actually providing'
+            $dup[0].Text | Should -Match 're-enable'
+        }
+    }
 }
 
 # ============================================================

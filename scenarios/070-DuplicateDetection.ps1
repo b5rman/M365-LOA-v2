@@ -33,6 +33,10 @@
 
         $duplicateHits  = [System.Collections.Generic.List[string]]::new()
         $alreadyFlagged = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        # Disabled service plans that actually contributed to a Pass-2 hit (used to build a
+        # caution note below). Named as evidence rather than silently absorbed into the
+        # coverage math.
+        $disabledPlanEvidence = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
         # Process the biggest held suite (most SuiteIncludes components) FIRST -- a proxy
         # for "most durable / least likely itself redundant". Without this, a real-tenant
@@ -83,18 +87,52 @@
                 # Pass 2: Suite-covers-suite
                 if ($suiteIncludes.ContainsKey($otherSku)) {
                     $childComponents = $suiteIncludes[$otherSku]
-                    $allCovered = $true
-                    foreach ($comp in $childComponents) {
-                        $compCanonical = if ($skuCoverageAliases.ContainsKey($comp)) { $skuCoverageAliases[$comp] } else { $comp }
-                        $compCanonical2 = if ($compCanonical -ne $comp -and $skuCoverageAliases.ContainsKey($compCanonical)) { $skuCoverageAliases[$compCanonical] } else { $null }
-                        if (-not $parentComponents.Contains($comp) -and -not $parentComponents.Contains($compCanonical) -and ($null -eq $compCanonical2 -or -not $parentComponents.Contains($compCanonical2))) {
-                            $allCovered = $false
-                            break
-                        }
-                    }
-                    if ($allCovered) {
-                        $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (fully covered by $(Resolve-SkuFriendlyName $sku))")
+                    # Filter the CHILD suite's components through the SAME per-user
+                    # disabled-plans set already applied to build $parentComponents above
+                    # (symmetric semantics: "every service the user actually receives from
+                    # the child is also in the parent's enabled set"). UserDisabledPlansMap
+                    # is a flat, user-level list with no per-SKU attribution -- when two
+                    # overlapping suites both grant Exchange/Teams, the duplicate service
+                    # plan on one side gets disabled so only one mailbox/Teams identity
+                    # actually provisions. Before this fix, an unfiltered child list read
+                    # that disabled duplicate plan as "the child provides a service the
+                    # parent does not cover" and silently suppressed the whole finding --
+                    # the strongest evidence OF redundancy was being read as evidence
+                    # against coverage. Pass 1 is deliberately left untouched: for a
+                    # standalone SKU, a disabled PARENT plan means the standalone IS the
+                    # live provider, so flagging it there would advise removing the user's
+                    # only active service.
+                    $childEnabledComponents = @($childComponents | Where-Object {
+                        -not $disabledPlans -or -not $disabledPlans.Contains($_)
+                    })
+
+                    if ($childEnabledComponents.Count -eq 0) {
+                        # Every one of the child suite's service plans is disabled for this
+                        # user -- there is no live plan left to compare, so a "fully
+                        # covered" claim would be vacuous. Still surface the redundancy
+                        # (that is the actionable signal), with distinct, hedged wording.
+                        $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku) -- all of its service plans are disabled for this user)")
                         [void]$alreadyFlagged.Add($otherSku)
+                        foreach ($p in $childComponents) { [void]$disabledPlanEvidence.Add($p) }
+                    } else {
+                        $allCovered = $true
+                        foreach ($comp in $childEnabledComponents) {
+                            $compCanonical = if ($skuCoverageAliases.ContainsKey($comp)) { $skuCoverageAliases[$comp] } else { $comp }
+                            $compCanonical2 = if ($compCanonical -ne $comp -and $skuCoverageAliases.ContainsKey($compCanonical)) { $skuCoverageAliases[$compCanonical] } else { $null }
+                            if (-not $parentComponents.Contains($comp) -and -not $parentComponents.Contains($compCanonical) -and ($null -eq $compCanonical2 -or -not $parentComponents.Contains($compCanonical2))) {
+                                $allCovered = $false
+                                break
+                            }
+                        }
+                        if ($allCovered) {
+                            $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (fully covered by $(Resolve-SkuFriendlyName $sku))")
+                            [void]$alreadyFlagged.Add($otherSku)
+                            if ($childEnabledComponents.Count -lt $childComponents.Count) {
+                                foreach ($p in $childComponents) {
+                                    if ($disabledPlans -and $disabledPlans.Contains($p)) { [void]$disabledPlanEvidence.Add($p) }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -106,14 +144,25 @@
         foreach ($dupSku in $alreadyFlagged) { $dupCost += Get-SkuMonthlyPrice $dupSku }
         $dupAnnualWaste = [math]::Round($dupCost * 12, 2)
 
+        # When a disabled duplicate plan contributed to a hit above, name it as evidence and
+        # add a caution: UserDisabledPlansMap has no per-SKU attribution, so this scenario
+        # cannot say WHICH of the two suites is the live provider -- only that the tenant
+        # already disabled a duplicate of one. Reviewer should confirm before acting and
+        # re-enable the retained suite's plan(s) if they turn out not to already be active.
+        $disabledCaution = ''
+        if ($disabledPlanEvidence.Count -gt 0) {
+            $planNames = ($disabledPlanEvidence | Sort-Object | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
+            $disabledCaution = " Note: $planNames already show as disabled for this user, which is the expected pattern when two suites both grant the same service and one side's duplicate plan is turned off. Before any removal, verify which suite is actually providing the mailbox/Teams service for this user, and re-enable the retained suite's corresponding service plan(s) first if they are not already active."
+        }
+
         $rec = [Recommendation]::new()
         if ($ctx.HasUnknownSku) {
             $rec.Tag  = 'DUPLICATE_REVIEW'
-            $rec.Text = "Likely redundant with suite: $($duplicateHits -join '; '). User also has unmapped SKU(s) -- review coverage manually before removing. Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))"
+            $rec.Text = "Likely redundant with suite: $($duplicateHits -join '; '). User also has unmapped SKU(s) -- review coverage manually before removing. Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution"
             $rec.Confidence = 'Review'
         } else {
             $rec.Tag  = 'DUPLICATE'
-            $rec.Text = "Redundant with suite: $($duplicateHits -join '; '). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))"
+            $rec.Text = "Redundant with suite: $($duplicateHits -join '; '). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution"
             $rec.Confidence = 'High'
         }
         $rec.Savings = $dupAnnualWaste
