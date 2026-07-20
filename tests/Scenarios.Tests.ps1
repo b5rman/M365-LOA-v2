@@ -20299,3 +20299,160 @@ Describe 'PR #95 follow-up (decision A) -- 256 e3Suites KEEP-IN-SYNC: HUB in, Un
         ($codeLines -join "`n") | Should -Not -Match 'Unattended_License'
     }
 }
+
+# ============================================================
+# Task D1 (2026-07-20 deep review Slice 1, verified findings #1/#10/#11) --
+# 085/095 double-claim closed via Metadata.FlaggedSkus + SKU-precise defer;
+# 105 CALLING_PLAN_SHELFWARE gains the same per-SKU metadata hygiene.
+# ============================================================
+Describe 'Task D1 -- 085 claims absorbed add-ons via Metadata.FlaggedSkus; 095 defers (single-claimant)' {
+    BeforeAll {
+        $script:d1s085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $script:d1s095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:d1Tenant = New-TestTenantContext
+    }
+
+    function script:New-D1InversionCtx {
+        # SPE_E3 (34.90) + THREAT_INTELLIGENCE (4.30) + POWER_BI_PRO (12.10) + WIN_DEF_ATP (5.20)
+        # = 56.50/mo vs SPE_E5 (55.20/mo) -> positive delta, exercises the savings-bearing
+        # SUITE_INVERSION branch (identical fixture to the pinned test at :15973-15989).
+        # POWER_BI_PRO is also in ExpensiveStandalone (095's PBI branch); with zero app
+        # activity below, BOTH scenarios would independently claim it absent the fix --
+        # the verified CRITICAL repro from BUGS/VERIFICATION-2026-07-20.md Slice 1.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'THREAT_INTELLIGENCE', 'POWER_BI_PRO', 'WIN_DEF_ATP')
+        $ctx.ActiveUser = 'row'
+        $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+        $ctx.SPTotal = 0; $ctx.ODTotal = 0
+        $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+        $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+        $ctx.MailboxSizeMB = 1000
+        return $ctx
+    }
+
+    It 'CRITICAL repro (grounding): 085 and 095 each independently fire and book POWER_BI_PRO euros when run solo' {
+        # Proves the double-claim shape is real on this fixture before asserting the
+        # chained deference below -- if either fired solo does not book PBI, the chained
+        # assertion would be vacuous.
+        $ctx = New-D1InversionCtx
+        $solo085 = Invoke-Scenarios -Scenarios @($script:d1s085) -Context $ctx -TenantContext $script:d1Tenant
+        $solo095 = Invoke-Scenarios -Scenarios @($script:d1s095) -Context $ctx -TenantContext $script:d1Tenant
+        $siRec = $solo085 | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $siRec | Should -Not -BeNullOrEmpty -Because '085 must actually fire for the double-claim to be real'
+        $siRec.Savings | Should -BeGreaterThan 0
+        $pbiRec = $solo095 | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }
+        $pbiRec | Should -Not -BeNullOrEmpty -Because '095 must actually fire on POWER_BI_PRO for the double-claim to be real'
+        $pbiRec.Savings | Should -BeGreaterThan 0
+    }
+
+    It '(a) 095 defers on POWER_BI_PRO when a prior 085 SUITE_INVERSION carries it in Metadata.FlaggedSkus, chained' {
+        $ctx = New-D1InversionCtx
+        $chained = Invoke-Scenarios -Scenarios @($script:d1s085, $script:d1s095) -Context $ctx -TenantContext $script:d1Tenant
+        $siRec = $chained | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $siRec | Should -Not -BeNullOrEmpty -Because 'the deference test is only meaningful if 085 actually fired'
+        @($chained | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }).Count |
+            Should -Be 0 -Because '085 claimed POWER_BI_PRO first (Priority 85 < 95); the double-claim must be closed'
+    }
+
+    It '(b) pin: the savings-bearing SUITE_INVERSION rec carries Metadata.FlaggedSkus naming every absorbed add-on' {
+        $ctx = New-D1InversionCtx
+        $results = Invoke-Scenarios -Scenarios @($script:d1s085) -Context $ctx -TenantContext $script:d1Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -Be $true
+        @($rec.Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+        @($rec.Metadata['FlaggedSkus']) | Should -Contain 'THREAT_INTELLIGENCE'
+        @($rec.Metadata['FlaggedSkus']) | Should -Contain 'WIN_DEF_ATP'
+    }
+
+    It '(b) pin: the delta<=0 E5_CONSOLIDATION branch carries NO FlaggedSkus' {
+        $ctx = New-BaseUserContext
+        # E3 (34.9) + THREAT_INTELLIGENCE (4.3) = 39.2 < E5 (55.2) => delta < 0 => E5_CONSOLIDATION
+        # (identical fixture to the pinned test at :8579-8588).
+        $ctx.SkuList = @('SPE_E3', 'THREAT_INTELLIGENCE')
+        $ctx.AnnualCost = 500
+        $results = Invoke-Scenarios -Scenarios @($script:d1s085) -Context $ctx -TenantContext $script:d1Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'this test is vacuous if 085 did not fire E5_CONSOLIDATION'
+        $rec.Savings | Should -Be 0
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -Be $false -Because 'a savings-0 E5_CONSOLIDATION rec must not claim any SKU -- 095 must remain free to fire a real reclaim'
+    }
+
+    It '(b) pin: the price-guard E5_CONSOLIDATION branch carries NO FlaggedSkus (even though it names absorbed add-ons in text)' {
+        $ctx = New-BaseUserContext
+        # Office_365_E3_(no_Teams) is unpriced -> price-guard fires. MCOEV is absorbed by the
+        # Office_365_w/o_Teams_Bundle_E5 target's SuiteIncludes (identical fixture to :8756-8766).
+        $ctx.SkuList = @('Office_365_E3_(no_Teams)', 'MCOEV', 'Microsoft_365_Copilot')
+        $results = Invoke-Scenarios -Scenarios @($script:d1s085) -Context $ctx -TenantContext $script:d1Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'this test is vacuous if 085 did not fire the price-guard branch'
+        $rec.Text | Should -Match 'Not absorbed by' -Because 'confirms this is the branch that DOES name absorbed add-ons in text, making a missing FlaggedSkus meaningful'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -Be $false -Because 'the price-guard branch never books real savings -- it must not claim SKUs a later scenario could still reclaim'
+    }
+
+    It '(c) regression guard: 095 still fires on an unrelated idle add-on when 085 fires a savings-0 E5_CONSOLIDATION (SKU-precise, not tag-blanket)' {
+        # SPE_E3 + THREAT_INTELLIGENCE -> E5_CONSOLIDATION savings=0 (delta<=0 branch, no
+        # FlaggedSkus per the pin above). VISIOCLIENT is a completely separate idle add-on
+        # 095 must still be free to claim -- proves the defer is SKU-precise, not a blanket
+        # priorResults.ContainsKey('E5_CONSOLIDATION') suppression.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'THREAT_INTELLIGENCE', 'VISIOCLIENT')
+        $ctx.ActiveUser = 'row'
+        $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+        $ctx.SPTotal = 0; $ctx.ODTotal = 0
+        $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+        $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+        $ctx.MailboxSizeMB = 1000
+        $chained = Invoke-Scenarios -Scenarios @($script:d1s085, $script:d1s095) -Context $ctx -TenantContext $script:d1Tenant
+        @($chained | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }).Count | Should -Be 1 -Because 'this test is vacuous if 085 did not actually fire E5_CONSOLIDATION'
+        $visioRec = $chained | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Metadata.FlaggedSkus -contains 'VISIOCLIENT' }
+        $visioRec | Should -Not -BeNullOrEmpty -Because '095 must still claim the unrelated idle VISIOCLIENT add-on -- E5_CONSOLIDATION carries no FlaggedSkus for it to defer against'
+    }
+
+    It '(d) preserves the PR #83 exclusion: a prior 070 DUPLICATE claim stays excluded from 085 math, and 085''s own FlaggedSkus never re-claims it' {
+        # Identical fixture to the existing pinned test at :8702-8721 (Batch 2b cubic r4) --
+        # EMSPREMIUM covers the co-held standalone AAD_PREMIUM_P2, so 070 claims it first;
+        # PBI Pro/MCOEV/THREAT_INTELLIGENCE are unclaimed and absorbed by SPE_E5.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'MCOEV', 'THREAT_INTELLIGENCE', 'AAD_PREMIUM_P2', 'EMSPREMIUM')
+        $scenario070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $results = Invoke-Scenarios -Scenarios @($scenario070, $script:d1s085) -Context $ctx -TenantContext $script:d1Tenant
+        $dup = $results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }
+        $dup | Should -Not -BeNullOrEmpty -Because 'this test is vacuous if 070 did not actually claim AAD_PREMIUM_P2'
+        @($dup.Metadata['FlaggedSkus']) | Should -Contain 'AAD_PREMIUM_P2'
+        $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $rec | Should -Not -BeNullOrEmpty
+        @($rec.Metadata['FlaggedSkus']) | Should -Not -Contain 'AAD_PREMIUM_P2' -Because '070 already claimed it -- 085''s own FlaggedSkus metadata must not re-claim the same SKU'
+        @($rec.Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+        @($rec.Metadata['FlaggedSkus']) | Should -Contain 'MCOEV'
+        @($rec.Metadata['FlaggedSkus']) | Should -Contain 'THREAT_INTELLIGENCE'
+    }
+}
+
+Describe 'Task D1 -- 105 CALLING_PLAN_SHELFWARE per-SKU FlaggedSkus hygiene (latent-only, no money change)' {
+    BeforeAll {
+        $script:d1s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+    }
+
+    It 'Each CALLING_PLAN_SHELFWARE rec carries Metadata.FlaggedSkus naming its own SKU' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'd1phoneuser@contoso.com'
+        $ctx.SkuList = @('MCOPSTN1')
+        $ctx.Teams = $true
+        $ctx.TeamsCalls = 0
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $recs = & $script:d1s105.Evaluate $ctx @{} $tenant
+        $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'this test is vacuous if the shelfware rec did not fire'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -Be $true
+        @($rec.Metadata['FlaggedSkus']) | Should -Be @('MCOPSTN1')
+    }
+
+    It 'Source pin: the CALLING_PLAN_SHELFWARE loop assigns per-SKU Metadata.FlaggedSkus (mirrors 095''s per-SKU idiom)' {
+        $codeLines = Get-Content "$script:scenarioDir\105-TeamsPhone.ps1"
+        ($codeLines -join "`n") | Should -Match 'FlaggedSkus\s*=\s*\[string\[\]\]@\(\$cpSku\)'
+    }
+}

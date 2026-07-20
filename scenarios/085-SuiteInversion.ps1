@@ -206,6 +206,13 @@
             $annualSave = [math]::Round($delta * 12, 2)
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($absorbedAddons.Count) add-on(s) ($addonFriendly) that $e5Name already bundles, totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- consider whether $consolidationPhrase (about $([char]0x20AC)$($delta.ToString('N2'))/mo, $([char]0x20AC)$($annualSave.ToString('N2'))/yr lower) is worthwhile, or whether keeping the current suite plus add-ons better fits this user.$uncoveredNote$supersededNote"
             $rec.Savings = $annualSave
+            # Single-claimant metadata (2026-07-20 deep review Slice 1 CRITICAL fix): name
+            # the absorbed add-ons this savings-bearing rec claimed so a later scenario
+            # (095-Shelfware) can defer SKU-precisely instead of double-booking the same
+            # add-on's euros as INACTIVE_ADDON shelfware. Deliberately set ONLY on this
+            # savings-bearing branch -- the E5_CONSOLIDATION branches below never book real
+            # savings for these add-ons and must not claim them away from a real reclaim.
+            $rec.Metadata = @{ FlaggedSkus = [string[]]$absorbedAddons }
         } else {
             $rec.Tag = 'E5_CONSOLIDATION'
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($absorbedAddons.Count) add-on(s) ($addonFriendly) that $e5Name already bundles, at $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- not cheaper, but review whether $consolidationPhrase would simplify management.$uncoveredNote$supersededNote"

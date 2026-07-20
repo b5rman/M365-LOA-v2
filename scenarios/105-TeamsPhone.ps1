@@ -184,6 +184,12 @@
                         $rec.Confidence = 'Review'
                     }
                     $rec.Savings = $cpAnnual; $rec.Tier = 2
+                    # Single-claimant hygiene (2026-07-20 deep review Slice 1, latent-only --
+                    # no other scenario reads TEAMS_PHONE/CALLING_PLAN_SHELFWARE via
+                    # Test-SkuClaimedByPrior today): name the SKU this per-SKU rec claimed,
+                    # mirroring 095-Shelfware's per-SKU idiom, so a future consumer can defer
+                    # SKU-precisely instead of adding a blanket tag check.
+                    $rec.Metadata = @{ FlaggedSkus = [string[]]@($cpSku) }
                     $results.Add($rec)
                 }
             }
