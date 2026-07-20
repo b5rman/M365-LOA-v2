@@ -2168,7 +2168,10 @@ function Get-HoldDisclosure {
     .SYNOPSIS
         Single source of truth for the hold-safety disclosure appended to Tier-1
         full-removal recs (030-NeverSignedIn's flat branch, 040-Dormant's Tier-1
-        sub-tags, 050-NoActivity's flat-removal branch). Returns @{ Suffix; Demote }.
+        sub-tags, 050-NoActivity's flat-removal branch; since PR-4's B3 consolidation
+        also 205-ExchangeKiosk and 155-UnlicensedData's generic branch -- callers may
+        append scenario-specific supplemental sentences alongside the Suffix).
+        Returns @{ Suffix; Demote }.
     .DESCRIPTION
         Deep-review money/hold policy (2026-07-19): for a full-account removal whose
         finding premise (no sign-in / dormancy / no activity) is Graph-measured and

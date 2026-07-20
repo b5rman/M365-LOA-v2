@@ -295,7 +295,7 @@
             # 010-DisabledAccount's disabled-account population -- kept as a supplemental
             # clause per the judgment rule to preserve information content on consolidation.
             $holdWarning = if ($ctx.IsLitigationHold) {
-                "$($hold050.Suffix) Because the account remains enabled, an Inactive Mailbox conversion is not available until it is later disabled or deleted."
+                "$($hold050.Suffix) Consider obtaining legal/records-owner approval before proceeding. Because the account remains enabled, an Inactive Mailbox conversion is not available until it is later disabled or deleted."
             } else {
                 $hold050.Suffix
             }
