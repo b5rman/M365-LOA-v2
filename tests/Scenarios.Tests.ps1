@@ -17631,6 +17631,20 @@ Describe 'Task D3 -- 227-IntuneEnrollmentGap GOV/VL false compliance cost (verif
         $rec.ComplianceCost | Should -Be 0
     }
 
+    It 'Control: a user holding only an UNRELATED SKU (STANDARDPACK) with an enrolled device is still flagged (final-review minor e)' {
+        # The zero-SKU control alone leaves a gap: the new Get-IntuneStandaloneSkus guard
+        # iterates SkuList, so this pins that a held-but-Intune-irrelevant SKU falls
+        # through the guard and the genuine enrollment gap still fires.
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $true
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.IsRoomOrEquipment = $false; $ctx.IsPhoneResource = $false
+        $ctx.ManagedDeviceCount = 1
+        $ctx.Capabilities = @{}
+        $results = Invoke-Scenarios -Scenarios @($script:d3t227) -Context $ctx -TenantContext (New-D3Ieg227Tenant)
+        ($results | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }).Count | Should -Be 1
+    }
+
     It 'INTUNE_A_D_GOV (device license) holder with an enrolled device -> no gap' {
         $ctx = New-BaseUserContext
         $ctx.IsLicensed = $true

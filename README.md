@@ -594,7 +594,33 @@ App registration\
 
 ## Version
 
-Current: **v0.9.64**
+Current: **v0.9.65**
+
+### v0.9.65 — Government/VL license coverage, restored CLI switch, session hygiene
+
+- The audit now recognizes the Government and volume-licensing Intune variants
+  (Microsoft Intune Government, Microsoft Intune Device for Government,
+  Microsoft Intune Plan 1 A VL) and the Windows 10/11 Enterprise E5 (Original)
+  license, all verified against Microsoft's licensing reference. Most
+  importantly, a correctly-licensed Intune Government holder with an enrolled
+  device is no longer flagged with a false licensing-compliance cost.
+- The Windows and Intune standalone license lists are now maintained in one
+  place with a drift guard, so future Microsoft SKU additions cannot silently
+  fall out of coverage.
+- The `-KeepHashedUPNs` switch is back on the command line (it existed in
+  v0.7 but was lost in the v0.8 rewrite while the summary text still advised
+  using it).
+- The audit now disconnects its Microsoft Graph and Exchange Online sessions
+  when a run completes, and a run started with `-RestorePrivacySetting` now
+  restores the admin-center name-privacy setting even if the run crashes
+  mid-audit (runs without the switch are unchanged — the setting is never
+  restored automatically, since back-to-back runs need it to stay lowered).
+- Generated spreadsheets additionally neutralize fullwidth Unicode variants of
+  formula-starting characters, and per-user rows note when Cloud Licensing
+  subscription data was unavailable during the run.
+- The Notes section gains a short privacy runbook: the whole output folder
+  (including the log file) is customer data, with an engagement-close
+  checklist.
 
 ### v0.9.64 — Advisory wording completed across every deliverable; exec-summary display accuracy
 
