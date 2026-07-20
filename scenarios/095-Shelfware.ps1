@@ -14,11 +14,19 @@
         # blanket -not IsAccountEnabled, which over-suppressed the hold case.
         if (Test-DisabledForRemoval $priorResults) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
-        # Suppress if already flagged for removal by Tier 1
-        if ($priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+        # Suppress if already flagged for removal by Tier 1. Task B6 (closes the PR #99
+        # final-review asymmetry): the four dormancy-family tags (DORMANT/DORMANT_ADMIN/
+        # AUTOMATION_ACCOUNT/NEVER_SIGNED_IN) now go through Test-FullCostRemovalClaimed
+        # instead of a blanket ContainsKey check -- several 030/040 emitters produce
+        # Savings=0 cards under these same tags (e.g. 040's admin AUTOMATION_ACCOUNT
+        # branches), and tag-presence-only matching silently suppressed this scenario's
+        # own genuinely savings-bearing finding with nothing replacing it. NO_ACTIVITY/
+        # BACKGROUND_SYNC/ONBOARDING_WATCH stay blanket ContainsKey checks -- a separate,
+        # deliberate convention (050-NoActivity's own removal claim and the never-signed-in
+        # grace-band watch), untouched by this fix.
+        if ((Test-FullCostRemovalClaimed $priorResults) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+            $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
         $expensiveStandalone = $tenant.SkuData.ExpensiveStandalone
         $results = [System.Collections.Generic.List[Recommendation]]::new()

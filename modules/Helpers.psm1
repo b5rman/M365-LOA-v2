@@ -1036,6 +1036,40 @@ function Test-PbiPremiumCapacitySku {
     return [bool]($SkuPartNumber -match '^(PBI_PREMIUM|BI_AZURE_P|POWER_BI_PREMIUM)')
 }
 
+function Test-PstnDataComplete {
+    <#
+    .SYNOPSIS
+        Task B1 (PR #87 follow-up): single source of truth for whether the tenant's PSTN
+        call-log collection (getPstnCalls, modules/PstnCollection.psm1) is complete for
+        this run -- i.e. the getPstnCalls paging backstop did not trip mid-run.
+    .DESCRIPTION
+        Pure extraction of the completeness expression that had drifted into ~5 duplicated
+        inline copies after PR #87 introduced $Tenant.PstnDataComplete: Test-HasPstnEvidence
+        (this module), 105-TeamsPhone.ps1 (two sites), 106-PstnCallingPlanRightsize.ps1, and
+        250-AudioConfShelfware.ps1. Zero behavior change from the original inline semantics
+        -- an ABSENT PstnDataComplete key (legacy callers, and every fixture predating the
+        flag) is treated as complete.
+
+        Also requires the 'PstnData' AvailableData token itself: a tenant that never
+        collected PSTN data at all (CallRecords.Read.All absent, or the collection failed
+        outright) does not satisfy this helper's "complete" claim either. This means a
+        $false return has two distinct causes -- PSTN data was never collected, or it was
+        collected but truncated -- which this helper alone cannot disambiguate; a caller
+        that needs to tell those two apart (e.g. 180-E5VoiceShelfware's proxy-branch
+        wording) must additionally check for PstnData's own presence in AvailableData.
+    .OUTPUTS
+        [bool] -- $true only when 'PstnData' is present in $Tenant.AvailableData AND the
+        collection's PstnDataComplete flag is not explicitly $false.
+    #>
+    param(
+        [Parameter(Mandatory)][hashtable]$Tenant
+    )
+    $pstnTokenPresent = ($Tenant -and $Tenant.ContainsKey('AvailableData') -and
+                         (@($Tenant.AvailableData) -contains 'PstnData'))
+    if (-not $pstnTokenPresent) { return $false }
+    return ((-not $Tenant.ContainsKey('PstnDataComplete')) -or ($Tenant.PstnDataComplete -eq $true))
+}
+
 function Test-HasPstnEvidence {
     <#
     .SYNOPSIS
@@ -1088,7 +1122,7 @@ function Test-HasPstnEvidence {
         $pstnProfile = $null
         if ($Tenant.PstnCallProfile.ContainsKey($Ctx.UPN)) { $pstnProfile = $Tenant.PstnCallProfile[$Ctx.UPN] }
         $callCount = if ($pstnProfile) { [int]$pstnProfile.Total } else { 0 }
-        $complete = (-not $Tenant.ContainsKey('PstnDataComplete')) -or ($Tenant.PstnDataComplete -eq $true)
+        $complete = Test-PstnDataComplete -Tenant $Tenant
         if ($callCount -gt 0 -or $complete) {
             return @{ Authoritative = $true; HasUsage = ($callCount -gt 0); CallCount = $callCount; Complete = $complete }
         }
@@ -2067,9 +2101,10 @@ function Test-DisabledForRemoval {
 function Test-ExoDataVerified {
     <#
     .SYNOPSIS
-        True when Exchange Online was connected for this run, so EXO-sourced fields
-        (IsLitigationHold, ArchiveStatus, AutoExpandingArchive) reflect real data rather
-        than the "not blocked" defaults UserContext.psm1 assigns when the key is absent.
+        True when Exchange Online was connected for this run AND the mailbox sweep
+        actually populated data, so EXO-sourced fields (IsLitigationHold, ArchiveStatus,
+        AutoExpandingArchive) reflect real data rather than the "not blocked" defaults
+        UserContext.psm1 assigns when the key is absent.
     .DESCRIPTION
         SkuInventory.psm1 populates LkpLitigationHold/LkpArchiveStatus/
         LkpAutoExpandingArchive ONLY inside "if ($exoConnected)" -- on a -SkipEXO run or a
@@ -2082,10 +2117,19 @@ function Test-ExoDataVerified {
         pre-existing inline idiom -- back-compat default $true when the key is absent
         (every $tenant fixture across the test suite that predates this field, and every
         real run before -SkipEXO existed, must keep behaving exactly as before).
+
+        B4a (cubic PR #93 follow-up): ExoConnected alone only proves the connection
+        succeeded, not that the per-mailbox sweep returned anything -- a partial failure
+        (connected, sweep empty) previously still read as "verified." TenantContext now
+        also carries ExoDataPopulated ([bool], stamped by the orchestrator from
+        LkpMailboxType.Count -gt 0). Same absent-key back-compat idiom as ExoConnected
+        itself: a $Tenant without the key (every pre-existing fixture) is unaffected.
     #>
     param($Tenant)
     if ($null -eq $Tenant -or -not $Tenant.ContainsKey('ExoConnected')) { return $true }
-    return [bool]$Tenant.ExoConnected
+    if (-not [bool]$Tenant.ExoConnected) { return $false }
+    if (-not $Tenant.ContainsKey('ExoDataPopulated')) { return $true }
+    return [bool]$Tenant.ExoDataPopulated
 }
 
 function Test-HasMailboxEvidence {
@@ -2134,7 +2178,10 @@ function Get-HoldDisclosure {
     .SYNOPSIS
         Single source of truth for the hold-safety disclosure appended to Tier-1
         full-removal recs (030-NeverSignedIn's flat branch, 040-Dormant's Tier-1
-        sub-tags, 050-NoActivity's flat-removal branch). Returns @{ Suffix; Demote }.
+        sub-tags, 050-NoActivity's flat-removal branch; since PR-4's B3 consolidation
+        also 205-ExchangeKiosk and 155-UnlicensedData's generic branch -- callers may
+        append scenario-specific supplemental sentences alongside the Suffix).
+        Returns @{ Suffix; Demote }.
     .DESCRIPTION
         Deep-review money/hold policy (2026-07-19): for a full-account removal whose
         finding premise (no sign-in / dormancy / no activity) is Graph-measured and
@@ -2246,6 +2293,7 @@ Export-ModuleMember -Function @(
     'Test-IsPremiumSuite',
     'Test-PbiPremiumCapacitySku',
     'Test-HasPstnEvidence',
+    'Test-PstnDataComplete',
     'Get-ComplianceNettingAddon',
     'Get-MailboxQuotaGB',
     'Test-SkuKnown',

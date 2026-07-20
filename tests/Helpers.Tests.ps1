@@ -1210,6 +1210,26 @@ Describe 'Test-ExoDataVerified (RC2 -- shared EXO-connection-state check)' {
     It 'Returns $true for a null tenant (defensive default, matches other Helpers guards)' {
         Test-ExoDataVerified -Tenant $null | Should -BeTrue
     }
+
+    <#
+    B4a (cubic PR #93 follow-up): ExoConnected alone doesn't prove the mailbox sweep
+    actually populated anything -- a run where EXO connected but the sweep returned
+    nothing (partial failure) must not read as verified. ExoDataPopulated is stamped
+    by the orchestrator from LkpMailboxType.Count -gt 0; same absent-key back-compat
+    idiom as ExoConnected itself.
+    #>
+    It 'Returns $true when ExoConnected and ExoDataPopulated are both explicitly $true' {
+        Test-ExoDataVerified -Tenant @{ ExoConnected = $true; ExoDataPopulated = $true } | Should -BeTrue
+    }
+    It 'Returns $false when ExoConnected is $true but ExoDataPopulated is explicitly $false (connected but the mailbox sweep returned nothing)' {
+        Test-ExoDataVerified -Tenant @{ ExoConnected = $true; ExoDataPopulated = $false } | Should -BeFalse
+    }
+    It 'Returns $true when ExoConnected is $true and ExoDataPopulated key is absent (back-compat default for pre-existing fixtures)' {
+        Test-ExoDataVerified -Tenant @{ ExoConnected = $true } | Should -BeTrue
+    }
+    It 'Returns $false when ExoConnected is $false regardless of ExoDataPopulated' {
+        Test-ExoDataVerified -Tenant @{ ExoConnected = $false; ExoDataPopulated = $true } | Should -BeFalse
+    }
 }
 
 Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for Tier-1 hold safety disclosure)' {
@@ -1990,6 +2010,37 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
     }
 }
 
+Describe 'Test-PstnDataComplete (Task B1 -- PR #87 follow-up, consolidates 5 duplicated inline sites)' {
+    # Pure extraction of the completeness expression duplicated across Test-HasPstnEvidence
+    # (this file), 105-TeamsPhone.ps1 (x2), 106-PstnCallingPlanRightsize.ps1, and
+    # 250-AudioConfShelfware.ps1. Zero behavior change from the original inline semantics:
+    # an ABSENT PstnDataComplete key is treated as complete (legacy contract).
+    It 'Returns true when PstnData is available and PstnDataComplete is explicitly true' {
+        $tenant = @{ AvailableData = @('PstnData'); PstnDataComplete = $true }
+        Test-PstnDataComplete -Tenant $tenant | Should -BeTrue
+    }
+
+    It 'Returns false when PstnData is available and PstnDataComplete is explicitly false (truncated)' {
+        $tenant = @{ AvailableData = @('PstnData'); PstnDataComplete = $false }
+        Test-PstnDataComplete -Tenant $tenant | Should -BeFalse
+    }
+
+    It 'Returns true (legacy contract) when PstnData is available and the PstnDataComplete key is absent entirely' {
+        $tenant = @{ AvailableData = @('PstnData') }
+        Test-PstnDataComplete -Tenant $tenant | Should -BeTrue
+    }
+
+    It 'Returns false when the PstnData AvailableData token itself is absent, even if PstnDataComplete is true' {
+        $tenant = @{ AvailableData = @('ActivityData'); PstnDataComplete = $true }
+        Test-PstnDataComplete -Tenant $tenant | Should -BeFalse
+    }
+
+    It 'Returns false when AvailableData itself is entirely absent from the tenant' {
+        $tenant = @{ PstnDataComplete = $true }
+        Test-PstnDataComplete -Tenant $tenant | Should -BeFalse
+    }
+}
+
 Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 1.4)' {
     # The orchestrator's inline tenant-family/arbitrage-seat regexes missed the modern
     # MICROSOFT365_E3/E5 partnumbers, modern M365_BUSINESS_*, and every EEA no-Teams
@@ -2620,5 +2671,87 @@ Describe 'PR-2 Task 18 -- Initialize-SkuData E3Suites completions (DR-020a)' {
         # $hasE3 from it order-dependently -- listing this unpriced add-on as an E3 base
         # created a compliance false-negative and a savings-suppression risk.
         $script:t18Sku.E3Suites | Should -Not -Contain 'Microsoft_365_E3_Extra_Features'
+    }
+}
+
+Describe 'ConvertTo-XlsxSafeRows KEEP-IN-SYNC drift-guard (PR #101 final-review follow-up)' {
+    <#
+    Helpers.psm1's ConvertTo-XlsxSafeRows has a documented KEEP-IN-SYNC duplicate in
+    M365-SummaryXLS.ps1 (that standalone post-processor cannot import Helpers.psm1, same
+    reason ConvertTo-LoaDecimal is duplicated there too). Byte-diffed identical during
+    PR #101's review, but nothing guarded the sync going forward -- a future edit to one
+    copy alone would drift silently. This extracts both function bodies via brace-counting
+    (same idiom as RemediationPlanHtml.Tests.ps1's Get-JsFunction, adapted for PowerShell
+    syntax: single/double-quoted strings and both comment forms are tracked so a brace
+    inside a string or comment is never miscounted; NOTE a limitation, harmless today:
+    here-strings are treated as plain double-quote boundaries, so an unbalanced brace
+    inside a here-string containing an internal quote could miscount -- neither tracked
+    copy uses here-strings; revisit if this extractor is ever reused for one that does),
+    strips comment-only lines and
+    normalizes whitespace (the two copies deliberately carry different comment verbosity --
+    Helpers.psm1 has the full docstring, M365-SummaryXLS.ps1 references it instead), and
+    asserts the remaining logic lines are identical.
+    #>
+    BeforeAll {
+        function script:Get-PsFunctionBody {
+            param([string]$Text, [string]$Name)
+            $start = $Text.IndexOf("function $Name")
+            if ($start -lt 0) { return $null }
+            $braceStart = $Text.IndexOf('{', $start)
+            if ($braceStart -lt 0) { return $null }
+            $depth = 0; $inSingle = $false; $inDouble = $false
+            $inLineComment = $false; $inBlockComment = $false
+            for ($j = $braceStart; $j -lt $Text.Length; $j++) {
+                $c = $Text[$j]
+                $n = if ($j + 1 -lt $Text.Length) { $Text[$j + 1] } else { '' }
+                if ($inLineComment) { if ($c -eq "`n") { $inLineComment = $false }; continue }
+                if ($inBlockComment) { if ($c -eq '#' -and $n -eq '>') { $inBlockComment = $false; $j++ }; continue }
+                if ($inSingle) {
+                    if ($c -eq "'" -and $n -eq "'") { $j++; continue }   # escaped '' in a single-quoted string
+                    if ($c -eq "'") { $inSingle = $false }
+                    continue
+                }
+                if ($inDouble) {
+                    if ($c -eq '`') { $j++; continue }                  # backtick escape in a double-quoted string
+                    if ($c -eq '"') { $inDouble = $false }
+                    continue
+                }
+                if ($c -eq '<' -and $n -eq '#') { $inBlockComment = $true; $j++; continue }
+                if ($c -eq '#') { $inLineComment = $true; continue }
+                if ($c -eq "'") { $inSingle = $true; continue }
+                if ($c -eq '"') { $inDouble = $true; continue }
+                if ($c -eq '{') { $depth++ }
+                elseif ($c -eq '}') {
+                    $depth--
+                    if ($depth -eq 0) { return $Text.Substring($braceStart, $j - $braceStart + 1) }
+                }
+            }
+            return $null
+        }
+        function script:Get-NormalizedPsBody {
+            param([string]$Body)
+            $lines = $Body -split "`r?`n" |
+                ForEach-Object { $_.Trim() } |
+                Where-Object { $_ -and -not $_.StartsWith('#') }
+            return ($lines -join "`n")
+        }
+        $script:helpersXlsxText = Get-Content -Raw "$PSScriptRoot\..\modules\Helpers.psm1"
+        $script:summaryXlsxText = Get-Content -Raw "$PSScriptRoot\..\M365-SummaryXLS.ps1"
+    }
+
+    It 'ConvertTo-XlsxSafeRows is extractable from both files' {
+        $a = Get-PsFunctionBody -Text $script:helpersXlsxText -Name 'ConvertTo-XlsxSafeRows'
+        $b = Get-PsFunctionBody -Text $script:summaryXlsxText -Name 'ConvertTo-XlsxSafeRows'
+        $a | Should -Not -BeNullOrEmpty -Because 'ConvertTo-XlsxSafeRows must be extractable from Helpers.psm1'
+        $b | Should -Not -BeNullOrEmpty -Because 'ConvertTo-XlsxSafeRows must be extractable from M365-SummaryXLS.ps1'
+    }
+
+    It 'ConvertTo-XlsxSafeRows logic (comments stripped, whitespace normalized) is identical between Helpers.psm1 and M365-SummaryXLS.ps1' {
+        $a = Get-PsFunctionBody -Text $script:helpersXlsxText -Name 'ConvertTo-XlsxSafeRows'
+        $b = Get-PsFunctionBody -Text $script:summaryXlsxText -Name 'ConvertTo-XlsxSafeRows'
+        $normA = Get-NormalizedPsBody -Body $a
+        $normB = Get-NormalizedPsBody -Body $b
+        $normA | Should -Not -BeNullOrEmpty
+        $normA | Should -BeExactly $normB -Because 'ConvertTo-XlsxSafeRows is a documented KEEP-IN-SYNC copy (PR #101) between Helpers.psm1 and M365-SummaryXLS.ps1 and has drifted'
     }
 }

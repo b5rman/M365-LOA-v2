@@ -111,7 +111,7 @@
                     # Savings stays 0 rather than asserting the delta as a confirmed figure. The
                     # euro amount stays in prose as a conditional, matching the house pattern for
                     # a genuinely unverifiable blocker (e.g. 215-WindowsLicenseWaste's RC1 fix).
-                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online was not connected) -- confirm neither applies before downgrading. If clear, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) would free approximately $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote"
+                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online data was not collected this run) -- confirm neither applies before downgrading. If clear, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) would free approximately $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote"
                     $rec.Savings = 0
                     $exoConfidence = 'Review'
                 }

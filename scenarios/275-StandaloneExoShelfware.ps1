@@ -93,6 +93,21 @@
             $priceGuardNote = " A savings figure is unavailable because $exoName is not in the current price list."
         }
 
+        # Task B3 parity review (2026-07-20): NOT consolidated onto the shared
+        # Get-HoldDisclosure helper. Two behavioral divergences from the helper's
+        # contract, both load-bearing here: (1) this note fires unconditionally on
+        # `-not $exoVerified` with NO Test-HasMailboxEvidence gate -- unlike the helper,
+        # which stays silent for an unverified-EXO account with no mailbox evidence at
+        # all. This scenario's own SkuList gate already requires a standalone
+        # EXCHANGESTANDARD/EXCHANGEENTERPRISE SKU to reach this point, so a mailbox is
+        # always structurally implied even on fixtures that leave EffectiveSkuSet/
+        # MailboxSizeMB unset (a real test in this file's own Describe block exercises
+        # exactly that shape and expects the disclosure to still fire); gating on the
+        # helper's Test-HasMailboxEvidence check would silently suppress it there. (2)
+        # this block also demotes Tier (1->2) alongside Confidence on an unverified EXO
+        # connection, which the helper's contract never does (030/040/050/205/155 all
+        # leave Tier untouched) -- a real Tier/Confidence divergence, not a wording-only
+        # one, so this site stays local per the task's explicit rule.
         # DR-002: on a -SkipEXO/failed-EXO run, IsLitigationHold/ArchiveStatus/HasArchiveMailbox
         # silently read as "not blocked" (UserContext.psm1 defaults), not "unmeasured". The
         # zero-email-activity premise is Graph-measured and independent of EXO, so the savings

@@ -247,6 +247,19 @@
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
 
+        # Task B3 parity review (2026-07-20): NOT consolidated onto the shared
+        # Get-HoldDisclosure helper. Two structural reasons: (1) a CONFIRMED hold here is
+        # never disclosed via a CAUTION+demote suffix at all -- it silently reroutes the
+        # recommendation TARGET from Plan 1 to Plan 2 ($plan2Why/$needsPlan2 above), an
+        # entirely different mechanism than the helper's append-a-caution-sentence
+        # contract; (2) the unverified-EXO note below is NOT a single fixed sentence --
+        # it has four wording variants driven by this scenario's own savings math
+        # (whether the confident branch booked a figure, whether a Plan 2 price exists,
+        # whether the Plan 2 alternative would actually be worthwhile), none of which the
+        # helper's generic text can express. Reusing the helper here would either lose the
+        # figure-comparison content or require re-deriving it locally regardless, so the
+        # bespoke logic stays.
+        #
         # DR-014 (deep-review Task 6): the Plan 1/Plan 2 routing above (:154-161) assumed
         # IsLitigationHold/HasArchiveMailbox/ArchiveStatus are all confirmed-clear -- on a run
         # where Exchange Online was not connected, UserContext.psm1 defaults those fields to

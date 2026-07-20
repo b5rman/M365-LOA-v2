@@ -7392,6 +7392,26 @@ Describe 'RC6 -- 180-E5VoiceShelfware PSTN evidence + confidence demotion (ord 6
         $results.Count | Should -Be 1
         $results[0].Confidence | Should -Be 'Review'
         $results[0].Text | Should -Match 'verify'
+        # Task B2: PSTN data was never collected here (no PstnData AvailableData token) --
+        # the "not available" wording must stay, and must NOT be confused with the
+        # collected-but-truncated wording pinned in the sibling test below.
+        $results[0].Text | Should -Match 'PSTN call records were not available'
+        $results[0].Text | Should -Not -Match 'collected but incomplete'
+    }
+
+    It 'Task B2: distinguishes a collected-but-truncated PSTN log from a never-collected one in the verify note' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.TeamsCalls = 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.PstnDataComplete = $false
+        $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Text | Should -Match ([regex]::Escape('PSTN call records were collected but incomplete for this run; this finding falls back to the Teams VoIP/video call count as a proxy -- verify actual dial-in conferencing usage before switching.'))
+        $results[0].Text | Should -Not -Match 'PSTN call records were not available'
     }
 
     It 'Never claims "voice specifically is unused" from meeting/chat counts alone (ord 62)' {
@@ -10854,7 +10874,11 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk EXO-unverified honesty (deep-
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -BeLike '*NOTE*'
-        $rec.Text | Should -BeLike '*litigation hold and archive status could not be verified*'
+        # Task B3: wording now sourced from the shared Get-HoldDisclosure helper (hold
+        # clause) plus a supplemental archive-specific sentence this scenario appends
+        # alongside it (the helper covers hold only, not archive).
+        $rec.Text | Should -BeLike '*litigation hold status could not be verified*'
+        $rec.Text | Should -BeLike '*Archive status also could not be verified*'
         $rec.Text | Should -BeLike '*supports neither holds nor archives*'
         $rec.Savings | Should -BeGreaterThan 0
     }
@@ -10866,7 +10890,7 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk EXO-unverified honesty (deep-
         $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Medium'
-        $rec.Text | Should -Not -BeLike '*litigation hold and archive status could not be verified*'
+        $rec.Text | Should -Not -BeLike '*litigation hold status could not be verified*'
     }
 
     It 'Also demotes when EmailAppUsageData is missing AND Exchange Online was not connected (both hedges compose, Savings stays zeroed by the client-usage gap)' {
@@ -10878,7 +10902,7 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk EXO-unverified honesty (deep-
         $rec = $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -BeLike '*litigation hold and archive status could not be verified*'
+        $rec.Text | Should -BeLike '*litigation hold status could not be verified*'
         $rec.Savings | Should -Be 0
     }
 
@@ -10995,6 +11019,25 @@ Describe 'Scenario evaluation -- 275-StandaloneExoShelfware (deep-review money h
         $ctx.EmailTotal = 0
         $tenant = New-TestTenantContext
         $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+        $exoAnnual = [math]::Round((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') * 12, 2)
+        $rec.Savings | Should -Be $exoAnnual -Because 'the zero-email-activity premise is Graph-measured, independent of EXO -- keep the savings, only demote confidence'
+        $rec.Text | Should -BeLike '*could not be verified*'
+    }
+
+    It 'Renders the unverified NOTE wording, not the confident-verified wording, when EXO connected but the mailbox sweep returned nothing (B4a: ExoDataPopulated=$false)' {
+        # A connected-but-empty mailbox sweep is a distinct failure mode from
+        # -SkipEXO/never-connected -- ExoConnected alone must not read as "verified."
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.EmailTotal = 0
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true
+        $tenant.ExoDataPopulated = $false
         $results = Invoke-Scenarios -Scenarios @($script:s275dr) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
         $rec | Should -Not -BeNullOrEmpty
@@ -11673,7 +11716,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData EXO-unverified honesty (deep
         $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -BeLike '*NOTE: litigation hold status could not be verified this run*'
+        $rec.Text | Should -BeLike '*litigation hold status could not be verified*'  # Task B3: wording now sourced from Get-HoldDisclosure
         $rec.Text | Should -BeLike '*must not be treated as freely convertible*'
         $rec.Savings | Should -Be 0
         # cubic round-1 (2026-07-19): an unverified hold is a safety-check gap on this
@@ -11696,7 +11739,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData EXO-unverified honesty (deep
         $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -BeLike '*NOTE: litigation hold status could not be verified this run*'
+        $rec.Text | Should -BeLike '*litigation hold status could not be verified*'  # Task B3: wording now sourced from Get-HoldDisclosure
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
     }
@@ -13658,7 +13701,15 @@ Describe 'Scenario evaluation -- 050-NoActivity EXO-unverified honesty (deep-rev
         $rec.Savings | Should -Be $ctx.AnnualCost
     }
 
-    It 'Keeps the existing litigation-hold wording (not the new NOTE text) when IsLitigationHold is true even though Exchange Online was not connected -- hold-true handling takes priority' {
+    It 'Renders the EXO-unverified NOTE (not the hold-CAUTION text) when both IsLitigationHold and EXO-unverified are true in the same run -- Task B3: migrated onto Get-HoldDisclosure, which checks the unverified-EXO state first (matching 030/040), Confidence/Savings unaffected either way' {
+        # Pre-Task-B3, this scenario's own inline check tested IsLitigationHold before the
+        # unverified-EXO note, so hold-true wording won this combination. Get-HoldDisclosure
+        # (the shared helper 030/040 already use) checks the unverified-EXO state FIRST by
+        # design ("wins over whatever IsLitigationHold happens to hold" -- see its docstring),
+        # since on a real run IsLitigationHold can only ever be genuinely true when Exchange
+        # Online WAS connected -- this combination is synthetic/unreachable in production.
+        # Confidence and Savings are identical under either priority order (both demote /
+        # both keep the full annual cost); only the disclosed sentence differs.
         $ctx = New-B4FlatRemovalContext
         $ctx.IsLitigationHold = $true
         $tenant = New-TestTenantContext
@@ -13667,8 +13718,8 @@ Describe 'Scenario evaluation -- 050-NoActivity EXO-unverified honesty (deep-rev
         $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'litigation hold.*30-day grace period'
-        $rec.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+        $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+        $rec.Text | Should -Not -Match 'litigation hold.*30-day grace period'
         $rec.Savings | Should -Be $ctx.AnnualCost
     }
 
@@ -21035,5 +21086,149 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             $result = & $script:d2s150.Evaluate $f.Ctx @{ 'NO_ACTIVITY' = @($priorRec) } $f.Tenant
             $result | Should -BeNullOrEmpty
         }
+    }
+}
+
+# ============================================================
+# Task B6 (PR #99 final-review follow-up): 085-SuiteInversion and
+# 095-Shelfware still carried the OLD blanket ContainsKey deference for
+# the four dormancy-family tags (DORMANT/DORMANT_ADMIN/AUTOMATION_ACCOUNT/
+# NEVER_SIGNED_IN) after 966d569/Task D2 made Test-FullCostRemovalClaimed
+# savings-aware for every other consumer (070/100/150/175/210/230/232/240).
+# Net effect before this fix: a Savings=0 admin dormancy card (e.g. 040's
+# admin AUTOMATION_ACCOUNT branches) silently suppressed a genuine
+# downstream 085/095 finding with nothing replacing it -- the exact
+# over-suppression class Task D2 closed for the other 7 scenarios. The
+# swap is surgical: ONLY the four dormancy tags move onto the helper;
+# NO_ACTIVITY/BACKGROUND_SYNC/ONBOARDING_WATCH stay blanket ContainsKey
+# checks, a separate deliberate convention, untouched.
+# ============================================================
+Describe 'Task B6 -- 085/095 dormancy deference is savings-aware (closes the PR #99 asymmetry)' {
+    BeforeAll {
+        $script:b6s085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $script:b6s095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:b6Tenant = New-TestTenantContext
+
+        function script:New-B6Suite085Fixture {
+            $ctx = New-BaseUserContext
+            # SPE_E3 (39.67) + POWER_BI_PRO (12.10) + INFORMATION_PROTECTION_COMPLIANCE
+            # (10.40) = 62.17 > SPE_E5 (61.04) => savings-bearing SUITE_INVERSION. Same
+            # fixture as the pinned 085-extended 'Batch 2b' test (:8717-8728), minus EMS.
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE')
+            return $ctx
+        }
+
+        function script:New-B6Shelf095Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT')
+            return $ctx
+        }
+
+        function script:New-B6AdminAutomationPrior {
+            # Exactly 040-Dormant's admin AUTOMATION_ACCOUNT branch shape: Savings=0,
+            # Tier=2, Confidence=Review -- the real trigger this task closes.
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'AUTOMATION_ACCOUNT'; $rec.Savings = 0; $rec.Tier = 2; $rec.Confidence = 'Review'
+            return $rec
+        }
+    }
+
+    Context '085-SuiteInversion: the four dormancy tags now go through Test-FullCostRemovalClaimed' {
+        It 'Fires SUITE_INVERSION with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $ctx = New-B6Suite085Fixture
+            $results = Invoke-Scenarios -Scenarios @($script:b6s085) -Context $ctx -TenantContext $script:b6Tenant
+            ($results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'FIRES SUITE_INVERSION (does not defer) on a Savings=0 AUTOMATION_ACCOUNT prior -- the real 040 admin-branch shape. Tag presence alone must not silently suppress a real Tier-2 finding (this is the bug)' {
+            $ctx = New-B6Suite085Fixture
+            $priorRec = New-B6AdminAutomationPrior
+            $result = & $script:b6s085.Evaluate $ctx @{ 'AUTOMATION_ACCOUNT' = @($priorRec) } $script:b6Tenant
+            ($result | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Control: still DEFERS when the prior DORMANT rec books real Savings -gt 0 (unchanged behavior for a genuine full-cost removal)' {
+            $ctx = New-B6Suite085Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'DORMANT'; $priorRec.Savings = 500; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
+            $result = & $script:b6s085.Evaluate $ctx @{ 'DORMANT' = @($priorRec) } $script:b6Tenant
+            $result | Should -BeNullOrEmpty
+        }
+
+        It 'Untouched blanket tag: NO_ACTIVITY presence alone (even at Savings=0) still suppresses -- deliberately not swapped onto the helper' {
+            $ctx = New-B6Suite085Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'NO_ACTIVITY'; $priorRec.Savings = 0; $priorRec.Tier = 1; $priorRec.Confidence = 'Review'
+            $result = & $script:b6s085.Evaluate $ctx @{ 'NO_ACTIVITY' = @($priorRec) } $script:b6Tenant
+            $result | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '095-Shelfware: the four dormancy tags now go through Test-FullCostRemovalClaimed' {
+        It 'Fires INACTIVE_ADDON with no prior results (control -- proves the would-otherwise-fire premise)' {
+            $ctx = New-B6Shelf095Fixture
+            $results = Invoke-Scenarios -Scenarios @($script:b6s095) -Context $ctx -TenantContext $script:b6Tenant
+            ($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'FIRES INACTIVE_ADDON (does not defer) on a Savings=0 AUTOMATION_ACCOUNT prior -- the real 040 admin-branch shape. Tag presence alone must not silently suppress a real Tier-2 finding (this is the bug)' {
+            $ctx = New-B6Shelf095Fixture
+            $priorRec = New-B6AdminAutomationPrior
+            $result = & $script:b6s095.Evaluate $ctx @{ 'AUTOMATION_ACCOUNT' = @($priorRec) } $script:b6Tenant
+            ($result | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Control: still DEFERS when the prior NEVER_SIGNED_IN rec books real Savings -gt 0 (unchanged behavior for a genuine full-cost removal)' {
+            $ctx = New-B6Shelf095Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'NEVER_SIGNED_IN'; $priorRec.Savings = 500; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
+            $result = & $script:b6s095.Evaluate $ctx @{ 'NEVER_SIGNED_IN' = @($priorRec) } $script:b6Tenant
+            $result | Should -BeNullOrEmpty
+        }
+
+        It 'Untouched blanket tag: ONBOARDING_WATCH presence alone (even at Savings=0) still suppresses -- deliberately not swapped onto the helper' {
+            $ctx = New-B6Shelf095Fixture
+            $priorRec = [Recommendation]::new()
+            $priorRec.Tag = 'ONBOARDING_WATCH'; $priorRec.Savings = 0; $priorRec.Tier = 1; $priorRec.Confidence = 'Review'
+            $result = & $script:b6s095.Evaluate $ctx @{ 'ONBOARDING_WATCH' = @($priorRec) } $script:b6Tenant
+            $result | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Single-claimant chain: 085 now fires under a Savings=0 dormancy prior and absorbs Power BI Pro into SUITE_INVERSION; 095 must still defer on that SKU SKU-precisely rather than double-booking it as INACTIVE_ADDON shelfware' {
+        It 'On a Savings=0 AUTOMATION_ACCOUNT stack where BOTH 085 and 095 now evaluate, each euro is attributed exactly once' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $stubAutomationAccount = @{
+                Tag = 'AUTOMATION_ACCOUNT'; Category = 'Stub AUTOMATION_ACCOUNT'; Tier = 2; Confidence = 'Review'; Priority = 1; DependsOn = @()
+                Evaluate = {
+                    param($ctx, $pr, $tenant)
+                    $r = [Recommendation]::new(); $r.Tag = 'AUTOMATION_ACCOUNT'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'
+                    return $r
+                }
+            }
+            $results = Invoke-Scenarios -Scenarios @($stubAutomationAccount, $script:b6s085, $script:b6s095) -Context $ctx -TenantContext $script:b6Tenant
+
+            $suiteRec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+            $suiteRec | Should -Not -BeNullOrEmpty -Because '085 must actually fire for this test to prove anything about the chain'
+            $suiteRec.Metadata.FlaggedSkus | Should -Contain 'POWER_BI_PRO'
+
+            $shelfRecs = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            ($shelfRecs | Where-Object { $_.Text -match 'Power BI' }) | Should -BeNullOrEmpty -Because '095 must defer SKU-precisely on POWER_BI_PRO once 085 claimed it via Metadata.FlaggedSkus'
+        }
+    }
+}
+
+Describe 'PR-4 final-review guard -- no rendered string claims "Exchange Online was not connected" as the unverified cause' {
+    # After Test-ExoDataVerified went depth-aware (B4a: connected-but-empty mailbox sweep
+    # also reads unverified), the parenthetical "(Exchange Online was not connected)" is a
+    # FALSE provenance claim on that partial-failure path. Five scenarios carried it
+    # (050/120/130/190/255, fixed on this branch); this pin keeps the class closed.
+    # Comments may still describe the not-connected case in prose -- the guard targets the
+    # exact parenthetical form used in rendered rec text.
+    It 'No scenario file carries the "(Exchange Online was not connected)" parenthetical' {
+        $hits = Select-String -Path (Join-Path $PSScriptRoot '..\scenarios\*.ps1') -Pattern '\(Exchange Online was not connected\)' -SimpleMatch:$false
+        @($hits | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) | Should -BeNullOrEmpty -Because 'use the cause-neutral "(Exchange Online data was not collected this run)" -- the not-connected claim is false on a connected-but-empty-sweep run'
     }
 }

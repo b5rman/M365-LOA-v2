@@ -224,8 +224,16 @@
                         $noActCompNote = " Note: user is covered by $($compParts -join ' and ') - $addonPrices add-ons are required for compliance."
                     }
                     $netSave = [math]::Round(($ctx.MonthlyCost - $e1Price - $compAddon) * 12, 2)
+                    # Task B3 parity review (2026-07-20): NOT consolidated onto the shared
+                    # Get-HoldDisclosure helper -- this E1-downgrade sub-path ZEROES Savings
+                    # on an unverified EXO connection (RC2/finding #43 twin, below), unlike
+                    # the helper's "Savings stays, only Confidence demotes" contract. The
+                    # confirmed-hold state is also structurally impossible to reach here
+                    # (a true $e1Blocked already routed it to the "not viable" branch above),
+                    # so this note only ever carries the unverified-EXO half of the pattern.
+                    # Behavioral divergence, not a wording-only difference -- stays local.
                     $holdUnverifiedNote = if (-not $exoDataVerified050) {
-                        " Litigation hold status could not be verified this run (Exchange Online was not connected) -- confirm the mailbox is not on hold before downgrading."
+                        " Litigation hold status could not be verified this run (Exchange Online data was not collected this run) -- confirm the mailbox is not on hold before downgrading."
                     } else { "" }
                     if ($netSave -gt 0) {
                         if ($exoDataVerified050) {
@@ -260,32 +268,42 @@
             # conversion), only once the hold lifts or the account later becomes a genuine
             # offboarding candidate. See the DESIGN NOTE in 010-DisabledAccount.ps1's
             # litigation-hold block for the full rationale.
-            # Deep-review Task 5 (DR-004b): the hold-true wording above is unchanged --
-            # this is a confirmed positive, not an unmeasured gap. When Exchange Online
-            # was NOT connected this run, IsLitigationHold defaults to false (the "not
-            # blocked" default UserContext.psm1 assigns, not a confirmed clean read) --
-            # that unmeasured state is a safety-check gap on this branch's Graph-measured
-            # no-activity premise, so Savings stays and Confidence demotes to Review with
-            # a disclosure, mirroring 030/040's identical money/hold policy. The hold-true
-            # branch takes priority when both happen to be true (e.g. a hold confirmed via
-            # a different source even though this run's EXO connection failed).
-            # Adversarial review item 3 (2026-07-19): the unverified-EXO branch below is now
-            # additionally gated on Test-HasMailboxEvidence -- a hold question is meaningless
-            # for an account with no mailbox evidence at all (e.g. an identity-only Entra P1
-            # holder that fell through to this flat branch), so the disclosure and its
-            # Confidence demotion must not fire there.
-            $holdNoteEligible050 = (-not $exoDataVerified050 -and (Test-HasMailboxEvidence -Ctx $ctx))
-            $holdWarning = ""
-            if ($ctx.IsLitigationHold) {
-                $holdWarning = " Note: this mailbox is on litigation hold -- removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted, and the account remains enabled so it does not qualify for Inactive Mailbox conversion. Review hold requirements and obtain legal/records-owner approval before proceeding."
-            } elseif ($holdNoteEligible050) {
-                $holdWarning = " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account. Confirm no hold applies before removing the license."
+            # Deep-review Task 5 (DR-004b), migrated onto the shared Get-HoldDisclosure
+            # helper (Task B3, PR #93 tracked follow-up, 2026-07-20): identical
+            # money/hold policy to 030/040 -- Savings stays at full AnnualCost,
+            # Confidence demotes to Review on a confirmed hold or an unverified EXO
+            # connection, and the disclosure text is the same single source of truth
+            # (internally gated on Test-HasMailboxEvidence for the unverified state, so
+            # a hold question stays meaningless-and-silent for an identity-only holder
+            # that fell through to this flat branch).
+            # WORDING/PRIORITY NOTE: the pre-consolidation inline code checked
+            # IsLitigationHold BEFORE the unverified-EXO note (hold-true always won when
+            # both happened to be true). Get-HoldDisclosure's own contract checks the
+            # unverified-EXO state FIRST ("wins over whatever IsLitigationHold happens to
+            # hold" -- see its docstring), matching 030/040's already-established
+            # priority. The two orders only disagree in the synthetic combination
+            # IsLitigationHold=true AND Exchange Online not connected in the SAME run --
+            # a combination that cannot occur on real data (the litigation-hold field is
+            # only ever populated when Exchange Online *was* connected), and Confidence/
+            # Savings are identical either way (both demote/keep). Adopting the helper's
+            # order here removes a needless inconsistency between this scenario and
+            # 030/040 for that unreachable-in-production case.
+            $hold050 = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+            # The confirmed-hold CAUTION text carries an extra scenario-specific fact the
+            # helper's generic wording doesn't: this account stays ENABLED (not deleted),
+            # so an Inactive Mailbox conversion is not available the way it would be for
+            # 010-DisabledAccount's disabled-account population -- kept as a supplemental
+            # clause per the judgment rule to preserve information content on consolidation.
+            $holdWarning = if ($ctx.IsLitigationHold) {
+                "$($hold050.Suffix) Consider obtaining legal/records-owner approval before proceeding. Because the account remains enabled, an Inactive Mailbox conversion is not available until it is later disabled or deleted."
+            } else {
+                $hold050.Suffix
             }
             $rec = [Recommendation]::new()
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
             $rec.Text = "No M365 workload activity detected in report period. The license may be a candidate for removal or reassignment.$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Savings = $ctx.AnnualCost
-            $rec.Confidence = if ($ctx.IsLitigationHold -or $holdNoteEligible050) { 'Review' } elseif ($powerPlatNote -or $copilotNote) { 'Review' } else { 'High' }
+            $rec.Confidence = if ($hold050.Demote) { 'Review' } elseif ($powerPlatNote -or $copilotNote) { 'Review' } else { 'High' }
             $rec.Tier = 1
             $results.Add($rec)
         }
@@ -306,6 +324,22 @@
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 51200) { $coldDetails += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             $rec2 = [Recommendation]::new()
             $rec2.Tag = 'COLD_STORAGE'; $rec2.Category = 'No Activity'
+            # Task B3 parity review (2026-07-20): NOT consolidated onto Get-HoldDisclosure.
+            # This is always a zero-savings/informational finding (Savings is set to zero
+            # below regardless of hold state), so the helper's "Savings stays vs zeroes"
+            # distinction is moot here -- but the two branches below give GENUINELY
+            # DIFFERENT ACTION ADVICE (confirmed hold: do not convert/remove, only
+            # consider the independent OneDrive migration; no hold: convert the
+            # mailbox and remove the license), not a shared
+            # base sentence plus an appended caveat. Reusing the helper's Suffix text would
+            # either lose that distinction or require re-deriving the advice split locally
+            # anyway, so the bespoke two-branch structure stays. Confidence outcome happens
+            # to already match Get-HoldDisclosure's Demote logic (both check IsLitigationHold
+            # first, then the unverified-EXO/Test-HasMailboxEvidence combination below) --
+            # kept as parallel, independently-reasoned logic rather than a shared call, so
+            # this branch's hold-true-first priority (matching its own historical behavior)
+            # does not have to track the flat-removal branch's now-helper-driven
+            # unverified-EXO-first priority for the same synthetic edge case.
             if ($ctx.IsLitigationHold) {
                 $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). This mailbox is on litigation hold -- the license cannot be safely removed while the hold is active (removing it does not lift the hold and may leave the account in an inconsistent state); review the hold before any change. Migrating OneDrive content to a SharePoint Archive site may still be worth considering independently of the hold."
                 $rec2.Confidence = 'Review'
