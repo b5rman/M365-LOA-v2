@@ -226,12 +226,15 @@ function Build-ExecutiveSummary {
     # license -- it has its own "License Assignment Errors" row in the Admin section.
     & $addRow "Tier 1" "Duplicate Licenses (standalone included in suite)" (& $tagCount @('DUPLICATE','DUPLICATE_REVIEW','OVERLAPPING')) ((& $catSavings "Duplicate Coverage") + (& $catSavings "Overlapping License")) ""
     & $addRow "Tier 1" "Exchange Shelfware (standalone EXO, zero email)" (& $tagCount @('EXO_SHELFWARE')) (& $catSavings "Exchange Shelfware") ""
-    # Finding #14 (2026-07-20): 'Teams Standalone Shelfware' (091, Tier=1 in its own
-    # scenario -- fires only when the standalone Teams SKU is the user's SOLE paid SKU,
-    # PR #93) had no named display row anywhere and was absent from the $tier1Savings
-    # inclusion list below, so its euros landed anonymously in TIER 2 SUBTOTAL despite
-    # the rec's own Tier=1. Now has its own row, matching every sibling Tier-1 category.
-    & $addRow "Tier 1" "Teams Standalone Shelfware (standalone Teams SKU, sole paid license, zero activity)" (& $tagCount @('TEAMS_STANDALONE_SHELFWARE')) (& $catSavings "Teams Standalone Shelfware") ""
+    # Finding #14 (2026-07-20): 'Teams Standalone Shelfware' (091 -- Tier=1 in its
+    # full-reclaim branch, which fires only when the standalone Teams SKU is the user's
+    # SOLE paid SKU, PR #93; co-holder branches emit Tier 2 with partial savings under
+    # the SAME category, and like every sibling row here the partition is by primary
+    # CATEGORY, not per-rec Tier) had no named display row anywhere and was absent from
+    # the $tier1Savings inclusion list below, so its euros landed anonymously in TIER 2
+    # SUBTOTAL despite the rec's own Tier=1. Now has its own row, matching every
+    # sibling Tier-1 category.
+    & $addRow "Tier 1" "Teams Standalone Shelfware (standalone Teams SKU with no measured Teams usage)" (& $tagCount @('TEAMS_STANDALONE_SHELFWARE')) (& $catSavings "Teams Standalone Shelfware") ""
 
     # Note: "Copilot At Risk" is intentionally excluded from the Tier 1 subtotal.
     # It is advisory only (savings=0 by design), matching v0.7 behavior.
