@@ -32,7 +32,7 @@
                 $nhType = "Shared Mailbox"
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'TEAMS_PHONE_RIGHTSIZE'
-                $rec.Text = "$nhType has Teams Phone ($([char]0x20AC)$($mcoevPrice.ToString('N2'))/mo) but non-human accounts only need Teams Shared Space ($([char]0x20AC)$($sharedPrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($phoneSaving.ToString('N2'))/mo ($([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr)."
+                $rec.Text = "$nhType has Teams Phone ($([char]0x20AC)$($mcoevPrice.ToString('N2'))/mo) but non-human accounts only need Teams Shared Devices ($([char]0x20AC)$($sharedPrice.ToString('N2'))/mo). Savings: $([char]0x20AC)$($phoneSaving.ToString('N2'))/mo ($([char]0x20AC)$($phoneAnnual.ToString('N2'))/yr)."
                 $rec.Savings = $phoneAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }

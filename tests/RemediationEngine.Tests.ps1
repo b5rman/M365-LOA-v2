@@ -57,6 +57,18 @@ Describe 'RemediationActions.json schema' {
         $mbxPrereq[0] | Should -Not -Match '50 GB' -Because 'Business Premium is 100 GB since the summer 2026 packaging update'
         $mbxPrereq[0] | Should -Match '(90|100) GB'
     }
+
+    It 'CALLING_PLAN_SHELFWARE prerequisite names the real PSTN signal, not Teams calls' {
+        # 105-TeamsPhone.ps1's CALLING_PLAN_SHELFWARE has two evidence bases: the
+        # authoritative one confirms zero PSTN calls via getPstnCalls, the fallback
+        # (used only when the PSTN call log is unavailable) is an explicitly
+        # unverified proxy off Teams VoIP/video calls -- neither is "Teams calls
+        # confirmed", so the old prerequisite text misnamed the signal under both.
+        $cps = ($script:raw.Actions.PSObject.Properties | Where-Object { $_.Name -eq 'CALLING_PLAN_SHELFWARE' }).Value
+        $cps.Prerequisites[0] | Should -Match 'Zero PSTN calls confirmed'
+        $cps.Prerequisites[0] | Should -Match 'unverified fallback proxy'
+        $cps.Prerequisites[0] | Should -Not -Match '^Zero Teams calls confirmed'
+    }
 }
 
 Describe 'Import-RemediationActions' {
