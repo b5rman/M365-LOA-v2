@@ -83,7 +83,7 @@
         # SKU's own bundled SharePoint component.
         $spAttributionNote = if (-not $bundledActive -and $ctx.SPTotal -gt 0 -and $hasIndependentSpCoverage) {
             $spSkuNames = ($independentSpSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
-            ". Note: this account also shows SharePoint activity, but it is attributable to the co-held $spSkuNames license, which independently provides SharePoint access -- not to this SKU's own bundled SharePoint."
+            " Note: this account also shows SharePoint activity, but it is attributable to the co-held $spSkuNames license, which independently provides SharePoint access -- not to this SKU's own bundled SharePoint."
         } else { "" }
 
         # Deliberate asymmetry (bonus 2/3, deep-review 2026-07-19): unlike most Tier-1 removal
@@ -105,7 +105,7 @@
             } else {
                 "Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive"
             }
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, and no use of the bundled $idleWorkloadsList either. Reclaiming this license may be worth considering. Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2'))$spAttributionNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, and no use of the bundled $idleWorkloadsList either. Reclaiming this license may be worth considering. Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2')).$spAttributionNote"
             $rec.Savings = $tsAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 1
 
             # DR-001 (deep-review 2026-07-19, mirrors 275-StandaloneExoShelfware's identical

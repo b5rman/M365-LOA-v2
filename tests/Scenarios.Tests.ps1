@@ -22006,6 +22006,7 @@ Describe 'v0.9.71 -- sentence-boundary periods before appended evidence notes (r
         $script:sbp040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
         $script:sbp070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
         $script:sbp091 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $script:sbp095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
         $script:sbp135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
         $script:sbpTenant = New-TestTenantContext
     }
@@ -22090,6 +22091,41 @@ Describe 'v0.9.71 -- sentence-boundary periods before appended evidence notes (r
         $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match '\. Note: this mailbox is'
+        $rec.Text | Should -Not -Match '\.\.'
+    }
+
+    # Review addition (PR-7 completeness): the reclaim branch appends
+    # " This assessment covers only ..." after the savings figure when the user
+    # holds another paid SKU. When the SharePoint-attribution note is ABSENT (the
+    # common case), that append landed directly after the euro figure with no
+    # terminating period and merged into the same bullet. The euro figure now
+    # carries the terminator so the append starts its own sentence.
+    It '091-TeamsStandaloneShelfware: co-held-SKU disclosure starts its own sentence after the savings figure (no attribution note)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_Teams_Enterprise_New', 'SHAREPOINTSTANDARD')
+        $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:sbp091) -Context $ctx -TenantContext $script:sbpTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'This assessment covers only the standalone Teams license'
+        $rec.Text | Should -Match '\. This assessment covers only the standalone Teams license'
+        $rec.Text | Should -Not -Match '\.\.'
+    }
+
+    # Review addition (PR-7 completeness): the 095 activations-verifiable branch
+    # ends its base text at "Annual cost: EUR<N2>" and then appends
+    # " The user already holds ..." when the downgrade target is co-held. Without
+    # a terminating period on the cost figure the append merged into the same
+    # bullet; the cost figure now carries the terminator.
+    It '095-Shelfware: already-holds-target note starts its own sentence after the cost figure' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'PROJECTPROFESSIONAL', 'PROJECT_P1')
+        $results = Invoke-Scenarios -Scenarios @($script:sbp095) -Context $ctx -TenantContext $script:sbpTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and (([string[]]$_.Metadata['FlaggedSkus']) -contains 'PROJECTPROFESSIONAL') }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'The user already holds'
+        $rec.Text | Should -Match '\. The user already holds'
         $rec.Text | Should -Not -Match '\.\.'
     }
 }
