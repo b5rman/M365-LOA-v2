@@ -83,7 +83,7 @@
         # SKU's own bundled SharePoint component.
         $spAttributionNote = if (-not $bundledActive -and $ctx.SPTotal -gt 0 -and $hasIndependentSpCoverage) {
             $spSkuNames = ($independentSpSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
-            " Note: this account also shows SharePoint activity, but it is attributable to the co-held $spSkuNames license, which independently provides SharePoint access -- not to this SKU's own bundled SharePoint."
+            ". Note: this account also shows SharePoint activity, but it is attributable to the co-held $spSkuNames license, which independently provides SharePoint access -- not to this SKU's own bundled SharePoint."
         } else { "" }
 
         # Deliberate asymmetry (bonus 2/3, deep-review 2026-07-19): unlike most Tier-1 removal

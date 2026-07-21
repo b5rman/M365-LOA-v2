@@ -21986,3 +21986,110 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
         }
     }
 }
+
+# ============================================================
+# v0.9.71 -- sentence-boundary periods before appended evidence notes
+# ============================================================
+# The heatmap/remediation renderers (M365-Heatmap.ps1 formatRecBody + its
+# KEEP-IN-SYNC copy in M365-RemediationPlan.ps1) split assessment text into
+# bullets on the sentence-boundary regex [.!?]\s+[A-Z]. When an evidence/note
+# sentence was appended directly after a cost figure with no terminating
+# period (e.g. "Annual cost: EUR181.32 Last interactive sign-in: ..."), the
+# two sentences rendered as ONE merged bullet. Each fixed site now carries a
+# sentence terminator at that boundary (the 026-NonHumanAddon ". "-lead
+# precedent), so the note starts its own bullet. Every test asserts the
+# ". <Note-start>" boundary AND the absence of any rendered double period.
+Describe 'v0.9.71 -- sentence-boundary periods before appended evidence notes (renderer split class)' {
+    BeforeAll {
+        $script:sbp010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:sbp020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $script:sbp040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:sbp070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:sbp091 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $script:sbp135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $script:sbpTenant = New-TestTenantContext
+    }
+
+    It '010-DisabledAccount: sign-in anchor starts its own sentence after the cost figure' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.LastSignIn = '2025-11-02'
+        $ctx.DaysSinceSignIn = 250
+        $results = Invoke-Scenarios -Scenarios @($script:sbp010) -Context $ctx -TenantContext $script:sbpTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '\. Last interactive sign-in'
+        $rec.Text | Should -Not -Match '\.\.'
+    }
+
+    It '020-SharedMailbox: checks-passed note starts its own sentence after the cost figure' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'shared@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxType = 'SharedMailbox'
+        $ctx.MailboxSizeMB = 2000
+        $ctx.ArchiveStatus = 'None'
+        $results = Invoke-Scenarios -Scenarios @($script:sbp020) -Context $ctx -TenantContext $script:sbpTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Checks passed for this mailbox'
+        $rec.Text | Should -Match '\. Checks passed for this mailbox'
+        $rec.Text | Should -Not -Match '\.\.'
+    }
+
+    It '040-Dormant: sign-in provenance note starts its own sentence after the cost figure' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 400
+        $ctx.IsAdmin = $false
+        $ctx.HasAnyActivity = $false
+        $ctx.LastWorkloadActivity = '2026-01-30'
+        $ctx.DaysSinceLastWorkloadActivity = 164
+        $ctx.LastWorkloadActivitySource = 'Teams/OneDrive'
+        $results = Invoke-Scenarios -Scenarios @($script:sbp040) -Context $ctx -TenantContext $script:sbpTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '\. Note: the last-sign-in date comes from'
+        $rec.Text | Should -Not -Match '\.\.'
+    }
+
+    It '070-DuplicateDetection: disabled-plans caution starts its own sentence after the overlap cost' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'STANDARDPACK', 'FLOW_FREE')
+        $localTenant = New-TestTenantContext
+        $localTenant.UserDisabledPlansMap = @{ $ctx.UPN = @('EXCHANGESTANDARD', 'MCOSTANDARD') }
+        $results = Invoke-Scenarios -Scenarios @($script:sbp070) -Context $ctx -TenantContext $localTenant
+        $rec = $results | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '\. Note: .*already show as disabled'
+        $rec.Text | Should -Not -Match '\.\.'
+    }
+
+    It '091-TeamsStandaloneShelfware: SharePoint-attribution note starts its own sentence after the savings figure' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_Teams_Enterprise_New', 'SHAREPOINTSTANDARD')
+        $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false; $ctx.ODTotal = 0; $ctx.SPTotal = 7
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:sbp091) -Context $ctx -TenantContext $script:sbpTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '\. Note: this account also shows SharePoint'
+        $rec.Text | Should -Not -Match '\.\.'
+    }
+
+    It '135-ForwardingMailbox: compliance-scope note starts its own sentence after the cost figure' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.ForwardingTarget = 'external@othertenant.com'
+        $ctx.ForwardingIsExternal = $true
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $ctx.CaPolicies = 'CA-Baseline'
+        $results = Invoke-Scenarios -Scenarios @($script:sbp135) -Context $ctx -TenantContext $script:sbpTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '\. Note: this mailbox is'
+        $rec.Text | Should -Not -Match '\.\.'
+    }
+}
