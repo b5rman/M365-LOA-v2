@@ -76,7 +76,7 @@ function Build-UserRow {
     # where Tier-1/Tier-3 categories without a predefined tile rendered as Tier 2 (crit gap 2).
     $primaryTier = if ($winningRec) { $winningRec.Tier } else { '' }
 
-    # -- Estimated savings (Tier 1 full-cost override, or sum of Tier 2 partials) --
+    # -- Estimated savings (Tier-1 MAX/supersede override, or sum of Tier 2 partials) --
     $userEstimatedSavings = [decimal]0
     $userEstimatedCompCost = [decimal]0
     $userTier1Savings = $false

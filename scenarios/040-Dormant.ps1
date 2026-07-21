@@ -470,10 +470,12 @@
                 $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr.$odConversionNote"
                 $rec2.Savings    = $netSavings
                 $rec2.Confidence = 'High'
-                # Tier 2, NOT 1 (2026-07-16 fix): this branch books a NETTED figure --
-                # OutputWriter's Tier-1 override would silently replace it with the full
-                # AnnualCost in the CSV, contradicting the prose (RC1 convention; same
-                # reclassification as 010's MDO-swap and 125's alt-stack branches).
+                # Tier 2, NOT 1 (2026-07-16 fix): this branch books a NETTED figure -- at
+                # Tier 1, OutputWriter's D5 rule would fall back to full AnnualCost whenever
+                # the netted figure clamps to exactly 0 (exact-0 reads as unset there) and
+                # would supersede any co-fired Tier-2 deltas; Tier 2 keeps the netted figure
+                # summed as-is (originally the RC1 convention; same reclassification as
+                # 010's MDO-swap and 125's alt-stack branches).
                 $rec2.Tier       = 2
             } else {
                 $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')).$odConversionNote"

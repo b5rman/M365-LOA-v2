@@ -260,6 +260,32 @@ Describe 'Build-UserRow' {
             $row.'Estimated Annual Savings (EUR)' | Should -Be 432.00
         }
 
+        It 'Supersede (discriminating): Tier-1 explicit partial (100) + co-fired Tier-2 (80) books 100, not 180/280 (final review PR6)' {
+            # The sibling supersede test above cannot distinguish REPLACE from ADD: its Tier-1
+            # fallback equals AnnualCost, so an additive regression (80 + 432 = 512) is clamped
+            # back to 432 by the unconditional cap and the test still passes. This shape is the
+            # only one where REPLACE (100) and ADD (180 pre-sum kept, or 280 summed) diverge
+            # BELOW the cap -- it pins the '$userEstimatedSavings = [decimal]0' reset ahead of
+            # the MAX loop and the supersede semantic itself.
+            $ctx = New-MinimalUserContext -AnnualCost 500.00
+            $rec1 = [Recommendation]::new()
+            $rec1.Tag = 'DORMANT'
+            $rec1.Text = 'DORMANT - netted partial, Potential savings: 100.00/yr.'
+            $rec1.Savings = 100.00
+            $rec1.Tier = 1
+            $rec1.Priority = 40
+            $rec1.Confidence = 'High'
+            $rec2 = [Recommendation]::new()
+            $rec2.Tag = 'EXO_RIGHTSIZE'
+            $rec2.Text = 'EXO_RIGHTSIZE - Plan 2 to Plan 1 delta'
+            $rec2.Savings = 80.00
+            $rec2.Tier = 2
+            $rec2.Priority = 120
+            $rec2.Confidence = 'Medium'
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec1, $rec2) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 100.00
+        }
+
         It 'MAX: two Tier-1 recs (Savings 100 and Savings 0) with AnnualCost 500 books 500 (max of {100, 500})' {
             $ctx = New-MinimalUserContext -AnnualCost 500.00
             $rec1 = [Recommendation]::new()

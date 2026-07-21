@@ -215,8 +215,10 @@
             $rec.Savings    = [math]::Max([decimal]0, $userAnnualCost - $mdoP1Annual)
             $rec.Confidence = 'High'
             # RC1 ord 8: Tier 2, not Tier 1 -- the prose tells the customer to BUY a standalone
-            # MDO P1 replacement and Savings nets that add-on out; Tier 1 would trigger
-            # OutputWriter's full-AnnualCost override and contradict the branch's own figure
+            # MDO P1 replacement and Savings nets that add-on out; at Tier 1, OutputWriter's D5
+            # rule would fall back to full AnnualCost whenever the netted figure clamps to
+            # exactly 0 (exact-0 reads as unset there) and would supersede co-fired Tier-2
+            # deltas, contradicting the branch's own figure
             # (same reclassification RC5/PR #37 applied to 020's byte-analogous MDO-retain branch).
             $rec.Tier       = 2
             $results.Add($rec)
