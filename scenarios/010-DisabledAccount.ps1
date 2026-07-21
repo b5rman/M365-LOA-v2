@@ -26,6 +26,36 @@
         $userAnnualCost     = $ctx.AnnualCost
         $userMonthlyCost    = $ctx.MonthlyCost
 
+        # Bruno ask (2026-07-21): removal advice on a disabled account must warn when the
+        # account still holds OneDrive or mailbox data. Gating idiom reused verbatim from
+        # 050-NoActivity.ps1:89-97 (null-guarded, >100 MB threshold on either store, GB
+        # display via [math]::Round(x/1024, 1)); OneDrive retention fact reused from
+        # 155-UnlicensedData.ps1:83 (unlicensed OneDrive read-only at 60 days, archived at
+        # 93 days). "IMPORTANT:" is the lead-in (not "Note:") so this text can never
+        # collide with Get-HoldDisclosure's own NOTE/CAUTION keywords used elsewhere in
+        # this codebase.
+        $hasMbBackupData = ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100)
+        $hasOdBackupData = ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100)
+        $dataBackupNote = ""
+        if ($hasMbBackupData -or $hasOdBackupData) {
+            $backupParts = @()
+            if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) { $backupParts += "mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
+            if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $backupParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
+            if ($backupParts.Count -gt 0) {
+                $odSuffix = if ($hasOdBackupData) { "; an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days." } else { "." }
+                $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- consider backing up or migrating this content before removing the license$odSuffix"
+            }
+        }
+        # INACTIVE_HOLD below deletes the account while a litigation hold is active --
+        # the hold (155-UnlicensedData.ps1:83) protects the mailbox but NOT OneDrive, so
+        # that branch gets this OneDrive-only variant instead of $dataBackupNote (which
+        # would wrongly imply the mailbox is also at risk).
+        $odHoldBackupNote = ""
+        if ($hasOdBackupData) {
+            $odGB = [math]::Round($ctx.ODStorageMB / 1024, 1)
+            $odHoldBackupNote = " IMPORTANT: Litigation Hold protects the mailbox but not OneDrive -- this account's OneDrive has data ($odGB GB); consider backing up or migrating this content, as an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days."
+        }
+
         # Litigation hold scenarios
         #
         # DESIGN NOTE (deliberate, not an inconsistency -- canonical explanation; 020/040/050/135
@@ -87,6 +117,10 @@
                 } else {
                     $rec.Text = "Account is disabled and on litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. Inactive-Mailbox conversion is available only on subscriptions that include Litigation Hold + EXO Archiving (Enterprise E3/E5/A3/A5/G3/G5, Exchange Online Plan 2, or Plan 1 + Exchange Online Archiving add-on; Microsoft documentation is inconsistent on Business Premium support -- verify before relying on it). Confirm the entitlement before proceeding. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
                 }
+                # Deleting the account converts the mailbox to a hold-protected Inactive
+                # Mailbox, but OneDrive is not covered by Litigation Hold at all (155-
+                # UnlicensedData.ps1:83) -- appended to all 3 branches above.
+                $rec.Text += $odHoldBackupNote
                 $rec.Savings    = $userAnnualCost
                 $rec.Confidence = 'High'
                 # RC1 ord 9: on an F-series base the branch's own prose says NO reclaim path
@@ -119,7 +153,7 @@
         if (-not $exoConnected) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
-            $rec.Text       = "Account sign-in is blocked. Cannot check litigation hold status (EXO not connected). Review whether active holds exist before removing the license to avoid data loss. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "Account sign-in is blocked. Cannot check litigation hold status (EXO not connected). Review whether active holds exist before removing the license to avoid data loss. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$dataBackupNote"
             $rec.Confidence = 'Review'
             $rec.Tier       = 1
             $rec.Savings    = $userAnnualCost
@@ -193,7 +227,7 @@
         if ($ctx.IsSharedMailbox -and ($userAnnualCost -gt 0 -or $ctx.HasUnknownSku)) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
-            $rec.Text       = "Account is disabled and converted to a shared mailbox. Shared mailboxes typically do not require a user license (under 50 GB). If the mailbox is still actively delegated, consider removing the paid license. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "Account is disabled and converted to a shared mailbox. Shared mailboxes typically do not require a user license (under 50 GB). If the mailbox is still actively delegated, consider removing the paid license. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$dataBackupNote"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1
@@ -244,7 +278,7 @@
 
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT'
-            $rec.Text       = "Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed to reduce costs. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$compWarning$daSignInNote$daWorkloadNote$daMailboxNote"
+            $rec.Text       = "Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed to reduce costs. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$dataBackupNote"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1

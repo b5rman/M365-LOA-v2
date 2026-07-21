@@ -21383,3 +21383,515 @@ Describe 'PR-4 final-review guard -- no rendered string claims "Exchange Online 
         @($hits | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) | Should -BeNullOrEmpty -Because 'use the cause-neutral "(Exchange Online data was not collected this run)" -- the not-connected claim is false on a connected-but-empty-sweep run'
     }
 }
+
+Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal branches' {
+    # Dormant/disabled/never-signed-in accounts advising license removal must warn when
+    # the account still holds OneDrive or mailbox data (>100 MB either store, same
+    # threshold as 050-NoActivity.ps1:89-97). Retention fact reused from
+    # 155-UnlicensedData.ps1:83. "IMPORTANT:" is the note's lead-in (deliberately
+    # NOT "Note:") so it never collides with Get-HoldDisclosure's own NOTE/CAUTION
+    # keywords -- several pre-existing pinned tests in this file assert the ABSENCE of
+    # '*NOTE*'/'*CAUTION*' on the clean (no-hold, EXO-verified) path for these exact
+    # branches (e.g. :11954, :12029, :12067), which a "Note:"-prefixed note would have
+    # broken the moment a fixture also set MailboxSizeMB/ODStorageMB above 100 MB.
+    BeforeAll {
+        $script:dbTenant = New-TestTenantContext
+        $script:s040dormant = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:s010disabled = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:s030neversignedin = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+    }
+
+    Context '040-Dormant: base DORMANT branch (truly dormant, non-admin, no sub-tag)' {
+        function script:New-DbDormantBaseCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 100
+            $ctx.HasAnyActivity = $false
+            $ctx.IsAdmin = $false
+            return $ctx
+        }
+
+        It 'Appends the data-backup note naming the OneDrive GB figure when OneDrive data is present' {
+            $ctx = New-DbDormantBaseCtx
+            $ctx.ODStorageMB = 5120   # 5.0 GB
+            $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'back(ing)? up'
+            $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
+            $rec.Text | Should -Match 'read-only after 60 days'
+            $rec.Text | Should -Match 'archived after 93 days'
+        }
+
+        It 'Appends the data-backup note naming the mailbox GB figure when mailbox data is present' {
+            $ctx = New-DbDormantBaseCtx
+            $ctx.MailboxSizeMB = 2048   # 2.0 GB
+            $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'back(ing)? up'
+            $rec.Text | Should -Match 'mailbox: 2(\.0)? GB'
+        }
+
+        It 'Does NOT append the data-backup note when neither store has data (both null)' {
+            $ctx = New-DbDormantBaseCtx
+            $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'back(ing)? up'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+
+        It 'Does NOT append the data-backup note when both stores are at/below the 100 MB threshold' {
+            $ctx = New-DbDormantBaseCtx
+            $ctx.MailboxSizeMB = 100
+            $ctx.ODStorageMB = 100
+            $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+    }
+
+    Context '040-Dormant: DORMANT_ADMIN sub-tag' {
+        It 'Appends the data-backup note when mailbox data is present' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+            $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+            $ctx.HasAnyActivity = $false; $ctx.HasRecentNonInteractive = $false
+            $ctx.MailboxSizeMB = 3072   # 3.0 GB
+            $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'back(ing)? up'
+            $rec.Text | Should -Match 'mailbox: 3(\.0)? GB'
+        }
+    }
+
+    Context '040-Dormant: verdict-Automation AUTOMATION_ACCOUNT (non-admin, full-savings)' {
+        function script:New-DbVerdictAutomationCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.IsAdmin = $false
+            $ctx.EmailSend = 50; $ctx.EmailReceive = 100
+            $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
+            return $ctx
+        }
+
+        It 'Appends the data-backup note when OneDrive data is present' {
+            $ctx = New-DbVerdictAutomationCtx
+            $ctx.ODStorageMB = 5120
+            $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'back(ing)? up'
+            $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
+        }
+
+        It 'Does NOT append the data-backup note when no data is present' {
+            $ctx = New-DbVerdictAutomationCtx
+            $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+    }
+
+    Context '040-Dormant: NI-recency AUTOMATION_ACCOUNT (non-admin, full-savings)' {
+        It 'Appends the data-backup note when mailbox data is present' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2025-03-27'
+            $ctx.IsAdmin = $false
+            $ctx.MailboxSizeMB = 4096   # 4.0 GB
+            $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'back(ing)? up'
+            $rec.Text | Should -Match 'mailbox: 4(\.0)? GB'
+        }
+    }
+
+    Context '040-Dormant: pattern-based AUTOMATION_ACCOUNT (full-savings)' {
+        It 'Appends the data-backup note when mailbox data is present' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_backup@contoso.com'
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 90
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $false
+            $ctx.IsAdmin = $false
+            $ctx.MailboxSizeMB = 1024   # 1.0 GB
+            $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'back(ing)? up'
+            $rec.Text | Should -Match 'mailbox: 1(\.0)? GB'
+        }
+    }
+
+    Context '040-Dormant: admin sub-branches (Tier 2/Savings 0) do NOT get the note -- no full-removal savings booked' {
+        It 'Admin verdict-Automation branch stays silent on the data note even with mailbox data present' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.IsAdmin = $true
+            $ctx.AdminRolesDisplay = 'Global Administrator'
+            $ctx.EmailSend = 50; $ctx.EmailReceive = 100
+            $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
+            $ctx.MailboxSizeMB = 5000
+            $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+    }
+
+    Context '040-Dormant: STALE_SIGNIN never gets the note (no removal advice)' {
+        It 'Stays silent on the data note even with mailbox data present' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.EmailSend = 50; $ctx.EmailReceive = 100
+            $ctx.HasAnyActivity = $true
+            $ctx.MailboxSizeMB = 5000
+            $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+    }
+
+    Context '040-Dormant: SHARED_MBX_CANDIDATE (unblocked) gets an OneDrive-only variant -- mailbox is preserved by conversion' {
+        function script:New-DbSharedMbxCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 279
+            $ctx.AnnualCost = 114.96
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsSharedMailbox = $false
+            $ctx.IsAdmin = $false
+            $ctx.EmailSend = 0
+            $ctx.EmailReceive = 1053
+            $ctx.MailboxSizeMB = 3934.4
+            $ctx.MdoCoverageNonBuiltIn = $false
+            $ctx.HasAnyActivity = $true
+            return $ctx
+        }
+
+        It 'Appends the OneDrive-only note (not the mailbox note) when OneDrive data is present' {
+            $ctx = New-DbSharedMbxCtx
+            $ctx.ODStorageMB = 5120
+            $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'back(ing)? up'
+            $rec.Text | Should -Match 'OneDrive has data \(5(\.0)? GB\)'
+            $rec.Text | Should -Match 'mailbox is preserved by conversion'
+            $rec.Text | Should -Not -Match 'mailbox: \d'   # the mailbox-GB phrasing must not appear
+        }
+
+        It 'Does NOT append the OneDrive note when OneDrive is empty (the always-present mailbox size alone must not trigger it)' {
+            $ctx = New-DbSharedMbxCtx
+            $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+    }
+
+    Context '040-Dormant: SHARED_MBX_CANDIDATE (blocked variant) does NOT get the note -- Savings=0, no removal committed' {
+        It 'Stays silent on the data note even with OneDrive data present' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 279
+            $ctx.AnnualCost = 114.96
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsSharedMailbox = $false
+            $ctx.IsAdmin = $false
+            $ctx.EmailSend = 0
+            $ctx.EmailReceive = 1053
+            $ctx.MailboxSizeMB = 61440   # 60 GB, over the unlicensed shared-mailbox cap
+            $ctx.MdoCoverageNonBuiltIn = $false
+            $ctx.HasAnyActivity = $true
+            $ctx.ODStorageMB = 5120
+            $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+    }
+
+    Context '010-DisabledAccount: INACTIVE_HOLD -- Litigation Hold protects the mailbox but not OneDrive' {
+        function script:New-DbInactiveHoldCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLicensed = $true
+            $ctx.IsLitigationHold = $true
+            $ctx.IsSharedMailbox = $false
+            $ctx.SkuList = @('SPE_E3')
+            return $ctx
+        }
+
+        It 'Appends the hold-aware OneDrive note naming the GB figure when OneDrive data is present' {
+            $ctx = New-DbInactiveHoldCtx
+            $ctx.ODStorageMB = 5120
+            $results = Invoke-Scenarios -Scenarios @($script:s010disabled) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Litigation Hold protects the mailbox but not OneDrive'
+            $rec.Text | Should -Match 'back(ing)? up'
+            $rec.Text | Should -Match 'OneDrive.*5(\.0)? GB'
+        }
+
+        It 'Does NOT append the OneDrive note when OneDrive is empty' {
+            $ctx = New-DbInactiveHoldCtx
+            $results = Invoke-Scenarios -Scenarios @($script:s010disabled) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Litigation Hold protects the mailbox but not OneDrive'
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+    }
+
+    Context '010-DisabledAccount: SHARED_MAILBOX_HOLD (retain-only) never gets the note' {
+        It 'Stays silent on the data note even with OneDrive data present' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLicensed = $true
+            $ctx.IsLitigationHold = $true
+            $ctx.IsSharedMailbox = $true
+            $ctx.SkuList = @('EXCHANGEENTERPRISE')
+            $ctx.ODStorageMB = 5120
+            $results = Invoke-Scenarios -Scenarios @($script:s010disabled) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_HOLD' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+    }
+
+    Context '010-DisabledAccount: DISABLED_ACCOUNT_REVIEW (EXO not connected)' {
+        It 'Appends the data-backup note when mailbox data is present' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLicensed = $true
+            $ctx.MailboxSizeMB = 2048
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:s010disabled) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT_REVIEW' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'back(ing)? up'
+            $rec.Text | Should -Match 'mailbox: 2(\.0)? GB'
+        }
+    }
+
+    Context '010-DisabledAccount: base DISABLED_ACCOUNT branch (paid license)' {
+        function script:New-DbDisabledAccountCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLicensed = $true
+            $ctx.SkuList = @('SPE_E3')
+            return $ctx
+        }
+
+        It 'Appends the data-backup note when OneDrive data is present' {
+            $ctx = New-DbDisabledAccountCtx
+            $ctx.ODStorageMB = 5120
+            $results = Invoke-Scenarios -Scenarios @($script:s010disabled) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'back(ing)? up'
+            $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
+        }
+
+        It 'Does NOT append the data-backup note when no data is present' {
+            $ctx = New-DbDisabledAccountCtx
+            $results = Invoke-Scenarios -Scenarios @($script:s010disabled) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+    }
+
+    Context '010-DisabledAccount: safe-removal DISABLED_SHARED_MAILBOX variant (under 50 GB, no archive, no MDO)' {
+        It 'Appends the data-backup note when mailbox data is present' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLicensed = $true
+            $ctx.IsLitigationHold = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 10000   # under 50 GB
+            $ctx.ArchiveStatus = 'None'
+            $results = Invoke-Scenarios -Scenarios @($script:s010disabled) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be $ctx.AnnualCost
+            $rec.Text | Should -Match 'back(ing)? up'
+            $rec.Text | Should -Match 'mailbox: \d'
+        }
+    }
+
+    Context '010-DisabledAccount: retain-only DISABLED_SHARED_MAILBOX variants (over 50 GB / active archive / MDO-swap) never get the note' {
+        It 'Over-50GB branch stays silent on the data note' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLicensed = $true
+            $ctx.IsLitigationHold = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 60000
+            $ctx.ArchiveStatus = 'None'
+            $results = Invoke-Scenarios -Scenarios @($script:s010disabled) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+
+        It 'Active-archive branch stays silent on the data note' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLicensed = $true
+            $ctx.IsLitigationHold = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 10000
+            $ctx.ArchiveStatus = 'Active'
+            $results = Invoke-Scenarios -Scenarios @($script:s010disabled) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+
+        It 'MDO-swap branch stays silent on the data note' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'AntiPhish-Default;SafeLinks-1'
+            $ctx.Capabilities = @{}
+            $ctx.AnnualCost = 400
+            $ctx.MailboxSizeMB = 5000
+            $results = Invoke-Scenarios -Scenarios @($script:s010disabled) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+    }
+
+    Context '030-NeverSignedIn: flat zero-activity branch' {
+        function script:New-DbNeverSignedInFlatCtx {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 0
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            return $ctx
+        }
+
+        It 'Appends the data-backup note naming the OneDrive GB figure when OneDrive data is present' {
+            $ctx = New-DbNeverSignedInFlatCtx
+            $ctx.ODStorageMB = 5120
+            $results = Invoke-Scenarios -Scenarios @($script:s030neversignedin) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'back(ing)? up'
+            $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
+        }
+
+        It 'Does NOT append the data-backup note when neither store has data' {
+            $ctx = New-DbNeverSignedInFlatCtx
+            $results = Invoke-Scenarios -Scenarios @($script:s030neversignedin) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+            $rec.Text | Should -Not -Match 'back(ing)? up'
+        }
+    }
+
+    Context '030-NeverSignedIn: AUTOMATION_ACCOUNT branches (verdict-based and pattern-based)' {
+        It 'Verdict-based branch appends the data-backup note when mailbox data is present' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 100.00
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
+            $ctx.MailboxSizeMB = 2048
+            $results = Invoke-Scenarios -Scenarios @($script:s030neversignedin) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'back(ing)? up'
+            $rec.Text | Should -Match 'mailbox: 2(\.0)? GB'
+        }
+
+        It 'Pattern-based branch appends the data-backup note when mailbox data is present' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_scanner@contoso.com'
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 100.00
+            $ctx.MailboxSizeMB = 3072
+            $results = Invoke-Scenarios -Scenarios @($script:s030neversignedin) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'back(ing)? up'
+            $rec.Text | Should -Match 'mailbox: 3(\.0)? GB'
+        }
+
+        It 'Pattern-based branch stays silent on the data note when no data is present (regression guard: the pre-existing byte-exact pin at line ~4233 relies on this)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_scanner@contoso.com'
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 100.00
+            $results = Invoke-Scenarios -Scenarios @($script:s030neversignedin) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+    }
+
+    Context '030-NeverSignedIn: SHARED_MBX_CANDIDATE and the plain activity-detected branch never get the note (out of Bruno''s stated scope for 030)' {
+        It 'SHARED_MBX_CANDIDATE stays silent on the data note even with OneDrive data present' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.ODStorageMB = 5120
+            $results = Invoke-Scenarios -Scenarios @($script:s030neversignedin) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+
+        It 'Activity-detected (Savings=0/Review) branch stays silent on the data note even with mailbox data present' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.EmailSend = 9; $ctx.EmailReceive = 20
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.MailboxSizeMB = 5000
+            $results = Invoke-Scenarios -Scenarios @($script:s030neversignedin) -Context $ctx -TenantContext $script:dbTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+    }
+}

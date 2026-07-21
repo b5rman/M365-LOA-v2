@@ -89,6 +89,34 @@
         # license" advice with zero hold warning.
         $hold = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
 
+        # Bruno ask (2026-07-21): full-removal advice on a dormant account must warn when
+        # the account still holds OneDrive or mailbox data. Gating idiom reused verbatim
+        # from 050-NoActivity.ps1:89-97 (null-guarded, >100 MB threshold on either store,
+        # GB display via [math]::Round(x/1024, 1)); OneDrive retention fact reused from
+        # 155-UnlicensedData.ps1:83 (unlicensed OneDrive read-only at 60 days, archived at
+        # 93 days). "IMPORTANT:" is the lead-in (not "Note:") so this text can never
+        # collide with Get-HoldDisclosure's own NOTE/CAUTION keywords.
+        $hasMbBackupData = ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100)
+        $hasOdBackupData = ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100)
+        $dataBackupNote = ""
+        if ($hasMbBackupData -or $hasOdBackupData) {
+            $backupParts = @()
+            if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) { $backupParts += "mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
+            if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $backupParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
+            if ($backupParts.Count -gt 0) {
+                $odSuffix = if ($hasOdBackupData) { "; an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days." } else { "." }
+                $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- consider backing up or migrating this content before removing the license$odSuffix"
+            }
+        }
+        # SHARED_MBX_CANDIDATE preserves the mailbox via conversion -- only OneDrive is at
+        # risk from the license removal, so its sub-tag branches below get this OneDrive-only
+        # variant instead of $dataBackupNote (which would wrongly imply the mailbox is at risk too).
+        $odConversionNote = ""
+        if ($hasOdBackupData) {
+            $odGB = [math]::Round($ctx.ODStorageMB / 1024, 1)
+            $odConversionNote = " IMPORTANT: the mailbox is preserved by conversion, but this account's OneDrive has data ($odGB GB); consider backing up or migrating this content before removing the license, as an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days."
+        }
+
         if ($hasInteractiveActivity) {
             # Build specific activity details, naming the SOURCE per channel: a bare
             # "desktop app usage" reads like Office desktop, but the two signals come from
@@ -139,7 +167,7 @@
                     $rec.Confidence = 'Review'
                     $rec.Tier       = 2
                 } else {
-                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)"
+                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)$dataBackupNote"
                     $rec.Savings    = $ctx.AnnualCost
                     # RC3/Task 4-consistent: this is the same AUTOMATION_ACCOUNT non-admin
                     # Tier-1 full-savings tag the hold-disclosure guard below already
@@ -241,7 +269,7 @@
             # shape (HasAnyActivity true blocks every sub-tag, EmailReceive below the
             # SHARED_MBX_CANDIDATE gate) and on licensed dormant guests (IsGuest blocks the
             # AUTOMATION_ACCOUNT sub-tag), breaking the byte-identical-to-master contract.
-            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$costSuffix$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$($hold.Suffix)"
+            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$costSuffix$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$($hold.Suffix)$dataBackupNote"
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
             $baseRec.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
             $baseRec.Tier       = 1
@@ -287,7 +315,7 @@
                 $rec2.Confidence = 'Review'
                 $rec2.Tier       = 2
             } else {
-                $rec2.Text = "User has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)"
+                $rec2.Text = "User has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)$dataBackupNote"
                 $rec2.Savings = $ctx.AnnualCost
                 # NiSignatureVerdict 'Automation' is direct sign-in log evidence (vs. the
                 # indirect NI-recency heuristic alone) -- bump Confidence to High, but
@@ -307,7 +335,7 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'AUTOMATION_ACCOUNT'
             $rec2.Category   = 'Automation Account'
-            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)"
+            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)$dataBackupNote"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'Medium' }
             $rec2.Tier       = 1
@@ -326,7 +354,7 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'DORMANT_ADMIN'
             $rec2.Category   = 'Dormant Admin Review'
-            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Consider removing the admin role or reassigning the license.$workloadHistoryNote$($hold.Suffix)"
+            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Consider removing the admin role or reassigning the license.$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
             $rec2.Tier       = 1
@@ -432,7 +460,7 @@
                 # and truncate the decimal result.
                 $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
                 $netSavings = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
-                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr."
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr.$odConversionNote"
                 $rec2.Savings    = $netSavings
                 $rec2.Confidence = 'High'
                 # Tier 2, NOT 1 (2026-07-16 fix): this branch books a NETTED figure --
@@ -441,7 +469,7 @@
                 # reclassification as 010's MDO-swap and 125's alt-stack branches).
                 $rec2.Tier       = 2
             } else {
-                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')).$odConversionNote"
                 $rec2.Savings    = $ctx.AnnualCost
                 $rec2.Confidence = 'High'
                 # Tier 1: Savings == full AnnualCost here, so the override is numerically neutral.

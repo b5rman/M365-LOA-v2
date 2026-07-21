@@ -60,6 +60,30 @@
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
+        # Bruno ask (2026-07-21): full-removal advice on a never-signed-in account must
+        # warn when the account still holds OneDrive or mailbox data. Gating idiom reused
+        # verbatim from 050-NoActivity.ps1:89-97 (null-guarded, >100 MB threshold on
+        # either store, GB display via [math]::Round(x/1024, 1)); OneDrive retention fact
+        # reused from 155-UnlicensedData.ps1:83 (unlicensed OneDrive read-only at 60 days,
+        # archived at 93 days). A never-signed-in account with OneDrive data is unusual
+        # (OneDrive provisions on first use) but possible via delegated/migration writes --
+        # this note only renders when data exists, so it is self-gating. "IMPORTANT:"
+        # is the lead-in (not "Note:") so this text can never collide with
+        # Get-HoldDisclosure's own NOTE/CAUTION keywords, which several existing pinned
+        # tests in this file assert the ABSENCE of on the clean (no-hold, EXO-verified) path.
+        $hasMbBackupData = ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100)
+        $hasOdBackupData = ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100)
+        $dataBackupNote = ""
+        if ($hasMbBackupData -or $hasOdBackupData) {
+            $backupParts = @()
+            if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) { $backupParts += "mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
+            if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $backupParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
+            if ($backupParts.Count -gt 0) {
+                $odSuffix = if ($hasOdBackupData) { "; an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days." } else { "." }
+                $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- consider backing up or migrating this content before removing the license$odSuffix"
+            }
+        }
+
         # Policy dependency note (CA/MDO) -- compact form. Only include the "(Entra P1 /
         # MDO P1 required)" suffix for capabilities the user does NOT already have via
         # their current license stack; otherwise the note misleadingly implies missing
@@ -155,7 +179,7 @@
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
             $rec.Category = 'Automation Account'
             $rec.Priority = 28
-            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030Verdict.Suffix)"
+            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030Verdict.Suffix)$dataBackupNote"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = if ($hold030Verdict.Demote) { 'Review' } elseif ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
             $rec.Tier       = 1
@@ -175,7 +199,7 @@
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
             $rec.Category = 'Automation Account'
             $rec.Priority = 28  # wins over base NEVER_SIGNED_IN (30) for primary category
-            $rec.Text = "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030Pattern.Suffix)"
+            $rec.Text = "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030Pattern.Suffix)$dataBackupNote"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = if ($hold030Pattern.Demote) { 'Review' } else { 'Medium' }
             $rec.Tier       = 1
@@ -406,10 +430,10 @@
 
             $rec = [Recommendation]::new()
             if ($ctx.AnnualCost -gt 0) {
-                $rec.Text = "$activityLine$signInQualifier$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030.Suffix)"
+                $rec.Text = "$activityLine$signInQualifier$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030.Suffix)$dataBackupNote"
                 $rec.Savings = $ctx.AnnualCost
             } else {
-                $rec.Text = "$activityLine$signInQualifier No financial impact -- cleanup candidate.$($hold030.Suffix)"
+                $rec.Text = "$activityLine$signInQualifier No financial impact -- cleanup candidate.$($hold030.Suffix)$dataBackupNote"
                 $rec.Savings = 0
             }
             $rec.Confidence = if ($hold030.Demote) { 'Review' } else { $_signInConfidence }
