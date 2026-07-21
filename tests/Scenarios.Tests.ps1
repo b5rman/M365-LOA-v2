@@ -13925,6 +13925,97 @@ Describe 'Scenario evaluation -- 050-NoActivity EXO-unverified honesty (deep-rev
     }
 }
 
+# ------------------------------------------------------------
+# 050-NoActivity -- Copilot web-chat caveat (T3): the old blanket note asserted
+# "web-based Copilot Chat activity is not captured in standard app usage reports" and
+# demoted every Copilot holder to Review. That claim is false for the exact report this
+# tool downloads: the v1 getMicrosoft365CopilotUsageUserDetail report's 'Copilot Chat
+# Last Activity Date' column already spans web Copilot Chat (m365.cloud.microsoft/chat,
+# Edge sidebar) for licensed users (verified against Microsoft Learn's report schema).
+# The note is now a three-state, data-gated treatment that cross-checks the Copilot data
+# the audit already collected for this same user (CopilotData token gate, mirroring
+# 100-CopilotAdoption). Savings/Tier stay byte-identical in all three states; the ONLY
+# behavior change is that a MEASURED-ZERO Copilot holder (state b) no longer demotes to
+# Review, because the false web-chat rationale was the sole reason the old note demoted.
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 050-NoActivity Copilot web-chat caveat (T3, data-gated three-state)' {
+    BeforeAll {
+        $script:cwc050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+    }
+
+    It 'The stale false caveat text is gone from the scenario source' {
+        $src = Get-Content "$PSScriptRoot\..\scenarios\050-NoActivity.ps1" -Raw
+        $src | Should -Not -Match 'not captured in standard app usage reports'
+    }
+
+    It 'State (a) flat-removal: Copilot measured AND active -> surfaces the measured activity, keeps Review, no false caveat' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.IsLitigationHold = $false
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Copilot Chat Last Activity Date' = '2025-03-22' }
+        $tenant = New-TestTenantContext   # AvailableData includes CopilotData
+        $results = Invoke-Scenarios -Scenarios @($script:cwc050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review' -Because 'measured Copilot activity qualifies the zero-workload reading, so the demotion is kept'
+        $rec.Text | Should -Match 'Copilot usage report shows recent activity'
+        $rec.Text | Should -Match 'Chat'
+        $rec.Text | Should -Not -Match 'not captured in standard app usage reports'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+        $rec.Tier | Should -Be 1
+    }
+
+    It 'State (b) flat-removal: Copilot measured AND zero activity -> corroborating note, NO demotion (High), no false caveat' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.IsLitigationHold = $false
+        $ctx.CopilotUsage = $null
+        $tenant = New-TestTenantContext   # CopilotData present -> measured
+        $results = Invoke-Scenarios -Scenarios @($script:cwc050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High' -Because 'a measured zero across all Copilot surfaces corroborates the finding; the false web-chat rationale was the only reason to demote'
+        $rec.Text | Should -Match 'measured for this account across all Copilot surfaces'
+        $rec.Text | Should -Match 'web Copilot Chat'
+        $rec.Text | Should -Not -Match 'not captured in standard app usage reports'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+        $rec.Tier | Should -Be 1
+    }
+
+    It 'State (c) flat-removal: Copilot report not collected this run -> honest hedge, Review retained' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.IsLitigationHold = $false
+        $ctx.CopilotUsage = $null
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'M365AppUsageData', 'EmailAppUsageData')  # NO CopilotData
+        $results = Invoke-Scenarios -Scenarios @($script:cwc050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review' -Because 'Copilot usage is unmeasured this run, so the hedge and demotion are retained'
+        $rec.Text | Should -Match 'Copilot usage report was not collected this run'
+        $rec.Text | Should -Not -Match 'not captured in standard app usage reports'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+    }
+
+    It 'State (b) right-size branch: measured-zero Copilot holder is Medium (not Review) -- names the behavior change on the E1-downgrade path too' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+        $ctx.DaysSinceSignIn = 15; $ctx.LastSignIn = '2025-03-16'
+        $ctx.SkuList = @('SPE_E5', 'Microsoft_365_Copilot'); $ctx.AnnualCost = 700; $ctx.MonthlyCost = [math]::Round(700 / 12, 2)
+        $ctx.HasCpcEnterprise = $false
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.CopilotUsage = $null
+        $tenant = New-TestTenantContext   # CopilotData present -> measured
+        $results = Invoke-Scenarios -Scenarios @($script:cwc050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium' -Because 'the measured-zero Copilot note no longer demotes the right-size branch'
+        $rec.Text | Should -Match 'measured for this account across all Copilot surfaces'
+        $rec.Text | Should -Not -Match 'not captured in standard app usage reports'
+    }
+}
+
 Describe 'Batch 4a -- 135-ForwardingMailbox litigation-hold guard (both branches)' {
     BeforeAll {
         $script:b4s135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
@@ -21984,6 +22075,309 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Savings | Should -Be 0
             $rec.Text | Should -Not -Match 'IMPORTANT'
         }
+    }
+}
+
+# ============================================================
+# T1 (PR8) -- Direct Routing folded into the PSTN evidence chain
+# A Direct-Routing phone user must no longer be misread as PSTN-silent by the
+# money-bearing right-sizers (090/250), and 105's DR-scoping disclaimers must
+# reflect that Direct Routing is now collected. 106 must stay byte-identical
+# (classification is destinationContext-only, which Direct Routing rows lack).
+# ============================================================
+Describe 'T1 -- Direct Routing evidence chain' {
+    BeforeAll {
+        $script:t1s090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:t1s250 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $script:t1s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $script:t1s106 = $script:allScenarios | Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' }
+
+        function script:New-Tu090Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'drphone@contoso.com'
+            $ctx.SkuList = @('SPE_E5')             # Teams-Phone-bearing suite (PhoneSystem)
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.TeamsTotal = 0
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = 'drphone@contoso.com' }
+            return $ctx
+        }
+    }
+
+    It '090: a Direct-Routing-only user (0 getPstnCalls, DR calls present) no longer books the no-Teams savings' {
+        $ctx = New-Tu090Ctx
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 3 } }
+        $tenant.PstnDataComplete = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t1s090) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -BeNullOrEmpty `
+            -Because 'the phone line runs over Direct Routing -- switching to a no-Teams SKU would strip it'
+    }
+
+    It '090 control: the same user with NO Direct Routing evidence (confirmed-zero PSTN) still fires TEAMS_UNBUNDLING' {
+        $ctx = New-Tu090Ctx
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }   # no DR key = 0 DR calls
+        $tenant.PstnDataComplete = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t1s090) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -Not -BeNullOrEmpty `
+            -Because 'a genuinely PSTN-silent user is still a valid no-Teams candidate (proves DR is what suppresses)'
+    }
+
+    It '180: a Direct-Routing-active user no longer gets the E5 Voice downgrade booked (helper-driven)' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'dr180@contoso.com'
+        $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 6 } }
+        $tenant.PstnDataComplete = $true
+        $s180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+        $results = Invoke-Scenarios -Scenarios @($s180) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'E5_VOICE' }) | Should -BeNullOrEmpty `
+            -Because 'Direct Routing calls are confirmed PSTN telephony via the shared Test-HasPstnEvidence helper'
+    }
+
+    It '250: a Direct-Routing-active user no longer gets the Audio Conferencing swap booked' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'dr250@contoso.com'
+        $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 5 } }
+        $tenant.PstnDataComplete = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -BeNullOrEmpty `
+            -Because '250 already bails on any PSTN telephony evidence; Direct Routing calls are PSTN telephony'
+    }
+
+    It '250 control: the same user with zero PSTN of any kind still fires AUDIO_CONF_SHELFWARE' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'dr250b@contoso.com'
+        $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.PstnDataComplete = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -Not -BeNullOrEmpty
+    }
+
+    # Finding 1 (cubic PR #108 round 2): 250's INLINE zero-usage check folds in the Direct
+    # Routing count (T1), but originally ignored the DR loaded/complete flags -- so a truncated
+    # DR log (this user's DR calls could sit in unread pages) with a COMPLETE calling-plan log
+    # left PstnDataComplete=$true and 250 recommended the Audio Conferencing swap on unmeasured
+    # DR evidence. The completeness gate now requires the DR log loaded AND complete (mirroring
+    # the shared Test-HasPstnEvidence absence gate); when any piece is missing it degrades to
+    # the pre-existing Teams meeting/call proxy -- which, for a meeting organizer, suppresses.
+    It '250 Finding 1: DR loaded-but-truncated on a zero-PSTN meeting organizer degrades to the proxy (no confident Audio Conferencing swap)' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'trunc250@contoso.com'
+        $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 30
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 0 } }
+        $tenant.PstnDataComplete = $true
+        $tenant.PstnDirectRoutingLoaded = $true
+        $tenant.PstnDirectRoutingComplete = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -BeNullOrEmpty `
+            -Because 'the DR log is truncated so the DR-zero is unmeasured; the proxy sees the 30 organized meetings and suppresses'
+    }
+
+    It '250 Finding 1: DR NOT loaded (flag $false) on a zero-PSTN meeting organizer degrades to the proxy too' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'drfail250@contoso.com'
+        $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 30
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 0 } }
+        $tenant.PstnDataComplete = $true
+        $tenant.PstnDirectRoutingLoaded = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -BeNullOrEmpty `
+            -Because 'the Direct Routing log was never collected, so a DR-zero cannot be trusted for absence'
+    }
+
+    It '250 Finding 1 control: DR loaded AND complete on a zero-PSTN meeting organizer still fires the confident swap on the PSTN basis' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'drok250@contoso.com'
+        $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 30
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 0 } }
+        $tenant.PstnDataComplete = $true
+        $tenant.PstnDirectRoutingLoaded = $true
+        $tenant.PstnDirectRoutingComplete = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Match 'PSTN'
+    }
+
+    It '105: a Teams-Phone-without-calling-plan user with Direct Routing calls gets a definitive route-in-use note' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 4 } }
+        $tenant.PstnWindowDays = 90
+        $tenant.PstnDirectRoutingLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '4 Direct Routing call record'
+        $rec.Text | Should -Match 'PSTN route IS configured and in use'
+        $rec.Text | Should -Not -Match 'confirm with the Teams administrator'
+    }
+
+    It '105: when Direct Routing WAS collected and both logs are zero, the note states DR was checked (no more "confirm with the admin")' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnWindowDays = 30
+        $tenant.PstnDirectRoutingLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec.Text | Should -Match '0 Direct Routing call records'
+        $rec.Text | Should -Match 'no evidence a PSTN route is in use'
+        $rec.Text | Should -Not -Match 'confirm with the Teams administrator'
+    }
+
+    It '105 pin: when Direct Routing was NOT collected (flag absent), the confident-absence note keeps the hedged "confirm with the admin" wording' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnWindowDays = 30
+        # PstnDirectRoutingLoaded intentionally absent
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec.Text | Should -Match 'Direct Routing calls are not captured by this log'
+        $rec.Text | Should -Match 'confirm with the Teams administrator'
+    }
+
+    It '106 stays byte-identical: a Direct Routing count on the profile does not change the domestic-only downgrade outcome' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'intl@contoso.com'
+        $ctx.SkuList = @('MCOPSTN2')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        # Domestic-only getPstnCalls profile that fires PSTN_RIGHTSIZE, WITH a DR count added
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Domestic = 5; International = 0; Unknown = 0; Total = 5; DirectRouting = 9 } }
+        $tenant.PstnDataComplete = $true
+        $tenant.PstnWindowDays = 90
+        $results = Invoke-Scenarios -Scenarios @($script:t1s106) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'classification is destinationContext-only; the DR count is ignored by 106'
+        $rec.Text | Should -Not -Match 'Direct Routing'
+    }
+
+    # Final-review fix (PR8): with Direct Routing now collected, a DR-active calling-plan
+    # holder still gets the shelfware finding (DR calls never draw on a Microsoft Calling
+    # Plan, so the plan is genuinely unused and the savings are right) -- but the card must
+    # not assert a flat "0 PSTN calls" the tool's own DR log contradicts. The zero claim is
+    # scoped to the calling-plan log and the DR activity disclosed.
+    It '105 shelfware: a Direct-Routing-active calling-plan holder still fires at full confidence, with the zero claim scoped and the DR calls disclosed' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'drcp@contoso.com'
+        $ctx.SkuList = @('MCOPSTN1')
+        $ctx.Teams = $true; $ctx.TeamsCalls = 0
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ 'drcp@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; DirectRouting = 40 } }
+        $tenant.PstnDataComplete = $true
+        $tenant.PstnWindowDays = 90
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'Direct Routing calls do not use the calling plan -- the shelfware determination stands'
+        $rec.Confidence | Should -Be 'High'
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Not -Match 'but 0 PSTN calls in' -Because 'the flat zero claim is false for a user whose DR log shows real PSTN calls'
+        $rec.Text | Should -Match "0 calls in Microsoft's calling-plan PSTN log"
+        $rec.Text | Should -Match '40 Direct Routing call records exist'
+        $rec.Text | Should -Match 'does not use a Microsoft Calling Plan'
+    }
+
+    It '105 shelfware control: a DR-free profile renders the pinned "0 PSTN calls" wording byte-identically (no disclosure note)' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'nocalls@contoso.com'
+        $ctx.SkuList = @('MCOPSTN1')
+        $ctx.Teams = $true; $ctx.TeamsCalls = 0
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnDataComplete = $true
+        $tenant.PstnWindowDays = 90
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '0 PSTN calls in 90d'
+        $rec.Text | Should -Not -Match 'Direct Routing'
+    }
+
+    # Finding 2 (cubic PR #108): a TRUNCATED Direct Routing fetch must not let 105 assert a
+    # confident "0 Direct Routing call records" -- unread pages may hold them. The DR-absence
+    # sentences now require the DR log loaded AND complete; a truncated log hedges instead.
+    It '105 Finding 2: DR loaded-but-truncated on a dual-zero user hedges the confident absence sentence (does not claim 0 Direct Routing call records)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnWindowDays = 30
+        $tenant.PstnDirectRoutingLoaded = $true
+        $tenant.PstnDirectRoutingComplete = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'collected but truncated'
+        $rec.Text | Should -Match 'confirm with the Teams administrator'
+        $rec.Text | Should -Not -Match '0 Direct Routing call records'
+    }
+
+    It '105 Finding 2: DR loaded-but-truncated on a CP-positive user marks the DR tail as truncated (not a confident none-recorded)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3; DirectRouting = 0 } }
+        $tenant.PstnWindowDays = 90
+        $tenant.PstnDirectRoutingLoaded = $true
+        $tenant.PstnDirectRoutingComplete = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec.Text | Should -Match '3 PSTN call records for this user'
+        $rec.Text | Should -Match 'truncated'
+        $rec.Text | Should -Not -Match 'none were recorded for this user'
+    }
+
+    It '105 Finding 2b: CP complete + DR truncated keeps the authoritative calling-plan-shelfware path at full confidence' {
+        # A Direct Routing truncation can never affect a Microsoft Calling Plan classification,
+        # so the split (Test-PstnDataComplete is CP-only) preserves 105's authoritative shelfware.
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'cponly@contoso.com'
+        $ctx.SkuList = @('MCOPSTN1')
+        $ctx.Teams = $true; $ctx.TeamsCalls = 0
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ 'cponly@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; DirectRouting = 0 } }
+        $tenant.PstnDataComplete = $true
+        $tenant.PstnDirectRoutingComplete = $false
+        $tenant.PstnWindowDays = 90
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'DR truncation must not demote a complete calling-plan shelfware finding'
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match '0 PSTN calls in 90d'
     }
 }
 

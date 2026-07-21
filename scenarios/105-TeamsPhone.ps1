@@ -82,26 +82,54 @@
             # $tenant.PstnCallProfile. Answer it instead of asking the customer. RC2: only
             # when the PstnData token is present; the ctx.TeamsCalls VoIP figure is NOT PSTN
             # evidence and must never back this claim (RC6 ord-30; see :100-104 below).
-            # Whole-branch review fix: getPstnCalls does NOT include Direct Routing traffic
-            # (separate getDirectRoutingCalls log, verified vs Learn) -- the note must never
-            # attribute or deny Direct Routing usage from this data.
+            # T1 (PR8): getDirectRoutingCalls IS now collected -- folded into the profile as
+            # a DirectRouting count (PstnCollection.psm1) -- so this note now answers the
+            # Direct Routing half directly instead of deferring it to the Teams administrator.
+            # A confident "no Direct Routing calls" claim is made ONLY when the DR log was
+            # actually collected ($tenant.PstnDirectRoutingLoaded); an absent DirectRouting
+            # count is ambiguous (collected-and-zero vs DR fetch failed), so without the flag
+            # the note keeps the pre-T1 "confirm with the Teams administrator" hedge.
             # Base-rec-local names; the CALLING_PLAN_SHELFWARE block below keeps its own copy.
             $tpPstnAvailable = $tenant -and ($tenant.AvailableData -contains 'PstnData') -and $tenant.ContainsKey('PstnCallProfile')
             $tpRouteNote = ""
             if ($tpPstnAvailable) {
                 $tpProfile = if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $tenant.PstnCallProfile[$ctx.UPN] } else { $null }
-                $tpCallCount = if ($tpProfile) { [int]$tpProfile.Total } else { 0 }
+                $tpCpCount = if ($tpProfile) { [int]$tpProfile.Total } else { 0 }
+                $tpDrCount = if ($tpProfile) { [int]$tpProfile.DirectRouting } else { 0 }
                 $tpWindow = if ($tenant.ContainsKey('PstnWindowDays')) { $tenant.PstnWindowDays } else { 90 }
+                $tpDrLoaded = $tenant -and ($tenant.PstnDirectRoutingLoaded -eq $true)
+                # Finding 2 (cubic PR #108): a confident "0 Direct Routing call records" claim
+                # requires the DR log both loaded AND complete -- a truncated DR fetch may hold
+                # this user's calls in the unread pages. Absent key = complete (back-compat).
+                $tpDrComplete = (-not $tenant.ContainsKey('PstnDirectRoutingComplete')) -or ($tenant.PstnDirectRoutingComplete -ne $false)
                 # Paging-truncation guard (PR #84 deferred cubic finding): a truncated log
                 # with zero rows for this user does not prove no PSTN route is configured --
-                # the missing pages may hold them. Presence ($tpCallCount -gt 0) is
+                # the missing pages may hold them. Presence (either count -gt 0) is
                 # unaffected; only the confident-absence sentence is gated, falling back to
                 # no note at all (same as when PstnData itself is unavailable).
                 $tpComplete = Test-PstnDataComplete -Tenant $tenant
-                if ($tpCallCount -gt 0) {
-                    $tpRouteNote = " PSTN route check: $tpCallCount PSTN call record$(if ($tpCallCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days -- PSTN usage is demonstrably present. Note this log aggregates Calling Plan, Operator Connect, and Teams Phone Mobile calls plus Audio Conferencing dial-in/out (conferencing rows alone do not prove a phone route is configured); Direct Routing calls are logged separately and are not counted here."
+                if ($tpDrCount -gt 0) {
+                    # Direct Routing calls are self-evidence: a route IS configured and in use.
+                    $tpCpAlso = if ($tpCpCount -gt 0) { " (plus $tpCpCount call$(if ($tpCpCount -eq 1) { '' } else { 's' }) in Microsoft's PSTN log)" } else { "" }
+                    $tpRouteNote = " PSTN route check: $tpDrCount Direct Routing call record$(if ($tpDrCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days$tpCpAlso -- this account places or receives calls over Direct Routing (the customer's own SBC), so a PSTN route IS configured and in use."
+                } elseif ($tpCpCount -gt 0) {
+                    $tpDrTail = if ($tpDrLoaded -and $tpDrComplete) {
+                        "Direct Routing calls are logged separately and none were recorded for this user"
+                    } elseif ($tpDrLoaded -and -not $tpDrComplete) {
+                        "Direct Routing calls are logged separately; that log was collected but truncated this run, so any Direct Routing calls for this user may not be counted here"
+                    } else {
+                        "Direct Routing calls are logged separately and are not counted here"
+                    }
+                    $tpRouteNote = " PSTN route check: $tpCpCount PSTN call record$(if ($tpCpCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days -- PSTN usage is demonstrably present. Note this log aggregates Calling Plan, Operator Connect, and Teams Phone Mobile calls plus Audio Conferencing dial-in/out (conferencing rows alone do not prove a phone route is configured); $tpDrTail."
                 } elseif ($tpComplete) {
-                    $tpRouteNote = " PSTN route check: 0 PSTN call records for this user in the last $tpWindow days in Microsoft's PSTN call log (Calling Plan / Operator Connect / Teams Phone Mobile). Direct Routing calls are not captured by this log -- if Direct Routing is in use, confirm with the Teams administrator; otherwise there is no evidence a PSTN route is in use."
+                    if ($tpDrLoaded -and $tpDrComplete) {
+                        $tpRouteNote = " PSTN route check: 0 PSTN call records and 0 Direct Routing call records for this user in the last $tpWindow days -- neither Microsoft's PSTN call log (Calling Plan / Operator Connect / Teams Phone Mobile) nor the Direct Routing call log shows any usage, so there is no evidence a PSTN route is in use."
+                    } elseif ($tpDrLoaded -and -not $tpDrComplete) {
+                        # DR collected but paging-truncated: cannot make a confident DR-zero claim.
+                        $tpRouteNote = " PSTN route check: 0 PSTN call records for this user in the last $tpWindow days in Microsoft's PSTN call log (Calling Plan / Operator Connect / Teams Phone Mobile). The Direct Routing call log was collected but truncated this run, so a Direct Routing call for this user may not be captured -- if Direct Routing is in use, confirm with the Teams administrator; otherwise there is no evidence a PSTN route is in use."
+                    } else {
+                        $tpRouteNote = " PSTN route check: 0 PSTN call records for this user in the last $tpWindow days in Microsoft's PSTN call log (Calling Plan / Operator Connect / Teams Phone Mobile). Direct Routing calls are not captured by this log -- if Direct Routing is in use, confirm with the Teams administrator; otherwise there is no evidence a PSTN route is in use."
+                    }
                 }
             }
 
@@ -131,9 +159,17 @@
         # Using PSTN data here also partitions cleanly with 106-PstnCallingPlanRightsize on the
         # same source: 0 PSTN calls -> 105 (remove); domestic-only calls -> 106 (downgrade).
         $pstnAvailable = $tenant -and ($tenant.AvailableData -contains 'PstnData') -and $tenant.ContainsKey('PstnCallProfile')
+        $cpDrCount = 0
         if ($pstnAvailable) {
             $cpProfile = if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $tenant.PstnCallProfile[$ctx.UPN] } else { $null }
             $cpCallCount = if ($cpProfile) { [int]$cpProfile.Total } else { 0 }
+            # T1 final-review fix (PR8): Direct Routing is now collected into the same profile
+            # (PstnCollection.psm1). DR calls never draw on a Microsoft Calling Plan, so they do
+            # NOT change the shelfware determination or savings -- but a DR-active user's card
+            # must not read a flat "0 PSTN calls" claim their own collected call log contradicts
+            # (the user places PSTN calls; they just route over the customer's own SBC). The
+            # count feeds a disclosure note + a scoped basis label below. Absent key reads 0.
+            $cpDrCount = if ($cpProfile) { [int]$cpProfile.DirectRouting } else { 0 }
             # Paging-truncation guard (PR #84 deferred cubic finding): zero rows for this
             # user on a truncated PSTN log is not authoritative for absence -- fall back to
             # the existing Teams-calls proxy/hedged path exactly as if PstnData were
@@ -170,6 +206,16 @@
             # 106/180/250, missed here) -- now uses tenant.PstnWindowDays.
             $pstnWindowLabel = if ($tenant -and $tenant.ContainsKey('PstnWindowDays')) { "$($tenant.PstnWindowDays)d" } else { '90d' }
 
+            # T1 final-review fix (PR8): when the same profile shows Direct Routing activity,
+            # scope the authoritative zero claim to the calling-plan log (a DR-active user DOES
+            # place PSTN calls) and disclose the DR calls, stating explicitly why they do not
+            # indicate calling-plan use. DR-free profiles render byte-identically to before.
+            $cpDrNote = ""
+            if ($cpDrCount -gt 0) {
+                $cpDrNote = " Note: $cpDrCount Direct Routing call record$(if ($cpDrCount -eq 1) { '' } else { 's' }) exist$(if ($cpDrCount -eq 1) { 's' } else { '' }) for this user in the same window -- Direct Routing routes calls over the customer's own SBC and does not use a Microsoft Calling Plan, so those calls do not indicate this calling plan is in use."
+                if ($pstnAvailable) { $callBasis = "calls in Microsoft's calling-plan PSTN log" }
+            }
+
             foreach ($cpSku in $userCallingPlanSkus) {
                 $cpPrice = Get-SkuMonthlyPrice $cpSku
                 if ($cpPrice -gt 0) {
@@ -177,10 +223,10 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'CALLING_PLAN_SHELFWARE'
                     if ($pstnAvailable) {
-                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $pstnWindowLabel.$cpCtxNote Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $pstnWindowLabel.$cpDrNote$cpCtxNote Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
                         $rec.Confidence = 'High'
                     } else {
-                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $reportPeriod.$cpCtxNote The PSTN call log could not confirm PSTN inactivity for this user this run (unavailable or truncated) -- 0 Teams (VoIP/video) calls is a fallback proxy, not confirmed PSTN inactivity; verify actual calling-plan usage before removing. Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $reportPeriod.$cpDrNote$cpCtxNote The PSTN call log could not confirm PSTN inactivity for this user this run (unavailable or truncated) -- 0 Teams (VoIP/video) calls is a fallback proxy, not confirmed PSTN inactivity; verify actual calling-plan usage before removing. Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
                         $rec.Confidence = 'Review'
                     }
                     $rec.Savings = $cpAnnual; $rec.Tier = 2

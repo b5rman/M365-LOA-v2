@@ -69,8 +69,8 @@ $graphPermissions = @(
     # Cloud PC (Windows 365) — beta endpoint for remote connection usage
     "CloudPC.Read.All",                           # Cloud PC usage hours, last active time, device type (dormant CPC detection)
 
-    # PSTN Call Records (Teams calling-plan tier rightsizing)
-    "CallRecords.Read.All"                        # getPstnCalls domestic/international PSTN call log (calling-plan rightsize, scenario 106)
+    # PSTN Call Records (Teams calling-plan tier rightsizing + Direct Routing telephony evidence)
+    "CallRecords.Read.All"                        # getPstnCalls + getDirectRoutingCalls call logs (calling-plan rightsize scenario 106; Direct Routing usage evidence for 090/180/250)
 )
 
 # Single source of truth for the human-readable descriptions shown to the
@@ -96,8 +96,65 @@ $graphPermissionDescriptions = @{
     "CloudLicensing.Read.All"                 = "subscription lifecycle, trial state, assignment errors, waiting members"
     "DeviceManagementManagedDevices.Read.All" = "enrolled device count per user (Intune shelfware detection)"
     "CloudPC.Read.All"                        = "Cloud PC usage hours, last active time, device type (dormant CPC detection)"
-    "CallRecords.Read.All"                    = "PSTN call log for calling-plan rightsizing (scenario 106)"
+    "CallRecords.Read.All"                    = "PSTN + Direct Routing call logs for calling-plan rightsizing and telephony usage evidence"
 }
+
+# Finding 3 (cubic PR #108): per-permission GRANT OUTCOME map, keyed off $graphPermissions
+# (the same single source of truth STEP 6/8 and STEP 11 iterate). STEP 8 admin consent can
+# partially fail WITHOUT throwing (see its retry/still-failed handling), so building the
+# STEP 11 details list straight from $graphPermissions would claim a failed permission was
+# granted. THREE states (Finding 3, cubic PR #108 round 2): 'Granted' (STEP 8 recorded a
+# success or the STEP 8b reconciliation confirmed it against the tenant), 'Failed' (default --
+# not proven granted), 'Unverified' (STEP 8 threw / the operator used the manual portal
+# fallback / the reconciliation query itself failed, so the grant could not be confirmed
+# either way -> "NOT VERIFIED THIS RUN", never a false NOT GRANTED after a manual consent).
+# $graphPermIdToName maps the AppRole GUIDs STEP 8 works with back to the permission name.
+$graphPermGranted  = @{}
+foreach ($p in $graphPermissions) { $graphPermGranted[$p] = 'Failed' }
+$graphPermIdToName = @{}
+
+# ========================================================
+# EXCHANGE ONLINE / PURVIEW RBAC ROLES (Application, STEP 9)
+# ========================================================
+# Single source of truth for the Exchange/Purview management roles assigned to
+# the app's service principal. Defined here -- exactly like $graphPermissions
+# above -- so the STEP 9 grant loop AND the STEP 11 App-Registration-Details.txt
+# permissions list both iterate the SAME array and can never drift (the DR-022a
+# lesson that produced the generated Graph list, applied to the EXO roles).
+#
+# - View-Only Configuration     : MDO/ATP policy rules (Get-SafeLinksRule, etc.)
+# - View-Only Recipients        : Get-EXOMailbox (mailbox type, litigation hold, archive)
+# - View-Only Retention Management: exposes Get-RetentionCompliancePolicy to the
+#     app's Security & Compliance (Connect-IPPSSession) session. Verified against
+#     Microsoft Learn as the least-privileged read-only role for retention config
+#     ("Get started with data lifecycle management" > Permissions: "For a read-only
+#     role, use View-Only Retention Management"); the read-write counterpart is
+#     Retention Management. Without it, ComplianceCollection's retention fetch fails
+#     and RetentionPoliciesLoaded stays false on every run, suppressing the
+#     Business Premium Purview reclaim finding (260) and mis-characterizing
+#     retention-only tenants (285).
+$exoRoles = @(
+    "View-Only Configuration"
+    "View-Only Recipients"
+    "View-Only Retention Management"
+)
+$exoRoleDescriptions = @{
+    "View-Only Configuration"         = "MDO policy rules"
+    "View-Only Recipients"            = "mailbox properties, litigation hold"
+    "View-Only Retention Management"  = "Purview retention policy visibility"
+}
+
+# Finding 3 (cubic PR #108) + Finding 2 (cubic PR #108 round 2): per-role GRANT OUTCOME map,
+# keyed off $exoRoles, with THREE states -- 'Granted' (assigned this run or already present),
+# 'Failed' (an assignment attempt was made and failed), and 'Unverified' (the Exchange step
+# was skipped/declined, so the role's state was never observed this run). Default 'Unverified':
+# a customer RE-RUNNING setup and DECLINING the Exchange step must NOT be told their long-
+# granted roles are "NOT GRANTED -- grant manually" (false, and instructs needless work). An
+# unobserved state renders "NOT VERIFIED THIS RUN" instead; NOT GRANTED is asserted ONLY for a
+# state STEP 9 actually observed as failed. Initialized here (before STEP 9) so a skipped or
+# aborted Exchange step leaves every role at 'Unverified'.
+$exoRoleGranted = @{}
+foreach ($r in $exoRoles) { $exoRoleGranted[$r] = 'Unverified' }
 
 Write-Host "`n============================================================" -ForegroundColor Cyan
 Write-Host "  M365 LICENSE OPTIMIZATION AUDIT - CUSTOMER SETUP SCRIPT" -ForegroundColor Cyan
@@ -123,7 +180,7 @@ Write-Host "  -> You can revoke access anytime in Azure Portal`n" -ForegroundCol
 Write-Host "App Name: $appDisplayName" -ForegroundColor White
 Write-Host "`nPermissions Summary:" -ForegroundColor Yellow
 Write-Host "  Microsoft Graph API: $($graphPermissions.Count) permissions (Application)" -ForegroundColor White
-Write-Host "  Exchange Online: 1 permission + 2 role assignments" -ForegroundColor White
+Write-Host "  Exchange Online: 1 permission + $($exoRoles.Count) role assignments" -ForegroundColor White
 Write-Host "`n  ALL PERMISSIONS ARE READ-ONLY except ReportSettings.ReadWrite.All" -ForegroundColor Green
 Write-Host "  ReportSettings.ReadWrite.All is used ONLY to unhide anonymized user data" -ForegroundColor Green
 Write-Host "  in usage reports (default behavior). Customer must re-enable privacy" -ForegroundColor Green
@@ -357,6 +414,9 @@ foreach ($permissionName in $graphPermissions) {
             Type = "Role"
         }
         $permissionIds += $appRole.Id
+        # Finding 3: remember which name each AppRole GUID belongs to so STEP 8's per-ID
+        # consent outcome can be recorded back against the permission name for STEP 11.
+        $graphPermIdToName[$appRole.Id] = $permissionName
         $permissionCount++
         Write-Host "  + Added: $permissionName" -ForegroundColor Green
     } else {
@@ -456,6 +516,9 @@ try {
             } else {
                 $consentGranted++
             }
+            # Finding 3: record the confirmed grant against the permission NAME for STEP 11.
+            $grantedName = $graphPermIdToName[$permissionId]
+            if ($grantedName) { $graphPermGranted[$grantedName] = 'Granted' }
         } catch {
             $consentFailed++
             $failedPermissions += $permissionId
@@ -486,6 +549,9 @@ try {
                             -ResourceId $graphSP.Id `
                             -AppRoleId $permissionId -ErrorAction Stop | Out-Null
                         $retrySuccess++
+                        # Finding 3: record the confirmed retry grant against the permission name.
+                        $grantedName = $graphPermIdToName[$permissionId]
+                        if ($grantedName) { $graphPermGranted[$grantedName] = 'Granted' }
                     } catch {
                         $stillFailed += $permissionId
                     }
@@ -507,6 +573,15 @@ try {
     }
 
 } catch {
+    # Finding 3 (round 2): automatic consent threw ENTIRELY -- no per-permission success was
+    # recorded, and the operator may complete admin consent in the PORTAL fallback below. Floor
+    # every not-yet-granted permission to 'Unverified' so the details file never asserts a false
+    # NOT GRANTED for a permission the manual step (or a prior run) may have granted; the STEP 8b
+    # reconciliation pass then upgrades any it can confirm against the tenant.
+    foreach ($permissionId in $permissionIds) {
+        $unverName = $graphPermIdToName[$permissionId]
+        if ($unverName -and $graphPermGranted[$unverName] -ne 'Granted') { $graphPermGranted[$unverName] = 'Unverified' }
+    }
     Write-Host "  X Automatic consent failed: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "`n  This can happen if:" -ForegroundColor Yellow
     Write-Host "    - Service Principal is still replicating" -ForegroundColor Gray
@@ -523,6 +598,39 @@ try {
     } else {
         Write-Host "`n  ! WARNING: Admin consent not granted!" -ForegroundColor Red
         Write-Host "     Your auditor will not be able to connect until consent is granted." -ForegroundColor Yellow
+    }
+}
+
+# ========================================================
+# STEP 8b: RECONCILE GRAPH GRANTS AGAINST TENANT STATE
+# ========================================================
+# Finding 3 (cubic PR #108 round 2): STEP 8's automatic path can throw entirely, after which
+# the operator completes admin consent in the PORTAL fallback -- but $graphPermGranted then
+# holds no success record, so the details file (STEP 11) would report every permission NOT
+# GRANTED though consent was just granted BY HAND. Reconcile against the actual tenant: query
+# the service principal's appRoleAssignments ONCE and mark every permission found assigned as
+# granted-verified (never DOWNGRADING a grant STEP 8 already recorded, to survive replication
+# lag on a just-made assignment). If the reconciliation query itself FAILS, the still-ungranted
+# permissions cannot be confirmed either way -- mark them 'Unverified' (rendered "NOT VERIFIED
+# THIS RUN"), never a false NOT GRANTED after a possibly-successful manual consent, and never a
+# false granted. Keys off $permissionIds / $graphPermIdToName, the SAME single source of truth
+# STEP 8 uses, so the outcome map can never drift from the requested permission set.
+Write-Host "`n  Verifying Graph permission grants against the tenant ..." -ForegroundColor White
+try {
+    $spGraphAssignments = Get-MgServicePrincipalAppRoleAssignment -ServicePrincipalId $servicePrincipal.Id -All -ErrorAction Stop
+    $assignedGraphRoleIds = @($spGraphAssignments | Where-Object { $_.ResourceId -eq $graphSP.Id } | ForEach-Object { $_.AppRoleId })
+    foreach ($permissionId in $permissionIds) {
+        $reconName = $graphPermIdToName[$permissionId]
+        if ($reconName -and $graphPermGranted[$reconName] -ne 'Granted' -and ($permissionId -in $assignedGraphRoleIds)) {
+            $graphPermGranted[$reconName] = 'Granted'   # verified against tenant state
+        }
+    }
+    Write-Host "  + Grant verification complete" -ForegroundColor Green
+} catch {
+    Write-Host "  ! Could not verify Graph permission grants against the tenant: $($_.Exception.Message)" -ForegroundColor Yellow
+    foreach ($permissionId in $permissionIds) {
+        $reconName = $graphPermIdToName[$permissionId]
+        if ($reconName -and $graphPermGranted[$reconName] -ne 'Granted') { $graphPermGranted[$reconName] = 'Unverified' }
     }
 }
 
@@ -658,13 +766,14 @@ if ($setupExchange.Trim() -match '^[Yy]') {
         # ========================================================
         # ASSIGN REQUIRED ROLES FOR LICENSE OPTIMIZATION AUDIT
         # ========================================================
-        # View-Only Recipients: Get-EXOMailbox (mailbox type, litigation hold, archive)
-        # View-Only Configuration: Get-ATPProtectionPolicyRule, Get-SafeLinksRule, Get-SafeAttachmentRule
+        # Roles come from the top-level $exoRoles single source of truth (see its
+        # definition near $graphPermissions) so this grant loop and the STEP 11
+        # customer details file can never disagree about what was assigned:
+        #   View-Only Configuration        -> MDO/ATP policy rules (Get-SafeLinksRule, ...)
+        #   View-Only Recipients           -> Get-EXOMailbox: mailbox type, litigation hold, archive
+        #   View-Only Retention Management  -> Get-RetentionCompliancePolicy (Purview retention)
 
-        $requiredRoles = @(
-            "View-Only Configuration",  # For MDO/ATP policy rules
-            "View-Only Recipients"      # For Get-EXOMailbox: mailbox type, litigation hold, archive status
-        )
+        $requiredRoles = $exoRoles
 
         Write-Host "`n  Assigning required Exchange roles..." -ForegroundColor White
         $successfulRoles = @()
@@ -686,6 +795,7 @@ if ($setupExchange.Trim() -match '^[Yy]') {
                     Write-Host "    + $roleName assigned successfully" -ForegroundColor Green
                     Write-Host "      Assignment Name: $($assignment.Name)" -ForegroundColor Gray
                     $successfulRoles += $roleName
+                    $exoRoleGranted[$roleName] = 'Granted'   # Finding 3: confirmed grant for STEP 11
 
                 } catch {
                     Write-Host "    ! Initial assignment failed, waiting 30 seconds and retrying..." -ForegroundColor Yellow
@@ -698,14 +808,17 @@ if ($setupExchange.Trim() -match '^[Yy]') {
                         $assignment = New-ManagementRoleAssignment -Role $roleName -App $exoAppId -ErrorAction Stop
                         Write-Host "    + $roleName assigned successfully on retry" -ForegroundColor Green
                         $successfulRoles += $roleName
+                        $exoRoleGranted[$roleName] = 'Granted'   # Finding 3: confirmed grant for STEP 11
                     } catch {
                         Write-Host "    X Failed to assign $roleName : $($_.Exception.Message)" -ForegroundColor Red
                         $failedRoles += $roleName
+                        $exoRoleGranted[$roleName] = 'Failed'   # Finding 2: OBSERVED failure -> NOT GRANTED (not merely unverified)
                     }
                 }
             } else {
                 Write-Host "    + $roleName already assigned" -ForegroundColor Green
                 $successfulRoles += $roleName
+                $exoRoleGranted[$roleName] = 'Granted'   # Finding 3: already present == granted
             }
         }
 
@@ -783,6 +896,14 @@ if (`$sp) {
         Write-Host "+ View-Only Recipients assigned" -ForegroundColor Green
     } catch {
         Write-Host "! View-Only Recipients failed or already exists: `$_" -ForegroundColor Yellow
+    }
+
+    Write-Host "`nAssigning 'View-Only Retention Management' role (Purview retention policies)..." -ForegroundColor Yellow
+    try {
+        New-ManagementRoleAssignment -Role 'View-Only Retention Management' -App `$exoAppId -ErrorAction Stop
+        Write-Host "+ View-Only Retention Management assigned" -ForegroundColor Green
+    } catch {
+        Write-Host "! View-Only Retention Management failed or already exists: `$_" -ForegroundColor Yellow
     }
 
     Write-Host "`nVerifying assignments..." -ForegroundColor Yellow
@@ -883,9 +1004,38 @@ Write-Host "  + Connection config saved (LOA-Connection.json)" -ForegroundColor 
 # maintained copy -- see the DR-022a comment above $graphPermissionDescriptions
 # for why the old hardcoded copy was wrong (it had silently dropped 2 of 13
 # permissions).
+# Finding 3 (cubic PR #108, round 2): render each line from the GRANT OUTCOME map, not from
+# mere membership in $graphPermissions. THREE states -- a confirmed grant renders clean; an
+# OBSERVED failure ('Failed') is marked NOT GRANTED with a manual remediation; an unconfirmable
+# state ('Unverified' -- STEP 8 threw / manual portal fallback / the STEP 8b reconciliation
+# query failed) is marked NOT VERIFIED THIS RUN, never a false NOT GRANTED after a possibly-
+# successful manual consent. Still iterates $graphPermissions itself, so the single-source-of-
+# truth invariant (list can never omit a permission) holds.
 $permissionLines = ($graphPermissions | ForEach-Object {
     $desc = $graphPermissionDescriptions[$_]
-    if ($desc) { "    - $_ ($desc)" } else { "    - $_" }
+    $label = if ($desc) { "$_ ($desc)" } else { "$_" }
+    switch ($graphPermGranted[$_]) {
+        'Granted'    { "    - $label" }
+        'Unverified' { "    - $label [NOT VERIFIED THIS RUN -- admin consent could not be confirmed against the tenant; if the manual portal step or a previous setup run granted it, it is still in place. To verify or grant manually in Azure Portal: App registrations > $appDisplayName > API permissions > Grant admin consent]" }
+        default      { "    - $label [NOT GRANTED -- admin consent failed or was not completed this run; grant manually in Azure Portal: App registrations > $appDisplayName > API permissions > Grant admin consent]" }
+    }
+}) -join "`n"
+
+# Build the Exchange/Purview RBAC role list the same way -- iterate the $exoRoles single
+# source of truth, but render each line from the $exoRoleGranted THREE-state outcome the
+# STEP 9 loop recorded (Finding 2, cubic PR #108 round 2): a confirmed grant renders clean;
+# a role STEP 9 OBSERVED as failed is marked NOT GRANTED with the exact manual cmdlet; a role
+# whose Exchange step was SKIPPED/DECLINED (state never observed) is marked NOT VERIFIED THIS
+# RUN -- so a customer who declined Exchange setup on a re-run is never falsely told a long-
+# granted role is "NOT GRANTED".
+$exoRoleLines = ($exoRoles | ForEach-Object {
+    $desc = $exoRoleDescriptions[$_]
+    $label = if ($desc) { "$_ ($desc)" } else { "$_" }
+    switch ($exoRoleGranted[$_]) {
+        'Granted' { "    - $label" }
+        'Failed'  { "    - $label [NOT GRANTED -- grant manually: New-ManagementRoleAssignment -Role '$_' -App $($app.AppId)]" }
+        default   { "    - $label [NOT VERIFIED THIS RUN -- the Exchange configuration step was skipped or could not be verified; if a previous setup run granted this role it is still in place. To verify or grant manually: New-ManagementRoleAssignment -Role '$_' -App $($app.AppId)]" }
+    }
 }) -join "`n"
 
 $detailsContent = @"
@@ -921,8 +1071,7 @@ $permissionLines
 
   Exchange Online:
     - Exchange.ManageAsApp API permission
-    - View-Only Configuration (MDO policy rules)
-    - View-Only Recipients (mailbox properties, litigation hold)
+$exoRoleLines
 
   Azure AD Role:
     - Security Reader

@@ -1090,21 +1090,27 @@ function Test-HasPstnEvidence {
         as if it were confirmed-zero PSTN/telephony evidence; callers must label a
         non-authoritative result as a proxy, never as a confirmed PSTN finding.
 
-        PstnDataComplete asymmetry (Task 1, PR #84 deferred cubic finding): partial
-        (paging-truncated) PSTN data can prove PRESENCE -- a user with rows in the
-        truncated log genuinely made those calls -- but can never prove ABSENCE, since
-        their calls may sit in the unread pages. So a zero call count is only trusted as
-        confirmed-absence when the tenant's collection was complete
-        ($Tenant.PstnDataComplete -ne $false). When PstnCallProfile is available but this
-        user's count is zero AND the tenant flags the collection incomplete, evaluation
-        falls through to the TeamsCalls proxy branch below (Authoritative=$false) exactly
-        as if PstnData had never been collected. A tenant that omits the PstnDataComplete
-        key (legacy callers, and every test predating this flag) is treated as complete --
-        behavior is unchanged. Presence (callCount -gt 0) is never affected by paging.
+        Completeness asymmetry (Task 1, PR #84; extended by Finding 1, cubic PR #108):
+        partial PSTN data can prove PRESENCE -- a user with rows genuinely made those calls
+        -- but can never prove ABSENCE, since calls may sit in unread pages or in a log that
+        was never collected. So a zero combined call count (getPstnCalls Total + Direct
+        Routing) is trusted as confirmed-absence ONLY when the FULL PSTN picture was
+        collected: the calling-plan log complete ($Tenant.PstnDataComplete -ne $false, via
+        Test-PstnDataComplete) AND the Direct Routing log both loaded
+        ($Tenant.PstnDirectRoutingLoaded -eq $true) and complete
+        ($Tenant.PstnDirectRoutingComplete -ne $false). If any of those is missing -- a
+        truncated CP log, or a DR fetch that failed or truncated -- evaluation falls through
+        to the TeamsCalls proxy branch below (Authoritative=$false) exactly as if PstnData
+        had never been collected. A tenant that omits the PstnDataComplete /
+        PstnDirectRoutingLoaded / PstnDirectRoutingComplete keys (legacy callers, and every
+        test predating these flags) is treated as complete+loaded -- behavior is unchanged;
+        the orchestrator always stamps them on a real run. Presence (callCount -gt 0) is
+        never affected by any completeness or loaded flag.
     .OUTPUTS
         Hashtable: Authoritative (bool, true when PstnCallProfile data was used), HasUsage
         (bool, true when real PSTN activity -- or the VoIP proxy -- is non-zero), CallCount
-        (int, the real PSTN total or the VoIP proxy count, whichever was used), Complete
+        (int, the combined getPstnCalls + Direct Routing total on the authoritative branch,
+        or the VoIP proxy count on the fallback branch), Complete
         (bool -- on the authoritative branch this mirrors the tenant's own completeness
         flag, so it is $false exactly when the overall log was truncated but this user's
         own rows were present, i.e. presence-on-partial; on the proxy branch it is always
@@ -1121,13 +1127,40 @@ function Test-HasPstnEvidence {
     if ($pstnAvailable) {
         $pstnProfile = $null
         if ($Tenant.PstnCallProfile.ContainsKey($Ctx.UPN)) { $pstnProfile = $Tenant.PstnCallProfile[$Ctx.UPN] }
-        $callCount = if ($pstnProfile) { [int]$pstnProfile.Total } else { 0 }
+        # T1 (PR8): the presence signal is now getPstnCalls Total PLUS the Direct Routing
+        # count (getDirectRoutingCalls, folded into the same profile entry by
+        # PstnCollection.psm1). A Direct-Routing-only phone user has Total=0 but
+        # DirectRouting>0 -- their telephony is real PSTN usage that getPstnCalls never sees.
+        # An absent DirectRouting key reads as 0 (legacy profiles and every fixture predating
+        # this change are unchanged); on a run where the DR fetch failed the key is likewise
+        # absent, so evidence gracefully degrades to the getPstnCalls-only figure.
+        $cpCount = if ($pstnProfile) { [int]$pstnProfile.Total } else { 0 }
+        $drCount = if ($pstnProfile) { [int]$pstnProfile.DirectRouting } else { 0 }
+        $callCount = $cpCount + $drCount
         $complete = Test-PstnDataComplete -Tenant $Tenant
-        if ($callCount -gt 0 -or $complete) {
-            return @{ Authoritative = $true; HasUsage = ($callCount -gt 0); CallCount = $callCount; Complete = $complete }
+        if ($callCount -gt 0) {
+            # PRESENCE proves presence regardless of any completeness/loaded flag.
+            return @{ Authoritative = $true; HasUsage = $true; CallCount = $callCount; Complete = $complete }
         }
-        # Zero rows for this user on a truncated log is not authoritative for absence --
-        # fall through to the VoIP proxy below exactly as if PstnData were unavailable.
+        # ABSENCE (callCount == 0) is authoritative ("confirmed PSTN-silent") ONLY when the
+        # FULL PSTN picture was collected: the getPstnCalls (calling-plan) log complete AND
+        # the Direct Routing log both loaded and complete (Finding 1, cubic PR #108). A DR
+        # fetch that FAILED (not loaded) or TRUNCATED (incomplete) means a Direct Routing
+        # call could sit unseen, so a CP-zero user is NOT confirmed-silent -- the RC2
+        # discipline (unmeasured data must never render as a measured zero, applied to our
+        # own new DR collection) forces the fall-through to the VoIP proxy below.
+        # BACK-COMPAT (Test-ExoDataVerified precedent): a tenant that omits
+        # PstnDirectRoutingLoaded / PstnDirectRoutingComplete (legacy callers, every fixture
+        # predating T1/PR8) is treated as loaded+complete, so behavior is unchanged; the
+        # orchestrator always stamps both keys on a real run.
+        $drLoaded   = (-not $Tenant.ContainsKey('PstnDirectRoutingLoaded'))   -or ($Tenant.PstnDirectRoutingLoaded   -eq $true)
+        $drComplete = (-not $Tenant.ContainsKey('PstnDirectRoutingComplete')) -or ($Tenant.PstnDirectRoutingComplete -ne $false)
+        if ($complete -and $drLoaded -and $drComplete) {
+            return @{ Authoritative = $true; HasUsage = $false; CallCount = 0; Complete = $complete }
+        }
+        # Zero rows on an incomplete PSTN picture (truncated CP log, or a DR log that failed
+        # or truncated) is not authoritative for absence -- fall through to the VoIP proxy
+        # below exactly as if PstnData were unavailable.
     }
     $proxyCount = [int]$Ctx.TeamsCalls
     return @{ Authoritative = $false; HasUsage = ($proxyCount -gt 0); CallCount = $proxyCount; Complete = $true }

@@ -330,6 +330,19 @@ $TenantContext = @{
     # ABSENCE. Consumed by Helpers.psm1 Test-HasPstnEvidence and scenarios 105/106/250 so a
     # user with zero rows in a truncated log is not read as confirmed-zero PSTN usage.
     PstnDataComplete = ($PstnData.PstnDataComplete -eq $true)
+    # T1 (PR8): whether the getDirectRoutingCalls fetch succeeded this run (Direct Routing
+    # telephony evidence). Folded into the per-user profile as a DirectRouting count; this
+    # tenant-level flag lets 105 make a confident "no Direct Routing calls" claim only when
+    # the log was actually collected (a DR fetch failure leaves the count absent, which must
+    # not read as a verified zero). $false when PSTN data was never collected or DR failed.
+    PstnDirectRoutingLoaded = ($PstnData.DirectRoutingLoaded -eq $true)
+    # Finding 2 (cubic PR #108): DR-only completeness, kept SEPARATE from PstnDataComplete
+    # (which is CP-only). Defaults true; false only when the getDirectRoutingCalls paging
+    # backstop tripped with pages pending. Consumed by Helpers.psm1 Test-HasPstnEvidence
+    # (authoritative-absence gate) and 105 (confident "0 Direct Routing call records" wording)
+    # so a truncated DR log never reads as a confirmed DR zero, while a DR truncation never
+    # demotes a complete calling-plan finding (106 downgrade / 105 shelfware).
+    PstnDirectRoutingComplete = ($PstnData.PstnDirectRoutingComplete -ne $false)
     # Real queried PSTN window (RC6 ord 38/39/81) -- min(requested, 90), never the raw
     # unclamped -ReportPeriod day count. Consumed by 106 and 250 for window wording.
     PstnWindowDays  = $PstnData.PstnWindowDays

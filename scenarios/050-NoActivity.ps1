@@ -105,8 +105,25 @@
             $powerPlatNote = " Note: user holds $ppNames -- Power Automate flows and Power Apps run server-side without generating M365 app activity. Review usage via Power Platform admin center before removing."
         }
 
-        # Copilot caveat
+        # Copilot caveat -- data-gated three-state treatment (T3).
+        # The v1 Copilot usage report (getMicrosoft365CopilotUsageUserDetail) this tool
+        # downloads and parses via Get-CopilotActiveApps ALREADY captures web-based Copilot
+        # Chat for licensed users: its 'Copilot Chat Last Activity Date' column spans Teams,
+        # Outlook, m365.cloud.microsoft/chat, Microsoft Edge and the Microsoft 365 Copilot
+        # app (verified against Microsoft Learn's report schema, 2026-07-21). The old blanket
+        # note asserting "web-based Copilot Chat activity is not captured in standard app
+        # usage reports" was therefore false. Instead of asserting an unmeasured surface,
+        # cross-check the Copilot data the audit already collected for this same user
+        # (mirroring 100-CopilotAdoption's CopilotData-token gate). Three states:
+        #   (a) measured AND active -> genuine activity evidence that qualifies the
+        #       zero-workload reading; keep the Review demotion.
+        #   (b) measured AND zero    -> the report covers every Copilot surface (incl. web
+        #       Copilot Chat), so a measured zero corroborates the finding; NO demotion --
+        #       the false web-chat rationale was the only reason the old note demoted.
+        #   (c) not measured (Copilot report failed to download this run) -> honest hedge,
+        #       Review retained.
         $copilotNote = ""
+        $copilotDemotes = $false
         # Leading comma forces the empty-array else-branch to stay a real array rather than
         # collapse to $null -- the same PowerShell 7.6.2 if/else tail-expression quirk this
         # file's New-Object HashSet fallback avoids above also affects a bare @() tail (see
@@ -118,7 +135,21 @@
         } else { , @() }
         $hasCopilot = @($ctx.SkuList | Where-Object { $_ -in $copilotSkuSets }).Count -gt 0
         if ($hasCopilot) {
-            $copilotNote = " Note: user holds a Copilot license -- web-based Copilot Chat activity is not captured in standard app usage reports. Verify via the Copilot usage dashboard before removing."
+            $copilotActiveApps050 = @(Get-CopilotActiveApps -CopilotUsage $ctx.CopilotUsage)
+            # Same CopilotData-token gate 100-CopilotAdoption uses: absent when the volatile
+            # Copilot report failed to download (ctx.CopilotUsage is then null and "no
+            # activity" is unmeasured, not confirmed).
+            $copilotMeasured050 = ($tenant -and $tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'CopilotData')
+            if ($copilotActiveApps050.Count -gt 0) {
+                $copilotNote = " Note: the Copilot usage report shows recent activity for this account (active in: $(($copilotActiveApps050 | Sort-Object) -join ', ')). Copilot use suggests the account is not fully inactive -- review the Copilot Adoption findings for this user before removing the license."
+                $copilotDemotes = $true
+            } elseif ($copilotMeasured050) {
+                $copilotNote = " Note: Copilot usage was also measured for this account across all Copilot surfaces (including web Copilot Chat) and none was found, consistent with the zero-activity reading."
+                $copilotDemotes = $false
+            } else {
+                $copilotNote = " Note: user holds a Copilot license, but the Copilot usage report was not collected this run, so Copilot activity could not be measured -- verify Copilot usage before removing."
+                $copilotDemotes = $true
+            }
         }
 
         # Compliance conflict: warn when removing license would LOSE CA/MDO coverage
@@ -257,7 +288,7 @@
                 }
             }
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
-            $rec.Confidence = if ($e1ReviewOnly -or $powerPlatNote -or $copilotNote) { 'Review' } else { 'Medium' }
+            $rec.Confidence = if ($e1ReviewOnly -or $powerPlatNote -or $copilotDemotes) { 'Review' } else { 'Medium' }
             $rec.Tier = 1
             $results.Add($rec)
         } else {
@@ -303,7 +334,7 @@
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
             $rec.Text = "No M365 workload activity detected in report period. The license may be a candidate for removal or reassignment.$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Savings = $ctx.AnnualCost
-            $rec.Confidence = if ($hold050.Demote) { 'Review' } elseif ($powerPlatNote -or $copilotNote) { 'Review' } else { 'High' }
+            $rec.Confidence = if ($hold050.Demote) { 'Review' } elseif ($powerPlatNote -or $copilotDemotes) { 'Review' } else { 'High' }
             $rec.Tier = 1
             $results.Add($rec)
         }

@@ -312,6 +312,19 @@ and re-run.
 | CallRecords.Read.All | PSTN call log (`getPstnCalls`) for calling-plan right-sizing — domestic vs. international call volume. **New in this release; existing app registrations must re-run the setup script and re-consent before this data is collected.** Calling-plan scenarios degrade gracefully (skip / fall back) without it |
 | ReportSettings.ReadWrite.All | Microsoft 365 usage reports hash UPNs by default; this permission flips the tenant setting to show real UPNs so the script can match usage to users. The customer must manually re-enable hashing after the assessment if desired |
 
+### Exchange Online & Purview RBAC roles
+
+Alongside the Graph API permissions, the setup script grants three read-only Exchange
+Online / Microsoft Purview management roles to the app's service principal. These are
+assigned with `New-ManagementRoleAssignment` (least-privilege, read-only management roles)
+— they are **not** OAuth scopes, so they do not trigger a Graph admin-consent prompt.
+
+| Role | Required For |
+|------|-------------|
+| View-Only Configuration | Defender for Office 365 (MDO) policy rules — Safe Links / Safe Attachments / anti-phishing coverage |
+| View-Only Recipients | `Get-EXOMailbox` — mailbox type (User/Shared/Room/Equipment), Litigation Hold, and archive status |
+| View-Only Retention Management | `Get-RetentionCompliancePolicy` — Microsoft Purview retention-policy visibility. Retention is the third Purview signal (with DLP and sensitivity labels) behind the Business Premium Purview reclaim assessment and the E5 compliance-utilization summary. **New in this release; existing app registrations must re-run the setup script to add this role.** Unlike a new Graph permission, this needs **no OAuth re-consent** — it is an RBAC role assignment, and the re-run is idempotent (roles already assigned are skipped, so only the missing retention grant is added). Without it, the retention fetch fails, retention reads as permanently unmeasured, and the retention-dependent assessments simply keep their existing hedged "could not be measured" wording — no scenario is skipped |
+
 ## Setup
 
 Authentication is certificate-based only — there is no interactive/browser login path, and
@@ -594,7 +607,43 @@ App registration\
 
 ## Version
 
-Current: **v0.9.71**
+Current: **v0.9.72**
+
+### v0.9.72 — Direct Routing telephony evidence, retention-policy visibility, and Copilot Chat wording
+
+- Telephony assessments now count Microsoft Teams **Direct Routing** calls as real PSTN
+  usage evidence, alongside the Calling Plan and Operator Connect calls already measured.
+  A phone user whose calls run only over Direct Routing is no longer read as "PSTN-silent,"
+  so the Teams-unbundling, E5 voice, audio-conferencing, SharePoint-mismatch, and
+  Purview-utilization assessments no longer treat that user's telephony as absent — in
+  particular, the voice-related ones stop offering to remove a phone capability that is
+  genuinely in use. The calling-plan checks are unchanged in what they conclude (Direct
+  Routing calls route over the customer's own SBC and never use a Microsoft Calling Plan,
+  so an unused calling plan is still flagged), but a calling-plan card for a user who does
+  place Direct Routing calls now discloses those calls and why they leave the calling plan
+  unused, instead of a flat "0 PSTN calls" claim. No new permission is required — Direct
+  Routing shares the existing `CallRecords.Read.All` grant.
+- **Retention policies are now measured** once the updated app registration is in place.
+  The setup script grants one additional read-only role — **View-Only Retention
+  Management** — which lets the audit read Microsoft Purview retention policies. Retention
+  is the third Purview signal (with DLP and sensitivity labels) behind the Business Premium
+  Purview reclaim assessment and the E5 compliance-utilization summary; without it that
+  signal always read as unmeasured, holding those assessments to hedged "could not be
+  measured" wording. Because this is an Exchange/Purview RBAC role assignment rather than a
+  Graph permission, existing customers only need to re-run the setup script to add it — the
+  re-run is idempotent (roles already assigned are skipped) and needs no OAuth re-consent.
+  The collection code, savings math, and assessment wording are otherwise unchanged; the
+  role simply lets the already-written retention check succeed.
+- The no-activity assessment no longer states that Copilot Chat usage is invisible to the
+  reports: the Copilot usage report already measures Chat activity — including the web
+  Copilot Chat surface — so that blanket caveat is gone. The assessment now cross-checks the
+  Copilot usage data the audit already collected for the same user. If measured Copilot
+  activity is found, it is surfaced on the card and the card stays review-level (the account
+  is not fully idle). If Copilot usage was measured and none was found, the reading is
+  corroborated and the card keeps its normal confidence rather than being lowered to review —
+  so a Copilot holder whose Copilot usage was measured as zero no longer has its no-activity
+  assessment demoted on that basis. The hedged "verify Copilot usage first" note now appears
+  only when the Copilot usage report could not be collected for the run.
 
 ### v0.9.71 — Assessment sentences separate cleanly in the dashboards
 
