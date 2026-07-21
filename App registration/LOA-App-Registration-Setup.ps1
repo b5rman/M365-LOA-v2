@@ -1078,13 +1078,35 @@ if ($setupRetention.Trim() -match '^[Yy]') {
             }
         }
 
-        # 3. Verify membership.
-        $retentionMembers = Get-RoleGroupMember -Identity $retentionRoleGroupName -ErrorAction SilentlyContinue
+        # 3. Verify membership -- 'Granted' is only ever an OBSERVED state (cubic PR #109 P2):
+        #    the Add-RoleGroupMember catch above deliberately swallows ambiguous
+        #    already-a-member errors, so this verification query is the sole arbiter.
+        #    Live-verified member shape: the app appears with Name = its display name and
+        #    RecipientType MailUser; Guid/Identity matched defensively as fallbacks.
+        $retentionMemberQueryError = $null
+        $retentionMembers = @(Get-RoleGroupMember -Identity $retentionRoleGroupName -ErrorAction SilentlyContinue -ErrorVariable retentionMemberQueryError)
         Write-Host "  Role group members:" -ForegroundColor Gray
         $retentionMembers | ForEach-Object { Write-Host "    * $($_.Name) ($($_.RecipientType))" -ForegroundColor Gray }
+        $retentionAppMember = $retentionMembers | Where-Object {
+            $_.Name -eq $appDisplayName -or $_.DisplayName -eq $appDisplayName -or
+            "$($_.Guid)" -eq "$scObjectId" -or "$($_.Identity)" -eq "$scObjectId" -or $_.Name -eq "$scObjectId"
+        } | Select-Object -First 1
 
-        $retentionRoleGranted = 'Granted'   # observed success
-        Write-Host "`n  + Purview retention read access configured" -ForegroundColor Green
+        if ($retentionAppMember) {
+            $retentionRoleGranted = 'Granted'   # OBSERVED: the app is a member of the role group
+            Write-Host "`n  + Purview retention read access configured" -ForegroundColor Green
+        } elseif ($retentionMemberQueryError) {
+            # The membership query itself failed -- state not observed either way.
+            $retentionRoleGranted = 'Unverified'
+            Write-Host "`n  ! Could not verify role-group membership (query failed: $($retentionMemberQueryError[0].Exception.Message))" -ForegroundColor Yellow
+            Write-Host "     Verify manually: Get-RoleGroupMember -Identity '$retentionRoleGroupName'" -ForegroundColor Gray
+        } else {
+            # Query succeeded and the app is NOT among the members -- an observed failure.
+            $retentionRoleGranted = 'Failed'
+            Write-Host "`n  X App is not a member of '$retentionRoleGroupName' after the grant attempt" -ForegroundColor Red
+            Write-Host "     Add manually via Security & Compliance PowerShell (Connect-IPPSSession):" -ForegroundColor Yellow
+            Write-Host "       Add-RoleGroupMember -Identity '$retentionRoleGroupName' -Member '$scObjectId'" -ForegroundColor Gray
+        }
 
     } catch {
         $retentionRoleGranted = 'Failed'    # OBSERVED failure -> NOT GRANTED (not merely unverified)

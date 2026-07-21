@@ -135,6 +135,13 @@ Describe 'App-Registration setup: retention grant via Security & Compliance role
         $script:setupSource | Should -Match "\`$retentionRoleGranted\s*=\s*'Failed'"
     }
 
+    It 'OUTCOME: Granted is gated on the OBSERVED membership match, never set unconditionally (cubic PR #109 P2)' {
+        # The verification query is the sole arbiter: 'Granted' must sit inside the
+        # if ($retentionAppMember) branch, and the old unconditional form must not return.
+        $script:setupSource | Should -Match "if\s*\(\s*\`$retentionAppMember\s*\)\s*\{\s*\r?\n\s*\`$retentionRoleGranted\s*=\s*'Granted'"
+        $script:setupSource | Should -Not -Match "\`$retentionRoleGranted\s*=\s*'Granted'\s*#\s*observed success"
+    }
+
     It 'DETAILS PATH: the retention line is rendered from the three-state $retentionRoleGranted outcome' {
         # Anchor the end on the closing brace at line-start so inner per-branch braces don't stop the capture.
         $retMatch = [regex]::Match($script:setupSource, '\$retentionRoleLine\s*=\s*switch\s*\(\s*\$retentionRoleGranted\s*\)\s*\{(?<body>.*?)\r?\n\}', [System.Text.RegularExpressions.RegexOptions]::Singleline)
