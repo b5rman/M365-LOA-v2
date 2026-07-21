@@ -429,11 +429,15 @@ Describe 'Get-PstnData -- Direct Routing enrichment (T1)' {
         }
     }
 
-    Context 'Direct Routing paging truncation contributes to PstnDataComplete' {
-        It 'Trips the MaxPages backstop on the Direct Routing fetch -> PstnDataLoaded=true, PstnDataComplete=false, warning recorded' {
+    Context 'Direct Routing paging truncation sets its OWN completeness flag (Finding 2, cubic PR #108)' {
+        # SPLIT: PstnDataComplete is CP-only (getPstnCalls); a truncated Direct Routing fetch
+        # can never affect a calling-plan classification, so it sets the NEW
+        # PstnDirectRoutingComplete flag and leaves PstnDataComplete=true. This keeps 106's
+        # domestic/international downgrade and 105's authoritative shelfware path alive on
+        # perfectly complete calling-plan data even when only the DR half was truncated.
+        It 'Trips the MaxPages backstop on the Direct Routing fetch -> PstnDataComplete stays TRUE, PstnDirectRoutingComplete=false, warning recorded' {
             # getPstnCalls returns a single clean page; DR keeps returning nextLink so only
-            # MaxPages stops it -- the same "truncated, more pages pending" incompleteness the
-            # getPstnCalls backstop already flags, now covering the DR half.
+            # MaxPages stops it -- the DR-only truncation the split now isolates.
             Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
                 param($Method, $Uri)
                 if ($Uri -match 'getDirectRoutingCalls') {
@@ -447,9 +451,57 @@ Describe 'Get-PstnData -- Direct Routing enrichment (T1)' {
             Mock Write-Host -ModuleName PstnCollection {}
             $warns = [System.Collections.Generic.List[string]]::new()
             $r = Get-PstnData -ReportPeriod 'D90' -SkippedWarnings $warns -MaxPages 2
-            $r.PstnDataLoaded   | Should -BeTrue
-            $r.PstnDataComplete | Should -Be $false
-            ($warns -join ';')  | Should -Match 'Direct Routing'
+            $r.PstnDataLoaded             | Should -BeTrue
+            $r.PstnDataComplete           | Should -Be $true
+            $r.PstnDirectRoutingComplete  | Should -Be $false
+            ($warns -join ';')            | Should -Match 'Direct Routing'
+        }
+
+        It 'A clean single-page DR fetch leaves PstnDirectRoutingComplete=true' {
+            Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+                param($Method, $Uri)
+                if ($Uri -match 'getDirectRoutingCalls') {
+                    @{ value = @([PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; callType = 'ByotIn' }) }
+                } else {
+                    @{ value = @([PSCustomObject]@{ userPrincipalName = 'cp@contoso.com'; destinationContext = 'domestic' }) }
+                }
+            }
+            Mock Write-Log  -ModuleName PstnCollection {}
+            Mock Write-Host -ModuleName PstnCollection {}
+            $r = Get-PstnData -ReportPeriod 'D90'
+            $r.PstnDataComplete          | Should -Be $true
+            $r.PstnDirectRoutingComplete | Should -Be $true
+        }
+
+        It 'A getPstnCalls (CP) truncation sets PstnDataComplete=false but leaves PstnDirectRoutingComplete=true' {
+            # Only the calling-plan fetch tumbles over the backstop; the DR fetch is clean.
+            $cpPage = 0
+            Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+                param($Method, $Uri)
+                if ($Uri -match 'getDirectRoutingCalls') {
+                    @{ value = @([PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; callType = 'ByotIn' }) }
+                } else {
+                    @{ value = @([PSCustomObject]@{ userPrincipalName = 'cp@contoso.com'; destinationContext = 'domestic' })
+                       '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/getPstnCalls?$skip=1000' }
+                }
+            }
+            Mock Write-Log  -ModuleName PstnCollection {}
+            Mock Write-Host -ModuleName PstnCollection {}
+            $warns = [System.Collections.Generic.List[string]]::new()
+            $r = Get-PstnData -ReportPeriod 'D90' -SkippedWarnings $warns -MaxPages 2
+            $r.PstnDataComplete          | Should -Be $false
+            $r.PstnDirectRoutingComplete | Should -Be $true
+        }
+
+        It 'The result contract initializes PstnDirectRoutingComplete=true (default, before any fetch)' {
+            # An outright getPstnCalls failure short-circuits before DR ever runs; the flag
+            # must still be present and default-true.
+            Mock Invoke-GraphWithRetry -ModuleName PstnCollection { throw 'getPstnCalls 403' }
+            Mock Write-Log  -ModuleName PstnCollection {}
+            Mock Write-Host -ModuleName PstnCollection {}
+            $r = Get-PstnData -ReportPeriod 'D90'
+            $r.ContainsKey('PstnDirectRoutingComplete') | Should -BeTrue
+            $r.PstnDirectRoutingComplete | Should -Be $true
         }
     }
 }

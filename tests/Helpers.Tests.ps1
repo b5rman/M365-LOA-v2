@@ -2065,6 +2065,86 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $result.CallCount     | Should -Be 2
         }
     }
+
+    Context 'Finding 1 (cubic PR #108) -- authoritative ABSENCE additionally requires the Direct Routing log loaded AND complete' {
+        # A CP-zero user is "confirmed PSTN-silent" only when the FULL PSTN picture was
+        # collected. A DR fetch that failed (not loaded) or truncated (incomplete) means a
+        # Direct Routing call could sit unseen, so the RC2 discipline (unmeasured != measured
+        # zero) forces a fall-through to the VoIP proxy for zero-CP users. Presence is never
+        # affected. Back-compat: a tenant omitting the DR flags (legacy fixtures) reads as
+        # loaded+complete, so every pre-existing pin above stays green unchanged.
+        It 'Falls to the VoIP proxy on a CP-zero user when the Direct Routing log was NOT loaded (PstnDirectRoutingLoaded=false)' {
+            $ctx = [PSCustomObject]@{ UPN = 'nodr@contoso.com'; TeamsCalls = 8 }
+            $tenant = @{
+                AvailableData           = @('PstnData')
+                PstnCallProfile         = @{ 'nodr@contoso.com' = @{ Total = 0 } }
+                PstnDataComplete        = $true
+                PstnDirectRoutingLoaded = $false
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.Authoritative | Should -BeFalse
+            $result.HasUsage      | Should -BeTrue
+            $result.CallCount     | Should -Be 8
+        }
+
+        It 'A CP-positive user stays authoritative-present even when the Direct Routing log was not loaded (presence proves presence)' {
+            $ctx = [PSCustomObject]@{ UPN = 'cp@contoso.com'; TeamsCalls = 0 }
+            $tenant = @{
+                AvailableData           = @('PstnData')
+                PstnCallProfile         = @{ 'cp@contoso.com' = @{ Total = 5 } }
+                PstnDataComplete        = $true
+                PstnDirectRoutingLoaded = $false
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.Authoritative | Should -BeTrue
+            $result.HasUsage      | Should -BeTrue
+            $result.CallCount     | Should -Be 5
+        }
+
+        It 'Falls to the VoIP proxy on a CP-zero user when the Direct Routing log was TRUNCATED (PstnDirectRoutingComplete=false)' {
+            $ctx = [PSCustomObject]@{ UPN = 'drtrunc@contoso.com'; TeamsCalls = 2 }
+            $tenant = @{
+                AvailableData             = @('PstnData')
+                PstnCallProfile           = @{ 'drtrunc@contoso.com' = @{ Total = 0; DirectRouting = 0 } }
+                PstnDataComplete          = $true
+                PstnDirectRoutingLoaded   = $true
+                PstnDirectRoutingComplete = $false
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.Authoritative | Should -BeFalse
+            $result.HasUsage      | Should -BeTrue
+            $result.CallCount     | Should -Be 2
+        }
+
+        It 'A CP-zero user stays authoritative-absent when the Direct Routing log was loaded AND complete' {
+            $ctx = [PSCustomObject]@{ UPN = 'clear@contoso.com'; TeamsCalls = 9 }
+            $tenant = @{
+                AvailableData             = @('PstnData')
+                PstnCallProfile           = @{ 'clear@contoso.com' = @{ Total = 0; DirectRouting = 0 } }
+                PstnDataComplete          = $true
+                PstnDirectRoutingLoaded   = $true
+                PstnDirectRoutingComplete = $true
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.Authoritative | Should -BeTrue
+            $result.HasUsage      | Should -BeFalse
+            $result.CallCount     | Should -Be 0
+        }
+
+        It 'Back-compat: a tenant omitting the DR flags keeps the pre-existing confirmed-zero (Authoritative=true) on a CP-zero user' {
+            $ctx = [PSCustomObject]@{ UPN = 'legacy2@contoso.com'; TeamsCalls = 7 }
+            $tenant = @{
+                AvailableData    = @('PstnData')
+                PstnCallProfile  = @{ 'legacy2@contoso.com' = @{ Total = 0 } }
+                PstnDataComplete = $true
+                # PstnDirectRoutingLoaded / PstnDirectRoutingComplete intentionally absent
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.Authoritative | Should -BeTrue
+            $result.HasUsage      | Should -BeFalse
+            $result.CallCount     | Should -Be 0
+        }
+    }
 }
 
 Describe 'Test-PstnDataComplete (Task B1 -- PR #87 follow-up, consolidates 5 duplicated inline sites)' {

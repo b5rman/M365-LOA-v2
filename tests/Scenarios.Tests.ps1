@@ -22269,6 +22269,63 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $rec.Text | Should -Match '0 PSTN calls in 90d'
         $rec.Text | Should -Not -Match 'Direct Routing'
     }
+
+    # Finding 2 (cubic PR #108): a TRUNCATED Direct Routing fetch must not let 105 assert a
+    # confident "0 Direct Routing call records" -- unread pages may hold them. The DR-absence
+    # sentences now require the DR log loaded AND complete; a truncated log hedges instead.
+    It '105 Finding 2: DR loaded-but-truncated on a dual-zero user hedges the confident absence sentence (does not claim 0 Direct Routing call records)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnWindowDays = 30
+        $tenant.PstnDirectRoutingLoaded = $true
+        $tenant.PstnDirectRoutingComplete = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'collected but truncated'
+        $rec.Text | Should -Match 'confirm with the Teams administrator'
+        $rec.Text | Should -Not -Match '0 Direct Routing call records'
+    }
+
+    It '105 Finding 2: DR loaded-but-truncated on a CP-positive user marks the DR tail as truncated (not a confident none-recorded)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3; DirectRouting = 0 } }
+        $tenant.PstnWindowDays = 90
+        $tenant.PstnDirectRoutingLoaded = $true
+        $tenant.PstnDirectRoutingComplete = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec.Text | Should -Match '3 PSTN call records for this user'
+        $rec.Text | Should -Match 'truncated'
+        $rec.Text | Should -Not -Match 'none were recorded for this user'
+    }
+
+    It '105 Finding 2b: CP complete + DR truncated keeps the authoritative calling-plan-shelfware path at full confidence' {
+        # A Direct Routing truncation can never affect a Microsoft Calling Plan classification,
+        # so the split (Test-PstnDataComplete is CP-only) preserves 105's authoritative shelfware.
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'cponly@contoso.com'
+        $ctx.SkuList = @('MCOPSTN1')
+        $ctx.Teams = $true; $ctx.TeamsCalls = 0
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ 'cponly@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; DirectRouting = 0 } }
+        $tenant.PstnDataComplete = $true
+        $tenant.PstnDirectRoutingComplete = $false
+        $tenant.PstnWindowDays = 90
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'DR truncation must not demote a complete calling-plan shelfware finding'
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match '0 PSTN calls in 90d'
+    }
 }
 
 # ============================================================

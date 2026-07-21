@@ -134,12 +134,21 @@ function Get-PstnData {
         PstnDataComplete (Task 1, PR #84 deferred cubic finding): partial (truncated) PSTN
         data can prove PRESENCE -- a user with rows in the truncated log genuinely made
         those calls -- but can never prove ABSENCE, since their calls may sit in the unread
-        pages. This flag defaults to $true (including the soft-fail path, where
-        PstnDataLoaded=$false already gates every consumer off the profile) and is set
-        $false ONLY when the MaxPages backstop trips with a nextLink still pending, so
-        consumers (Helpers.psm1 Test-HasPstnEvidence; scenarios 105/106/250) can tell a
-        genuinely clean zero from a truncated one and stop treating the latter as
-        confirmed-zero.
+        pages. This flag is CP-ONLY (getPstnCalls): it defaults to $true (including the
+        soft-fail path, where PstnDataLoaded=$false already gates every consumer off the
+        profile) and is set $false ONLY when the getPstnCalls MaxPages backstop trips with a
+        nextLink still pending, so consumers (Helpers.psm1 Test-HasPstnEvidence; scenarios
+        105/106/250) can tell a genuinely clean calling-plan zero from a truncated one and
+        stop treating the latter as confirmed-zero. A Direct Routing truncation does NOT set
+        this flag (see PstnDirectRoutingComplete below) -- the two dimensions are independent.
+
+        PstnDirectRoutingComplete (Finding 2, cubic PR #108): the DR analogue of the CP flag,
+        defaulting to $true and set $false ONLY when the getDirectRoutingCalls MaxPages
+        backstop trips with a nextLink pending. It is kept SEPARATE from PstnDataComplete so a
+        truncated DR fetch never suppresses a calling-plan classification it cannot affect
+        (106's downgrade / 105's shelfware path stay authoritative on complete CP data);
+        instead it gates only DR-absence claims -- Test-HasPstnEvidence's authoritative-
+        absence outcome and 105's confident "0 Direct Routing call records" wording.
 
         Direct Routing enrichment (T1, PR8): after a SUCCESSFUL getPstnCalls fetch, a second
         paginated fetch of getDirectRoutingCalls runs over the SAME window in its own
@@ -155,11 +164,12 @@ function Get-PstnData {
         withheld) and the DR fetch is not surfaced, matching the existing "soft-fails the
         whole collection" contract (advertising a PstnData token whose calling-plan
         dimension is missing would over-claim). A truncated DR fetch (MaxPages backstop
-        trips with a nextLink pending) sets the SAME PstnDataComplete=$false flag; an
-        outright DR failure does NOT (it is absence-of-data, not truncation), so a confident
-        getPstnCalls-based zero is not invalidated by an unrelated DR API hiccup.
-        DirectRoutingLoaded is threaded to consumers so a confident "no Direct Routing
-        calls" claim (105) is made only when DR was actually collected.
+        trips with a nextLink pending) sets the DR-only PstnDirectRoutingComplete=$false flag
+        (NOT PstnDataComplete); an outright DR failure does NOT (it is absence-of-data, not
+        truncation, surfaced via DirectRoutingLoaded=$false), so a confident getPstnCalls-based
+        zero is not invalidated by an unrelated DR API hiccup. DirectRoutingLoaded is threaded
+        to consumers so a confident "no Direct Routing calls" claim (105, Test-HasPstnEvidence)
+        is made only when DR was actually collected AND complete.
 
         WINDOW CAP NOTE (T1): getDirectRoutingCalls reuses Get-PstnCallWindow's 90-day-capped
         range. getPstnCalls documents a hard 90-day query-range limit; the getDirectRoutingCalls
@@ -178,7 +188,7 @@ function Get-PstnData {
     # see Get-PstnCallWindow), threaded through to consumers (106, 250) so they never
     # substitute the raw, unclamped -ReportPeriod day count into customer-facing text.
     $result = @{ UserPstnProfile = @{}; PstnDataLoaded = $false; PstnDataComplete = $true; RowCount = 0; PageCount = 0; PstnWindowDays = 90
-                 DirectRoutingLoaded = $false; DirectRoutingRowCount = 0; DirectRoutingPageCount = 0 }
+                 DirectRoutingLoaded = $false; DirectRoutingRowCount = 0; DirectRoutingPageCount = 0; PstnDirectRoutingComplete = $true }
     # Window is computed once, up front (Get-PstnCallWindow is pure/non-throwing), so both
     # the getPstnCalls fetch and the Direct Routing fetch (T1) query the identical range and
     # PstnWindowDays stays populated even if getPstnCalls throws before the network call.
@@ -238,15 +248,20 @@ function Get-PstnData {
                 }
                 $drUri = if ($drResp) { $drResp.'@odata.nextLink' } else { $null }
             }
-            # A truncated DR fetch is the SAME incompleteness class as a truncated getPstnCalls
-            # fetch -- a zero for a user may sit in the unread pages -- so it sets the shared
-            # PstnDataComplete flag (an outright DR failure below does NOT: that is absence of
-            # data, not truncation, and must not invalidate a confident getPstnCalls zero).
+            # A truncated DR fetch is an incompleteness -- a zero for a user may sit in the
+            # unread pages -- but it is a DR-ONLY incompleteness. It sets its OWN flag
+            # (PstnDirectRoutingComplete), NOT the shared PstnDataComplete, which is CP-only
+            # (getPstnCalls): a Direct Routing truncation can never affect a Microsoft Calling
+            # Plan classification, so it must not make 106 withhold its domestic/international
+            # downgrade or 105 lose its authoritative calling-plan-shelfware path on perfectly
+            # complete CP data (Finding 2, cubic PR #108). An outright DR failure below does
+            # NOT set this flag: that is absence of data, not truncation, surfaced instead via
+            # DirectRoutingLoaded=$false.
             if ($drUri -and $drPage -ge $MaxPages) {
                 Write-Log "Direct Routing call-records paging hit the $MaxPages-page backstop with more pages pending -- the per-user Direct Routing counts are PARTIAL" -Level WARN
                 Write-Host "    WARNING: Direct Routing call log exceeded $MaxPages pages -- data is partial" -ForegroundColor Yellow
                 if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Direct Routing call records (getDirectRoutingCalls) - truncated at $MaxPages pages; counts are partial") }
-                $result.PstnDataComplete = $false
+                $result.PstnDirectRoutingComplete = $false
             }
             # Fold DR counts into the per-user profile. A user with only DR calls gets a fresh
             # entry carrying the full four classification keys (all 0) plus DirectRouting, so

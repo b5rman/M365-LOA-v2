@@ -99,6 +99,16 @@ $graphPermissionDescriptions = @{
     "CallRecords.Read.All"                    = "PSTN + Direct Routing call logs for calling-plan rightsizing and telephony usage evidence"
 }
 
+# Finding 3 (cubic PR #108): per-permission GRANT OUTCOME map, keyed off $graphPermissions
+# (the same single source of truth STEP 6/8 and STEP 11 iterate). STEP 8 admin consent can
+# partially fail WITHOUT throwing (see its retry/still-failed handling), so building the
+# STEP 11 details list straight from $graphPermissions would claim a failed permission was
+# granted. Default $false -> a permission is listed as GRANTED only after STEP 8 confirms it;
+# $graphPermIdToName maps the AppRole GUIDs STEP 8 works with back to the permission name.
+$graphPermGranted  = @{}
+foreach ($p in $graphPermissions) { $graphPermGranted[$p] = $false }
+$graphPermIdToName = @{}
+
 # ========================================================
 # EXCHANGE ONLINE / PURVIEW RBAC ROLES (Application, STEP 9)
 # ========================================================
@@ -129,6 +139,16 @@ $exoRoleDescriptions = @{
     "View-Only Recipients"            = "mailbox properties, litigation hold"
     "View-Only Retention Management"  = "Purview retention policy visibility"
 }
+
+# Finding 3 (cubic PR #108): per-role GRANT OUTCOME map, keyed off $exoRoles. The STEP 9
+# grant loop can leave a role UNassigned (a failure throws to the manual-fallback path, or
+# the customer declines Exchange setup entirely), yet STEP 11 built its "PERMISSIONS GRANTED"
+# list straight from $exoRoles -- so the auditor's package could document a role the tenant
+# never actually granted. Default $false -> a role is listed as granted only after STEP 9
+# records success. Initialized here (before STEP 9) so a skipped/aborted Exchange step still
+# renders every role as NOT granted rather than silently granted.
+$exoRoleGranted = @{}
+foreach ($r in $exoRoles) { $exoRoleGranted[$r] = $false }
 
 Write-Host "`n============================================================" -ForegroundColor Cyan
 Write-Host "  M365 LICENSE OPTIMIZATION AUDIT - CUSTOMER SETUP SCRIPT" -ForegroundColor Cyan
@@ -388,6 +408,9 @@ foreach ($permissionName in $graphPermissions) {
             Type = "Role"
         }
         $permissionIds += $appRole.Id
+        # Finding 3: remember which name each AppRole GUID belongs to so STEP 8's per-ID
+        # consent outcome can be recorded back against the permission name for STEP 11.
+        $graphPermIdToName[$appRole.Id] = $permissionName
         $permissionCount++
         Write-Host "  + Added: $permissionName" -ForegroundColor Green
     } else {
@@ -487,6 +510,9 @@ try {
             } else {
                 $consentGranted++
             }
+            # Finding 3: record the confirmed grant against the permission NAME for STEP 11.
+            $grantedName = $graphPermIdToName[$permissionId]
+            if ($grantedName) { $graphPermGranted[$grantedName] = $true }
         } catch {
             $consentFailed++
             $failedPermissions += $permissionId
@@ -517,6 +543,9 @@ try {
                             -ResourceId $graphSP.Id `
                             -AppRoleId $permissionId -ErrorAction Stop | Out-Null
                         $retrySuccess++
+                        # Finding 3: record the confirmed retry grant against the permission name.
+                        $grantedName = $graphPermIdToName[$permissionId]
+                        if ($grantedName) { $graphPermGranted[$grantedName] = $true }
                     } catch {
                         $stillFailed += $permissionId
                     }
@@ -718,6 +747,7 @@ if ($setupExchange.Trim() -match '^[Yy]') {
                     Write-Host "    + $roleName assigned successfully" -ForegroundColor Green
                     Write-Host "      Assignment Name: $($assignment.Name)" -ForegroundColor Gray
                     $successfulRoles += $roleName
+                    $exoRoleGranted[$roleName] = $true   # Finding 3: confirmed grant for STEP 11
 
                 } catch {
                     Write-Host "    ! Initial assignment failed, waiting 30 seconds and retrying..." -ForegroundColor Yellow
@@ -730,6 +760,7 @@ if ($setupExchange.Trim() -match '^[Yy]') {
                         $assignment = New-ManagementRoleAssignment -Role $roleName -App $exoAppId -ErrorAction Stop
                         Write-Host "    + $roleName assigned successfully on retry" -ForegroundColor Green
                         $successfulRoles += $roleName
+                        $exoRoleGranted[$roleName] = $true   # Finding 3: confirmed grant for STEP 11
                     } catch {
                         Write-Host "    X Failed to assign $roleName : $($_.Exception.Message)" -ForegroundColor Red
                         $failedRoles += $roleName
@@ -738,6 +769,7 @@ if ($setupExchange.Trim() -match '^[Yy]') {
             } else {
                 Write-Host "    + $roleName already assigned" -ForegroundColor Green
                 $successfulRoles += $roleName
+                $exoRoleGranted[$roleName] = $true   # Finding 3: already present == granted
             }
         }
 
@@ -923,17 +955,33 @@ Write-Host "  + Connection config saved (LOA-Connection.json)" -ForegroundColor 
 # maintained copy -- see the DR-022a comment above $graphPermissionDescriptions
 # for why the old hardcoded copy was wrong (it had silently dropped 2 of 13
 # permissions).
+# Finding 3 (cubic PR #108): render each line from the GRANT OUTCOME map, not from mere
+# membership in $graphPermissions -- a permission whose STEP 8 consent failed must be marked
+# NOT GRANTED (with a manual remediation) rather than silently listed as granted, so the
+# auditor's documented access matches the tenant. Still iterates $graphPermissions itself,
+# so the single-source-of-truth invariant (list can never omit a permission) holds.
 $permissionLines = ($graphPermissions | ForEach-Object {
     $desc = $graphPermissionDescriptions[$_]
-    if ($desc) { "    - $_ ($desc)" } else { "    - $_" }
+    $label = if ($desc) { "$_ ($desc)" } else { "$_" }
+    if ($graphPermGranted[$_]) {
+        "    - $label"
+    } else {
+        "    - $label [NOT GRANTED -- admin consent failed or was not completed this run; grant manually in Azure Portal: App registrations > $appDisplayName > API permissions > Grant admin consent]"
+    }
 }) -join "`n"
 
-# Build the Exchange/Purview RBAC role list the same way -- from the $exoRoles array
-# STEP 9 used to grant them -- so this customer-facing list can never drift from what
-# was actually assigned (mirrors $permissionLines above; DR-022a convention).
+# Build the Exchange/Purview RBAC role list the same way -- iterate the $exoRoles single
+# source of truth, but render each line from the $exoRoleGranted outcome the STEP 9 loop
+# recorded, so a role whose grant failed (or an Exchange step the customer declined) is
+# marked NOT GRANTED with the exact manual cmdlet instead of drifting into a false "granted".
 $exoRoleLines = ($exoRoles | ForEach-Object {
     $desc = $exoRoleDescriptions[$_]
-    if ($desc) { "    - $_ ($desc)" } else { "    - $_" }
+    $label = if ($desc) { "$_ ($desc)" } else { "$_" }
+    if ($exoRoleGranted[$_]) {
+        "    - $label"
+    } else {
+        "    - $label [NOT GRANTED -- grant manually: New-ManagementRoleAssignment -Role '$_' -App $($app.AppId)]"
+    }
 }) -join "`n"
 
 $detailsContent = @"

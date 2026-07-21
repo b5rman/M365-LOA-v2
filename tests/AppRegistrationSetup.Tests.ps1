@@ -81,6 +81,52 @@ Describe 'App-Registration setup: View-Only Retention Management role grant (PR-
     }
 }
 
+Describe 'App-Registration setup: truthful role-grant reporting (Finding 3, cubic PR #108)' {
+    # DEFECT: App-Registration-Details.txt built its RBAC list from $exoRoles directly, so a
+    # role whose STEP 9 grant FAILED (or whose Exchange setup was declined) was still listed
+    # as granted -- the auditor's package documented access that does not match the tenant.
+    # FIX: track per-role grant outcome in the loop and render the details lines from it,
+    # while keeping the single-source-of-truth invariant (both iterate $exoRoles).
+
+    It 'Initializes a per-role grant-outcome map keyed off $exoRoles, defaulting to $false' {
+        # A skipped/aborted Exchange configuration must render every role as NOT granted,
+        # never silently "granted", so the default is $false before any assignment runs.
+        $script:setupSource | Should -Match '\$exoRoleGranted\s*=\s*@\{\s*\}'
+        $script:setupSource | Should -Match 'foreach\s*\(\s*\$\w+\s+in\s+\$exoRoles\s*\)\s*\{\s*\$exoRoleGranted\[\s*\$\w+\s*\]\s*=\s*\$false'
+    }
+
+    It 'GRANT PATH: the STEP 9 loop records a true outcome for each role it successfully assigns (or finds already assigned)' {
+        # At least one assignment of $true keyed by $roleName, sourced from the loop.
+        $script:setupSource | Should -Match '\$exoRoleGranted\[\s*\$roleName\s*\]\s*=\s*\$true'
+    }
+
+    It 'DETAILS PATH: the role-line builder branches on the outcome map (never lists every role as granted unconditionally)' {
+        # $exoRoleLines must consult $exoRoleGranted so a failed role is marked, not printed clean.
+        $exoLinesMatch = [regex]::Match($script:setupSource, '\$exoRoleLines\s*=\s*\((?<body>.*?)\)\s*-join', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+        $exoLinesMatch.Success | Should -BeTrue
+        $exoLinesMatch.Groups['body'].Value | Should -Match '\$exoRoleGranted'
+    }
+
+    It 'DETAILS PATH: a not-granted role renders a clearly-marked NOT GRANTED line with a manual grant hint' {
+        $script:setupSource | Should -Match 'NOT GRANTED'
+        # The manual remediation names the exact cmdlet the loop uses.
+        $script:setupSource | Should -Match 'New-ManagementRoleAssignment'
+    }
+
+    It 'GRAPH BLOCK: the same defect is closed -- a per-permission grant-outcome map keyed off $graphPermissions' {
+        # STEP 8 consent can partially fail without throwing, so the details file must not
+        # list a failed Graph permission as granted either.
+        $script:setupSource | Should -Match '\$graphPermGranted\s*=\s*@\{\s*\}'
+        $script:setupSource | Should -Match 'foreach\s*\(\s*\$\w+\s+in\s+\$graphPermissions\s*\)\s*\{\s*\$graphPermGranted\[\s*\$\w+\s*\]\s*=\s*\$false'
+    }
+
+    It 'GRAPH BLOCK: the details permission-line builder branches on the Graph outcome map' {
+        $permLinesMatch = [regex]::Match($script:setupSource, '\$permissionLines\s*=\s*\((?<body>.*?)\)\s*-join', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+        $permLinesMatch.Success | Should -BeTrue
+        $permLinesMatch.Groups['body'].Value | Should -Match '\$graphPermGranted'
+    }
+}
+
 Describe 'App-Registration setup: retention collection needs no code change (chain honesty)' {
     # Guards the T2 claim that ONLY the permission grant is needed: ComplianceCollection.psm1
     # defaults RetentionPoliciesLoaded to $true and only the catch flips it false, so a
