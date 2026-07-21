@@ -59,11 +59,20 @@
             $pstnTotal = if ($pstnProfile) { [int]$pstnProfile.Total } else { 0 }
             $pstnDr    = if ($pstnProfile) { [int]$pstnProfile.DirectRouting } else { 0 }
             if (($pstnTotal + $pstnDr) -gt 0) { return $null }
-            # Paging-truncation guard (PR #84 deferred cubic finding): zero rows for this
-            # user on a truncated PSTN log does not prove PSTN absence -- fall back to the
-            # Teams proxy below exactly as if PstnData were unavailable (existing branch).
+            # Paging-truncation / DR-completeness guard (PR #84 cubic finding, extended by
+            # Finding 1, cubic PR #108 round 2): a zero COMBINED count proves PSTN absence
+            # only when the FULL PSTN picture was collected -- the calling-plan log complete
+            # (Test-PstnDataComplete, CP-only) AND the Direct Routing log both loaded and
+            # complete. A truncated DR log (this user's DR calls could sit in unread pages)
+            # with a complete CP log leaves PstnDataComplete=$true, so gating on CP alone
+            # would recommend the Audio Conferencing swap on UNMEASURED DR evidence. Mirror
+            # the shared Test-HasPstnEvidence absence gate exactly (key-absent = legacy =
+            # loaded+complete, the back-compat idiom) and, when any piece is missing, fall
+            # back to the Teams proxy below exactly as the existing incomplete-CP branch does.
             $pstnComplete = Test-PstnDataComplete -Tenant $tenant
-            if (-not $pstnComplete) { $pstnAvailable = $false }
+            $drLoaded     = (-not $tenant.ContainsKey('PstnDirectRoutingLoaded'))   -or ($tenant.PstnDirectRoutingLoaded   -eq $true)
+            $drComplete   = (-not $tenant.ContainsKey('PstnDirectRoutingComplete')) -or ($tenant.PstnDirectRoutingComplete -ne $false)
+            if (-not ($pstnComplete -and $drLoaded -and $drComplete)) { $pstnAvailable = $false }
         }
         if (-not $pstnAvailable) {
             # No PSTN data - use Teams calls + meetings organized as conservative proxy

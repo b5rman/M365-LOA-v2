@@ -22164,6 +22164,59 @@ Describe 'T1 -- Direct Routing evidence chain' {
         ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -Not -BeNullOrEmpty
     }
 
+    # Finding 1 (cubic PR #108 round 2): 250's INLINE zero-usage check folds in the Direct
+    # Routing count (T1), but originally ignored the DR loaded/complete flags -- so a truncated
+    # DR log (this user's DR calls could sit in unread pages) with a COMPLETE calling-plan log
+    # left PstnDataComplete=$true and 250 recommended the Audio Conferencing swap on unmeasured
+    # DR evidence. The completeness gate now requires the DR log loaded AND complete (mirroring
+    # the shared Test-HasPstnEvidence absence gate); when any piece is missing it degrades to
+    # the pre-existing Teams meeting/call proxy -- which, for a meeting organizer, suppresses.
+    It '250 Finding 1: DR loaded-but-truncated on a zero-PSTN meeting organizer degrades to the proxy (no confident Audio Conferencing swap)' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'trunc250@contoso.com'
+        $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 30
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 0 } }
+        $tenant.PstnDataComplete = $true
+        $tenant.PstnDirectRoutingLoaded = $true
+        $tenant.PstnDirectRoutingComplete = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -BeNullOrEmpty `
+            -Because 'the DR log is truncated so the DR-zero is unmeasured; the proxy sees the 30 organized meetings and suppresses'
+    }
+
+    It '250 Finding 1: DR NOT loaded (flag $false) on a zero-PSTN meeting organizer degrades to the proxy too' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'drfail250@contoso.com'
+        $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 30
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 0 } }
+        $tenant.PstnDataComplete = $true
+        $tenant.PstnDirectRoutingLoaded = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -BeNullOrEmpty `
+            -Because 'the Direct Routing log was never collected, so a DR-zero cannot be trusted for absence'
+    }
+
+    It '250 Finding 1 control: DR loaded AND complete on a zero-PSTN meeting organizer still fires the confident swap on the PSTN basis' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'drok250@contoso.com'
+        $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 30
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 0 } }
+        $tenant.PstnDataComplete = $true
+        $tenant.PstnDirectRoutingLoaded = $true
+        $tenant.PstnDirectRoutingComplete = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Match 'PSTN'
+    }
+
     It '105: a Teams-Phone-without-calling-plan user with Direct Routing calls gets a definitive route-in-use note' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MCOEV')
