@@ -13925,6 +13925,97 @@ Describe 'Scenario evaluation -- 050-NoActivity EXO-unverified honesty (deep-rev
     }
 }
 
+# ------------------------------------------------------------
+# 050-NoActivity -- Copilot web-chat caveat (T3): the old blanket note asserted
+# "web-based Copilot Chat activity is not captured in standard app usage reports" and
+# demoted every Copilot holder to Review. That claim is false for the exact report this
+# tool downloads: the v1 getMicrosoft365CopilotUsageUserDetail report's 'Copilot Chat
+# Last Activity Date' column already spans web Copilot Chat (m365.cloud.microsoft/chat,
+# Edge sidebar) for licensed users (verified against Microsoft Learn's report schema).
+# The note is now a three-state, data-gated treatment that cross-checks the Copilot data
+# the audit already collected for this same user (CopilotData token gate, mirroring
+# 100-CopilotAdoption). Savings/Tier stay byte-identical in all three states; the ONLY
+# behavior change is that a MEASURED-ZERO Copilot holder (state b) no longer demotes to
+# Review, because the false web-chat rationale was the sole reason the old note demoted.
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 050-NoActivity Copilot web-chat caveat (T3, data-gated three-state)' {
+    BeforeAll {
+        $script:cwc050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+    }
+
+    It 'The stale false caveat text is gone from the scenario source' {
+        $src = Get-Content "$PSScriptRoot\..\scenarios\050-NoActivity.ps1" -Raw
+        $src | Should -Not -Match 'not captured in standard app usage reports'
+    }
+
+    It 'State (a) flat-removal: Copilot measured AND active -> surfaces the measured activity, keeps Review, no false caveat' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.IsLitigationHold = $false
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Copilot Chat Last Activity Date' = '2025-03-22' }
+        $tenant = New-TestTenantContext   # AvailableData includes CopilotData
+        $results = Invoke-Scenarios -Scenarios @($script:cwc050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review' -Because 'measured Copilot activity qualifies the zero-workload reading, so the demotion is kept'
+        $rec.Text | Should -Match 'Copilot usage report shows recent activity'
+        $rec.Text | Should -Match 'Chat'
+        $rec.Text | Should -Not -Match 'not captured in standard app usage reports'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+        $rec.Tier | Should -Be 1
+    }
+
+    It 'State (b) flat-removal: Copilot measured AND zero activity -> corroborating note, NO demotion (High), no false caveat' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.IsLitigationHold = $false
+        $ctx.CopilotUsage = $null
+        $tenant = New-TestTenantContext   # CopilotData present -> measured
+        $results = Invoke-Scenarios -Scenarios @($script:cwc050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High' -Because 'a measured zero across all Copilot surfaces corroborates the finding; the false web-chat rationale was the only reason to demote'
+        $rec.Text | Should -Match 'measured for this account across all Copilot surfaces'
+        $rec.Text | Should -Match 'web Copilot Chat'
+        $rec.Text | Should -Not -Match 'not captured in standard app usage reports'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+        $rec.Tier | Should -Be 1
+    }
+
+    It 'State (c) flat-removal: Copilot report not collected this run -> honest hedge, Review retained' {
+        $ctx = New-B4FlatRemovalContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.IsLitigationHold = $false
+        $ctx.CopilotUsage = $null
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'M365AppUsageData', 'EmailAppUsageData')  # NO CopilotData
+        $results = Invoke-Scenarios -Scenarios @($script:cwc050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review' -Because 'Copilot usage is unmeasured this run, so the hedge and demotion are retained'
+        $rec.Text | Should -Match 'Copilot usage report was not collected this run'
+        $rec.Text | Should -Not -Match 'not captured in standard app usage reports'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+    }
+
+    It 'State (b) right-size branch: measured-zero Copilot holder is Medium (not Review) -- names the behavior change on the E1-downgrade path too' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+        $ctx.DaysSinceSignIn = 15; $ctx.LastSignIn = '2025-03-16'
+        $ctx.SkuList = @('SPE_E5', 'Microsoft_365_Copilot'); $ctx.AnnualCost = 700; $ctx.MonthlyCost = [math]::Round(700 / 12, 2)
+        $ctx.HasCpcEnterprise = $false
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.CopilotUsage = $null
+        $tenant = New-TestTenantContext   # CopilotData present -> measured
+        $results = Invoke-Scenarios -Scenarios @($script:cwc050) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium' -Because 'the measured-zero Copilot note no longer demotes the right-size branch'
+        $rec.Text | Should -Match 'measured for this account across all Copilot surfaces'
+        $rec.Text | Should -Not -Match 'not captured in standard app usage reports'
+    }
+}
+
 Describe 'Batch 4a -- 135-ForwardingMailbox litigation-hold guard (both branches)' {
     BeforeAll {
         $script:b4s135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
