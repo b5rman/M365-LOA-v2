@@ -99,6 +99,37 @@ $graphPermissionDescriptions = @{
     "CallRecords.Read.All"                    = "PSTN + Direct Routing call logs for calling-plan rightsizing and telephony usage evidence"
 }
 
+# ========================================================
+# EXCHANGE ONLINE / PURVIEW RBAC ROLES (Application, STEP 9)
+# ========================================================
+# Single source of truth for the Exchange/Purview management roles assigned to
+# the app's service principal. Defined here -- exactly like $graphPermissions
+# above -- so the STEP 9 grant loop AND the STEP 11 App-Registration-Details.txt
+# permissions list both iterate the SAME array and can never drift (the DR-022a
+# lesson that produced the generated Graph list, applied to the EXO roles).
+#
+# - View-Only Configuration     : MDO/ATP policy rules (Get-SafeLinksRule, etc.)
+# - View-Only Recipients        : Get-EXOMailbox (mailbox type, litigation hold, archive)
+# - View-Only Retention Management: exposes Get-RetentionCompliancePolicy to the
+#     app's Security & Compliance (Connect-IPPSSession) session. Verified against
+#     Microsoft Learn as the least-privileged read-only role for retention config
+#     ("Get started with data lifecycle management" > Permissions: "For a read-only
+#     role, use View-Only Retention Management"); the read-write counterpart is
+#     Retention Management. Without it, ComplianceCollection's retention fetch fails
+#     and RetentionPoliciesLoaded stays false on every run, suppressing the
+#     Business Premium Purview reclaim finding (260) and mis-characterizing
+#     retention-only tenants (285).
+$exoRoles = @(
+    "View-Only Configuration"
+    "View-Only Recipients"
+    "View-Only Retention Management"
+)
+$exoRoleDescriptions = @{
+    "View-Only Configuration"         = "MDO policy rules"
+    "View-Only Recipients"            = "mailbox properties, litigation hold"
+    "View-Only Retention Management"  = "Purview retention policy visibility"
+}
+
 Write-Host "`n============================================================" -ForegroundColor Cyan
 Write-Host "  M365 LICENSE OPTIMIZATION AUDIT - CUSTOMER SETUP SCRIPT" -ForegroundColor Cyan
 Write-Host "  Creating Secure Auditor Access" -ForegroundColor Cyan
@@ -123,7 +154,7 @@ Write-Host "  -> You can revoke access anytime in Azure Portal`n" -ForegroundCol
 Write-Host "App Name: $appDisplayName" -ForegroundColor White
 Write-Host "`nPermissions Summary:" -ForegroundColor Yellow
 Write-Host "  Microsoft Graph API: $($graphPermissions.Count) permissions (Application)" -ForegroundColor White
-Write-Host "  Exchange Online: 1 permission + 2 role assignments" -ForegroundColor White
+Write-Host "  Exchange Online: 1 permission + $($exoRoles.Count) role assignments" -ForegroundColor White
 Write-Host "`n  ALL PERMISSIONS ARE READ-ONLY except ReportSettings.ReadWrite.All" -ForegroundColor Green
 Write-Host "  ReportSettings.ReadWrite.All is used ONLY to unhide anonymized user data" -ForegroundColor Green
 Write-Host "  in usage reports (default behavior). Customer must re-enable privacy" -ForegroundColor Green
@@ -658,13 +689,14 @@ if ($setupExchange.Trim() -match '^[Yy]') {
         # ========================================================
         # ASSIGN REQUIRED ROLES FOR LICENSE OPTIMIZATION AUDIT
         # ========================================================
-        # View-Only Recipients: Get-EXOMailbox (mailbox type, litigation hold, archive)
-        # View-Only Configuration: Get-ATPProtectionPolicyRule, Get-SafeLinksRule, Get-SafeAttachmentRule
+        # Roles come from the top-level $exoRoles single source of truth (see its
+        # definition near $graphPermissions) so this grant loop and the STEP 11
+        # customer details file can never disagree about what was assigned:
+        #   View-Only Configuration        -> MDO/ATP policy rules (Get-SafeLinksRule, ...)
+        #   View-Only Recipients           -> Get-EXOMailbox: mailbox type, litigation hold, archive
+        #   View-Only Retention Management  -> Get-RetentionCompliancePolicy (Purview retention)
 
-        $requiredRoles = @(
-            "View-Only Configuration",  # For MDO/ATP policy rules
-            "View-Only Recipients"      # For Get-EXOMailbox: mailbox type, litigation hold, archive status
-        )
+        $requiredRoles = $exoRoles
 
         Write-Host "`n  Assigning required Exchange roles..." -ForegroundColor White
         $successfulRoles = @()
@@ -785,6 +817,14 @@ if (`$sp) {
         Write-Host "! View-Only Recipients failed or already exists: `$_" -ForegroundColor Yellow
     }
 
+    Write-Host "`nAssigning 'View-Only Retention Management' role (Purview retention policies)..." -ForegroundColor Yellow
+    try {
+        New-ManagementRoleAssignment -Role 'View-Only Retention Management' -App `$exoAppId -ErrorAction Stop
+        Write-Host "+ View-Only Retention Management assigned" -ForegroundColor Green
+    } catch {
+        Write-Host "! View-Only Retention Management failed or already exists: `$_" -ForegroundColor Yellow
+    }
+
     Write-Host "`nVerifying assignments..." -ForegroundColor Yellow
     Get-ManagementRoleAssignment | Where-Object { `$_.RoleAssignee -eq `$sp.Identity } | Format-Table Role, RoleAssignee, Name
 
@@ -888,6 +928,14 @@ $permissionLines = ($graphPermissions | ForEach-Object {
     if ($desc) { "    - $_ ($desc)" } else { "    - $_" }
 }) -join "`n"
 
+# Build the Exchange/Purview RBAC role list the same way -- from the $exoRoles array
+# STEP 9 used to grant them -- so this customer-facing list can never drift from what
+# was actually assigned (mirrors $permissionLines above; DR-022a convention).
+$exoRoleLines = ($exoRoles | ForEach-Object {
+    $desc = $exoRoleDescriptions[$_]
+    if ($desc) { "    - $_ ($desc)" } else { "    - $_" }
+}) -join "`n"
+
 $detailsContent = @"
 # ========================================================
 # M365 License Optimization Audit - Connection Details
@@ -921,8 +969,7 @@ $permissionLines
 
   Exchange Online:
     - Exchange.ManageAsApp API permission
-    - View-Only Configuration (MDO policy rules)
-    - View-Only Recipients (mailbox properties, litigation hold)
+$exoRoleLines
 
   Azure AD Role:
     - Security Reader
