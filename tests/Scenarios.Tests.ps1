@@ -21986,3 +21986,151 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
         }
     }
 }
+
+# ============================================================
+# T1 (PR8) -- Direct Routing folded into the PSTN evidence chain
+# A Direct-Routing phone user must no longer be misread as PSTN-silent by the
+# money-bearing right-sizers (090/250), and 105's DR-scoping disclaimers must
+# reflect that Direct Routing is now collected. 106 must stay byte-identical
+# (classification is destinationContext-only, which Direct Routing rows lack).
+# ============================================================
+Describe 'T1 -- Direct Routing evidence chain' {
+    BeforeAll {
+        $script:t1s090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:t1s250 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $script:t1s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $script:t1s106 = $script:allScenarios | Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' }
+
+        function script:New-Tu090Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'drphone@contoso.com'
+            $ctx.SkuList = @('SPE_E5')             # Teams-Phone-bearing suite (PhoneSystem)
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.TeamsTotal = 0
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = 'drphone@contoso.com' }
+            return $ctx
+        }
+    }
+
+    It '090: a Direct-Routing-only user (0 getPstnCalls, DR calls present) no longer books the no-Teams savings' {
+        $ctx = New-Tu090Ctx
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 3 } }
+        $tenant.PstnDataComplete = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t1s090) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -BeNullOrEmpty `
+            -Because 'the phone line runs over Direct Routing -- switching to a no-Teams SKU would strip it'
+    }
+
+    It '090 control: the same user with NO Direct Routing evidence (confirmed-zero PSTN) still fires TEAMS_UNBUNDLING' {
+        $ctx = New-Tu090Ctx
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }   # no DR key = 0 DR calls
+        $tenant.PstnDataComplete = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t1s090) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -Not -BeNullOrEmpty `
+            -Because 'a genuinely PSTN-silent user is still a valid no-Teams candidate (proves DR is what suppresses)'
+    }
+
+    It '180: a Direct-Routing-active user no longer gets the E5 Voice downgrade booked (helper-driven)' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'dr180@contoso.com'
+        $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 6 } }
+        $tenant.PstnDataComplete = $true
+        $s180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+        $results = Invoke-Scenarios -Scenarios @($s180) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'E5_VOICE' }) | Should -BeNullOrEmpty `
+            -Because 'Direct Routing calls are confirmed PSTN telephony via the shared Test-HasPstnEvidence helper'
+    }
+
+    It '250: a Direct-Routing-active user no longer gets the Audio Conferencing swap booked' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'dr250@contoso.com'
+        $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 5 } }
+        $tenant.PstnDataComplete = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -BeNullOrEmpty `
+            -Because '250 already bails on any PSTN telephony evidence; Direct Routing calls are PSTN telephony'
+    }
+
+    It '250 control: the same user with zero PSTN of any kind still fires AUDIO_CONF_SHELFWARE' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'dr250b@contoso.com'
+        $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.PstnDataComplete = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -Not -BeNullOrEmpty
+    }
+
+    It '105: a Teams-Phone-without-calling-plan user with Direct Routing calls gets a definitive route-in-use note' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 4 } }
+        $tenant.PstnWindowDays = 90
+        $tenant.PstnDirectRoutingLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '4 Direct Routing call record'
+        $rec.Text | Should -Match 'PSTN route IS configured and in use'
+        $rec.Text | Should -Not -Match 'confirm with the Teams administrator'
+    }
+
+    It '105: when Direct Routing WAS collected and both logs are zero, the note states DR was checked (no more "confirm with the admin")' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnWindowDays = 30
+        $tenant.PstnDirectRoutingLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec.Text | Should -Match '0 Direct Routing call records'
+        $rec.Text | Should -Match 'no evidence a PSTN route is in use'
+        $rec.Text | Should -Not -Match 'confirm with the Teams administrator'
+    }
+
+    It '105 pin: when Direct Routing was NOT collected (flag absent), the confident-absence note keeps the hedged "confirm with the admin" wording' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnWindowDays = 30
+        # PstnDirectRoutingLoaded intentionally absent
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec.Text | Should -Match 'Direct Routing calls are not captured by this log'
+        $rec.Text | Should -Match 'confirm with the Teams administrator'
+    }
+
+    It '106 stays byte-identical: a Direct Routing count on the profile does not change the domestic-only downgrade outcome' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'intl@contoso.com'
+        $ctx.SkuList = @('MCOPSTN2')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        # Domestic-only getPstnCalls profile that fires PSTN_RIGHTSIZE, WITH a DR count added
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Domestic = 5; International = 0; Unknown = 0; Total = 5; DirectRouting = 9 } }
+        $tenant.PstnDataComplete = $true
+        $tenant.PstnWindowDays = 90
+        $results = Invoke-Scenarios -Scenarios @($script:t1s106) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'classification is destinationContext-only; the DR count is ignored by 106'
+        $rec.Text | Should -Not -Match 'Direct Routing'
+    }
+}

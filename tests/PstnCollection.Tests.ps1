@@ -275,3 +275,181 @@ Describe 'Get-PstnData' {
         }
     }
 }
+
+# ============================================================
+# T1 (PR8) -- Direct Routing call records folded into the PSTN evidence chain
+# ============================================================
+Describe 'ConvertTo-DirectRoutingCounts' {
+    It 'Counts Direct Routing calls per user (no destinationContext -- count only)' {
+        $rows = @(
+            [PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; callType = 'ByotIn';  successfulCall = $true }
+            [PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; callType = 'ByotOut'; successfulCall = $true }
+            [PSCustomObject]@{ userPrincipalName = 'b@contoso.com'; callType = 'ByotIn';  successfulCall = $false }
+        )
+        $c = ConvertTo-DirectRoutingCounts -Rows $rows
+        $c.Count           | Should -Be 2
+        $c['a@contoso.com'] | Should -Be 2
+        $c['b@contoso.com'] | Should -Be 1   # a failed call is still an attempt on the line (mirrors getPstnCalls counting every row)
+    }
+
+    It 'Merges UPN casing (case-insensitive) into one entry' {
+        $rows = @(
+            [PSCustomObject]@{ userPrincipalName = 'User@Contoso.com'; callType = 'ByotIn' }
+            [PSCustomObject]@{ userPrincipalName = 'user@contoso.com'; callType = 'ByotOut' }
+        )
+        $c = ConvertTo-DirectRoutingCounts -Rows $rows
+        $c.Count            | Should -Be 1
+        $c['user@contoso.com'] | Should -Be 2
+    }
+
+    It 'Skips bot/system rows with null/blank userPrincipalName' {
+        $rows = @(
+            [PSCustomObject]@{ userPrincipalName = $null;              callType = 'ByotIn' }
+            [PSCustomObject]@{ userPrincipalName = '';                 callType = 'ByotOut' }
+            [PSCustomObject]@{ userPrincipalName = 'real@contoso.com'; callType = 'ByotIn' }
+        )
+        $c = ConvertTo-DirectRoutingCounts -Rows $rows
+        $c.Count | Should -Be 1
+        $c.ContainsKey('real@contoso.com') | Should -BeTrue
+    }
+
+    It 'Returns an empty hashtable for null or empty input' {
+        (ConvertTo-DirectRoutingCounts -Rows $null).Count | Should -Be 0
+        (ConvertTo-DirectRoutingCounts -Rows @()).Count   | Should -Be 0
+    }
+}
+
+Describe 'Get-PstnData -- Direct Routing enrichment (T1)' {
+    It 'Folds Direct Routing counts into the per-user profile and leaves the domestic/international classification untouched' {
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+            param($Method, $Uri)
+            if ($Uri -match 'getDirectRoutingCalls') {
+                @{ value = @(
+                    [PSCustomObject]@{ userPrincipalName = 'cp@contoso.com'; callType = 'ByotIn' }
+                    [PSCustomObject]@{ userPrincipalName = 'cp@contoso.com'; callType = 'ByotOut' }
+                ) }
+            } else {
+                @{ value = @(
+                    [PSCustomObject]@{ userPrincipalName = 'cp@contoso.com'; destinationContext = 'domestic' }
+                    [PSCustomObject]@{ userPrincipalName = 'cp@contoso.com'; destinationContext = 'international' }
+                ) }
+            }
+        }
+        Mock Write-Log  -ModuleName PstnCollection {}
+        Mock Write-Host -ModuleName PstnCollection {}
+        $r = Get-PstnData -ReportPeriod 'D90'
+        $r.PstnDataLoaded        | Should -BeTrue
+        $r.DirectRoutingLoaded   | Should -BeTrue
+        $r.DirectRoutingRowCount | Should -Be 2
+        $p = $r.UserPstnProfile['cp@contoso.com']
+        # classification (getPstnCalls destinationContext) unchanged
+        $p.Domestic      | Should -Be 1
+        $p.International  | Should -Be 1
+        $p.Total         | Should -Be 2
+        # new DR count folded in
+        $p.DirectRouting | Should -Be 2
+    }
+
+    It 'Creates a profile entry for a Direct-Routing-only user with zero getPstnCalls rows (the real DR-tenant shape)' {
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+            param($Method, $Uri)
+            if ($Uri -match 'getDirectRoutingCalls') {
+                @{ value = @(
+                    [PSCustomObject]@{ userPrincipalName = 'dr@contoso.com'; callType = 'ByotIn' }
+                    [PSCustomObject]@{ userPrincipalName = 'dr@contoso.com'; callType = 'ByotOut' }
+                    [PSCustomObject]@{ userPrincipalName = 'dr@contoso.com'; callType = 'ByotIn' }
+                ) }
+            } else {
+                @{ value = @() }   # DR tenant: getPstnCalls returns zero rows for these users
+            }
+        }
+        Mock Write-Log  -ModuleName PstnCollection {}
+        Mock Write-Host -ModuleName PstnCollection {}
+        $r = Get-PstnData -ReportPeriod 'D90'
+        $r.PstnDataLoaded | Should -BeTrue
+        $p = $r.UserPstnProfile['dr@contoso.com']
+        $p               | Should -Not -BeNullOrEmpty
+        $p.Total         | Should -Be 0   # no getPstnCalls activity
+        $p.DirectRouting | Should -Be 3
+    }
+
+    It 'Follows @odata.nextLink across pages for the Direct Routing fetch' {
+        $script:drPageCall = 0
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+            param($Method, $Uri)
+            if ($Uri -match 'getDirectRoutingCalls') {
+                $script:drPageCall++
+                if ($script:drPageCall -eq 1) {
+                    @{ value = @([PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; callType = 'ByotIn' })
+                       '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/getDirectRoutingCalls?$skip=1000' }
+                } else {
+                    @{ value = @([PSCustomObject]@{ userPrincipalName = 'b@contoso.com'; callType = 'ByotIn' }) }
+                }
+            } else {
+                @{ value = @() }
+            }
+        }
+        Mock Write-Log  -ModuleName PstnCollection {}
+        Mock Write-Host -ModuleName PstnCollection {}
+        $r = Get-PstnData -ReportPeriod 'D90'
+        $r.DirectRoutingRowCount | Should -Be 2
+        $r.UserPstnProfile['a@contoso.com'].DirectRouting | Should -Be 1
+        $r.UserPstnProfile['b@contoso.com'].DirectRouting | Should -Be 1
+    }
+
+    Context 'Soft-fail isolation between the two fetches' {
+        It 'A Direct Routing fetch failure does NOT discard successfully collected getPstnCalls data (CP-only profile + WARN)' {
+            Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+                param($Method, $Uri)
+                if ($Uri -match 'getDirectRoutingCalls') { throw 'Direct Routing 500 after retries' }
+                @{ value = @([PSCustomObject]@{ userPrincipalName = 'cp@contoso.com'; destinationContext = 'domestic' }) }
+            }
+            Mock Write-Log  -ModuleName PstnCollection {}
+            Mock Write-Host -ModuleName PstnCollection {}
+            $warns = [System.Collections.Generic.List[string]]::new()
+            $r = Get-PstnData -ReportPeriod 'D90' -SkippedWarnings $warns
+            $r.PstnDataLoaded      | Should -BeTrue -Because 'getPstnCalls succeeded; a DR failure must not discard it'
+            $r.DirectRoutingLoaded | Should -BeFalse
+            $r.UserPstnProfile['cp@contoso.com'].Total | Should -Be 1   # getPstnCalls data intact
+            ($warns -join ';')     | Should -Match 'Direct Routing'
+        }
+
+        It 'A getPstnCalls failure soft-fails the whole collection; Direct Routing is not surfaced (token withheld)' {
+            Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+                param($Method, $Uri)
+                if ($Uri -match 'getDirectRoutingCalls') { @{ value = @([PSCustomObject]@{ userPrincipalName = 'dr@contoso.com'; callType = 'ByotIn' }) } }
+                else { throw 'Forbidden (403): CallRecords.Read.All not granted' }
+            }
+            Mock Write-Log  -ModuleName PstnCollection {}
+            Mock Write-Host -ModuleName PstnCollection {}
+            $r = Get-PstnData -ReportPeriod 'D90'
+            $r.PstnDataLoaded        | Should -BeFalse
+            $r.UserPstnProfile.Count | Should -Be 0   # whole soft-fail; DR not merged into an unadvertised profile
+            $r.DirectRoutingLoaded   | Should -BeFalse
+        }
+    }
+
+    Context 'Direct Routing paging truncation contributes to PstnDataComplete' {
+        It 'Trips the MaxPages backstop on the Direct Routing fetch -> PstnDataLoaded=true, PstnDataComplete=false, warning recorded' {
+            # getPstnCalls returns a single clean page; DR keeps returning nextLink so only
+            # MaxPages stops it -- the same "truncated, more pages pending" incompleteness the
+            # getPstnCalls backstop already flags, now covering the DR half.
+            Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+                param($Method, $Uri)
+                if ($Uri -match 'getDirectRoutingCalls') {
+                    @{ value = @([PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; callType = 'ByotIn' })
+                       '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/getDirectRoutingCalls?$skip=1000' }
+                } else {
+                    @{ value = @([PSCustomObject]@{ userPrincipalName = 'cp@contoso.com'; destinationContext = 'domestic' }) }
+                }
+            }
+            Mock Write-Log  -ModuleName PstnCollection {}
+            Mock Write-Host -ModuleName PstnCollection {}
+            $warns = [System.Collections.Generic.List[string]]::new()
+            $r = Get-PstnData -ReportPeriod 'D90' -SkippedWarnings $warns -MaxPages 2
+            $r.PstnDataLoaded   | Should -BeTrue
+            $r.PstnDataComplete | Should -Be $false
+            ($warns -join ';')  | Should -Match 'Direct Routing'
+        }
+    }
+}

@@ -1104,7 +1104,8 @@ function Test-HasPstnEvidence {
     .OUTPUTS
         Hashtable: Authoritative (bool, true when PstnCallProfile data was used), HasUsage
         (bool, true when real PSTN activity -- or the VoIP proxy -- is non-zero), CallCount
-        (int, the real PSTN total or the VoIP proxy count, whichever was used), Complete
+        (int, the combined getPstnCalls + Direct Routing total on the authoritative branch,
+        or the VoIP proxy count on the fallback branch), Complete
         (bool -- on the authoritative branch this mirrors the tenant's own completeness
         flag, so it is $false exactly when the overall log was truncated but this user's
         own rows were present, i.e. presence-on-partial; on the proxy branch it is always
@@ -1121,7 +1122,16 @@ function Test-HasPstnEvidence {
     if ($pstnAvailable) {
         $pstnProfile = $null
         if ($Tenant.PstnCallProfile.ContainsKey($Ctx.UPN)) { $pstnProfile = $Tenant.PstnCallProfile[$Ctx.UPN] }
-        $callCount = if ($pstnProfile) { [int]$pstnProfile.Total } else { 0 }
+        # T1 (PR8): the presence signal is now getPstnCalls Total PLUS the Direct Routing
+        # count (getDirectRoutingCalls, folded into the same profile entry by
+        # PstnCollection.psm1). A Direct-Routing-only phone user has Total=0 but
+        # DirectRouting>0 -- their telephony is real PSTN usage that getPstnCalls never sees.
+        # An absent DirectRouting key reads as 0 (legacy profiles and every fixture predating
+        # this change are unchanged); on a run where the DR fetch failed the key is likewise
+        # absent, so evidence gracefully degrades to the getPstnCalls-only figure.
+        $cpCount = if ($pstnProfile) { [int]$pstnProfile.Total } else { 0 }
+        $drCount = if ($pstnProfile) { [int]$pstnProfile.DirectRouting } else { 0 }
+        $callCount = $cpCount + $drCount
         $complete = Test-PstnDataComplete -Tenant $Tenant
         if ($callCount -gt 0 -or $complete) {
             return @{ Authoritative = $true; HasUsage = ($callCount -gt 0); CallCount = $callCount; Complete = $complete }

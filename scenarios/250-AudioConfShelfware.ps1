@@ -47,7 +47,18 @@
         if ($pstnAvailable) {
             $pstnProfile = $null
             if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $pstnProfile = $tenant.PstnCallProfile[$ctx.UPN] }
-            if ($pstnProfile -and [int]$pstnProfile.Total -gt 0) { return $null }
+            # T1 (PR8): 250 keeps its own inline PSTN check (not the shared Test-HasPstnEvidence
+            # helper) to avoid touching its pinned tests, so the Direct Routing count is folded
+            # in HERE as well. getPstnCalls Total covers calling-plan + Audio Conferencing
+            # dial-in; getDirectRoutingCalls (DirectRouting count) covers bring-your-own-SBC
+            # calling. 250 already bails on ANY getPstnCalls activity (including calling-plan
+            # calls that don't touch Audio Conferencing), so extending that conservative stance
+            # to a demonstrably phone-active Direct Routing user is consistent -- do not
+            # recommend dropping E5 telephony-adjacent entitlements from a user placing real
+            # PSTN calls. An absent DirectRouting key reads as 0 (legacy/DR-not-collected).
+            $pstnTotal = if ($pstnProfile) { [int]$pstnProfile.Total } else { 0 }
+            $pstnDr    = if ($pstnProfile) { [int]$pstnProfile.DirectRouting } else { 0 }
+            if (($pstnTotal + $pstnDr) -gt 0) { return $null }
             # Paging-truncation guard (PR #84 deferred cubic finding): zero rows for this
             # user on a truncated PSTN log does not prove PSTN absence -- fall back to the
             # Teams proxy below exactly as if PstnData were unavailable (existing branch).

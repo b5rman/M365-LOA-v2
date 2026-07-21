@@ -69,8 +69,8 @@ $graphPermissions = @(
     # Cloud PC (Windows 365) — beta endpoint for remote connection usage
     "CloudPC.Read.All",                           # Cloud PC usage hours, last active time, device type (dormant CPC detection)
 
-    # PSTN Call Records (Teams calling-plan tier rightsizing)
-    "CallRecords.Read.All"                        # getPstnCalls domestic/international PSTN call log (calling-plan rightsize, scenario 106)
+    # PSTN Call Records (Teams calling-plan tier rightsizing + Direct Routing telephony evidence)
+    "CallRecords.Read.All"                        # getPstnCalls + getDirectRoutingCalls call logs (calling-plan rightsize scenario 106; Direct Routing usage evidence for 090/180/250)
 )
 
 # Single source of truth for the human-readable descriptions shown to the
@@ -96,7 +96,7 @@ $graphPermissionDescriptions = @{
     "CloudLicensing.Read.All"                 = "subscription lifecycle, trial state, assignment errors, waiting members"
     "DeviceManagementManagedDevices.Read.All" = "enrolled device count per user (Intune shelfware detection)"
     "CloudPC.Read.All"                        = "Cloud PC usage hours, last active time, device type (dormant CPC detection)"
-    "CallRecords.Read.All"                    = "PSTN call log for calling-plan rightsizing (scenario 106)"
+    "CallRecords.Read.All"                    = "PSTN + Direct Routing call logs for calling-plan rightsizing and telephony usage evidence"
 }
 
 Write-Host "`n============================================================" -ForegroundColor Cyan

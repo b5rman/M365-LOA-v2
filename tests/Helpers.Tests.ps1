@@ -2012,6 +2012,59 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $result.Complete | Should -BeTrue
         }
     }
+
+    Context 'T1 (PR8) -- Direct Routing folded into the combined presence signal' {
+        It 'A Direct-Routing-only user (Total=0, DirectRouting>0) reads as authoritative usage present' {
+            # The exact false-confirmed-zero the DR collection closes: getPstnCalls has zero
+            # rows for this user, but their phone calls exist in getDirectRoutingCalls.
+            $ctx = [PSCustomObject]@{ UPN = 'dr@contoso.com'; TeamsCalls = 0 }
+            $tenant = @{
+                AvailableData    = @('PstnData')
+                PstnCallProfile  = @{ 'dr@contoso.com' = @{ Total = 0; DirectRouting = 4 } }
+                PstnDataComplete = $true
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.Authoritative | Should -BeTrue
+            $result.HasUsage      | Should -BeTrue
+            $result.CallCount     | Should -Be 4   # combined figure reflects DR
+        }
+
+        It 'CallCount combines getPstnCalls Total and Direct Routing counts' {
+            $ctx = [PSCustomObject]@{ UPN = 'both@contoso.com'; TeamsCalls = 0 }
+            $tenant = @{
+                AvailableData   = @('PstnData')
+                PstnCallProfile = @{ 'both@contoso.com' = @{ Total = 2; DirectRouting = 3 } }
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.Authoritative | Should -BeTrue
+            $result.HasUsage      | Should -BeTrue
+            $result.CallCount     | Should -Be 5
+        }
+
+        It 'Legacy pin: a profile entry WITHOUT the DirectRouting key behaves exactly as before (absent = 0)' {
+            $ctx = [PSCustomObject]@{ UPN = 'legacy@contoso.com'; TeamsCalls = 0 }
+            $tenant = @{
+                AvailableData   = @('PstnData')
+                PstnCallProfile = @{ 'legacy@contoso.com' = @{ Total = 4 } }
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.HasUsage  | Should -BeTrue
+            $result.CallCount | Should -Be 4
+        }
+
+        It 'A DR-only presence stays authoritative even on a truncated (PstnDataComplete=false) tenant (presence proves presence)' {
+            $ctx = [PSCustomObject]@{ UPN = 'dr2@contoso.com'; TeamsCalls = 0 }
+            $tenant = @{
+                AvailableData    = @('PstnData')
+                PstnCallProfile  = @{ 'dr2@contoso.com' = @{ Total = 0; DirectRouting = 2 } }
+                PstnDataComplete = $false
+            }
+            $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+            $result.Authoritative | Should -BeTrue
+            $result.HasUsage      | Should -BeTrue
+            $result.CallCount     | Should -Be 2
+        }
+    }
 }
 
 Describe 'Test-PstnDataComplete (Task B1 -- PR #87 follow-up, consolidates 5 duplicated inline sites)' {
