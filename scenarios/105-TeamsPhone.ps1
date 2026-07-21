@@ -146,9 +146,17 @@
         # Using PSTN data here also partitions cleanly with 106-PstnCallingPlanRightsize on the
         # same source: 0 PSTN calls -> 105 (remove); domestic-only calls -> 106 (downgrade).
         $pstnAvailable = $tenant -and ($tenant.AvailableData -contains 'PstnData') -and $tenant.ContainsKey('PstnCallProfile')
+        $cpDrCount = 0
         if ($pstnAvailable) {
             $cpProfile = if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $tenant.PstnCallProfile[$ctx.UPN] } else { $null }
             $cpCallCount = if ($cpProfile) { [int]$cpProfile.Total } else { 0 }
+            # T1 final-review fix (PR8): Direct Routing is now collected into the same profile
+            # (PstnCollection.psm1). DR calls never draw on a Microsoft Calling Plan, so they do
+            # NOT change the shelfware determination or savings -- but a DR-active user's card
+            # must not read a flat "0 PSTN calls" claim their own collected call log contradicts
+            # (the user places PSTN calls; they just route over the customer's own SBC). The
+            # count feeds a disclosure note + a scoped basis label below. Absent key reads 0.
+            $cpDrCount = if ($cpProfile) { [int]$cpProfile.DirectRouting } else { 0 }
             # Paging-truncation guard (PR #84 deferred cubic finding): zero rows for this
             # user on a truncated PSTN log is not authoritative for absence -- fall back to
             # the existing Teams-calls proxy/hedged path exactly as if PstnData were
@@ -185,6 +193,16 @@
             # 106/180/250, missed here) -- now uses tenant.PstnWindowDays.
             $pstnWindowLabel = if ($tenant -and $tenant.ContainsKey('PstnWindowDays')) { "$($tenant.PstnWindowDays)d" } else { '90d' }
 
+            # T1 final-review fix (PR8): when the same profile shows Direct Routing activity,
+            # scope the authoritative zero claim to the calling-plan log (a DR-active user DOES
+            # place PSTN calls) and disclose the DR calls, stating explicitly why they do not
+            # indicate calling-plan use. DR-free profiles render byte-identically to before.
+            $cpDrNote = ""
+            if ($cpDrCount -gt 0) {
+                $cpDrNote = " Note: $cpDrCount Direct Routing call record$(if ($cpDrCount -eq 1) { '' } else { 's' }) exist$(if ($cpDrCount -eq 1) { 's' } else { '' }) for this user in the same window -- Direct Routing routes calls over the customer's own SBC and does not use a Microsoft Calling Plan, so those calls do not indicate this calling plan is in use."
+                if ($pstnAvailable) { $callBasis = "calls in Microsoft's calling-plan PSTN log" }
+            }
+
             foreach ($cpSku in $userCallingPlanSkus) {
                 $cpPrice = Get-SkuMonthlyPrice $cpSku
                 if ($cpPrice -gt 0) {
@@ -192,10 +210,10 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'CALLING_PLAN_SHELFWARE'
                     if ($pstnAvailable) {
-                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $pstnWindowLabel.$cpCtxNote Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $pstnWindowLabel.$cpDrNote$cpCtxNote Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
                         $rec.Confidence = 'High'
                     } else {
-                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $reportPeriod.$cpCtxNote The PSTN call log could not confirm PSTN inactivity for this user this run (unavailable or truncated) -- 0 Teams (VoIP/video) calls is a fallback proxy, not confirmed PSTN inactivity; verify actual calling-plan usage before removing. Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $reportPeriod.$cpDrNote$cpCtxNote The PSTN call log could not confirm PSTN inactivity for this user this run (unavailable or truncated) -- 0 Teams (VoIP/video) calls is a fallback proxy, not confirmed PSTN inactivity; verify actual calling-plan usage before removing. Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))"
                         $rec.Confidence = 'Review'
                     }
                     $rec.Savings = $cpAnnual; $rec.Tier = 2

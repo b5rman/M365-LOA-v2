@@ -615,9 +615,14 @@ Current: **v0.9.72**
   usage evidence, alongside the Calling Plan and Operator Connect calls already measured.
   A phone user whose calls run only over Direct Routing is no longer read as "PSTN-silent,"
   so the Teams-unbundling, E5 voice, audio-conferencing, SharePoint-mismatch, and
-  Purview-utilization assessments stop offering to remove a phone capability that is
-  genuinely in use. The calling-plan right-size check is unchanged, and no new permission
-  is required — Direct Routing shares the existing `CallRecords.Read.All` grant.
+  Purview-utilization assessments no longer treat that user's telephony as absent — in
+  particular, the voice-related ones stop offering to remove a phone capability that is
+  genuinely in use. The calling-plan checks are unchanged in what they conclude (Direct
+  Routing calls route over the customer's own SBC and never use a Microsoft Calling Plan,
+  so an unused calling plan is still flagged), but a calling-plan card for a user who does
+  place Direct Routing calls now discloses those calls and why they leave the calling plan
+  unused, instead of a flat "0 PSTN calls" claim. No new permission is required — Direct
+  Routing shares the existing `CallRecords.Read.All` grant.
 - **Retention policies are now measured** once the updated app registration is in place.
   The setup script grants one additional read-only role — **View-Only Retention
   Management** — which lets the audit read Microsoft Purview retention policies. Retention

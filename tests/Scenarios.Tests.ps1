@@ -22224,6 +22224,51 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $rec | Should -Not -BeNullOrEmpty -Because 'classification is destinationContext-only; the DR count is ignored by 106'
         $rec.Text | Should -Not -Match 'Direct Routing'
     }
+
+    # Final-review fix (PR8): with Direct Routing now collected, a DR-active calling-plan
+    # holder still gets the shelfware finding (DR calls never draw on a Microsoft Calling
+    # Plan, so the plan is genuinely unused and the savings are right) -- but the card must
+    # not assert a flat "0 PSTN calls" the tool's own DR log contradicts. The zero claim is
+    # scoped to the calling-plan log and the DR activity disclosed.
+    It '105 shelfware: a Direct-Routing-active calling-plan holder still fires at full confidence, with the zero claim scoped and the DR calls disclosed' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'drcp@contoso.com'
+        $ctx.SkuList = @('MCOPSTN1')
+        $ctx.Teams = $true; $ctx.TeamsCalls = 0
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ 'drcp@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; DirectRouting = 40 } }
+        $tenant.PstnDataComplete = $true
+        $tenant.PstnWindowDays = 90
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'Direct Routing calls do not use the calling plan -- the shelfware determination stands'
+        $rec.Confidence | Should -Be 'High'
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Not -Match 'but 0 PSTN calls in' -Because 'the flat zero claim is false for a user whose DR log shows real PSTN calls'
+        $rec.Text | Should -Match "0 calls in Microsoft's calling-plan PSTN log"
+        $rec.Text | Should -Match '40 Direct Routing call records exist'
+        $rec.Text | Should -Match 'does not use a Microsoft Calling Plan'
+    }
+
+    It '105 shelfware control: a DR-free profile renders the pinned "0 PSTN calls" wording byte-identically (no disclosure note)' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'nocalls@contoso.com'
+        $ctx.SkuList = @('MCOPSTN1')
+        $ctx.Teams = $true; $ctx.TeamsCalls = 0
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnDataComplete = $true
+        $tenant.PstnWindowDays = 90
+        $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '0 PSTN calls in 90d'
+        $rec.Text | Should -Not -Match 'Direct Routing'
+    }
 }
 
 # ============================================================
