@@ -272,7 +272,14 @@
             $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$costSuffix$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$($hold.Suffix)$dataBackupNote"
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
             $baseRec.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
-            $baseRec.Tier       = 1
+            # Tier is admin-aware (D5 checkpoint, 2026-07-21): an admin's base DORMANT card
+            # deliberately shows NO euro figure ($costSuffix is blanked for admins above) --
+            # the admin's money path is the DORMANT_ADMIN sub-tag, not this base card. At
+            # Tier 1 the OutputWriter Tier-1 fallback would book the full AnnualCost this card
+            # never claims (Savings is already 0 for admins). Tier 2 keeps the rec out of that
+            # override so the money column matches the card (admins book 0 here). Non-admin is
+            # unchanged: Tier 1, Savings = AnnualCost (a genuine full-removal reclaim).
+            $baseRec.Tier       = if ($ctx.IsAdmin) { 2 } else { 1 }
         }
 
         # Sub-tag detection -- more specific finding replaces the generic DORMANT base.

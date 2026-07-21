@@ -2250,10 +2250,16 @@ function Test-FullCostRemovalClaimed {
         240-PowerBIProWaste.ps1 (review 2026-07 S5), following the Test-DisabledForRemoval/
         Test-SkuClaimedByPrior pattern for single-claimant guards.
         SAVINGS-AWARE (Task D2 review fix): a prior rec under one of the four tags only
-        counts as a "full-cost removal claimed" when it actually books Savings -gt 0.
-        Several emitters produce Savings=0 cards under these same tags -- e.g. 040-Dormant's
-        verdict-Automation ADMIN branch, its NI-recency ADMIN branch, and the base DORMANT
-        rec for an admin all emit AUTOMATION_ACCOUNT/DORMANT at Savings=0/Tier=2/Review.
+        counts as a "full-cost removal claimed" when it actually books Savings -gt 0. This
+        helper keys on Savings ALONE, never on Tier -- a scenario's Tier assignment does not
+        change what it returns. Several emitters produce Savings=0 cards under these same
+        tags: 040-Dormant's verdict-Automation ADMIN branch and its NI-recency ADMIN branch
+        both emit AUTOMATION_ACCOUNT at Savings=0/Tier=2/Confidence=Review; its base DORMANT
+        rec for an admin emits DORMANT at Savings=0/Tier=2 with Confidence High (unless
+        hold-demoted to Review) -- the admin's money path is the DORMANT_ADMIN sub-tag and
+        the base card shows no euro figure, so it books 0 (D5 checkpoint 2026-07-21; Tier 2
+        keeps the rec out of OutputWriter's Tier-1 full-cost fallback). All three read as
+        "not a claim" here because Savings is 0, regardless of Tier.
         Tag-presence-only matching made those Savings=0 cards silently suppress a genuinely
         savings-bearing downstream Tier-2 finding (e.g. DEFENDER_OVERLAP) with nothing
         replacing it. Mirrors the repo's established savings-aware-deference idiom (PR #87's

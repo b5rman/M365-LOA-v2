@@ -13696,6 +13696,97 @@ Describe 'Scenario evaluation -- 040-Dormant hold disclosure via Get-HoldDisclos
     }
 }
 
+# ------------------------------------------------------------
+# PR6-T2 (D5 checkpoint, 2026-07-21): the base DORMANT rec for an ADMIN deliberately
+# shows NO euro figure (costSuffix blanked at scenarios/040-Dormant.ps1's base branch)
+# because an admin's money path is the DORMANT_ADMIN sub-tag, not this base card. The
+# rec's Savings is already 0 for admins, but at Tier 1 the OutputWriter Tier-1 fallback
+# (modules/OutputWriter.psm1) books the full AnnualCost the card never claims. Making the
+# base rec Tier 2 for admins keeps it out of the Tier-1 override so the money column
+# matches the card (books 0). Non-admin base rec is byte-identical (Tier 1, full cost).
+# ------------------------------------------------------------
+Describe 'Scenario evaluation -- 040-Dormant base rec admin-aware Tier (PR6-T2, D5 checkpoint)' {
+    BeforeAll {
+        $script:t2s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:t2Tenant = New-TestTenantContext
+        # OutputWriter for the end-to-end money-booking assertion (scenario -> Build-UserRow).
+        # Scoped to this Describe so the shared global BeforeAll is untouched.
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force
+        function script:New-T2SkuInventoryData {
+            @{
+                LkpCloudPcType       = @{}
+                LkpCloudPcLastActive = @{}
+                LkpCloudPcDeviceName = @{}
+                CloudLicensingData   = $null
+                UserDisabledPlansMap = @{}
+            }
+        }
+        # Builds a genuinely-reaching base-DORMANT fixture: truly dormant (no interactive
+        # activity), HasRecentNonInteractive=true + NiSignatureVerdict='UserDevice' so NONE
+        # of the three Tier-1 sub-tags fire -- AUTOMATION_ACCOUNT and the pattern branch are
+        # both gated on NiSignatureVerdict -ne 'UserDevice', and DORMANT_ADMIN is gated on
+        # -not HasRecentNonInteractive -- leaving the base rec as the emitted finding.
+        function script:New-T2BaseDormantCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.IsRoomOrEquipment = $false
+            $ctx.IsSharedMailbox = $false
+            $ctx.DaysSinceSignIn = 400
+            $ctx.AnnualCost = 400
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 20   # <=100, avoids SHARED_MBX_CANDIDATE shape
+            $ctx.MailboxSizeMB = 50                       # <=100, avoids SHARED_MBX_CANDIDATE shape
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2026-07-01'
+            $ctx.NiSignatureVerdict = 'UserDevice'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 20 events, 6 distinct applications, 80% from a registered device. This pattern is consistent with a user's enrolled device or apps refreshing tokens, not unattended automation."
+            return $ctx
+        }
+    }
+
+    It '(a) ADMIN base DORMANT rec is Tier 2 with Savings 0 (money path is DORMANT_ADMIN, card shows no euro figure)' {
+        $ctx = New-T2BaseDormantCtx
+        $ctx.IsAdmin = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t2s040) -Context $ctx -TenantContext $script:t2Tenant
+        # No sub-tag fires; the base DORMANT rec is the finding.
+        ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+        ($results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }).Count | Should -Be 0
+        $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2 -Because 'an admin base DORMANT card shows no euro figure; at Tier 1 OutputWriter books the full AnnualCost the card never claims (D5 checkpoint)'
+    }
+
+    It '(a-booking) ADMIN base DORMANT rec books 0 through Build-UserRow, not AnnualCost' {
+        $ctx = New-T2BaseDormantCtx
+        $ctx.IsAdmin = $true
+        $results = Invoke-Scenarios -Scenarios @($script:t2s040) -Context $ctx -TenantContext $script:t2Tenant
+        $recs = @($results)
+        $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory 'Dormant' -SkuInventoryData (New-T2SkuInventoryData)
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 0 -Because 'the Tier-2 base rec keeps its Savings=0 out of the Tier-1 full-cost fallback'
+    }
+
+    It '(b) NON-admin base DORMANT rec is byte-identical Tier 1 / Savings AnnualCost and books AnnualCost (regression pin)' {
+        $ctx = New-T2BaseDormantCtx
+        $ctx.IsAdmin = $false
+        $results = Invoke-Scenarios -Scenarios @($script:t2s040) -Context $ctx -TenantContext $script:t2Tenant
+        ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+        $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 400
+        $rec.Tier | Should -Be 1
+        $row = Build-UserRow -Context $ctx -Recommendations @($results) -PrimaryCategory 'Dormant' -SkuInventoryData (New-T2SkuInventoryData)
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 400
+    }
+}
+
 Describe 'Batch 4a -- 050-NoActivity litigation-hold guard on flat-removal branch' {
     BeforeAll {
         $script:b4s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
