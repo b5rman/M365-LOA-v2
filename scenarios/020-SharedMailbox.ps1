@@ -170,7 +170,7 @@
 
         $rec = [Recommendation]::new()
         $rec.Tag        = 'SHARED_MAILBOX'
-        $rec.Text       = "Shared mailbox ($mbDisplay) typically does not require a user license under 50 GB. A paid license is generally not needed for shared mailboxes within the 50 GB limit. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$mdoWarning$archiveWarning$smChecksNote"
+        $rec.Text       = "Shared mailbox ($mbDisplay) typically does not require a user license under 50 GB. A paid license is generally not needed for shared mailboxes within the 50 GB limit. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2')).$mdoWarning$archiveWarning$smChecksNote"
         $rec.Savings    = $userAnnualCost
         $rec.Confidence = 'High'
         $rec.Tier       = 1

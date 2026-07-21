@@ -159,7 +159,7 @@
         $disabledCaution = ''
         if ($disabledPlanEvidence.Count -gt 0) {
             $planNames = ($disabledPlanEvidence | Sort-Object | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
-            $disabledCaution = " Note: $planNames already show as disabled for this user, which is the expected pattern when two suites both grant the same service and one side's duplicate plan is turned off. Before any removal, verify which suite is actually providing the mailbox/Teams service for this user, and re-enable the retained suite's corresponding service plan(s) first if they are not already active."
+            $disabledCaution = ". Note: $planNames already show as disabled for this user, which is the expected pattern when two suites both grant the same service and one side's duplicate plan is turned off. Before any removal, verify which suite is actually providing the mailbox/Teams service for this user, and re-enable the retained suite's corresponding service plan(s) first if they are not already active."
         }
 
         $rec = [Recommendation]::new()

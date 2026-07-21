@@ -594,7 +594,16 @@ App registration\
 
 ## Version
 
-Current: **v0.9.70**
+Current: **v0.9.71**
+
+### v0.9.71 — Assessment sentences separate cleanly in the dashboards
+
+- Evidence notes that follow a cost figure on an assessment card — the last
+  sign-in date, the workload-activity history, a compliance-scope or
+  disabled-plan caution — now begin their own sentence, so the dashboards
+  render each as its own bullet point instead of running it onto the end of
+  the cost line. This is a presentation fix only: no savings figure, tier, or
+  assessment logic changes.
 
 ### v0.9.70 — Savings figures always match the assessment card
 

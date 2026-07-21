@@ -105,7 +105,7 @@
             } else {
                 "Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive"
             }
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, and no use of the bundled $idleWorkloadsList either. Reclaiming this license may be worth considering. Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2'))$spAttributionNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, and no use of the bundled $idleWorkloadsList either. Reclaiming this license may be worth considering. Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2')).$spAttributionNote"
             $rec.Savings = $tsAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 1
 
             # DR-001 (deep-review 2026-07-19, mirrors 275-StandaloneExoShelfware's identical
