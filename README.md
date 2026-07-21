@@ -640,6 +640,15 @@ Current: **v0.9.72**
   assessment demoted on that basis. The hedged "verify Copilot usage first" note now appears
   only when the Copilot usage report could not be collected for the run.
 
+### v0.9.71 — Assessment sentences separate cleanly in the dashboards
+
+- Evidence notes that follow a cost figure on an assessment card — the last
+  sign-in date, the workload-activity history, a compliance-scope or
+  disabled-plan caution — now begin their own sentence, so the dashboards
+  render each as its own bullet point instead of running it onto the end of
+  the cost line. This is a presentation fix only: no savings figure, tier, or
+  assessment logic changes.
+
 ### v0.9.70 — Savings figures always match the assessment card
 
 - The savings engine no longer assumes every full-removal (Tier 1) assessment

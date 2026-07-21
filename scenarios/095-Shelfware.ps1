@@ -164,7 +164,7 @@
                         }
                         $rec.Savings = $dgAnnualSave; $rec.Confidence = 'Review'
                     } elseif ($activationsVerifiable) {
-                        $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Web-app usage cannot be independently verified with the reports this tool collects -- confirm before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                        $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Web-app usage cannot be independently verified with the reports this tool collects -- confirm before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
                         if ($alreadyHoldsTarget) {
                             if ($isVisioDowngrade) {
                                 $rec.Text += " The user already holds $(Resolve-SkuFriendlyName $dgTarget), so removing this plan loses only the desktop client."
