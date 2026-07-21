@@ -630,8 +630,15 @@ Current: **v0.9.72**
   The collection code, savings math, and assessment wording are otherwise unchanged; the
   role simply lets the already-written retention check succeed.
 - The no-activity assessment no longer states that Copilot Chat usage is invisible to the
-  reports: the Copilot usage report does measure Chat activity, so that caveat now appears
-  only when Copilot usage data could not be collected for the run.
+  reports: the Copilot usage report already measures Chat activity — including the web
+  Copilot Chat surface — so that blanket caveat is gone. The assessment now cross-checks the
+  Copilot usage data the audit already collected for the same user. If measured Copilot
+  activity is found, it is surfaced on the card and the card stays review-level (the account
+  is not fully idle). If Copilot usage was measured and none was found, the reading is
+  corroborated and the card keeps its normal confidence rather than being lowered to review —
+  so a Copilot holder whose Copilot usage was measured as zero no longer has its no-activity
+  assessment demoted on that basis. The hedged "verify Copilot usage first" note now appears
+  only when the Copilot usage report could not be collected for the run.
 
 ### v0.9.70 — Savings figures always match the assessment card
 
