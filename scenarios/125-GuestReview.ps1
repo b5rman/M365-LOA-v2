@@ -100,9 +100,10 @@
             $savings = [math]::Round($ctx.AnnualCost - $altAnnual, 2)
 
             # RC1: every branch below is a replace/right-size assessment, which is the repo's
-            # Tier-2 definition -- Tier 1 would trigger OutputWriter's full-AnnualCost override
-            # and contradict the netted "Potential savings" figure (or the Savings=0) the prose
-            # states (ord 3 CRITICAL; RC5 020-SharedMailbox precedent). Only the covered-outright
+            # Tier-2 definition -- at Tier 1, OutputWriter's D5 rule books full AnnualCost for
+            # the Savings=0 branches (0 reads as unset there) and would supersede co-fired
+            # Tier-2 deltas for the netted "Potential savings" branch, contradicting the prose
+            # (ord 3 CRITICAL; RC5 020-SharedMailbox precedent). Only the covered-outright
             # sub-branch stays Tier 1: its alt stack is free, so savings == AnnualCost and the
             # removal semantics are genuinely Tier 1.
             if ($unpricedLegs.Count -gt 0) {

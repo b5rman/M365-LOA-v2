@@ -110,10 +110,11 @@
 
             # DR-001 (deep-review 2026-07-19, mirrors 275-StandaloneExoShelfware's identical
             # fix): a co-held OTHER paid SKU means this rec's savings figure covers only the
-            # standalone Teams license, not the whole account -- OutputWriter's Tier-1 override
-            # books the user's FULL AnnualCost, which would overstate savings by every other paid
-            # license's cost. Tier 1 (override numerically neutral) only when this is the user's
-            # sole paid SKU.
+            # standalone Teams license, not the whole account. Under OutputWriter's D5 rule
+            # (2026-07-21) the explicit partial figure would be honored, but any Tier-1 rec
+            # SUPERSEDES co-fired Tier-2 deltas -- which would silently drop other scenarios'
+            # savings on the co-held SKUs. Tier 1 (override numerically neutral) only when
+            # this is the user's sole paid SKU.
             $otherPaidSkus = @($ctx.SkuList | Where-Object { $_ -ne $tsSku -and (Get-SkuMonthlyPrice $_) -gt 0 })
             if ($otherPaidSkus.Count -gt 0) {
                 $rec.Tier = 2

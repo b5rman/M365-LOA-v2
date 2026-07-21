@@ -73,10 +73,11 @@
         $confidence = 'High'
 
         # DR-001a (deep-review 2026-07-19): a co-held OTHER paid SKU means this rec's savings
-        # figure covers only the standalone Exchange license, not the whole account -- OutputWriter's
-        # Tier-1 override books the user's FULL AnnualCost, which would overstate savings by every
-        # other paid license's cost. Tier 1 (override numerically neutral) only when this is the
-        # user's sole paid SKU.
+        # figure covers only the standalone Exchange license, not the whole account. Under
+        # OutputWriter's D5 rule (2026-07-21) the explicit partial figure would be honored, but
+        # any Tier-1 rec SUPERSEDES co-fired Tier-2 deltas -- which would silently drop other
+        # scenarios' savings on the co-held SKUs. Tier 1 (override numerically neutral) only
+        # when this is the user's sole paid SKU.
         $otherPaidSkus = @($ctx.SkuList | Where-Object { $_ -ne $userExo -and (Get-SkuMonthlyPrice $_) -gt 0 })
         $otherSkuNote = ""
         if ($otherPaidSkus.Count -gt 0) {

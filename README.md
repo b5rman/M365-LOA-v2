@@ -594,7 +594,24 @@ App registration\
 
 ## Version
 
-Current: **v0.9.69**
+Current: **v0.9.70**
+
+### v0.9.70 — Savings figures always match the assessment card
+
+- The savings engine no longer assumes every full-removal (Tier 1) assessment
+  is worth the account's entire license cost: when an assessment computes its
+  own explicit savings figure, that figure is now what lands in the report,
+  with the full-license-cost fallback reserved for assessments that don't
+  state one. When a full-removal assessment and a right-sizing assessment
+  apply to the same account, the removal figure supersedes rather than adds —
+  one account can never book more than its licenses cost.
+- Dormant accounts holding admin roles no longer book their full license cost
+  in the savings column while their assessment card deliberately shows no
+  amount (admin licenses need a role review, not an automatic reclaim — the
+  dedicated dormant-admin assessment remains the path that states a figure
+  when reclaim is genuinely on the table). On most tenants this changes no
+  totals; where it applies, the report becomes more conservative and the
+  numbers match what the card says.
 
 ### v0.9.69 — Data-backup reminder on removal assessments
 

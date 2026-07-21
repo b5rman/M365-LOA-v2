@@ -307,9 +307,11 @@
                     $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr."
                     $rec.Savings    = $netSavings
                     $rec.Confidence = 'High'
-                    # Tier 2: NETTED figure -- OutputWriter's Tier-1 override would replace
-                    # it with full AnnualCost in the CSV (RC1 convention; 040's twin branch
-                    # fixed the same way 2026-07-16).
+                    # Tier 2: NETTED figure -- at Tier 1, OutputWriter's D5 rule would fall
+                    # back to full AnnualCost whenever the netted figure clamps to exactly 0
+                    # (exact-0 reads as unset there) and would supersede any co-fired Tier-2
+                    # deltas; Tier 2 keeps the netted figure summed as-is (originally the RC1
+                    # convention; 040's twin branch fixed the same way 2026-07-16).
                     $rec.Tier       = 2
                 } else {
                     $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
@@ -356,12 +358,12 @@
             # Real-tenant audit finding (2026-07-12): this branch deliberately books
             # Savings=0 -- the text explicitly hedges that the account may have
             # legitimate non-interactive access, not a confirmed removal candidate.
-            # OutputWriter's Tier-1 override books FULL AnnualCost for every Tier-1 rec
-            # regardless of the scenario's own Savings value (documented convention,
-            # OutputWriter.psm1: "a Tier-1 rec whose prose promises a NETTED or partial
-            # figure must be emitted as Tier 2") -- this branch was still Tier 1,
-            # silently inflating Savings=0 to the full annual cost for every user who
-            # hits it (confirmed on a live tenant: 4 users, EUR770.40 falsely booked).
+            # OutputWriter's Tier-1 override treats a Savings of 0 as "unset" and books
+            # the full-removal fallback of the user's AnnualCost (still true under the D5
+            # MAX/supersede rule, 2026-07-21 -- exact-0 is ambiguous there) -- this branch
+            # was still Tier 1, silently inflating Savings=0 to the full annual cost for
+            # every user who hits it (confirmed on a live tenant: 4 users, EUR770.40
+            # falsely booked).
             # Tier 2 lets the scenario's own Savings=0 actually reach the CSV.
             $rec.Tier       = 2
             $results.Add($rec)

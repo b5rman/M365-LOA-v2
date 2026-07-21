@@ -128,11 +128,11 @@ Describe 'Build-UserRow' {
             $row.'Estimated Annual Savings (EUR)' | Should -Be 432.00
         }
 
-        It 'Tier 2 replace/right-size rec flows its netted delta through, not full AnnualCost (RC1)' {
-            # RC1 contract: a rec whose prose promises a netted figure (e.g. 125's guest
-            # alt-stack swap, 010's MDO-replacement) must be Tier 2 so the scenario-computed
-            # Savings reaches the money column -- Tier 1 here would book 432 and contradict
-            # the rec's own text. NoActRightsizeSave stays 050's only sanctioned Tier-1 escape.
+        It 'Tier 2 replace/right-size rec flows its netted delta through, not full AnnualCost' {
+            # A Tier-2 rec (e.g. 125's guest alt-stack swap, 010's MDO-replacement) sums its
+            # scenario-computed Savings straight into the money column -- no Tier-1 override
+            # applies. (Since D5, a Tier-1 rec's explicit positive Savings is ALSO honored
+            # verbatim -- see the 'Tier-1 savings override architecture (D5)' context below.)
             $ctx = New-MinimalUserContext -AnnualCost 432.00
             $rec = [Recommendation]::new()
             $rec.Tag = 'GUEST_REVIEW'
@@ -186,6 +186,151 @@ Describe 'Build-UserRow' {
             $rec.Confidence = 'High'
             $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Duplicate' -SkuInventoryData (New-MinimalSkuInventoryData)
             $row.'Estimated Annual Savings (EUR)' | Should -Be 100.00
+        }
+    }
+
+    Context 'Tier-1 savings override architecture (D5 -- MAX/supersede rule)' {
+        # The override no longer blanket-replaces the summed total with full AnnualCost for
+        # every Tier-1 rec. New rule: a Tier-1 rec's explicitly positive .Savings is honored
+        # verbatim; a Savings of 0/unset falls back to the full-removal AnnualCost; the booked
+        # figure is the MAX across all Tier-1 recs and SUPERSEDES (replaces, never adds to)
+        # any co-fired Tier-2 deltas. NoActRightsizeSave remains 050's exact-figure hatch.
+
+        It 'Class-a (neutral): Tier-1 rec with explicit Savings == AnnualCost books AnnualCost' {
+            $ctx = New-MinimalUserContext -AnnualCost 432.00
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'DORMANT'
+            $rec.Text = 'DORMANT - full removal'
+            $rec.Savings = 432.00
+            $rec.Tier = 1
+            $rec.Priority = 40
+            $rec.Confidence = 'High'
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 432.00
+        }
+
+        It 'Class-b (fallback): Tier-1 rec with Savings 0 and no metadata books full AnnualCost' {
+            $ctx = New-MinimalUserContext -AnnualCost 432.00
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'DORMANT'
+            $rec.Text = 'DORMANT - no sign-in beyond threshold'
+            $rec.Savings = 0
+            $rec.Tier = 1
+            $rec.Priority = 40
+            $rec.Confidence = 'High'
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 432.00
+        }
+
+        It 'NEW: Tier-1 rec with an explicit partial/netted Savings books that figure, NOT full AnnualCost' {
+            # Under the old blanket override this booked 500 (full AnnualCost) and silently
+            # discarded the rec-computed 100. The approved rule honors the explicit figure.
+            $ctx = New-MinimalUserContext -AnnualCost 500.00
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'DORMANT'
+            $rec.Text = 'DORMANT - netted partial removal, Potential savings: 100.00/yr.'
+            $rec.Savings = 100.00
+            $rec.Tier = 1
+            $rec.Priority = 40
+            $rec.Confidence = 'High'
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 100.00
+        }
+
+        It 'Supersede: Tier-1 (Savings 0, no meta) + co-fired Tier-2 (Savings 80) books full AnnualCost, not the Tier-2 delta' {
+            # The Tier-1 full-removal figure REPLACES the summed Tier-2 delta -- a naive
+            # "sum, and skip the override only when the sum is nonzero" rule would wrongly
+            # keep the 80 here. The Tier-1 fallback (AnnualCost) must win.
+            $ctx = New-MinimalUserContext -AnnualCost 432.00
+            $rec1 = [Recommendation]::new()
+            $rec1.Tag = 'DORMANT'
+            $rec1.Text = 'DORMANT - full removal'
+            $rec1.Savings = 0
+            $rec1.Tier = 1
+            $rec1.Priority = 40
+            $rec1.Confidence = 'High'
+            $rec2 = [Recommendation]::new()
+            $rec2.Tag = 'EXO_RIGHTSIZE'
+            $rec2.Text = 'EXO_RIGHTSIZE - Plan 2 to Plan 1 delta'
+            $rec2.Savings = 80.00
+            $rec2.Tier = 2
+            $rec2.Priority = 120
+            $rec2.Confidence = 'Medium'
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec1, $rec2) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 432.00
+        }
+
+        It 'Supersede (discriminating): Tier-1 explicit partial (100) + co-fired Tier-2 (80) books 100, not 180/280 (final review PR6)' {
+            # The sibling supersede test above cannot distinguish REPLACE from ADD: its Tier-1
+            # fallback equals AnnualCost, so an additive regression (80 + 432 = 512) is clamped
+            # back to 432 by the unconditional cap and the test still passes. This shape is the
+            # only one where REPLACE (100) and ADD (180 pre-sum kept, or 280 summed) diverge
+            # BELOW the cap -- it pins the '$userEstimatedSavings = [decimal]0' reset ahead of
+            # the MAX loop and the supersede semantic itself.
+            $ctx = New-MinimalUserContext -AnnualCost 500.00
+            $rec1 = [Recommendation]::new()
+            $rec1.Tag = 'DORMANT'
+            $rec1.Text = 'DORMANT - netted partial, Potential savings: 100.00/yr.'
+            $rec1.Savings = 100.00
+            $rec1.Tier = 1
+            $rec1.Priority = 40
+            $rec1.Confidence = 'High'
+            $rec2 = [Recommendation]::new()
+            $rec2.Tag = 'EXO_RIGHTSIZE'
+            $rec2.Text = 'EXO_RIGHTSIZE - Plan 2 to Plan 1 delta'
+            $rec2.Savings = 80.00
+            $rec2.Tier = 2
+            $rec2.Priority = 120
+            $rec2.Confidence = 'Medium'
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec1, $rec2) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 100.00
+        }
+
+        It 'MAX: two Tier-1 recs (Savings 100 and Savings 0) with AnnualCost 500 books 500 (max of {100, 500})' {
+            $ctx = New-MinimalUserContext -AnnualCost 500.00
+            $rec1 = [Recommendation]::new()
+            $rec1.Tag = 'DORMANT'
+            $rec1.Text = 'DORMANT - netted partial, Potential savings: 100.00/yr.'
+            $rec1.Savings = 100.00
+            $rec1.Tier = 1
+            $rec1.Priority = 40
+            $rec1.Confidence = 'High'
+            $rec2 = [Recommendation]::new()
+            $rec2.Tag = 'DISABLED_ACCOUNT'
+            $rec2.Text = 'DISABLED_ACCOUNT - full removal'
+            $rec2.Savings = 0
+            $rec2.Tier = 1
+            $rec2.Priority = 10
+            $rec2.Confidence = 'High'
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec1, $rec2) -PrimaryCategory 'Disabled Account' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 500.00
+        }
+
+        It 'NoActRightsizeSave =0 leg: books exactly 0 (the metadata hatch forces exact 0, not the AnnualCost fallback)' {
+            $ctx = New-MinimalUserContext -AnnualCost 432.00
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'NO_ACTIVITY'
+            $rec.Text = 'NO ACTIVITY - right-size evaluated, no savings available'
+            $rec.Savings = 0
+            $rec.Tier = 1
+            $rec.Priority = 50
+            $rec.Confidence = 'Review'
+            $rec.Metadata = @{ NoActRightsizeSave = [decimal]0 }
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'No Activity' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 0
+        }
+
+        It 'Cap: a Tier-1 explicit Savings larger than AnnualCost is capped at AnnualCost' {
+            $ctx = New-MinimalUserContext -AnnualCost 500.00
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'DORMANT'
+            $rec.Text = 'DORMANT - overshoot figure'
+            $rec.Savings = 600.00
+            $rec.Tier = 1
+            $rec.Priority = 40
+            $rec.Confidence = 'High'
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be 500.00
         }
     }
 

@@ -76,7 +76,7 @@ function Build-UserRow {
     # where Tier-1/Tier-3 categories without a predefined tile rendered as Tier 2 (crit gap 2).
     $primaryTier = if ($winningRec) { $winningRec.Tier } else { '' }
 
-    # -- Estimated savings (Tier 1 full-cost override, or sum of Tier 2 partials) --
+    # -- Estimated savings (Tier-1 MAX/supersede override, or sum of Tier 2 partials) --
     $userEstimatedSavings = [decimal]0
     $userEstimatedCompCost = [decimal]0
     $userTier1Savings = $false
@@ -99,23 +99,34 @@ function Build-UserRow {
             $userNoActRightsizeSave = [decimal]$noActWinner.Metadata['NoActRightsizeSave']
         }
         # Detect Tier 1 via structured Recommendation.Tier property
-        if ($Recommendations | Where-Object { $_.Tier -eq 1 }) {
+        $tier1Recs = @($Recommendations | Where-Object { $_.Tier -eq 1 })
+        if ($tier1Recs.Count -gt 0) {
             $userTier1Savings = $true
         }
-        # Tier 1 override: use right-sizing amount when NO ACTIVITY used E1/E3 path, else full cost
-        # When NoActRightsizeSave is explicitly 0, the scenario evaluated right-sizing and found no savings
-        # CONVENTION (RC1, 2026-07-10): a Tier-1 rec whose prose promises a NETTED or partial
-        # figure must be emitted as Tier 2 by the scenario (see 125-GuestReview's swap branch
-        # and 010-DisabledAccount's MDO-swap branch, both reclassified for exactly this reason)
-        # -- this override books FULL AnnualCost for Tier 1 and will contradict the rec's own
-        # text. NoActRightsizeSave is 050-NoActivity's only sanctioned Tier-1 escape.
+        # Tier 1 override (CONVENTION, D5 2026-07-21): a Tier-1 rec's explicitly positive
+        # .Savings is honored VERBATIM; a Savings of 0/unset gets the full-removal fallback
+        # of the user's AnnualCost. The booked figure is the MAX across all Tier-1 recs and
+        # SUPERSEDES (replaces, never adds to) any co-fired Tier-2 delta already summed above --
+        # a Tier-1 full removal absorbs those deltas. NoActRightsizeSave remains 050-NoActivity's
+        # only way to force an EXACT figure (incl. exact 0) for a Tier-1 rec, and takes priority.
+        #
+        # KNOWN LIMITATION: a Tier-1 rec whose netted figure computes to exactly 0 is
+        # indistinguishable here from "unset" and falls back to full AnnualCost (0 is ambiguous).
+        # A scenario needing an exact-zero Tier-1 must use Tier 2 or the NoActRightsizeSave hatch.
+        # The supersede semantic is correct while every Tier-1 branch is a full removal; a future
+        # PARTIAL Tier-1 figure meant to coexist additively with unrelated Tier-2 recs would need
+        # this revisited.
         if ($userTier1Savings) {
             if ($userNoActRightsizeSave -gt 0) {
                 $userEstimatedSavings = $userNoActRightsizeSave
             } elseif ($hasNoActRightsizeMeta -and $userNoActRightsizeSave -eq 0) {
                 $userEstimatedSavings = 0
             } else {
-                $userEstimatedSavings = $ctx.AnnualCost
+                $userEstimatedSavings = [decimal]0
+                foreach ($t1 in $tier1Recs) {
+                    $t1Figure = if ($t1.Savings -gt 0) { [decimal]$t1.Savings } else { [decimal]$ctx.AnnualCost }
+                    if ($t1Figure -gt $userEstimatedSavings) { $userEstimatedSavings = $t1Figure }
+                }
             }
         }
     }
