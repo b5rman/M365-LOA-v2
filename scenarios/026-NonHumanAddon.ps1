@@ -20,22 +20,38 @@
         if ($ctx.IsPhoneResource) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
-        # Defer when 010/020 already claimed this account for license REMOVAL, or its license
-        # must be RETAINED for a litigation hold or another reason (over 50 GB / active
-        # archive / unknown size -- SHARED_MAILBOX_RETAIN, DR-016/D3): the add-on rides with
-        # the base license, so a separate add-on reclaim here would double-claim or contradict
-        # whatever 020 already said about it.
+        # Defer when 010 already claimed this account for license REMOVAL (Test-
+        # DisabledForRemoval also matches 020's own DISABLED_SHARED_MAILBOX tag; the second,
+        # separate check below is a defensive belt-and-braces duplicate, kept blanket).
         if (Test-DisabledForRemoval $priorResults) { return $null }
-        if ($priorResults.ContainsKey('SHARED_MAILBOX') -or
-            $priorResults.ContainsKey('SHARED_MAILBOX_HOLD') -or
-            $priorResults.ContainsKey('SHARED_MAILBOX_RETAIN') -or
-            $priorResults.ContainsKey('DISABLED_SHARED_MAILBOX')) { return $null }
+        if ($priorResults.ContainsKey('DISABLED_SHARED_MAILBOX')) { return $null }
+        # D3 (PR-5 task C1, consolidated follow-ups plan): the three 020-SharedMailbox tags
+        # (SHARED_MAILBOX / SHARED_MAILBOX_HOLD / SHARED_MAILBOX_RETAIN) are now checked
+        # SAVINGS-AWARE, not blanket -- defer ONLY when a prior rec under one of them books
+        # Savings -gt 0 (a whole-account removal/downgrade already absorbs this add-on's cost,
+        # since OutputWriter's Tier-1 override books the account's full AnnualCost including
+        # the add-on). A Savings=0 rec under any of the three (the hold branch, or a retain-
+        # only branch -- over 50 GB / active archive / unknown size) means the MAILBOX's own
+        # license must stay, but retaining that license does not require Copilot/Visio/
+        # Project/PBI to stay too -- those add-ons are independently reclaimable. This is the
+        # same principle 085-SuiteInversion.ps1:12-14 documents for its own non-suppression on
+        # SHARED_MAILBOX_HOLD. Idiom mirrors scenarios/130-LegacyServiceAccount.ps1:33-34.
+        # $retainOnlyPrior drives an advisory disclosure sentence appended to both legs' text
+        # below (D3 item 3) when this scenario fires alongside a Savings=0 retain-family prior.
+        $retainOnlyPrior = $false
+        foreach ($_smTag in @('SHARED_MAILBOX', 'SHARED_MAILBOX_HOLD', 'SHARED_MAILBOX_RETAIN')) {
+            if (-not $priorResults.ContainsKey($_smTag)) { continue }
+            if (@($priorResults[$_smTag] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
+            $retainOnlyPrior = $true
+        }
         # Defer when 025-NonHumanPremium (Priority 25, runs first) already recommended
         # downgrading this account to Exchange Online Plan 2. That reclaim = (whole-account
         # cost - EXO P2) and so already absorbs the add-on's cost; a separate claim here would
-        # double-book it. Rooms/equipment are NOT covered by the SHARED_MAILBOX defer above
-        # (020 is shared-mailbox-only), so this is the guard that closes the room/equipment
-        # double-claim. 025 emits no Metadata.FlaggedSkus, so this must be a plain ContainsKey.
+        # double-book it regardless of that reclaim's own size, so this stays BLANKET (unlike
+        # the 020-family tags above -- 025 has no Savings=0 "retain-only" variant of its own).
+        # Rooms/equipment are NOT covered by the SHARED_MAILBOX defer above (020 is shared-
+        # mailbox-only), so this is the guard that closes the room/equipment double-claim. 025
+        # emits no Metadata.FlaggedSkus, so this must be a plain ContainsKey.
         if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
 
         # User-interactive add-ons a shared/room/equipment account can never launch. Copilot
@@ -92,6 +108,10 @@
 
         $nhType = if ($ctx.IsSharedMailbox) { 'Shared mailbox' } elseif ($ctx.MailboxType) { $ctx.MailboxType } else { 'Non-human account' }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
+        # D3 item 3: only appended when a retain-family prior (Savings=0 HOLD/RETAIN) exists --
+        # no such prior means this account's shared-mailbox status was never separately
+        # assessed for retention, so the sentence would have nothing to refer back to.
+        $retainDisclosure = if ($retainOnlyPrior) { ". The mailbox's own license must be retained per its separate assessment -- retaining it does not require this add-on, which is independently reclaimable." } else { "" }
 
         # High-confidence leg first (added before the hedged PBI leg) so a mixed finding's
         # top-line/primary rec reflects the more certain claim. Both recs are explicitly
@@ -105,7 +125,7 @@
             $rec.Tag = 'NON_HUMAN_ADDON'
             $rec.Category = 'Non-Human Add-On'
             $rec.Priority = 26
-            $rec.Text = "$nhType is holding user-interactive add-on license(s) -- $names -- that require an interactive sign-in to use. A shared, room, or equipment account cannot launch Copilot, Visio, or Project, so these add-ons may be candidates for removal. Annual add-on cost: $([char]0x20AC)$($annual.ToString('N2'))"
+            $rec.Text = "$nhType is holding user-interactive add-on license(s) -- $names -- that require an interactive sign-in to use. A shared, room, or equipment account cannot launch Copilot, Visio, or Project, so these add-ons may be candidates for removal. Annual add-on cost: $([char]0x20AC)$($annual.ToString('N2'))$retainDisclosure"
             $rec.Savings = $annual
             $rec.Confidence = 'High'
             $rec.Tier = 2
@@ -122,7 +142,7 @@
             $pbiRec.Priority = 26
             # Generic "Power BI licenses" (not "Power BI Pro") -- $pbiNames may resolve to
             # Premium Per User alone, so a Pro-specific claim would be internally inconsistent.
-            $pbiRec.Text = "$nhType is holding $pbiNames. Power BI licenses on a non-human account can indicate a service account used for dataset ownership or scheduled refresh in a shared-capacity workspace -- verify no Power BI Service dependency before reclaiming. Annual add-on cost: $([char]0x20AC)$($pbiAnnual.ToString('N2'))"
+            $pbiRec.Text = "$nhType is holding $pbiNames. Power BI licenses on a non-human account can indicate a service account used for dataset ownership or scheduled refresh in a shared-capacity workspace -- verify no Power BI Service dependency before reclaiming. Annual add-on cost: $([char]0x20AC)$($pbiAnnual.ToString('N2'))$retainDisclosure"
             $pbiRec.Savings = $pbiAnnual
             $pbiRec.Confidence = 'Review'
             $pbiRec.Tier = 2

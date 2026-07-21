@@ -1544,6 +1544,10 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
         $script:prices['MICROSOFT365_E5'] | Should -Be $script:prices['SPE_E5']
     }
 
+    It 'WIN_ENT_E5 carries the Bruno-confirmed CSP price (2026-07-21 -- closes the PR #101/D3 gap that kept 215 silent for its holders)' {
+        $script:prices['WIN_ENT_E5'] | Should -Be ([decimal]14.59)
+    }
+
     It 'No-Teams enterprise variants carry the real CSP List Price' {
         $script:prices['O365_w/o_Teams_Bundle_E3'] | Should -Be ([decimal]19.79)
         $script:prices['O365_w/o_Teams_Bundle_E5'] | Should -Be ([decimal]35.71)

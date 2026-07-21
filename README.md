@@ -594,9 +594,9 @@ App registration\
 
 ## Version
 
-Current: **v0.9.68**
+Current: **v0.9.69**
 
-### v0.9.68 — Data-backup reminder on removal assessments
+### v0.9.69 — Data-backup reminder on removal assessments
 
 - Dormant, disabled, and never-signed-in accounts that still hold data now say
   so on their license-removal assessments: when the mailbox or OneDrive holds
@@ -608,8 +608,37 @@ Current: **v0.9.68**
   (The no-activity assessment already carried a data note; this brings the
   other removal assessments in line, rendered with the same highlighted
   callout styling in the dashboards.)
-- (v0.9.67 is the Windows Enterprise E5 pricing/virtualization change,
-  delivered separately.)
+
+### v0.9.68 — Add-on reclaims on retained shared mailboxes; MDE P2 joins the E5 comparison
+
+- Shared mailboxes whose base license must stay in place (litigation hold, mailbox
+  size, or an active archive) are no longer skipped by the non-human add-on check:
+  a user-interactive add-on (Copilot, Visio, Project, or a Power BI license) that
+  such an account cannot use interactively is now surfaced as an independent
+  reclaim candidate, with the
+  assessment stating explicitly that retaining the mailbox does not require the
+  add-on. Shared mailboxes already assessed for whole-account removal are still
+  left to that assessment (no double-counting).
+- The E3-to-E5 suite-inversion comparison now counts a standalone Microsoft
+  Defender for Endpoint P2 license toward the add-on total for Microsoft 365
+  family targets (Microsoft 365 E5 includes the same protection), instead of
+  only noting it as contained. Office 365 family targets are unaffected. The
+  Business-family downgrade checks recognize the same license spelling, so its
+  holders are consistently excluded from those downgrade suggestions.
+
+### v0.9.67 — Windows 10/11 Enterprise E5 (Original) priced and virtualization-aware
+
+- The `WIN_ENT_E5` license now has its confirmed CSP price (€14.59/month) —
+  its detection coverage was added in v0.9.65 but stayed silent behind the
+  price guard until a verified price was available.
+- The assessment for this license is deliberately cautious: Windows
+  Enterprise E5's product terms grant virtualization use rights (Virtual
+  Desktop Access, Azure Virtual Desktop, local virtual instances), so a
+  holder with zero Windows activations may be a correctly-working virtual
+  desktop user rather than waste — the card presents the potential yearly
+  amount as a conditional figure and asks to verify the virtual-desktop
+  dependency first, matching how the VDA-channel Windows licenses are
+  already treated.
 
 ### v0.9.66 — Honest data-provenance wording; one source of truth for shared checks
 
