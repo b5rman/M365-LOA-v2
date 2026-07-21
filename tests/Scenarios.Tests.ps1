@@ -6583,6 +6583,22 @@ Describe 'Scenario evaluation -- 190-Arbitrage' {
         $arb = $results | Where-Object { $_.Tag -in @('E1_TO_BASIC','E3_TO_E1','E3_TO_BP','APPS_ARBITRAGE') }
         $arb | Should -BeNullOrEmpty
     }
+
+    It 'Task C2 (D4): E1_TO_BASIC does NOT fire for an E1 holder co-holding MDATP_XPLAT (the e5AddOns guard now catches the xplat spelling)' {
+        # D4 adds MDATP_XPLAT to the shared E5AddOns list (Helpers.psm1) and to this
+        # scenario's own hardcoded fallback copy, consistent with its existing
+        # WIN_DEF_ATP/DEFENDER_ENDPOINT_P2 entries -- a co-held MDATP_XPLAT now excludes the
+        # user from the E1->Business Basic arbitrage path the same way those two already do.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MDATP_XPLAT')
+        $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+        $tenant = New-TestTenantContext
+        $tenant.TenantFamily = 'Business'
+        $tenant.E1ToBasicEligible = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }
+        $rec | Should -BeNullOrEmpty
+    }
 }
 
 # ============================================================
@@ -8893,22 +8909,41 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
         }
     }
 
-    Context 'Task 2: MDATP_XPLAT -> WIN_DEF_ATP coverage alias (Learn-verified 2026-07-18)' {
-        It 'M365-family target (SPE_E5): co-held MDATP_XPLAT is superseded-contained, not an uncovered survivor' {
+    Context 'Task C2 (D4, 2026-07-21): MDATP_XPLAT joins the shared E5AddOns list -- rebaselines the 2026-07-18 pin' {
+        It 'M365-family target (SPE_E5): MDATP_XPLAT is now counted as an ABSORBED add-on, not a superseded-contained survivor' {
+            # SANCTIONED REBASELINE of the PR #87-era pin ("co-held MDATP_XPLAT is
+            # superseded-contained, not an uncovered survivor"). D4 adds MDATP_XPLAT to
+            # Helpers.psm1's $e5AddOns list, so it now flows through the SAME paid/priced/
+            # absorbed pipeline as POWER_BI_PRO/INFORMATION_PROTECTION_COMPLIANCE instead of
+            # being classified in 085's separate co-held-SKU loop via its WIN_DEF_ATP coverage
+            # alias -- it must no longer render via the "fully contained in" superseded note.
+            # INFORMATION_PROTECTION_COMPLIANCE is added (vs. the old fixture's 2-SKU stack) so
+            # the combined cost clears SPE_E5 and the savings-bearing SUITE_INVERSION branch
+            # (not E5_CONSOLIDATION) is reached, letting this test also assert the single-
+            # claimant Metadata.FlaggedSkus plumbing (PR #99) now names MDATP_XPLAT.
             $ctx = New-BaseUserContext
-            # SPE_E3 + POWER_BI_PRO qualifies (paid E5 add-on); MDATP_XPLAT is not itself an
-            # e5AddOn (Helpers' $e5AddOns is untouched by this fix) but is a paid co-held SKU
-            # that resolves (WIN_DEF_ATP alias) to a component SPE_E5's suiteIncludes carries.
-            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'MDATP_XPLAT')
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'INFORMATION_PROTECTION_COMPLIANCE', 'MDATP_XPLAT')
             $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
-            $rec = $results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }
+            $rec = $results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match 'fully contained in'
             $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MDATP_XPLAT')))
+            $rec.Text | Should -Match 'plus 3 add-on'
+            $rec.Text | Should -Not -Match 'fully contained in' -Because 'MDATP_XPLAT must be counted directly as an absorbed add-on now, not routed through the superseded-co-held classification loop'
             $rec.Text | Should -Not -Match 'Not absorbed by'
+            # Live-price-map expression so a future CSP price sweep recomputes this automatically.
+            $stack = (Get-SkuMonthlyPrice 'SPE_E3') + (Get-SkuMonthlyPrice 'POWER_BI_PRO') + (Get-SkuMonthlyPrice 'INFORMATION_PROTECTION_COMPLIANCE') + (Get-SkuMonthlyPrice 'MDATP_XPLAT')
+            $expected = [math]::Round(($stack - (Get-SkuMonthlyPrice 'SPE_E5')) * 12, 2)
+            $rec.Savings | Should -Be $expected
+            @($rec.Metadata['FlaggedSkus']) | Should -Contain 'MDATP_XPLAT' -Because 'the single-claimant plumbing (PR #99) must name every SKU whose euros this savings-bearing rec claimed'
         }
 
-        It 'O365-family target (ENTERPRISEPREMIUM): MDATP_XPLAT stays an uncovered survivor (O365 E5 has no WINDEFATP)' {
+        It 'O365-family target (ENTERPRISEPREMIUM): MDATP_XPLAT stays an uncovered survivor (O365 E5 has no WINDEFATP) -- UNCHANGED' {
+            # Untouched sibling pin, confirmed still green byte-for-byte: D4 only widens
+            # Helpers' $e5AddOns list; the family-aware absorbed-set in 085-SuiteInversion.ps1
+            # already restricts absorption to M365-family targets, so an O365-family target
+            # (whose suiteIncludes carries no WINDEFATP) still refuses to absorb MDATP_XPLAT
+            # even though it is now a listed e5AddOn -- it falls through to the same
+            # co-held-SKU classification loop and lands as an uncovered survivor, unchanged.
             $ctx = New-BaseUserContext
             # ENTERPRISEPACK (O365 E3) + MCOEV (paid e5AddOn ENTERPRISEPREMIUM absorbs) +
             # MDATP_XPLAT. Office 365 E5's suiteIncludes (M365SkuData.json:668) does not
@@ -9056,6 +9091,30 @@ Describe 'Scenario evaluation -- 190-Arbitrage extended' {
         # ceiling. Text should credit the target's actual (larger) capacity instead.
         $rec.Text | Should -Not -Match 'mailbox is under 50 GB'
         $rec.Text | Should -Match "Business Premium's mailbox capacity"
+    }
+
+    It 'Task C2 (D4, M-5 final-review fix): E3_TO_BP does NOT fire for an M365 E3 holder co-holding MDATP_XPLAT (mirrors the E1_TO_BASIC guard -- same $e5AddOns read at 190-Arbitrage.ps1:152)' {
+        # M-5 (final whole-branch review): the E1_TO_BASIC guard test (line ~6587) pinned
+        # D4's MDATP_XPLAT addition to Helpers.psm1's shared E5AddOns list, but E3_TO_BP
+        # reads the identical $enterpriseAddOnsE3 = @($ctx.SkuList | Where-Object { $_ -in
+        # $e5AddOns }) gate (190-Arbitrage.ps1:152) with no test of its own. Confirmed via
+        # source read: MDATP_XPLAT is in the shared E5AddOns list (Helpers.psm1:1505), so a
+        # co-held MDATP_XPLAT makes $enterpriseAddOnsE3.Count -gt 0 and the branch's own
+        # `-eq 0` gate (line 159) suppresses E3_TO_BP the same way it already does for
+        # WIN_DEF_ATP/DEFENDER_ENDPOINT_P2. Removing MDATP_XPLAT from SkuList reproduces the
+        # sibling "Fires E3_TO_BP..." test above -- ad-hoc-probed to confirm the rec fires
+        # without it, before adding it here to prove the guard is what suppresses it.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'MDATP_XPLAT')
+        $ctx.UsesDesktop = $true; $ctx.TeamsUsesDesktop = $false
+        $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+        $ctx.MailboxSizeMB = 10000
+        $tenant = New-TestTenantContext
+        $tenant.TenantFamily = 'Business'
+        $tenant.E3ToBpEligible = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_BP' }
+        $rec | Should -BeNullOrEmpty
     }
 
     It 'RC7 (ordinal 68): E3_TO_BP drops the refuted "same apps" claim and names the Apps-for-Business/SharePoint/Intune caveats' {
@@ -17994,6 +18053,7 @@ Describe '135-ForwardingMailbox -- internal vs external forward target gate' {
 Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-human accounts)' {
     BeforeAll {
         $script:s026    = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+        $script:s020nha = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
         $script:s070nha = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
         $script:s100nha = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
         $script:s095nha = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
@@ -18063,24 +18123,105 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         (Invoke-Scenarios -Scenarios @($script:s026) -Context $ctx -TenantContext $script:nhaTenant | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
     }
 
-    It 'Defers when the shared-mailbox license must be retained for a hold (SHARED_MAILBOX_HOLD)' {
+    It 'D3 (PR-5 task C1): fires -- does NOT defer -- when the only shared-mailbox prior is a Savings=0 SHARED_MAILBOX_HOLD, and appends the retain-disclosure sentence' {
+        # REBASELINED from the pre-D3 pin "Defers when the shared-mailbox license must be
+        # retained for a hold" -- that pin used the shared New-StubScenario helper, which
+        # hardcodes Savings=100 on every stub regardless of tag, so it never actually
+        # exercised a realistic SHARED_MAILBOX_HOLD (020's real hold branch always books
+        # Savings=0 -- see 020-SharedMailbox.ps1's litigation-hold branch). Under the OLD
+        # blanket ContainsKey defer the stub's Savings value was irrelevant, so the pin's
+        # true (if accidental) coverage was "any SHARED_MAILBOX_HOLD prior suppresses 026" --
+        # exactly the blanket behavior D3 replaces. Rebuilt here with an explicit Savings=0
+        # stub matching the REAL hold branch's shape: 026 must now fire (the base license
+        # stays for the hold, but Copilot is independently reclaimable) and disclose why.
         $ctx = New-BaseUserContext
         $ctx.IsSharedMailbox = $true
         $ctx.SkuList = @('EXCHANGEENTERPRISE', 'Microsoft_365_Copilot')
-        $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'SHARED_MAILBOX_HOLD'), $script:s026) -Context $ctx -TenantContext $script:nhaTenant
+        $holdStub = @{
+            Tag = 'SHARED_MAILBOX_HOLD'; Category = 'Stub SHARED_MAILBOX_HOLD'; Tier = 3; Confidence = 'High'; Priority = 20
+            DependsOn = @()
+            Evaluate = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new(); $r.Tag = 'SHARED_MAILBOX_HOLD'; $r.Savings = 0; $r.Tier = 3; $r.Confidence = 'High'
+                return $r
+            }
+        }
+        $results = Invoke-Scenarios -Scenarios @($holdStub, $script:s026) -Context $ctx -TenantContext $script:nhaTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Metadata.FlaggedSkus | Should -Contain 'Microsoft_365_Copilot'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2))
+        $rec.Text | Should -Match "mailbox's own license must be retained per its separate assessment"
+    }
+
+    It 'D3 (PR-5 task C1): fires -- does NOT defer -- when the only shared-mailbox prior is a Savings=0 SHARED_MAILBOX_RETAIN, and appends the retain-disclosure sentence' {
+        # REBASELINED from the pre-D3 pin "DR-016 (decision D3): defers when 020 fired a
+        # retain-only branch (SHARED_MAILBOX_RETAIN)" -- same root cause as the HOLD pin
+        # above (New-StubScenario's hardcoded Savings=100 made the stub's tag-only presence,
+        # not its savings figure, the thing actually under test). D3 itself changes this
+        # exact case: a genuine Savings=0 retain-only branch (over 50 GB / active archive /
+        # unknown size) no longer suppresses 026 -- the mailbox's license stays retained, but
+        # Copilot/Visio/Project/PBI on the same account are independently reclaimable.
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('EXCHANGEENTERPRISE', 'Microsoft_365_Copilot')
+        $retainStub = @{
+            Tag = 'SHARED_MAILBOX_RETAIN'; Category = 'Stub SHARED_MAILBOX_RETAIN'; Tier = 2; Confidence = 'Review'; Priority = 20
+            DependsOn = @()
+            Evaluate = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new(); $r.Tag = 'SHARED_MAILBOX_RETAIN'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'
+                return $r
+            }
+        }
+        $results = Invoke-Scenarios -Scenarios @($retainStub, $script:s026) -Context $ctx -TenantContext $script:nhaTenant
+        $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Metadata.FlaggedSkus | Should -Contain 'Microsoft_365_Copilot'
+        $rec.Text | Should -Match "mailbox's own license must be retained per its separate assessment"
+    }
+
+    It 'D3 (PR-5 task C1): still defers when a prior SHARED_MAILBOX rec books real savings (whole-account removal already absorbs the add-on)' {
+        # New-StubScenario's default Savings=100 genuinely represents 020's Tier-1 safe-remove
+        # branch (full AnnualCost) or its netted MDO-retain branch when the netted figure is
+        # positive -- either way, OutputWriter's Tier-1 override (or the netted figure itself)
+        # already books money that includes this add-on's own cost, so 026 must still stand
+        # down here -- this is the "stays as-is" half of D3, not a regression.
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('EXCHANGEENTERPRISE', 'Microsoft_365_Copilot')
+        $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'SHARED_MAILBOX'), $script:s026) -Context $ctx -TenantContext $script:nhaTenant
         ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
     }
 
-    It 'DR-016 (decision D3): defers when 020 fired a retain-only branch (SHARED_MAILBOX_RETAIN)' {
-        # The add-on rides with the base license whether that base is REMOVED (SHARED_MAILBOX),
-        # held for a HOLD (SHARED_MAILBOX_HOLD), or simply RETAINED for another reason (over
-        # 50 GB / active archive / unknown size -- SHARED_MAILBOX_RETAIN); a separate add-on
-        # reclaim here would still double-claim or contradict whatever 020 already said.
+    It 'Regression: fires WITHOUT the retain-disclosure sentence when no shared-mailbox prior exists at all (byte-identical to pre-D3 text)' {
         $ctx = New-BaseUserContext
         $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('EXCHANGESTANDARD', 'Microsoft_365_Copilot')
+        $rec = (Invoke-Scenarios -Scenarios @($script:s026) -Context $ctx -TenantContext $script:nhaTenant) | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match "mailbox's own license must be retained"
+        $copilotName = Resolve-SkuFriendlyName 'Microsoft_365_Copilot'
+        $expectedAnnual = [math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2)
+        $rec.Text | Should -Be "Shared mailbox is holding user-interactive add-on license(s) -- $copilotName -- that require an interactive sign-in to use. A shared, room, or equipment account cannot launch Copilot, Visio, or Project, so these add-ons may be candidates for removal. Annual add-on cost: $([char]0x20AC)$($expectedAnnual.ToString('N2'))"
+    }
+
+    It 'D3 (PR-5 task C1) chain: real 020 + 026 together -- a hold-bound shared mailbox with Copilot gets BOTH the 020 hold rec and the 026 add-on reclaim' {
+        # Uses the REAL 020-SharedMailbox scenario (not a stub) so this test also proves 020
+        # genuinely reaches its litigation-hold branch on this fixture, not just that 026
+        # reacts correctly to an assumed prior shape.
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.IsLitigationHold = $true
         $ctx.SkuList = @('EXCHANGEENTERPRISE', 'Microsoft_365_Copilot')
-        $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'SHARED_MAILBOX_RETAIN'), $script:s026) -Context $ctx -TenantContext $script:nhaTenant
-        ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
+        $chained = Invoke-Scenarios -Scenarios @($script:s020nha, $script:s026) -Context $ctx -TenantContext $script:nhaTenant
+        $holdRec = $chained | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_HOLD' }
+        $holdRec | Should -Not -BeNullOrEmpty -Because '020 must genuinely reach its hold branch for this chain test to mean anything'
+        $holdRec.Savings | Should -Be 0
+        $addonRec = $chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+        $addonRec | Should -Not -BeNullOrEmpty
+        $addonRec.Metadata.FlaggedSkus | Should -Contain 'Microsoft_365_Copilot'
+        $addonRec.Text | Should -Match "mailbox's own license must be retained per its separate assessment"
     }
 
     It '100-CopilotAdoption defers its Copilot reclaim to NON_HUMAN_ADDON on a shared mailbox (single-claimant), chained' {

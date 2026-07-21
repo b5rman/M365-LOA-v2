@@ -22,9 +22,13 @@
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
+        # D4 (PR-5 Task C2): MDATP_XPLAT added beside WIN_DEF_ATP/DEFENDER_ENDPOINT_P2 in this
+        # fallback copy, kept in lockstep with Helpers.psm1's canonical $e5AddOns list (see its
+        # comment for the Learn verification) so a fixture omitting the SkuData key still
+        # excludes an MDATP_XPLAT co-holder from the E1->Business Basic / E3 downgrade paths.
         $e5AddOns = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('E5AddOns')) { $tenant.SkuData.E5AddOns } else {
             @("THREAT_INTELLIGENCE","MCOEV","MCOMEETADV","AAD_PREMIUM_P2","INFORMATION_PROTECTION_COMPLIANCE",
-              "POWER_BI_PRO","WIN_DEF_ATP","DEFENDER_ENDPOINT_P2","ATA","ADALLOM_STANDALONE",
+              "POWER_BI_PRO","WIN_DEF_ATP","DEFENDER_ENDPOINT_P2","MDATP_XPLAT","ATA","ADALLOM_STANDALONE",
               "IDENTITY_THREAT_PROTECTION","IDENTITY_THREAT_PROTECTION_FOR_EMS_E5")
         }
 

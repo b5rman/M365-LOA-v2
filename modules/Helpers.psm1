@@ -1489,9 +1489,20 @@ function Initialize-SkuData {
     }
 
     # -- Static reference lists --
+    # D4 (2026-07-21, PR-5 Task C2): MDATP_XPLAT (Microsoft Defender for Endpoint P2_XPLAT,
+    # the cross-platform standalone spelling) added beside WIN_DEF_ATP/DEFENDER_ENDPOINT_P2 --
+    # same product family, same WINDEFATP service plan (871d91ec-ec1a-452b-a83f-bd76c7d770ef),
+    # Learn-verified via licensing-service-plan-reference (PR #87, re-confirmed live here).
+    # Previously it counted toward the inversion math only indirectly, via its WIN_DEF_ATP
+    # SkuCoverageAliases entry inside 085's separate co-held-SKU classification loop (rendered
+    # as a "fully contained in" superseded note, no savings contribution). Listing it here
+    # routes it through the same paid/priced/absorbed pipeline as its siblings; the existing
+    # family-aware absorbed-set in 085-SuiteInversion.ps1 already restricts absorption to
+    # M365-family targets (Office 365 E5's suiteIncludes carries no WINDEFATP), so no other
+    # code change was needed to keep D4 scoped to M365 family only.
     $e5AddOns = @("THREAT_INTELLIGENCE","MCOEV","MCOMEETADV",
                   "AAD_PREMIUM_P2","INFORMATION_PROTECTION_COMPLIANCE","POWER_BI_PRO",
-                  "WIN_DEF_ATP","DEFENDER_ENDPOINT_P2",
+                  "WIN_DEF_ATP","DEFENDER_ENDPOINT_P2","MDATP_XPLAT",
                   "ATA","ADALLOM_STANDALONE",
                   "IDENTITY_THREAT_PROTECTION","IDENTITY_THREAT_PROTECTION_FOR_EMS_E5")
     # DR-020a (PR-2 Task 18): Unattended-License / HUB M3 spellings added -- both resolve
