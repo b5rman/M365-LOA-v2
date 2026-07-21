@@ -505,3 +505,103 @@ Describe 'Get-PstnData -- Direct Routing enrichment (T1)' {
         }
     }
 }
+
+Describe 'Get-PstnPagingStatus (pure)' {
+    It 'Formats page 1 with zero rows so far (never over-claims the in-flight page)' {
+        Get-PstnPagingStatus -Page 1 -RowsSoFar 0 -WindowDays 90 | Should -Be 'page 1 -- 0 row(s) so far (90-day window)'
+    }
+    It 'Reports the running page and accumulated rows from completed pages' {
+        Get-PstnPagingStatus -Page 3 -RowsSoFar 754 -WindowDays 90 | Should -Be 'page 3 -- 754 row(s) so far (90-day window)'
+    }
+    It 'Reflects the real (clamped) window, not a hardcoded 90' {
+        Get-PstnPagingStatus -Page 2 -RowsSoFar 40 -WindowDays 30 | Should -Be 'page 2 -- 40 row(s) so far (30-day window)'
+    }
+}
+
+Describe 'Get-PstnData -- paging progress (Write-Progress)' {
+    It 'Emits a live progress bar for the getPstnCalls fetch and clears it on completion' {
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection { @{ value = @([PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'domestic' }) } }
+        Mock Write-Log      -ModuleName PstnCollection {}
+        Mock Write-Host     -ModuleName PstnCollection {}
+        Mock Write-Progress -ModuleName PstnCollection {}
+        $null = Get-PstnData -ReportPeriod 'D90'
+        # In-loop status update (not the -Completed call)
+        Should -Invoke Write-Progress -ModuleName PstnCollection -ParameterFilter { $Activity -eq 'Downloading PSTN call records' -and -not $Completed }
+        # Cleanup so the bar never lingers
+        Should -Invoke Write-Progress -ModuleName PstnCollection -ParameterFilter { $Activity -eq 'Downloading PSTN call records' -and $Completed }
+    }
+
+    It 'Emits a live progress bar for the getDirectRoutingCalls fetch and clears it (the gap Bruno hit)' {
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+            param($Method, $Uri)
+            if ($Uri -match 'getDirectRoutingCalls') { @{ value = @([PSCustomObject]@{ userPrincipalName = 'dr@contoso.com'; callType = 'ByotIn' }) } }
+            else { @{ value = @([PSCustomObject]@{ userPrincipalName = 'dr@contoso.com'; destinationContext = 'domestic' }) } }
+        }
+        Mock Write-Log      -ModuleName PstnCollection {}
+        Mock Write-Host     -ModuleName PstnCollection {}
+        Mock Write-Progress -ModuleName PstnCollection {}
+        $null = Get-PstnData -ReportPeriod 'D90'
+        Should -Invoke Write-Progress -ModuleName PstnCollection -ParameterFilter { $Activity -eq 'Downloading Direct Routing call records' -and -not $Completed }
+        Should -Invoke Write-Progress -ModuleName PstnCollection -ParameterFilter { $Activity -eq 'Downloading Direct Routing call records' -and $Completed }
+    }
+
+    It 'Updates the status per page across a multi-page getPstnCalls fetch' {
+        $script:progCall = 0
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+            $script:progCall++
+            if ($script:progCall -eq 1) {
+                @{ value = @([PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'domestic' })
+                   '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/next-page' }
+            } else {
+                @{ value = @([PSCustomObject]@{ userPrincipalName = 'b@contoso.com'; destinationContext = 'domestic' }) }
+            }
+        }
+        Mock Write-Log      -ModuleName PstnCollection {}
+        Mock Write-Host     -ModuleName PstnCollection {}
+        Mock Write-Progress -ModuleName PstnCollection {}
+        $null = Get-PstnData -ReportPeriod 'D90'
+        # Scope to the CP activity so a future fixture where DR also pages can't satisfy these.
+        Should -Invoke Write-Progress -ModuleName PstnCollection -ParameterFilter { $Activity -eq 'Downloading PSTN call records' -and $Status -match '^page 1 ' }
+        Should -Invoke Write-Progress -ModuleName PstnCollection -ParameterFilter { $Activity -eq 'Downloading PSTN call records' -and $Status -match '^page 2 ' }
+    }
+
+    It 'Clears the getPstnCalls bar on the MaxPages backstop exit (bar never lingers on truncation)' {
+        # nextLink never drains -> the backstop trips; the -Completed sits before the backstop
+        # check, so the bar must still clear. Mirrors the existing PstnDataComplete backstop test.
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+            @{ value = @([PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'domestic' })
+               '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/next-page' }
+        }
+        Mock Write-Log      -ModuleName PstnCollection {}
+        Mock Write-Host     -ModuleName PstnCollection {}
+        Mock Write-Progress -ModuleName PstnCollection {}
+        $warns = [System.Collections.Generic.List[string]]::new()
+        $r = Get-PstnData -ReportPeriod 'D90' -SkippedWarnings $warns -MaxPages 2
+        $r.PstnDataComplete | Should -BeFalse   # backstop tripped as before
+        Should -Invoke Write-Progress -ModuleName PstnCollection -ParameterFilter { $Activity -eq 'Downloading PSTN call records' -and $Completed }
+    }
+
+    It 'Clears the Direct Routing bar even when the DR fetch throws (no lingering bar on error)' {
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection {
+            param($Method, $Uri)
+            if ($Uri -match 'getDirectRoutingCalls') { throw 'getDirectRoutingCalls 500' }
+            else { @{ value = @([PSCustomObject]@{ userPrincipalName = 'a@contoso.com'; destinationContext = 'domestic' }) } }
+        }
+        Mock Write-Log      -ModuleName PstnCollection {}
+        Mock Write-Host     -ModuleName PstnCollection {}
+        Mock Write-Progress -ModuleName PstnCollection {}
+        $r = Get-PstnData -ReportPeriod 'D90'
+        $r.DirectRoutingLoaded | Should -BeFalse   # soft-failed as before
+        Should -Invoke Write-Progress -ModuleName PstnCollection -ParameterFilter { $Activity -eq 'Downloading Direct Routing call records' -and $Completed }
+    }
+
+    It 'Clears the getPstnCalls bar even when that fetch throws' {
+        Mock Invoke-GraphWithRetry -ModuleName PstnCollection { throw 'getPstnCalls 403' }
+        Mock Write-Log      -ModuleName PstnCollection {}
+        Mock Write-Host     -ModuleName PstnCollection {}
+        Mock Write-Progress -ModuleName PstnCollection {}
+        $r = Get-PstnData -ReportPeriod 'D90'
+        $r.PstnDataLoaded | Should -BeFalse
+        Should -Invoke Write-Progress -ModuleName PstnCollection -ParameterFilter { $Activity -eq 'Downloading PSTN call records' -and $Completed }
+    }
+}

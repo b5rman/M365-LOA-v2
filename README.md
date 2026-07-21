@@ -610,7 +610,22 @@ App registration\
 
 ## Version
 
-Current: **v0.9.73**
+Current: **v0.9.74**
+
+### v0.9.74 — Progress indicator while call records download
+
+- The audit's PSTN and Direct Routing call-record downloads now show a live progress bar
+  while they run. These two steps query Microsoft Graph's call-records service, which
+  aggregates the whole tenant's call log for the reporting window on the server side — a
+  single request can take many seconds on a busy tenant, during which the console previously
+  printed nothing between one step's summary line and the next. On the first live Direct
+  Routing collection this read as if the audit had stalled. The run now displays the step
+  it's on and the rows gathered so far, so a slow-but-healthy download is clearly
+  distinguishable from a hang.
+- Console-only change: no effect on what is collected, the assessments produced, or any
+  figure in the deliverables. The indicator is honest about what it can know — because the
+  service reveals the total page count only as it is read, the bar reports the current page
+  and running row count rather than a fabricated percentage.
 
 ### v0.9.73 — Retention-policy role grant corrected
 
