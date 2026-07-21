@@ -54,6 +54,32 @@ function Get-PstnCallWindow {
     }
 }
 
+function Get-PstnPagingStatus {
+    <#
+    .SYNOPSIS
+        Formats the Write-Progress status line for a paged callRecords download
+        (getPstnCalls / getDirectRoutingCalls). Pure and side-effect-free.
+    .DESCRIPTION
+        The callRecords aggregation endpoints page via @odata.nextLink with a total
+        page count that is unknown until nextLink comes back null, so an honest
+        progress indicator is INDETERMINATE -- it reports the current page and the
+        rows accumulated from completed pages, never a fabricated percentage. The
+        caller emits this BEFORE each page request so a slow server-side aggregation
+        (a single page can take many seconds while Graph tallies the tenant's whole
+        call log for the window) shows liveness instead of reading as a hang -- the
+        exact gap Bruno hit on the first live Direct Routing collection, where the
+        console sat silent between the getPstnCalls and getDirectRoutingCalls summary
+        lines. RowsSoFar is the count from COMPLETED pages (0 on page 1), so it never
+        over-claims rows the in-flight request has not returned yet.
+    #>
+    param(
+        [int]$Page,
+        [int]$RowsSoFar,
+        [int]$WindowDays
+    )
+    return "page $Page -- $RowsSoFar row(s) so far ($WindowDays-day window)"
+}
+
 function ConvertTo-PstnUserProfile {
     <#
     .SYNOPSIS
@@ -201,12 +227,18 @@ function Get-PstnData {
         $page = 0
         while ($uri -and $page -lt $MaxPages) {
             $page++
+            # Emitted BEFORE the request so the bar is up during the (often multi-second)
+            # server-side aggregation of a single page, not just between pages. Indeterminate
+            # by necessity -- total page count is unknown until nextLink drains (see
+            # Get-PstnPagingStatus). Cleared by the -Completed calls on every exit path below.
+            Write-Progress -Activity 'Downloading PSTN call records' -Status (Get-PstnPagingStatus -Page $page -RowsSoFar $allRows.Count -WindowDays $window.Days)
             $resp = Invoke-GraphWithRetry -Method GET -Uri $uri
             if ($resp -and $resp.value) {
                 foreach ($r in $resp.value) { [void]$allRows.Add($r) }
             }
             $uri = if ($resp) { $resp.'@odata.nextLink' } else { $null }
         }
+        Write-Progress -Activity 'Downloading PSTN call records' -Completed
         # If the backstop tripped with pages still pending, the profile is PARTIAL -- surface
         # it loudly so a later "zero international calls" finding on incomplete data is not
         # mistaken for a clean result during troubleshooting.
@@ -223,6 +255,7 @@ function Get-PstnData {
         Write-Host "    getPstnCalls : $($allRows.Count) PSTN call row(s) across $page page(s), $($result.UserPstnProfile.Count) user(s) with PSTN calls" -ForegroundColor DarkGreen
         Write-Log "PSTN call records: $($allRows.Count) rows, $($result.UserPstnProfile.Count) users with PSTN calls ($($window.Days)-day window)"
     } catch {
+        Write-Progress -Activity 'Downloading PSTN call records' -Completed
         Write-Log "PSTN call-records download failed (getPstnCalls) -- calling-plan rightsizing (106) will be skipped" -Level WARN -ErrorRecord $_
         Write-Host "    PSTN call records unavailable: $($_.Exception.Message)" -ForegroundColor Yellow
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("PSTN call records (getPstnCalls) - $($_.Exception.Message)") }
@@ -237,17 +270,25 @@ function Get-PstnData {
     # merged into an unadvertised profile. Same paging idiom, same soft-fail philosophy.
     if ($result.PstnDataLoaded) {
         try {
+            # Symmetry with the getPstnCalls line above: DR previously printed nothing until
+            # its post-fetch summary, so on a slow single-page DR aggregation the console sat
+            # silent after "getPstnCalls : ..." -- the gap Bruno reported. This persistent line
+            # marks the start in scrollback (Write-Progress clears itself on -Completed, leaving
+            # no trace), and the per-page Write-Progress below shows liveness during the wait.
+            Write-Host "  Downloading Direct Routing call records ($($window.Days)-day window) ..." -ForegroundColor DarkGreen
             $drUri = "https://graph.microsoft.com/v1.0/communications/callRecords/getDirectRoutingCalls(fromDateTime=$($window.From),toDateTime=$($window.To))"
             $drRows = [System.Collections.Generic.List[object]]::new()
             $drPage = 0
             while ($drUri -and $drPage -lt $MaxPages) {
                 $drPage++
+                Write-Progress -Activity 'Downloading Direct Routing call records' -Status (Get-PstnPagingStatus -Page $drPage -RowsSoFar $drRows.Count -WindowDays $window.Days)
                 $drResp = Invoke-GraphWithRetry -Method GET -Uri $drUri
                 if ($drResp -and $drResp.value) {
                     foreach ($r in $drResp.value) { [void]$drRows.Add($r) }
                 }
                 $drUri = if ($drResp) { $drResp.'@odata.nextLink' } else { $null }
             }
+            Write-Progress -Activity 'Downloading Direct Routing call records' -Completed
             # A truncated DR fetch is an incompleteness -- a zero for a user may sit in the
             # unread pages -- but it is a DR-ONLY incompleteness. It sets its OWN flag
             # (PstnDirectRoutingComplete), NOT the shared PstnDataComplete, which is CP-only
@@ -280,6 +321,7 @@ function Get-PstnData {
             Write-Log "Direct Routing call records: $($drRows.Count) rows, $($drCounts.Count) users with Direct Routing calls ($($window.Days)-day window)"
         } catch {
             # Soft-fail the DR half only -- the getPstnCalls profile above is intact.
+            Write-Progress -Activity 'Downloading Direct Routing call records' -Completed
             Write-Log "Direct Routing call-records download failed (getDirectRoutingCalls) -- PSTN evidence falls back to the calling-plan log only" -Level WARN -ErrorRecord $_
             Write-Host "    Direct Routing call records unavailable: $($_.Exception.Message)" -ForegroundColor Yellow
             if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Direct Routing call records (getDirectRoutingCalls) - $($_.Exception.Message)") }
@@ -289,4 +331,4 @@ function Get-PstnData {
     return $result
 }
 
-Export-ModuleMember -Function Get-PstnData, Get-PstnCallWindow, ConvertTo-PstnUserProfile, ConvertTo-DirectRoutingCounts
+Export-ModuleMember -Function Get-PstnData, Get-PstnCallWindow, Get-PstnPagingStatus, ConvertTo-PstnUserProfile, ConvertTo-DirectRoutingCounts
