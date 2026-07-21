@@ -1034,7 +1034,7 @@ $exoRoleLines = ($exoRoles | ForEach-Object {
     switch ($exoRoleGranted[$_]) {
         'Granted' { "    - $label" }
         'Failed'  { "    - $label [NOT GRANTED -- grant manually: New-ManagementRoleAssignment -Role '$_' -App $($app.AppId)]" }
-        default   { "    - $label [NOT VERIFIED THIS RUN -- the Exchange configuration step was skipped; if a previous setup run granted this role it is still in place. To verify or grant manually: New-ManagementRoleAssignment -Role '$_' -App $($app.AppId)]" }
+        default   { "    - $label [NOT VERIFIED THIS RUN -- the Exchange configuration step was skipped or could not be verified; if a previous setup run granted this role it is still in place. To verify or grant manually: New-ManagementRoleAssignment -Role '$_' -App $($app.AppId)]" }
     }
 }) -join "`n"
 

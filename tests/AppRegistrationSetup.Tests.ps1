@@ -152,7 +152,7 @@ Describe 'App-Registration setup: three-state reporting + post-consent Graph rec
     }
 
     It 'EXO DETAILS: the NOT VERIFIED THIS RUN line names the skipped Exchange step and offers a manual grant command (never a false NOT GRANTED)' {
-        $script:setupSource | Should -Match 'NOT VERIFIED THIS RUN -- the Exchange configuration step was skipped'
+        $script:setupSource | Should -Match 'NOT VERIFIED THIS RUN -- the Exchange configuration step was skipped or could not be verified'
         # It still points at the exact remediation cmdlet, just without asserting the role is absent.
         $script:setupSource | Should -Match "NOT VERIFIED THIS RUN[^\]]*New-ManagementRoleAssignment"
     }
