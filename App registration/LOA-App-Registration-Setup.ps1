@@ -124,25 +124,45 @@ $graphPermIdToName = @{}
 #
 # - View-Only Configuration     : MDO/ATP policy rules (Get-SafeLinksRule, etc.)
 # - View-Only Recipients        : Get-EXOMailbox (mailbox type, litigation hold, archive)
-# - View-Only Retention Management: exposes Get-RetentionCompliancePolicy to the
-#     app's Security & Compliance (Connect-IPPSSession) session. Verified against
-#     Microsoft Learn as the least-privileged read-only role for retention config
-#     ("Get started with data lifecycle management" > Permissions: "For a read-only
-#     role, use View-Only Retention Management"); the read-write counterpart is
-#     Retention Management. Without it, ComplianceCollection's retention fetch fails
-#     and RetentionPoliciesLoaded stays false on every run, suppressing the
-#     Business Premium Purview reclaim finding (260) and mis-characterizing
-#     retention-only tenants (285).
+#
+# View-Only Retention Management is DELIBERATELY NOT in this array (PR-9, live-tenant
+# disproof): that role exists ONLY in the Security & Compliance role store, not in
+# Exchange Online's, so New-ManagementRoleAssignment -Role "View-Only Retention Management"
+# -App ... inside the Connect-ExchangeOnline session fails on a real tenant with
+# "The 'View-Only Retention Management' management role can't be found". The two roles
+# above exist in BOTH stores, which is why the EXO grant loop works for them. Retention is
+# granted by its own Security & Compliance step (STEP 9c) via a role group -- see the
+# $retention* variables below.
 $exoRoles = @(
     "View-Only Configuration"
     "View-Only Recipients"
-    "View-Only Retention Management"
 )
 $exoRoleDescriptions = @{
     "View-Only Configuration"         = "MDO policy rules"
     "View-Only Recipients"            = "mailbox properties, litigation hold"
-    "View-Only Retention Management"  = "Purview retention policy visibility"
 }
+
+# ========================================================
+# MICROSOFT PURVIEW RETENTION ROLE (Security & Compliance, STEP 9c)
+# ========================================================
+# View-Only Retention Management is the least-privileged read-only role for retention
+# config (verified against Microsoft Learn, "Get started with data lifecycle management"
+# > Permissions: "For a read-only role, use View-Only Retention Management"; the read-write
+# counterpart is Retention Management). It lives in the Security & Compliance role store, so
+# STEP 9c grants it via a role group in a Connect-IPPSSession session (NOT the EXO one).
+# Without it, ComplianceCollection's retention fetch fails and RetentionPoliciesLoaded stays
+# false on every run, suppressing the Business Premium Purview reclaim finding (260) and
+# mis-characterizing retention-only tenants (285).
+$retentionRoleName        = "View-Only Retention Management"
+$retentionRoleDescription = "Purview retention policy visibility"
+$retentionRoleGroupName   = "M365-LOA Retention Readers"
+
+# Finding 2/3 (cubic PR #108) three-state grant-outcome, applied to the retention role:
+# 'Granted' (STEP 9c assigned it or found it already in place), 'Failed' (an S&C command
+# actually failed), 'Unverified' (the STEP 9c step was skipped/declined, so the state was
+# never observed -> "NOT VERIFIED THIS RUN", never a false NOT GRANTED on a re-run where a
+# prior run already granted it). Default 'Unverified' so a skipped step leaves it unobserved.
+$retentionRoleGranted = 'Unverified'
 
 # Finding 3 (cubic PR #108) + Finding 2 (cubic PR #108 round 2): per-role GRANT OUTCOME map,
 # keyed off $exoRoles, with THREE states -- 'Granted' (assigned this run or already present),
@@ -181,6 +201,7 @@ Write-Host "App Name: $appDisplayName" -ForegroundColor White
 Write-Host "`nPermissions Summary:" -ForegroundColor Yellow
 Write-Host "  Microsoft Graph API: $($graphPermissions.Count) permissions (Application)" -ForegroundColor White
 Write-Host "  Exchange Online: 1 permission + $($exoRoles.Count) role assignments" -ForegroundColor White
+Write-Host "  Microsoft Purview: 1 Security & Compliance role group ($retentionRoleName)" -ForegroundColor White
 Write-Host "`n  ALL PERMISSIONS ARE READ-ONLY except ReportSettings.ReadWrite.All" -ForegroundColor Green
 Write-Host "  ReportSettings.ReadWrite.All is used ONLY to unhide anonymized user data" -ForegroundColor Green
 Write-Host "  in usage reports (default behavior). Customer must re-enable privacy" -ForegroundColor Green
@@ -769,9 +790,10 @@ if ($setupExchange.Trim() -match '^[Yy]') {
         # Roles come from the top-level $exoRoles single source of truth (see its
         # definition near $graphPermissions) so this grant loop and the STEP 11
         # customer details file can never disagree about what was assigned:
-        #   View-Only Configuration        -> MDO/ATP policy rules (Get-SafeLinksRule, ...)
-        #   View-Only Recipients           -> Get-EXOMailbox: mailbox type, litigation hold, archive
-        #   View-Only Retention Management  -> Get-RetentionCompliancePolicy (Purview retention)
+        #   View-Only Configuration -> MDO/ATP policy rules (Get-SafeLinksRule, ...)
+        #   View-Only Recipients    -> Get-EXOMailbox: mailbox type, litigation hold, archive
+        # (View-Only Retention Management is NOT here -- it is an S&C-store-only role granted
+        #  by STEP 9c via a role group; see the $retention* variables and its own step.)
 
         $requiredRoles = $exoRoles
 
@@ -898,20 +920,57 @@ if (`$sp) {
         Write-Host "! View-Only Recipients failed or already exists: `$_" -ForegroundColor Yellow
     }
 
-    Write-Host "`nAssigning 'View-Only Retention Management' role (Purview retention policies)..." -ForegroundColor Yellow
-    try {
-        New-ManagementRoleAssignment -Role 'View-Only Retention Management' -App `$exoAppId -ErrorAction Stop
-        Write-Host "+ View-Only Retention Management assigned" -ForegroundColor Green
-    } catch {
-        Write-Host "! View-Only Retention Management failed or already exists: `$_" -ForegroundColor Yellow
-    }
-
-    Write-Host "`nVerifying assignments..." -ForegroundColor Yellow
+    Write-Host "`nVerifying Exchange assignments..." -ForegroundColor Yellow
     Get-ManagementRoleAssignment | Where-Object { `$_.RoleAssignee -eq `$sp.Identity } | Format-Table Role, RoleAssignee, Name
 
     Write-Host "`n+ Exchange role assignments complete!" -ForegroundColor Green
 } else {
     Write-Host "X Service Principal still not found. Please wait 5-10 minutes and try again." -ForegroundColor Red
+}
+
+# ========================================================
+# Purview retention read access (Security & Compliance role group)
+# ========================================================
+# View-Only Retention Management exists ONLY in the Security & Compliance role store
+# (NOT Exchange Online's), so it is granted via a role group in a Connect-IPPSSession
+# session -- New-ManagementRoleAssignment cannot find it in the Exchange session.
+Write-Host "`nGranting Purview retention read access (Security & Compliance)..." -ForegroundColor Yellow
+try {
+    Connect-IPPSSession -ShowBanner:`$false -ErrorAction Stop
+
+    `$scSp = Get-ServicePrincipal -ErrorAction SilentlyContinue | Where-Object { `$_.AppId -eq `$AppId }
+    if (-not `$scSp) {
+        Write-Host "Creating Security & Compliance service principal..." -ForegroundColor Yellow
+        # -ObjectId takes the Entra enterprise-app object id; -DisplayName is required so the
+        # role group can later reference the principal (an empty DisplayName breaks membership).
+        New-ServicePrincipal -AppId `$AppId -ObjectId `$ServicePrincipalObjectId -DisplayName "$appDisplayName" -ErrorAction Stop | Out-Null
+        Start-Sleep -Seconds 20
+        `$scSp = Get-ServicePrincipal -ErrorAction SilentlyContinue | Where-Object { `$_.AppId -eq `$AppId }
+    }
+
+    # The S&C store assigns its OWN ObjectId (distinct from the Entra object id and the AppId);
+    # role-group membership must use it.
+    `$scObjectId = `$scSp.ObjectId
+
+    `$rg = Get-RoleGroup -Identity "M365-LOA Retention Readers" -ErrorAction SilentlyContinue
+    if (-not `$rg) {
+        # -DisplayName is mandatory: a role group created with -Name only has an empty
+        # DisplayName and every later modification fails ("DisplayName can't be empty").
+        New-RoleGroup -Name "M365-LOA Retention Readers" -DisplayName "M365-LOA Retention Readers" -Description "Read-only retention policy access for the M365 License Optimization Audit app" -Roles "View-Only Retention Management" -Members `$scObjectId -ErrorAction Stop | Out-Null
+        Write-Host "+ Retention role group created with the app as a member" -ForegroundColor Green
+    } else {
+        try {
+            Add-RoleGroupMember -Identity "M365-LOA Retention Readers" -Member `$scObjectId -ErrorAction Stop
+            Write-Host "+ App added to the retention role group" -ForegroundColor Green
+        } catch {
+            Write-Host "  (app already a member, or: `$_)" -ForegroundColor Gray
+        }
+    }
+
+    Get-RoleGroupMember "M365-LOA Retention Readers" | Format-Table Name, RecipientType
+    Write-Host "+ Purview retention read access granted" -ForegroundColor Green
+} catch {
+    Write-Host "! Retention role-group grant failed: `$_" -ForegroundColor Yellow
 }
 "@
 
@@ -926,6 +985,141 @@ if (`$sp) {
         Write-Host "     3. Run the manual setup script:" -ForegroundColor White
         Write-Host "        .\LOA-Exchange-Manual-Setup.ps1" -ForegroundColor Cyan
     }
+}
+
+# ========================================================
+# STEP 9c: PURVIEW RETENTION READ ACCESS (SECURITY & COMPLIANCE)
+# ========================================================
+# View-Only Retention Management exists ONLY in the Security & Compliance role store,
+# NOT in Exchange Online's, so it cannot be granted with New-ManagementRoleAssignment in
+# the Connect-ExchangeOnline session (that fails on a real tenant with "The 'View-Only
+# Retention Management' management role can't be found" -- live-tenant disproof). It is
+# granted here via a Security & Compliance role group in a Connect-IPPSSession session,
+# following Microsoft's documented model (live-verified end-to-end):
+#   1. Ensure the app has a service principal in the S&C store (separate from the Exchange
+#      store's). New-ServicePrincipal -AppId <clientId> -ObjectId <Entra enterprise-app
+#      object id = $servicePrincipal.Id from STEP 7> -DisplayName <app>. The S&C store then
+#      assigns its OWN ObjectId, distinct from both the Entra object id and the AppId; every
+#      later command must use that S&C-store ObjectId (read back via Get-ServicePrincipal).
+#   2. Create a role group carrying the View-Only Retention Management role with the app's
+#      S&C-store service principal as a member. New-RoleGroup ... -DisplayName ... -Roles ...
+#      -Members <S&C ObjectId>. -DisplayName is MANDATORY in practice: a role group created
+#      with -Name only has an empty DisplayName and every later modification (e.g.
+#      Add-RoleGroupMember) fails with "DisplayName can't be empty". Creating with -Members
+#      in one shot avoids a separate Add-RoleGroupMember call.
+# This step is independent of STEP 9 (Exchange) -- it has its own prompt and its own
+# Security & Compliance session.
+
+Write-Host "`n============================================================" -ForegroundColor Cyan
+Write-Host "STEP 9c: Configuring Purview Retention Read Access" -ForegroundColor Cyan
+Write-Host "============================================================" -ForegroundColor Cyan
+Write-Host "Grants the app read-only visibility of Microsoft Purview retention" -ForegroundColor White
+Write-Host "policies (Get-RetentionCompliancePolicy) via a Security & Compliance" -ForegroundColor White
+Write-Host "role group. This is separate from the Exchange Online roles above." -ForegroundColor White
+
+$setupRetention = Read-Host "`n  Configure Purview retention access now? (Y/N)"
+
+if ($setupRetention.Trim() -match '^[Yy]') {
+    try {
+        Write-Host "`n  Connecting to Security & Compliance PowerShell..." -ForegroundColor White
+        Connect-IPPSSession -ShowBanner:$false -ErrorAction Stop
+        Write-Host "  + Security & Compliance connected" -ForegroundColor Green
+
+        # 1. Ensure the app's service principal exists in the S&C role store.
+        $scServicePrincipal = Get-ServicePrincipal -ErrorAction SilentlyContinue | Where-Object { $_.AppId -eq $app.AppId }
+
+        if (-not $scServicePrincipal) {
+            Write-Host "  Creating Security & Compliance service principal..." -ForegroundColor Yellow
+            # -ObjectId takes the Entra enterprise-application object id ($servicePrincipal.Id,
+            # the Graph SP object id created in STEP 7). -DisplayName is required so the role
+            # group can reference the principal without a DisplayName-empty failure.
+            New-ServicePrincipal -AppId $app.AppId -ObjectId $servicePrincipal.Id -DisplayName $appDisplayName -ErrorAction Stop | Out-Null
+            Write-Host "  Waiting for Security & Compliance replication (20 seconds)..." -ForegroundColor Yellow
+            Start-Sleep -Seconds 20
+            $scServicePrincipal = Get-ServicePrincipal -ErrorAction SilentlyContinue | Where-Object { $_.AppId -eq $app.AppId }
+            if (-not $scServicePrincipal) {
+                throw "Security & Compliance service principal not found after creation. Wait 5-10 minutes and grant retention access manually (see the manual hint in App-Registration-Details.txt)."
+            }
+        } else {
+            Write-Host "  + Security & Compliance service principal already exists" -ForegroundColor Green
+        }
+
+        # The S&C store assigns its OWN ObjectId, distinct from the Entra object id and the
+        # AppId. Every later command (role-group membership) must use THIS ObjectId.
+        $scObjectId = $scServicePrincipal.ObjectId
+        Write-Host "    S&C service principal ObjectId: $scObjectId" -ForegroundColor Gray
+
+        # 2. Ensure the retention role group exists with the app as a member.
+        $retentionRoleGroup = Get-RoleGroup -Identity $retentionRoleGroupName -ErrorAction SilentlyContinue
+
+        if (-not $retentionRoleGroup) {
+            Write-Host "  Creating role group '$retentionRoleGroupName' ($retentionRoleName)..." -ForegroundColor Yellow
+            # -DisplayName is MANDATORY (see the step header) and -Members creates the
+            # membership in one shot, avoiding a separate Add-RoleGroupMember.
+            New-RoleGroup -Name $retentionRoleGroupName `
+                -DisplayName $retentionRoleGroupName `
+                -Description "Read-only retention policy access for the M365 License Optimization Audit app" `
+                -Roles $retentionRoleName `
+                -Members $scObjectId -ErrorAction Stop | Out-Null
+            Write-Host "  + Role group created with the app as a member" -ForegroundColor Green
+        } else {
+            Write-Host "  + Role group '$retentionRoleGroupName' already exists" -ForegroundColor Green
+            $existingMember = Get-RoleGroupMember -Identity $retentionRoleGroupName -ErrorAction SilentlyContinue |
+                Where-Object { $_.Guid -eq $scObjectId -or $_.Identity -eq $scObjectId -or $_.Name -eq $scObjectId }
+            if (-not $existingMember) {
+                try {
+                    Add-RoleGroupMember -Identity $retentionRoleGroupName -Member $scObjectId -ErrorAction Stop
+                    Write-Host "  + App added as a member of the role group" -ForegroundColor Green
+                } catch {
+                    Write-Host "  + App already a member (or add reported: $($_.Exception.Message))" -ForegroundColor Gray
+                }
+            } else {
+                Write-Host "  + App already a member of the role group" -ForegroundColor Green
+            }
+        }
+
+        # 3. Verify membership -- 'Granted' is only ever an OBSERVED state (cubic PR #109 P2):
+        #    the Add-RoleGroupMember catch above deliberately swallows ambiguous
+        #    already-a-member errors, so this verification query is the sole arbiter.
+        #    Live-verified member shape: the app appears with Name = its display name and
+        #    RecipientType MailUser; Guid/Identity matched defensively as fallbacks.
+        $retentionMemberQueryError = $null
+        $retentionMembers = @(Get-RoleGroupMember -Identity $retentionRoleGroupName -ErrorAction SilentlyContinue -ErrorVariable retentionMemberQueryError)
+        Write-Host "  Role group members:" -ForegroundColor Gray
+        $retentionMembers | ForEach-Object { Write-Host "    * $($_.Name) ($($_.RecipientType))" -ForegroundColor Gray }
+        $retentionAppMember = $retentionMembers | Where-Object {
+            $_.Name -eq $appDisplayName -or $_.DisplayName -eq $appDisplayName -or
+            "$($_.Guid)" -eq "$scObjectId" -or "$($_.Identity)" -eq "$scObjectId" -or $_.Name -eq "$scObjectId"
+        } | Select-Object -First 1
+
+        if ($retentionAppMember) {
+            $retentionRoleGranted = 'Granted'   # OBSERVED: the app is a member of the role group
+            Write-Host "`n  + Purview retention read access configured" -ForegroundColor Green
+        } elseif ($retentionMemberQueryError) {
+            # The membership query itself failed -- state not observed either way.
+            $retentionRoleGranted = 'Unverified'
+            Write-Host "`n  ! Could not verify role-group membership (query failed: $($retentionMemberQueryError[0].Exception.Message))" -ForegroundColor Yellow
+            Write-Host "     Verify manually: Get-RoleGroupMember -Identity '$retentionRoleGroupName'" -ForegroundColor Gray
+        } else {
+            # Query succeeded and the app is NOT among the members -- an observed failure.
+            $retentionRoleGranted = 'Failed'
+            Write-Host "`n  X App is not a member of '$retentionRoleGroupName' after the grant attempt" -ForegroundColor Red
+            Write-Host "     Add manually via Security & Compliance PowerShell (Connect-IPPSSession):" -ForegroundColor Yellow
+            Write-Host "       Add-RoleGroupMember -Identity '$retentionRoleGroupName' -Member '$scObjectId'" -ForegroundColor Gray
+        }
+
+    } catch {
+        $retentionRoleGranted = 'Failed'    # OBSERVED failure -> NOT GRANTED (not merely unverified)
+        Write-Host "`n  X Purview retention configuration failed" -ForegroundColor Red
+        Write-Host "     Error: $($_.Exception.Message)" -ForegroundColor Gray
+        Write-Host "     Grant manually via Security & Compliance PowerShell (Connect-IPPSSession):" -ForegroundColor Yellow
+        Write-Host "       New-ServicePrincipal -AppId $($app.AppId) -ObjectId $($servicePrincipal.Id) -DisplayName '$appDisplayName'   (if absent)" -ForegroundColor Gray
+        Write-Host "       New-RoleGroup -Name '$retentionRoleGroupName' -DisplayName '$retentionRoleGroupName' -Roles '$retentionRoleName' -Members <S&C ObjectId from Get-ServicePrincipal>" -ForegroundColor Gray
+    }
+} else {
+    # $retentionRoleGranted stays 'Unverified' -- the step was declined, so the role's state
+    # was never observed; the details file will say NOT VERIFIED THIS RUN, never NOT GRANTED.
+    Write-Host "`n  Skipped -- retention access can be granted later via Security & Compliance PowerShell." -ForegroundColor Yellow
 }
 
 # ========================================================
@@ -1038,6 +1232,18 @@ $exoRoleLines = ($exoRoles | ForEach-Object {
     }
 }) -join "`n"
 
+# Retention role line (STEP 9c, Security & Compliance role group). Rendered from the SAME
+# three-state $retentionRoleGranted outcome as the EXO roles, but the manual remediation hint
+# names the correct S&C sequence (New-ServicePrincipal + New-RoleGroup in a Connect-IPPSSession
+# session), NOT the disproved EXO New-ManagementRoleAssignment one-liner.
+$retentionRoleLabel = "$retentionRoleName ($retentionRoleDescription)"
+$retentionScHint = "in a Connect-IPPSSession (Security & Compliance) session -- New-ServicePrincipal -AppId $($app.AppId) -ObjectId $($servicePrincipal.Id) -DisplayName '$appDisplayName' (if absent), then New-RoleGroup -Name '$retentionRoleGroupName' -DisplayName '$retentionRoleGroupName' -Roles '$retentionRoleName' -Members <S&C ObjectId from Get-ServicePrincipal>"
+$retentionRoleLine = switch ($retentionRoleGranted) {
+    'Granted' { "    - $retentionRoleLabel" }
+    'Failed'  { "    - $retentionRoleLabel [NOT GRANTED -- grant manually $retentionScHint]" }
+    default   { "    - $retentionRoleLabel [NOT VERIFIED THIS RUN -- the Purview retention step was skipped or could not be verified; if a previous setup run granted it, it is still in place. To grant manually $retentionScHint]" }
+}
+
 $detailsContent = @"
 # ========================================================
 # M365 License Optimization Audit - Connection Details
@@ -1072,6 +1278,9 @@ $permissionLines
   Exchange Online:
     - Exchange.ManageAsApp API permission
 $exoRoleLines
+
+  Microsoft Purview (Security & Compliance role group '$retentionRoleGroupName'):
+$retentionRoleLine
 
   Azure AD Role:
     - Security Reader

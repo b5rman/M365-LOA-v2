@@ -6,78 +6,165 @@
 # such surfaces (see SkippedWarningsGuard.Tests.ps1 / OrchestratorGuards.Tests.ps1) -- it
 # is covered by static source-shape assertions.
 #
-# PR-8 (T2): the app is granted the View-Only Retention Management RBAC role so the
-# Security & Compliance session's Get-RetentionCompliancePolicy stops failing with a
-# permission error. RetentionPoliciesLoaded then flips true on its own (no collection-code
-# change), unlocking 260-BizPremiumSecurityWaste's confident BIZ_PURVIEW_WASTE branch and
-# correcting 285-PurviewUnderutilized's retention characterization.
+# PR-8 (T2) granted the View-Only Retention Management role. PR-9 CORRECTS the mechanism:
+# that role exists ONLY in the Security & Compliance role store, NOT in Exchange Online's,
+# so New-ManagementRoleAssignment -Role 'View-Only Retention Management' -App ... inside the
+# Connect-ExchangeOnline session fails on a real tenant with "The 'View-Only Retention
+# Management' management role can't be found" (live-tenant disproof). The two pre-existing
+# EXO roles (View-Only Configuration, View-Only Recipients) exist in BOTH stores, which is
+# why the EXO mechanism works for them -- their grant path is untouched.
+#
+# The correct retention grant (live-verified end-to-end): in a Connect-IPPSSession
+# (Security & Compliance) session, ensure the app has an S&C-store service principal
+# (New-ServicePrincipal -AppId -ObjectId <Entra SP object id> -DisplayName <app>), then
+# create a role group carrying the role with the app's S&C-store ObjectId as a member
+# (New-RoleGroup -Name -DisplayName -Roles 'View-Only Retention Management' -Members <S&C
+# ObjectId>). -DisplayName is mandatory in practice; the S&C store assigns its OWN ObjectId
+# distinct from the Entra object id and the AppId.
 #
 # The pins below enforce the PR #94 / DR-022a convention (the customer-facing
 # PERMISSIONS GRANTED list is generated from the SAME array the grant loop uses, so the
-# two can never drift): the EXO roles now live in a single top-level $exoRoles array that
-# both STEP 9 (the grant loop) and STEP 11 (App-Registration-Details.txt) iterate.
+# two can never drift): the EXO roles live in a single top-level $exoRoles array that
+# both STEP 9 (the grant loop) and STEP 11 (App-Registration-Details.txt) iterate; the
+# retention role is granted by its own S&C step with its own three-state outcome.
 
 BeforeAll {
     $script:setupScriptPath = Join-Path $PSScriptRoot '..\App registration\LOA-App-Registration-Setup.ps1'
     $script:setupSource = Get-Content -Path $script:setupScriptPath -Raw
 }
 
-Describe 'App-Registration setup: View-Only Retention Management role grant (PR-8 T2)' {
+Describe 'App-Registration setup: EXO role grant (unchanged two-role path)' {
 
     It 'The setup script exists and is readable' {
         Test-Path $script:setupScriptPath | Should -BeTrue
         $script:setupSource | Should -Not -BeNullOrEmpty
     }
 
-    It 'Defines a top-level $exoRoles array (single source of truth for EXO/Purview roles)' {
+    It 'Defines a top-level $exoRoles array (single source of truth for the EXO roles)' {
         $script:setupSource | Should -Match '\$exoRoles\s*=\s*@\('
     }
 
-    It 'GRANT PATH: $exoRoles includes the View-Only Retention Management role literal' {
-        # The grant loop iterates $exoRoles, so membership here == the role is actually granted.
+    It 'GRANT PATH: $exoRoles does NOT include View-Only Retention Management (S&C-only role, cannot be granted in the EXO session)' {
+        # PR-9 live-tenant disproof: New-ManagementRoleAssignment -Role "View-Only Retention
+        # Management" fails in the Connect-ExchangeOnline session ("role can't be found"). The
+        # role must be granted by the separate S&C step, NOT the $exoRoles EXO grant loop.
         $arrayMatch = [regex]::Match($script:setupSource, '\$exoRoles\s*=\s*@\((?<body>[^\)]*)\)')
         $arrayMatch.Success | Should -BeTrue
-        $arrayMatch.Groups['body'].Value | Should -Match 'View-Only Retention Management'
+        $arrayMatch.Groups['body'].Value | Should -Not -Match 'View-Only Retention Management'
     }
 
-    It 'GRANT PATH: $exoRoles also retains the two pre-existing roles (no regression)' {
+    It 'GRANT PATH: $exoRoles retains the two roles that DO exist in the EXO store (no regression)' {
         $arrayMatch = [regex]::Match($script:setupSource, '\$exoRoles\s*=\s*@\((?<body>[^\)]*)\)')
         $arrayMatch.Groups['body'].Value | Should -Match 'View-Only Configuration'
         $arrayMatch.Groups['body'].Value | Should -Match 'View-Only Recipients'
     }
 
-    It 'GRANT PATH: the STEP 9 role-assignment loop iterates the hoisted $exoRoles array' {
+    It 'GRANT PATH: the STEP 9 role-assignment loop iterates the hoisted $exoRoles array (EXO roles only)' {
         # $requiredRoles is fed from $exoRoles, and the loop assigns each via New-ManagementRoleAssignment.
         $script:setupSource | Should -Match '\$requiredRoles\s*=\s*\$exoRoles'
         $script:setupSource | Should -Match 'foreach\s*\(\s*\$roleName\s+in\s+\$requiredRoles\s*\)'
         $script:setupSource | Should -Match 'New-ManagementRoleAssignment\s+-Role\s+\$roleName\s+-App'
     }
 
-    It 'DETAILS PATH: App-Registration-Details.txt role list is GENERATED from $exoRoles (never hardcoded)' {
+    It 'GRANT PATH: New-ManagementRoleAssignment is never invoked to grant the retention role (EXO mechanism disproved for it)' {
+        # Targets the command form (-Role '...'); an explanatory comment naming the disproved
+        # one-liner is fine, an actual grant of it is not.
+        $script:setupSource | Should -Not -Match "New-ManagementRoleAssignment\s+-Role\s+'View-Only Retention Management'"
+    }
+
+    It 'DETAILS PATH: App-Registration-Details.txt EXO role list is GENERATED from $exoRoles (never hardcoded)' {
         # Mirrors $permissionLines (built from $graphPermissions) so the two can never drift.
         $script:setupSource | Should -Match '\$exoRoleLines\s*=\s*\(\s*\$exoRoles'
-        # The details here-string interpolates the generated list, not a hand-maintained copy.
         $script:setupSource | Should -Match '\$exoRoleLines'
     }
 
     It 'DETAILS PATH: the old hardcoded two-role list is gone (drift guard)' {
-        # The previous block hardcoded "View-Only Recipients (mailbox properties, litigation hold)"
-        # as a literal line in the here-string; it must now render via $exoRoleLines instead.
         $script:setupSource | Should -Not -Match '-\s+View-Only Recipients \(mailbox properties, litigation hold\)'
-    }
-
-    It 'MANUAL FALLBACK: the embedded manual-setup script also grants View-Only Retention Management' {
-        # A customer whose automatic grant failed and runs LOA-Exchange-Manual-Setup.ps1 must
-        # still get retention read access, so the fallback here-string names the role too.
-        $script:setupSource | Should -Match "New-ManagementRoleAssignment -Role 'View-Only Retention Management' -App"
-    }
-
-    It 'Provides a description for the new role (rendered in the customer details file)' {
-        $script:setupSource | Should -Match '"View-Only Retention Management"\s*=\s*"[^"]+"'
     }
 
     It 'The Exchange role-assignment count line derives from $exoRoles.Count (stays in sync)' {
         $script:setupSource | Should -Match '\$\(\$exoRoles\.Count\)\s*role assignments'
+    }
+}
+
+Describe 'App-Registration setup: retention grant via Security & Compliance role group (PR-9)' {
+    # The correct, live-verified mechanism: Connect-IPPSSession -> ensure an S&C-store service
+    # principal (New-ServicePrincipal ... -DisplayName) -> New-RoleGroup carrying the role with
+    # the app's S&C-store ObjectId as a member. -DisplayName is mandatory in practice.
+
+    It 'Defines the retention role name / description / role-group name as dedicated variables' {
+        $script:setupSource | Should -Match '\$retentionRoleName\s*=\s*"View-Only Retention Management"'
+        $script:setupSource | Should -Match '\$retentionRoleDescription\s*=\s*"[^"]+"'
+        $script:setupSource | Should -Match '\$retentionRoleGroupName\s*=\s*"M365-LOA Retention Readers"'
+    }
+
+    It 'Connects to Security & Compliance via Connect-IPPSSession for the retention grant' {
+        $script:setupSource | Should -Match 'Connect-IPPSSession'
+    }
+
+    It 'Creates the S&C-store service principal with New-ServicePrincipal -AppId -ObjectId -DisplayName (Entra SP object id)' {
+        # -DisplayName distinguishes this S&C call from the EXO New-ServicePrincipal (which has none),
+        # and -ObjectId takes the Entra enterprise-app object id ($servicePrincipal.Id from STEP 7).
+        $script:setupSource | Should -Match 'New-ServicePrincipal\s+-AppId\s+\$app\.AppId\s+-ObjectId\s+\$servicePrincipal\.Id\s+-DisplayName\s+\$appDisplayName'
+    }
+
+    It 'Reads the S&C-store ObjectId back from Get-ServicePrincipal (distinct from the Entra object id and AppId)' {
+        $script:setupSource | Should -Match '\$scObjectId\s*=\s*\$scServicePrincipal\.ObjectId'
+    }
+
+    It 'Creates the role group with New-RoleGroup carrying -DisplayName, -Roles, and -Members in one shot' {
+        # -DisplayName is the live-learned requirement: without it the role group DisplayName is
+        # empty and every later Add-RoleGroupMember fails ("DisplayName can't be empty").
+        $rgMatch = [regex]::Match($script:setupSource, 'New-RoleGroup\s+-Name\s+\$retentionRoleGroupName(?<body>.*?)-ErrorAction', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+        $rgMatch.Success | Should -BeTrue
+        $rgMatch.Groups['body'].Value | Should -Match '-DisplayName\s+\$retentionRoleGroupName'
+        $rgMatch.Groups['body'].Value | Should -Match '-Roles\s+\$retentionRoleName'
+        $rgMatch.Groups['body'].Value | Should -Match '-Members\s+\$scObjectId'
+    }
+
+    It 'Verifies membership via Get-RoleGroupMember' {
+        $script:setupSource | Should -Match 'Get-RoleGroupMember'
+    }
+
+    It 'OUTCOME: $retentionRoleGranted defaults to Unverified (skipped/declined S&C step is never a false NOT GRANTED)' {
+        $script:setupSource | Should -Match "\`$retentionRoleGranted\s*=\s*'Unverified'"
+    }
+
+    It 'OUTCOME: the S&C step records Granted on success and Failed on a real command failure' {
+        $script:setupSource | Should -Match "\`$retentionRoleGranted\s*=\s*'Granted'"
+        $script:setupSource | Should -Match "\`$retentionRoleGranted\s*=\s*'Failed'"
+    }
+
+    It 'OUTCOME: Granted is gated on the OBSERVED membership match, never set unconditionally (cubic PR #109 P2)' {
+        # The verification query is the sole arbiter: 'Granted' must sit inside the
+        # if ($retentionAppMember) branch, and the old unconditional form must not return.
+        $script:setupSource | Should -Match "if\s*\(\s*\`$retentionAppMember\s*\)\s*\{\s*\r?\n\s*\`$retentionRoleGranted\s*=\s*'Granted'"
+        $script:setupSource | Should -Not -Match "\`$retentionRoleGranted\s*=\s*'Granted'\s*#\s*observed success"
+    }
+
+    It 'DETAILS PATH: the retention line is rendered from the three-state $retentionRoleGranted outcome' {
+        # Anchor the end on the closing brace at line-start so inner per-branch braces don't stop the capture.
+        $retMatch = [regex]::Match($script:setupSource, '\$retentionRoleLine\s*=\s*switch\s*\(\s*\$retentionRoleGranted\s*\)\s*\{(?<body>.*?)\r?\n\}', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+        $retMatch.Success | Should -BeTrue
+        $retMatch.Groups['body'].Value | Should -Match "'Granted'"
+        $retMatch.Groups['body'].Value | Should -Match "'Failed'"
+        $retMatch.Groups['body'].Value | Should -Match 'NOT GRANTED'
+        $retMatch.Groups['body'].Value | Should -Match 'NOT VERIFIED THIS RUN'
+    }
+
+    It 'DETAILS PATH: the retention manual hint shows the S&C sequence (New-ServicePrincipal + New-RoleGroup), not the EXO one-liner' {
+        # The hint must name the Security & Compliance commands, never New-ManagementRoleAssignment.
+        $script:setupSource | Should -Match 'New-RoleGroup[^\n]*-Members'
+        $script:setupSource | Should -Match 'Security & Compliance'
+    }
+
+    It 'MANUAL FALLBACK: the embedded manual-setup script grants retention via the S&C role-group sequence (not New-ManagementRoleAssignment)' {
+        # A customer whose automatic grant failed and runs LOA-Exchange-Manual-Setup.ps1 must
+        # still get retention read access -- via the correct S&C mechanism.
+        $script:setupSource | Should -Match 'Connect-IPPSSession'
+        $script:setupSource | Should -Match "New-RoleGroup -Name .M365-LOA Retention Readers."
+        # And it must NOT try the disproved EXO one-liner for this role anywhere.
+        $script:setupSource | Should -Not -Match "New-ManagementRoleAssignment -Role 'View-Only Retention Management'"
     }
 }
 
@@ -184,7 +271,9 @@ Describe 'App-Registration setup: three-state reporting + post-consent Graph rec
 
     It 'RECONCILIATION: if the verification query itself FAILS, still-ungranted permissions become Unverified (NOT VERIFIED), never a false NOT GRANTED' {
         # The catch of the reconciliation try sets Unverified for non-granted permissions.
-        $reconMatch = [regex]::Match($script:setupSource, 'STEP 8b.*?# STEP 9', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+        # Anchor on the real section headers (colon form) so unrelated "STEP 8b"/"STEP 9c"
+        # mentions in other comments do not truncate the captured region.
+        $reconMatch = [regex]::Match($script:setupSource, 'STEP 8b:.*?# STEP 9:', [System.Text.RegularExpressions.RegexOptions]::Singleline)
         $reconMatch.Success | Should -BeTrue
         $reconMatch.Value | Should -Match "\`$graphPermGranted\[\s*\`$reconName\s*\]\s*=\s*'Unverified'"
     }

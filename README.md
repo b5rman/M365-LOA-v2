@@ -314,16 +314,19 @@ and re-run.
 
 ### Exchange Online & Purview RBAC roles
 
-Alongside the Graph API permissions, the setup script grants three read-only Exchange
-Online / Microsoft Purview management roles to the app's service principal. These are
-assigned with `New-ManagementRoleAssignment` (least-privilege, read-only management roles)
-— they are **not** OAuth scopes, so they do not trigger a Graph admin-consent prompt.
+Alongside the Graph API permissions, the setup script grants read-only Exchange Online and
+Microsoft Purview management roles to the app's service principal. These are RBAC role
+assignments (least-privilege, read-only) — they are **not** OAuth scopes, so they do not
+trigger a Graph admin-consent prompt. The two Exchange Online roles are assigned with
+`New-ManagementRoleAssignment` in the Exchange Online session; the retention role is granted
+via a **Security & Compliance role group** (see the note under its table row) because that
+role exists only in the Security & Compliance role store.
 
 | Role | Required For |
 |------|-------------|
-| View-Only Configuration | Defender for Office 365 (MDO) policy rules — Safe Links / Safe Attachments / anti-phishing coverage |
-| View-Only Recipients | `Get-EXOMailbox` — mailbox type (User/Shared/Room/Equipment), Litigation Hold, and archive status |
-| View-Only Retention Management | `Get-RetentionCompliancePolicy` — Microsoft Purview retention-policy visibility. Retention is the third Purview signal (with DLP and sensitivity labels) behind the Business Premium Purview reclaim assessment and the E5 compliance-utilization summary. **New in this release; existing app registrations must re-run the setup script to add this role.** Unlike a new Graph permission, this needs **no OAuth re-consent** — it is an RBAC role assignment, and the re-run is idempotent (roles already assigned are skipped, so only the missing retention grant is added). Without it, the retention fetch fails, retention reads as permanently unmeasured, and the retention-dependent assessments simply keep their existing hedged "could not be measured" wording — no scenario is skipped |
+| View-Only Configuration | Defender for Office 365 (MDO) policy rules — Safe Links / Safe Attachments / anti-phishing coverage. Assigned with `New-ManagementRoleAssignment` in the Exchange Online session |
+| View-Only Recipients | `Get-EXOMailbox` — mailbox type (User/Shared/Room/Equipment), Litigation Hold, and archive status. Assigned with `New-ManagementRoleAssignment` in the Exchange Online session |
+| View-Only Retention Management | `Get-RetentionCompliancePolicy` — Microsoft Purview retention-policy visibility. Retention is the third Purview signal (with DLP and sensitivity labels) behind the Business Premium Purview reclaim assessment and the E5 compliance-utilization summary. This role exists **only in the Security & Compliance role store**, not Exchange Online's, so the setup script grants it through a Security & Compliance PowerShell (`Connect-IPPSSession`) session: it ensures the app has a service principal in that store, then creates a role group (`M365-LOA Retention Readers`) carrying the role with the app as a member. **Existing app registrations must re-run the setup script to add this role.** Like the Exchange roles, this needs **no OAuth re-consent** — it is an RBAC role-group assignment, and the re-run stays idempotent (an already-granted role group is left in place, only a missing one is created). Without it, the retention fetch fails, retention reads as permanently unmeasured, and the retention-dependent assessments simply keep their existing hedged "could not be measured" wording — no scenario is skipped |
 
 ## Setup
 
@@ -607,7 +610,30 @@ App registration\
 
 ## Version
 
-Current: **v0.9.72**
+Current: **v0.9.73**
+
+### v0.9.73 — Retention-policy role grant corrected
+
+- The retention-policy read access introduced in v0.9.72 could not be granted the way that
+  release attempted it. The **View-Only Retention Management** role exists only in the
+  Microsoft Purview / Security & Compliance role store, not in Exchange Online's, so
+  assigning it inside the Exchange Online session failed on a real tenant with "the role
+  can't be found". The setup script now grants it the documented way instead: in a Security
+  & Compliance PowerShell (`Connect-IPPSSession`) session it ensures the app has a service
+  principal in that store, then creates a **role group** (`M365-LOA Retention Readers`) that
+  carries the role with the app as a member. This was found and verified end-to-end on a
+  live tenant.
+- The two pre-existing Exchange Online roles (View-Only Configuration, View-Only Recipients)
+  are unchanged — they exist in both role stores, so their Exchange Online assignment path is
+  untouched.
+- Nothing else changes for existing customers: re-running the setup script adds the missing
+  retention grant, the re-run stays idempotent (an already-granted role group is left in
+  place), and no OAuth re-consent is needed. The customer package's App-Registration-Details
+  file now reports the retention role's grant state the same three-state way as the other
+  roles (granted / not granted this run / not verified this run), and its manual-remediation
+  hint shows the Security & Compliance role-group commands rather than the Exchange one-liner
+  that could not succeed. The collection code, savings math, and assessment wording are all
+  unchanged.
 
 ### v0.9.72 — Direct Routing telephony evidence, retention-policy visibility, and Copilot Chat wording
 
@@ -629,11 +655,12 @@ Current: **v0.9.72**
   is the third Purview signal (with DLP and sensitivity labels) behind the Business Premium
   Purview reclaim assessment and the E5 compliance-utilization summary; without it that
   signal always read as unmeasured, holding those assessments to hedged "could not be
-  measured" wording. Because this is an Exchange/Purview RBAC role assignment rather than a
-  Graph permission, existing customers only need to re-run the setup script to add it — the
-  re-run is idempotent (roles already assigned are skipped) and needs no OAuth re-consent.
-  The collection code, savings math, and assessment wording are otherwise unchanged; the
-  role simply lets the already-written retention check succeed.
+  measured" wording. Because this is an RBAC role assignment rather than a Graph permission,
+  existing customers only need to re-run the setup script to add it — the re-run is
+  idempotent and needs no OAuth re-consent. The collection code, savings math, and
+  assessment wording are otherwise unchanged; the role simply lets the already-written
+  retention check succeed. (The grant mechanism this release used was corrected in v0.9.73 —
+  see below.)
 - The no-activity assessment no longer states that Copilot Chat usage is invisible to the
   reports: the Copilot usage report already measures Chat activity — including the web
   Copilot Chat surface — so that blanket caveat is gone. The assessment now cross-checks the
