@@ -613,6 +613,20 @@ Current: **v0.9.68**
   Business-family downgrade checks recognize the same license spelling, so its
   holders are consistently excluded from those downgrade suggestions.
 
+### v0.9.67 — Windows 10/11 Enterprise E5 (Original) priced and virtualization-aware
+
+- The `WIN_ENT_E5` license now has its confirmed CSP price (€14.59/month) —
+  its detection coverage was added in v0.9.65 but stayed silent behind the
+  price guard until a verified price was available.
+- The assessment for this license is deliberately cautious: Windows
+  Enterprise E5's product terms grant virtualization use rights (Virtual
+  Desktop Access, Azure Virtual Desktop, local virtual instances), so a
+  holder with zero Windows activations may be a correctly-working virtual
+  desktop user rather than waste — the card presents the potential yearly
+  amount as a conditional figure and asks to verify the virtual-desktop
+  dependency first, matching how the VDA-channel Windows licenses are
+  already treated.
+
 ### v0.9.66 — Honest data-provenance wording; one source of truth for shared checks
 
 - Assessments that reference the PSTN call log now distinguish "collected but
