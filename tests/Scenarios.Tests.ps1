@@ -8685,7 +8685,7 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results[0].Text | Should -Match '2 GB'
     }
 
-    It 'Hedges to Review/Savings=0 when SharePoint activity is present (view-only F-series apps)' {
+    It 'Hedges to Review/Savings=0 when SharePoint activity is present (F3 Kiosk-tier storage rationale, not the false view-only claim)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('STANDARDPACK')
         $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500; $ctx.SPTotal = 8
@@ -8693,7 +8693,11 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results.Count | Should -Be 1
         $results[0].Confidence | Should -Be 'Review'
         $results[0].Savings | Should -Be 0
-        $results[0].Text | Should -Match 'view-only'
+        # F3 web/mobile apps DO support editing (Learn) -- the rationale is Kiosk-tier storage,
+        # not a (false) view-only limitation.
+        $results[0].Text | Should -Match 'Kiosk-tier'
+        $results[0].Text | Should -Match 'do support editing'
+        $results[0].Text | Should -Not -Match 'view-only'
     }
 
     It 'Demotes the savings-bearing downgrade to Review/Savings=0 with the cause-neutral note when ExoConnected is false (EXO-unverified: HasArchiveMailbox/IsLitigationHold read false)' {

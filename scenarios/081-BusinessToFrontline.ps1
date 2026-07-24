@@ -118,12 +118,16 @@
         if ($ctx.ODTotal -gt 0)    { [void]$activityParts.Add("$($ctx.ODTotal) OneDrive actions") }
         $activityNote = if ($activityParts.Count -gt 0) { " Activity in the last $rpDays days: $($activityParts -join ', ')." } else { "" }
 
-        # -- SharePoint-activity hedge (F3 path only; F1 requires SPTotal=0). F3/F1 web apps are
-        #    view-only, so real SharePoint editing cannot be explained by them: demote to
-        #    Review/Savings=0, keep the figure as advisory context (mirrors 265:70-72). --
+        # -- SharePoint-activity hedge (F3 path only; F1 requires SPTotal=0). F3 web and mobile
+        #    apps DO support editing (Microsoft Learn: F3 users have full access to Microsoft 365
+        #    for the web and mobile apps; only F1 is read-only), so "view-only" is NOT the correct
+        #    rationale here. F3's SharePoint/OneDrive are Kiosk-tier (no personal site, no site
+        #    mailbox, 2 GB OneDrive cap), so a user with real SharePoint activity may depend on
+        #    capabilities the Frontline plan does not carry -- demote to Review/Savings=0 and keep
+        #    the figure as advisory context (mirrors 265:70-72). --
         if (-not $isF1 -and $ctx.SPTotal -gt 0) {
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) candidate.$activityNote The $($ctx.SPTotal) SharePoint actions in the period suggest the user is working with content -- Frontline web apps are view-only and cannot edit files, so review that activity before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) candidate.$activityNote The $($ctx.SPTotal) SharePoint actions in the period suggest the user is working with content. Frontline (F3) web and mobile apps do support editing, but F3 provides only Kiosk-tier SharePoint and OneDrive (no personal site, no site mailbox, 2 GB OneDrive cap), so the user may rely on capabilities the Frontline plan does not carry -- review that activity before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
             return $rec
