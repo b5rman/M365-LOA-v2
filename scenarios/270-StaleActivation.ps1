@@ -32,7 +32,7 @@
             $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
             $priorResults.ContainsKey('FRONTLINE_BLOCKED')) { return $null }
 
-        $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
+        $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         # Normalize semicolon-joined platform list to natural English so multi-platform
         # activations read as "Android and Windows" rather than the ambiguous "Android; Windows".
         $_platforms = @($ctx.ActivatedPlatforms -split '\s*;\s*' | Where-Object { $_ })
@@ -59,7 +59,7 @@
         if ($ctx.SignInDataLoaded -and $ctx.LastSignIn) { $saParts += "last interactive sign-in $($ctx.DaysSinceSignIn) days ago" }
         $saContrastNote = if ($saParts.Count -gt 0) { " The user remains active elsewhere ($($saParts -join ', ')), which points to stale device activations rather than an unused account." } else { "" }
         $rec = [Recommendation]::new()
-        $rec.Text = "Has M365 Apps activated on $platformLabel but shows zero app usage in $reportPeriod. The activations may be on devices no longer in active use.$saContrastNote Desktop app access may be worth reviewing for this user. Annual license cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+        $rec.Text = "Has M365 Apps activated on $platformLabel but shows zero app usage in the last $rpDays days. The activations may be on devices no longer in active use.$saContrastNote Desktop app access may be worth reviewing for this user. Annual license cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
         $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

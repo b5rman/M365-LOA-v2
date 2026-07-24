@@ -2183,6 +2183,7 @@ Describe 'Scenario evaluation -- 095-Shelfware' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario095) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -BeGreaterThan 0
         $results[0].Tag | Should -Be 'INACTIVE_ADDON'
+        $results[0].Text | Should -Not -Match 'in D\d+' -Because 'run-review item I: the raw -ReportPeriod token must not leak into customer text'
     }
 
     Context 'Batch 4b BUG 1 -- Visio/Project confidence demotion when only activation-absence proves shelfware' {
@@ -3862,6 +3863,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
         $rec.Text | Should -Match '\(email activity\)'
         $rec.Text | Should -Match '0 emails sent, 5 received'
         $rec.Text | Should -Not -Match 'genuinely never signed in'
+        $rec.Text | Should -Not -Match 'in D\d+' -Because 'run-review item I: the raw -ReportPeriod token must not leak into customer text'
         $rec.Confidence | Should -Be 'Review'
     }
 
@@ -13097,6 +13099,7 @@ Describe 'Batch 2 -- 220-VisioSeeded canonical VisioSeededSuites + suppression g
             $rec.Savings | Should -BeGreaterThan 0
             $rec.Text | Should -Match 'not measured by the reports this tool collects'
             $rec.Text | Should -Match 'OneDrive'
+            $rec.Text | Should -Not -Match 'in D\d+' -Because 'run-review item I: the raw -ReportPeriod token must not leak into customer text'
         }
     }
 }
@@ -13591,6 +13594,19 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $results[0].Tag | Should -Be 'TEAMS_UNBUNDLING'
         $results[0].Savings | Should -BeGreaterThan 0
         $results[0].Text | Should -Match 'Office 365 E1 \(no Teams\)'
+    }
+
+    It 'Renders the report window as "the last N days", never the raw D-token (run-review item I)' {
+        # Item I: the raw -ReportPeriod token (e.g. "D90") must not leak into customer
+        # text -- the 20260724 run rendered "shows 0 Teams activity in D90" on every card.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'in the last 90 days'
+        $results[0].Text | Should -Not -Match 'in D\d+'
     }
 
     It 'Fires TEAMS_UNBUNDLING for SPE_F1 (Microsoft 365 F3) with zero Teams activity' {
@@ -15933,11 +15949,13 @@ Describe 'Scenario evaluation -- 272-ExternalSharingReview' {
             $rec.Confidence | Should -Be 'Review'
             $rec.Savings    | Should -Be 0
             $rec.Text       | Should -Match '30 files'
-            $rec.Text       | Should -Match 'D90'
+            # run-review item I: the window renders as "the last N days", never the raw D-token.
+            $rec.Text       | Should -Match 'in the last 90 days'
+            $rec.Text       | Should -Not -Match 'in D\d+'
             $rec.Text       | Should -Match 'lacks advanced compliance coverage'
         }
 
-        It 'Falls back to D90 when tenant.ReportPeriod is absent' {
+        It 'Falls back to the 90-day default window when tenant.ReportPeriod is absent' {
             $ctx = New-ExternalSharingContext -OdShared 20 -SpShared 10
             $tenantNoReportPeriod = @{
                 SkuData              = $script:minimalSkuData
@@ -15950,7 +15968,8 @@ Describe 'Scenario evaluation -- 272-ExternalSharingReview' {
             $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $tenantNoReportPeriod
             $rec = $results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match 'D90'
+            $rec.Text | Should -Match 'in the last 90 days'
+            $rec.Text | Should -Not -Match 'in D\d+'
         }
     }
 }
@@ -17664,6 +17683,7 @@ Describe 'PR5 -- 105-TeamsPhone CALLING_PLAN_SHELFWARE becomes PSTN-aware' {
         $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Teams calls'
+        $rec.Text | Should -Not -Match 'in D\d+' -Because 'run-review item I: the raw -ReportPeriod token must not leak into the fallback-basis customer text'
     }
 
     Context 'RC2 (finding #37) -- fallback basis demotes to Review with a proxy-limitation caveat' {
@@ -18645,6 +18665,7 @@ Describe 'Review 2026-07 -- 270-StaleActivation additional coverage' {
         $rec = $results | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -BeLike '*Windows, Mac, and iOS*'
+        $rec.Text | Should -Not -Match 'in D\d+' -Because 'run-review item I: the raw -ReportPeriod token must not leak into customer text'
     }
 }
 

@@ -30,7 +30,7 @@
 
         $expensiveStandalone = $tenant.SkuData.ExpensiveStandalone
         $results = [System.Collections.Generic.List[Recommendation]]::new()
-        $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
+        $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         # The Visio/Project branch decides shelfware purely from the activations lookup. When
         # the activations report failed to download (ActivationsData token withheld), that
         # lookup is empty -- indistinguishable from "no activation" -- so booking full
@@ -78,10 +78,10 @@
                     $rec = [Recommendation]::new()
                     $rec.Tier = 2
                     if ($hasAttendeeActivity) {
-                        $rec.Text = "Add-on license assigned but $mtgNote in $reportPeriod. Premium features are largely organizer-driven, though some (live-translated captions, personalized timeline markers) are available to attendees.$swActNote Attendee-level usage cannot be confirmed with the reports this tool collects -- verify before removing. Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                        $rec.Text = "Add-on license assigned but $mtgNote in the last $rpDays days. Premium features are largely organizer-driven, though some (live-translated captions, personalized timeline markers) are available to attendees.$swActNote Attendee-level usage cannot be confirmed with the reports this tool collects -- verify before removing. Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                         $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
                     } else {
-                        $rec.Text = "Add-on license assigned but $mtgNote in $reportPeriod. Premium features are organizer-driven.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                        $rec.Text = "Add-on license assigned but $mtgNote in the last $rpDays days. Premium features are organizer-driven.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                         $rec.Savings = $shelfCost; $rec.Confidence = 'High'
                     }
                     $rec.Tag = 'INACTIVE_ADDON'
