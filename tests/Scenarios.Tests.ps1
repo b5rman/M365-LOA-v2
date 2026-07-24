@@ -22459,6 +22459,77 @@ Describe 'Item 1 -- 105-TeamsPhone route-hedge preamble collapse on authoritativ
         $rec.Tier | Should -Be 2
         $rec.Confidence | Should -Be 'Review'
     }
+
+    It 'Branch B (CP/OC/TPM calls present -- usage demonstrably present): collapses the stale hedge, keeps the presence note, money unchanged' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 7 } }
+        $tenant.PstnWindowDays = 90
+        $results = Invoke-Scenarios -Scenarios @($script:g105s) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'PSTN route check: 7 PSTN call records for this user in the last 90 days'
+        $rec.Text | Should -Match 'PSTN usage is demonstrably present'
+        $rec.Text | Should -Match 'no Microsoft Calling Plan detected'
+        $rec.Text | Should -Not -Match 'If no PSTN route is configured, review with the Teams administrator'
+        $rec.Text | Should -Not -Match 'If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid'
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'Branch D1 (both-zero, DR loaded-but-truncated): keeps the full "ask the Teams administrator" hedge preamble, money unchanged' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnWindowDays = 30
+        $tenant.PstnDirectRoutingLoaded = $true
+        $tenant.PstnDirectRoutingComplete = $false
+        $results = Invoke-Scenarios -Scenarios @($script:g105s) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'collected but truncated'
+        $rec.Text | Should -Match 'If no PSTN route is configured, review with the Teams administrator'
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'Branch D2 (both-zero, DR never loaded): keeps the full "ask the Teams administrator" hedge preamble, money unchanged' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnWindowDays = 30
+        # PstnDirectRoutingLoaded intentionally absent
+        $results = Invoke-Scenarios -Scenarios @($script:g105s) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Direct Routing calls are not captured by this log'
+        $rec.Text | Should -Match 'If no PSTN route is configured, review with the Teams administrator'
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'Branch E (PstnData unavailable -- no route note): keeps the full "ask the Teams administrator" hedge preamble, money unchanged' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext   # default fixture: no 'PstnData' in AvailableData
+        $results = Invoke-Scenarios -Scenarios @($script:g105s) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'PSTN route check:'
+        $rec.Text | Should -Match 'If no PSTN route is configured, review with the Teams administrator'
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Review'
+    }
 }
 
 # ============================================================

@@ -123,6 +123,7 @@
                         "Direct Routing calls are logged separately and are not counted here"
                     }
                     $tpRouteNote = " PSTN route check: $tpCpCount PSTN call record$(if ($tpCpCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days -- PSTN usage is demonstrably present. Note this log aggregates Calling Plan, Operator Connect, and Teams Phone Mobile calls plus Audio Conferencing dial-in/out (conferencing rows alone do not prove a phone route is configured); $tpDrTail."
+                    $tpRouteAuthoritative = $true
                 } elseif ($tpComplete) {
                     if ($tpDrLoaded -and $tpDrComplete) {
                         $tpRouteNote = " PSTN route check: 0 PSTN call records and 0 Direct Routing call records for this user in the last $tpWindow days -- neither Microsoft's PSTN call log (Calling Plan / Operator Connect / Teams Phone Mobile) nor the Direct Routing call log shows any usage, so there is no evidence a PSTN route is in use."
