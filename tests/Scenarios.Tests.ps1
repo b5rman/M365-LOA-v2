@@ -3069,16 +3069,26 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
         $rec.Text | Should -Match 'Business Basic EEA \(no Teams\)'
     }
 
-    It 'RC4: an unpriced no-Teams Business Standard variant surfaces BIZ_BASIC_REVIEW (Review/0), not a garbage delta' {
+    It 'RC4 rebaselined (item 6, sanctioned): priced no-Teams Business Standard now surfaces a real BIZ_DOWNGRADE, not the (now-unreachable) BIZ_BASIC_REVIEW price-guard' {
+        # SANCTIONED REBASELINE (item 6 pricing). All three BusinessStandardNoTeamsSkus spellings
+        # AND the fixed no-Teams Business Basic target (Microsoft_365_Business_Basic_EEA_(no_Teams))
+        # are priced as of this commit, so 145's BIZ_BASIC_REVIEW price-guard (stdPrice<=0 -or
+        # basicPrice<=0) is no longer reachable for the no-Teams Business Standard population -- the
+        # real Standard->Basic delta fires instead. The price-guard branch is kept as a defensive
+        # guard (reachable again if a future no-Teams variant lands unpriced). Savings pinned via
+        # live Get-SkuMonthlyPrice (PR #62 convention -- recomputes on the next price sweep).
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('Microsoft_365_Business_Standard_EEA_(no_Teams)')
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
         $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $results = Invoke-Scenarios -Scenarios @($script:scenario145) -Context $ctx -TenantContext $script:tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' }
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -Be 0
-        $rec.Confidence | Should -Be 'Review'
+        $std   = Get-SkuMonthlyPrice 'Microsoft_365_Business_Standard_EEA_(no_Teams)'
+        $basic = Get-SkuMonthlyPrice 'Microsoft_365_Business_Basic_EEA_(no_Teams)'
+        $rec.Savings | Should -Be ([math]::Round(($std - $basic) * 12, 2))
+        $rec.Confidence | Should -Be 'Medium'
+        ($results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' }) | Should -BeNullOrEmpty
     }
 
     It 'RC4 byte-stability: with-Teams M365 Business Standard still targets with-Teams Business Basic' {
@@ -3190,22 +3200,25 @@ Describe 'RC6 -- 145-BusinessDowngrade "(no desktop)" scoped to Office apps only
         $rec.Text | Should -Not -Match 'Teams desktop'
     }
 
-    It 'ord 52 CodeRabbit fix: no-Teams target SKU never claims Teams desktop is unaffected -- warns it is NOT included instead' {
-        # A no-Teams Business Standard holder downgrades to the no-Teams Business Basic
-        # variant, which does NOT bundle Teams. Claiming "Teams desktop is unaffected --
-        # Business Basic still includes it" here would mislead an admin into removing a
-        # Teams-desktop user's Teams entitlement without realizing it.
+    It 'ord 52 rebaselined (item 6): no-Teams Business Standard now fires BIZ_DOWNGRADE and STILL never claims Teams desktop is unaffected -- warns it is NOT included' {
+        # SANCTIONED REBASELINE (item 6 pricing). The RC6 ord-52 / CodeRabbit wording guard is
+        # unchanged in intent; it migrates from the (now-unreachable, all-spellings-priced)
+        # BIZ_BASIC_REVIEW price-guard branch onto the now-live BIZ_DOWNGRADE branch, where the
+        # identical $teamsDesktopNote guard lives. A no-Teams Business Standard holder downgrades to
+        # the no-Teams Business Basic variant, which does NOT bundle Teams -- claiming "Teams desktop
+        # is unaffected" would mislead an admin into removing a Teams-desktop user's Teams entitlement.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('Microsoft_365_Business_Standard_EEA_(no_Teams)')
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
         $ctx.TeamsUsesDesktop = $true
         $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $results = Invoke-Scenarios -Scenarios @($script:scenario145b) -Context $ctx -TenantContext $script:tenant145b
-        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' }
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'no desktop Office app usage'
         $rec.Text | Should -Not -Match 'unaffected'
         $rec.Text | Should -Match 'verify'
+        $rec.Text | Should -Match 'does NOT include Teams'
     }
 }
 
@@ -8695,15 +8708,23 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
         $rec.Text | Should -Not -Match 'no Teams'
     }
 
-    It 'RC4: an EEA no-Teams Office 365 E3 holder gets a Review price-guard naming the no-Teams E5 target (never advises reintroducing Teams)' {
+    It 'RC4 rebaselined (item 6): priced no-Teams O365 E3 + PBI Pro yields a real E5_CONSOLIDATION vs the priced no-Teams E5 target (price-guard no longer reachable), still never reintroducing Teams' {
+        # SANCTIONED REBASELINE (item 6 pricing). The no-Teams Office 365 E5 target
+        # (Office_365_w/o_Teams_Bundle_E5) is now priced, so 085's price-guard (baseCost<=0 -or
+        # e5Cost<=0) no longer fires for this held base -- the real same-family comparison runs.
+        # base + PBI Pro (31.89) < E5 target (35.71) => not cheaper => E5_CONSOLIDATION (Savings 0),
+        # and the else branch sets Confidence High (was Review only on the price-guard path). The
+        # no-Teams E5 target is still the one named -- the advice never points at a with-Teams suite.
+        # Price-guard branch retained as a defensive guard.
         $ctx = New-BaseUserContext
-        $ctx.SkuList = @('O365_w/o_Teams_Bundle_E3', 'POWER_BI_PRO')   # priced base, but the no-Teams O365 E5 target is unpriced
+        $ctx.SkuList = @('O365_w/o_Teams_Bundle_E3', 'POWER_BI_PRO')
         $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
         $rec = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be 0
-        $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'not in the price catalogue'
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -Match 'not in the price catalogue'
+        $rec.Text | Should -Match 'not cheaper'
         $rec.Text | Should -Match 'Office 365 E5 EEA \(no Teams\)'   # correct no-Teams variant named
     }
 
@@ -8823,36 +8844,40 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
     }
 
     Context 'Cubic (PR #83 round 2, Finding 4) -- price-guard opening only claims what the target actually absorbs' {
-        It 'Absorbed-addon branch: opening names only the absorbed set, not an uncovered survivor named separately in $uncoveredNote' {
+        It 'Absorbed-addon branch rebaselined (item 6): live E5_CONSOLIDATION opening names only the absorbed set, uncovered survivor named separately in $uncoveredNote' {
+            # SANCTIONED REBASELINE (item 6 pricing). Pre-commit the unpriced base drove the
+            # E5_CONSOLIDATION price-guard branch; that branch is now unreachable for this O365-family
+            # no-Teams population (base Office_365_E3_(no_Teams) AND target Office_365_w/o_Teams_Bundle_E5
+            # both priced as of this commit). The SAME opening-attribution invariant -- opening names
+            # only $absorbedAddons, the uncovered survivor is named only in $uncoveredNote -- holds on
+            # the real delta<=0 E5_CONSOLIDATION branch, so the guard migrates onto it. MCOEV is
+            # absorbed by the target's SuiteIncludes; Microsoft_365_Copilot is not (uncovered survivor).
             $ctx = New-BaseUserContext
-            # Office_365_E3_(no_Teams) is unpriced -> price-guard fires. MCOEV is covered by
-            # Office_365_w/o_Teams_Bundle_E5's SuiteIncludes (absorbed); Microsoft_365_Copilot is
-            # not (uncovered survivor, named only in $uncoveredNote).
             $ctx.SkuList = @('Office_365_E3_(no_Teams)', 'MCOEV', 'Microsoft_365_Copilot')
             $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
             $rec = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match 'that a same-family Office 365 E5 EEA \(no Teams\) would absorb'
+            $rec.Text | Should -Match 'already bundles'
             $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV')))
             $rec.Text | Should -Match 'Not absorbed by'
             $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot')))
             $opening = $rec.Text.Substring(0, $rec.Text.IndexOf(' Not absorbed by'))
-            $opening | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot'))) -Because 'the opening must attribute only the absorbed set to the target, not the uncovered survivor named in $uncoveredNote (the old wording attributed ALL paid add-ons to the target, contradicting $uncoveredNote in the same card)'
+            $opening | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot'))) -Because 'the opening must attribute only the absorbed set to the target, not the uncovered survivor named in $uncoveredNote'
         }
 
-        It 'Non-absorbing branch (O365-family target absorbs nothing): neutral opening makes no absorption claim' {
+        It 'Non-absorbing branch rebaselined (item 6): a priced O365-family no-Teams E3 with only a non-absorbed add-on now correctly does NOT fire' {
+            # SANCTIONED REBASELINE (item 6 pricing). Pre-commit the unpriced base drove the
+            # E5_CONSOLIDATION non-absorbing price-guard branch (O365-family target absorbs nothing).
+            # With base Office_365_E3_(no_Teams) now priced, the price-guard is skipped and the
+            # O365-family no-absorption gate (isM365Family=$false AND absorbedAddons.Count -lt 1)
+            # returns null -- there is no honest same-family consolidation when the only paid add-on
+            # (AAD_PREMIUM_P2) is not carried by Office 365 E5. The non-absorbing price-guard OPENING
+            # wording is now unreachable for any priced population (no unpriced O365-family no-Teams
+            # E3 base/target remains); the branch is retained as a defensive guard.
             $ctx = New-BaseUserContext
-            # Office_365_E3_(no_Teams) is unpriced -> price-guard fires. AAD_PREMIUM_P2 is a paid
-            # e5AddOn NOT covered by Office_365_w/o_Teams_Bundle_E5's SuiteIncludes (M365SkuData.json
-            # line 715) -> absorbedAddons.Count -eq 0.
             $ctx.SkuList = @('Office_365_E3_(no_Teams)', 'AAD_PREMIUM_P2')
             $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
-            $rec = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }
-            $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Not -Match 'would absorb'
-            $rec.Text | Should -Not -Match 'typically consolidate' -Because 'the old contradictory phrasing must be gone'
-            $rec.Text | Should -Match 'whether a same-family consolidation is worthwhile could not be assessed'
-            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'AAD_PREMIUM_P2')))
+            ($results | Where-Object { $_.Tag -in @('E5_CONSOLIDATION', 'SUITE_INVERSION') }) | Should -BeNullOrEmpty
         }
     }
 
@@ -20564,17 +20589,24 @@ Describe 'Batch 3 -- already-held Business Basic in 145/271 (Item 12)' {
         $r.Text | Should -Not -Match 'seat is already assigned'
     }
 
-    It '145 carries the co-held note on the unpriced BIZ_BASIC_REVIEW path (cubic r2, G1 ordering)' {
+    It '145 rebaselined (item 6): co-held Basic note now rides the live BIZ_DOWNGRADE branch and DOES disclose the full Standard cost' {
+        # SANCTIONED REBASELINE (item 6 pricing). Pre-commit this pinned the BIZ_BASIC_REVIEW
+        # price-guard path, where $bdCoHeldCore appears WITHOUT the "would free the full Standard
+        # cost" clause (that clause lives only on the priced branch). With the no-Teams
+        # Standard/Basic pair now priced, the price-guard is unreachable for this population and the
+        # real BIZ_DOWNGRADE branch fires -- which carries BOTH the co-held "seat is already
+        # assigned" note AND the full-Standard-cost disclosure. The second assertion flips
+        # (Should -Not -Match -> Should -Match) accordingly.
         $ctx = New-BaseUserContext
         $noTeamsStdSku = 'Microsoft_365_Business_Standard_EEA_(no_Teams)'
         $ctx.SkuList = @($noTeamsStdSku, 'M365_BUSINESS_BASIC')
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
         $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $results = Invoke-Scenarios -Scenarios @($script:b3s145) -Context $ctx -TenantContext $script:b3t8
-        $r = $results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' } | Select-Object -First 1
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty
         $r.Text | Should -Match 'seat is already assigned'
-        $r.Text | Should -Not -Match 'would free the full Standard cost'
+        $r.Text | Should -Match 'would free the full Standard cost'
     }
 
     It '271 notes the already-assigned Basic seat on its right-size closing' {
