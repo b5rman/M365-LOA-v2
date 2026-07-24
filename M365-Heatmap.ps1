@@ -273,6 +273,11 @@ Write-Host "  Processing users..." -ForegroundColor Gray
 # Maps rec.Tag values from the 'All Tags' CSV column to friendly display names.
 Import-Module "$PSScriptRoot\modules\TagDisplay.psm1" -Force
 $_tagDisplayMap = (Get-LoaTagDisplay).DisplayMap
+# Route gate (PR A 2026-07-24, task A3, items 19a/23): bound here, ahead of the tile-build
+# loop at :713-728 that consumes it, next to the existing DisplayMap binding. A second
+# Get-LoaTagDisplay call exists later (:1156-area, feeds the JS route-choice badge) --
+# that one runs AFTER the tile build and is left untouched.
+$_tagRouteMap = (Get-LoaTagDisplay).RouteMap
 
 $userData = foreach ($r in $rows) {
     $cat  = $r.'Assessment Category'
@@ -710,21 +715,35 @@ $tileData = @($tileDefs | ForEach-Object {
     }
     $matched = @($primaryMatched) + @($secondaryMatched)
 
-    # Savings: only sum from primary matches (prevents double-counting across tiles)
+    # Savings: only sum from primary matches (prevents double-counting across tiles).
+    # Route gate (PR A 2026-07-24, items 19a/23): a row whose PRIMARY tag (first entry of
+    # All Tags, scenario-priority order) routes 'compliance' or 'info' in TagDisplay's
+    # RouteMap books no money of its own -- its row savings are co-fired findings' euros
+    # and must not render as this tile's savings (the Stale Sign-In EUR414 class).
+    # COPILOT_WATCHLIST carve-out: exec/.txt display it advisory-style (PR #31/#113
+    # precedent), so the tile keeps the figure but flags it advisory.
     $tileAmount = [decimal]0
+    $advAmount  = [decimal]0
     foreach ($m in $primaryMatched) {
-        $tileAmount += if ($m.'Estimated Annual Savings (EUR)') { Parse-Decimal $m.'Estimated Annual Savings (EUR)' } else { [decimal]0 }
+        $rowSav = if ($m.'Estimated Annual Savings (EUR)') { Parse-Decimal $m.'Estimated Annual Savings (EUR)' } else { [decimal]0 }
+        $firstTag = (("$($m.'All Tags')" -split ';')[0]).Trim()
+        $route = if ($firstTag -and $_tagRouteMap.ContainsKey($firstTag)) { $_tagRouteMap[$firstTag] } else { 'savings' }
+        if ($firstTag -eq 'COPILOT_WATCHLIST')  { $advAmount  += $rowSav }
+        elseif ($route -eq 'savings')            { $tileAmount += $rowSav }
+        # compliance/info-route primary rows: counted in users, suppressed from money
     }
 
     [PSCustomObject]@{
-        label   = $def.Label
-        desc    = $def.Desc
-        color   = $def.Color
-        key     = $def.CatKey
-        tags    = $defTags
-        users   = $matched.Count
-        savings = [math]::Round($tileAmount, 0)
-        tier    = if ($def.PSObject.Properties['Tier']) { $def.Tier } else { 2 }
+        label     = $def.Label
+        desc      = $def.Desc
+        color     = $def.Color
+        key       = $def.CatKey
+        tags      = $defTags
+        users     = $matched.Count
+        savings   = [math]::Round($tileAmount + $advAmount, 0)
+        advisory  = [bool]($advAmount -gt 0 -and $tileAmount -eq 0)
+        countOnly = [bool]($primaryMatched.Count -gt 0 -and $tileAmount -eq 0 -and $advAmount -eq 0)
+        tier      = if ($def.PSObject.Properties['Tier']) { $def.Tier } else { 2 }
     }
 })
 
@@ -743,14 +762,16 @@ foreach ($pr in $poolDataRows) {
     if ($w -gt 0) { $unassignedWaste += $w; $unassignedSKUs++ }
 }
 $poolTile = [PSCustomObject]@{
-    label   = 'Unassigned Licenses'
-    desc    = 'Licenses not assigned to any user'
-    color   = '#3ddad7'
-    key     = ''
-    tags    = @()
-    users   = $unassignedSKUs
-    savings = [math]::Round($unassignedWaste, 0)
-    tier    = 1
+    label     = 'Unassigned Licenses'
+    desc      = 'Licenses not assigned to any user'
+    color     = '#3ddad7'
+    key       = ''
+    tags      = @()
+    users     = $unassignedSKUs
+    savings   = [math]::Round($unassignedWaste, 0)
+    advisory  = $false
+    countOnly = $false
+    tier      = 1
 }
 $tileData = @($poolTile) + @($tileData)
 
@@ -1482,6 +1503,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
       <div class="label">Potential Annual Savings</div>
       <div class="value">&euro;$([string]::Format('{0:N0}', $kpiSavingsPot))/yr</div>
       <div class="sub">$kpiSavingsPct% of annual spend</div>
+      <div class="sub">= &euro;$([string]::Format('{0:N0}', [decimal]($kpiSavingsPot - $unassignedWaste))) per-user savings + &euro;$([string]::Format('{0:N0}', $unassignedWaste)) unassigned seats &mdash; tiles overlap by design; this headline never double-counts</div>
     </div>
 $(if ($kpiCompCost -gt 0) {
     "    <div class=`"kpi`" title=`"Cost to close compliance gaps (CA P1, MDO P1, PIM P2) for users covered by security policies but missing the required license entitlement.&#10;&#10;This figure is not additive with savings -- see the How It Works guide for details.`">
@@ -2635,7 +2657,11 @@ function renderDashboard() {
       <div class="dt-label">${escHtml(t.label)}</div>
       <div class="dt-desc">${escHtml(t.desc)}</div>
       <div class="dt-count" style="color:${hasData ? '#3ddad7' : 'var(--text-dim)'}">${t.users}</div>
-      <div class="dt-savings" style="color:${hasData ? '#3ddad7' : 'var(--text-dim)'}">${t.savings > 0 ? fmtEur(t.savings)+'/yr' : '\u2014'}</div>
+      <div class="dt-savings" style="color:${hasData ? '#3ddad7' : 'var(--text-dim)'}">${t.savings > 0
+        ? fmtEur(t.savings)+'/yr' + (t.advisory ? ' <span style="font-size:10px;color:var(--text-dim)" title="Advisory -- at-risk spend, not booked into subtotals">(advisory)</span>' : '')
+        : (t.countOnly
+            ? '<span title="Hygiene/compliance review -- these users&#39; savings are booked under their savings categories">\u2014</span>'
+            : '\u2014')}</div>
       <div class="dt-bar" style="background:${accent}"></div>
     </div>`;
   }).join('');
