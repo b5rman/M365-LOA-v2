@@ -301,7 +301,12 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $tagCount @('ADMIN_REVIEW')) (& $catSavings "Admin Review") ""
     & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $tagCount @('FORWARDING_MAILBOX')) (& $catSavings "Forwarding Mailbox") ""
     & $addRow "Tier 2" "Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)" (& $tagCount @('NON_HUMAN_ADDON')) (& $catSavings "Non-Human Add-On") ""
-    & $addRow "Tier 2" "Stale Sign-In (workload activity but no recent sign-in)" (& $tagCount @('STALE_SIGNIN')) (& $catSavings "Stale Sign-In") ""
+    # run-review item B (2026-07-24): STALE_SIGNIN is unconditionally Savings=0
+    # (040-Dormant.ps1 sets $rec.Savings = 0 on the card), so the $catSavings figure shown
+    # here was ALWAYS a co-fired secondary finding's euros (e.g. an idle add-on reclaim on a
+    # stale-primary row) -- never this tag's own money. Count-only, mirroring the Copilot
+    # Watchlist row (:436). The Tier-2 SUBTOTAL is computed independently and unchanged.
+    & $addRow "Tier 2" "Stale Sign-In (workload activity but no recent sign-in)" (& $tagCount @('STALE_SIGNIN')) "" ""
 
     # 'Compliance Gap' is excluded from the Tier 2 subtotal: it is a Tier 3 category
     # (compliance-cost focus) and any savings on those rows come from secondary recs --
@@ -1030,9 +1035,11 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Admin review (admin on paid productivity SKU)     : $E$($adminReviewSav.ToString('N2'))  ($adminReviewCount users)")
     [void]$sb.AppendLine("    Forwarding mailbox                                : $E$($forwardingSav.ToString('N2'))  ($forwardingCount users)")
     [void]$sb.AppendLine("    Non-human add-on (Copilot/Visio/PBI/Project)      : $E$($nonHumanAddonSav.ToString('N2'))  ($nonHumanAddonCount users)")
-    $staleSignInSav   = & $catSavings "Stale Sign-In"
+    # run-review item B (2026-07-24): count-only, mirrors the CSV row (:304-309).
+    # STALE_SIGNIN is unconditionally Savings=0, so any euro figure here was always a
+    # co-fired secondary finding's money. The Tier 2 Subtotal is computed independently.
     $staleSignInCount = & $catCount   "Stale Sign-In"
-    [void]$sb.AppendLine("    Stale Sign-In (workload activity, no recent SI)   : $E$($staleSignInSav.ToString('N2'))  ($staleSignInCount users)")
+    [void]$sb.AppendLine("    Stale Sign-In (workload activity, no recent SI)   : $staleSignInCount users (hygiene review -- no savings booked under this finding)")
     [void]$sb.AppendLine("    ----------------------------------------")
     [void]$sb.AppendLine("    Tier 2 Subtotal             : $E$($tier2Total.ToString('N2'))/yr  ($tier2Pct%)")
     [void]$sb.AppendLine("")

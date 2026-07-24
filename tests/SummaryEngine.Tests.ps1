@@ -180,6 +180,19 @@ Describe 'Build-ExecutiveSummary' {
         $appsRow.'Annual Amount (EUR)' | Should -Be 40 -Because 'only APPS_ARBITRAGE savings belong here'
     }
 
+    It 'Stale Sign-In exec row is count-only -- STALE_SIGNIN is unconditionally Savings=0, so any euro there is another finding''s money (run-review item B, PR #100 Watchlist precedent)' {
+        # One user whose PRIMARY category is 'Stale Sign-In' but who carries 116.52 of
+        # savings from a co-fired SECONDARY finding. The Stale Sign-In exec row must show
+        # the user count but NO euros -- STALE_SIGNIN itself never books savings.
+        $rows = @(
+            (New-MockUserRow -UPN 'stale@c.com' -AnnualCost 300 -Savings 116.52 -Category 'Stale Sign-In' -Tags 'STALE_SIGNIN;FORWARDING_MAILBOX')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $stale = $result | Where-Object { $_.Category -match '^Stale Sign-In' }
+        $stale.Users | Should -Be 1
+        $stale.'Annual Amount (EUR)' | Should -BeIn @('', $null) -Because 'STALE_SIGNIN is Savings=0; any euro here belongs to another finding'
+    }
+
     It 'Handles empty UserRows gracefully' {
         $rows = @(
             (New-MockUserRow -UPN 'only@c.com' -AnnualCost 0 -Category 'No Findings' -Licenses '[UNLICENSED]')
