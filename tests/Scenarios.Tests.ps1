@@ -20426,6 +20426,53 @@ Describe 'Batch 3 -- 140-SecurityGap exposure + RISK_CA cross-ref (Items 8+11b)'
         $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
         $rec.Text | Should -Not -Match 'standalone Entra ID P2 is not additionally needed'
     }
+
+    It 'SECURITY_GAP names the Defender Suite once and drops the duplicate prerequisite restatement when RISK_CA co-fired (plan B item 4 collapse)' {
+        $ctx = New-B3SecGapCtx
+        $ctx.MatchedScopedRiskPolicy = $true
+        $ctx.RiskPolicies = 'Sign-in risk policy'
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110b, $script:b3s140) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'RISK_CA_COMPLIANCE' }).Count | Should -Be 1 -Because 'the collapse test only proves anything when 110 actually fired first'
+        $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $rec | Should -Not -BeNullOrEmpty
+        # collapse: the Defender Suite for Business Premium is named exactly once
+        ([regex]::Matches($rec.Text, 'Microsoft Defender Suite for Business Premium')).Count | Should -Be 1
+        # "option (1)" cited exactly once (was twice)
+        ([regex]::Matches($rec.Text, 'option \(1\)')).Count | Should -Be 1
+        # the standalone Note's redundant prerequisite restatement is gone
+        $rec.Text | Should -Not -Match 'prerequisite for that upgrade path'
+        # the cross-ref no longer dangles off the dropped Note
+        $rec.Text | Should -Not -Match 'named above'
+        # net-new conclusion (the two pinned substrings) preserved verbatim
+        $rec.Text | Should -Match 'includes Entra ID P2'
+        $rec.Text | Should -Match 'standalone Entra ID P2 is not additionally needed'
+        # money-safety pin
+        $rec.Tier | Should -Be 3
+        $rec.Confidence | Should -Be 'Review'
+        $rec.ComplianceCost | Should -Be 0
+        $rec.Savings | Should -Be 0
+    }
+
+    It 'SECURITY_GAP drops the standalone Defender Suite Note when RISK_CA did not fire (plan B item 4 -- no E5 upsell tangent)' {
+        $ctx = New-B3SecGapCtx
+        $tenant = New-TestTenantContext
+        $results = Invoke-Scenarios -Scenarios @($script:b3s140) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $rec | Should -Not -BeNullOrEmpty
+        # the Defender Suite is an E5-grade product this card never offered here
+        $rec.Text | Should -Not -Match 'Microsoft Defender Suite for Business Premium'
+        $rec.Text | Should -Not -Match 'prerequisite for that upgrade path'
+        # both remedy halves (the actual options) survive unchanged
+        $rec.Text | Should -Match 'standalone Defender for Business'
+        $rec.Text | Should -Match 'MDO P1 for the email side'
+        $rec.Text | Should -Match 'endpoint only, not email'
+        # money-safety pin
+        $rec.Tier | Should -Be 3
+        $rec.Confidence | Should -Be 'Review'
+        $rec.ComplianceCost | Should -Be 0
+        $rec.Savings | Should -Be 0
+    }
 }
 
 Describe 'Batch 3 -- 270 activity contrast + 155 anchors/GB (Items 9+10)' {
