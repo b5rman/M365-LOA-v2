@@ -409,6 +409,103 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
     }
 }
 
+Describe 'Build-RemediationPlan savings-aware pick (Savings Breakdown)' {
+    # PR A item 16 (2026-07-24, run 20260724_215811): a tag can be savings-capable in
+    # general yet book 0 for THIS user -- teamssupportbe@/teamssupportde@ carry tags
+    # STALE_SIGNIN; FRONTLINE_DOWNGRADE; INACTIVE_ADDON; TEAMS_PHONE with Savings=27.72
+    # earned by INACTIVE_ADDON (Audio Conferencing), but the legacy first-non-hygiene
+    # pick took FRONTLINE_DOWNGRADE (a hedged Review that itself books 0), so the
+    # F-series package advertised money its own action cannot deliver. Column 98
+    # (Task A1) names which tag(s) actually earned the row's savings; when present,
+    # prefer the first mapped non-Hygiene tag that appears in that breakdown.
+    BeforeAll {
+        $script:actionDataA2 = Import-RemediationActions -Path $script:actionsPath
+        $script:cfgA2 = @{ HourlyRateEUR = [decimal]125 }
+    }
+
+    It 'routes money to the tag that earns it, not the first savings-capable tag' {
+        $rows = @([pscustomobject]@{
+            'User Principal Name' = 'teamsbe@x.com'; 'Display Name' = 'Teams BE'; 'Department' = ''
+            'License Friendly Names' = 'Office 365 E1; Microsoft 365 Audio Conferencing'
+            'Annual License Cost (EUR)' = '236.52'; 'Estimated Annual Savings (EUR)' = '27.72'
+            'Estimated Compliance Cost (EUR)' = '0'
+            'Assessment' = 'stale | frontline blocked | AC idle | phone'
+            'Assessment Category' = 'Stale Sign-In'
+            'All Tags' = 'STALE_SIGNIN; FRONTLINE_DOWNGRADE; INACTIVE_ADDON; TEAMS_PHONE'
+            'Savings Breakdown' = 'INACTIVE_ADDON=27.72'
+        })
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionDataA2 -Config $script:cfgA2
+        $all = @($plan.Phases | ForEach-Object { $_.Packages })
+        $fSeries = $all | Where-Object { $_.Tags -contains 'FRONTLINE_DOWNGRADE' }
+        $addOn   = $all | Where-Object { $_.Tags -contains 'INACTIVE_ADDON' }
+        $fSeries | Should -BeNullOrEmpty            # user must NOT land in the F-series package
+        $addOn | Should -Not -BeNullOrEmpty
+        $addOn.SavingsEUR | Should -Be 27.72
+        $addOn.Users[0].UPN | Should -Be 'teamsbe@x.com'
+    }
+
+    It 'falls back to legacy pick when Savings Breakdown column is absent' {
+        $rows = @([pscustomobject]@{
+            'User Principal Name' = 'legacy@x.com'; 'Display Name' = 'L'; 'Department' = ''
+            'License Friendly Names' = 'Office 365 E1'
+            'Annual License Cost (EUR)' = '104.40'; 'Estimated Annual Savings (EUR)' = '27.72'
+            'Estimated Compliance Cost (EUR)' = '0'; 'Assessment' = 'a | b'
+            'Assessment Category' = 'Frontline Downgrade'
+            'All Tags' = 'FRONTLINE_DOWNGRADE; INACTIVE_ADDON'
+        })
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionDataA2 -Config $script:cfgA2
+        $all = @($plan.Phases | ForEach-Object { $_.Packages })
+        ($all | Where-Object { $_.Tags -contains 'FRONTLINE_DOWNGRADE' }) | Should -Not -BeNullOrEmpty
+    }
+
+    It 'a malformed Savings Breakdown value does not throw and still books the money somewhere' {
+        # No '=', stray spaces, trailing ';' -- must not crash the whole run on one bad cell.
+        $rows = @([pscustomobject]@{
+            'User Principal Name' = 'malformed@x.com'; 'Display Name' = 'M'; 'Department' = ''
+            'Estimated Annual Savings (EUR)' = '50'; 'Estimated Compliance Cost (EUR)' = '0'
+            'All Tags' = 'FRONTLINE_DOWNGRADE; INACTIVE_ADDON'
+            'Savings Breakdown' = ' garbage ; INACTIVE_ADDON = 50 ; ; '
+        })
+        { $script:planA2c = Build-RemediationPlan -UserRows $rows -ActionData $script:actionDataA2 -Config $script:cfgA2 } | Should -Not -Throw
+        $sum = ($script:planA2c.Phases | ForEach-Object { $_.Packages } | Measure-Object -Property SavingsEUR -Sum).Sum
+        $sum | Should -Be 50
+    }
+
+    It 'a row whose breakdown names only Hygiene tags still falls back to a non-Hygiene mapped tag' {
+        # Breakdown says STALE_SIGNIN "earned" the money -- but STALE_SIGNIN is Hygiene
+        # (always books 0 by design), so trusting the breakdown literally would strand
+        # a paying user on a review tile. The earning-tag preference must still exclude
+        # Hygiene actions, exactly like the legacy non-hygiene-first fallback.
+        $rows = @([pscustomobject]@{
+            'User Principal Name' = 'hygieneonly@x.com'; 'Display Name' = 'H'; 'Department' = ''
+            'Estimated Annual Savings (EUR)' = '75'; 'Estimated Compliance Cost (EUR)' = '0'
+            'All Tags' = 'STALE_SIGNIN; FRONTLINE_DOWNGRADE'
+            'Savings Breakdown' = 'STALE_SIGNIN=75'
+        })
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionDataA2 -Config $script:cfgA2
+        $all = @($plan.Phases | ForEach-Object { $_.Packages })
+        $stale = $all | Where-Object { $_.Tags -contains 'STALE_SIGNIN' }
+        $frontline = $all | Where-Object { $_.Tags -contains 'FRONTLINE_DOWNGRADE' }
+        $stale | Should -BeNullOrEmpty
+        $frontline | Should -Not -BeNullOrEmpty
+        $frontline.SavingsEUR | Should -Be 75
+    }
+
+    It 'distinguishes an absent Savings Breakdown column from a present-but-empty one' {
+        # Present-but-empty must behave identically to absent (legacy pick), not throw
+        # or silently claim nobody -- the property guard checks BOTH existence and content.
+        $rows = @([pscustomobject]@{
+            'User Principal Name' = 'empty@x.com'; 'Display Name' = 'E'; 'Department' = ''
+            'Estimated Annual Savings (EUR)' = '30'; 'Estimated Compliance Cost (EUR)' = '0'
+            'All Tags' = 'FRONTLINE_DOWNGRADE; INACTIVE_ADDON'
+            'Savings Breakdown' = ''
+        })
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionDataA2 -Config $script:cfgA2
+        $all = @($plan.Phases | ForEach-Object { $_.Packages })
+        ($all | Where-Object { $_.Tags -contains 'FRONTLINE_DOWNGRADE' }).SavingsEUR | Should -Be 30
+    }
+}
+
 Describe 'Build-RemediationPlan -- unassigned pool package' {
     BeforeAll {
         $script:actionData2 = Import-RemediationActions -Path $script:actionsPath

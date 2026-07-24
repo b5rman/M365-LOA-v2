@@ -218,8 +218,26 @@ function Build-RemediationPlan {
         # is never diverted to Unplanned and reconciliation stays exact. Zero-savings
         # users keep grouping under their first mapped tag (hygiene grouping is fine).
         $savMapped = @($tags | Where-Object { $savActions.Contains($_) })
+        # PR A item 16 (2026-07-24): a tag can be savings-capable in general yet book 0
+        # for THIS user (e.g. a hedged Review FRONTLINE_DOWNGRADE next to a real
+        # INACTIVE_ADDON reclaim) -- the package then advertises money its action cannot
+        # deliver. When the row carries the Savings Breakdown column (col 98), prefer the
+        # first mapped non-hygiene tag that ACTUALLY books money; legacy rows keep the
+        # PR #59-era pick unchanged.
+        $earningTags = $null
+        if ($row.PSObject.Properties['Savings Breakdown'] -and "$($row.'Savings Breakdown')".Trim()) {
+            $earningTags = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($pair in ("$($row.'Savings Breakdown')" -split ';')) {
+                $tagName = ($pair -split '=')[0].Trim()
+                if ($tagName) { [void]$earningTags.Add($tagName) }
+            }
+        }
         if ($savings -gt 0) {
-            $savTag = $savMapped | Where-Object { -not $hygieneActions.Contains($_) } | Select-Object -First 1
+            $savTag = $null
+            if ($null -ne $earningTags) {
+                $savTag = $savMapped | Where-Object { -not $hygieneActions.Contains($_) -and $earningTags.Contains($_) } | Select-Object -First 1
+            }
+            if (-not $savTag) { $savTag = $savMapped | Where-Object { -not $hygieneActions.Contains($_) } | Select-Object -First 1 }
             if (-not $savTag) { $savTag = $savMapped | Select-Object -First 1 }
         } else {
             $savTag = $savMapped | Select-Object -First 1
