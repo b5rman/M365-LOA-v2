@@ -724,12 +724,27 @@ $tileData = @($tileDefs | ForEach-Object {
     # precedent), so the tile keeps the figure but flags it advisory.
     $tileAmount = [decimal]0
     $advAmount  = [decimal]0
+    # Fix wave 1: track what the route gate actually withheld, separately from what was
+    # never any money to begin with -- the old countOnly formula (tileAmount -eq 0 -and
+    # advAmount -eq 0) could not tell those apart, and mislabeled a genuinely-zero
+    # savings-route tile (e.g. Frontline Downgrade netting to 0 on a given run) with the
+    # "Hygiene/compliance review" tooltip, which is false for that population.
+    $suppressedAmount = [decimal]0
     foreach ($m in $primaryMatched) {
         $rowSav = if ($m.'Estimated Annual Savings (EUR)') { Parse-Decimal $m.'Estimated Annual Savings (EUR)' } else { [decimal]0 }
+        # NOTE (fix wave 1, comment-only): 'All Tags'[0] is a proxy for the primary tag --
+        # it holds on current data (OutputWriter emits tags in scenario-priority order, and
+        # the primary category is the lowest-Priority fired scenario), but 030-NeverSignedIn's
+        # ONBOARDING_WATCH is emitted at Priority 9999 while sitting at file position 030, so
+        # it can appear FIRST in 'All Tags' without being the primary category -- and 32 of 66
+        # scenarios carry no ONBOARDING_WATCH deference. Column 98 'Savings Breakdown' (added
+        # earlier in this same PR) is the precise per-tag signal that would replace this proxy
+        # once audit CSVs carry it. Not changed here -- comment only.
         $firstTag = (("$($m.'All Tags')" -split ';')[0]).Trim()
         $route = if ($firstTag -and $_tagRouteMap.ContainsKey($firstTag)) { $_tagRouteMap[$firstTag] } else { 'savings' }
         if ($firstTag -eq 'COPILOT_WATCHLIST')  { $advAmount  += $rowSav }
         elseif ($route -eq 'savings')            { $tileAmount += $rowSav }
+        else                                      { $suppressedAmount += $rowSav }
         # compliance/info-route primary rows: counted in users, suppressed from money
     }
 
@@ -742,7 +757,7 @@ $tileData = @($tileDefs | ForEach-Object {
         users     = $matched.Count
         savings   = [math]::Round($tileAmount + $advAmount, 0)
         advisory  = [bool]($advAmount -gt 0 -and $tileAmount -eq 0)
-        countOnly = [bool]($primaryMatched.Count -gt 0 -and $tileAmount -eq 0 -and $advAmount -eq 0)
+        countOnly = [bool]($suppressedAmount -gt 0 -and $tileAmount -eq 0 -and $advAmount -eq 0)
         tier      = if ($def.PSObject.Properties['Tier']) { $def.Tier } else { 2 }
     }
 })
@@ -857,6 +872,16 @@ $kpiTotalSpendWithPool = $kpiTotalSpend
 $kpiSavingsPct = if ($kpiTotalSpendWithPool -gt 0) { [math]::Round($kpiSavingsPot / $kpiTotalSpendWithPool * 100, 1) } else { 0 }
 $kpiCompCost  = [decimal](($rows | ForEach-Object { Parse-Decimal $_.'Estimated Compliance Cost (EUR)' } | Measure-Object -Sum).Sum)
 $kpiCompUsers = @($rows | Where-Object { (Parse-Decimal $_.'Estimated Compliance Cost (EUR)') -gt 0 }).Count
+
+# Fix wave 1: the "Potential Annual Savings" KPI sub-line prints two rounded parts
+# (per-user savings + unassigned pool) that must sum EXACTLY to the printed whole
+# (kpiSavingsPot, also independently rounded) -- rounding each part on its own can be
+# off by 1 from rounding the sum (a real run printed 24249 + 83412 = 107661 against a
+# headline of 107660, since each part was N0-rounded independently). Deriving the
+# per-user part from the rounded whole minus the rounded pool guarantees the printed
+# parts always reconcile to the printed headline.
+$_kpiPoolR    = [math]::Round($unassignedWaste, 0)
+$_kpiPerUserR = [math]::Round($kpiSavingsPot, 0) - $_kpiPoolR
 
 # ── JSON helpers ──────────────────────────────────────────────────────────────
 function To-JsonString([object]$obj) {
@@ -1503,7 +1528,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
       <div class="label">Potential Annual Savings</div>
       <div class="value">&euro;$([string]::Format('{0:N0}', $kpiSavingsPot))/yr</div>
       <div class="sub">$kpiSavingsPct% of annual spend</div>
-      <div class="sub">= &euro;$([string]::Format('{0:N0}', [decimal]($kpiSavingsPot - $unassignedWaste))) per-user savings + &euro;$([string]::Format('{0:N0}', $unassignedWaste)) unassigned seats &mdash; tiles overlap by design; this headline never double-counts</div>
+      <div class="sub">= &euro;$([string]::Format('{0:N0}', $_kpiPerUserR)) per-user savings + &euro;$([string]::Format('{0:N0}', $_kpiPoolR)) unassigned seats &mdash; tiles overlap by design; this headline never double-counts</div>
     </div>
 $(if ($kpiCompCost -gt 0) {
     "    <div class=`"kpi`" title=`"Cost to close compliance gaps (CA P1, MDO P1, PIM P2) for users covered by security policies but missing the required license entitlement.&#10;&#10;This figure is not additive with savings -- see the How It Works guide for details.`">
@@ -2660,7 +2685,7 @@ function renderDashboard() {
       <div class="dt-savings" style="color:${hasData ? '#3ddad7' : 'var(--text-dim)'}">${t.savings > 0
         ? fmtEur(t.savings)+'/yr' + (t.advisory ? ' <span style="font-size:10px;color:var(--text-dim)" title="Advisory -- at-risk spend, not booked into subtotals">(advisory)</span>' : '')
         : (t.countOnly
-            ? '<span title="Hygiene/compliance review -- these users&#39; savings are booked under their savings categories">\u2014</span>'
+            ? '<span title="Hygiene/compliance review -- this category books no savings of its own; these users&#39; euros belong to their other findings and are shown in the per-user detail">\u2014</span>'
             : '\u2014')}</div>
       <div class="dt-bar" style="background:${accent}"></div>
     </div>`;
@@ -2722,12 +2747,40 @@ function showTileModal(idx) {
   // counted under their OWN primary category's tile; summing every matched row here
   // silently double-booked the same euros across tiles (DR-006).
   const primaryMatched = matched.filter(isPrimaryMatch);
-  const totalSav = primaryMatched.reduce((s,u) => s + u.Savings, 0);
+  // Route gate (fix wave 1): mirrors the PS-side tile-card gate at :725-747 exactly --
+  // a primary row whose FIRST tag (RawTags[0], scenario-priority order) routes
+  // 'compliance'/'info' in TAG_ROUTE_MAP books no money of its own, so this modal total
+  // can no longer contradict the card it was opened from (the Stale Sign-In
+  // total-vs-dash class -- previously the card correctly showed a bare dash while the
+  // modal it opened claimed a nonzero total). COPILOT_WATCHLIST is the one carve-out --
+  // its money is kept, matching the card's own advAmount handling.
+  const routeOf = u => {
+    const uTags = Array.isArray(u.RawTags) ? u.RawTags : (u.RawTags ? [u.RawTags] : []);
+    const firstTag = uTags.length ? String(uTags[0]).trim() : '';
+    const route = (firstTag && TAG_ROUTE_MAP[firstTag]) ? TAG_ROUTE_MAP[firstTag] : 'savings';
+    return { firstTag, route };
+  };
+  let tileAmount = 0, advAmount = 0;
+  primaryMatched.forEach(u => {
+    const rowSav = Number(u.Savings) || 0;
+    const { firstTag, route } = routeOf(u);
+    if (firstTag === 'COPILOT_WATCHLIST') { advAmount += rowSav; }
+    else if (route === 'savings')          { tileAmount += rowSav; }
+    // compliance/info-route primary rows: counted in users, suppressed from money
+  });
+  const totalSav = tileAmount + advAmount;
   const totalComp = matched.reduce((s,u) => s + (u.CompCost||0), 0);
-  // Adversarial-review LOW: the em-dash placeholder renders for EVERY tag-only carrier
-  // row, so the explanatory footer must accompany it whenever such rows exist -- not
-  // only when the primary-summed total happens to be exactly zero.
-  const hasUnattributedSavings = matched.some(u => !isPrimaryMatch(u) && u.Savings > 0);
+  // A listed user's savings can be missing from the total above for two different
+  // reasons -- a tag-only carrier's money is booked under their OWN primary tile (dash
+  // cell below), or a route-gated primary row's money belongs to a different, co-fired
+  // finding on the same account and is not booked in ANY tile (real cell value, just
+  // excluded from this sum). The footer below deliberately makes no claim about WHERE
+  // the money lives -- only that it is not counted in the total shown here.
+  const hasUnattributedSavings = matched.some(u => {
+    if (!isPrimaryMatch(u)) return u.Savings > 0;
+    const { firstTag, route } = routeOf(u);
+    return firstTag !== 'COPILOT_WATCHLIST' && route !== 'savings' && u.Savings > 0;
+  });
   const tableRows = matched.map((u, i) => {
     const savCell = isPrimaryMatch(u)
       ? fmtEur(u.Savings)
@@ -2757,7 +2810,7 @@ function showTileModal(idx) {
       <tbody>${tableRows || '<tr><td colspan="6" style="padding:16px;text-align:center;color:var(--text-dim)">No matching users found</td></tr>'}</tbody>
     </table>
     ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
-    ${hasUnattributedSavings ? `<div style="margin-top:12px;text-align:right;font-size:12px;color:var(--text-dim)">Users marked \u2014 have their savings attributed under their primary category tile.</div>` : ''}
+    ${hasUnattributedSavings ? `<div style="margin-top:12px;text-align:right;font-size:12px;color:var(--text-dim)">Some users listed above have savings not counted in the total shown here -- see each user's full assessment for the figure.</div>` : ''}
     ${totalComp > 0 ? `<div style="margin-top:4px;text-align:right;font-size:13px;font-weight:700;color:var(--p-peach)">Total potential compliance cost: ${fmtEur(totalComp)}/yr</div>` : ''}
     <div style="margin-top:8px;font-size:11px;color:var(--text-dim)">Click any row to view the full assessment.</div>`;
   document.getElementById('modal-overlay').classList.add('open');
