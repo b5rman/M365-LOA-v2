@@ -1295,6 +1295,83 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         }
     }
 
+    # run-review item E (2026-07-24): a personal phone running Microsoft Authenticator
+    # produces the classifier's Automation signature (steady token refreshes, one app,
+    # 0% device-bound), so the classifier (SignInLogCollection.psm1) now returns
+    # 'Inconclusive' for companion-only NI traffic instead of 'Automation'. This moves a
+    # WORKLOAD-ACTIVE Authenticator-only human off the verdict-branch full-cost
+    # AUTOMATION_ACCOUNT card onto one of three landings; the ZERO-activity population
+    # keeps its NI-recency reclaim. 040 already routes an 'Inconclusive' verdict correctly
+    # (it reads ctx.NiSignatureVerdict, not the classifier), so these are regression guards
+    # over the three post-fix landings the classifier change now feeds.
+    Context 'run-review item E -- companion-verdict (Inconclusive) landings' {
+        It '(a) MARGINAL workload-active Authenticator-only user lands on STALE_SIGNIN (Savings=0), not AUTOMATION_ACCOUNT' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.AnnualCost = 400.00
+            $ctx.IsAdmin = $false
+            # Marginal: a single OneDrive action, every other workload zero, no human Teams
+            # signal -- below every Option A "clearly active" bar (bjthi shape).
+            $ctx.ODTotal = 1
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.TeamsTotal = 0; $ctx.SPTotal = 0
+            $ctx.HasAnyActivity = $true
+            $ctx.LastNonInteractiveSignIn = '2026-07-20'
+            $ctx.DaysSinceNonInteractive = 4
+            $ctx.NiSignatureVerdict = 'Inconclusive'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 86 events, 1 distinct application (Microsoft Authenticator App), 0% from a registered device. The traffic consists of Microsoft Authenticator sign-ins -- typically a user's phone performing MFA or passwordless checks, which keeps an account's non-interactive trail alive without indicating unattended automation."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0 `
+                -Because 'a companion-only Inconclusive verdict never reaches the verdict-branch AUTOMATION_ACCOUNT reclaim'
+            $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+            $stale | Should -Not -BeNullOrEmpty
+            $stale.Savings    | Should -Be 0
+            $stale.Tier       | Should -Be 2
+            $stale.Confidence | Should -Be 'Review'
+        }
+
+        It '(b) CLEARLY-ACTIVE Authenticator-only user produces NO card from this branch family (Option A suppresses STALE_SIGNIN)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.AnnualCost = 400.00
+            $ctx.IsAdmin = $false
+            # Clearly active: a real human Teams signal (30 private chats).
+            $ctx.TeamsTotal = 30
+            $ctx.TeamsPrivateMsg = 30
+            $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Inconclusive'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 86 events, 1 distinct application (Microsoft Authenticator App), 0% from a registered device. The traffic consists of Microsoft Authenticator sign-ins -- typically a user's phone performing MFA or passwordless checks, which keeps an account's non-interactive trail alive without indicating unattended automation."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0 `
+                -Because 'Option A: a human Teams signal makes the user clearly active, so the hygiene card is suppressed'
+            ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
+            ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 `
+                -Because 'money-safety: no reclaim is booked either way for a clearly-active human'
+        }
+
+        It '(c) ZERO-activity Authenticator-only user with recent NI keeps the NI-recency AUTOMATION_ACCOUNT reclaim (Savings=AnnualCost, Confidence Medium)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2026-07-22'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            $ctx.NiSignatureVerdict = 'Inconclusive'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 86 events, 1 distinct application (Microsoft Authenticator App), 0% from a registered device. The traffic consists of Microsoft Authenticator sign-ins -- typically a user's phone performing MFA or passwordless checks, which keeps an account's non-interactive trail alive without indicating unattended automation."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings    | Should -Be 300 -Because 'money is kept for a genuinely dormant Authenticator-only account'
+            $rec.Confidence | Should -Be 'Medium' -Because 'an Inconclusive verdict keeps the NI-recency guess hedged (not the High an Automation verdict would give)'
+            $rec.Tier       | Should -Be 1
+            $rec.Priority   | Should -Be 38
+        }
+    }
+
     # run-review item D: the two AUTOMATION_ACCOUNT card families (verdict-Automation inside
     # the workload-active path, and NI-recency inside the truly-dormant path) previously read
     # like two different products on the dashboard. They now share one card skeleton:
@@ -3897,6 +3974,24 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
         $auto.Priority | Should -Be 28
         $auto.Savings | Should -Be 300
         $auto.Tier | Should -Be 1 -Because 'this branch books full AnnualCost as Savings, so Tier 1 (OutputWriter override is a no-op here); a silent Tier change would be undetected without this assertion'
+    }
+
+    It 'run-review item E: 030s verdict-Automation override does NOT fire on a companion-verdict (Inconclusive) non-pattern account' {
+        # An Authenticator-only human now classifies 'Inconclusive' (SignInLogCollection.psm1),
+        # not 'Automation'. 030's verdict-Automation override (:148) fires only on 'Automation',
+        # so a plain never-signed-in account with an Inconclusive verdict falls through to the
+        # normal NEVER_SIGNED_IN assessment instead of an evidence-backed AUTOMATION_ACCOUNT.
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'realperson@contoso.com'   # no service-account naming pattern
+        $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+        $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+        $ctx.AnnualCost = 300
+        $ctx.NiSignatureVerdict = 'Inconclusive'
+        $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 86 events, 1 distinct application (Microsoft Authenticator App), 0% from a registered device. The traffic consists of Microsoft Authenticator sign-ins -- typically a user's phone performing MFA or passwordless checks, which keeps an account's non-interactive trail alive without indicating unattended automation."
+        $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0 `
+            -Because 'the verdict-Automation override fires only on the Automation verdict, never Inconclusive'
+        ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1
     }
 
     It 'Includes workload activity numbers in NEVER_SIGNED_IN recommendation text (flat zero-activity branch)' {
