@@ -4,9 +4,12 @@
 # modules/PstnCollection.psm1 exposes $tenant.PstnCallProfile (getPstnCalls) and the
 # orchestrator advertises the 'PstnData' AvailableData token -- the same source 105/106
 # key on. getPstnCalls includes Audio Conferencing dial-in/dial-out rows (callType
-# conf_in/conf_out) alongside calling-plan calls, so zero profile rows = zero PSTN
-# usage of any kind. Without PstnData the Teams meeting/call proxy remains as fallback
-# (it over-suppresses: VoIP-only meeting organizers never touch PSTN dial-in).
+# conf_in/conf_out), folded into a per-user Conference counter (Task 7). Run-review item H
+# (2026-07-24): idleness keys on that Conference counter specifically -- calling-plan and
+# Direct Routing calls are trunk phone calls that never draw on Audio Conferencing, so they
+# no longer suppress this finding (they are disclosed as context). Without PstnData the
+# Teams meeting/call proxy remains as fallback (it over-suppresses: VoIP-only meeting
+# organizers never touch PSTN dial-in).
 @{
     Tag = 'AUDIO_CONF_SHELFWARE'; Category = 'Inactive Audio Conferencing'; Tier = 2; Confidence = 'Medium'; Priority = 250
     DependsOn = @('ActivityData')
@@ -37,41 +40,56 @@
         if (-not $userE5) { $userE5 = $e5Candidates | Select-Object -First 1 }
         if (-not $userE5) { return $null }
 
-        # PSTN authority: PstnCallProfile (getPstnCalls) covers calling-plan calls AND
-        # Audio Conferencing dial-in/dial-out rows, so any per-user PSTN activity means
-        # the entitlement is in use. Absent/zero profile = confirmed-zero PSTN usage,
-        # regardless of how many VoIP-only Teams meetings the user organizes.
+        # PSTN authority: PstnCallProfile (getPstnCalls) folds Audio Conferencing dial-in/
+        # dial-out rows (callType conf_in/conf_out) into a per-user Conference counter (Task 7).
+        # Run-review item H (2026-07-24): idleness keys on that Conference counter, NOT on the
+        # profile Total (calling-plan calls) or the Direct Routing count -- phone calls do not
+        # use Audio Conferencing. Zero conference dial-in on a complete log = confirmed-idle
+        # entitlement, regardless of how many phone calls or VoIP-only Teams meetings the user
+        # has; calling activity is disclosed as context below.
         $pstnAvailable = ($tenant -and $tenant.ContainsKey('AvailableData') -and
                           @($tenant.AvailableData) -contains 'PstnData' -and
                           $tenant.ContainsKey('PstnCallProfile'))
+        $pstnCallCtx = ""
         if ($pstnAvailable) {
             $pstnProfile = $null
             if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $pstnProfile = $tenant.PstnCallProfile[$ctx.UPN] }
-            # T1 (PR8): 250 keeps its own inline PSTN check (not the shared Test-HasPstnEvidence
-            # helper) to avoid touching its pinned tests, so the Direct Routing count is folded
-            # in HERE as well. getPstnCalls Total covers calling-plan + Audio Conferencing
-            # dial-in; getDirectRoutingCalls (DirectRouting count) covers bring-your-own-SBC
-            # calling. 250 already bails on ANY getPstnCalls activity (including calling-plan
-            # calls that don't touch Audio Conferencing), so extending that conservative stance
-            # to a demonstrably phone-active Direct Routing user is consistent -- do not
-            # recommend dropping E5 telephony-adjacent entitlements from a user placing real
-            # PSTN calls. An absent DirectRouting key reads as 0 (legacy/DR-not-collected).
+            # Run-review item H (2026-07-24): Audio Conferencing idleness keys on CONFERENCE
+            # dial-in (getPstnCalls conf_in/conf_out rows -> the profile's Conference counter,
+            # Task 7), NOT on any PSTN telephony. A calling-plan or Direct Routing call is a
+            # trunk phone call and proves nothing about meeting dial-in -- the only thing the
+            # Audio Conferencing entitlement buys -- so it must NOT suppress this finding. On a
+            # Direct-Routing tenant the old combined (Total + DirectRouting) suppression masked
+            # idle entitlements on every phone-active user. Calling activity is DISCLOSED below
+            # as context, never suppression. 250 keeps its own inline read (not the shared
+            # Test-HasPstnEvidence helper, which answers the "any telephony" question).
+            # Total includes conf rows; on the fire path Conference==0 so Total is calling-only
+            # by arithmetic -- never "fix" this by subtracting (Task 7 naming-care note). An
+            # absent DirectRouting key reads as 0 (legacy/DR-not-collected).
+            $pstnConf  = if ($pstnProfile) { [int]$pstnProfile.Conference } else { 0 }
             $pstnTotal = if ($pstnProfile) { [int]$pstnProfile.Total } else { 0 }
             $pstnDr    = if ($pstnProfile) { [int]$pstnProfile.DirectRouting } else { 0 }
-            if (($pstnTotal + $pstnDr) -gt 0) { return $null }
+            # Real conference dial-in usage means the entitlement is in use -- partial data
+            # proves presence, so this fires BEFORE the completeness gate (a truncated log can
+            # still carry a genuine conf row).
+            if ($pstnConf -gt 0) { return $null }
             # Paging-truncation / DR-completeness guard (PR #84 cubic finding, extended by
-            # Finding 1, cubic PR #108 round 2): a zero COMBINED count proves PSTN absence
-            # only when the FULL PSTN picture was collected -- the calling-plan log complete
-            # (Test-PstnDataComplete, CP-only) AND the Direct Routing log both loaded and
-            # complete. A truncated DR log (this user's DR calls could sit in unread pages)
-            # with a complete CP log leaves PstnDataComplete=$true, so gating on CP alone
-            # would recommend the Audio Conferencing swap on UNMEASURED DR evidence. Mirror
-            # the shared Test-HasPstnEvidence absence gate exactly (key-absent = legacy =
-            # loaded+complete, the back-compat idiom) and, when any piece is missing, fall
-            # back to the Teams proxy below exactly as the existing incomplete-CP branch does.
+            # Finding 1, cubic PR #108 round 2): only the POSITIVE-usage suppression above moved
+            # to Conference (item H). The ABSENCE/proxy fall-through KEEPS the conservative
+            # combined gate -- a zero conference count proves dial-in absence only when the FULL
+            # PSTN picture was collected: the calling-plan log complete (Test-PstnDataComplete,
+            # CP-only) AND the Direct Routing log both loaded and complete. When any piece is
+            # missing (a truncated CP or DR log) it degrades to the Teams meeting/call proxy
+            # exactly as before, so 250's pinned proxy-fallback tests stay intact.
             $pstnComplete = Test-PstnDataComplete -Tenant $tenant
             $drLoaded     = (-not $tenant.ContainsKey('PstnDirectRoutingLoaded'))   -or ($tenant.PstnDirectRoutingLoaded   -eq $true)
             $drComplete   = (-not $tenant.ContainsKey('PstnDirectRoutingComplete')) -or ($tenant.PstnDirectRoutingComplete -ne $false)
+            # Disclose any real phone calls as CONTEXT only (consumed by the authoritative card;
+            # the proxy branch keeps its own meeting/call wording).
+            $pstnCallParts = @()
+            if ($pstnTotal -gt 0) { $pstnCallParts += "$pstnTotal calling-plan/PSTN call$(if ($pstnTotal -ne 1) {'s'})" }
+            if ($pstnDr -gt 0 -and $drLoaded) { $pstnCallParts += "$pstnDr Direct Routing call$(if ($pstnDr -ne 1) {'s'})" }
+            if ($pstnCallParts.Count -gt 0) { $pstnCallCtx = " The user does place phone calls ($($pstnCallParts -join ', ') in the window), but phone calls do not use Audio Conferencing -- only meeting dial-in does, and none was recorded." }
             if (-not ($pstnComplete -and $drLoaded -and $drComplete)) { $pstnAvailable = $false }
         }
         if (-not $pstnAvailable) {
@@ -105,12 +123,16 @@
         # raw ReportPeriod token. The ActivityData-based fallback genuinely follows
         # -ReportPeriod, so it keeps using $rpDays unchanged.
         $pstnWindowDays = if ($tenant -and $tenant.ContainsKey('PstnWindowDays')) { $tenant.PstnWindowDays } else { 90 }
-        # State the actual evidence basis: on the PSTN log the user may legitimately have
-        # organized VoIP meetings -- the claim is zero PSTN usage, not zero meetings.
+        # State the actual evidence basis: on the PSTN log the user may legitimately place
+        # phone calls (calling plan / Direct Routing) or organize VoIP meetings -- the
+        # AUTHORITATIVE claim is zero Audio Conferencing dial-in, not zero telephony (item H).
+        # Any calling activity is disclosed via $pstnCallCtx. The proxy fallback still speaks
+        # to Teams meetings/calls. Both strings end with a period so the templates below just
+        # append the next sentence.
         $usageCtx = if ($pstnAvailable) {
-            "no PSTN usage (no calling-plan calls and no Audio Conferencing dial-in) was recorded in the last $pstnWindowDays days"
+            "no Audio Conferencing dial-in was recorded in the PSTN call log in the last $pstnWindowDays days.$pstnCallCtx"
         } else {
-            "organized 0 meetings and made 0 Teams calls in the last $rpDays days"
+            "organized 0 meetings and made 0 Teams calls in the last $rpDays days."
         }
         # Map each E5 family to its no-PSTN-conferencing variant (SPE_E5 was previously
         # unmapped, zeroing out real savings).
@@ -128,11 +150,11 @@
         if ($noAudioSku -and $noAudioPrice -gt 0 -and $annualSave -gt 0) {
             $noAudioName = Resolve-SkuFriendlyName $noAudioSku
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e5Name$e5PriceLabel but $usageCtx. If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo) may be a better fit. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+            $rec.Text = "Holds $e5Name$e5PriceLabel but $usageCtx If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo) may be a better fit. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
             $rec.Savings = $annualSave
         } else {
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e5Name$e5PriceLabel which includes Teams Audio Conferencing (PSTN dial-in), but $usageCtx. If Audio Conferencing is not required, a license without this entitlement may be worth considering."
+            $rec.Text = "Holds $e5Name$e5PriceLabel which includes Teams Audio Conferencing (PSTN dial-in), but $usageCtx If Audio Conferencing is not required, a license without this entitlement may be worth considering."
             $rec.Savings = 0
         }
         $rec.Confidence = 'Medium'; $rec.Tier = 2

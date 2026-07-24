@@ -101,12 +101,18 @@
             # E5 suite spellings, so 250's gate can never fire for them -- the two are
             # mutually exclusive by SKU membership (no explicit 250 defer needed). Here
             # the only action is a full-cost add-on reclaim (095's a-la-carte shape).
-            # The idle signal is PSTN / Audio Conferencing dial-in evidence
-            # (Test-HasPstnEvidence: getPstnCalls folds conf_in/conf_out dial-in rows
-            # into PstnCallProfile.Total, so Total==0 == zero dial-in), NOT the
-            # desktop/web/app activity Branch C checks. Read ad hoc via
-            # Test-HasPstnEvidence; do NOT add PstnData to this scenario's DependsOn (the
-            # other 095 branches must keep firing without it).
+            #
+            # Run-review item H (2026-07-24): the idle signal for Audio Conferencing is
+            # CONFERENCE dial-in, NOT "any PSTN telephony". Test-HasPstnEvidence answers the
+            # "any telephony" question (calling plan + Direct Routing) -- correct for 090/180,
+            # but WRONG here: a Direct Routing call is a trunk phone call and proves nothing
+            # about meeting dial-in, the only thing MCOMEETADV buys. On a Direct-Routing
+            # tenant that combined signal masked idle add-ons on every phone-active user.
+            # Key on the profile's Conference counter (conf_in/conf_out rows, Task 7) with
+            # the same CP completeness gate; calling activity (CP or DR) is DISCLOSED as
+            # context, never suppression. Read ad hoc from PstnCallProfile; do NOT add
+            # PstnData to this scenario's DependsOn (the other 095 branches must keep firing
+            # without it).
             if ($sku -eq 'MCOMEETADV') {
                 # Shared mailboxes, rooms and Teams phone devices legitimately use Audio
                 # Conferencing (095 has no top-level shared/room guard, so skip here).
@@ -114,17 +120,51 @@
                 $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
                 if ($shelfCost -le 0) { continue }
                 $acName = Resolve-SkuFriendlyName $sku
-                $pstn = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
-                # Any calling-plan / conferencing dial-in / Direct-Routing usage (or, on
-                # the proxy fallback, any VoIP/video call) suppresses the finding.
-                if ($pstn.HasUsage) { continue }
+                $acPstnAvailable = ($tenant -and $tenant.ContainsKey('AvailableData') -and
+                                    @($tenant.AvailableData) -contains 'PstnData' -and
+                                    $tenant.ContainsKey('PstnCallProfile'))
+                $acProfile = $null
+                if ($acPstnAvailable -and $tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $acProfile = $tenant.PstnCallProfile[$ctx.UPN] }
+                $acConf = if ($acProfile -and $acProfile.ContainsKey('Conference')) { [int]$acProfile.Conference } else { 0 }
+                # Total includes conf rows; on the fire path Conference==0 so Total is
+                # calling-only by arithmetic -- never "fix" this by subtracting (Task 7
+                # naming-care note).
+                $acCp = if ($acProfile) { [int]$acProfile.Total } else { 0 }
+                $acDr = if ($acProfile -and $acProfile.ContainsKey('DirectRouting')) { [int]$acProfile.DirectRouting } else { 0 }
+                # Conference evidence lives in the calling-plan log, so CP completeness alone
+                # governs authority; Direct Routing completeness is irrelevant to dial-in and
+                # deliberately does not gate this branch (contrast 250, which keeps a combined
+                # CP+DR gate to preserve its pinned proxy-fallback tests).
+                $acCpComplete = Test-PstnDataComplete -Tenant $tenant
+                $acDrLoaded   = (-not $tenant.ContainsKey('PstnDirectRoutingLoaded')) -or ($tenant.PstnDirectRoutingLoaded -eq $true)
+                $acAuthoritative = $acPstnAvailable -and $acCpComplete
+                # D7 (plan review): WITHOUT authoritative PstnData the pre-existing VoIP-proxy
+                # behavior is preserved byte-identical -- TeamsCalls > 0 suppresses (a Teams-
+                # calling user might genuinely dial in; with no PSTN log at all, conservative
+                # silence stands), TeamsCalls == 0 falls to the hedged Review/0 card below.
+                # The conference-precise signal governs ONLY when the CP log was collected.
+                if (-not $acAuthoritative) {
+                    if ($ctx.TeamsCalls -gt 0) { continue }   # proxy suppression -- unchanged behavior
+                } else {
+                    if ($acConf -gt 0) { continue }           # real dial-in usage -- the add-on earns its keep
+                }
+                # Disclose any real phone calls as CONTEXT only (phone calls do not use Audio
+                # Conferencing, so a calling-active user with zero dial-in still holds an idle
+                # add-on).
+                $acCallCtx = ""
+                if (($acCp + $acDr) -gt 0) {
+                    $acParts = @()
+                    if ($acCp -gt 0) { $acParts += "$acCp calling-plan/PSTN call$(if ($acCp -ne 1) {'s'})" }
+                    if ($acDr -gt 0 -and $acDrLoaded) { $acParts += "$acDr Direct Routing call$(if ($acDr -ne 1) {'s'})" }
+                    if ($acParts.Count -gt 0) { $acCallCtx = " The user does place phone calls ($($acParts -join ', ') in the window), but phone calls do not use Audio Conferencing -- only meeting dial-in does, and none was recorded." }
+                }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
-                if ($pstn.Authoritative) {
-                    # Authoritative confirmed-zero. Medium (not High): Audio Conferencing
-                    # is sporadic and getPstnCalls is capped at ~90 days -- matching 250's
-                    # Medium-on-authoritative stance.
-                    $rec.Text = "$acName add-on assigned but no PSTN or Audio Conferencing dial-in activity was recorded in the PSTN call log this tool collects (Audio Conferencing dial-in and dial-out are included; the log covers up to the last 90 days). Audio Conferencing lets participants join Teams meetings by phone -- with no dial-in usage, this add-on may be a candidate for reclaim.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                if ($acAuthoritative) {
+                    # Authoritative confirmed-zero conference dial-in. Medium (not High): Audio
+                    # Conferencing is sporadic and getPstnCalls is capped at ~90 days -- matching
+                    # 250's Medium-on-authoritative stance.
+                    $rec.Text = "$acName add-on assigned but no Audio Conferencing dial-in activity was recorded in the PSTN call log this tool collects (dial-in and dial-out conference rows are included; the log covers up to the last 90 days).$acCallCtx Audio Conferencing lets participants join Teams meetings by phone -- with no dial-in usage, this add-on may be a candidate for reclaim.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
                     $rec.Savings = $shelfCost; $rec.Confidence = 'Medium'
                 } else {
                     # Proxy fallback or incomplete PSTN data: idle status is unverified, so

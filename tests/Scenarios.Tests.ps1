@@ -2604,6 +2604,49 @@ Describe '095-Shelfware -- standalone MCOMEETADV Audio Conferencing shelfware (i
         $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' }).Count | Should -Be 0
     }
+
+    # Run-review item H (2026-07-24): Audio Conferencing idleness keys on CONFERENCE dial-in,
+    # not any PSTN telephony. A Direct-Routing (or calling-plan) call is a trunk phone call
+    # that proves nothing about meeting dial-in, so a phone-active user with zero conference
+    # dial-in still holds an idle add-on. The calling activity is DISCLOSED as context.
+    It 'MCOMEETADV idle fires for a Direct-Routing-active user with zero conference dial-in, disclosing the calling activity (run-review item H)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+        $tenant = New-McmPstnZeroTenant $ctx.UPN
+        # Real Direct Routing phone calls, but ZERO Audio Conferencing dial-in.
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 25 } }
+        $tenant.PstnDataComplete = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
+        $recs = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Text -match 'Audio Conferencing' })
+        $recs.Count         | Should -Be 1
+        $recs[0].Savings    | Should -Be 27.72
+        $recs[0].Confidence | Should -Be 'Medium'
+        $recs[0].Text       | Should -Match 'Direct Routing'
+        $recs[0].Text       | Should -Match 'no Audio Conferencing dial-in'
+    }
+
+    It 'MCOMEETADV stays silent when the user has real conference dial-in rows (Conference > 0)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+        $tenant = New-McmPstnZeroTenant $ctx.UPN
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Domestic = 0; International = 0; Unknown = 0; Total = 2; Conference = 2 } }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' }).Count | Should -Be 0
+    }
+
+    It 'MCOMEETADV falls back to the hedged Review/0 card when the CP log is incomplete (unchanged contract)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+        $ctx.TeamsCalls = 0
+        $tenant = New-McmPstnZeroTenant $ctx.UPN
+        $tenant.PstnDataComplete = $false   # CP log truncated -> not authoritative for absence
+        $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
+        $r = $results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Confidence | Should -Be 'Review'
+        $r.Savings | Should -Be 0
+        $r.Text | Should -Match '27.72'
+    }
 }
 
 Describe '095-Shelfware -- MCOMEETADV guards, single-claimant defer, 250 partition (item 3)' {
@@ -17933,11 +17976,27 @@ Describe 'Review 2026-07 -- 250-AudioConfShelfware is PSTN-aware (M1)' {
         @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 1
     }
 
-    It 'Stays silent when the user has PSTN activity, even with zero Teams meetings/calls' {
+    # Run-review item H (2026-07-24): 250 now keys idleness on CONFERENCE dial-in, not any
+    # PSTN telephony. Real conference dial-in still suppresses; calling-only PSTN activity
+    # (calling-plan or Direct Routing) no longer does -- it is disclosed as context and the
+    # idle-entitlement finding still fires.
+    It 'Stays silent when the user has real Audio Conferencing dial-in (Conference > 0), even with zero Teams meetings/calls' {
+        $ctx = New-250PstnCtx -Meetings 0 -Calls 0
+        $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 4; Conference = 4 } }
+        $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'Fires with the calling activity disclosed when the user has calling-plan PSTN calls but zero conference dial-in (item H)' {
         $ctx = New-250PstnCtx -Meetings 0 -Calls 0
         $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 4; International = 0; Unknown = 0; Total = 4; Conference = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
-        @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Match 'no Audio Conferencing dial-in'
+        $rec.Text | Should -Match '4 calling-plan/PSTN calls'
+        $rec.Text | Should -Match 'phone calls do not use Audio Conferencing'
     }
 
     It 'Proxy fallback preserved without PstnData: a meeting organizer stays suppressed' {
@@ -20364,20 +20423,25 @@ Describe 'Task 1 -- 250-AudioConfShelfware partial-data guard' {
         $rec.Text | Should -Not -Match 'no PSTN usage'
     }
 
-    It 'Stays silent (presence unaffected) when the truncated log has real rows for this user' {
+    It 'Stays silent (presence unaffected) when the truncated log has real conference dial-in rows for this user' {
+        # Run-review item H: partial data proves PRESENCE -- a genuine conference dial-in row
+        # on a truncated log still suppresses, before the completeness gate. (Calling-only
+        # rows no longer prove conference presence, so this fixture carries a real conf row.)
         $ctx = New-T1250Ctx -Meetings 0 -Calls 0
-        $tenant = New-T1250Tenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 2; International = 0; Unknown = 0; Total = 2; Conference = 0 } } -Complete $false
+        $tenant = New-T1250Tenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 2; Conference = 2 } } -Complete $false
         $results = Invoke-Scenarios -Scenarios @($script:s250t1) -Context $ctx -TenantContext $tenant
         @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
     }
 
-    It 'Fires with the confident PSTN-zero text when the tenant is complete (regression control)' {
+    It 'Fires with the confident conference-dial-in-zero text when the tenant is complete (regression control)' {
+        # Item H: the authoritative claim narrowed from "no PSTN usage" to "no Audio
+        # Conferencing dial-in" (a calling-active user may still have PSTN calls).
         $ctx = New-T1250Ctx -Meetings 30 -Calls 12
         $tenant = New-T1250Tenant -CallProfile @{} -Complete $true
         $results = Invoke-Scenarios -Scenarios @($script:s250t1) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'no PSTN usage'
+        $rec.Text | Should -Match 'no Audio Conferencing dial-in was recorded in the PSTN call log'
     }
 }
 
@@ -22961,9 +23025,13 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
 # ============================================================
 # T1 (PR8) -- Direct Routing folded into the PSTN evidence chain
 # A Direct-Routing phone user must no longer be misread as PSTN-silent by the
-# money-bearing right-sizers (090/250), and 105's DR-scoping disclaimers must
+# "any telephony" right-sizers (090/180), and 105's DR-scoping disclaimers must
 # reflect that Direct Routing is now collected. 106 must stay byte-identical
 # (classification is destinationContext-only, which Direct Routing rows lack).
+# Run-review item H (2026-07-24) SUPERSEDES this for 250 specifically: Audio
+# Conferencing idleness keys on CONFERENCE dial-in, not any telephony, so a
+# DR-active user with zero conference dial-in NOW gets the finding (the DR calls
+# are disclosed as context) -- see the rebaselined 250 DR test below.
 # ============================================================
 Describe 'T1 -- Direct Routing evidence chain' {
     BeforeAll {
@@ -23019,7 +23087,11 @@ Describe 'T1 -- Direct Routing evidence chain' {
             -Because 'Direct Routing calls are confirmed PSTN telephony via the shared Test-HasPstnEvidence helper'
     }
 
-    It '250: a Direct-Routing-active user no longer gets the Audio Conferencing swap booked' {
+    It '250 (item H): a Direct-Routing-active user with zero conference dial-in NOW gets the Audio Conferencing swap, DR calls disclosed as context' {
+        # Run-review item H SUPERSEDES the original T1 stance for 250: Direct Routing calls are
+        # trunk phone calls that prove nothing about meeting dial-in, so a DR-active user with
+        # zero Audio Conferencing dial-in still holds an idle entitlement. The DR activity is
+        # disclosed, never used to suppress. (090/180 keep the any-telephony behavior.)
         $ctx = New-BaseUserContext
         $ctx.UPN = 'dr250@contoso.com'
         $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
@@ -23028,8 +23100,12 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 5 } }
         $tenant.PstnDataComplete = $true
         $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
-        ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -BeNullOrEmpty `
-            -Because '250 already bails on any PSTN telephony evidence; Direct Routing calls are PSTN telephony'
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'DR calls do not use Audio Conferencing -- the entitlement is still idle'
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Match 'no Audio Conferencing dial-in'
+        $rec.Text | Should -Match '5 Direct Routing calls'
+        $rec.Text | Should -Match 'phone calls do not use Audio Conferencing'
     }
 
     It '250 control: the same user with zero PSTN of any kind still fires AUDIO_CONF_SHELFWARE' {
