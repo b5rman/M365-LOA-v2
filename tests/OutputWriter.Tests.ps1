@@ -70,11 +70,11 @@ BeforeAll {
 
 Describe 'Build-UserRow' {
     Context 'Column contract' {
-        It 'Returns PSCustomObject with 96 properties' {
+        It 'Returns PSCustomObject with 97 properties' {
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $propCount = ($row.PSObject.Properties | Measure-Object).Count
-            $propCount | Should -Be 96
+            $propCount | Should -Be 97
         }
 
         It 'Archive Status and Auto-Expanding Archive appear after Compliance Coverage' {
@@ -110,6 +110,39 @@ Describe 'Build-UserRow' {
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $names = $row.PSObject.Properties.Name
             [array]::IndexOf($names, 'CA Policy Scope') | Should -Be ([array]::IndexOf($names, 'Assessment Tier') + 1)
+        }
+
+        It 'Emits a DLP User Scope column that is empty when no -ComplianceData is passed (measured-zero shape)' {
+            $ctx = New-MinimalUserContext
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.PSObject.Properties.Name | Should -Contain 'DLP User Scope'
+            $row.'DLP User Scope' | Should -Be ''
+        }
+
+        It 'Formats DLP User Scope as policies then bracketed workloads for a UPN present in ComplianceData.DlpUserScope' {
+            $ctx = New-MinimalUserContext   # UPN = test@contoso.com (lowercase, matches DlpUserScope keying)
+            $pol = [System.Collections.Generic.List[string]]::new(); $pol.Add('DLP-Finance'); $pol.Add('DLP-HR')
+            $wl  = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); [void]$wl.Add('Exchange'); [void]$wl.Add('Teams Chat')
+            $compData = @{ DlpUserScope = @{ 'test@contoso.com' = @{ Policies = $pol; Workloads = $wl } } }
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData) -ComplianceData $compData
+            $row.'DLP User Scope' | Should -Match '^DLP-Finance; DLP-HR \['
+            $row.'DLP User Scope' | Should -Match 'Exchange'
+            $row.'DLP User Scope' | Should -Match 'Teams Chat'
+            $row.'DLP User Scope' | Should -Match '\]$'
+        }
+
+        It 'Leaves DLP User Scope empty when the UPN is absent from a populated DlpUserScope (measured zero, not this user)' {
+            $ctx = New-MinimalUserContext
+            $compData = @{ DlpUserScope = @{ 'someone-else@contoso.com' = @{ Policies = @('DLP-X'); Workloads = @('OneDrive') } } }
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData) -ComplianceData $compData
+            $row.'DLP User Scope' | Should -Be ''
+        }
+
+        It 'Places DLP User Scope immediately after CA Policy Scope' {
+            $ctx = New-MinimalUserContext
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $names = $row.PSObject.Properties.Name
+            [array]::IndexOf($names, 'DLP User Scope') | Should -Be ([array]::IndexOf($names, 'CA Policy Scope') + 1)
         }
     }
 
@@ -509,13 +542,13 @@ Describe 'Export-LicenseOptimizationCsv' {
         $hasBom | Should -BeFalse
     }
 
-    It 'Header row has 96 columns' {
+    It 'Header row has 97 columns' {
         $outFolder = Join-Path $TestDrive 'header-test'
         $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120002'
         $firstLine = [System.IO.File]::ReadAllLines($path)[0]
         # Count quoted column headers
         $columnCount = ($firstLine -split '","').Count
-        $columnCount | Should -Be 96
+        $columnCount | Should -Be 97
     }
 
     It 'Returns null for empty rows' {

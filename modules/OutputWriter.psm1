@@ -38,7 +38,7 @@ function Build-UserRow {
         an always-90d label. Optional -- defaults to 'D90' (preserves prior hardcoded behavior
         for callers, including existing tests, that don't pass it).
     .OUTPUTS
-        PSCustomObject with all 96 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', column 96 is 'CA Policy Scope').
+        PSCustomObject with all 97 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope').
     #>
     [CmdletBinding()]
     param(
@@ -46,7 +46,8 @@ function Build-UserRow {
         [Parameter()][Recommendation[]]$Recommendations,
         [Parameter()][string]$PrimaryCategory,
         [Parameter()][hashtable]$SkuInventoryData = @{},
-        [Parameter()][string]$ReportPeriod = 'D90'
+        [Parameter()][string]$ReportPeriod = 'D90',
+        [Parameter()][hashtable]$ComplianceData = @{}
     )
 
     $ctx = $Context
@@ -213,6 +214,20 @@ function Build-UserRow {
         if ($dp -and $dp.Count -gt 0) { $disabledPlansStr = ($dp | Sort-Object) -join "; " }
     }
 
+    # -- DLP user scope string (from tenant ComplianceData; empty when the UPN has no scoped DLP policy) --
+    # ComplianceData is passed by the orchestrator as $TenantContext.ComplianceData. Standalone/test
+    # callers omit it -> @{} default -> empty column (a MEASURED zero; the ComplianceDLP token in
+    # 'Missing Data Sources', stamped by the orchestrator, is what marks UNMEASURED -- contract 4c).
+    # Shape: DlpUserScope[$upn] = @{ Policies = [List[string]]; Workloads = [HashSet[string]] }.
+    $dlpUserScopeStr = ""
+    if ($ComplianceData -and $ComplianceData.ContainsKey('DlpUserScope') -and
+        $ComplianceData.DlpUserScope.ContainsKey($upn)) {
+        $dlpInfo      = $ComplianceData.DlpUserScope[$upn]
+        $dlpPolicies  = @($dlpInfo.Policies)  -join '; '
+        $dlpWorkloads = @($dlpInfo.Workloads) -join ','
+        $dlpUserScopeStr = "$dlpPolicies [$dlpWorkloads]"
+    }
+
     # -- Build row --
     return [PSCustomObject]@{
         'User Principal Name'              = $upn
@@ -311,6 +326,7 @@ function Build-UserRow {
         'All Tags'                         = $allRecTags
         'Assessment Tier'                  = $primaryTier
         'CA Policy Scope'                  = $ctx.CaPolicies          # general/P1 CA; already on ctx (M365-LOA-v08.ps1:543)
+        'DLP User Scope'                   = $dlpUserScopeStr         # scoped DLP policies + workloads from tenant ComplianceData
     }
 }
 
