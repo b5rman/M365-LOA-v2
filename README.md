@@ -615,7 +615,7 @@ Current: **v0.9.77**
 ### v0.9.77 -- Sign-in log profiling roughly 3x faster
 
 - The non-interactive sign-in profiling stage now requests the Microsoft Graph
-  signIns endpoint at its documented maximum page size (999 rows, up from 100).
+  signIns endpoint at 999 rows (one row below its documented 1,000-row maximum, up from 100).
   Profiling candidates are, by definition, accounts with recent non-interactive
   activity (hourly token-refresh traffic), so at the old page size nearly every
   candidate needed three throttle-paced requests; one larger page brings that to
