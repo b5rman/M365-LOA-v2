@@ -2522,18 +2522,20 @@ Describe '095-Shelfware -- standalone MCOMEETADV Audio Conferencing shelfware (i
             param([string]$Upn)
             $t = New-TestTenantContext
             $t.AvailableData = @('SignInData','ActivityData','ActivationsData','CopilotData','M365AppUsageData','EmailAppUsageData','PstnData')
-            $t.PstnCallProfile = @{ $Upn = @{ Total = 0 } }
+            $t.PstnCallProfile = @{ $Upn = @{ Total = 0; Conference = 0 } }
             $t.PstnDirectRoutingLoaded = $true
             # PstnDirectRoutingComplete absent or $true -- Test-HasPstnEvidence treats absent DR flags as loaded+complete
             return $t
         }
 
         # Same authoritative tenant but with real dial-in / calling-plan usage.
+        # Conference = 2 (real dial-in) so the titled "real dial-in usage" suppression test
+        # keeps its intent once Task 8 keys 095 on the Conference counter (run-review item H).
         function script:New-McmPstnUsageTenant {
             param([string]$Upn)
             $t = New-TestTenantContext
             $t.AvailableData = @('SignInData','ActivityData','ActivationsData','CopilotData','M365AppUsageData','EmailAppUsageData','PstnData')
-            $t.PstnCallProfile = @{ $Upn = @{ Total = 5 } }
+            $t.PstnCallProfile = @{ $Upn = @{ Total = 5; Conference = 2 } }
             return $t
         }
     }
@@ -2613,7 +2615,7 @@ Describe '095-Shelfware -- MCOMEETADV guards, single-claimant defer, 250 partiti
             param([string]$Upn)
             $t = New-TestTenantContext
             $t.AvailableData = @('SignInData','ActivityData','ActivationsData','CopilotData','M365AppUsageData','EmailAppUsageData','PstnData')
-            $t.PstnCallProfile = @{ $Upn = @{ Total = 0 } }
+            $t.PstnCallProfile = @{ $Upn = @{ Total = 0; Conference = 0 } }
             $t.PstnDirectRoutingLoaded = $true
             # PstnDirectRoutingComplete absent or $true -- Test-HasPstnEvidence treats absent DR flags as loaded+complete
             return $t
@@ -6180,7 +6182,7 @@ Describe 'RC6 -- 285-PurviewUnderutilized entitlement-vs-usage split + PSTN evid
         $ctx.TeamsCalls = 0
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 6 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 6; Conference = 0 } }
         $tenant.ComplianceData = New-Rc6ComplianceData
         $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
         @($results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }).Count | Should -Be 0 -Because 'confirmed real PSTN usage is a genuine E5 justification'
@@ -6195,7 +6197,7 @@ Describe 'RC6 -- 285-PurviewUnderutilized entitlement-vs-usage split + PSTN evid
         $ctx.TeamsCalls = 9
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
         $tenant.ComplianceData = New-Rc6ComplianceData
         $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
@@ -7824,7 +7826,7 @@ Describe 'RC6 -- 180-E5VoiceShelfware PSTN evidence + confidence demotion (ord 6
         $ctx.TeamsCalls = 0
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3; Conference = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 0
     }
@@ -7835,7 +7837,7 @@ Describe 'RC6 -- 180-E5VoiceShelfware PSTN evidence + confidence demotion (ord 6
         $ctx.TeamsCalls = 0
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
         $results[0].Confidence | Should -Be 'Medium'
@@ -7865,7 +7867,7 @@ Describe 'RC6 -- 180-E5VoiceShelfware PSTN evidence + confidence demotion (ord 6
         $ctx.TeamsCalls = 0
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
         $tenant.PstnDataComplete = $false
         $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
@@ -13845,7 +13847,7 @@ Describe 'RC6 -- 090-TeamsUnbundling PSTN evidence on Teams-Phone-bearing suites
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4; Conference = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:rc6s090) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 0
     }
@@ -13857,7 +13859,7 @@ Describe 'RC6 -- 090-TeamsUnbundling PSTN evidence on Teams-Phone-bearing suites
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:rc6s090) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
         $results[0].Text | Should -Not -Match 'verify'
@@ -13952,7 +13954,7 @@ Describe 'PR-2 Task 17 -- 090-TeamsUnbundling DR-020b trigger-list additions' {
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4; Conference = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:t17s090) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 0
     }
@@ -17703,7 +17705,7 @@ Describe 'PR5 -- 106-PstnCallingPlanRightsize (international calling plan, domes
     function script:Set-PstnProfile {
         param([int]$Domestic = 0, [int]$International = 0, [string]$Upn = 'phoneuser@contoso.com')
         $script:pstnTenant.PstnCallProfile = @{
-            $Upn = @{ Domestic = $Domestic; International = $International; Unknown = 0; Total = ($Domestic + $International) }
+            $Upn = @{ Domestic = $Domestic; International = $International; Unknown = 0; Total = ($Domestic + $International); Conference = 0 }
         }
     }
 
@@ -17835,7 +17837,7 @@ Describe 'PR5 -- 105-TeamsPhone CALLING_PLAN_SHELFWARE becomes PSTN-aware' {
 
     It 'PSTN-aware: stays silent when the user placed PSTN calls, even if TeamsCalls == 0 (plan is in use)' {
         $ctx = New-105CpCtx -TeamsCalls 0   # would fire under the legacy heuristic
-        $tenant = New-105PstnTenant -Profile @{ 'phoneuser@contoso.com' = @{ Domestic = 8; International = 0; Unknown = 0; Total = 8 } }
+        $tenant = New-105PstnTenant -Profile @{ 'phoneuser@contoso.com' = @{ Domestic = 8; International = 0; Unknown = 0; Total = 8; Conference = 0 } }
         $recs = & $script:s105p.Evaluate $ctx @{} $tenant
         @($recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }).Count | Should -Be 0
     }
@@ -17926,14 +17928,14 @@ Describe 'Review 2026-07 -- 250-AudioConfShelfware is PSTN-aware (M1)' {
 
     It 'Fires when the profile exists but Total is 0 (equivalent to absent)' {
         $ctx = New-250PstnCtx -Meetings 5
-        $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0 } }
+        $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
         @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 1
     }
 
     It 'Stays silent when the user has PSTN activity, even with zero Teams meetings/calls' {
         $ctx = New-250PstnCtx -Meetings 0 -Calls 0
-        $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 4; International = 0; Unknown = 0; Total = 4 } }
+        $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 4; International = 0; Unknown = 0; Total = 4; Conference = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
         @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
     }
@@ -17971,7 +17973,7 @@ Describe 'Review 2026-07 -- 106 unknown-destination guard (S1)' {
             $t.PstnCallProfile = @{
                 'phoneuser@contoso.com' = @{
                     Domestic = $Domestic; International = $International; Unknown = $Unknown
-                    Total    = ($Domestic + $International + $Unknown)
+                    Total    = ($Domestic + $International + $Unknown); Conference = 0
                 }
             }
             return $t
@@ -20126,7 +20128,7 @@ Describe 'RC6 -- 106-PstnCallingPlanRightsize window + direction wording (ord 38
         function script:New-Rc6Pstn106Tenant {
             $t = New-TestTenantContext
             $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
-            $t.PstnCallProfile = @{ ('phoneuser@contoso.com') = @{ Domestic = 12; International = 0; Unknown = 0; Total = 12 } }
+            $t.PstnCallProfile = @{ ('phoneuser@contoso.com') = @{ Domestic = 12; International = 0; Unknown = 0; Total = 12; Conference = 0 } }
             return $t
         }
     }
@@ -20216,7 +20218,7 @@ Describe 'Task 1 -- 106-PstnCallingPlanRightsize partial-data guard' {
             param([object]$Complete)
             $t = New-TestTenantContext
             $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
-            $t.PstnCallProfile = @{ 'phoneuser@contoso.com' = @{ Domestic = 12; International = 0; Unknown = 0; Total = 12 } }
+            $t.PstnCallProfile = @{ 'phoneuser@contoso.com' = @{ Domestic = 12; International = 0; Unknown = 0; Total = 12; Conference = 0 } }
             if ($null -ne $Complete) { $t.PstnDataComplete = $Complete }
             return $t
         }
@@ -20276,7 +20278,7 @@ Describe 'Task 1 -- 105-TeamsPhone partial-data guard' {
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3; Conference = 0 } }
         $tenant.PstnWindowDays = 30
         $tenant.PstnDataComplete = $false
         $results = Invoke-Scenarios -Scenarios @($script:s105t1) -Context $ctx -TenantContext $tenant
@@ -20364,7 +20366,7 @@ Describe 'Task 1 -- 250-AudioConfShelfware partial-data guard' {
 
     It 'Stays silent (presence unaffected) when the truncated log has real rows for this user' {
         $ctx = New-T1250Ctx -Meetings 0 -Calls 0
-        $tenant = New-T1250Tenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 2; International = 0; Unknown = 0; Total = 2 } } -Complete $false
+        $tenant = New-T1250Tenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 2; International = 0; Unknown = 0; Total = 2; Conference = 0 } } -Complete $false
         $results = Invoke-Scenarios -Scenarios @($script:s250t1) -Context $ctx -TenantContext $tenant
         @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
     }
@@ -20899,7 +20901,7 @@ Describe 'Batch 3 -- 105-TeamsPhone PSTN route self-answer (Item 3)' {
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 7 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 7; Conference = 0 } }
         $tenant.PstnWindowDays = 90
         $results = Invoke-Scenarios -Scenarios @($script:b3s105) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
@@ -22221,7 +22223,7 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             $ctx.TeamsCalls = 0
             $tenant = New-TestTenantContext
             $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'PstnData')
-            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4 } }
+            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4; Conference = 0 } }
             $results = Invoke-Scenarios -Scenarios @($script:d2s245) -Context $ctx -TenantContext $tenant
             ($results | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }) | Should -BeNullOrEmpty
         }
@@ -22231,7 +22233,7 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             $ctx.TeamsCalls = 5   # would have suppressed under the old raw-proxy gate
             $tenant = New-TestTenantContext
             $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'PstnData')
-            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
             $results = Invoke-Scenarios -Scenarios @($script:d2s245) -Context $ctx -TenantContext $tenant
             ($results | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }) | Should -Not -BeNullOrEmpty
         }
@@ -22985,7 +22987,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx = New-Tu090Ctx
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 3 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 3 } }
         $tenant.PstnDataComplete = $true
         $results = Invoke-Scenarios -Scenarios @($script:t1s090) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -BeNullOrEmpty `
@@ -22996,7 +22998,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx = New-Tu090Ctx
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }   # no DR key = 0 DR calls
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }   # no DR key = 0 DR calls
         $tenant.PstnDataComplete = $true
         $results = Invoke-Scenarios -Scenarios @($script:t1s090) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -Not -BeNullOrEmpty `
@@ -23009,7 +23011,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 6 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 6 } }
         $tenant.PstnDataComplete = $true
         $s180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
         $results = Invoke-Scenarios -Scenarios @($s180) -Context $ctx -TenantContext $tenant
@@ -23023,7 +23025,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 5 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 5 } }
         $tenant.PstnDataComplete = $true
         $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -BeNullOrEmpty `
@@ -23036,7 +23038,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
         $tenant.PstnDataComplete = $true
         $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -Not -BeNullOrEmpty
@@ -23055,7 +23057,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 30
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 0 } }
         $tenant.PstnDataComplete = $true
         $tenant.PstnDirectRoutingLoaded = $true
         $tenant.PstnDirectRoutingComplete = $false
@@ -23070,7 +23072,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 30
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 0 } }
         $tenant.PstnDataComplete = $true
         $tenant.PstnDirectRoutingLoaded = $false
         $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
@@ -23084,7 +23086,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 30
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 0 } }
         $tenant.PstnDataComplete = $true
         $tenant.PstnDirectRoutingLoaded = $true
         $tenant.PstnDirectRoutingComplete = $true
@@ -23100,7 +23102,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 4 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 4 } }
         $tenant.PstnWindowDays = 90
         $tenant.PstnDirectRoutingLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
@@ -23147,7 +23149,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
         # Domestic-only getPstnCalls profile that fires PSTN_RIGHTSIZE, WITH a DR count added
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Domestic = 5; International = 0; Unknown = 0; Total = 5; DirectRouting = 9 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Domestic = 5; International = 0; Unknown = 0; Total = 5; Conference = 0; DirectRouting = 9 } }
         $tenant.PstnDataComplete = $true
         $tenant.PstnWindowDays = 90
         $results = Invoke-Scenarios -Scenarios @($script:t1s106) -Context $ctx -TenantContext $tenant
@@ -23169,7 +23171,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ 'drcp@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; DirectRouting = 40 } }
+        $tenant.PstnCallProfile = @{ 'drcp@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 40 } }
         $tenant.PstnDataComplete = $true
         $tenant.PstnWindowDays = 90
         $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
@@ -23226,7 +23228,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3; DirectRouting = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3; Conference = 0; DirectRouting = 0 } }
         $tenant.PstnWindowDays = 90
         $tenant.PstnDirectRoutingLoaded = $true
         $tenant.PstnDirectRoutingComplete = $false
@@ -23247,7 +23249,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ 'cponly@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; DirectRouting = 0 } }
+        $tenant.PstnCallProfile = @{ 'cponly@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 0 } }
         $tenant.PstnDataComplete = $true
         $tenant.PstnDirectRoutingComplete = $false
         $tenant.PstnWindowDays = 90
@@ -23269,7 +23271,7 @@ Describe 'Item 1 -- 105-TeamsPhone route-hedge preamble collapse on authoritativ
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 4 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 4 } }
         $tenant.PstnWindowDays = 90
         $tenant.PstnDirectRoutingLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:g105s) -Context $ctx -TenantContext $tenant
@@ -23311,7 +23313,7 @@ Describe 'Item 1 -- 105-TeamsPhone route-hedge preamble collapse on authoritativ
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 7 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 7; Conference = 0 } }
         $tenant.PstnWindowDays = 90
         $results = Invoke-Scenarios -Scenarios @($script:g105s) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1

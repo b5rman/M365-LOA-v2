@@ -1916,7 +1916,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
         $ctx = [PSCustomObject]@{ UPN = 'alice@contoso.com'; TeamsCalls = 0 }
         $tenant = @{
             AvailableData   = @('PstnData')
-            PstnCallProfile = @{ 'alice@contoso.com' = @{ Total = 5 } }
+            PstnCallProfile = @{ 'alice@contoso.com' = @{ Total = 5; Conference = 0 } }
         }
         $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
         $result.Authoritative | Should -BeTrue
@@ -1928,7 +1928,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
         $ctx = [PSCustomObject]@{ UPN = 'bob@contoso.com'; TeamsCalls = 12 }
         $tenant = @{
             AvailableData   = @('PstnData')
-            PstnCallProfile = @{ 'bob@contoso.com' = @{ Total = 0 } }
+            PstnCallProfile = @{ 'bob@contoso.com' = @{ Total = 0; Conference = 0 } }
         }
         $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
         $result.Authoritative | Should -BeTrue
@@ -1969,7 +1969,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $ctx = [PSCustomObject]@{ UPN = 'alice@contoso.com'; TeamsCalls = 0 }
             $tenant = @{
                 AvailableData     = @('PstnData')
-                PstnCallProfile   = @{ 'alice@contoso.com' = @{ Total = 5 } }
+                PstnCallProfile   = @{ 'alice@contoso.com' = @{ Total = 5; Conference = 0 } }
                 PstnDataComplete  = $false
             }
             $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
@@ -1982,7 +1982,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $ctx = [PSCustomObject]@{ UPN = 'bob@contoso.com'; TeamsCalls = 9 }
             $tenant = @{
                 AvailableData     = @('PstnData')
-                PstnCallProfile   = @{ 'bob@contoso.com' = @{ Total = 0 } }
+                PstnCallProfile   = @{ 'bob@contoso.com' = @{ Total = 0; Conference = 0 } }
                 PstnDataComplete  = $false
             }
             $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
@@ -2008,7 +2008,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $ctx = [PSCustomObject]@{ UPN = 'carol@contoso.com'; TeamsCalls = 7 }
             $tenant = @{
                 AvailableData   = @('PstnData')
-                PstnCallProfile = @{ 'carol@contoso.com' = @{ Total = 0 } }
+                PstnCallProfile = @{ 'carol@contoso.com' = @{ Total = 0; Conference = 0 } }
             }
             $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
             $result.Authoritative | Should -BeTrue
@@ -2020,7 +2020,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $ctx = [PSCustomObject]@{ UPN = 'erin@contoso.com'; TeamsCalls = 0 }
             $tenant = @{
                 AvailableData    = @('PstnData')
-                PstnCallProfile  = @{ 'erin@contoso.com' = @{ Total = 0 } }
+                PstnCallProfile  = @{ 'erin@contoso.com' = @{ Total = 0; Conference = 0 } }
                 PstnDataComplete = $true
             }
             $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
@@ -2032,7 +2032,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $ctx = [PSCustomObject]@{ UPN = 'alice@contoso.com'; TeamsCalls = 0 }
             $tenant = @{
                 AvailableData    = @('PstnData')
-                PstnCallProfile  = @{ 'alice@contoso.com' = @{ Total = 5 } }
+                PstnCallProfile  = @{ 'alice@contoso.com' = @{ Total = 5; Conference = 0 } }
                 PstnDataComplete = $false
             }
             $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
@@ -2056,7 +2056,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $ctx = [PSCustomObject]@{ UPN = 'dr@contoso.com'; TeamsCalls = 0 }
             $tenant = @{
                 AvailableData    = @('PstnData')
-                PstnCallProfile  = @{ 'dr@contoso.com' = @{ Total = 0; DirectRouting = 4 } }
+                PstnCallProfile  = @{ 'dr@contoso.com' = @{ Total = 0; Conference = 0; DirectRouting = 4 } }
                 PstnDataComplete = $true
             }
             $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
@@ -2069,7 +2069,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $ctx = [PSCustomObject]@{ UPN = 'both@contoso.com'; TeamsCalls = 0 }
             $tenant = @{
                 AvailableData   = @('PstnData')
-                PstnCallProfile = @{ 'both@contoso.com' = @{ Total = 2; DirectRouting = 3 } }
+                PstnCallProfile = @{ 'both@contoso.com' = @{ Total = 2; Conference = 0; DirectRouting = 3 } }
             }
             $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
             $result.Authoritative | Should -BeTrue
@@ -2081,7 +2081,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $ctx = [PSCustomObject]@{ UPN = 'legacy@contoso.com'; TeamsCalls = 0 }
             $tenant = @{
                 AvailableData   = @('PstnData')
-                PstnCallProfile = @{ 'legacy@contoso.com' = @{ Total = 4 } }
+                PstnCallProfile = @{ 'legacy@contoso.com' = @{ Total = 4; Conference = 0 } }
             }
             $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
             $result.HasUsage  | Should -BeTrue
@@ -2092,7 +2092,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $ctx = [PSCustomObject]@{ UPN = 'dr2@contoso.com'; TeamsCalls = 0 }
             $tenant = @{
                 AvailableData    = @('PstnData')
-                PstnCallProfile  = @{ 'dr2@contoso.com' = @{ Total = 0; DirectRouting = 2 } }
+                PstnCallProfile  = @{ 'dr2@contoso.com' = @{ Total = 0; Conference = 0; DirectRouting = 2 } }
                 PstnDataComplete = $false
             }
             $result = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
@@ -2113,7 +2113,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $ctx = [PSCustomObject]@{ UPN = 'nodr@contoso.com'; TeamsCalls = 8 }
             $tenant = @{
                 AvailableData           = @('PstnData')
-                PstnCallProfile         = @{ 'nodr@contoso.com' = @{ Total = 0 } }
+                PstnCallProfile         = @{ 'nodr@contoso.com' = @{ Total = 0; Conference = 0 } }
                 PstnDataComplete        = $true
                 PstnDirectRoutingLoaded = $false
             }
@@ -2127,7 +2127,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $ctx = [PSCustomObject]@{ UPN = 'cp@contoso.com'; TeamsCalls = 0 }
             $tenant = @{
                 AvailableData           = @('PstnData')
-                PstnCallProfile         = @{ 'cp@contoso.com' = @{ Total = 5 } }
+                PstnCallProfile         = @{ 'cp@contoso.com' = @{ Total = 5; Conference = 0 } }
                 PstnDataComplete        = $true
                 PstnDirectRoutingLoaded = $false
             }
@@ -2141,7 +2141,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $ctx = [PSCustomObject]@{ UPN = 'drtrunc@contoso.com'; TeamsCalls = 2 }
             $tenant = @{
                 AvailableData             = @('PstnData')
-                PstnCallProfile           = @{ 'drtrunc@contoso.com' = @{ Total = 0; DirectRouting = 0 } }
+                PstnCallProfile           = @{ 'drtrunc@contoso.com' = @{ Total = 0; Conference = 0; DirectRouting = 0 } }
                 PstnDataComplete          = $true
                 PstnDirectRoutingLoaded   = $true
                 PstnDirectRoutingComplete = $false
@@ -2156,7 +2156,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $ctx = [PSCustomObject]@{ UPN = 'clear@contoso.com'; TeamsCalls = 9 }
             $tenant = @{
                 AvailableData             = @('PstnData')
-                PstnCallProfile           = @{ 'clear@contoso.com' = @{ Total = 0; DirectRouting = 0 } }
+                PstnCallProfile           = @{ 'clear@contoso.com' = @{ Total = 0; Conference = 0; DirectRouting = 0 } }
                 PstnDataComplete          = $true
                 PstnDirectRoutingLoaded   = $true
                 PstnDirectRoutingComplete = $true
@@ -2171,7 +2171,7 @@ Describe 'Test-HasPstnEvidence (RC6 ords 30/62/63/92/93)' {
             $ctx = [PSCustomObject]@{ UPN = 'legacy2@contoso.com'; TeamsCalls = 7 }
             $tenant = @{
                 AvailableData    = @('PstnData')
-                PstnCallProfile  = @{ 'legacy2@contoso.com' = @{ Total = 0 } }
+                PstnCallProfile  = @{ 'legacy2@contoso.com' = @{ Total = 0; Conference = 0 } }
                 PstnDataComplete = $true
                 # PstnDirectRoutingLoaded / PstnDirectRoutingComplete intentionally absent
             }
