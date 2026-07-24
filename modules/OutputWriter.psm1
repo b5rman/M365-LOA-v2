@@ -38,7 +38,7 @@ function Build-UserRow {
         an always-90d label. Optional -- defaults to 'D90' (preserves prior hardcoded behavior
         for callers, including existing tests, that don't pass it).
     .OUTPUTS
-        PSCustomObject with all 95 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier').
+        PSCustomObject with all 96 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', column 96 is 'CA Policy Scope').
     #>
     [CmdletBinding()]
     param(
@@ -310,6 +310,7 @@ function Build-UserRow {
         'Assessment Confidence'            = $recConfidence
         'All Tags'                         = $allRecTags
         'Assessment Tier'                  = $primaryTier
+        'CA Policy Scope'                  = $ctx.CaPolicies          # general/P1 CA; already on ctx (M365-LOA-v08.ps1:543)
     }
 }
 

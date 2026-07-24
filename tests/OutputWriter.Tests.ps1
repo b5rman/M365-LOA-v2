@@ -70,11 +70,11 @@ BeforeAll {
 
 Describe 'Build-UserRow' {
     Context 'Column contract' {
-        It 'Returns PSCustomObject with 95 properties' {
+        It 'Returns PSCustomObject with 96 properties' {
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $propCount = ($row.PSObject.Properties | Measure-Object).Count
-            $propCount | Should -Be 95
+            $propCount | Should -Be 96
         }
 
         It 'Archive Status and Auto-Expanding Archive appear after Compliance Coverage' {
@@ -90,6 +90,26 @@ Describe 'Build-UserRow' {
             # They should be immediately after Compliance Coverage (positions 88-89 in 0-indexed 87-88)
             $archiveIdx    | Should -Be ($complianceIdx + 1)
             $autoExpandIdx | Should -Be ($complianceIdx + 2)
+        }
+
+        It 'Emits a CA Policy Scope column sourced from ctx.CaPolicies (general/P1 CA, not Risk-based)' {
+            $ctx = New-MinimalUserContext
+            $ctx.CaPolicies  = 'Require MFA; Block legacy auth'
+            $ctx.RiskPolicies = 'Risk-High-CA'   # must NOT leak into the new column
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $names = $row.PSObject.Properties.Name
+            $names | Should -Contain 'CA Policy Scope'
+            $row.'CA Policy Scope' | Should -Be 'Require MFA; Block legacy auth'
+            # It is a DISTINCT column from the pre-existing Risk-based CA Policies column.
+            $row.'Risk-based CA Policies' | Should -Be 'Risk-High-CA'
+            $row.'CA Policy Scope' | Should -Not -Be $row.'Risk-based CA Policies'
+        }
+
+        It 'Places CA Policy Scope after Assessment Tier (appended, not inserted)' {
+            $ctx = New-MinimalUserContext
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $names = $row.PSObject.Properties.Name
+            [array]::IndexOf($names, 'CA Policy Scope') | Should -Be ([array]::IndexOf($names, 'Assessment Tier') + 1)
         }
     }
 
@@ -489,13 +509,13 @@ Describe 'Export-LicenseOptimizationCsv' {
         $hasBom | Should -BeFalse
     }
 
-    It 'Header row has 95 columns' {
+    It 'Header row has 96 columns' {
         $outFolder = Join-Path $TestDrive 'header-test'
         $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120002'
         $firstLine = [System.IO.File]::ReadAllLines($path)[0]
         # Count quoted column headers
         $columnCount = ($firstLine -split '","').Count
-        $columnCount | Should -Be 95
+        $columnCount | Should -Be 96
     }
 
     It 'Returns null for empty rows' {
