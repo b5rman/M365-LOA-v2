@@ -155,7 +155,8 @@ function Build-UserRow {
     # Savings Breakdown (col 98, 2026-07-24 PR A): per-rec tag=amount pairs for recs that
     # book their own Savings > 0, All Tags order. RAW figures -- pre-cap, pre-Tier-1-override
     # (an attribution hint for RemediationEngine/consumers, NOT a reconciling partition).
-    $savingsBreakdown = (@($Recommendations | Where-Object { $_.Savings -gt 0 } | ForEach-Object {
+    # Iterates $taggedRecs (not $Recommendations) -- same alignment reason as :57-61.
+    $savingsBreakdown = (@($taggedRecs | Where-Object { $_.Savings -gt 0 } | ForEach-Object {
         '{0}={1}' -f $_.Tag, ([decimal]$_.Savings).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
     }) -join ';')
 

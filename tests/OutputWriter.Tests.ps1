@@ -675,6 +675,18 @@ Describe 'Build-UserRow Savings Breakdown column' {
         $row.'Savings Breakdown' | Should -Be 'INACTIVE_ADDON=27.72'
     }
 
+    It 'pins relative order across two savings-bearing recs (would fail if reversed)' {
+        # Arrange: hygiene-0 rec + two savings-bearing recs in a specific order.
+        # This exercises the ordering claim the prior test never actually tested
+        # (it only ever supplied one savings-bearing rec).
+        $ctx = New-MinimalUserContext
+        $r1 = [Recommendation]::new(); $r1.Tag = 'STALE_SIGNIN';    $r1.Savings = 0;     $r1.Tier = 2; $r1.Category = 'Stale Sign-In'; $r1.Priority = 45
+        $r2 = [Recommendation]::new(); $r2.Tag = 'INACTIVE_ADDON';  $r2.Savings = 27.72; $r2.Tier = 2; $r2.Category = 'Shelfware';     $r2.Priority = 95
+        $r3 = [Recommendation]::new(); $r3.Tag = 'TEAMS_PHONE';     $r3.Savings = 55.44; $r3.Tier = 2; $r3.Category = 'Teams Phone';   $r3.Priority = 105
+        $row = Build-UserRow -Context $ctx -Recommendations @($r1, $r2, $r3) -PrimaryCategory 'Shelfware' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $row.'Savings Breakdown' | Should -Be 'INACTIVE_ADDON=27.72;TEAMS_PHONE=55.44'
+    }
+
     It 'is empty when no rec books savings' {
         $ctx = New-MinimalUserContext
         $r1 = [Recommendation]::new(); $r1.Tag = 'STALE_SIGNIN'; $r1.Savings = 0; $r1.Tier = 2; $r1.Category = 'Stale Sign-In'; $r1.Priority = 45
