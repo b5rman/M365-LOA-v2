@@ -193,6 +193,19 @@ Describe 'Build-ExecutiveSummary' {
         $stale.'Annual Amount (EUR)' | Should -BeIn @('', $null) -Because 'STALE_SIGNIN is Savings=0; any euro here belongs to another finding'
     }
 
+    It 'Audio Conferencing exec row names its E5-bundled scope so standalone add-on findings are not sought here (run-review item C)' {
+        # 250-AudioConfShelfware emits AUDIO_CONF_SHELFWARE ONLY for E5-BUNDLED Audio
+        # Conferencing; the standalone MCOMEETADV add-on is 095's INACTIVE_ADDON territory
+        # (PR #111). The old bare label 'Inactive Audio Conferencing (0 calls/meetings)' read
+        # as covering every MCOMEETADV seat; the new label scopes it to the E5-bundled slice.
+        $rows = @(
+            (New-MockUserRow -UPN 'ac@c.com' -AnnualCost 546 -Savings 30 -Category 'Inactive Audio Conferencing' -Tags 'AUDIO_CONF_SHELFWARE')
+        )
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        @($summary | Where-Object { $_.Category -eq 'Inactive Audio Conferencing (E5-bundled; standalone add-ons under Unused Premium Add-Ons)' }).Count | Should -Be 1
+        @($summary | Where-Object { $_.Category -eq 'Inactive Audio Conferencing (0 calls/meetings)' }).Count | Should -Be 0
+    }
+
     It 'Handles empty UserRows gracefully' {
         $rows = @(
             (New-MockUserRow -UPN 'only@c.com' -AnnualCost 0 -Category 'No Findings' -Licenses '[UNLICENSED]')
