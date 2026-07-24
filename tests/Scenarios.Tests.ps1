@@ -9102,6 +9102,95 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results[0].Text | Should -Match 'does not book a saving'
     }
 
+    # -- run-review item A: live-use dormant users + unmeasured-mailbox hedge --
+    It 'A dormant-flagged mobile-only user WITH live-use evidence and an unmeasured mailbox gets the hedged Review/0 F3 card (run-review item A)' {
+        # extmucak shape: E1, IsDormant, recent NI, Teams mobile only, 5 private chats,
+        # MailboxSizeMB = $null + 'MailboxUsage' in MissingDataSources, OD 4 MB.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.IsDormant = $true
+        $ctx.HasRecentNonInteractive = $true
+        $ctx.TeamsUsesMobile = $true; $ctx.TeamsPrivateMsg = 5
+        $ctx.MailboxSizeMB = $null
+        $ctx.MissingDataSources = @('MailboxUsage')
+        $ctx.ODStorageMB = 4
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag        | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Savings    | Should -Be 0
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Text       | Should -Match 'mailbox size could not be measured'
+        $results[0].Text       | Should -Match 'would reduce spend'   # figure kept as prose
+    }
+
+    It 'A dormant-flagged mobile-only user with live-use evidence and a MEASURED small mailbox books the F3 savings (run-review item A)' {
+        # gidie shape: E1, IsDormant, human Teams signal (32 private chats), Android-only,
+        # MailboxSizeMB 500, OD 1900 MB -> Medium, Savings = (8.70-3.68)*12 = 60.24.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.IsDormant = $true
+        $ctx.TeamsUsesMobile = $true; $ctx.TeamsPrivateMsg = 32
+        $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 1900
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag        | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Savings    | Should -Be 60.24
+        $results[0].Confidence | Should -Be 'Medium'
+    }
+
+    It 'A dormant user with NO live-use evidence still exits silently (dormancy family owns the seat)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.IsDormant = $true
+        $ctx.HasRecentNonInteractive = $false
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'A NON-dormant candidate with an unmeasured mailbox also hedges to Review/0 (RC2: the 2 GB gate cannot pass on missing data)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10
+        $ctx.MailboxSizeMB = $null
+        $ctx.MissingDataSources = @('MailboxUsage')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Savings    | Should -Be 0
+        $results[0].Text       | Should -Match 'mailbox size could not be measured'
+    }
+
+    It 'Null mailbox size WITHOUT the MailboxUsage token stays on the savings path (measured-absent per the RC2 token contract -- plan-review fix #6)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10
+        $ctx.MailboxSizeMB = $null
+        $ctx.MissingDataSources = @()   # MailboxUsage NOT present -> measured-absent, keeps the savings path
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Medium'
+        $results[0].Savings    | Should -Be 60.24
+    }
+
+    It 'A dormant user whose seat 040 already claimed (AUTOMATION_ACCOUNT, Savings > 0) never gets an 081 card even with live-use evidence (no double-claim -- plan-review fix #6)' {
+        $stubAuto = @{
+            Tag = 'AUTOMATION_ACCOUNT'; Category = 'Dormant'; Tier = 1; Confidence = 'Medium'; Priority = 40
+            Evaluate = {
+                param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                $r = [Recommendation]::new(); $r.Tag = 'AUTOMATION_ACCOUNT'; $r.Savings = $ctx.AnnualCost; $r.Tier = 1; $r.Confidence = 'Medium'; return $r
+            }
+        }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.IsDormant = $true
+        $ctx.HasRecentNonInteractive = $true
+        $ctx.TeamsUsesMobile = $true; $ctx.TeamsPrivateMsg = 5
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500
+        $results = Invoke-Scenarios -Scenarios @($stubAuto, $script:scenario081) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }).Count | Should -Be 0 -Because 'Test-FullCostRemovalClaimed defers to 040s AUTOMATION_ACCOUNT claim (Savings>0)'
+    }
+
     Context '081 vs 190-Arbitrage partition (savings-aware E1_TO_BASIC deference)' {
         BeforeAll {
             $script:scenario190 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
