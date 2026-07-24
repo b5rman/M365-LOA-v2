@@ -39,7 +39,9 @@ BeforeAll {
     }
 
     function New-MockEntraData {
-        @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null }
+        # CaDataLoaded=$true by default: production always supplies this key (EntraCollection.psm1:387-408).
+        # Tests that need the EntraCA token set it $false or omit the key explicitly.
+        @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true }
     }
 
     function New-MockExoData {
@@ -413,6 +415,41 @@ Describe 'Build-UserContext' {
             # Absent sub-flag (pre-fix contract / trimmed fixture): must NOT add the marker
             # when the primary flag is $true -- pinned by the unchanged 'Does NOT carry' test
             # above, which sets only CloudLicensingLoaded.
+        }
+    }
+
+    Context 'Missing data sources -- EntraCA marker (tenant-wide CA-fetch flag mirrored per-row like EXOConfig)' {
+        It 'Carries the EntraCA token when EntraData.CaDataLoaded is $false' {
+            $entra = New-MockEntraData
+            $entra.CaDataLoaded = $false
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData (New-MockSkuInventoryData) -EntraData $entra `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.MissingDataSources | Should -Contain 'EntraCA'
+        }
+
+        It 'Does NOT carry the EntraCA token when EntraData.CaDataLoaded is $true' {
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData (New-MockSkuInventoryData) -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.MissingDataSources | Should -Not -Contain 'EntraCA'
+        }
+
+        It 'Treats an absent CaDataLoaded key the same as $false (fails safe -- CloudLicensing precedent)' {
+            $entra = @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null }  # no CaDataLoaded key
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData (New-MockSkuInventoryData) -EntraData $entra `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.MissingDataSources | Should -Contain 'EntraCA'
+        }
+
+        It 'EntraCA is stamped into MissingDataSourcesStr (the single Missing Data Sources CSV column), not a new column' {
+            $entra = New-MockEntraData
+            $entra.CaDataLoaded = $false
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData (New-MockSkuInventoryData) -EntraData $entra `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.MissingDataSourcesStr | Should -Match 'EntraCA'
         }
     }
 
