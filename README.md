@@ -610,7 +610,42 @@ App registration\
 
 ## Version
 
-Current: **v0.9.77**
+Current: **v0.9.78**
+
+### v0.9.78 -- Assessment-quality bundle (report window, retention cost, automation evidence, Audio Conferencing, Frontline, advisory bullet)
+
+- **Report-window wording:** assessments that describe a usage window now render
+  "in the last N days" in place of the raw report-period token, so the text reads
+  in plain language and matches the window the audit actually ran with.
+- **Unlicensed OneDrive retention notes:** the retention guidance for unlicensed
+  accounts with orphaned OneDrive data now states Microsoft's pay-as-you-go archive
+  cost (USD 0.05 per GB per month of storage, USD 0.60 per GB to reactivate) alongside
+  the existing 60-day read-only and 93-day archive lifecycle facts. The figures come
+  from a single shared helper so every affected assessment stays in step.
+- **Automation Account card structure (030/040):** the two Automation Account card
+  shapes -- one built on the sign-in-signature evidence, one on sign-in recency --
+  now share one harmonized structure with the same evidence ordering on every card.
+  Money and confidence are unchanged.
+- **Authenticator traffic is not automation:** non-interactive sign-in classification
+  no longer reads Microsoft Authenticator-only traffic (a user's phone refreshing
+  tokens) as automation. Workload-active users that this previously flagged as
+  automation accounts now receive the stale-sign-in hygiene assessment or no finding;
+  zero-activity accounts keep the automation assessment.
+- **Executive summary rows:** the Stale Sign-In row is now count-only, because its
+  users' savings always belong to other findings. The Audio Conferencing row's label
+  now states that it covers E5-bundled Audio Conferencing and points standalone add-on
+  seats at the Unused Premium Add-Ons row.
+- **Audio Conferencing idle detection is conference-precise:** idleness now keys on
+  actual conference dial-in activity from the calling-plan log rather than any
+  telephony, so a phone-active user (calling plan or Direct Routing) with zero
+  conference dial-in now surfaces a previously-masked idle Audio Conferencing finding.
+  Without the calling-plan log the previous conservative behavior is unchanged.
+- **Business-to-Frontline downgrade (081):** the assessment now also evaluates users
+  who are dormant by interactive sign-in but demonstrably working -- web/mobile
+  activity, live token refreshes. An unmeasured mailbox size produces a hedged review
+  rather than a silent skip, so the user's shape is never assumed away.
+- **Advisory closing bullet:** the advisory sentence ("Consider ..." / "Review ...")
+  now renders as the closing bullet of each assessment on both dashboards.
 
 ### v0.9.77 -- Sign-in log profiling roughly 3x faster
 
