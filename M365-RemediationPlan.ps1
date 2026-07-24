@@ -1203,15 +1203,23 @@ function formatRecBody(body) {
       bullets = [];
     }
   };
-  sentences.forEach(function(s){
-    if (/\b(NOTE|SECURITY|CAUTION|IMPORTANT):/i.test(s)) {
-      flush();
-      out += styleNotes(escHtml(s));
-    } else {
-      bullets.push('<li style="margin-bottom:4px;line-height:1.5">' + escHtml(s) + '</li>');
-    }
+  // Run-review item G (2026-07-24): the advisory sentence ("Consider ...", "Review ...")
+  // is the assessment's conclusion and must close the card -- previously it rendered
+  // wherever the scenario happened to place it, sandwiched between evidence bullets.
+  // Conservative partition: only sentences STARTING with an advisory lead float (a
+  // mid-sentence "review" or a NOTE referring to its neighbor is never torn out of
+  // context); callout sentences (NOTE/SECURITY/CAUTION/IMPORTANT) pin after the floated
+  // advice so the visual order stays bullets -> advice -> callout blocks.
+  var isAdvisory = function(s){ return /^(Consider |Review )/.test(s); };
+  var isCallout  = function(s){ return /\b(NOTE|SECURITY|CAUTION|IMPORTANT):/i.test(s); };
+  var normals = sentences.filter(function(s){ return !isAdvisory(s) && !isCallout(s); });
+  var advice  = sentences.filter(function(s){ return isAdvisory(s) && !isCallout(s); });
+  var callouts = sentences.filter(isCallout);
+  normals.concat(advice).forEach(function(s){
+    bullets.push('<li style="margin-bottom:4px;line-height:1.5">' + escHtml(s) + '</li>');
   });
   flush();
+  callouts.forEach(function(s){ out += styleNotes(escHtml(s)); });
   return out;
 }
 

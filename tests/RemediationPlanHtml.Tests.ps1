@@ -928,3 +928,21 @@ Describe 'Shared formatRec render helpers stay byte-identical across heatmap + r
         $a | Should -BeExactly $b -Because "$fn is a documented byte-identical KEEP-IN-SYNC copy and has drifted between the two renderers"
     }
 }
+
+Describe 'M365-RemediationPlan.ps1 -- formatRecBody advisory sentences render last (run-review item G)' {
+    BeforeAll {
+        $script:remPlanSource = Get-Content -LiteralPath "$PSScriptRoot\..\M365-RemediationPlan.ps1" -Raw
+    }
+
+    It 'formatRecBody floats advisory-lead sentences to the end of the bullet list (run-review item G)' {
+        # KEEP-IN-SYNC copy: the same conservative advisory-lead partition must ship here.
+        $script:remPlanSource | Should -Match ([regex]::Escape("/^(Consider |Review )/"))
+        $script:remPlanSource | Should -Match 'advisory'   # the partition comment ships with the code
+    }
+
+    It 'partitions normals, advice, then callouts (order bullets -> advice -> callout blocks)' {
+        $script:remPlanSource | Should -Match 'var isAdvisory = function'
+        $script:remPlanSource | Should -Match 'var isCallout  = function'
+        $script:remPlanSource | Should -Match 'normals\.concat\(advice\)\.forEach'
+    }
+}
