@@ -2459,6 +2459,83 @@ Describe '095-Shelfware -- standalone MCOMEETADV Audio Conferencing shelfware (i
     }
 }
 
+Describe '095-Shelfware -- MCOMEETADV guards, single-claimant defer, 250 partition (item 3)' {
+    BeforeAll {
+        $script:s095mcmG = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:s250mcmG = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+
+        function script:New-McmPstnZeroTenantG {
+            param([string]$Upn)
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData','ActivityData','ActivationsData','CopilotData','M365AppUsageData','EmailAppUsageData','PstnData')
+            $t.PstnCallProfile = @{ $Upn = @{ Total = 0 } }
+            $t.PstnDirectRoutingLoaded = $true
+            # PstnDirectRoutingComplete absent or $true -- Test-HasPstnEvidence treats absent DR flags as loaded+complete
+            return $t
+        }
+    }
+
+    It 'Does not fire for a shared mailbox, room/equipment, or phone resource that holds MCOMEETADV (they legitimately use Audio Conferencing)' {
+        foreach ($flag in @('IsSharedMailbox', 'IsRoomOrEquipment', 'IsPhoneResource')) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+            $ctx.$flag = $true
+            $tenant = New-McmPstnZeroTenantG $ctx.UPN
+            $results = Invoke-Scenarios -Scenarios @($script:s095mcmG) -Context $ctx -TenantContext $tenant
+            ($results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' }).Count |
+                Should -Be 0 -Because "$flag holders legitimately use Audio Conferencing"
+        }
+    }
+
+    It 'Books no savings and fires nothing when MCOMEETADV is unpriced -- branch-level price guard ($shelfCost -le 0 -> continue)' {
+        # $script:minimalSkuData is the SAME hashtable object Get-SkuMonthlyPrice reads
+        # (SkuData is passed by reference into the tenant context), so mutating
+        # .MonthlyPrices here is visible to the scenario under test.
+        $originalPrice = $script:minimalSkuData.MonthlyPrices['MCOMEETADV']
+        try {
+            $script:minimalSkuData.MonthlyPrices['MCOMEETADV'] = 0
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+            $tenant = New-McmPstnZeroTenantG $ctx.UPN
+            $results = Invoke-Scenarios -Scenarios @($script:s095mcmG) -Context $ctx -TenantContext $tenant
+            ($results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' }).Count |
+                Should -Be 0 -Because 'an unpriced add-on must not invent a savings figure'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['MCOMEETADV'] = $originalPrice
+        }
+    }
+
+    It 'Defers when a prior scenario already claimed MCOMEETADV (single-claimant rule via Test-SkuClaimedByPrior at :63)' {
+        $fakeClaimer = @{
+            Tag = 'NON_HUMAN_ADDON'; Category = 'Non-Human Add-on'; Tier = 2; Confidence = 'High'; Priority = 26
+            Evaluate = {
+                param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'NON_HUMAN_ADDON'; $r.Tier = 2; $r.Savings = 27.72
+                $r.Metadata = @{ FlaggedSkus = [string[]]@('MCOMEETADV') }
+                return $r
+            }
+        }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+        $tenant = New-McmPstnZeroTenantG $ctx.UPN
+        $results = Invoke-Scenarios -Scenarios @($fakeClaimer, $script:s095mcmG) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count |
+            Should -Be 0 -Because '095 must defer once a prior rec claimed MCOMEETADV'
+    }
+
+    It 'Partitions cleanly with 250-AudioConfShelfware: a standalone MCOMEETADV holder gets the 095 finding and NO 250 finding (mutual exclusion by SKU membership)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'TEAMS_PHONE_STANDARD', 'MCOMEETADV')  # no E5 suite -> 250's gate never fires
+        $tenant = New-McmPstnZeroTenantG $ctx.UPN
+        $results = Invoke-Scenarios -Scenarios @($script:s095mcmG, $script:s250mcmG) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count |
+            Should -Be 0 -Because '250 fires only for E5-suite holders; a standalone MCOMEETADV holder holds none'
+        ($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' }).Count |
+            Should -Be 1 -Because '095 owns the standalone Audio Conferencing reclaim'
+    }
+}
+
 # ============================================================
 # 100-CopilotAdoption
 # ============================================================
