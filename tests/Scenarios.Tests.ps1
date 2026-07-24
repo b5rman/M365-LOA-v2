@@ -8696,6 +8696,65 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results[0].Text | Should -Match 'view-only'
     }
 
+    It 'Demotes the savings-bearing downgrade to Review/Savings=0 with the cause-neutral note when ExoConnected is false (EXO-unverified: HasArchiveMailbox/IsLitigationHold read false)' {
+        # On a -SkipEXO/failed-EXO run the archive/hold fields default to "clear", so the
+        # blocked branch never fires -- without the Test-ExoDataVerified hedge a possibly
+        # hold-bound mailbox would be booked a full-savings Frontline downgrade.
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 100
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Savings | Should -Be 0
+        $results[0].Text | Should -Match 'could not be verified this run'
+        $results[0].Text | Should -Match 'Exchange Online data was not collected this run'
+        $results[0].Text | Should -Match 'freeing approximately'
+        # Cause-neutral wording -- the PR #102 source-invariant guard bans this parenthetical.
+        $results[0].Text | Should -Not -Match 'Exchange Online was not connected'
+    }
+
+    It 'Stays Medium/full-savings when ExoConnected is true (verified path -- books the downgrade)' {
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 100
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Medium'
+        $results[0].Savings | Should -BeGreaterThan 0
+        $results[0].Text | Should -Not -Match 'could not be verified this run'
+    }
+
+    It 'Stays Medium/full-savings when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
+        $tenant = New-TestTenantContext   # no ExoConnected key -> Test-ExoDataVerified returns $true
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 100
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Medium'
+        $results[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Confirmed hold with EXO verified still takes the archive/hold blocked branch (unchanged)' {
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Savings | Should -Be 0
+        $results[0].Text | Should -Match 'litigation hold'
+    }
+
     It 'Does not fire for an admin account' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('STANDARDPACK')

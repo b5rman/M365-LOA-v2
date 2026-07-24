@@ -129,14 +129,31 @@
             return $rec
         }
 
-        # -- Savings-bearing downgrade. --
+        # -- EXO-verified gate on the savings-bearing downgrade (mirrors 190-Arbitrage:140 and
+        #    255-E3ToE1Downgrade:133). HasArchiveMailbox / IsLitigationHold are EXO-sourced and
+        #    silently read "clear" on a -SkipEXO or failed-EXO run, so the archive/hold blocked
+        #    branch above never fires and a possibly hold-bound mailbox would otherwise be booked
+        #    a savings-bearing Frontline downgrade. When EXO is unverified, hedge to
+        #    Review/Savings=0 with the annual figure kept as conditional prose (cause-neutral
+        #    note wording per the PR #102 source-invariant guard). --
+        $exoDataVerified = Test-ExoDataVerified -Tenant $tenant
+
         $rec = [Recommendation]::new()
-        if ($isF1) {
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) with no mailbox, OneDrive or SharePoint activity in the last $rpDays days. $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) provides calendar-only Exchange access (no mailbox), a 2 GB OneDrive kiosk, and view-only Office web apps -- it may match the actual usage profile at a lower cost. Note: F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on these before considering a downgrade. Potential annual savings: $([char]0x20AC)$($delta.ToString('N2'))."
+        if ($exoDataVerified) {
+            if ($isF1) {
+                $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) with no mailbox, OneDrive or SharePoint activity in the last $rpDays days. $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) provides calendar-only Exchange access (no mailbox), a 2 GB OneDrive kiosk, and view-only Office web apps -- it may match the actual usage profile at a lower cost. Note: F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on these before considering a downgrade. Potential annual savings: $([char]0x20AC)$($delta.ToString('N2'))."
+            } else {
+                $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) but uses web/mobile apps only (no desktop Office or Teams desktop usage in the last $rpDays days).$activityNote $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) provides the same web/mobile access with a 2 GB kiosk mailbox and OneDrive -- it may be worth considering. Note: Frontline plans include no desktop Office apps and no archive; confirm the user does not need these before any change. Potential annual savings: $([char]0x20AC)$($delta.ToString('N2'))."
+            }
+            $rec.Savings = $delta; $rec.Confidence = 'Medium'; $rec.Tier = 2
         } else {
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) but uses web/mobile apps only (no desktop Office or Teams desktop usage in the last $rpDays days).$activityNote $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) provides the same web/mobile access with a 2 GB kiosk mailbox and OneDrive -- it may be worth considering. Note: Frontline plans include no desktop Office apps and no archive; confirm the user does not need these before any change. Potential annual savings: $([char]0x20AC)$($delta.ToString('N2'))."
+            if ($isF1) {
+                $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) with no mailbox, OneDrive or SharePoint activity in the last $rpDays days. Litigation hold and archive state could not be verified this run (Exchange Online data was not collected this run) -- confirm neither applies before considering a downgrade. If clear, $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) would provide calendar-only Exchange access (no mailbox), a 2 GB OneDrive kiosk, and view-only Office web apps, freeing approximately $([char]0x20AC)$($delta.ToString('N2'))/yr. Note: F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on these before any change."
+            } else {
+                $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) but uses web/mobile apps only (no desktop Office or Teams desktop usage in the last $rpDays days).$activityNote Litigation hold and archive state could not be verified this run (Exchange Online data was not collected this run) -- confirm neither applies before considering a downgrade. If clear, $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) would provide the same web/mobile access with a 2 GB kiosk mailbox and OneDrive, freeing approximately $([char]0x20AC)$($delta.ToString('N2'))/yr. Frontline plans include no desktop Office apps and no archive; confirm the user does not need these before any change."
+            }
+            $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
-        $rec.Savings = $delta; $rec.Confidence = 'Medium'; $rec.Tier = 2
         $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
         return $rec
     }
