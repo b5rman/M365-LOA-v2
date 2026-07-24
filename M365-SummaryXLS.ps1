@@ -192,6 +192,7 @@ $catCellColors = @{
     'Shared Mailbox'           = [System.Drawing.Color]::FromArgb(200, 245, 243)
     'Shared Mailbox Compliance' = [System.Drawing.Color]::FromArgb(200, 245, 243)
     'Frontline Candidate'      = [System.Drawing.Color]::FromArgb(200, 245, 243)
+    'Frontline Downgrade'      = [System.Drawing.Color]::FromArgb(200, 245, 243)
     'Frontline Rescue'         = [System.Drawing.Color]::FromArgb(200, 245, 243)
     'Frontline Blocked'        = [System.Drawing.Color]::FromArgb(200, 245, 243)
     'Frontline Add-On Stacking' = [System.Drawing.Color]::FromArgb(200, 245, 243)
