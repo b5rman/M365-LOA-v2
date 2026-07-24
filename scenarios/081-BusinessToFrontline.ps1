@@ -19,7 +19,17 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment -or $ctx.IsPhoneResource) { return $null }
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
-        if ($ctx.IsDormant) { return $null }
+        # -- run-review item A (2026-07-24): a mobile-only frontline worker's INTERACTIVE
+        #    sign-in naturally goes stale (their phone rides token refreshes), which is exactly
+        #    the persona F3 targets -- a blanket IsDormant return excluded 5 of the reference
+        #    run's 7 funnel finalists. A dormant-flagged user stays eligible when live-use
+        #    evidence exists (a human Teams signal, or a recent non-interactive sign-in); with
+        #    no such evidence the dormancy-family scenarios own the seat (and the deference
+        #    chain below still yields to every claimed reclaim). --
+        if ($ctx.IsDormant) {
+            $liveUseEvidence = (Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized) -or $ctx.HasRecentNonInteractive
+            if (-not $liveUseEvidence) { return $null }
+        }
 
         # -- Source-SKU gate: E1 / Business Basic (with-Teams + no-Teams spellings), each carrying
         #    its cheapest justified F3/F1 target. SPE_F1 (9.09) is deliberately NOT an F3 target here
@@ -128,6 +138,21 @@
         if (-not $isF1 -and $ctx.SPTotal -gt 0) {
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) candidate.$activityNote The $($ctx.SPTotal) SharePoint actions in the period suggest the user is working with content. Frontline (F3) web and mobile apps do support editing, but F3 provides only Kiosk-tier SharePoint and OneDrive (no personal site, no site mailbox, 2 GB OneDrive cap), so the user may rely on capabilities the Frontline plan does not carry -- review that activity before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
+            $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
+            return $rec
+        }
+
+        # -- RC2 (run-review item A): the 2 GB storage gate above passes SILENTLY when
+        #    MailboxSizeMB is null -- on an unmeasured mailbox (MailboxUsage report row missing)
+        #    the kiosk-viability premise is unverifiable, so the savings figure must not be
+        #    booked. A null MailboxSizeMB WITHOUT the MailboxUsage token reads as measured-absent
+        #    and keeps the normal path (RC2 token contract). F1 is unaffected: its own gate
+        #    already requires a MEASURED <5 MB mailbox. --
+        $mailboxMeasured = ($null -ne $ctx.MailboxSizeMB) -or -not (@($ctx.MissingDataSources) -contains 'MailboxUsage')
+        if (-not $mailboxMeasured -and -not $isF1) {
+            $rec = [Recommendation]::new()
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) candidate.$activityNote The mailbox size could not be measured this run, so the 2 GB Frontline kiosk ceiling cannot be verified -- confirm the mailbox is under 2 GB before considering any change. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
             return $rec

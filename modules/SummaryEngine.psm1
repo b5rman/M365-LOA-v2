@@ -270,7 +270,12 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "E3 + Add-Ons to E5 Upgrade (cheaper as E5)" (& $tagCount @('SUITE_INVERSION','E5_CONSOLIDATION')) (& $catSavings "Suite Inversion") ""
     & $addRow "Tier 2" "O365+EMS+Windows to M365 Bundle (cheaper combined)" (& $tagCount @('BUNDLE')) (& $catSavings "Bundle Consolidation") ""
     & $addRow "Tier 2" "O365 E1 to Business Basic (same features, lower cost)" (& $tagCount @('E1_TO_BASIC')) (& $tagSavings @('E1_TO_BASIC')) ""
-    & $addRow "Tier 2" "Inactive Audio Conferencing (0 calls/meetings)" (& $tagCount @('AUDIO_CONF_SHELFWARE')) (& $catSavings "Inactive Audio Conferencing") ""
+    # run-review item C (2026-07-24): 250-AudioConfShelfware emits AUDIO_CONF_SHELFWARE
+    # ONLY for E5-BUNDLED Audio Conferencing; the standalone MCOMEETADV add-on is 095's
+    # INACTIVE_ADDON territory (rolled into the Tier-1 'Unused Premium Add-Ons' row). The
+    # old bare label read as covering every MCOMEETADV seat on the fresh live run -- the
+    # scope note keeps the reader from hunting standalone add-on findings here.
+    & $addRow "Tier 2" "Inactive Audio Conferencing (E5-bundled; standalone add-ons under Unused Premium Add-Ons)" (& $tagCount @('AUDIO_CONF_SHELFWARE')) (& $catSavings "Inactive Audio Conferencing") ""
     # Teams Phone / Calling Plan row (2026-07-13): 105/106 findings previously had NO exec
     # row at all (22 users on the run that surfaced it). Money = primary-partition sum over
     # both scenarios' categories, same convention as every sibling row.
@@ -301,7 +306,12 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $tagCount @('ADMIN_REVIEW')) (& $catSavings "Admin Review") ""
     & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $tagCount @('FORWARDING_MAILBOX')) (& $catSavings "Forwarding Mailbox") ""
     & $addRow "Tier 2" "Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)" (& $tagCount @('NON_HUMAN_ADDON')) (& $catSavings "Non-Human Add-On") ""
-    & $addRow "Tier 2" "Stale Sign-In (workload activity but no recent sign-in)" (& $tagCount @('STALE_SIGNIN')) (& $catSavings "Stale Sign-In") ""
+    # run-review item B (2026-07-24): STALE_SIGNIN is unconditionally Savings=0
+    # (040-Dormant.ps1 sets $rec.Savings = 0 on the card), so the $catSavings figure shown
+    # here was ALWAYS a co-fired secondary finding's euros (e.g. an idle add-on reclaim on a
+    # stale-primary row) -- never this tag's own money. Count-only, mirroring the Copilot
+    # Watchlist row (:436). The Tier-2 SUBTOTAL is computed independently and unchanged.
+    & $addRow "Tier 2" "Stale Sign-In (workload activity but no recent sign-in)" (& $tagCount @('STALE_SIGNIN')) "" ""
 
     # 'Compliance Gap' is excluded from the Tier 2 subtotal: it is a Tier 3 category
     # (compliance-cost focus) and any savings on those rows come from secondary recs --
@@ -1019,7 +1029,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    O365 E1 -> Biz Basic (same features, lower cost)  : $E$($e1DowngradeSavings.ToString('N2'))  ($e1Downgrade users)")
     [void]$sb.AppendLine("    O365 E3 -> E1 (web/mobile only, mailbox <50 GB)   : $E$($o365E3DowngradeSavings.ToString('N2'))  ($o365E3Downgrade users)")
     [void]$sb.AppendLine("    M365 E3 -> Biz Premium (<300 seats, cheaper)      : $E$($e3DowngradeSavings.ToString('N2'))  ($e3ToBP users)")
-    [void]$sb.AppendLine("    Inactive Audio Conferencing (0 calls)              : $E$($e5VoiceSavings.ToString('N2'))  ($e5VoiceWaste flagged)")
+    [void]$sb.AppendLine("    Inactive Audio Conferencing (E5-bundled)           : $E$($e5VoiceSavings.ToString('N2'))  ($e5VoiceWaste flagged; standalone add-ons under Unused Premium Add-Ons)")
     [void]$sb.AppendLine("    Apps Enterprise -> Apps Business (<300 seats)      : $E$($appArbitrageSavings.ToString('N2'))  ($appArbitrage users)")
     [void]$sb.AppendLine("    PBI PPU Standalone -> Add-On (Pro from suite)     : $E$($ppuArbitrageSavings.ToString('N2'))  ($ppuArbitrage users)")
     [void]$sb.AppendLine("    Web-Only Mailbox (EXO Plan 1, <2 GB)              : $E$($exoKioskSavings.ToString('N2'))  ($exoKioskDowngrade users)")
@@ -1030,9 +1040,11 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Admin review (admin on paid productivity SKU)     : $E$($adminReviewSav.ToString('N2'))  ($adminReviewCount users)")
     [void]$sb.AppendLine("    Forwarding mailbox                                : $E$($forwardingSav.ToString('N2'))  ($forwardingCount users)")
     [void]$sb.AppendLine("    Non-human add-on (Copilot/Visio/PBI/Project)      : $E$($nonHumanAddonSav.ToString('N2'))  ($nonHumanAddonCount users)")
-    $staleSignInSav   = & $catSavings "Stale Sign-In"
+    # run-review item B (2026-07-24): count-only, mirrors the CSV row (:304-309).
+    # STALE_SIGNIN is unconditionally Savings=0, so any euro figure here was always a
+    # co-fired secondary finding's money. The Tier 2 Subtotal is computed independently.
     $staleSignInCount = & $catCount   "Stale Sign-In"
-    [void]$sb.AppendLine("    Stale Sign-In (workload activity, no recent SI)   : $E$($staleSignInSav.ToString('N2'))  ($staleSignInCount users)")
+    [void]$sb.AppendLine("    Stale Sign-In (workload activity, no recent SI)   : $staleSignInCount users (hygiene review -- no savings booked under this finding)")
     [void]$sb.AppendLine("    ----------------------------------------")
     [void]$sb.AppendLine("    Tier 2 Subtotal             : $E$($tier2Total.ToString('N2'))/yr  ($tier2Pct%)")
     [void]$sb.AppendLine("")
@@ -1128,7 +1140,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  E1 -> Business Basic arbitrage : $e1Downgrade <- O365 E1 costs more than Business Basic for identical capabilities")
     [void]$sb.AppendLine("  O365 E3 -> E1 downgrade        : $o365E3Downgrade <- O365 E3 but web/mobile only, no desktop apps, mailbox < 50 GB")
     [void]$sb.AppendLine("  E3 -> Business Premium         : $e3ToBP <- M365 E3 under 300-seat cap, mailbox < 50 GB, cheaper as Business Premium")
-    [void]$sb.AppendLine("  Inactive Audio Conferencing    : $e5VoiceWaste <- full E5 but 0 calls and 0 meetings organized; consider no-audio-conf variant")
+    [void]$sb.AppendLine("  Inactive Audio Conferencing    : $e5VoiceWaste <- E5-bundled variant: full E5 but 0 calls and 0 meetings organized; standalone add-on findings are listed under Unused Premium Add-Ons")
     [void]$sb.AppendLine("  Apps Ent -> Apps Business       : $appArbitrage <- Apps for Enterprise under 300-seat cap, identical to cheaper Apps for Business")
     [void]$sb.AppendLine("  PBI PPU -> PPU Add-On           : $ppuArbitrage <- standalone PPU on users who already get Pro from suite; consider consolidating to add-on")
     [void]$sb.AppendLine("  OneDrive Plan 2 -> Plan 1      : $odPlan2Waste <- standalone OneDrive Plan 2 (unlimited) but using < 900 GB (Plan 1 1 TB suffices)")

@@ -104,7 +104,7 @@
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) { $backupParts += "mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $backupParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             if ($backupParts.Count -gt 0) {
-                $odSuffix = if ($hasOdBackupData) { "; an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days." } else { "." }
+                $odSuffix = if ($hasOdBackupData) { "; $(Get-UnlicensedOneDriveRetentionFact)." } else { "." }
                 $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- consider backing up or migrating this content before removing the license$odSuffix"
             }
         }
@@ -114,8 +114,25 @@
         $odConversionNote = ""
         if ($hasOdBackupData) {
             $odGB = [math]::Round($ctx.ODStorageMB / 1024, 1)
-            $odConversionNote = " IMPORTANT: the mailbox is preserved by conversion, but this account's OneDrive has data ($odGB GB); consider backing up or migrating this content before removing the license, as an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days."
+            $odConversionNote = " IMPORTANT: the mailbox is preserved by conversion, but this account's OneDrive has data ($odGB GB); consider backing up or migrating this content before removing the license, as $(Get-UnlicensedOneDriveRetentionFact)."
         }
+
+        # run-review item D: both AUTOMATION_ACCOUNT card families share one skeleton
+        # ([1] headline -> [2] NI citation -> [3] in-window workload summary -> [4] evidence
+        # -> [5]/[6] conclusion+advisory -> [7] suffixes). $rpDays and $wlSummary are hoisted
+        # above the interactive-activity branch so the NI-recency AUTOMATION_ACCOUNT sub-tag
+        # (which fires in the truly-dormant path) can render section [3] too -- its all-zero
+        # counters are informative there ("Workload activity (last 90d): 0 emails sent, ...").
+        $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+        $wlSummary = " Workload activity (last ${rpDays}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
+        # $staleNiCite is the shared section [2] non-interactive citation used by the
+        # verdict-Automation card family. Legitimately empty when no non-interactive sign-in
+        # date is on record (plan-review fix #5) -- callers must not assume it is present.
+        # (The STALE_SIGNIN branch keeps its own longer "background token refreshes" wording
+        # in $staleNiNote below; the two serve different cards and are not merged.)
+        $staleNiCite = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
+            " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
+        } else { "" }
 
         if ($hasInteractiveActivity) {
             # Build specific activity details, naming the SOURCE per channel: a bare
@@ -140,11 +157,9 @@
             # TeamsMeetingsOrganized isn't part of TeamsTotal (cubic P1) -- name it
             # explicitly, since it can be the ONLY activity signal an account has.
             if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityDetails.Add("organized Teams meetings") }
-            # Channels join on ';' -- each entry now carries its own ':' source list
+            # Channels join on ';' -- each entry now carries its own ':' source list.
+            # $rpDays / $wlSummary are hoisted above this branch (run-review item D).
             $activityStr = if ($activityDetails.Count -gt 0) { " ($($activityDetails -join '; '))" } else { "" }
-            $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
-            # Full workload summary for consultant reference
-            $wlSummary = " Workload activity (last ${rpDays}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
 
             if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal) {
                 # NI sign-in log evidence says this "working" account is a machine, not a
@@ -162,12 +177,12 @@
                 $rec.Priority  = 38
                 if ($ctx.IsAdmin) {
                     $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
-                    $rec.Text = "Admin account$adminDisplay has no interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$($hold.Suffix)"
+                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days on admin account$adminDisplay, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$($hold.Suffix)"
                     $rec.Savings    = 0
                     $rec.Confidence = 'Review'
                     $rec.Tier       = 2
                 } else {
-                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)$dataBackupNote"
+                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)$dataBackupNote"
                     $rec.Savings    = $ctx.AnnualCost
                     # RC3/Task 4-consistent: this is the same AUTOMATION_ACCOUNT non-admin
                     # Tier-1 full-savings tag the hold-disclosure guard below already
@@ -334,12 +349,12 @@
             $rec2.Category  = 'Automation Account'
             $rec2.Priority  = 38
             if ($ctx.IsAdmin) {
-                $rec2.Text = "Admin account$adminDisplay has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account.' }) Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote"
+                $rec2.Text = "No interactive sign-in for $daysSinceSignIn days on admin account$adminDisplay. Last non-interactive sign-in: $lastNI ($daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago).$wlSummary $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account.' }) Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote"
                 $rec2.Savings = 0
                 $rec2.Confidence = 'Review'
                 $rec2.Tier       = 2
             } else {
-                $rec2.Text = "User has no interactive sign-in for $daysSinceSignIn days but has recent non-interactive sign-in ($lastNI, $daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago). $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)$dataBackupNote"
+                $rec2.Text = "No interactive sign-in for $daysSinceSignIn days. Last non-interactive sign-in: $lastNI ($daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago).$wlSummary $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)$dataBackupNote"
                 $rec2.Savings = $ctx.AnnualCost
                 # NiSignatureVerdict 'Automation' is direct sign-in log evidence (vs. the
                 # indirect NI-recency heuristic alone) -- bump Confidence to High, but

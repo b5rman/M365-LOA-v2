@@ -37,7 +37,7 @@
         if (-not $hasSeededSuite) { return $null }
         if ($ctx.SPViewed -ge 5) { return $null }  # Likely active Visio user
 
-        $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
+        $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $visioCost = Get-SkuMonthlyPrice "VISIOONLINE_PLAN1"
         $visioAnnual = [math]::Round($visioCost * 12, 2)
 
@@ -52,7 +52,7 @@
         # SKU-priced delta -- not a structurally unverifiable premise like the EXO-
         # connection-state class of RC2 fixes).
         $rec = [Recommendation]::new()
-        $rec.Text = "Visio Plan 1 ($([char]0x20AC)$($visioCost.ToString('N2'))/mo) alongside a Microsoft 365 suite that already includes the 'Visio in Microsoft 365' web app. Low SharePoint activity ($($ctx.SPViewed) files in $reportPeriod) suggests the native app may be sufficient -- but actual Visio usage is not measured by the reports this tool collects (Visio web diagrams can also save to OneDrive, which this SharePoint-only count does not cover). Confirm via the Visio activity report in the admin center before acting. Annual savings: $([char]0x20AC)$($visioAnnual.ToString('N2'))"
+        $rec.Text = "Visio Plan 1 ($([char]0x20AC)$($visioCost.ToString('N2'))/mo) alongside a Microsoft 365 suite that already includes the 'Visio in Microsoft 365' web app. Low SharePoint activity ($($ctx.SPViewed) files in the last $rpDays days) suggests the native app may be sufficient -- but actual Visio usage is not measured by the reports this tool collects (Visio web diagrams can also save to OneDrive, which this SharePoint-only count does not cover). Confirm via the Visio activity report in the admin center before acting. Annual savings: $([char]0x20AC)$($visioAnnual.ToString('N2'))"
         $rec.Savings = $visioAnnual; $rec.Confidence = 'Review'; $rec.Tier = 2
         return $rec
     }

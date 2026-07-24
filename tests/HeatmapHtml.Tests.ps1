@@ -1489,3 +1489,22 @@ Describe 'M365-Heatmap.ps1 -- ReportPeriod-days derivation dedup (task A5)' {
         $script:heatmapSrcRaw | Should -Match '\$usagePeriodDays\s*=\s*\$reportPeriodDays'
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- formatRecBody advisory sentences render last (run-review item G)' {
+    BeforeAll {
+        $script:heatmapSource = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+    }
+
+    It 'formatRecBody floats advisory-lead sentences to the end of the bullet list (run-review item G)' {
+        # The conservative advisory-lead partition matcher must ship in formatRecBody: only a
+        # sentence STARTING with "Consider " / "Review " floats to the end of the list.
+        $script:heatmapSource | Should -Match ([regex]::Escape("/^(Consider |Review )/"))
+        $script:heatmapSource | Should -Match 'advisory'   # the partition comment ships with the code
+    }
+
+    It 'partitions normals, advice, then callouts (order bullets -> advice -> callout blocks)' {
+        $script:heatmapSource | Should -Match 'var isAdvisory = function'
+        $script:heatmapSource | Should -Match 'var isCallout  = function'
+        $script:heatmapSource | Should -Match 'normals\.concat\(advice\)\.forEach'
+    }
+}

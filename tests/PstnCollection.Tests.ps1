@@ -98,6 +98,23 @@ Describe 'ConvertTo-PstnUserProfile' {
         (ConvertTo-PstnUserProfile -Rows $null).Count | Should -Be 0
         (ConvertTo-PstnUserProfile -Rows @()).Count   | Should -Be 0
     }
+
+    It 'Counts conf_in/conf_out rows into a dedicated Conference counter while Total still includes them (run-review item H)' {
+        $rows = @(
+            [PSCustomObject]@{ userPrincipalName = 'a@x.com'; destinationContext = 'domestic'; callType = 'user_out' },
+            [PSCustomObject]@{ userPrincipalName = 'a@x.com'; destinationContext = '';         callType = 'conf_in'  },
+            [PSCustomObject]@{ userPrincipalName = 'a@x.com'; destinationContext = '';         callType = 'CONF_OUT' }
+        )
+        $p = ConvertTo-PstnUserProfile -Rows $rows
+        $p['a@x.com'].Conference | Should -Be 2
+        $p['a@x.com'].Total      | Should -Be 3
+        $p['a@x.com'].Domestic   | Should -Be 1
+    }
+
+    It 'A profile with no conf rows carries Conference = 0 (never null)' {
+        $rows = @([PSCustomObject]@{ userPrincipalName = 'b@x.com'; destinationContext = 'domestic'; callType = 'user_out' })
+        (ConvertTo-PstnUserProfile -Rows $rows)['b@x.com'].Conference | Should -Be 0
+    }
 }
 
 Describe 'Get-PstnData' {
@@ -371,6 +388,7 @@ Describe 'Get-PstnData -- Direct Routing enrichment (T1)' {
         $p               | Should -Not -BeNullOrEmpty
         $p.Total         | Should -Be 0   # no getPstnCalls activity
         $p.DirectRouting | Should -Be 3
+        $p.Conference    | Should -Be 0   # DR rows are never conference rows -- key present, never null (run-review item H)
     }
 
     It 'Follows @odata.nextLink across pages for the Direct Routing fetch' {

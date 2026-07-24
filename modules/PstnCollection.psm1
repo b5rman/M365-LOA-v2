@@ -87,10 +87,14 @@ function ConvertTo-PstnUserProfile {
         international call profile.
     .DESCRIPTION
         Returns a case-insensitive hashtable keyed by userPrincipalName; each value is
-        @{ Domestic; International; Unknown; Total }. Bot call types (ucap_in/ucap_out)
-        have a null/blank userPrincipalName and are skipped. An unrecognised
-        destinationContext is bucketed as Unknown but still counted in Total (so the
-        scenario never treats an unclassifiable call as "no calls").
+        @{ Domestic; International; Unknown; Total; Conference }. Bot call types
+        (ucap_in/ucap_out) have a null/blank userPrincipalName and are skipped. An
+        unrecognised destinationContext is bucketed as Unknown but still counted in Total
+        (so the scenario never treats an unclassifiable call as "no calls"). Conference
+        tallies the Audio Conferencing dial-in/dial-out rows (callType starting 'conf',
+        case-insensitive) that getPstnCalls folds in; those rows are STILL counted in Total
+        and the context buckets -- Conference is an additional per-user signal, never a
+        subtraction (run-review item H).
     #>
     param([object[]]$Rows)
     $profile = @{}  # PowerShell hashtable literals are case-insensitive by default
@@ -100,7 +104,12 @@ function ConvertTo-PstnUserProfile {
         $upn = $row.userPrincipalName
         if ([string]::IsNullOrWhiteSpace($upn)) { continue }  # bot rows carry no user
         if (-not $profile.ContainsKey($upn)) {
-            $profile[$upn] = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0 }
+            # Run-review item H: Conference counts the Audio Conferencing dial-in/dial-out
+            # rows (conf_in/conf_out) getPstnCalls folds into this log. It is a SEPARATE
+            # tally: Total (and the Domestic/International/Unknown buckets) STILL include the
+            # conf rows below, so Test-HasPstnEvidence and every existing consumer stay
+            # byte-identical. NEVER subtract Conference from Total to make it "calling only".
+            $profile[$upn] = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0 }
         }
         $context = ('' + $row.destinationContext).Trim().ToLowerInvariant()
         switch ($context) {
@@ -108,6 +117,12 @@ function ConvertTo-PstnUserProfile {
             'international' { $profile[$upn].International++ }
             default        { $profile[$upn].Unknown++ }
         }
+        # Run-review item H: conf_in/conf_out are the Audio Conferencing dial-in/dial-out rows
+        # getPstnCalls folds into this log -- the ONLY per-user evidence that the MCOMEETADV
+        # entitlement (meeting dial-in) is actually used. Counted separately so 095/250 can key
+        # idle detection on conferencing specifically; Total (and the context buckets) still
+        # include these rows, so every existing consumer is byte-identical.
+        if (('' + $row.callType).Trim() -match '^(?i)conf') { $profile[$upn].Conference++ }
         $profile[$upn].Total++
     }
     return $profile
@@ -254,6 +269,20 @@ function Get-PstnData {
         $result.PstnDataLoaded = $true
         Write-Host "    getPstnCalls : $($allRows.Count) PSTN call row(s) across $page page(s), $($result.UserPstnProfile.Count) user(s) with PSTN calls" -ForegroundColor DarkGreen
         Write-Log "PSTN call records: $($allRows.Count) rows, $($result.UserPstnProfile.Count) users with PSTN calls ($($window.Days)-day window)"
+        # Live-verification observability (run-review item H): summarise the distinct callType
+        # values seen so the next live run can confirm the '^conf' prefix against real data
+        # (doc-verified-is-not-live-verified). DEBUG-only -- visible with -VerboseLog, no console
+        # noise. Bounded to the first 20 distinct types so a pathological log can't bloat the line.
+        $callTypeCounts = @{}
+        foreach ($r in $allRows) {
+            $ct = ('' + $r.callType).Trim()
+            if ([string]::IsNullOrWhiteSpace($ct)) { $ct = '(blank)' }
+            if (-not $callTypeCounts.ContainsKey($ct)) { $callTypeCounts[$ct] = 0 }
+            $callTypeCounts[$ct]++
+        }
+        $callTypeSummary = (($callTypeCounts.GetEnumerator() | Sort-Object -Property Value -Descending |
+            Select-Object -First 20 | ForEach-Object { "$($_.Key)($($_.Value))" }) -join ', ')
+        Write-Log "getPstnCalls callTypes observed: $callTypeSummary" -Level DEBUG
     } catch {
         Write-Progress -Activity 'Downloading PSTN call records' -Completed
         Write-Log "PSTN call-records download failed (getPstnCalls) -- calling-plan rightsizing (106) will be skipped" -Level WARN -ErrorRecord $_
@@ -305,12 +334,13 @@ function Get-PstnData {
                 $result.PstnDirectRoutingComplete = $false
             }
             # Fold DR counts into the per-user profile. A user with only DR calls gets a fresh
-            # entry carrying the full four classification keys (all 0) plus DirectRouting, so
-            # 106's $profile.Total/.International reads never NRE and read a clean 0.
+            # entry carrying the full four classification keys (all 0) plus DirectRouting and
+            # Conference = 0 (DR rows are never conference rows), so 106's $profile.Total/
+            # .International and 095/250's $profile.Conference reads never NRE and read a clean 0.
             $drCounts = ConvertTo-DirectRoutingCounts -Rows $drRows.ToArray()
             foreach ($drUpn in $drCounts.Keys) {
                 if (-not $result.UserPstnProfile.ContainsKey($drUpn)) {
-                    $result.UserPstnProfile[$drUpn] = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; DirectRouting = 0 }
+                    $result.UserPstnProfile[$drUpn] = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; DirectRouting = 0; Conference = 0 }
                 }
                 $result.UserPstnProfile[$drUpn].DirectRouting = $drCounts[$drUpn]
             }

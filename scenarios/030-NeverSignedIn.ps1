@@ -79,7 +79,7 @@
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) { $backupParts += "mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $backupParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             if ($backupParts.Count -gt 0) {
-                $odSuffix = if ($hasOdBackupData) { "; an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days." } else { "." }
+                $odSuffix = if ($hasOdBackupData) { "; $(Get-UnlicensedOneDriveRetentionFact)." } else { "." }
                 $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- consider backing up or migrating this content before removing the license$odSuffix"
             }
         }
@@ -352,7 +352,7 @@
             # sign-in record are non-interactive access (SMTP AUTH, delegated or app-only
             # access) or receive-only mail flow, neither of which requires an interactive
             # sign-in at all.
-            $rec.Text = "No interactive sign-in on record, however activity was detected in $reportPeriod ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in.$automationOverrideNote$sharedMbxNote Review account usage.$wlSummary"
+            $rec.Text = "No interactive sign-in on record, however activity was detected in the last $rpd days ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in.$automationOverrideNote$sharedMbxNote Review account usage.$wlSummary"
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             # Real-tenant audit finding (2026-07-12): this branch deliberately books

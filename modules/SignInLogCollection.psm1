@@ -140,8 +140,22 @@ function Get-NiSignatureAssessment {
     $pct = [int]$NiProfile.DeviceBoundPct
     $appList = if (@($NiProfile.TopApps).Count -gt 0) { " ($(@($NiProfile.TopApps) -join ', '))" } else { '' }
     $base = " Non-interactive sign-in log (last $WindowDays days): $n event$(if ($n -ne 1) {'s'}), $apps distinct application$(if ($apps -ne 1) {'s'})$appList, $pct% from a registered device."
-    if ($n -ge 5 -and $pct -eq 0 -and $apps -le 2) {
+    # Run-review item E (2026-07-24, real-tenant finding): 86 NI events from 'Microsoft
+    # Authenticator App' alone (0% device-bound -- a personal, unenrolled phone) matched the
+    # Automation signature and produced "convert to a Workload Identity" advice for what is
+    # almost certainly a human's phone doing MFA/passwordless checks. An unattended service
+    # account does not run Authenticator. When EVERY observed app is a companion app, the
+    # Automation verdict must not fire; the account reads Inconclusive with evidence that
+    # explains the phone pattern (040's NI-recency branch keeps its own hedged reclaim for
+    # the zero-activity population, so dormant accounts keep their money).
+    $topAppsList = @($NiProfile.TopApps)
+    $isCompanionOnly = ($topAppsList.Count -gt 0) -and
+        (@($topAppsList | Where-Object { $_ -notmatch '(?i)authenticator' }).Count -eq 0)
+    if ($n -ge 5 -and $pct -eq 0 -and $apps -le 2 -and -not $isCompanionOnly) {
         return @{ Verdict = 'Automation'; Evidence = "$base This pattern -- steady traffic, a narrow application set, and no registered device -- is consistent with unattended automation rather than a user's device." }
+    }
+    if ($isCompanionOnly -and $n -ge 5 -and $pct -eq 0) {
+        return @{ Verdict = 'Inconclusive'; Evidence = "$base The traffic consists of Microsoft Authenticator sign-ins -- typically a user's phone performing MFA or passwordless checks, which keeps an account's non-interactive trail alive without indicating unattended automation." }
     }
     if ($pct -ge 50 -or $apps -ge 5) {
         return @{ Verdict = 'UserDevice'; Evidence = "$base This pattern is consistent with a user's enrolled device or apps refreshing tokens, not unattended automation." }

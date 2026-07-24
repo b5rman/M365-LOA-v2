@@ -127,7 +127,7 @@
         $tuAnnualSave = [math]::Round($tuDelta * 12, 2)
 
         $rec = [Recommendation]::new()
-        $reportPeriod = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod } else { 'D90' }
+        $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
 
         # Activity contrast: what the user IS doing (validates the "0 Teams" finding)
         $contrastParts = [System.Collections.Generic.List[string]]::new()
@@ -137,10 +137,10 @@
         $contrastNote = if ($contrastParts.Count -gt 0) { " Active elsewhere: $($contrastParts -join ', ')." } else { "" }
 
         if ($tuDelta -gt 0 -and $tuNoTeamsPrice -gt 0) {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in $reportPeriod.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr)$tuPstnCaveat$tuAddonNote$tuAdminNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in the last $rpDays days.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr)$tuPstnCaveat$tuAddonNote$tuAdminNote"
             $rec.Savings = $tuAnnualSave
         } else {
-            $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in $reportPeriod.$contrastNote The equivalent 'Without Teams' SKU may be an option.$tuPstnCaveat$tuAddonNote$tuAdminNote"
+            $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in the last $rpDays days.$contrastNote The equivalent 'Without Teams' SKU may be an option.$tuPstnCaveat$tuAddonNote$tuAdminNote"
             $rec.Savings = 0
         }
         # Batch 2 judgment call (flagged in the PR body): a swap that would strip a paid

@@ -1092,7 +1092,10 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec.Savings | Should -Be 0
             $rec.Confidence | Should -Be 'Review'
             $rec.Tier | Should -Be 2
-            $expectedText = "Admin account (Global Administrator) has no interactive sign-in for $($ctx.DaysSinceSignIn) days, yet M365 workload activity continues." +
+            # run-review item D: headline harmonized to the shared [1] interactive-silence form
+            # ("No interactive sign-in for N days on admin account ..."). staleNiCite is empty
+            # (no LastNonInteractiveSignIn on this fixture). Money/Confidence/Tier pins unchanged.
+            $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days on admin account (Global Administrator), yet M365 workload activity continues." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
                 "$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate."
             $rec.Text | Should -Be $expectedText
@@ -1198,7 +1201,11 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Medium'
-            $expectedText = "User has no interactive sign-in for $($ctx.DaysSinceSignIn) days but has recent non-interactive sign-in ($($ctx.LastNonInteractiveSignIn), $($ctx.DaysSinceNonInteractive) days ago)." +
+            # run-review item D: harmonized skeleton -- [1] headline + [2] NI citation, then
+            # section [3] $wlSummary (all-zero counters here), then the hedge, advisory,
+            # workload-history note and cost suffix. Money/Confidence/Tier pins unchanged.
+            $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days. Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)." +
+                " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
                 " This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate." +
                 " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Text | Should -Be $expectedText
@@ -1219,7 +1226,9 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Medium'
-            $expectedText = "User has no interactive sign-in for $($ctx.DaysSinceSignIn) days but has recent non-interactive sign-in ($($ctx.LastNonInteractiveSignIn), $($ctx.DaysSinceNonInteractive) days ago)." +
+            # run-review item D: same harmonized NI-recency skeleton as the unqueried pin above.
+            $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days. Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)." +
+                " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
                 " This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate." +
                 " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Text | Should -Be $expectedText
@@ -1283,6 +1292,141 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $dormant = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
             $dormant | Should -Not -BeNullOrEmpty
             $dormant.Text | Should -Not -Match ([regex]::Escape($ctx.NiEvidence)) -Because 'an Automation verdict directly contradicts a full-savings DORMANT card and must not be quoted on it'
+        }
+    }
+
+    # run-review item E (2026-07-24): a personal phone running Microsoft Authenticator
+    # produces the classifier's Automation signature (steady token refreshes, one app,
+    # 0% device-bound), so the classifier (SignInLogCollection.psm1) now returns
+    # 'Inconclusive' for companion-only NI traffic instead of 'Automation'. This moves a
+    # WORKLOAD-ACTIVE Authenticator-only human off the verdict-branch full-cost
+    # AUTOMATION_ACCOUNT card onto one of three landings; the ZERO-activity population
+    # keeps its NI-recency reclaim. 040 already routes an 'Inconclusive' verdict correctly
+    # (it reads ctx.NiSignatureVerdict, not the classifier), so these are regression guards
+    # over the three post-fix landings the classifier change now feeds.
+    Context 'run-review item E -- companion-verdict (Inconclusive) landings' {
+        It '(a) MARGINAL workload-active Authenticator-only user lands on STALE_SIGNIN (Savings=0), not AUTOMATION_ACCOUNT' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.AnnualCost = 400.00
+            $ctx.IsAdmin = $false
+            # Marginal: a single OneDrive action, every other workload zero, no human Teams
+            # signal -- below every Option A "clearly active" bar (bjthi shape).
+            $ctx.ODTotal = 1
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.TeamsTotal = 0; $ctx.SPTotal = 0
+            $ctx.HasAnyActivity = $true
+            $ctx.LastNonInteractiveSignIn = '2026-07-20'
+            $ctx.DaysSinceNonInteractive = 4
+            $ctx.NiSignatureVerdict = 'Inconclusive'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 86 events, 1 distinct application (Microsoft Authenticator App), 0% from a registered device. The traffic consists of Microsoft Authenticator sign-ins -- typically a user's phone performing MFA or passwordless checks, which keeps an account's non-interactive trail alive without indicating unattended automation."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0 `
+                -Because 'a companion-only Inconclusive verdict never reaches the verdict-branch AUTOMATION_ACCOUNT reclaim'
+            $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+            $stale | Should -Not -BeNullOrEmpty
+            $stale.Savings    | Should -Be 0
+            $stale.Tier       | Should -Be 2
+            $stale.Confidence | Should -Be 'Review'
+        }
+
+        It '(b) CLEARLY-ACTIVE Authenticator-only user produces NO card from this branch family (Option A suppresses STALE_SIGNIN)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.AnnualCost = 400.00
+            $ctx.IsAdmin = $false
+            # Clearly active: a real human Teams signal (30 private chats).
+            $ctx.TeamsTotal = 30
+            $ctx.TeamsPrivateMsg = 30
+            $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Inconclusive'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 86 events, 1 distinct application (Microsoft Authenticator App), 0% from a registered device. The traffic consists of Microsoft Authenticator sign-ins -- typically a user's phone performing MFA or passwordless checks, which keeps an account's non-interactive trail alive without indicating unattended automation."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0 `
+                -Because 'Option A: a human Teams signal makes the user clearly active, so the hygiene card is suppressed'
+            ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
+            ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 `
+                -Because 'money-safety: no reclaim is booked either way for a clearly-active human'
+        }
+
+        It '(c) ZERO-activity Authenticator-only user with recent NI keeps the NI-recency AUTOMATION_ACCOUNT reclaim (Savings=AnnualCost, Confidence Medium)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2026-07-22'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            $ctx.NiSignatureVerdict = 'Inconclusive'
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 86 events, 1 distinct application (Microsoft Authenticator App), 0% from a registered device. The traffic consists of Microsoft Authenticator sign-ins -- typically a user's phone performing MFA or passwordless checks, which keeps an account's non-interactive trail alive without indicating unattended automation."
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings    | Should -Be 300 -Because 'money is kept for a genuinely dormant Authenticator-only account'
+            $rec.Confidence | Should -Be 'Medium' -Because 'an Inconclusive verdict keeps the NI-recency guess hedged (not the High an Automation verdict would give)'
+            $rec.Tier       | Should -Be 1
+            $rec.Priority   | Should -Be 38
+        }
+    }
+
+    # run-review item D: the two AUTOMATION_ACCOUNT card families (verdict-Automation inside
+    # the workload-active path, and NI-recency inside the truly-dormant path) previously read
+    # like two different products on the dashboard. They now share one card skeleton:
+    # [1] interactive-silence headline -> [2] non-interactive citation -> [3] in-window
+    # workload summary -> [4] evidence/hedge -> [5]/[6] conclusion + advisory -> [7] suffixes.
+    Context 'AUTOMATION_ACCOUNT cards share the harmonized skeleton (run-review item D)' {
+        It 'Verdict-Automation and NI-recency AUTOMATION_ACCOUNT cards share the harmonized skeleton (run-review item D)' {
+            # r1: verdict branch (workload-active + NiSignatureVerdict Automation, no human
+            # Teams signal), non-admin, WITH a non-interactive sign-in date on record.
+            $ctx1 = New-BaseUserContext
+            $ctx1.IsDormant = $true
+            $ctx1.DaysSinceSignIn = 200
+            $ctx1.AnnualCost = 100.00
+            $ctx1.IsAdmin = $false
+            $ctx1.EmailSend = 5
+            $ctx1.HasAnyActivity = $true
+            $ctx1.NiSignatureVerdict = 'Automation'
+            $ctx1.NiEvidence = ' Non-interactive sign-in log evidence.'
+            $ctx1.LastNonInteractiveSignIn = '2026-07-01'
+            $ctx1.DaysSinceNonInteractive = 5
+            $r1 = (Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx1 -TenantContext $script:tenant |
+                Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1)
+            $r1 | Should -Not -BeNullOrEmpty
+            $r1.Tier | Should -Be 1
+            $r1.Confidence | Should -Be 'Medium'
+            $r1.Savings | Should -Be 100.00
+
+            # r2: NI-recency branch (zero activity + recent non-interactive sign-in, verdict '').
+            $ctx2 = New-BaseUserContext
+            $ctx2.IsDormant = $true
+            $ctx2.DaysSinceSignIn = 60
+            $ctx2.AnnualCost = 300.00
+            $ctx2.IsAdmin = $false
+            $ctx2.HasAnyActivity = $false
+            $ctx2.HasRecentNonInteractive = $true
+            $ctx2.DaysSinceNonInteractive = 2
+            $ctx2.LastNonInteractiveSignIn = '2025-03-27'
+            # NiSignatureVerdict left at its class default '' (unqueried)
+            $r2 = (Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx2 -TenantContext $script:tenant |
+                Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1)
+            $r2 | Should -Not -BeNullOrEmpty
+            $r2.Tier | Should -Be 1
+            $r2.Confidence | Should -Be 'Medium'
+            $r2.Savings | Should -Be 300.00
+
+            foreach ($r in @($r1, $r2)) {
+                $r.Text | Should -Match '^No interactive sign-in for \d+ days'
+                $r.Text | Should -Match 'Workload activity \(last \d+d\):'
+                $r.Text | Should -Match "Review the account's purpose"
+            }
+            # NI cite is asserted ONLY when the fixture provides a LastNonInteractiveSignIn date
+            # -- $staleNiCite is legitimately empty otherwise (plan-review fix #5). Both these
+            # fixtures DO provide one, so assert it here; it is not part of the universal skeleton.
+            $r1.Text | Should -Match 'Last non-interactive sign-in:'
+            $r2.Text | Should -Match 'Last non-interactive sign-in:'
         }
     }
 
@@ -2183,6 +2327,7 @@ Describe 'Scenario evaluation -- 095-Shelfware' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario095) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -BeGreaterThan 0
         $results[0].Tag | Should -Be 'INACTIVE_ADDON'
+        $results[0].Text | Should -Not -Match 'in D\d+' -Because 'run-review item I: the raw -ReportPeriod token must not leak into customer text'
     }
 
     Context 'Batch 4b BUG 1 -- Visio/Project confidence demotion when only activation-absence proves shelfware' {
@@ -2377,18 +2522,20 @@ Describe '095-Shelfware -- standalone MCOMEETADV Audio Conferencing shelfware (i
             param([string]$Upn)
             $t = New-TestTenantContext
             $t.AvailableData = @('SignInData','ActivityData','ActivationsData','CopilotData','M365AppUsageData','EmailAppUsageData','PstnData')
-            $t.PstnCallProfile = @{ $Upn = @{ Total = 0 } }
+            $t.PstnCallProfile = @{ $Upn = @{ Total = 0; Conference = 0 } }
             $t.PstnDirectRoutingLoaded = $true
             # PstnDirectRoutingComplete absent or $true -- Test-HasPstnEvidence treats absent DR flags as loaded+complete
             return $t
         }
 
         # Same authoritative tenant but with real dial-in / calling-plan usage.
+        # Conference = 2 (real dial-in) so the titled "real dial-in usage" suppression test
+        # keeps its intent once Task 8 keys 095 on the Conference counter (run-review item H).
         function script:New-McmPstnUsageTenant {
             param([string]$Upn)
             $t = New-TestTenantContext
             $t.AvailableData = @('SignInData','ActivityData','ActivationsData','CopilotData','M365AppUsageData','EmailAppUsageData','PstnData')
-            $t.PstnCallProfile = @{ $Upn = @{ Total = 5 } }
+            $t.PstnCallProfile = @{ $Upn = @{ Total = 5; Conference = 2 } }
             return $t
         }
     }
@@ -2457,6 +2604,66 @@ Describe '095-Shelfware -- standalone MCOMEETADV Audio Conferencing shelfware (i
         $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' }).Count | Should -Be 0
     }
+
+    # Run-review item H (2026-07-24): Audio Conferencing idleness keys on CONFERENCE dial-in,
+    # not any PSTN telephony. A Direct-Routing (or calling-plan) call is a trunk phone call
+    # that proves nothing about meeting dial-in, so a phone-active user with zero conference
+    # dial-in still holds an idle add-on. The calling activity is DISCLOSED as context.
+    It 'MCOMEETADV idle fires for a Direct-Routing-active user with zero conference dial-in, disclosing the calling activity (run-review item H)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+        $tenant = New-McmPstnZeroTenant $ctx.UPN
+        # Real Direct Routing phone calls, but ZERO Audio Conferencing dial-in.
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 25 } }
+        $tenant.PstnDataComplete = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
+        $recs = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and $_.Text -match 'Audio Conferencing' })
+        $recs.Count         | Should -Be 1
+        $recs[0].Savings    | Should -Be 27.72
+        $recs[0].Confidence | Should -Be 'Medium'
+        $recs[0].Text       | Should -Match 'Direct Routing'
+        $recs[0].Text       | Should -Match 'no Audio Conferencing dial-in'
+    }
+
+    It 'MCOMEETADV stays silent when the user has real conference dial-in rows (Conference > 0)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+        $tenant = New-McmPstnZeroTenant $ctx.UPN
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Domestic = 0; International = 0; Unknown = 0; Total = 2; Conference = 2 } }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' }).Count | Should -Be 0
+    }
+
+    It 'MCOMEETADV falls back to the hedged Review/0 card when the CP log is incomplete (unchanged contract)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+        $ctx.TeamsCalls = 0
+        $tenant = New-McmPstnZeroTenant $ctx.UPN
+        $tenant.PstnDataComplete = $false   # CP log truncated -> not authoritative for absence
+        $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
+        $r = $results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Confidence | Should -Be 'Review'
+        $r.Savings | Should -Be 0
+        $r.Text | Should -Match '27.72'
+    }
+
+    # cubic PR #113 (P2): RC2 -- partial data proves PRESENCE, never absence. A truncated CP
+    # log (PstnDataComplete=false) that STILL carries recorded conference dial-in rows is
+    # positive dial-in evidence and must suppress the finding, exactly as an authoritative
+    # log would, rather than falling through to the hedged Review/0 card. Mirrors 250's
+    # presence-first suppression.
+    It 'MCOMEETADV stays silent when the incomplete CP log still shows recorded conference dial-in (Conference > 0, PstnDataComplete=false)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+        $ctx.TeamsCalls = 0
+        $tenant = New-McmPstnZeroTenant $ctx.UPN
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3; Conference = 2 } }
+        $tenant.PstnDataComplete = $false   # CP log truncated -> not authoritative for absence
+        $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' }).Count |
+            Should -Be 0 -Because 'recorded dial-in suppresses even on a truncated log (presence, not absence)'
+    }
 }
 
 Describe '095-Shelfware -- MCOMEETADV guards, single-claimant defer, 250 partition (item 3)' {
@@ -2468,7 +2675,7 @@ Describe '095-Shelfware -- MCOMEETADV guards, single-claimant defer, 250 partiti
             param([string]$Upn)
             $t = New-TestTenantContext
             $t.AvailableData = @('SignInData','ActivityData','ActivationsData','CopilotData','M365AppUsageData','EmailAppUsageData','PstnData')
-            $t.PstnCallProfile = @{ $Upn = @{ Total = 0 } }
+            $t.PstnCallProfile = @{ $Upn = @{ Total = 0; Conference = 0 } }
             $t.PstnDirectRoutingLoaded = $true
             # PstnDirectRoutingComplete absent or $true -- Test-HasPstnEvidence treats absent DR flags as loaded+complete
             return $t
@@ -3831,6 +4038,24 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
         $auto.Tier | Should -Be 1 -Because 'this branch books full AnnualCost as Savings, so Tier 1 (OutputWriter override is a no-op here); a silent Tier change would be undetected without this assertion'
     }
 
+    It 'run-review item E: 030s verdict-Automation override does NOT fire on a companion-verdict (Inconclusive) non-pattern account' {
+        # An Authenticator-only human now classifies 'Inconclusive' (SignInLogCollection.psm1),
+        # not 'Automation'. 030's verdict-Automation override (:148) fires only on 'Automation',
+        # so a plain never-signed-in account with an Inconclusive verdict falls through to the
+        # normal NEVER_SIGNED_IN assessment instead of an evidence-backed AUTOMATION_ACCOUNT.
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'realperson@contoso.com'   # no service-account naming pattern
+        $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+        $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+        $ctx.AnnualCost = 300
+        $ctx.NiSignatureVerdict = 'Inconclusive'
+        $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 86 events, 1 distinct application (Microsoft Authenticator App), 0% from a registered device. The traffic consists of Microsoft Authenticator sign-ins -- typically a user's phone performing MFA or passwordless checks, which keeps an account's non-interactive trail alive without indicating unattended automation."
+        $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0 `
+            -Because 'the verdict-Automation override fires only on the Automation verdict, never Inconclusive'
+        ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1
+    }
+
     It 'Includes workload activity numbers in NEVER_SIGNED_IN recommendation text (flat zero-activity branch)' {
         $ctx = New-BaseUserContext
         $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
@@ -3862,6 +4087,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
         $rec.Text | Should -Match '\(email activity\)'
         $rec.Text | Should -Match '0 emails sent, 5 received'
         $rec.Text | Should -Not -Match 'genuinely never signed in'
+        $rec.Text | Should -Not -Match 'in D\d+' -Because 'run-review item I: the raw -ReportPeriod token must not leak into customer text'
         $rec.Confidence | Should -Be 'Review'
     }
 
@@ -6016,7 +6242,7 @@ Describe 'RC6 -- 285-PurviewUnderutilized entitlement-vs-usage split + PSTN evid
         $ctx.TeamsCalls = 0
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 6 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 6; Conference = 0 } }
         $tenant.ComplianceData = New-Rc6ComplianceData
         $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
         @($results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }).Count | Should -Be 0 -Because 'confirmed real PSTN usage is a genuine E5 justification'
@@ -6031,7 +6257,7 @@ Describe 'RC6 -- 285-PurviewUnderutilized entitlement-vs-usage split + PSTN evid
         $ctx.TeamsCalls = 9
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
         $tenant.ComplianceData = New-Rc6ComplianceData
         $results = Invoke-Scenarios -Scenarios @($script:rc6s285) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
@@ -7660,7 +7886,7 @@ Describe 'RC6 -- 180-E5VoiceShelfware PSTN evidence + confidence demotion (ord 6
         $ctx.TeamsCalls = 0
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3; Conference = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 0
     }
@@ -7671,7 +7897,7 @@ Describe 'RC6 -- 180-E5VoiceShelfware PSTN evidence + confidence demotion (ord 6
         $ctx.TeamsCalls = 0
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
         $results[0].Confidence | Should -Be 'Medium'
@@ -7701,7 +7927,7 @@ Describe 'RC6 -- 180-E5VoiceShelfware PSTN evidence + confidence demotion (ord 6
         $ctx.TeamsCalls = 0
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
         $tenant.PstnDataComplete = $false
         $results = Invoke-Scenarios -Scenarios @($script:rc6s180) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
@@ -8891,6 +9117,95 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $targetName = Resolve-SkuFriendlyName 'Office_365_F3_EEA_(no_Teams)'
         $results[0].Text | Should -Match ([regex]::Escape($targetName))
         $results[0].Text | Should -Match 'does not book a saving'
+    }
+
+    # -- run-review item A: live-use dormant users + unmeasured-mailbox hedge --
+    It 'A dormant-flagged mobile-only user WITH live-use evidence and an unmeasured mailbox gets the hedged Review/0 F3 card (run-review item A)' {
+        # extmucak shape: E1, IsDormant, recent NI, Teams mobile only, 5 private chats,
+        # MailboxSizeMB = $null + 'MailboxUsage' in MissingDataSources, OD 4 MB.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.IsDormant = $true
+        $ctx.HasRecentNonInteractive = $true
+        $ctx.TeamsUsesMobile = $true; $ctx.TeamsPrivateMsg = 5
+        $ctx.MailboxSizeMB = $null
+        $ctx.MissingDataSources = @('MailboxUsage')
+        $ctx.ODStorageMB = 4
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag        | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Savings    | Should -Be 0
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Text       | Should -Match 'mailbox size could not be measured'
+        $results[0].Text       | Should -Match 'would reduce spend'   # figure kept as prose
+    }
+
+    It 'A dormant-flagged mobile-only user with live-use evidence and a MEASURED small mailbox books the F3 savings (run-review item A)' {
+        # gidie shape: E1, IsDormant, human Teams signal (32 private chats), Android-only,
+        # MailboxSizeMB 500, OD 1900 MB -> Medium, Savings = (8.70-3.68)*12 = 60.24.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.IsDormant = $true
+        $ctx.TeamsUsesMobile = $true; $ctx.TeamsPrivateMsg = 32
+        $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 1900
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag        | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Savings    | Should -Be 60.24
+        $results[0].Confidence | Should -Be 'Medium'
+    }
+
+    It 'A dormant user with NO live-use evidence still exits silently (dormancy family owns the seat)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.IsDormant = $true
+        $ctx.HasRecentNonInteractive = $false
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'A NON-dormant candidate with an unmeasured mailbox also hedges to Review/0 (RC2: the 2 GB gate cannot pass on missing data)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10
+        $ctx.MailboxSizeMB = $null
+        $ctx.MissingDataSources = @('MailboxUsage')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Savings    | Should -Be 0
+        $results[0].Text       | Should -Match 'mailbox size could not be measured'
+    }
+
+    It 'Null mailbox size WITHOUT the MailboxUsage token stays on the savings path (measured-absent per the RC2 token contract -- plan-review fix #6)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10
+        $ctx.MailboxSizeMB = $null
+        $ctx.MissingDataSources = @()   # MailboxUsage NOT present -> measured-absent, keeps the savings path
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Medium'
+        $results[0].Savings    | Should -Be 60.24
+    }
+
+    It 'A dormant user whose seat 040 already claimed (AUTOMATION_ACCOUNT, Savings > 0) never gets an 081 card even with live-use evidence (no double-claim -- plan-review fix #6)' {
+        $stubAuto = @{
+            Tag = 'AUTOMATION_ACCOUNT'; Category = 'Dormant'; Tier = 1; Confidence = 'Medium'; Priority = 40
+            Evaluate = {
+                param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                $r = [Recommendation]::new(); $r.Tag = 'AUTOMATION_ACCOUNT'; $r.Savings = $ctx.AnnualCost; $r.Tier = 1; $r.Confidence = 'Medium'; return $r
+            }
+        }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.IsDormant = $true
+        $ctx.HasRecentNonInteractive = $true
+        $ctx.TeamsUsesMobile = $true; $ctx.TeamsPrivateMsg = 5
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500
+        $results = Invoke-Scenarios -Scenarios @($stubAuto, $script:scenario081) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }).Count | Should -Be 0 -Because 'Test-FullCostRemovalClaimed defers to 040s AUTOMATION_ACCOUNT claim (Savings>0)'
     }
 
     Context '081 vs 190-Arbitrage partition (savings-aware E1_TO_BASIC deference)' {
@@ -12327,6 +12642,11 @@ Describe 'Scenario evaluation -- 155-UnlicensedData (audit-fix regression)' {
             $rec.Text | Should -Not -Match 'Shared Mailbox'
             $rec.Text | Should -Match 'transfer or grant another user access'
             $rec.Text | Should -Match 'Microsoft 365 Archive billing'
+            # Run-review item F: 155 keeps its richer prose but gains the pay-as-you-go rate.
+            $rec.Text | Should -Match 'USD 0\.05/GB/month'
+            # cubic PR #113: the one-time reactivation charge is disclosed alongside the
+            # storage rate (re-license is a listed option, so the restore cost is relevant).
+            $rec.Text | Should -Match 'USD 0\.60/GB'
         }
 
         It 'Mailbox-only: keeps the 30-day mailbox rule and the Shared Mailbox option, no OneDrive lifecycle mentioned' {
@@ -13097,6 +13417,7 @@ Describe 'Batch 2 -- 220-VisioSeeded canonical VisioSeededSuites + suppression g
             $rec.Savings | Should -BeGreaterThan 0
             $rec.Text | Should -Match 'not measured by the reports this tool collects'
             $rec.Text | Should -Match 'OneDrive'
+            $rec.Text | Should -Not -Match 'in D\d+' -Because 'run-review item I: the raw -ReportPeriod token must not leak into customer text'
         }
     }
 }
@@ -13593,6 +13914,19 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $results[0].Text | Should -Match 'Office 365 E1 \(no Teams\)'
     }
 
+    It 'Renders the report window as "the last N days", never the raw D-token (run-review item I)' {
+        # Item I: the raw -ReportPeriod token (e.g. "D90") must not leak into customer
+        # text -- the 20260724 run rendered "shows 0 Teams activity in D90" on every card.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match 'in the last 90 days'
+        $results[0].Text | Should -Not -Match 'in D\d+'
+    }
+
     It 'Fires TEAMS_UNBUNDLING for SPE_F1 (Microsoft 365 F3) with zero Teams activity' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_F1')
@@ -13665,7 +13999,7 @@ Describe 'RC6 -- 090-TeamsUnbundling PSTN evidence on Teams-Phone-bearing suites
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4; Conference = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:rc6s090) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 0
     }
@@ -13677,7 +14011,7 @@ Describe 'RC6 -- 090-TeamsUnbundling PSTN evidence on Teams-Phone-bearing suites
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:rc6s090) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
         $results[0].Text | Should -Not -Match 'verify'
@@ -13772,7 +14106,7 @@ Describe 'PR-2 Task 17 -- 090-TeamsUnbundling DR-020b trigger-list additions' {
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4; Conference = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:t17s090) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 0
     }
@@ -15933,11 +16267,13 @@ Describe 'Scenario evaluation -- 272-ExternalSharingReview' {
             $rec.Confidence | Should -Be 'Review'
             $rec.Savings    | Should -Be 0
             $rec.Text       | Should -Match '30 files'
-            $rec.Text       | Should -Match 'D90'
+            # run-review item I: the window renders as "the last N days", never the raw D-token.
+            $rec.Text       | Should -Match 'in the last 90 days'
+            $rec.Text       | Should -Not -Match 'in D\d+'
             $rec.Text       | Should -Match 'lacks advanced compliance coverage'
         }
 
-        It 'Falls back to D90 when tenant.ReportPeriod is absent' {
+        It 'Falls back to the 90-day default window when tenant.ReportPeriod is absent' {
             $ctx = New-ExternalSharingContext -OdShared 20 -SpShared 10
             $tenantNoReportPeriod = @{
                 SkuData              = $script:minimalSkuData
@@ -15950,7 +16286,8 @@ Describe 'Scenario evaluation -- 272-ExternalSharingReview' {
             $results = Invoke-Scenarios -Scenarios @($script:scenario272) -Context $ctx -TenantContext $tenantNoReportPeriod
             $rec = $results | Where-Object { $_.Tag -eq 'EXTERNAL_SHARING' }
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match 'D90'
+            $rec.Text | Should -Match 'in the last 90 days'
+            $rec.Text | Should -Not -Match 'in D\d+'
         }
     }
 }
@@ -17520,7 +17857,7 @@ Describe 'PR5 -- 106-PstnCallingPlanRightsize (international calling plan, domes
     function script:Set-PstnProfile {
         param([int]$Domestic = 0, [int]$International = 0, [string]$Upn = 'phoneuser@contoso.com')
         $script:pstnTenant.PstnCallProfile = @{
-            $Upn = @{ Domestic = $Domestic; International = $International; Unknown = 0; Total = ($Domestic + $International) }
+            $Upn = @{ Domestic = $Domestic; International = $International; Unknown = 0; Total = ($Domestic + $International); Conference = 0 }
         }
     }
 
@@ -17652,7 +17989,7 @@ Describe 'PR5 -- 105-TeamsPhone CALLING_PLAN_SHELFWARE becomes PSTN-aware' {
 
     It 'PSTN-aware: stays silent when the user placed PSTN calls, even if TeamsCalls == 0 (plan is in use)' {
         $ctx = New-105CpCtx -TeamsCalls 0   # would fire under the legacy heuristic
-        $tenant = New-105PstnTenant -Profile @{ 'phoneuser@contoso.com' = @{ Domestic = 8; International = 0; Unknown = 0; Total = 8 } }
+        $tenant = New-105PstnTenant -Profile @{ 'phoneuser@contoso.com' = @{ Domestic = 8; International = 0; Unknown = 0; Total = 8; Conference = 0 } }
         $recs = & $script:s105p.Evaluate $ctx @{} $tenant
         @($recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }).Count | Should -Be 0
     }
@@ -17664,6 +18001,7 @@ Describe 'PR5 -- 105-TeamsPhone CALLING_PLAN_SHELFWARE becomes PSTN-aware' {
         $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Teams calls'
+        $rec.Text | Should -Not -Match 'in D\d+' -Because 'run-review item I: the raw -ReportPeriod token must not leak into the fallback-basis customer text'
     }
 
     Context 'RC2 (finding #37) -- fallback basis demotes to Review with a proxy-limitation caveat' {
@@ -17742,16 +18080,32 @@ Describe 'Review 2026-07 -- 250-AudioConfShelfware is PSTN-aware (M1)' {
 
     It 'Fires when the profile exists but Total is 0 (equivalent to absent)' {
         $ctx = New-250PstnCtx -Meetings 5
-        $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0 } }
+        $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0 } }
         $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
         @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 1
     }
 
-    It 'Stays silent when the user has PSTN activity, even with zero Teams meetings/calls' {
+    # Run-review item H (2026-07-24): 250 now keys idleness on CONFERENCE dial-in, not any
+    # PSTN telephony. Real conference dial-in still suppresses; calling-only PSTN activity
+    # (calling-plan or Direct Routing) no longer does -- it is disclosed as context and the
+    # idle-entitlement finding still fires.
+    It 'Stays silent when the user has real Audio Conferencing dial-in (Conference > 0), even with zero Teams meetings/calls' {
         $ctx = New-250PstnCtx -Meetings 0 -Calls 0
-        $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 4; International = 0; Unknown = 0; Total = 4 } }
+        $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 4; Conference = 4 } }
         $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
         @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It 'Fires with the calling activity disclosed when the user has calling-plan PSTN calls but zero conference dial-in (item H)' {
+        $ctx = New-250PstnCtx -Meetings 0 -Calls 0
+        $tenant = New-250PstnTenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 4; International = 0; Unknown = 0; Total = 4; Conference = 0 } }
+        $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Match 'no Audio Conferencing dial-in'
+        $rec.Text | Should -Match '4 calling-plan/PSTN calls'
+        $rec.Text | Should -Match 'phone calls do not use Audio Conferencing'
     }
 
     It 'Proxy fallback preserved without PstnData: a meeting organizer stays suppressed' {
@@ -17787,7 +18141,7 @@ Describe 'Review 2026-07 -- 106 unknown-destination guard (S1)' {
             $t.PstnCallProfile = @{
                 'phoneuser@contoso.com' = @{
                     Domestic = $Domestic; International = $International; Unknown = $Unknown
-                    Total    = ($Domestic + $International + $Unknown)
+                    Total    = ($Domestic + $International + $Unknown); Conference = 0
                 }
             }
             return $t
@@ -18645,6 +18999,7 @@ Describe 'Review 2026-07 -- 270-StaleActivation additional coverage' {
         $rec = $results | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -BeLike '*Windows, Mac, and iOS*'
+        $rec.Text | Should -Not -Match 'in D\d+' -Because 'run-review item I: the raw -ReportPeriod token must not leak into customer text'
     }
 }
 
@@ -19941,7 +20296,7 @@ Describe 'RC6 -- 106-PstnCallingPlanRightsize window + direction wording (ord 38
         function script:New-Rc6Pstn106Tenant {
             $t = New-TestTenantContext
             $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
-            $t.PstnCallProfile = @{ ('phoneuser@contoso.com') = @{ Domestic = 12; International = 0; Unknown = 0; Total = 12 } }
+            $t.PstnCallProfile = @{ ('phoneuser@contoso.com') = @{ Domestic = 12; International = 0; Unknown = 0; Total = 12; Conference = 0 } }
             return $t
         }
     }
@@ -20031,7 +20386,7 @@ Describe 'Task 1 -- 106-PstnCallingPlanRightsize partial-data guard' {
             param([object]$Complete)
             $t = New-TestTenantContext
             $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
-            $t.PstnCallProfile = @{ 'phoneuser@contoso.com' = @{ Domestic = 12; International = 0; Unknown = 0; Total = 12 } }
+            $t.PstnCallProfile = @{ 'phoneuser@contoso.com' = @{ Domestic = 12; International = 0; Unknown = 0; Total = 12; Conference = 0 } }
             if ($null -ne $Complete) { $t.PstnDataComplete = $Complete }
             return $t
         }
@@ -20091,7 +20446,7 @@ Describe 'Task 1 -- 105-TeamsPhone partial-data guard' {
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3; Conference = 0 } }
         $tenant.PstnWindowDays = 30
         $tenant.PstnDataComplete = $false
         $results = Invoke-Scenarios -Scenarios @($script:s105t1) -Context $ctx -TenantContext $tenant
@@ -20177,20 +20532,25 @@ Describe 'Task 1 -- 250-AudioConfShelfware partial-data guard' {
         $rec.Text | Should -Not -Match 'no PSTN usage'
     }
 
-    It 'Stays silent (presence unaffected) when the truncated log has real rows for this user' {
+    It 'Stays silent (presence unaffected) when the truncated log has real conference dial-in rows for this user' {
+        # Run-review item H: partial data proves PRESENCE -- a genuine conference dial-in row
+        # on a truncated log still suppresses, before the completeness gate. (Calling-only
+        # rows no longer prove conference presence, so this fixture carries a real conf row.)
         $ctx = New-T1250Ctx -Meetings 0 -Calls 0
-        $tenant = New-T1250Tenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 2; International = 0; Unknown = 0; Total = 2 } } -Complete $false
+        $tenant = New-T1250Tenant -CallProfile @{ 'confuser@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 2; Conference = 2 } } -Complete $false
         $results = Invoke-Scenarios -Scenarios @($script:s250t1) -Context $ctx -TenantContext $tenant
         @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
     }
 
-    It 'Fires with the confident PSTN-zero text when the tenant is complete (regression control)' {
+    It 'Fires with the confident conference-dial-in-zero text when the tenant is complete (regression control)' {
+        # Item H: the authoritative claim narrowed from "no PSTN usage" to "no Audio
+        # Conferencing dial-in" (a calling-active user may still have PSTN calls).
         $ctx = New-T1250Ctx -Meetings 30 -Calls 12
         $tenant = New-T1250Tenant -CallProfile @{} -Complete $true
         $results = Invoke-Scenarios -Scenarios @($script:s250t1) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'no PSTN usage'
+        $rec.Text | Should -Match 'no Audio Conferencing dial-in was recorded in the PSTN call log'
     }
 }
 
@@ -20714,7 +21074,7 @@ Describe 'Batch 3 -- 105-TeamsPhone PSTN route self-answer (Item 3)' {
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 7 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 7; Conference = 0 } }
         $tenant.PstnWindowDays = 90
         $results = Invoke-Scenarios -Scenarios @($script:b3s105) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
@@ -22036,7 +22396,7 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             $ctx.TeamsCalls = 0
             $tenant = New-TestTenantContext
             $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'PstnData')
-            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4 } }
+            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 4; Conference = 0 } }
             $results = Invoke-Scenarios -Scenarios @($script:d2s245) -Context $ctx -TenantContext $tenant
             ($results | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }) | Should -BeNullOrEmpty
         }
@@ -22046,7 +22406,7 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             $ctx.TeamsCalls = 5   # would have suppressed under the old raw-proxy gate
             $tenant = New-TestTenantContext
             $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'PstnData')
-            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
             $results = Invoke-Scenarios -Scenarios @($script:d2s245) -Context $ctx -TenantContext $tenant
             ($results | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }) | Should -Not -BeNullOrEmpty
         }
@@ -22283,6 +22643,13 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
             $rec.Text | Should -Match 'read-only after 60 days'
             $rec.Text | Should -Match 'archived after 93 days'
+            # Run-review item F: the note now states the pay-as-you-go archive cost.
+            $rec.Text | Should -Match 'USD 0\.05/GB/month'
+            $rec.Text | Should -Match 'USD 0\.60/GB to reactivate'
+            # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
+            $rec.Savings    | Should -Be $ctx.AnnualCost
+            $rec.Tier       | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
         }
 
         It 'Appends the data-backup note naming the mailbox GB figure when mailbox data is present' {
@@ -22576,6 +22943,8 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'back(ing)? up'
             $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
+            # Run-review item F: the note now states the pay-as-you-go archive cost.
+            $rec.Text | Should -Match 'USD 0\.05/GB/month'
         }
 
         It 'Does NOT append the data-backup note when no data is present' {
@@ -22671,6 +23040,8 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'back(ing)? up'
             $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
+            # Run-review item F: the note now states the pay-as-you-go archive cost.
+            $rec.Text | Should -Match 'USD 0\.05/GB/month'
         }
 
         It 'Does NOT append the data-backup note when neither store has data' {
@@ -22763,9 +23134,13 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
 # ============================================================
 # T1 (PR8) -- Direct Routing folded into the PSTN evidence chain
 # A Direct-Routing phone user must no longer be misread as PSTN-silent by the
-# money-bearing right-sizers (090/250), and 105's DR-scoping disclaimers must
+# "any telephony" right-sizers (090/180), and 105's DR-scoping disclaimers must
 # reflect that Direct Routing is now collected. 106 must stay byte-identical
 # (classification is destinationContext-only, which Direct Routing rows lack).
+# Run-review item H (2026-07-24) SUPERSEDES this for 250 specifically: Audio
+# Conferencing idleness keys on CONFERENCE dial-in, not any telephony, so a
+# DR-active user with zero conference dial-in NOW gets the finding (the DR calls
+# are disclosed as context) -- see the rebaselined 250 DR test below.
 # ============================================================
 Describe 'T1 -- Direct Routing evidence chain' {
     BeforeAll {
@@ -22789,7 +23164,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx = New-Tu090Ctx
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 3 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 3 } }
         $tenant.PstnDataComplete = $true
         $results = Invoke-Scenarios -Scenarios @($script:t1s090) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -BeNullOrEmpty `
@@ -22800,7 +23175,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx = New-Tu090Ctx
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }   # no DR key = 0 DR calls
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }   # no DR key = 0 DR calls
         $tenant.PstnDataComplete = $true
         $results = Invoke-Scenarios -Scenarios @($script:t1s090) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -Not -BeNullOrEmpty `
@@ -22813,7 +23188,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 6 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 6 } }
         $tenant.PstnDataComplete = $true
         $s180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
         $results = Invoke-Scenarios -Scenarios @($s180) -Context $ctx -TenantContext $tenant
@@ -22821,17 +23196,25 @@ Describe 'T1 -- Direct Routing evidence chain' {
             -Because 'Direct Routing calls are confirmed PSTN telephony via the shared Test-HasPstnEvidence helper'
     }
 
-    It '250: a Direct-Routing-active user no longer gets the Audio Conferencing swap booked' {
+    It '250 (item H): a Direct-Routing-active user with zero conference dial-in NOW gets the Audio Conferencing swap, DR calls disclosed as context' {
+        # Run-review item H SUPERSEDES the original T1 stance for 250: Direct Routing calls are
+        # trunk phone calls that prove nothing about meeting dial-in, so a DR-active user with
+        # zero Audio Conferencing dial-in still holds an idle entitlement. The DR activity is
+        # disclosed, never used to suppress. (090/180 keep the any-telephony behavior.)
         $ctx = New-BaseUserContext
         $ctx.UPN = 'dr250@contoso.com'
         $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 5 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 5 } }
         $tenant.PstnDataComplete = $true
         $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
-        ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -BeNullOrEmpty `
-            -Because '250 already bails on any PSTN telephony evidence; Direct Routing calls are PSTN telephony'
+        $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'DR calls do not use Audio Conferencing -- the entitlement is still idle'
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Match 'no Audio Conferencing dial-in'
+        $rec.Text | Should -Match '5 Direct Routing calls'
+        $rec.Text | Should -Match 'phone calls do not use Audio Conferencing'
     }
 
     It '250 control: the same user with zero PSTN of any kind still fires AUDIO_CONF_SHELFWARE' {
@@ -22840,7 +23223,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
         $tenant.PstnDataComplete = $true
         $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
         ($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }) | Should -Not -BeNullOrEmpty
@@ -22859,7 +23242,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 30
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 0 } }
         $tenant.PstnDataComplete = $true
         $tenant.PstnDirectRoutingLoaded = $true
         $tenant.PstnDirectRoutingComplete = $false
@@ -22874,7 +23257,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 30
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 0 } }
         $tenant.PstnDataComplete = $true
         $tenant.PstnDirectRoutingLoaded = $false
         $results = Invoke-Scenarios -Scenarios @($script:t1s250) -Context $ctx -TenantContext $tenant
@@ -22888,7 +23271,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 30
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 0 } }
         $tenant.PstnDataComplete = $true
         $tenant.PstnDirectRoutingLoaded = $true
         $tenant.PstnDirectRoutingComplete = $true
@@ -22904,7 +23287,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 4 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 4 } }
         $tenant.PstnWindowDays = 90
         $tenant.PstnDirectRoutingLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
@@ -22951,7 +23334,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('ActivityData', 'PstnData')
         # Domestic-only getPstnCalls profile that fires PSTN_RIGHTSIZE, WITH a DR count added
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Domestic = 5; International = 0; Unknown = 0; Total = 5; DirectRouting = 9 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Domestic = 5; International = 0; Unknown = 0; Total = 5; Conference = 0; DirectRouting = 9 } }
         $tenant.PstnDataComplete = $true
         $tenant.PstnWindowDays = 90
         $results = Invoke-Scenarios -Scenarios @($script:t1s106) -Context $ctx -TenantContext $tenant
@@ -22973,7 +23356,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ 'drcp@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; DirectRouting = 40 } }
+        $tenant.PstnCallProfile = @{ 'drcp@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 40 } }
         $tenant.PstnDataComplete = $true
         $tenant.PstnWindowDays = 90
         $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
@@ -23030,7 +23413,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3; DirectRouting = 0 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3; Conference = 0; DirectRouting = 0 } }
         $tenant.PstnWindowDays = 90
         $tenant.PstnDirectRoutingLoaded = $true
         $tenant.PstnDirectRoutingComplete = $false
@@ -23051,7 +23434,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ 'cponly@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; DirectRouting = 0 } }
+        $tenant.PstnCallProfile = @{ 'cponly@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 0 } }
         $tenant.PstnDataComplete = $true
         $tenant.PstnDirectRoutingComplete = $false
         $tenant.PstnWindowDays = 90
@@ -23073,7 +23456,7 @@ Describe 'Item 1 -- 105-TeamsPhone route-hedge preamble collapse on authoritativ
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 4 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 4 } }
         $tenant.PstnWindowDays = 90
         $tenant.PstnDirectRoutingLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:g105s) -Context $ctx -TenantContext $tenant
@@ -23115,7 +23498,7 @@ Describe 'Item 1 -- 105-TeamsPhone route-hedge preamble collapse on authoritativ
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
         $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
-        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 7 } }
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 7; Conference = 0 } }
         $tenant.PstnWindowDays = 90
         $results = Invoke-Scenarios -Scenarios @($script:g105s) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1

@@ -2275,6 +2275,25 @@ function Get-HoldDisclosure {
     return @{ Suffix = ""; Demote = $false }
 }
 
+function Get-UnlicensedOneDriveRetentionFact {
+    <#
+    .SYNOPSIS
+        Single source of truth for the unlicensed-OneDrive retention/cost fact rendered by
+        010/030/040/155's data-backup notes (run-review item F, Bruno 2026-07-24).
+    .DESCRIPTION
+        Verified against Microsoft Learn (Manage unlicensed OneDrive user accounts; M365
+        Archive pricing; pay-as-you-go services), 2026-07-24: after license removal a
+        OneDrive is read-only at 60 days and archived at 93 days; with unlicensed-account
+        billing enabled the archive is charged USD 0.05/GB/month plus USD 0.60/GB on
+        reactivation (the March-2025 reactivation-fee elimination covers SharePoint sites
+        only, NOT OneDrive accounts); without billing the content is eventually deleted
+        (365-day cumulative-nonpayment clock, even WITH retention policies/holds honored
+        first). Returned as a composable fragment: no leading space, no trailing period.
+        Rates are Microsoft USD list prices -- do not convert to EUR.
+    #>
+    return "an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days; retaining the archived data is not free -- with unlicensed-account billing enabled it is charged at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus USD 0.60/GB to reactivate), and without billing enabled the content is eventually deleted"
+}
+
 function Test-FullCostRemovalClaimed {
     <#
     .SYNOPSIS
@@ -2367,6 +2386,7 @@ Export-ModuleMember -Function @(
     'Test-FullCostRemovalClaimed',
     'Test-ExoDataVerified',
     'Get-HoldDisclosure',
+    'Get-UnlicensedOneDriveRetentionFact',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup'
 )

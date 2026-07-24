@@ -197,6 +197,33 @@ Describe 'Get-NiSignatureAssessment' {
         $profile = @{ EventCount = 5; DistinctApps = 1; DeviceBoundPct = 0; TopApps = @('App1') }
         (Get-NiSignatureAssessment -NiProfile $profile -WindowDays 14).Evidence | Should -Match 'last 14 days'
     }
+
+    # Run-review item E (2026-07-24): a personal phone running Microsoft Authenticator
+    # produces the exact Automation signature (steady token refreshes, one app, 0%
+    # device-bound). When EVERY observed app is a companion app, the Automation verdict
+    # must not fire -- the account reads Inconclusive with phone-pattern evidence, so a
+    # workload-active human is no longer offered "convert to a Workload Identity".
+    It 'Authenticator-only traffic never classifies as Automation (run-review item E)' {
+        $p = ConvertTo-NiUserProfile -Rows @(
+            1..86 | ForEach-Object { [PSCustomObject]@{ appDisplayName = 'Microsoft Authenticator App'; deviceDetail = $null; ipAddress = '1.1.1.1'; clientAppUsed = 'Mobile Apps and Desktop clients' } }
+        )
+        $a = Get-NiSignatureAssessment -NiProfile $p -WindowDays 7
+        $a.Verdict  | Should -Be 'Inconclusive'
+        $a.Evidence | Should -Match 'Authenticator'
+        $a.Evidence | Should -Match "user's phone"
+        $a.Evidence | Should -Not -Match 'unattended automation rather'
+    }
+    It 'A genuine single-app automation signature still classifies as Automation (regression guard)' {
+        $p = ConvertTo-NiUserProfile -Rows @(
+            1..20 | ForEach-Object { [PSCustomObject]@{ appDisplayName = 'PowerShell-SMTP-Relay'; deviceDetail = $null; ipAddress = '10.0.0.5'; clientAppUsed = 'Other clients' } }
+        )
+        (Get-NiSignatureAssessment -NiProfile $p -WindowDays 7).Verdict | Should -Be 'Automation'
+    }
+    It 'Authenticator mixed with a second non-companion app keeps the normal classification path' {
+        $rows = @(1..10 | ForEach-Object { [PSCustomObject]@{ appDisplayName = 'Microsoft Authenticator App'; deviceDetail = $null; ipAddress = '1.1.1.1'; clientAppUsed = 'Mobile Apps and Desktop clients' } })
+        $rows += @(1..10 | ForEach-Object { [PSCustomObject]@{ appDisplayName = 'CustomDaemon'; deviceDetail = $null; ipAddress = '10.0.0.5'; clientAppUsed = 'Other clients' } })
+        (Get-NiSignatureAssessment -NiProfile (ConvertTo-NiUserProfile -Rows $rows) -WindowDays 7).Verdict | Should -Be 'Automation'
+    }
 }
 
 Describe 'Get-PaceSleepMs' {
