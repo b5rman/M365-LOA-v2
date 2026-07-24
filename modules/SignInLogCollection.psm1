@@ -192,8 +192,10 @@ function Get-SignInLogData {
         UPNs over a lookback window, returning per-user profiles and assessments plus a
         SignInLogLoaded flag.
     .DESCRIPTION
-        Queries beta auditLogs/signIns per candidate (one $filter per UPN), paging via
-        @odata.nextLink up to MaxPagesPerUser. A failure on the FIRST candidate is
+        Queries beta auditLogs/signIns per candidate (one $filter per UPN) at the
+        endpoint-maximum page size ($top=999 -- the throttle below counts requests, not
+        rows, so one big page beats three small ones), paging via @odata.nextLink up to
+        MaxPagesPerUser as a backstop for extreme accounts. A failure on the FIRST candidate is
         treated as structural (permission not consented, tenant lacks Entra ID P1/P2, or
         the endpoint is unavailable) and soft-fails the WHOLE collection
         (SignInLogLoaded=$false, empty maps) so 030/040 keep their pre-existing hedged
@@ -249,7 +251,13 @@ function Get-SignInLogData {
         # soft-fail the whole collection on the very first candidate. URL-encode the filter
         # VALUE only; $select and $top are literal query-string syntax and stay unencoded.
         $filterEsc = [uri]::EscapeDataString($filter)
-        $uri = "$BaseUri/auditLogs/signIns?`$filter=$filterEsc&`$select=appDisplayName,deviceDetail,ipAddress,clientAppUsed,createdDateTime&`$top=100"
+        # $top=999: Graph documents the signIns max page size as 1,000 (999 keeps one row
+        # of margin under the documented boundary) and its throttle counts REQUESTS, not
+        # rows -- at the old $top=100, candidates (who have recent NI activity BY
+        # CONSTRUCTION, i.e. hourly token-refresh traffic) nearly all paged to the
+        # MaxPagesPerUser cap, tripling the paced request count and the stage's wall time.
+        # One big page is both faster and a larger classification sample.
+        $uri = "$BaseUri/auditLogs/signIns?`$filter=$filterEsc&`$select=appDisplayName,deviceDetail,ipAddress,clientAppUsed,createdDateTime&`$top=999"
         try {
             $rows = [System.Collections.Generic.List[object]]::new()
             $page = 0
