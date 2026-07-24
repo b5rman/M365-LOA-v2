@@ -1092,7 +1092,10 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec.Savings | Should -Be 0
             $rec.Confidence | Should -Be 'Review'
             $rec.Tier | Should -Be 2
-            $expectedText = "Admin account (Global Administrator) has no interactive sign-in for $($ctx.DaysSinceSignIn) days, yet M365 workload activity continues." +
+            # run-review item D: headline harmonized to the shared [1] interactive-silence form
+            # ("No interactive sign-in for N days on admin account ..."). staleNiCite is empty
+            # (no LastNonInteractiveSignIn on this fixture). Money/Confidence/Tier pins unchanged.
+            $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days on admin account (Global Administrator), yet M365 workload activity continues." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
                 "$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate."
             $rec.Text | Should -Be $expectedText
@@ -1198,7 +1201,11 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Medium'
-            $expectedText = "User has no interactive sign-in for $($ctx.DaysSinceSignIn) days but has recent non-interactive sign-in ($($ctx.LastNonInteractiveSignIn), $($ctx.DaysSinceNonInteractive) days ago)." +
+            # run-review item D: harmonized skeleton -- [1] headline + [2] NI citation, then
+            # section [3] $wlSummary (all-zero counters here), then the hedge, advisory,
+            # workload-history note and cost suffix. Money/Confidence/Tier pins unchanged.
+            $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days. Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)." +
+                " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
                 " This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate." +
                 " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Text | Should -Be $expectedText
@@ -1219,7 +1226,9 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Medium'
-            $expectedText = "User has no interactive sign-in for $($ctx.DaysSinceSignIn) days but has recent non-interactive sign-in ($($ctx.LastNonInteractiveSignIn), $($ctx.DaysSinceNonInteractive) days ago)." +
+            # run-review item D: same harmonized NI-recency skeleton as the unqueried pin above.
+            $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days. Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)." +
+                " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
                 " This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate." +
                 " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
             $rec.Text | Should -Be $expectedText
@@ -1283,6 +1292,64 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $dormant = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
             $dormant | Should -Not -BeNullOrEmpty
             $dormant.Text | Should -Not -Match ([regex]::Escape($ctx.NiEvidence)) -Because 'an Automation verdict directly contradicts a full-savings DORMANT card and must not be quoted on it'
+        }
+    }
+
+    # run-review item D: the two AUTOMATION_ACCOUNT card families (verdict-Automation inside
+    # the workload-active path, and NI-recency inside the truly-dormant path) previously read
+    # like two different products on the dashboard. They now share one card skeleton:
+    # [1] interactive-silence headline -> [2] non-interactive citation -> [3] in-window
+    # workload summary -> [4] evidence/hedge -> [5]/[6] conclusion + advisory -> [7] suffixes.
+    Context 'AUTOMATION_ACCOUNT cards share the harmonized skeleton (run-review item D)' {
+        It 'Verdict-Automation and NI-recency AUTOMATION_ACCOUNT cards share the harmonized skeleton (run-review item D)' {
+            # r1: verdict branch (workload-active + NiSignatureVerdict Automation, no human
+            # Teams signal), non-admin, WITH a non-interactive sign-in date on record.
+            $ctx1 = New-BaseUserContext
+            $ctx1.IsDormant = $true
+            $ctx1.DaysSinceSignIn = 200
+            $ctx1.AnnualCost = 100.00
+            $ctx1.IsAdmin = $false
+            $ctx1.EmailSend = 5
+            $ctx1.HasAnyActivity = $true
+            $ctx1.NiSignatureVerdict = 'Automation'
+            $ctx1.NiEvidence = ' Non-interactive sign-in log evidence.'
+            $ctx1.LastNonInteractiveSignIn = '2026-07-01'
+            $ctx1.DaysSinceNonInteractive = 5
+            $r1 = (Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx1 -TenantContext $script:tenant |
+                Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1)
+            $r1 | Should -Not -BeNullOrEmpty
+            $r1.Tier | Should -Be 1
+            $r1.Confidence | Should -Be 'Medium'
+            $r1.Savings | Should -Be 100.00
+
+            # r2: NI-recency branch (zero activity + recent non-interactive sign-in, verdict '').
+            $ctx2 = New-BaseUserContext
+            $ctx2.IsDormant = $true
+            $ctx2.DaysSinceSignIn = 60
+            $ctx2.AnnualCost = 300.00
+            $ctx2.IsAdmin = $false
+            $ctx2.HasAnyActivity = $false
+            $ctx2.HasRecentNonInteractive = $true
+            $ctx2.DaysSinceNonInteractive = 2
+            $ctx2.LastNonInteractiveSignIn = '2025-03-27'
+            # NiSignatureVerdict left at its class default '' (unqueried)
+            $r2 = (Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx2 -TenantContext $script:tenant |
+                Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1)
+            $r2 | Should -Not -BeNullOrEmpty
+            $r2.Tier | Should -Be 1
+            $r2.Confidence | Should -Be 'Medium'
+            $r2.Savings | Should -Be 300.00
+
+            foreach ($r in @($r1, $r2)) {
+                $r.Text | Should -Match '^No interactive sign-in for \d+ days'
+                $r.Text | Should -Match 'Workload activity \(last \d+d\):'
+                $r.Text | Should -Match "Review the account's purpose"
+            }
+            # NI cite is asserted ONLY when the fixture provides a LastNonInteractiveSignIn date
+            # -- $staleNiCite is legitimately empty otherwise (plan-review fix #5). Both these
+            # fixtures DO provide one, so assert it here; it is not part of the universal skeleton.
+            $r1.Text | Should -Match 'Last non-interactive sign-in:'
+            $r2.Text | Should -Match 'Last non-interactive sign-in:'
         }
     }
 
