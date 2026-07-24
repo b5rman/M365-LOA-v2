@@ -821,24 +821,100 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $rec.Text | Should -Match 'MDO policy scope'
     }
 
-    It 'Fires STALE_SIGNIN (not DORMANT) when interactive activity exists despite no sign-in' {
-        # Counterpart test: real interactive activity (EmailSend>0, Teams use, etc.)
-        # MUST still trip STALE_SIGNIN with savings=0 -- the user IS active, just
-        # via service-principal token refresh or similar non-interactive auth.
+    It 'Fires neither DORMANT nor (Option A) STALE_SIGNIN -- suppresses STALE_SIGNIN when the user is clearly active' {
+        # Option A: real interactive activity that clears the clearly-active bar
+        # (send+receive = 150 >= 50) means an old interactive sign-in is a benign
+        # token-refresh artefact -- the stale-sign-in hygiene card is suppressed and,
+        # crucially, suppression never re-enables the dormant reclaim path.
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 200
         $ctx.AnnualCost = 100.00
-        $ctx.EmailSend = 50            # interactive signal
+        $ctx.EmailSend = 50            # send+receive = 150 >= 50 -> clearly active
         $ctx.EmailReceive = 100
         $ctx.TeamsTotal = 0
         $ctx.HasAnyActivity = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
-        ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 1
+        ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0 `
+            -Because 'Option A: a clearly-active user (send+receive >= 50) gets no stale-sign-in card'
+        ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0 `
+            -Because 'suppression never re-enables the dormant reclaim path'
+        ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+    }
+
+    It 'Option A: suppresses STALE_SIGNIN for a clearly-active user (Teams at/above the Low bar) and re-enables no reclaim' {
+        # An account whose interactive sign-in is merely old but whose Teams volume clears
+        # the tool's own Low-intensity bar (>= 20) is demonstrably active -- token refresh
+        # keeps it logged in -- so the stale-sign-in HYGIENE card is not worth surfacing.
+        # Suppressing it must NOT fall through to a dormant reclaim: this branch already
+        # took the workload-active path, so DORMANT never fires and no savings appear.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $ctx.AnnualCost = 400.00
+        $ctx.HasAnyActivity = $true
+        $ctx.TeamsTotal = 50            # >= Teams Low (20) -> clearly active
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0
         ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
+        ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 `
+            -Because 'suppressing the savings-0 hygiene card must never re-enable a reclaim'
+    }
+
+    It 'Option A: a co-fired lower-priority finding surfaces once STALE_SIGNIN is suppressed for a clearly-active user' {
+        # STALE_SIGNIN is a blanket priorResults deference key in 10 downstream scenarios.
+        # Suppressing it for a clearly-active user RELEASES that deference, so an unrelated
+        # lower-priority finding that would otherwise defer now surfaces. Modelled with a
+        # stub downstream scenario keyed exactly like those 10 (ContainsKey('STALE_SIGNIN')).
+        $stubDownstream = @{
+            Tag = 'ZZ_DOWNSTREAM_STUB'; Category = 'Downstream Stub'; Tier = 2; Confidence = 'Review'; Priority = 999
+            DependsOn = @()
+            Evaluate = {
+                param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                if ($priorResults.ContainsKey('STALE_SIGNIN')) { return $null }
+                $r = [Recommendation]::new()
+                $r.Tag = 'ZZ_DOWNSTREAM_STUB'; $r.Text = 'surfaced'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'; $r.Priority = 999
+                return $r
+            }
+        }
+
+        # Clearly-active user -> STALE_SIGNIN suppressed -> stub deference releases -> stub fires.
+        $ctxActive = New-BaseUserContext
+        $ctxActive.IsDormant = $true; $ctxActive.DaysSinceSignIn = 200; $ctxActive.HasAnyActivity = $true
+        $ctxActive.TeamsTotal = 50
+        $active = Invoke-Scenarios -Scenarios @($script:scenario040, $stubDownstream) -Context $ctxActive -TenantContext $script:tenant
+        ($active | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0
+        ($active | Where-Object { $_.Tag -eq 'ZZ_DOWNSTREAM_STUB' }).Count | Should -Be 1 `
+            -Because 'suppressing STALE_SIGNIN releases the blanket downstream deference'
+
+        # Control: a marginal user KEEPS STALE_SIGNIN -> stub still defers (unchanged behavior).
+        $ctxMarginal = New-BaseUserContext
+        $ctxMarginal.IsDormant = $true; $ctxMarginal.DaysSinceSignIn = 200; $ctxMarginal.HasAnyActivity = $true
+        $ctxMarginal.TeamsTotal = 5
+        $marginal = Invoke-Scenarios -Scenarios @($script:scenario040, $stubDownstream) -Context $ctxMarginal -TenantContext $script:tenant
+        ($marginal | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 1
+        ($marginal | Where-Object { $_.Tag -eq 'ZZ_DOWNSTREAM_STUB' }).Count | Should -Be 0 `
+            -Because 'a firing STALE_SIGNIN still defers the downstream scenario'
+    }
+
+    It 'Option A: STALE_SIGNIN still fires for a MARGINAL user (every workload below the bar), Savings/Tier/Confidence unchanged' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $ctx.AnnualCost = 400.00
+        $ctx.HasAnyActivity = $true
+        $ctx.EmailSend = 10            # send+receive = 10 < 50
+        $ctx.TeamsTotal = 5           # < 20
+        $ctx.ODTotal = 3              # < 10
+        $ctx.SPTotal = 2              # < 10
+        # no human Teams signal: TeamsCalls / TeamsPrivateMsg / TeamsMeetingsOrganized all 0
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
         $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
-        $stale.Tier | Should -Be 2
-        $stale.Savings | Should -Be 0
+        $stale | Should -Not -BeNullOrEmpty
+        $stale.Savings    | Should -Be 0
+        $stale.Tier       | Should -Be 2
+        $stale.Confidence | Should -Be 'Review'
+        ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
     }
 
     It 'Does not fire when user is not dormant' {
@@ -906,7 +982,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec.Text | Should -Be $expectedText
         }
 
-        It 'Verdict Automation but a real Teams call is recorded: falls through to STALE_SIGNIN instead of AUTOMATION_ACCOUNT, with the override note (real-tenant finding, 2026-07-19)' {
+        It 'Verdict Automation but a real Teams call is recorded: neither AUTOMATION_ACCOUNT nor STALE_SIGNIN fires (Option A suppresses the clearly-active card)' {
             # Reproduces a real false positive: a genuinely active employee (7 Teams calls,
             # 40 private chats in the reporting window) was flagged AUTOMATION_ACCOUNT
             # because their non-interactive sign-in log alone -- steady traffic via one app,
@@ -927,17 +1003,14 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $ctx.LastNonInteractiveSignIn = '2026-07-11'
             $ctx.DaysSinceNonInteractive = 8
             $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
-            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
-            $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
-            $stale | Should -Not -BeNullOrEmpty
-            $stale.Tier | Should -Be 2
-            $stale.Savings | Should -Be 0
-            $stale.Text | Should -Match ([regex]::Escape($ctx.NiEvidence.Trim()))
-            $stale.Text | Should -Match 'real Teams calls, private chats, or organized meetings'
-            $stale.Text | Should -Match 'treated as inconclusive here rather than confirmed'
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0 `
+                -Because 'a real human Teams signal still overrides the Automation verdict'
+            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0 `
+                -Because 'Option A: the same human Teams signal makes the user clearly active, so the hygiene card is suppressed'
+            ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
         }
 
-        It 'Verdict Automation but private chat alone (no calls) is recorded: still falls through to STALE_SIGNIN' {
+        It 'Verdict Automation but private chat alone (no calls) is recorded: a private-chat human signal keeps AUTOMATION_ACCOUNT off and (Option A) suppresses STALE_SIGNIN' {
             $ctx = New-BaseUserContext
             $ctx.IsDormant = $true
             $ctx.DaysSinceSignIn = 62
@@ -949,10 +1022,12 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
             $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
             ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
-            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 1
+            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0 `
+                -Because 'Option A: a private-chat human signal is clearly active -> card suppressed'
+            ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
         }
 
-        It 'Verdict Automation with a Teams call but zero private chat: still falls through to STALE_SIGNIN (calls alone are sufficient)' {
+        It 'Verdict Automation with a Teams call but zero private chat: a Teams-call human signal keeps AUTOMATION_ACCOUNT off and (Option A) suppresses STALE_SIGNIN' {
             $ctx = New-BaseUserContext
             $ctx.IsDormant = $true
             $ctx.DaysSinceSignIn = 62
@@ -964,7 +1039,9 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
             $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
             ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
-            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 1
+            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0 `
+                -Because 'Option A: a Teams-call human signal is clearly active -> card suppressed'
+            ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
         }
 
         It 'Verdict Automation with ONLY an organized Teams meeting (TeamsTotal=0): still falls through to STALE_SIGNIN, not the truly-dormant full-cost path (cubic P1)' {
@@ -974,6 +1051,9 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             # an organized-but-unattended meeting -- it fell straight into the truly-dormant
             # branch (full-cost DORMANT or a pattern-matched AUTOMATION_ACCOUNT), bypassing
             # this scenario's human-signal guard entirely.
+            # Option A now also suppresses the hygiene card for this human-signal account,
+            # while the cubic P1 invariant (the account never reaches the truly-dormant
+            # full-cost path) is preserved and strengthened.
             $ctx = New-BaseUserContext
             $ctx.IsDormant = $true
             $ctx.DaysSinceSignIn = 62
@@ -985,10 +1065,12 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
             $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
             ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
-            ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
-            $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
-            $stale | Should -Not -BeNullOrEmpty
-            $stale.Text | Should -Match 'organized Teams meetings'
+            ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0 `
+                -Because 'the organized-meeting human signal folds into $hasInteractiveActivity (cubic P1), so the account never reaches the truly-dormant full-cost path'
+            ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0 `
+                -Because 'Option A: an organized-meeting human signal is clearly active -> hygiene card suppressed'
+            ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 `
+                -Because 'money-safety: the row produces no reclaim either way'
         }
 
         It 'STALE_SIGNIN+Automation (admin) fires AUTOMATION_ACCOUNT Savings0/Review/Tier2 (matrix b)' {
@@ -1042,8 +1124,9 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $ctx.IsDormant = $true
             $ctx.DaysSinceSignIn = 200
             $ctx.AnnualCost = 100.00
-            $ctx.EmailSend = 50
-            $ctx.EmailReceive = 100
+            # Deliberately marginal (send+receive < 50, no human Teams signal) so Option A keeps the card and this byte-for-byte text pin still exercises.
+            $ctx.EmailSend = 20
+            $ctx.EmailReceive = 20
             $ctx.TeamsTotal = 0
             $ctx.HasAnyActivity = $true
             $ctx.LastNonInteractiveSignIn = '2026-07-01'
@@ -4317,7 +4400,8 @@ Describe 'Scenario evaluation -- 040-Dormant extended' {
     It 'STALE_SIGNIN names Teams as the source when only the Teams client drove the channel' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 50
-        $ctx.HasAnyActivity = $true; $ctx.TeamsTotal = 110
+        # TeamsTotal=10 keeps the user marginal (Option A) while the TeamsUses* booleans still drive the channel-source text.
+        $ctx.HasAnyActivity = $true; $ctx.TeamsTotal = 10
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
         $ctx.TeamsUsesDesktop = $true; $ctx.TeamsUsesWeb = $true; $ctx.TeamsUsesMobile = $false
         $results = Invoke-Scenarios -Scenarios @($script:scenario040ext) -Context $ctx -TenantContext $script:tenant
@@ -4343,7 +4427,7 @@ Describe 'Scenario evaluation -- 040-Dormant extended' {
     It 'STALE_SIGNIN cites the last non-interactive sign-in as the token-refresh evidence' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 50
-        $ctx.HasAnyActivity = $true; $ctx.TeamsTotal = 110
+        $ctx.HasAnyActivity = $true; $ctx.TeamsTotal = 10
         $ctx.LastNonInteractiveSignIn = '2026-07-14'
         $ctx.DaysSinceNonInteractive = 2
         $results = Invoke-Scenarios -Scenarios @($script:scenario040ext) -Context $ctx -TenantContext $script:tenant
@@ -4355,7 +4439,7 @@ Describe 'Scenario evaluation -- 040-Dormant extended' {
     It 'STALE_SIGNIN omits the non-interactive note when no such sign-in was recorded' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 50
-        $ctx.HasAnyActivity = $true; $ctx.TeamsTotal = 110
+        $ctx.HasAnyActivity = $true; $ctx.TeamsTotal = 10
         $ctx.LastNonInteractiveSignIn = ''
         $results = Invoke-Scenarios -Scenarios @($script:scenario040ext) -Context $ctx -TenantContext $script:tenant
         $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
@@ -9729,19 +9813,22 @@ Describe 'Logic-audit regressions -- suppression and savings fixes' {
         ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Count | Should -Be 0
     }
 
-    It '040 does not co-fire SHARED_MBX_CANDIDATE with STALE_SIGNIN (workload-active receive-only mailbox)' {
+    It '040 fires neither SHARED_MBX_CANDIDATE nor (Option A) STALE_SIGNIN on a workload-active receive-only mailbox' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 90
         $ctx.HasAnyActivity = $true
         $ctx.MailboxType = 'UserMailbox'
-        $ctx.TeamsTotal = 50          # interactive workload activity -> STALE_SIGNIN
+        $ctx.TeamsTotal = 50          # clearly active (>= Teams Low 20) -> STALE_SIGNIN suppressed
         $ctx.EmailSend = 0
         $ctx.EmailReceive = 250       # distribution-shape mailbox
         $ctx.MailboxSizeMB = 500
         $results = Invoke-Scenarios -Scenarios @($script:la040) -Context $ctx -TenantContext $script:laTenant
-        ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -BeGreaterThan 0
-        ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0
+        ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0 `
+            -Because 'Option A: TeamsTotal 50 (>= 20) makes this a clearly-active mailbox, so the stale-sign-in card is suppressed'
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0 `
+            -Because 'SHARED_MBX_CANDIDATE is gated on -not $hasInteractiveActivity and must not fire on a workload-active mailbox (unchanged)'
+        ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
     }
 
     It '255 is suppressed when 190 already proposed E3_TO_BP (no contradictory downgrade targets)' {
@@ -21774,7 +21861,9 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $ctx = New-BaseUserContext
             $ctx.IsDormant = $true
             $ctx.DaysSinceSignIn = 200
-            $ctx.EmailSend = 50; $ctx.EmailReceive = 100
+            # Deliberately marginal (send+receive = 40 < 50, no human Teams signal) so Option A keeps
+            # the STALE_SIGNIN card and this "no data-backup note on a hygiene card" pin still exercises.
+            $ctx.EmailSend = 20; $ctx.EmailReceive = 20
             $ctx.HasAnyActivity = $true
             $ctx.MailboxSizeMB = 5000
             $results = Invoke-Scenarios -Scenarios @($script:s040dormant) -Context $ctx -TenantContext $script:dbTenant

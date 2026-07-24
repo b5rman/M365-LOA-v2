@@ -179,7 +179,24 @@
                 }
                 $results.Add($rec)
             } else {
-                # Stale sign-in but workload activity detected
+                # Stale sign-in but workload activity detected.
+                # Option A (2026-07-22): suppress this STALE_SIGNIN hygiene card when the user
+                # is CLEARLY ACTIVE -- a direct human Teams signal ($hasHumanTeamsSignal), or any
+                # single workload at or above the tool's own Low-intensity bar (M365-LOA-v08.ps1
+                # :265-271 $Thresholds Low values: Exchange send+receive >= 50, Teams >= 20,
+                # OneDrive >= 10, SharePoint >= 10). For such a user an old interactive sign-in is
+                # a benign background-token-refresh artefact, not worth a card; the card is kept
+                # only for the "marginal" set (some interactive signal, every workload below the
+                # bar). This never re-enables a reclaim: this branch runs only when
+                # $hasInteractiveActivity is already true, so a suppressed user never falls through
+                # to the truly-dormant DORMANT/AUTOMATION_ACCOUNT full-cost path below. Thresholds
+                # read raw ctx totals (not ctx.*Intensity, which the scenario unit tests do not
+                # populate).
+                $clearlyActive = $hasHumanTeamsSignal -or
+                    ([int]$ctx.EmailSend + [int]$ctx.EmailReceive) -ge 50 -or
+                    [int]$ctx.TeamsTotal -ge 20 -or
+                    [int]$ctx.ODTotal -ge 10 -or
+                    [int]$ctx.SPTotal -ge 10
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'STALE_SIGNIN'
                 $rec.Category   = 'Stale Sign-In'
@@ -202,7 +219,7 @@
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2
                 $rec.Priority   = 45
-                $results.Add($rec)
+                if (-not $clearlyActive) { $results.Add($rec) }
             }
         } else {
             # Truly dormant -- build base rec but defer adding until we know if a sub-tag fires
