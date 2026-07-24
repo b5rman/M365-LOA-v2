@@ -92,6 +92,7 @@
             # Base-rec-local names; the CALLING_PLAN_SHELFWARE block below keeps its own copy.
             $tpPstnAvailable = $tenant -and ($tenant.AvailableData -contains 'PstnData') -and $tenant.ContainsKey('PstnCallProfile')
             $tpRouteNote = ""
+            $tpRouteAuthoritative = $false
             if ($tpPstnAvailable) {
                 $tpProfile = if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $tenant.PstnCallProfile[$ctx.UPN] } else { $null }
                 $tpCpCount = if ($tpProfile) { [int]$tpProfile.Total } else { 0 }
@@ -112,6 +113,7 @@
                     # Direct Routing calls are self-evidence: a route IS configured and in use.
                     $tpCpAlso = if ($tpCpCount -gt 0) { " (plus $tpCpCount call$(if ($tpCpCount -eq 1) { '' } else { 's' }) in Microsoft's PSTN log)" } else { "" }
                     $tpRouteNote = " PSTN route check: $tpDrCount Direct Routing call record$(if ($tpDrCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days$tpCpAlso -- this account places or receives calls over Direct Routing (the customer's own SBC), so a PSTN route IS configured and in use."
+                    $tpRouteAuthoritative = $true
                 } elseif ($tpCpCount -gt 0) {
                     $tpDrTail = if ($tpDrLoaded -and $tpDrComplete) {
                         "Direct Routing calls are logged separately and none were recorded for this user"
@@ -124,6 +126,7 @@
                 } elseif ($tpComplete) {
                     if ($tpDrLoaded -and $tpDrComplete) {
                         $tpRouteNote = " PSTN route check: 0 PSTN call records and 0 Direct Routing call records for this user in the last $tpWindow days -- neither Microsoft's PSTN call log (Calling Plan / Operator Connect / Teams Phone Mobile) nor the Direct Routing call log shows any usage, so there is no evidence a PSTN route is in use."
+                        $tpRouteAuthoritative = $true
                     } elseif ($tpDrLoaded -and -not $tpDrComplete) {
                         # DR collected but paging-truncated: cannot make a confident DR-zero claim.
                         $tpRouteNote = " PSTN route check: 0 PSTN call records for this user in the last $tpWindow days in Microsoft's PSTN call log (Calling Plan / Operator Connect / Teams Phone Mobile). The Direct Routing call log was collected but truncated this run, so a Direct Routing call for this user may not be captured -- if Direct Routing is in use, confirm with the Teams administrator; otherwise there is no evidence a PSTN route is in use."
@@ -134,7 +137,21 @@
             }
 
             $rec = [Recommendation]::new()
-            $rec.Text = "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator.$tpRouteNote$dormancyNote"
+            # When an authoritative PSTN/DR determination was made (a nonzero call log on
+            # either side, or a both-zero conclusion with the Direct Routing log loaded AND
+            # complete) the route note below already answers "is a PSTN route configured?",
+            # so the pre-DR-collection hedge ("If using Direct Routing ... review with the
+            # Teams administrator") is stale and contradicts it -- collapse the preamble to
+            # the factual opener. Keep the full hedge verbatim on the PstnData-unavailable /
+            # DR-not-loaded / truncated paths where asking the Teams administrator is still
+            # genuinely the right next step. Savings/Tier/Confidence are unchanged below --
+            # 0 calls is not proof of no route; the note keeps its own safety framing.
+            $tpPreamble = if ($tpRouteAuthoritative) {
+                "Teams Phone SKU assigned but no Microsoft Calling Plan detected."
+            } else {
+                "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator."
+            }
+            $rec.Text = "$tpPreamble$tpRouteNote$dormancyNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }

@@ -22413,6 +22413,54 @@ Describe 'T1 -- Direct Routing evidence chain' {
     }
 }
 
+Describe 'Item 1 -- 105-TeamsPhone route-hedge preamble collapse on authoritative PSTN/DR determination' {
+    BeforeAll {
+        $script:g105s = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+    }
+
+    It 'Branch A (DR calls present): collapses the stale "ask the Teams administrator" hedge, keeps the route-in-use note, money unchanged' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; DirectRouting = 4 } }
+        $tenant.PstnWindowDays = 90
+        $tenant.PstnDirectRoutingLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:g105s) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '4 Direct Routing call record'
+        $rec.Text | Should -Match 'PSTN route IS configured and in use'
+        $rec.Text | Should -Match 'no Microsoft Calling Plan detected'
+        $rec.Text | Should -Not -Match 'If no PSTN route is configured, review with the Teams administrator'
+        $rec.Text | Should -Not -Match 'If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid'
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'Branch C (both-zero, DR loaded+complete): collapses the stale hedge, keeps the confident-absence note, money unchanged' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{}
+        $tenant.PstnWindowDays = 30
+        $tenant.PstnDirectRoutingLoaded = $true   # PstnDirectRoutingComplete absent -> defaults complete
+        $results = Invoke-Scenarios -Scenarios @($script:g105s) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '0 Direct Routing call records'
+        $rec.Text | Should -Match 'no evidence a PSTN route is in use'
+        $rec.Text | Should -Match 'no Microsoft Calling Plan detected'
+        $rec.Text | Should -Not -Match 'If no PSTN route is configured, review with the Teams administrator'
+        $rec.Text | Should -Not -Match 'If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid'
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Review'
+    }
+}
+
 # ============================================================
 # v0.9.71 -- sentence-boundary periods before appended evidence notes
 # ============================================================
