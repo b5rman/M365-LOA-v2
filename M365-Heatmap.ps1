@@ -345,6 +345,7 @@ $categorySkuPattern = @{
     'E5 Voice Review'             = '(?i)Microsoft 365 E5|Office 365 E5'
     'Frontline Candidate'    = '(?i)Microsoft 365|Office 365|Business'
     'Frontline Right-Sizing' = '(?i)Microsoft 365|Office 365|Business'
+    'Frontline Downgrade'    = '(?i)Office 365 E1|Business Basic|Microsoft 365 F|Office 365 F'
     'Frontline Rescue'       = '(?i)Microsoft 365|Office 365|Business|Exchange'
     'Teams Unbundling'       = '(?i)Microsoft 365|Office 365|Business'
     'Shelfware'              = '(?i)Visio|Project|Planner|Power BI|Teams Premium'

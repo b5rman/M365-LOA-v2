@@ -279,6 +279,7 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "E3 to E1 (web/mobile only, mailbox <50 GB)" (& $tagCount @('E3_TO_E1')) (& $tagSavings @('E3_TO_E1')) ""
     & $addRow "Tier 2" "M365 E3 to Business Premium (<300 seats, cheaper)" (& $tagCount @('E3_TO_BP')) (& $tagSavings @('E3_TO_BP')) ""
     & $addRow "Tier 2" "F3 to F1 (empty mailbox & OneDrive)" (& $tagCount @('F3_TO_F1')) (& $catSavings "F3 to F1 Review") ""
+    & $addRow "Tier 2" "E1/Business Basic to Frontline F1/F3 (web/mobile only)" (& $tagCount @('FRONTLINE_DOWNGRADE')) (& $catSavings "Frontline Downgrade") ""
     & $addRow "Tier 2" "Never Activated (license assigned, zero activations)" (& $tagCount @('NEVER_ACTIVATED')) (& $catSavings "Never Activated") ""
     & $addRow "Tier 2" "Apps Enterprise to Apps Business (under 300-seat cap)" (& $tagCount @('APPS_ARBITRAGE')) (& $tagSavings @('APPS_ARBITRAGE')) ""
     & $addRow "Tier 2" "Standalone Desktop Apps (web/mobile only)" (& $tagCount @('STANDALONE_APPS')) "" ""
@@ -718,6 +719,7 @@ function Export-OptimizationSummaryText {
     $teamsNoDesktop      = 0   # text sub-classification, no tag
     $standaloneAppsWaste = & $tagCount @('STANDALONE_APPS')
     $f3ToF1Downgrade     = & $tagCount @('F3_TO_F1')
+    $frontlineDowngrade  = & $tagCount @('FRONTLINE_DOWNGRADE')
     $entraP2Downgrade    = & $tagCount @('ENTRA_P2_DOWNGRADE')
     $odPlan2Waste        = 0   # no OneDrive Plan 2 scenario in v0.8
     $bizPremSecReview    = & $tagCount @('BIZ_PREMIUM_WASTE')
@@ -1137,6 +1139,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Frontline rescue               : $frontlineRescue <- F3 blocked (archive) but web/mobile only -- rescue to E1 or Business Basic")
     [void]$sb.AppendLine("  Standalone apps waste        : $standaloneAppsWaste <- desktop app SKU but only web/mobile usage")
     [void]$sb.AppendLine("  F3 to F1 downgrade           : $f3ToF1Downgrade <- F3 user with empty mailbox/OneDrive")
+    [void]$sb.AppendLine("  E1/Basic -> Frontline F3/F1  : $frontlineDowngrade <- E1 or Business Basic, web/mobile only, mailbox under 2 GB")
     [void]$sb.AppendLine("  Frontline add-on bloat       : $frontlineAddonBloat <- F-series base + add-ons exceed Business Premium/E3 cost")
     [void]$sb.AppendLine("  No desktop app users         : $noDesktopCount <- candidates for web-only / F-license")
     [void]$sb.AppendLine("  Mobile-only app users        : $mobileOnly  <- candidates for frontline license")
