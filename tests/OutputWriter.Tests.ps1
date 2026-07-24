@@ -70,11 +70,11 @@ BeforeAll {
 
 Describe 'Build-UserRow' {
     Context 'Column contract' {
-        It 'Returns PSCustomObject with 97 properties' {
+        It 'Returns PSCustomObject with 98 properties' {
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $propCount = ($row.PSObject.Properties | Measure-Object).Count
-            $propCount | Should -Be 97
+            $propCount | Should -Be 98
         }
 
         It 'Archive Status and Auto-Expanding Archive appear after Compliance Coverage' {
@@ -542,13 +542,13 @@ Describe 'Export-LicenseOptimizationCsv' {
         $hasBom | Should -BeFalse
     }
 
-    It 'Header row has 97 columns' {
+    It 'Header row has 98 columns' {
         $outFolder = Join-Path $TestDrive 'header-test'
         $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120002'
         $firstLine = [System.IO.File]::ReadAllLines($path)[0]
         # Count quoted column headers
         $columnCount = ($firstLine -split '","').Count
-        $columnCount | Should -Be 97
+        $columnCount | Should -Be 98
     }
 
     It 'Returns null for empty rows' {
@@ -662,6 +662,31 @@ Describe 'Review 2026-07 -- Build-UserRow hardening (S8 NoActRightsizeSave, S10 
         $row = Build-UserRow -Context $ctx -Recommendations @($r1, $r2) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
         $row.'Assessment' | Should -Be 'first | second'
         $row.'All Tags'       | Should -Be 'DORMANT; EXO_KIOSK'
+    }
+}
+
+Describe 'Build-UserRow Savings Breakdown column' {
+    It 'emits TAG=amount pairs for savings-bearing recs only, in All Tags order' {
+        # Arrange: two recs, one with savings, one hygiene-0
+        $ctx = New-MinimalUserContext
+        $r1 = [Recommendation]::new(); $r1.Tag = 'STALE_SIGNIN';   $r1.Savings = 0;     $r1.Tier = 2; $r1.Category = 'Stale Sign-In'; $r1.Priority = 45
+        $r2 = [Recommendation]::new(); $r2.Tag = 'INACTIVE_ADDON'; $r2.Savings = 27.72; $r2.Tier = 2; $r2.Category = 'Shelfware';     $r2.Priority = 95
+        $row = Build-UserRow -Context $ctx -Recommendations @($r1, $r2) -PrimaryCategory 'Shelfware' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $row.'Savings Breakdown' | Should -Be 'INACTIVE_ADDON=27.72'
+    }
+
+    It 'is empty when no rec books savings' {
+        $ctx = New-MinimalUserContext
+        $r1 = [Recommendation]::new(); $r1.Tag = 'STALE_SIGNIN'; $r1.Savings = 0; $r1.Tier = 2; $r1.Category = 'Stale Sign-In'; $r1.Priority = 45
+        $row = Build-UserRow -Context $ctx -Recommendations @($r1) -PrimaryCategory 'Stale Sign-In' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $row.'Savings Breakdown' | Should -Be ''
+    }
+
+    It 'uses InvariantCulture decimals (dot separator)' {
+        $ctx = New-MinimalUserContext
+        $r = [Recommendation]::new(); $r.Tag = 'DORMANT'; $r.Savings = 104.4; $r.Tier = 1; $r.Category = 'Dormant'; $r.Priority = 40
+        $row = Build-UserRow -Context $ctx -Recommendations @($r) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $row.'Savings Breakdown' | Should -Be 'DORMANT=104.40'
     }
 }
 

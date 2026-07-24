@@ -38,7 +38,7 @@ function Build-UserRow {
         an always-90d label. Optional -- defaults to 'D90' (preserves prior hardcoded behavior
         for callers, including existing tests, that don't pass it).
     .OUTPUTS
-        PSCustomObject with all 97 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope').
+        PSCustomObject with all 98 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown').
     #>
     [CmdletBinding()]
     param(
@@ -151,6 +151,13 @@ function Build-UserRow {
     $allRecTags = if ($taggedRecs.Count -gt 0) {
         ($taggedRecs | ForEach-Object { $_.Tag }) -join "; "
     } else { "" }
+
+    # Savings Breakdown (col 98, 2026-07-24 PR A): per-rec tag=amount pairs for recs that
+    # book their own Savings > 0, All Tags order. RAW figures -- pre-cap, pre-Tier-1-override
+    # (an attribution hint for RemediationEngine/consumers, NOT a reconciling partition).
+    $savingsBreakdown = (@($Recommendations | Where-Object { $_.Savings -gt 0 } | ForEach-Object {
+        '{0}={1}' -f $_.Tag, ([decimal]$_.Savings).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
+    }) -join ';')
 
     # -- Copilot active apps --
     $copilotActiveApps = ""
@@ -327,6 +334,7 @@ function Build-UserRow {
         'Assessment Tier'                  = $primaryTier
         'CA Policy Scope'                  = $ctx.CaPolicies          # general/P1 CA; already on ctx (M365-LOA-v08.ps1:543)
         'DLP User Scope'                   = $dlpUserScopeStr         # scoped DLP policies + workloads from tenant ComplianceData
+        'Savings Breakdown'                = $savingsBreakdown        # per-rec TAG=amount pairs, Savings>0 only, All Tags order (raw, pre-cap/pre-Tier-1-override)
     }
 }
 
