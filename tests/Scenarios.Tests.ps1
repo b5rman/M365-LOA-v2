@@ -2354,6 +2354,21 @@ Describe 'Scenario evaluation -- 095-Shelfware' {
 }
 
 # ============================================================
+# 095-Shelfware -- MCOMEETADV standalone Audio Conferencing (item 3)
+# ============================================================
+Describe '095-Shelfware -- ExpensiveStandalone carries MCOMEETADV (item 3 data)' {
+    It 'Registers MCOMEETADV in ExpensiveStandalone with its Microsoft-Learn friendly name' {
+        $script:minimalSkuData.ExpensiveStandalone.ContainsKey('MCOMEETADV') | Should -BeTrue
+        $script:minimalSkuData.ExpensiveStandalone['MCOMEETADV'] | Should -Be 'Microsoft 365 Audio Conferencing'
+    }
+
+    It 'Prices MCOMEETADV at 2.31/mo so the yearly reclaim figure is 27.72 (price guard is live, not zero)' {
+        $script:minimalSkuData.MonthlyPrices['MCOMEETADV'] | Should -Be 2.31
+        [math]::Round(($script:minimalSkuData.MonthlyPrices['MCOMEETADV']) * 12, 2) | Should -Be 27.72
+    }
+}
+
+# ============================================================
 # 100-CopilotAdoption
 # ============================================================
 Describe 'Scenario evaluation -- 100-CopilotAdoption' {
