@@ -253,6 +253,17 @@ Describe 'Build-ExecutiveSummary' {
         $e3bpRow.'Annual Amount (EUR)' | Should -Be 90
     }
 
+    It 'Counts FRONTLINE_DOWNGRADE users under the Frontline Downgrade exec row (tag-based)' {
+        $rows = @(
+            (New-MockUserRow -UPN 'fd1@c.com' -AnnualCost 105 -Savings 60 -Category 'Frontline Downgrade' -Tags 'FRONTLINE_DOWNGRADE')
+            (New-MockUserRow -UPN 'fd2@c.com' -AnnualCost 76  -Savings 32 -Category 'Frontline Downgrade' -Tags 'FRONTLINE_DOWNGRADE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $row = $result | Where-Object { $_.Category -eq 'E1/Business Basic to Frontline F1/F3 (web/mobile only)' }
+        $row | Should -Not -BeNullOrEmpty
+        [int]$row.Users | Should -Be 2
+    }
+
     It 'E3_TO_BP itemized savings do not double-count into the Tier 2 subtotal' {
         # The user's savings were already included in TIER 2 SUBTOTAL before this fix
         # (E3_TO_BP's Category isn't in the tier1/Tier-2-exclusion lists) -- itemizing it

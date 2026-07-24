@@ -345,6 +345,7 @@ $categorySkuPattern = @{
     'E5 Voice Review'             = '(?i)Microsoft 365 E5|Office 365 E5'
     'Frontline Candidate'    = '(?i)Microsoft 365|Office 365|Business'
     'Frontline Right-Sizing' = '(?i)Microsoft 365|Office 365|Business'
+    'Frontline Downgrade'    = '(?i)Office 365 E1|Business Basic|Microsoft 365 F|Office 365 F'
     'Frontline Rescue'       = '(?i)Microsoft 365|Office 365|Business|Exchange'
     'Teams Unbundling'       = '(?i)Microsoft 365|Office 365|Business'
     'Shelfware'              = '(?i)Visio|Project|Planner|Power BI|Teams Premium'
@@ -534,6 +535,7 @@ $_autoTileDesc = @{
     'Exchange-Only Downgrade'          = 'Suite user with email-only activity'
     'EXO Right-Sizing'                 = 'Plan 2 user under 50 GB'
     'F3 to F1 Review'                  = 'F3, zero email + zero OneDrive'
+    'Frontline Downgrade'              = 'E1/Basic web+mobile only, F3/F1 viable'
     'Forwarding Mailbox'               = 'Mailbox forwards externally, no direct usage'
     'Frankenstein Suite'               = 'F-series + add-ons exceed E3 cost'
     'Intune Shelfware'                 = 'Intune assigned, no enrolled devices'
@@ -3346,6 +3348,7 @@ function showTileGuide() {
     'Exchange-Only Downgrade':'Suite user whose entire measured activity is email -- zero Teams, desktop apps, SharePoint, or OneDrive. A standalone Exchange Online plan (Plan 1, or Plan 2 when a hold/archive or a 50 GB+ mailbox requires it) may match the actual usage at a lower cost. Verify no Power Platform or other invisible workload dependency before downgrading.',
     'EXO Right-Sizing':'User holds Exchange Online Plan 2 (100 GB mailbox) but actual mailbox use is well below the Plan 1 ceiling (50 GB) and there is no archive or litigation hold. Plan 1 may suffice.',
     'F3 to F1 Review':'F3 user with no email and no OneDrive activity. F1 (Teams + SharePoint read-only) may match the actual usage profile. Note: F1 has no mailbox rights.',
+    'Frontline Downgrade':'Office 365 E1 or Microsoft 365 Business Basic user whose activity is limited to web and mobile apps, with a small mailbox and no archive or hold. A Frontline (F3/F1) plan may provide equivalent access at a lower cost. Frontline plans cap the mailbox and OneDrive at 2 GB and include no desktop Office apps, so confirm the user does not need those before any change.',
     'Forwarding Mailbox':'Mailbox is configured to forward inbound mail externally with little or no direct user activity. A Mail Contact or shared mailbox may be a more appropriate fit, depending on the use case.',
     'Frankenstein Suite':'F-series license stacked with enough add-ons that the combined cost exceeds an E3 (or Business Basic + Apps exceeds Business Standard) suite. Consolidating into the bundled suite may be cheaper.',
     'Intune Shelfware':'Intune entitlement is part of the user licensing but no enrolled devices were found. Either enroll the device(s), or move to a SKU without Intune.',

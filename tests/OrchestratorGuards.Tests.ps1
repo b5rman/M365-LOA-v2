@@ -462,3 +462,55 @@ Describe 'ComplianceCollection.psm1 DLP scope-resolution silent catches now log 
         $region | Should -Not -Match 'catch\s*\{\s*\}'
     }
 }
+
+Describe 'M365-LOA-v08.ps1 ComplianceDLP token + DLP-scope wiring (source-shape assertions)' {
+    It 'Stamps the ComplianceDLP token gated on (-not Loaded) OR (-not DlpPoliciesLoaded)' {
+        $script:orchestratorSource | Should -Match "MissingDataSources\s*\+=\s*'ComplianceDLP'"
+        $script:orchestratorSource | Should -Match '-not\s+\$ComplianceData\.Loaded'
+        $script:orchestratorSource | Should -Match '-not\s+\$ComplianceData\.DlpPoliciesLoaded'
+    }
+
+    It 'Re-joins MissingDataSourcesStr after appending the token (array + string stay in sync)' {
+        $script:orchestratorSource | Should -Match '\$ctx\.MissingDataSourcesStr\s*=\s*\(\$ctx\.MissingDataSources\s+-join\s+"; "\)'
+    }
+
+    It 'Passes -ComplianceData $TenantContext.ComplianceData into the Build-UserRow call' {
+        $script:orchestratorSource | Should -Match '-ComplianceData\s+\$TenantContext\.ComplianceData'
+    }
+
+    It 'Stamps ComplianceDLP AFTER Build-UserContext returns and BEFORE the Build-UserRow call' {
+        $buildCtxIdx = $script:orchestratorSource.IndexOf('$ctx = Build-UserContext')
+        $tokenIdx    = $script:orchestratorSource.IndexOf("MissingDataSources += 'ComplianceDLP'")
+        $buildRowIdx = $script:orchestratorSource.IndexOf('$row = Build-UserRow')
+        $buildCtxIdx | Should -BeGreaterThan -1
+        $tokenIdx    | Should -BeGreaterThan $buildCtxIdx
+        $buildRowIdx | Should -BeGreaterThan $tokenIdx
+    }
+}
+
+Describe 'ComplianceDLP token logic (inline-replicated, since the orchestrator cannot be invoked in a unit test)' {
+    # Exact replication of the orchestrator per-user guard: RC2 measured-vs-unmeasured contract.
+    function script:Test-ComplianceDlpTokenAdded {
+        param([hashtable]$ComplianceData)
+        return ((-not $ComplianceData.Loaded) -or (-not $ComplianceData.DlpPoliciesLoaded))
+    }
+
+    It 'Does NOT add ComplianceDLP when both Loaded and DlpPoliciesLoaded are $true (measured zero)' {
+        Test-ComplianceDlpTokenAdded -ComplianceData @{ Loaded = $true; DlpPoliciesLoaded = $true } | Should -BeFalse
+    }
+    It 'Adds ComplianceDLP when the whole collection did not load (Loaded=$false: -SkipCompliance / no connection / early-return)' {
+        Test-ComplianceDlpTokenAdded -ComplianceData @{ Loaded = $false; DlpPoliciesLoaded = $false } | Should -BeTrue
+    }
+    It 'Adds ComplianceDLP on a PARTIAL DLP failure (Loaded=$true but DlpPoliciesLoaded=$false -- Purview RBAC gap)' {
+        Test-ComplianceDlpTokenAdded -ComplianceData @{ Loaded = $true; DlpPoliciesLoaded = $false } | Should -BeTrue
+    }
+
+    It 'Appending to a [string[]] MissingDataSources preserves prior tokens and re-joins in sync' {
+        $arr = [string[]]@('ActiveUserDetail','EntraCA')
+        $arr += 'ComplianceDLP'
+        $str = ($arr -join "; ")
+        $arr.Count | Should -Be 3
+        $arr | Should -Contain 'ComplianceDLP'
+        $str | Should -Be 'ActiveUserDetail; EntraCA; ComplianceDLP'
+    }
+}

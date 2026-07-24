@@ -1563,6 +1563,42 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
         $script:prices['Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'] | Should -Be ([decimal]53.25)
     }
 
+    It 'Item 6 -- Group-A EEA no-Teams base rows are priced at their Bruno/CSP-confirmed values (2026-07-21)' {
+        # These six EEA-unbundled "no Teams" base partnumbers are the exact spellings the
+        # forthcoming target-license right-sizing model reads (current-base isolation +
+        # Resolve-TargetBaseSku). Get-SkuMonthlyPrice has NO alias fallback (held spelling
+        # -> zero-width-stripped held -> [decimal]0.00; Helpers.psm1:416-422), so until a row
+        # exists under each spelling a holder of one of these SKUs reads as UNPRICED (EUR 0.00)
+        # and surfaces in the pricing-gap warning. Pricing each spelling moves it from 0 to its
+        # real rate (an INCREASE, e.g. Office_365_E3_(no_Teams) -> 19.79). Values are the
+        # Bruno/CSP-confirmed 2026-07-21 CSP List Prices.
+        $script:prices['Office_365_w/o_Teams_Bundle_E1']                 | Should -Be ([decimal]5.88)
+        $script:prices['Office_365_w/o_Teams_Bundle_Business_Standard']  | Should -Be ([decimal]10.83)
+        $script:prices['Office_365_w/o_Teams_Bundle_E5']                 | Should -Be ([decimal]35.71)
+        $script:prices['Microsoft_365_Business_Standard_EEA_(no_Teams)'] | Should -Be ([decimal]10.83)
+        $script:prices['Office_365_E3_(no_Teams)']                       | Should -Be ([decimal]19.79)
+        # Note the literal SPACE (not underscore) in this legacy Business Basic spelling --
+        # it is a real planCapabilityAliases key (M365SkuData.json:255) and must be priced verbatim.
+        $script:prices['Microsoft_365_Business_Basic_(no Teams)']        | Should -Be ([decimal]4.90)
+        # Distinct-rate guard: each held no-Teams row is priced at its OWN rate, distinct from
+        # its with-Teams sibling -- a data-entry sanity check (a copy-paste of the with-Teams
+        # price would be wrong; the no-Teams variant is genuinely cheaper).
+        $script:prices['Office_365_E3_(no_Teams)']       | Should -Not -Be $script:prices['ENTERPRISEPACK']  # 19.79 vs 27.58
+        $script:prices['Office_365_w/o_Teams_Bundle_E1'] | Should -Not -Be $script:prices['STANDARDPACK']    # 5.88 vs 8.70
+    }
+
+    It 'Item 6 rows price identically to their already-priced sibling spellings (twin lockstep)' {
+        # Every added row equals a sibling spelling of the SAME commercial product that was
+        # already priced and pinned above, so the added value can never silently drift from
+        # its confirmed twin.
+        $script:prices['Office_365_w/o_Teams_Bundle_E1']                 | Should -Be $script:prices['Office_365_E1_(no_Teams)']                  # 5.88
+        $script:prices['Office_365_w/o_Teams_Bundle_Business_Standard']  | Should -Be $script:prices['MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS']  # 10.83
+        $script:prices['Microsoft_365_Business_Standard_EEA_(no_Teams)'] | Should -Be $script:prices['MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS']  # 10.83
+        $script:prices['Office_365_w/o_Teams_Bundle_E5']                 | Should -Be $script:prices['O365_w/o_Teams_Bundle_E5']                  # 35.71
+        $script:prices['Office_365_E3_(no_Teams)']                       | Should -Be $script:prices['O365_w/o_Teams_Bundle_E3']                  # 19.79
+        $script:prices['Microsoft_365_Business_Basic_(no Teams)']        | Should -Be $script:prices['Microsoft_365_Business_Basic_EEA_(no_Teams)'] # 4.90
+    }
+
     It 'Frontline suites carry the real CSP List Price' {
         $script:prices['M365_F1']                          | Should -Be ([decimal]2.73)
         $script:prices['SPE_F1']                           | Should -Be ([decimal]9.09)

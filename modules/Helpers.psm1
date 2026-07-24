@@ -1567,6 +1567,15 @@ function Initialize-SkuData {
         "POWER_BI_PREMIUM_PER_USER" = "Power BI Premium Per User"
         "PBI_PREMIUM_PER_USER"      = "Power BI Premium Per User"
         "Microsoft_Teams_Premium" = "Teams Premium"
+        # Standalone Microsoft 365 Audio Conferencing (2.31/mo). Priced
+        # (M365SkuPricing.csv) and named (M365SkuData.json) already; added here so
+        # 095-Shelfware's per-SKU loop evaluates a standalone MCOMEETADV holder. Idle
+        # signal is PSTN / Audio Conferencing dial-in evidence (Test-HasPstnEvidence),
+        # handled by 095's dedicated MCOMEETADV branch -- NOT the generic app-activity
+        # branch. A suite-BUNDLED MCOMEETADV is 250-AudioConfShelfware's territory (a
+        # standalone holder holds none of 250's E5 suite spellings, so the two are
+        # mutually exclusive by SKU membership).
+        "MCOMEETADV" = "Microsoft 365 Audio Conferencing"
     }
 
     $teamsPhoneSkus  = [System.Collections.Generic.HashSet[string]]::new(

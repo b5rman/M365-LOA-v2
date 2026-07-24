@@ -288,6 +288,12 @@ function Build-UserContext {
     # partial-failure signal", NOT fail-safe: the primary flag above owns fail-safe.
     if (-not $SkuInventoryData.CloudLicensingLoaded -or
         ($null -ne $SkuInventoryData.ClAssignmentErrorsLoaded -and -not $SkuInventoryData.ClAssignmentErrorsLoaded)) { $missingDataSources.Add("CloudLicensing") }
+    # EntraCA (Conditional Access policy collection) is tenant-wide, not per-user -- mirrors the
+    # EXOConfig/CloudLicensing idiom. A failed CA fetch (EntraData.CaDataLoaded=$false) leaves
+    # ctx.CaPolicies empty, indistinguishable from "no CA policy applies to this user" unless this
+    # marker is stamped (RC2 / contract 4c). $EntraData is already a mandatory param -- no signature
+    # change. Absent key fails safe (adds the marker), matching CloudLicensing.
+    if (-not $EntraData.CaDataLoaded) { $missingDataSources.Add("EntraCA") }
     $ctx.MissingDataSources    = $missingDataSources.ToArray()
     $ctx.MissingDataSourcesStr = if ($missingDataSources.Count -gt 0) { $missingDataSources -join "; " } else { "" }
 

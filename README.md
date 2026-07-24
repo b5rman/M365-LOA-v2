@@ -610,7 +610,55 @@ App registration\
 
 ## Version
 
-Current: **v0.9.74**
+Current: **v0.9.76**
+
+### v0.9.76 -- Assessment-quality bundle (105/040/140/095/081/190)
+
+- **Teams Phone route note (105):** the standing "review with the Teams administrator"
+  hedge is dropped once the audit has an authoritative PSTN / Direct Routing determination
+  for the user, letting the route note stand on the evidence it already carries. The full
+  hedge is retained only where asking the administrator remains the right next step (no
+  authoritative call signal to reason from). Savings, Tier, and Confidence are unchanged.
+- **Stale sign-in review (040):** the stale-sign-in hygiene assessment is no longer
+  surfaced for clearly-active users -- a direct human Teams signal (a real call, private
+  chat, or organized meeting), or any workload at or above the tool's own Low activity bar,
+  now suppresses it. It is kept only for the marginal set where the sign-in record is
+  genuinely stale relative to observed activity. No reclaim figure is affected.
+- **Security Gap cross-reference (140):** the duplicate Defender-Suite / Entra ID P2
+  restatement is collapsed into a single self-contained cross-reference, and dropped
+  entirely when the identity-protection assessment did not co-fire on the same user -- so a
+  security-upsell tangent no longer appears where it has no companion finding. Text only;
+  no savings change.
+- **Standalone Audio Conferencing shelfware (095):** an idle standalone Audio Conferencing
+  add-on (MCOMEETADV) may be a candidate for reclaim. The assessment is price-guarded and
+  gated on PSTN / dial-in evidence -- it books a figure only when the add-on is priced and
+  the user shows no conferencing usage, and demotes to a review when that evidence is
+  unavailable rather than asserting confirmed non-use.
+- **E1 / Business Basic to Frontline downgrade (081):** a new assessment for E1 or Business
+  Basic users whose measured activity is web/mobile-only, with a small mailbox and no
+  archive or hold. A Frontline plan (F3/F1) may provide equivalent access at a lower cost;
+  the option is surfaced as a review when a Frontline target is not a safe or cheaper fit
+  for the user's shape (blockers named rather than a delta invented).
+- **Arbitrage frontline defer (190):** the E1 -> Business Basic arbitrage leg now defers to
+  a savings-bearing 081 Frontline assessment on the same seat, so a single seat's euros are
+  never booked by both paths. The defer is savings-aware -- a review-only 081 block (no
+  figure booked) does not suppress the arbitrage leg.
+
+### v0.9.75 -- EEA no-Teams base licenses priced at their own rate
+
+- Six EEA "no Teams" base-license price rows were added to the SKU pricing table
+  (exact partnumbers listed in the pricing table). Each value matches a sibling spelling
+  already in the table or a CSP-confirmed list rate -- no price was invented.
+- Why it matters: `Get-SkuMonthlyPrice` has no alias fallback, so these six spellings
+  read as UNPRICED (EUR 0.00) today and surface in the pricing-gap warning. Pricing
+  each spelling directly moves it from 0 to its real rate (an INCREASE) and clears the
+  warning for holders of those partnumbers.
+- Scope: pricing data (+ pins). No scenario Evaluate changes. SkuInventory annual cost
+  and heatmap unit price for holders of these six spellings CHANGE (0 -> real rate).
+  Because these spellings now carry a real rate, holders in the no-Teams Business
+  Standard downgrade population and the O365-family no-Teams E3 consolidation population
+  now receive fully priced assessments instead of the unpriced Review hedge they got
+  while the rate read as zero. Groundwork for the forthcoming base-license right-sizing view.
 
 ### v0.9.74 — Progress indicator while call records download
 
