@@ -143,10 +143,13 @@
                 # calling user might genuinely dial in; with no PSTN log at all, conservative
                 # silence stands), TeamsCalls == 0 falls to the hedged Review/0 card below.
                 # The conference-precise signal governs ONLY when the CP log was collected.
+                # RC2: partial data proves PRESENCE, never absence -- recorded dial-in suppresses
+                # even on a truncated CP log (mirrors 250's presence-first suppression, cubic PR #113
+                # P2). A confirmed dial-in row means the add-on earns its keep regardless of whether
+                # the log was complete.
+                if ($acConf -gt 0) { continue }               # real dial-in usage -- the add-on earns its keep
                 if (-not $acAuthoritative) {
                     if ($ctx.TeamsCalls -gt 0) { continue }   # proxy suppression -- unchanged behavior
-                } else {
-                    if ($acConf -gt 0) { continue }           # real dial-in usage -- the add-on earns its keep
                 }
                 # Disclose any real phone calls as CONTEXT only (phone calls do not use Audio
                 # Conferencing, so a calling-active user with zero dial-in still holds an idle

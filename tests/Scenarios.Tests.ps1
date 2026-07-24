@@ -2647,6 +2647,23 @@ Describe '095-Shelfware -- standalone MCOMEETADV Audio Conferencing shelfware (i
         $r.Savings | Should -Be 0
         $r.Text | Should -Match '27.72'
     }
+
+    # cubic PR #113 (P2): RC2 -- partial data proves PRESENCE, never absence. A truncated CP
+    # log (PstnDataComplete=false) that STILL carries recorded conference dial-in rows is
+    # positive dial-in evidence and must suppress the finding, exactly as an authoritative
+    # log would, rather than falling through to the hedged Review/0 card. Mirrors 250's
+    # presence-first suppression.
+    It 'MCOMEETADV stays silent when the incomplete CP log still shows recorded conference dial-in (Conference > 0, PstnDataComplete=false)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+        $ctx.TeamsCalls = 0
+        $tenant = New-McmPstnZeroTenant $ctx.UPN
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 3; Conference = 2 } }
+        $tenant.PstnDataComplete = $false   # CP log truncated -> not authoritative for absence
+        $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' }).Count |
+            Should -Be 0 -Because 'recorded dial-in suppresses even on a truncated log (presence, not absence)'
+    }
 }
 
 Describe '095-Shelfware -- MCOMEETADV guards, single-claimant defer, 250 partition (item 3)' {
@@ -12627,6 +12644,9 @@ Describe 'Scenario evaluation -- 155-UnlicensedData (audit-fix regression)' {
             $rec.Text | Should -Match 'Microsoft 365 Archive billing'
             # Run-review item F: 155 keeps its richer prose but gains the pay-as-you-go rate.
             $rec.Text | Should -Match 'USD 0\.05/GB/month'
+            # cubic PR #113: the one-time reactivation charge is disclosed alongside the
+            # storage rate (re-license is a listed option, so the restore cost is relevant).
+            $rec.Text | Should -Match 'USD 0\.60/GB'
         }
 
         It 'Mailbox-only: keeps the 30-day mailbox rule and the Shared Mailbox option, no OneDrive lifecycle mentioned' {
