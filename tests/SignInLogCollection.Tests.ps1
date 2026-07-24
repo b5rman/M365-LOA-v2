@@ -327,6 +327,22 @@ Describe 'Get-SignInLogData' {
         $script:capturedUri | Should -Match '\$select='
     }
 
+    It 'Requests the endpoint-maximum page size (top=999) so a chatty candidate costs one paced request, not three' {
+        # Root cause of the ~11-minute profiling stage on real runs: candidates are BY
+        # CONSTRUCTION accounts with recent NI activity (hourly token refreshes), so at
+        # $top=100 nearly every candidate paged to the MaxPagesPerUser=3 cap = 3 throttle-
+        # paced requests (~6.8s each at MinRequestIntervalMs=2200). Graph documents the
+        # signIns max page size as 1,000 (Learn: List signIns) and the throttle counts
+        # REQUESTS not rows, so one big page is strictly faster AND a larger sample.
+        $script:capturedUri = $null
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { param($Method, $Uri) $script:capturedUri = $Uri; @{ value = @() } }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        Get-SignInLogData -CandidateUpns @('a@x.com') | Out-Null
+        $script:capturedUri | Should -Match '\$top=999'
+        $script:capturedUri | Should -Not -Match '\$top=100(?!\d)'
+    }
+
     It 'Encodes a guest UPN containing #EXT# so the fragment-breaking char never appears raw in the URI' {
         $script:capturedUri = $null
         Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { param($Method, $Uri) $script:capturedUri = $Uri; @{ value = @() } }

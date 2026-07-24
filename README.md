@@ -610,7 +610,22 @@ App registration\
 
 ## Version
 
-Current: **v0.9.76**
+Current: **v0.9.77**
+
+### v0.9.77 -- Sign-in log profiling roughly 3x faster
+
+- The non-interactive sign-in profiling stage now requests the Microsoft Graph
+  signIns endpoint at 999 rows (one row below its documented 1,000-row maximum, up from 100).
+  Profiling candidates are, by definition, accounts with recent non-interactive
+  activity (hourly token-refresh traffic), so at the old page size nearly every
+  candidate needed three throttle-paced requests; one larger page brings that to
+  a single request per candidate. On a run with around 100 candidates this cuts
+  the stage from roughly 11 minutes to under 4. The larger page also gives the
+  automation-vs-user classifier a bigger event sample per account (up to 999
+  events instead of the previous 300-event ceiling), so assessments get more
+  evidence, not less. Pacing against Microsoft's documented signIns throttle
+  (5 requests per 10 seconds per app) is unchanged, as is every classification
+  threshold.
 
 ### v0.9.76 -- Assessment-quality bundle (105/040/140/095/081/190)
 
