@@ -2928,3 +2928,16 @@ Describe 'ConvertTo-XlsxSafeRows KEEP-IN-SYNC drift-guard (PR #101 final-review 
         $normA | Should -BeExactly $normB -Because 'ConvertTo-XlsxSafeRows is a documented KEEP-IN-SYNC copy (PR #101) between Helpers.psm1 and M365-SummaryXLS.ps1 and has drifted'
     }
 }
+
+Describe 'Get-UnlicensedOneDriveRetentionFact' {
+    It 'Returns the canonical retention + cost fact (USD pay-as-you-go rates, deletion fallback)' {
+        $s = Get-UnlicensedOneDriveRetentionFact
+        $s | Should -Match 'read-only after 60 days'
+        $s | Should -Match 'archived after 93 days'
+        $s | Should -Match 'USD 0\.05/GB/month'
+        $s | Should -Match 'USD 0\.60/GB to reactivate'
+        $s | Should -Match 'eventually deleted'
+        $s | Should -Not -Match '^\s'      # composable: no leading space
+        $s | Should -Not -Match '\.$'      # composable: no trailing period
+    }
+}

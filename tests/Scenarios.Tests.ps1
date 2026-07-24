@@ -12329,6 +12329,8 @@ Describe 'Scenario evaluation -- 155-UnlicensedData (audit-fix regression)' {
             $rec.Text | Should -Not -Match 'Shared Mailbox'
             $rec.Text | Should -Match 'transfer or grant another user access'
             $rec.Text | Should -Match 'Microsoft 365 Archive billing'
+            # Run-review item F: 155 keeps its richer prose but gains the pay-as-you-go rate.
+            $rec.Text | Should -Match 'USD 0\.05/GB/month'
         }
 
         It 'Mailbox-only: keeps the 30-day mailbox rule and the Shared Mailbox option, no OneDrive lifecycle mentioned' {
@@ -22304,6 +22306,13 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
             $rec.Text | Should -Match 'read-only after 60 days'
             $rec.Text | Should -Match 'archived after 93 days'
+            # Run-review item F: the note now states the pay-as-you-go archive cost.
+            $rec.Text | Should -Match 'USD 0\.05/GB/month'
+            $rec.Text | Should -Match 'USD 0\.60/GB to reactivate'
+            # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
+            $rec.Savings    | Should -Be $ctx.AnnualCost
+            $rec.Tier       | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
         }
 
         It 'Appends the data-backup note naming the mailbox GB figure when mailbox data is present' {
@@ -22597,6 +22606,8 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'back(ing)? up'
             $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
+            # Run-review item F: the note now states the pay-as-you-go archive cost.
+            $rec.Text | Should -Match 'USD 0\.05/GB/month'
         }
 
         It 'Does NOT append the data-backup note when no data is present' {
@@ -22692,6 +22703,8 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'back(ing)? up'
             $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
+            # Run-review item F: the note now states the pay-as-you-go archive cost.
+            $rec.Text | Should -Match 'USD 0\.05/GB/month'
         }
 
         It 'Does NOT append the data-backup note when neither store has data' {

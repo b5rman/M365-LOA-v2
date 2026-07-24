@@ -104,7 +104,7 @@
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) { $backupParts += "mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $backupParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             if ($backupParts.Count -gt 0) {
-                $odSuffix = if ($hasOdBackupData) { "; an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days." } else { "." }
+                $odSuffix = if ($hasOdBackupData) { "; $(Get-UnlicensedOneDriveRetentionFact)." } else { "." }
                 $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- consider backing up or migrating this content before removing the license$odSuffix"
             }
         }
@@ -114,7 +114,7 @@
         $odConversionNote = ""
         if ($hasOdBackupData) {
             $odGB = [math]::Round($ctx.ODStorageMB / 1024, 1)
-            $odConversionNote = " IMPORTANT: the mailbox is preserved by conversion, but this account's OneDrive has data ($odGB GB); consider backing up or migrating this content before removing the license, as an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days."
+            $odConversionNote = " IMPORTANT: the mailbox is preserved by conversion, but this account's OneDrive has data ($odGB GB); consider backing up or migrating this content before removing the license, as $(Get-UnlicensedOneDriveRetentionFact)."
         }
 
         if ($hasInteractiveActivity) {
