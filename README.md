@@ -615,8 +615,8 @@ Current: **v0.9.75**
 ### v0.9.75 -- EEA no-Teams base licenses priced at their own rate
 
 - Six EEA "no Teams" base-license price rows were added to the SKU pricing table
-  (exact partnumbers per the T1 task table). Each value matches a sibling spelling
-  already in the table or a Bruno/CSP-confirmed list rate -- no price was invented.
+  (exact partnumbers listed in the pricing table). Each value matches a sibling spelling
+  already in the table or a CSP-confirmed list rate -- no price was invented.
 - Why it matters: `Get-SkuMonthlyPrice` has no alias fallback, so these six spellings
   read as UNPRICED (EUR 0.00) today and surface in the pricing-gap warning. Pricing
   each spelling directly moves it from 0 to its real rate (an INCREASE) and clears the
@@ -626,7 +626,7 @@ Current: **v0.9.75**
   Because these spellings now carry a real rate, holders in the no-Teams Business
   Standard downgrade population and the O365-family no-Teams E3 consolidation population
   now receive fully priced assessments instead of the unpriced Review hedge they got
-  while the rate read as zero. Groundwork for the base-license right-sizing view (T2+).
+  while the rate read as zero. Groundwork for the forthcoming base-license right-sizing view.
 
 ### v0.9.74 — Progress indicator while call records download
 
