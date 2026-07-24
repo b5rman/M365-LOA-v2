@@ -552,6 +552,15 @@ foreach ($upn in $allUPNs) {
             $ctx.MdoPolicySummary = $preMdo[$upn].Summary
         }
 
+        # -- ComplianceDLP marker (RC2 / contract 4c): a failed/skipped S&C DLP collection leaves the
+        #    per-user 'DLP User Scope' column empty, indistinguishable from a genuine measured zero.
+        #    Build-UserContext has no compliance data, so stamp it here. MissingDataSources is a
+        #    [string[]] on the class -- rebuild the array + re-join the string (cannot .Add() an array).
+        if ((-not $ComplianceData.Loaded) -or (-not $ComplianceData.DlpPoliciesLoaded)) {
+            $ctx.MissingDataSources += 'ComplianceDLP'
+            $ctx.MissingDataSourcesStr = ($ctx.MissingDataSources -join "; ")
+        }
+
         # -- Duplicate-DisplayName candidates (pre-computed) --
         $_dupKey = if ($ctx.DisplayName) { ($ctx.DisplayName.Trim().ToLowerInvariant() -replace '\s+', ' ') } else { $null }
         $ctx.DuplicateCandidateUpns = if ($_dupKey -and $preDuplicateNames.ContainsKey($_dupKey)) {
@@ -585,7 +594,8 @@ foreach ($upn in $allUPNs) {
 
         # Build output row
         $row = Build-UserRow -Context $ctx -Recommendations $recommendations `
-            -PrimaryCategory $primaryCategory -SkuInventoryData $SkuInventoryData -ReportPeriod $ReportPeriod
+            -PrimaryCategory $primaryCategory -SkuInventoryData $SkuInventoryData -ReportPeriod $ReportPeriod `
+            -ComplianceData $TenantContext.ComplianceData
         $userRows.Add($row)
 
         if ($recommendations.Count -gt 0) { $recCount += $recommendations.Count }
