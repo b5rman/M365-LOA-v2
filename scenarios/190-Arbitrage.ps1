@@ -48,10 +48,18 @@
         # (external-review money batch, 2026-07-12).
         $dupTags = @('DUPLICATE', 'DUPLICATE_REVIEW')
 
+        # 081-BusinessToFrontline (Priority 81, runs first) offers a stricter E1->F3/F1 frontline
+        # downgrade for the web/mobile-only shape -- its F3/F1 target is the more precise fit for that
+        # user, so defer this E1->Basic leg to avoid a double claim on the same seat. SAVINGS-AWARE: a
+        # Savings=0 081 block (archive/hold/oversize/price-inversion Review card) must NOT suppress the
+        # still-valid E1->Basic downgrade. Dictionary indexer throws on a missing key -> guard first.
+        $frontlineDowngradeClaimed = $priorResults.ContainsKey('FRONTLINE_DOWNGRADE') -and
+            (@($priorResults['FRONTLINE_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+
         # -- E1 -> Business Basic --
         $hasE1 = @($ctx.SkuList | Where-Object { $_ -eq "STANDARDPACK" }).Count -gt 0 -and
                  -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku 'STANDARDPACK')
-        if ($hasE1 -and $e1ToBasicEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and $tenantFamily -ne 'Enterprise') {
+        if ($hasE1 -and -not $frontlineDowngradeClaimed -and $e1ToBasicEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOns = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
             if ($enterpriseAddOns.Count -eq 0) {
                 $e1Price = Get-SkuMonthlyPrice "STANDARDPACK"

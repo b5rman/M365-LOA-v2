@@ -8829,6 +8829,42 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results[0].Text | Should -Match ([regex]::Escape($targetName))
         $results[0].Text | Should -Match 'does not book a saving'
     }
+
+    Context '081 vs 190-Arbitrage partition (savings-aware E1_TO_BASIC deference)' {
+        BeforeAll {
+            $script:scenario190 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+            $script:bizTenant = New-TestTenantContext
+            $script:bizTenant.TenantFamily = 'Business'
+            $script:bizTenant.E1ToBasicEligible = $true
+            $script:bizTenant.BusinessFamilySeatInfo = '120/300'
+        }
+
+        It 'Control: 190 alone fires E1_TO_BASIC for an eligible small-tenant E1 holder' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $script:bizTenant
+            ($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 1
+        }
+
+        It '190 E1_TO_BASIC defers when 081 booked a Savings>0 FRONTLINE_DOWNGRADE on the same seat' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081, $script:scenario190) -Context $ctx -TenantContext $script:bizTenant
+            ($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }).Count | Should -Be 1 -Because '081 fires first with real savings'
+            ($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 0 -Because '190 defers to the more precise frontline target'
+        }
+
+        It '190 E1_TO_BASIC still fires when 081 emitted a Savings=0 block (archive) -- savings-aware deference' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500
+            $ctx.HasArchiveMailbox = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081, $script:scenario190) -Context $ctx -TenantContext $script:bizTenant
+            ($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }).Count | Should -Be 1 -Because '081 emits an archive-blocked Review/Savings=0 card'
+            ($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 1 -Because 'a Savings=0 081 block must not suppress the valid E1->Basic downgrade'
+        }
+    }
 }
 
 # ============================================================
