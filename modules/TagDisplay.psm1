@@ -40,6 +40,7 @@ function Get-LoaTagDisplay {
         'FRONTLINE'            = 'Frontline Review'
         'FRONTLINE_RESCUE'     = 'Frontline Rescue'
         'FRONTLINE_BLOCKED'    = 'Frontline Review'
+        'FRONTLINE_DOWNGRADE'  = 'Frontline Downgrade'
         'FRONTLINE_COMPLIANCE' = 'Frontline Compliance'
         'SUITE_INVERSION'      = 'Suite Inversion'
         'TEAMS_UNBUNDLING'     = 'Inactive Teams Entitlement'
@@ -187,6 +188,7 @@ function Get-LoaTagDisplay {
         'LEGACY_SERVICE'='steel'; 'FORWARDING_MAILBOX'='steel'
         # Tier 2 — purple (right-sizing / frontline / downgrades)
         'FRONTLINE'='purple'; 'FRONTLINE_RESCUE'='purple'; 'FRONTLINE_BLOCKED'='purple'
+        'FRONTLINE_DOWNGRADE'='purple'
         'FRONTLINE_COMPLIANCE'='purple'; 'FRANKENSTEIN'='purple'; 'FRANKENSTEIN_FRONTLINE'='purple'
         'FRANKENSTEIN_BUNDLE'='purple'; 'INACTIVE_ADDON'='purple'
         'BIZ_DOWNGRADE'='purple'; 'BIZ_BASIC_REVIEW'='purple'; 'BIZ_PREMIUM_WASTE'='purple'
@@ -293,6 +295,7 @@ function Get-LoaTagDisplay {
         'FRANKENSTEIN_BUNDLE'='savings'
         'FRONTLINE'='savings'
         'FRONTLINE_RESCUE'='savings'
+        'FRONTLINE_DOWNGRADE'='savings'
         'GUEST_REVIEW'='savings'
         'INACTIVE_ADDON'='savings'
         'INACTIVE_HOLD'='savings'

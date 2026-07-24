@@ -46,13 +46,13 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 65 scenario files load successfully' {
+    It 'All 66 scenario files load successfully' {
         # 116-CloudLicensingHealth retired (RC2): its per-user TRIAL_LICENSE claim was
         # structurally unverifiable (Graph does not attribute individual seat assignments
         # to specific subscriptions, so a mixed trial+paid SKU cannot say WHICH user is on
         # the trial seat). The correct, verifiable trial signal already exists at the
         # subscription level (SkuInventory CSV 'Is Trial' column, heatmap SUB_ALERTS tile).
-        $script:allScenarios.Count | Should -Be 65
+        $script:allScenarios.Count | Should -Be 66
     }
 
     It 'All scenarios have required keys' {
@@ -8596,6 +8596,238 @@ Describe 'Scenario evaluation -- 265-F3ToF1Downgrade' {
             $rec.Text | Should -Match 'view-only'
             $rec.Text | Should -Match 'Power Apps'
         }
+    }
+}
+
+# ============================================================
+# 081-BusinessToFrontline
+# ============================================================
+Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
+    BeforeAll {
+        $script:scenario081 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }
+        $script:tenant = New-TestTenantContext
+    }
+
+    It 'Does not fire for a premium-suite (E3) holder -- 080 territory, disjoint' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.UsesWeb = $true; $ctx.MailboxSizeMB = 500
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for a Business Standard holder -- 080 owns that seat (145 handles the Basic downgrade)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')   # String ID for Microsoft 365 Business STANDARD
+        $ctx.UsesWeb = $true; $ctx.MailboxSizeMB = 500
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Fires for a clean E1 F3 candidate (web/mobile only, small mailbox, no archive)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 100
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Tier | Should -Be 2
+        $results[0].Confidence | Should -Be 'Medium'
+        $results[0].Savings | Should -BeGreaterThan 0
+        $results[0].Metadata.FlaggedSkus | Should -Contain 'STANDARDPACK'
+        $results[0].Text | Should -Match 'Frontline'
+    }
+
+    It 'Fires for a clean Business Basic F3 candidate' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_ESSENTIALS')
+        $ctx.UsesMobile = $true; $ctx.EmailTotal = 5; $ctx.MailboxSizeMB = 300
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Selects the F1 target for an entitled user with no mailbox/OneDrive/SharePoint usage' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true
+        $ctx.EmailTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.MailboxSizeMB = 1; $ctx.Email = $true; $ctx.OneDrive = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Medium'
+        $results[0].Savings | Should -BeGreaterThan 0
+        $results[0].Text | Should -Match 'no mailbox'
+    }
+
+    It 'Blocks (Review/Savings=0) when an active archive mailbox is present' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500
+        $ctx.HasArchiveMailbox = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Savings | Should -Be 0
+        $results[0].Text | Should -Match 'archive'
+    }
+
+    It 'Blocks (Review/Savings=0) when the mailbox exceeds the 2 GB kiosk ceiling' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 3000
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Savings | Should -Be 0
+        $results[0].Text | Should -Match '2 GB'
+    }
+
+    It 'Hedges to Review/Savings=0 when SharePoint activity is present (view-only F-series apps)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500; $ctx.SPTotal = 8
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Savings | Should -Be 0
+        $results[0].Text | Should -Match 'view-only'
+    }
+
+    It 'Does not fire for an admin account' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.MailboxSizeMB = 500
+        $ctx.IsAdmin = $true; $ctx.IsLowPrivAdmin = $false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for a shared mailbox' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.MailboxSizeMB = 500
+        $ctx.IsSharedMailbox = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire for a room/equipment mailbox' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.MailboxSizeMB = 500
+        $ctx.IsRoomOrEquipment = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire when the user uses desktop Office' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesDesktop = $true; $ctx.UsesWeb = $true; $ctx.MailboxSizeMB = 500
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire when the user uses the Teams desktop client' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.TeamsUsesDesktop = $true; $ctx.UsesWeb = $true; $ctx.MailboxSizeMB = 500
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Does not fire when there is no web/mobile activity (removal territory)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.MailboxSizeMB = 500   # no UsesWeb/UsesMobile/TeamsUses* set -> all false
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 0
+    }
+
+    It 'Defers to a prior Tier-1 full-removal that booked Savings>0' {
+        $stubRemoval = @{
+            Tag = 'DORMANT'; Category = 'Dormant'; Tier = 1; Confidence = 'High'; Priority = 40
+            Evaluate = {
+                param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                $r = [Recommendation]::new(); $r.Tag = 'DORMANT'; $r.Savings = 400; $r.Tier = 1; $r.Confidence = 'High'; return $r
+            }
+        }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.MailboxSizeMB = 500
+        $results = Invoke-Scenarios -Scenarios @($stubRemoval, $script:scenario081) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }).Count | Should -Be 0 -Because '081 defers once a Tier-1 removal (Savings>0) is claimed'
+    }
+
+    It 'Does NOT defer to a Savings=0 removal card (Test-FullCostRemovalClaimed is savings-aware)' {
+        $stubZero = @{
+            Tag = 'DORMANT'; Category = 'Dormant'; Tier = 2; Confidence = 'Review'; Priority = 40
+            Evaluate = {
+                param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                $r = [Recommendation]::new(); $r.Tag = 'DORMANT'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'; return $r
+            }
+        }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500
+        $results = Invoke-Scenarios -Scenarios @($stubZero, $script:scenario081) -Context $ctx -TenantContext $script:tenant
+        ($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }).Count | Should -Be 1 -Because 'a Savings=0 removal card is not a full-cost claim'
+    }
+
+    It 'Fires a no-Teams F1 downgrade with real savings for a no-Teams E1 holder with an empty mailbox (B2: no-Teams F1 is NOT savings-dead)' {
+        # Office_365_E1_(no_Teams) (5.88) -> Microsoft_365_F1_EEA_(no_Teams) (2.27, already priced on
+        # master) = +43.32/yr. Real price lookups, not hardcoded literals (checklist gap #1).
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Office_365_E1_(no_Teams)')
+        $ctx.UsesWeb = $true
+        $ctx.EmailTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.MailboxSizeMB = 1; $ctx.Email = $true; $ctx.OneDrive = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Confidence | Should -Be 'Medium'
+        $results[0].Metadata.FlaggedSkus | Should -Contain 'Office_365_E1_(no_Teams)'
+        $expectedDelta = [math]::Round(((Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)') - (Get-SkuMonthlyPrice 'Microsoft_365_F1_EEA_(no_Teams)')) * 12, 2)
+        $expectedDelta | Should -BeGreaterThan 0
+        $results[0].Savings | Should -Be $expectedDelta
+        $results[0].Text | Should -Match 'no mailbox'
+    }
+
+    It 'Fires a no-Teams F1 downgrade with real savings for a no-Teams Business Basic holder with an empty mailbox' {
+        # Microsoft_365_Business_Basic_EEA_(no_Teams) (4.90, already priced on master) ->
+        # Microsoft_365_F1_EEA_(no_Teams) (2.27) = +31.56/yr.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_Business_Basic_EEA_(no_Teams)')
+        $ctx.UsesMobile = $true
+        $ctx.EmailTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.MailboxSizeMB = 1; $ctx.Email = $true; $ctx.OneDrive = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Confidence | Should -Be 'Medium'
+        $expectedDelta = [math]::Round(((Get-SkuMonthlyPrice 'Microsoft_365_Business_Basic_EEA_(no_Teams)') - (Get-SkuMonthlyPrice 'Microsoft_365_F1_EEA_(no_Teams)')) * 12, 2)
+        $expectedDelta | Should -BeGreaterThan 0
+        $results[0].Savings | Should -Be $expectedDelta
+    }
+
+    It 'Blocks (Review/Savings=0) for a no-Teams E1 holder whose F3 target is price-inverted, naming the target (not a silent drop)' {
+        # No-Teams E1 (5.88) -> no-Teams F3 Office_365_F3_EEA_(no_Teams) (6.00) is a price INCREASE, so
+        # the per-candidate price guard ($targetPrice -le 0 -or $delta -le 0) clamps to Review/Savings=0.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Office_365_E1_(no_Teams)')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1 -Because 'the finding stays visible (not a silent drop)'
+        $results[0].Tag | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Savings | Should -Be 0
+        (Get-SkuMonthlyPrice 'Office_365_F3_EEA_(no_Teams)') | Should -BeGreaterOrEqual (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')
+        $targetName = Resolve-SkuFriendlyName 'Office_365_F3_EEA_(no_Teams)'
+        $results[0].Text | Should -Match ([regex]::Escape($targetName))
+        $results[0].Text | Should -Match 'does not book a saving'
     }
 }
 

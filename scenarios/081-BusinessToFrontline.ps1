@@ -1,0 +1,143 @@
+# 081-BusinessToFrontline.ps1 - E1 / Business Basic web+mobile-only users -> F3/F1 frontline
+# Fills the gap between 080-FrontlinePipeline (premium suites only -- E1/Business Basic are NOT
+# in Get-PremiumSuiteSet even with -IncludeBusinessFamily) and 190-Arbitrage's E1->Basic leg
+# (capped at 250 combined-arbitrage seats, unavailable on large tenants). Business STANDARD
+# (O365_BUSINESS_PREMIUM) is deliberately NOT a source here: 080's -IncludeBusinessFamily set
+# already claims it, so a Standard source would double-claim 080's seat.
+@{
+    Tag        = 'FRONTLINE_DOWNGRADE'
+    Category   = 'Frontline Downgrade'
+    Tier       = 2
+    Confidence = 'Medium'
+    Priority   = 81
+    DependsOn  = @('ActivityData')
+    Evaluate   = {
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+
+        # -- Base gates --
+        if (-not $ctx.IsLicensed) { return $null }
+        if (-not $ctx.IsAccountEnabled) { return $null }
+        if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment -or $ctx.IsPhoneResource) { return $null }
+        if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
+        if ($ctx.IsDormant) { return $null }
+
+        # -- Source-SKU gate: E1 / Business Basic (with-Teams + no-Teams spellings), each carrying
+        #    its cheapest justified F3/F1 target. SPE_F1 (9.09) is deliberately NOT an F3 target here
+        #    -- it is priced ABOVE E1 (8.70) and Business Basic (6.37), so it would book negative
+        #    savings; DESKLESSPACK (3.68) / M365_F1 (2.73) are the correct with-Teams targets. No-Teams
+        #    sources map to no-Teams F3/F1 spellings and are price-guarded per candidate (E1-no-Teams
+        #    -> F3-no-Teams is a price increase -> caught by the price guard below). Business STANDARD
+        #    is excluded (080 owns it via -IncludeBusinessFamily; 145 owns its Basic downgrade). --
+        $sourceMap = @{
+            'STANDARDPACK'                                = @{ F3 = 'DESKLESSPACK';                     F1 = 'M365_F1' }
+            'Office_365_E1_(no_Teams)'                    = @{ F3 = 'Office_365_F3_EEA_(no_Teams)';     F1 = 'Microsoft_365_F1_EEA_(no_Teams)' }
+            'O365_BUSINESS_ESSENTIALS'                    = @{ F3 = 'DESKLESSPACK';                     F1 = 'M365_F1' }
+            'Microsoft_365_Business_Basic_EEA_(no_Teams)' = @{ F3 = 'Microsoft_365_F3_EEA_(no_Teams)'; F1 = 'Microsoft_365_F1_EEA_(no_Teams)' }
+        }
+        $sourceSku = $ctx.SkuList | Where-Object { $sourceMap.ContainsKey($_) } | Select-Object -First 1
+        if (-not $sourceSku) { return $null }
+        $f3Target = $sourceMap[$sourceSku].F3
+        $f1Target = $sourceMap[$sourceSku].F1
+
+        # -- Full-cost-removal deference (081 runs at Priority 81, after every Tier-1 removal
+        #    scenario). Savings-aware helper for the dormancy family; blanket ContainsKey for the rest. --
+        if (Test-DisabledForRemoval $priorResults) { return $null }
+        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+
+        # -- No-desktop gate: neither Office desktop nor Teams desktop in use (mirrors 080:44-46).
+        #    A Business/E1 user genuinely on desktop Office or Teams desktop will not fire. --
+        if ($ctx.UsesDesktop) { return $null }
+        if ($ctx.TeamsUsesDesktop) { return $null }
+
+        # -- Web/mobile-present: proves an active-but-light user. A zero-everything user is a removal
+        #    case already claimed above (or by a later dormancy scenario). --
+        $hasWebMobile = ($ctx.UsesMobile -or $ctx.UsesWeb -or $ctx.TeamsUsesMobile -or $ctx.TeamsUsesWeb)
+        if (-not $hasWebMobile) { return $null }
+
+        $sourceName  = Resolve-SkuFriendlyName $sourceSku
+        $sourcePrice = Get-SkuMonthlyPrice $sourceSku
+        $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+
+        # -- Archive / litigation hold: F3/F1 are 2 GB kiosk mailboxes with zero archive or hold
+        #    rights. Surface (do NOT silently drop) as a blocked Review/Savings=0 -- the finding stays
+        #    visible; the 190-Arbitrage deference is savings-aware, so a Savings=0 block here never
+        #    suppresses that scenario's valid E1->Basic downgrade. --
+        if ($ctx.HasArchiveMailbox -or $ctx.IsLitigationHold) {
+            $blocker = if ($ctx.IsLitigationHold) { 'a litigation hold' } else { 'an active archive mailbox' }
+            $rec = [Recommendation]::new()
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, which would otherwise suit a Frontline (F3/F1) plan -- but this account has $blocker, and Frontline plans provide only a 2 GB kiosk mailbox with no archive or hold rights. A Frontline downgrade is not a safe target here; review whether the hold or archive is still required before considering any change."
+            $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
+            return $rec
+        }
+
+        # -- Storage gate: F3/F1 cap BOTH mailbox and OneDrive at the 2 GB kiosk ceiling. A user over
+        #    either ceiling is not a kiosk candidate -- surface as a blocked Review/Savings=0 naming
+        #    the storage blocker (080 GUARD4 pattern, emitted rather than silently returned). --
+        if (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 2048) -or
+            ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 2048)) {
+            $sizeParts = [System.Collections.Generic.List[string]]::new()
+            if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 2048) { [void]$sizeParts.Add("mailbox $($ctx.MailboxSizeMB) MB") }
+            if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 2048) { [void]$sizeParts.Add("OneDrive $($ctx.ODStorageMB) MB") }
+            $rec = [Recommendation]::new()
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, but $($sizeParts -join ' and ') exceeds the 2 GB Frontline kiosk ceiling. A Frontline (F3/F1) downgrade is not a viable target here on storage grounds; a same-tier or Business Basic option may be a better fit and is covered by a separate assessment."
+            $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
+            return $rec
+        }
+
+        # -- F1 vs F3 target selection (mirrors 080:70-76). F1 has NO mailbox rights, so it is only
+        #    appropriate for a user with zero mailbox/OneDrive/SharePoint usage, an effectively empty
+        #    mailbox, and existing Exchange + OneDrive entitlement. --
+        $isF1 = ($ctx.EmailTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
+                 $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive)
+
+        $targetSku   = if ($isF1) { $f1Target } else { $f3Target }
+        $targetName  = Resolve-SkuFriendlyName $targetSku
+        $targetPrice = Get-SkuMonthlyPrice $targetSku
+        $delta       = [math]::Round(($sourcePrice - $targetPrice) * 12, 2)
+
+        # -- Price guard (per-candidate): unpriced target or non-positive delta -> Review/Savings=0
+        #    naming the target, never a negative or zero-saving money figure (mirrors 080 $netSave<=0
+        #    and 265 $annualSave<=0; also clamps the no-Teams price-inversion case). --
+        if ($targetPrice -le 0 -or $delta -le 0) {
+            $rec = [Recommendation]::new()
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only. $targetName would match that usage profile, but at current pricing it does not book a saving over the held plan -- review the price delta before considering any change."
+            $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
+            return $rec
+        }
+
+        # -- Benign activity context (SPTotal deliberately excluded -- when >0 it is the BLOCKING
+        #    signal for the hedge below and must not double-present as benign context; mirrors 265). --
+        $activityParts = [System.Collections.Generic.List[string]]::new()
+        if ($ctx.EmailTotal -gt 0) { [void]$activityParts.Add("$($ctx.EmailTotal) emails") }
+        if ($ctx.TeamsTotal -gt 0) { [void]$activityParts.Add("$($ctx.TeamsTotal) Teams actions") }
+        if ($ctx.ODTotal -gt 0)    { [void]$activityParts.Add("$($ctx.ODTotal) OneDrive actions") }
+        $activityNote = if ($activityParts.Count -gt 0) { " Activity in the last $rpDays days: $($activityParts -join ', ')." } else { "" }
+
+        # -- SharePoint-activity hedge (F3 path only; F1 requires SPTotal=0). F3/F1 web apps are
+        #    view-only, so real SharePoint editing cannot be explained by them: demote to
+        #    Review/Savings=0, keep the figure as advisory context (mirrors 265:70-72). --
+        if (-not $isF1 -and $ctx.SPTotal -gt 0) {
+            $rec = [Recommendation]::new()
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) candidate.$activityNote The $($ctx.SPTotal) SharePoint actions in the period suggest the user is working with content -- Frontline web apps are view-only and cannot edit files, so review that activity before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
+            $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
+            return $rec
+        }
+
+        # -- Savings-bearing downgrade. --
+        $rec = [Recommendation]::new()
+        if ($isF1) {
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) with no mailbox, OneDrive or SharePoint activity in the last $rpDays days. $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) provides calendar-only Exchange access (no mailbox), a 2 GB OneDrive kiosk, and view-only Office web apps -- it may match the actual usage profile at a lower cost. Note: F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on these before considering a downgrade. Potential annual savings: $([char]0x20AC)$($delta.ToString('N2'))."
+        } else {
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) but uses web/mobile apps only (no desktop Office or Teams desktop usage in the last $rpDays days).$activityNote $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) provides the same web/mobile access with a 2 GB kiosk mailbox and OneDrive -- it may be worth considering. Note: Frontline plans include no desktop Office apps and no archive; confirm the user does not need these before any change. Potential annual savings: $([char]0x20AC)$($delta.ToString('N2'))."
+        }
+        $rec.Savings = $delta; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
+        return $rec
+    }
+}
