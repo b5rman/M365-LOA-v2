@@ -2368,6 +2368,97 @@ Describe '095-Shelfware -- ExpensiveStandalone carries MCOMEETADV (item 3 data)'
     }
 }
 
+Describe '095-Shelfware -- standalone MCOMEETADV Audio Conferencing shelfware (item 3)' {
+    BeforeAll {
+        $script:scenario095mcm = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+
+        # Authoritative "confirmed PSTN-silent" tenant.
+        function script:New-McmPstnZeroTenant {
+            param([string]$Upn)
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData','ActivityData','ActivationsData','CopilotData','M365AppUsageData','EmailAppUsageData','PstnData')
+            $t.PstnCallProfile = @{ $Upn = @{ Total = 0 } }
+            $t.PstnDirectRoutingLoaded = $true
+            # PstnDirectRoutingComplete absent or $true -- Test-HasPstnEvidence treats absent DR flags as loaded+complete
+            return $t
+        }
+
+        # Same authoritative tenant but with real dial-in / calling-plan usage.
+        function script:New-McmPstnUsageTenant {
+            param([string]$Upn)
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData','ActivityData','ActivationsData','CopilotData','M365AppUsageData','EmailAppUsageData','PstnData')
+            $t.PstnCallProfile = @{ $Upn = @{ Total = 5 } }
+            return $t
+        }
+    }
+
+    It 'Fires INACTIVE_ADDON at Tier 2 / Medium / Savings 27.72 for a confirmed PSTN-silent standalone MCOMEETADV holder (real E1 + Teams Phone + Audio Conferencing case)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'TEAMS_PHONE_STANDARD', 'MCOMEETADV')
+        $tenant = New-McmPstnZeroTenant $ctx.UPN
+        $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
+        $r = $results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Tag | Should -Be 'INACTIVE_ADDON'
+        $r.Tier | Should -Be 2
+        $r.Confidence | Should -Be 'Medium'
+        $r.Savings | Should -Be 27.72
+        $r.Metadata.FlaggedSkus | Should -Contain 'MCOMEETADV'
+        # Advisory tone + correct idle signal (dial-in), NOT the generic Branch C wording
+        $r.Text | Should -Match 'Audio Conferencing'
+        $r.Text | Should -Match 'dial-in'
+        $r.Text | Should -Not -Match 'no app/SharePoint activity'
+        $r.Text | Should -Not -Match 'recommend'
+    }
+
+    It 'Demotes to Review / Savings 0 when only the VoIP proxy backs it (no PstnData token) -- annual figure named in prose only' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+        $ctx.TeamsCalls = 0
+        $tenant = New-TestTenantContext   # default fixture: no PstnData, no PstnCallProfile
+        $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
+        $r = $results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Tier | Should -Be 2
+        $r.Confidence | Should -Be 'Review'
+        $r.Savings | Should -Be 0
+        $r.Text | Should -Match 'verify'
+        $r.Text | Should -Match '27.72'
+    }
+
+    It 'Books no savings when PSTN data is truncated (PstnDataComplete=false) -- RC2 discipline: unmeasured is not a measured zero' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+        $ctx.TeamsCalls = 0
+        $tenant = New-McmPstnZeroTenant $ctx.UPN
+        $tenant.PstnDataComplete = $false   # backstop tripped -> not authoritative for absence
+        $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
+        $r = $results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Confidence | Should -Be 'Review'
+        $r.Savings | Should -Be 0
+    }
+
+    It 'Suppresses entirely when the user has real PSTN / dial-in usage (Total > 0)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+        $tenant = New-McmPstnUsageTenant $ctx.UPN
+        $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' }).Count | Should -Be 0
+        $results.Count | Should -Be 0
+    }
+
+    It 'Suppresses via the VoIP proxy when TeamsCalls > 0 and no PstnData token is present' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV')
+        $ctx.TeamsCalls = 4
+        $tenant = New-TestTenantContext   # no PstnData -> proxy branch, HasUsage = TeamsCalls > 0
+        $results = Invoke-Scenarios -Scenarios @($script:scenario095mcm) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' }).Count | Should -Be 0
+    }
+}
+
 # ============================================================
 # 100-CopilotAdoption
 # ============================================================

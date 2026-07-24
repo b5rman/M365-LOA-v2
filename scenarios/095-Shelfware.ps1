@@ -94,6 +94,51 @@
                 continue
             }
 
+            # MCOMEETADV -- standalone Microsoft 365 Audio Conferencing (2.31/mo).
+            # Distinct from 250-AudioConfShelfware, which targets Audio Conferencing
+            # BUNDLED inside an E5 suite and proposes a suite -> no-Audio-Conferencing
+            # SWAP (a price delta). A STANDALONE MCOMEETADV holder holds none of 250's
+            # E5 suite spellings, so 250's gate can never fire for them -- the two are
+            # mutually exclusive by SKU membership (no explicit 250 defer needed). Here
+            # the only action is a full-cost add-on reclaim (095's a-la-carte shape).
+            # The idle signal is PSTN / Audio Conferencing dial-in evidence
+            # (Test-HasPstnEvidence: getPstnCalls folds conf_in/conf_out dial-in rows
+            # into PstnCallProfile.Total, so Total==0 == zero dial-in), NOT the
+            # desktop/web/app activity Branch C checks. Read ad hoc via
+            # Test-HasPstnEvidence; do NOT add PstnData to this scenario's DependsOn (the
+            # other 095 branches must keep firing without it).
+            if ($sku -eq 'MCOMEETADV') {
+                # Shared mailboxes, rooms and Teams phone devices legitimately use Audio
+                # Conferencing (095 has no top-level shared/room guard, so skip here).
+                if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment -or $ctx.IsPhoneResource) { continue }
+                $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
+                if ($shelfCost -le 0) { continue }
+                $acName = Resolve-SkuFriendlyName $sku
+                $pstn = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+                # Any calling-plan / conferencing dial-in / Direct-Routing usage (or, on
+                # the proxy fallback, any VoIP/video call) suppresses the finding.
+                if ($pstn.HasUsage) { continue }
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
+                if ($pstn.Authoritative) {
+                    # Authoritative confirmed-zero. Medium (not High): Audio Conferencing
+                    # is sporadic and getPstnCalls is capped at ~90 days -- matching 250's
+                    # Medium-on-authoritative stance.
+                    $rec.Text = "$acName add-on assigned but no PSTN or Audio Conferencing dial-in activity was recorded in the PSTN call log this tool collects (Audio Conferencing dial-in and dial-out are included; the log covers up to the last 90 days). Audio Conferencing lets participants join Teams meetings by phone -- with no dial-in usage, this add-on may be a candidate for reclaim.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Savings = $shelfCost; $rec.Confidence = 'Medium'
+                } else {
+                    # Proxy fallback or incomplete PSTN data: idle status is unverified, so
+                    # book no savings (repo-wide Review => Savings-0 convention). The annual
+                    # figure is named in prose only.
+                    $rec.Text = "$acName add-on assigned. Authoritative PSTN dial-in data was not available this run (CallRecords.Read.All not granted, the call-log collection failed, or the log was truncated), so idle status cannot be confirmed -- consider verifying Audio Conferencing dial-in usage before reclaiming. If it is unused, reclaim would free about $([char]0x20AC)$($shelfCost.ToString('N2'))/yr.$swActNote"
+                    $rec.Savings = 0; $rec.Confidence = 'Review'
+                }
+                # Single-claimant metadata (095 convention): name the claimed SKU.
+                $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku) }
+                $results.Add($rec)
+                continue
+            }
+
             # Visio/Project: check activations. Visio Plan 2 (VISIOCLIENT) and Project
             # Plan 3/5 (PROJECTPROFESSIONAL/PROJECTPREMIUM) also include full-featured WEB
             # apps -- per Microsoft's service description, web editing is a supported,
