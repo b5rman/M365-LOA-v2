@@ -2933,7 +2933,7 @@ Describe 'Get-UnlicensedOneDriveRetentionFact' {
     It 'Returns the canonical retention + cost fact (USD pay-as-you-go rates, deletion fallback)' {
         $s = Get-UnlicensedOneDriveRetentionFact
         $s | Should -Match 'read-only at 60 days'
-        $s | Should -Match 'archived at 93'
+        $s | Should -Match 'archived at 93 days'
         $s | Should -Match 'USD 0\.05/GB/month'
         $s | Should -Match 'USD 0\.60/GB'
         $s | Should -Match 'USD 0\.60/GB to reactivate'
@@ -2942,15 +2942,33 @@ Describe 'Get-UnlicensedOneDriveRetentionFact' {
         $s | Should -Not -Match '\.$'      # composable: no trailing period
     }
 
-    It 'Task C3: is real sentences (an internal boundary the renderer can split on), not one run-on' {
-        # PR-C constraints resolution #5: the shipped splitter is
-        # /([.!?])\s+(?=[A-Z0-9])/g -- a literal '. ' followed by a capital letter (or
-        # digit) is exactly what formatRecBody looks for to break a body into bullets.
+    It 'Fix wave 1: renders as ONE self-contained callout -- no internal sentence boundary' {
+        # Run-review defect (fix wave 1): formatRecBody's splitter is the literal
+        # /([.!?])\s+(?=[A-Z0-9])/g used by both M365-Heatmap.ps1 and
+        # M365-RemediationPlan.ps1 -- a '.'/'!'/'?' followed by whitespace and a capital
+        # letter or digit anywhere inside this fragment lets the dashboards tear it into
+        # two bullets. isCallout() only classifies a sentence as a styled callout when
+        # THAT sentence itself carries an IMPORTANT:/NOTE:/CAUTION:/SECURITY: token, and
+        # callouts are always appended AFTER every plain bullet regardless of source
+        # order -- so a mid-fragment split puts the second half (no token) above the
+        # first half's callout, and the reader hits "Retaining the archive..."/"the
+        # content is eventually deleted" before ever reading what "the archive"/"the
+        # content" refers to. The fragment must stay one sentence so it renders as
+        # exactly one callout, in order, at every one of its five call sites.
         $s = Get-UnlicensedOneDriveRetentionFact
-        $s | Should -Match '\. [A-Z]' -Because 'formatRecBody must be able to split this fragment into more than one bullet'
+        $s | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'a mid-fragment sentence boundary would let formatRecBody split this into a dangling-reference pair of bullets'
     }
 
-    It 'Task C3: fragment word count stays well under the old ~70-word run-on (<= 50 words)' {
+    It 'Fix wave 1: pins all four Learn-verified facts plus the closing consequence clause' {
+        $s = Get-UnlicensedOneDriveRetentionFact
+        $s | Should -Match 'read-only at 60 days'
+        $s | Should -Match 'archived at 93 days'
+        $s | Should -Match 'USD 0\.05/GB/month'
+        $s | Should -Match 'USD 0\.60/GB to reactivate'
+        $s | Should -Match 'without unlicensed-account billing enabled, the content is eventually deleted'
+    }
+
+    It 'Fragment word count stays well under the old ~70-word run-on (<= 50 words)' {
         $s = Get-UnlicensedOneDriveRetentionFact
         $wordCount = @($s -split '\s+' | Where-Object { $_ }).Count
         $wordCount | Should -BeLessOrEqual 50 -Because "word count was $wordCount"

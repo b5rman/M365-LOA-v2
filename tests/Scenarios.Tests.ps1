@@ -22803,10 +22803,10 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             # Run-review item F: the note now states the pay-as-you-go archive cost.
             $rec.Text | Should -Match 'USD 0\.05/GB/month'
             $rec.Text | Should -Match 'USD 0\.60/GB to reactivate'
-            # Task C3: the wrapper is a shrunk, real sentence and the fragment now carries
-            # its own internal sentence boundary so formatRecBody can split it into two bullets.
+            # Fix wave 1: the fragment stays ONE sentence (no internal sentence boundary) so
+            # it renders as a single self-contained callout, not a dangling-reference pair.
             $rec.Text | Should -Match 'back up or migrate this content before removing the license; an unlicensed OneDrive'
-            $rec.Text | Should -Match 'archived at 93\. Retaining the archive is billed'
+            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
             # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
             $rec.Savings    | Should -Be $ctx.AnnualCost
             $rec.Tier       | Should -Be 1
@@ -22989,10 +22989,10 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'OneDrive has data \(5(\.0)? GB\)'
             $rec.Text | Should -Match 'mailbox is preserved by conversion'
             $rec.Text | Should -Not -Match 'mailbox: \d'   # the mailbox-GB phrasing must not appear
-            # Task C3: the hold/conversion clause is now its own leading sentence, and the
-            # action+fragment sentence follows -- fragment carries its own internal boundary.
+            # Fix wave 1: the hold/conversion clause is its own leading sentence; the
+            # action+fragment sentence follows and the fragment itself stays unbroken.
             $rec.Text | Should -Match 'OneDrive has data \(5(\.0)? GB\)\. Back up or migrate this content before removing the license; an unlicensed OneDrive'
-            $rec.Text | Should -Match 'archived at 93\. Retaining the archive is billed'
+            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
             # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
             $rec.Savings    | Should -Be $ctx.AnnualCost
             $rec.Tier       | Should -Be 1
@@ -23051,10 +23051,10 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'Litigation Hold protects the mailbox but not OneDrive'
             $rec.Text | Should -Match 'back(ing)? up'
             $rec.Text | Should -Match 'OneDrive.*5(\.0)? GB'
-            # Task C3: the hold clause is now its own leading sentence, and the
-            # action+fragment sentence follows -- fragment carries its own internal boundary.
+            # Fix wave 1: the hold clause is its own leading sentence; the action+fragment
+            # sentence follows and the fragment itself stays unbroken.
             $rec.Text | Should -Match 'OneDrive has data \(5(\.0)? GB\)\. Back up or migrate this content; an unlicensed OneDrive'
-            $rec.Text | Should -Match 'archived at 93\. Retaining the archive is billed'
+            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
             # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
             $rec.Savings    | Should -Be $ctx.AnnualCost
             $rec.Tier       | Should -Be 1
@@ -23122,10 +23122,10 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
             # Run-review item F: the note now states the pay-as-you-go archive cost.
             $rec.Text | Should -Match 'USD 0\.05/GB/month'
-            # Task C3: the wrapper is a shrunk, real sentence and the fragment now carries
-            # its own internal sentence boundary so formatRecBody can split it into two bullets.
+            # Fix wave 1: the fragment stays ONE sentence (no internal sentence boundary) so
+            # it renders as a single self-contained callout, not a dangling-reference pair.
             $rec.Text | Should -Match 'back up or migrate this content before removing the license; an unlicensed OneDrive'
-            $rec.Text | Should -Match 'archived at 93\. Retaining the archive is billed'
+            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
             # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
             $rec.Savings    | Should -Be $ctx.AnnualCost
             $rec.Tier       | Should -Be 1
@@ -23227,10 +23227,10 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
             # Run-review item F: the note now states the pay-as-you-go archive cost.
             $rec.Text | Should -Match 'USD 0\.05/GB/month'
-            # Task C3: the wrapper is a shrunk, real sentence and the fragment now carries
-            # its own internal sentence boundary so formatRecBody can split it into two bullets.
+            # Fix wave 1: the fragment stays ONE sentence (no internal sentence boundary) so
+            # it renders as a single self-contained callout, not a dangling-reference pair.
             $rec.Text | Should -Match 'back up or migrate this content before removing the license; an unlicensed OneDrive'
-            $rec.Text | Should -Match 'archived at 93\. Retaining the archive is billed'
+            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
             # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
             $rec.Savings    | Should -Be $ctx.AnnualCost
             $rec.Tier       | Should -Be 1
