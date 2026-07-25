@@ -1964,7 +1964,7 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix
         $n | Should -Match 'Microsoft 365 Copilot'
         $n | Should -Match 'remains entitled on Microsoft 365 E3 \(no Teams\)'
         $n | Should -Match 'desktop'
-        $n | Should -Not -Match 'are not part of'
+        $n | Should -Not -Match 'are not included' -Because 'fix wave 2, FIX 4: shortened from "...are not part of this plan"'
     }
 
     Context 'FIX 1 -- Teams-continuity claim is tri-state and never guessed' {
@@ -1980,7 +1980,7 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix
             # is written to fail against that old wording -- it must never claim continuity
             # on a Teams-removing target.
             $n = Get-CopilotCoHeldNote -SkuList @('STANDARDPACK', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1 (no Teams)' -TargetKeepsTeams $false
-            $n | Should -Match 'no longer be available'
+            $n | Should -Match 'Teams Copilot surfaces end with this switch' -Because 'fix wave 2, FIX 4: shortened from "...would no longer be available after this switch"'
             $n | Should -Not -Match 'surfaces continue'
             $n | Should -Not -Match 'web and Teams Copilot surfaces continue' -Because 'this exact phrase was the pre-fix-wave-1 false claim on every no-Teams target'
         }
@@ -1993,7 +1993,7 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix
         It 'Also states Teams surfaces are lost on the desktop-app-retaining (090 M365 E3-family) variant -- the desktop clause alone previously omitted the Teams consequence entirely' {
             $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Microsoft 365 E3 (no Teams)' -TargetHasDesktopApps $true -TargetKeepsTeams $false
             $n | Should -Match 'desktop'
-            $n | Should -Match 'no longer be available'
+            $n | Should -Match 'Teams Copilot surfaces end with this switch'
             $n | Should -Not -Match 'surfaces continue'
         }
     }
@@ -2080,6 +2080,30 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix
             $n | Should -Not -Match '  ' -Because "Desktop=$($c.Desktop) Teams=$($c.Teams) -- no double space"
             $n | Should -Not -Match '\.\.' -Because "Desktop=$($c.Desktop) Teams=$($c.Teams) -- no double period"
             $splitter.Matches($n.Trim()).Count | Should -Be 0 -Because "Desktop=$($c.Desktop) Teams=$($c.Teams)"
+        }
+    }
+
+    # Fix wave 2, FIX 4: the note is one sentence -> one rendered bullet (heatmap/
+    # remediation-plan formatRecBody splitter). Longest real -TargetName across all
+    # three call sites is 090's "Microsoft 365 E5 EEA (no Teams) without Audio
+    # Conferencing" (SPE_E5_NOPSTNCONF's target) -- pins the true worst case, not a
+    # synthetic name, against the 40-word budget for every Desktop x Teams combo.
+    It 'Stays under 40 words for every Desktop x Teams combination on the longest real -TargetName in production use (FIX 4)' {
+        $longestRealTarget = 'Microsoft 365 E5 EEA (no Teams) without Audio Conferencing'
+        $combos = @(
+            @{ Desktop = $false; Teams = $true }
+            @{ Desktop = $false; Teams = $false }
+            @{ Desktop = $false; Teams = $null }
+            @{ Desktop = $true;  Teams = $true }
+            @{ Desktop = $true;  Teams = $false }
+            @{ Desktop = $true;  Teams = $null }
+        )
+        foreach ($c in $combos) {
+            $params = @{ SkuList = @('SPE_E5_NOPSTNCONF', 'Microsoft_365_Copilot'); TargetName = $longestRealTarget; TargetHasDesktopApps = $c.Desktop }
+            if ($null -ne $c.Teams) { $params.TargetKeepsTeams = $c.Teams }
+            $n = Get-CopilotCoHeldNote @params
+            $wordCount = ($n.Trim() -split '\s+').Count
+            $wordCount | Should -BeLessThan 40 -Because "Desktop=$($c.Desktop) Teams=$($c.Teams): '$n'"
         }
     }
 }
@@ -2913,6 +2937,102 @@ Describe 'Get-TeamsDependentAddonNote (Batch 2 co-held disclosure)' {
             $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV')))
             $note | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'PHONESYSTEM_VIRTUALUSER')))
         }
+    }
+}
+
+Describe 'Test-SkuListHasTeamsBase (fix wave 2, task C8 -- extracted from Get-TeamsDependentAddonNote''s -ReplacedSku walk)' {
+    BeforeAll {
+        $script:tbSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+    }
+
+    It 'True on a direct TEAMS1 entry' {
+        Test-SkuListHasTeamsBase -SkuList @('TEAMS1') -SkuData $script:tbSkuData | Should -BeTrue
+    }
+
+    It 'True via SkuCoverageAliases (Microsoft_Teams_EEA_New resolves to TEAMS1)' {
+        Test-SkuListHasTeamsBase -SkuList @('Microsoft_Teams_EEA_New') -SkuData $script:tbSkuData | Should -BeTrue
+    }
+
+    It 'True via SkuCoverageAliases (Microsoft_Teams_Enterprise_New resolves to TEAMS1)' {
+        Test-SkuListHasTeamsBase -SkuList @('Microsoft_Teams_Enterprise_New') -SkuData $script:tbSkuData | Should -BeTrue
+    }
+
+    It 'True via SuiteIncludes bundle membership (a Teams-bundling suite, e.g. STANDARDPACK)' {
+        Test-SkuListHasTeamsBase -SkuList @('STANDARDPACK') -SkuData $script:tbSkuData | Should -BeTrue
+    }
+
+    It 'False when nothing in the list provides Teams' {
+        Test-SkuListHasTeamsBase -SkuList @('MCOEV', 'POWER_BI_PRO') -SkuData $script:tbSkuData | Should -BeFalse
+    }
+
+    It 'False on an empty list (no throw)' {
+        Test-SkuListHasTeamsBase -SkuList @() -SkuData $script:tbSkuData | Should -BeFalse
+    }
+
+    It '-ExcludeSkus skips a match that would otherwise be found' {
+        Test-SkuListHasTeamsBase -SkuList @('STANDARDPACK') -SkuData $script:tbSkuData -ExcludeSkus @('STANDARDPACK') | Should -BeFalse
+    }
+
+    It '-ExcludeSkus does not suppress a DIFFERENT held Teams-providing SKU' {
+        Test-SkuListHasTeamsBase -SkuList @('STANDARDPACK', 'SPE_E3') -SkuData $script:tbSkuData -ExcludeSkus @('STANDARDPACK') | Should -BeTrue
+    }
+
+    It 'A missing -SkuData degrades to false rather than throwing' {
+        Test-SkuListHasTeamsBase -SkuList @('STANDARDPACK') -SkuData $null | Should -BeFalse
+    }
+}
+
+Describe 'Get-TeamsContinuityForSwap (fix wave 2, CRITICAL -- Get-CopilotCoHeldNote''s -TargetKeepsTeams derivation)' {
+    BeforeAll {
+        $script:tcSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+    }
+
+    It 'True when the proposed target itself carries TEAMS1 (e.g. with-Teams Business Basic)' {
+        Get-TeamsContinuityForSwap -SkuList @('M365_BUSINESS_STANDARD') -ReplacedSku 'M365_BUSINESS_STANDARD' -TargetSku 'O365_BUSINESS_ESSENTIALS' -SkuData $script:tcSkuData | Should -BeTrue
+    }
+
+    # Shape 1 (task report): a no-Teams swap when a co-held STANDALONE Teams SKU
+    # survives untouched. This is exactly Get-TeamsDependentAddonNote's own
+    # real-tenant reference case (STANDARDPACK + MCOEV + standalone
+    # Microsoft_Teams_EEA_New) -- the pre-fix-wave-2 wording read this as a loss.
+    It 'True when the target has no Teams but a co-held standalone Teams SKU survives (shape 1)' {
+        $r = Get-TeamsContinuityForSwap -SkuList @('STANDARDPACK', 'Microsoft_Teams_EEA_New') -ReplacedSku 'STANDARDPACK' -TargetSku 'Office_365_E1_(no_Teams)' -SkuData $script:tcSkuData
+        $r | Should -BeTrue
+    }
+
+    # Shape 2: a no-Teams swap when a SECOND, untouched Teams-bundling suite is held.
+    It 'True when the target has no Teams but a second Teams-bundling suite survives (shape 2)' {
+        $r = Get-TeamsContinuityForSwap -SkuList @('SPE_E3', 'STANDARDPACK') -ReplacedSku 'SPE_E3' -TargetSku 'Microsoft_365_E3_(no_Teams)' -SkuData $script:tcSkuData
+        $r | Should -BeTrue
+    }
+
+    It 'False when neither the target nor any other held SKU provides Teams (-RequireSourceHadTeams omitted)' {
+        $r = Get-TeamsContinuityForSwap -SkuList @('STANDARDPACK') -ReplacedSku 'STANDARDPACK' -TargetSku 'Office_365_E1_(no_Teams)' -SkuData $script:tcSkuData
+        $r | Should -BeFalse
+    }
+
+    # Shape 3: -RequireSourceHadTeams withholds the loss claim when the SOURCE never
+    # had Teams to begin with (a no-Teams source -> no-Teams target downgrade, 145's
+    # own trigger shape) -- the switch cannot be blamed for a loss that predates it.
+    It 'Null (no claim) when -RequireSourceHadTeams is set and the source SKU never carried TEAMS1 (shape 3)' {
+        $r = Get-TeamsContinuityForSwap -SkuList @('MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS') -ReplacedSku 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS' -TargetSku 'Microsoft_365_Business_Basic_EEA_(no_Teams)' -SkuData $script:tcSkuData -RequireSourceHadTeams
+        $r | Should -BeNullOrEmpty
+        $r | Should -Not -Be $false -Because 'must be $null, not $false -- $false and $null are both "falsy" in Pester -BeNullOrEmpty so this asserts the exact type/value distinction explicitly'
+    }
+
+    It 'False (genuine loss) when -RequireSourceHadTeams is set and the source SKU DID carry TEAMS1' {
+        $r = Get-TeamsContinuityForSwap -SkuList @('STANDARDPACK') -ReplacedSku 'STANDARDPACK' -TargetSku 'Office_365_E1_(no_Teams)' -SkuData $script:tcSkuData -RequireSourceHadTeams
+        $r | Should -Be $false
+    }
+
+    It 'RequireSourceHadTeams is irrelevant once the surviving-Teams check already returns true' {
+        $r = Get-TeamsContinuityForSwap -SkuList @('MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS', 'Microsoft_Teams_EEA_New') -ReplacedSku 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS' -TargetSku 'Microsoft_365_Business_Basic_EEA_(no_Teams)' -SkuData $script:tcSkuData -RequireSourceHadTeams
+        $r | Should -BeTrue
+    }
+
+    It 'Missing -TargetSku does not throw and still runs the other-held-SKU check' {
+        $r = Get-TeamsContinuityForSwap -SkuList @('STANDARDPACK', 'SPE_E3') -ReplacedSku 'STANDARDPACK' -SkuData $script:tcSkuData
+        $r | Should -BeTrue
     }
 }
 

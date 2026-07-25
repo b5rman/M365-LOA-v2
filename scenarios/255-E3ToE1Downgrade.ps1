@@ -142,15 +142,22 @@
         # (fix wave 1, FIX 2/3) let the helper withhold the reassurance for a held
         # Business-edition seat instead of asserting an entitlement E1 does not carry.
         # -TargetKeepsTeams (FIX 1): STANDARDPACK's own SkuData.SuiteIncludes bundles
-        # TEAMS1 (post EC-settlement Office 365 E1 includes Teams), derived the same way
-        # 145 derives it rather than hardcoded, so a future pricing/packaging change to
-        # this target is reflected automatically instead of silently going stale.
+        # TEAMS1 (post EC-settlement Office 365 E1 includes Teams).
+        #
+        # Fix wave 2 (FIX 1): fix wave 1 read this from ONLY STANDARDPACK's own
+        # SuiteIncludes membership -- for THIS scenario that happens to always be
+        # $true today (every e3Suites entry -- SPE_E3/MICROSOFT365_E3/ENTERPRISEPACK --
+        # is independently verified Teams-bundling, so a genuine "loses Teams" claim
+        # was never reachable here), but it was still a target-only read, the same
+        # class of bug that was flatly wrong on 090/145. Re-derived on the identical
+        # basis those two now use (Get-TeamsContinuityForSwap -RequireSourceHadTeams,
+        # checking the target's own bundle OR any other held SKU before falling back
+        # to whether $userE3 itself carried TEAMS1) so this call site cannot silently
+        # go stale if a future SkuData edit ever dropped TEAMS1 from STANDARDPACK, and
+        # so all three Get-CopilotCoHeldNote call sites share one derivation instead of
+        # three independent (two previously buggy) copies.
         $e1Name = Resolve-SkuFriendlyName 'STANDARDPACK'
-        $e1KeepsTeams = $null
-        if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('SuiteIncludes') -and
-            $tenant.SkuData.SuiteIncludes.ContainsKey('STANDARDPACK')) {
-            $e1KeepsTeams = (@($tenant.SkuData.SuiteIncludes['STANDARDPACK']) -contains 'TEAMS1')
-        }
+        $e1KeepsTeams = Get-TeamsContinuityForSwap -SkuList $ctx.SkuList -ReplacedSku $userE3 -TargetSku 'STANDARDPACK' -SkuData $tenant.SkuData -RequireSourceHadTeams
         $copilotNote255 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku 'STANDARDPACK' -TargetName $e1Name -TargetKeepsTeams $e1KeepsTeams -SkuData $tenant.SkuData
 
         $rec = [Recommendation]::new()

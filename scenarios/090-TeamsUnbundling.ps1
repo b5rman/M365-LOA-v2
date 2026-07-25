@@ -172,15 +172,31 @@
                 $tuIncludes = @($tenant.SkuData.SuiteIncludes[$tuSku])
                 $tuHasDesktopApps = ($tuIncludes -contains 'OFFICESUBSCRIPTION') -or ($tuIncludes -contains 'O365_BUSINESS')
             }
-            # Fix wave 1 (FIX 1): this scenario's entire action IS removing the Teams
-            # entitlement -- -TargetKeepsTeams is always $false here, by definition, not
-            # derived from a SuiteIncludes lookup (several no-Teams spellings in
-            # $teamsUnbundlingMap have no SuiteIncludes entry at all to look up, which
-            # would otherwise read as "unknown" and silently drop a claim we actually
-            # know to be true). -TargetSku/-SkuData also passed (fix wave 1, FIX 2/3) so
-            # a held Microsoft_365_Copilot_Business seat's eligibility on this specific
+            # Fix wave 2 (CRITICAL, FIX 1): fix wave 1 hardcoded -TargetKeepsTeams
+            # $false unconditionally, reasoning that "this scenario's entire action IS
+            # removing the Teams entitlement" -- true of the SOURCE SKU ($tuSku, always
+            # a verified Teams-bundling base per $teamsBundledSkus), but the swap only
+            # removes $tuSku itself. It said nothing about a co-held standalone Teams
+            # SKU (e.g. Microsoft_Teams_EEA_New -- Get-TeamsDependentAddonNote's own
+            # docstring names this exact configuration as its real-tenant reference
+            # case, and this file's own PR history documents it as an intentional
+            # 070/090 co-fire) or a second, untouched Teams-bundling suite -- both of
+            # which keep the account's Teams entitlement alive regardless of what
+            # $tuNoTeamsSku itself bundles. That was a USER-CAPABILITY claim computed
+            # from TARGET-SUITE membership alone -- flatly false for either co-hold
+            # shape. Get-TeamsContinuityForSwap checks the target's own SuiteIncludes
+            # bundle (never TEAMS1 for any spelling in $teamsUnbundlingMap, verified)
+            # OR any other held SKU (excluding $tuSku, which will not survive the
+            # swap) via the same walk $tuAddonNote above already uses -- so this note
+            # and $tuAddonNote can never disagree about whether Teams survives.
+            # -RequireSourceHadTeams deliberately omitted: $tuSku is independently
+            # guaranteed Teams-bundling by construction, so the result is always a
+            # plain $true/$false, never $null.
+            $tuTeamsKept = Get-TeamsContinuityForSwap -SkuList $ctx.SkuList -ReplacedSku $tuSku -TargetSku $tuNoTeamsSku -SkuData $tenant.SkuData
+            # -TargetSku/-SkuData also passed (fix wave 1, FIX 2/3) so a held
+            # Microsoft_365_Copilot_Business seat's eligibility on this specific
             # target can be confirmed rather than assumed.
-            $copilotNote090 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku $tuNoTeamsSku -TargetName (Resolve-SkuFriendlyName $tuNoTeamsSku) -TargetHasDesktopApps $tuHasDesktopApps -TargetKeepsTeams $false -SkuData $tenant.SkuData
+            $copilotNote090 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku $tuNoTeamsSku -TargetName (Resolve-SkuFriendlyName $tuNoTeamsSku) -TargetHasDesktopApps $tuHasDesktopApps -TargetKeepsTeams $tuTeamsKept -SkuData $tenant.SkuData
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in the last $rpDays days.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr).$tuPstnCaveat$tuAddonNote$tuAdminNote$copilotNote090"
             $rec.Savings = $tuAnnualSave
         } else {

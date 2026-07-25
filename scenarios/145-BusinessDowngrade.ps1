@@ -138,16 +138,24 @@
             # eligible Copilot bases for EITHER edition (full or Business), so
             # -TargetSku/-SkuData (FIX 2/3) always confirm eligibility for a held
             # Business-edition seat here, unlike 090's Enterprise/F-series targets.
-            # -TargetKeepsTeams (FIX 1) is derived from the TARGET's own
-            # SkuData.SuiteIncludes membership of TEAMS1, not from $isNoTeams directly
-            # -- same idiom 090 uses for -TargetHasDesktopApps -- so the claim is always
-            # read from the target's real bundle, never assumed from the branch that
-            # picked it.
-            $bdTargetKeepsTeams = $null
-            if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('SuiteIncludes') -and
-                $tenant.SkuData.SuiteIncludes.ContainsKey($basicSku)) {
-                $bdTargetKeepsTeams = (@($tenant.SkuData.SuiteIncludes[$basicSku]) -contains 'TEAMS1')
-            }
+            #
+            # Fix wave 2 (CRITICAL, FIX 1): fix wave 1 read -TargetKeepsTeams from
+            # ONLY $basicSku's own SkuData.SuiteIncludes membership of TEAMS1, not from
+            # $isNoTeams directly -- correct for the with-Teams branch (with-Teams
+            # Standard source -> with-Teams Basic target, both TRUE claims regardless
+            # of anything else held), but wrong for the no-Teams branch: a no-Teams
+            # Standard SOURCE ($stdSku, when $isNoTeams) never had Teams to begin with,
+            # so a no-Teams Basic TARGET reading as "Teams surfaces would no longer be
+            # available" misattributed a loss to a switch that took nothing away -- the
+            # account never had it, and it was also blind to a co-held standalone Teams
+            # SKU that would keep the account's Teams entitlement alive regardless of
+            # $basicSku's own bundle. Get-TeamsContinuityForSwap -RequireSourceHadTeams
+            # closes both: it checks the target's own bundle OR any other held SKU
+            # (excluding $stdSku, which will not survive the downgrade) first (still
+            # $true whenever it was before), and only when NEITHER survives does it
+            # additionally ask whether $stdSku itself ever carried TEAMS1 -- $null (no
+            # claim) when it did not, $false (a genuine loss) when it did.
+            $bdTargetKeepsTeams = Get-TeamsContinuityForSwap -SkuList $ctx.SkuList -ReplacedSku $stdSku -TargetSku $basicSku -SkuData $tenant.SkuData -RequireSourceHadTeams
             $copilotNote145 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku $basicSku -TargetName (Resolve-SkuFriendlyName $basicSku) -TargetKeepsTeams $bdTargetKeepsTeams -SkuData $tenant.SkuData
 
             $rec = [Recommendation]::new()

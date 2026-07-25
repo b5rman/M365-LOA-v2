@@ -3585,7 +3585,7 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
     # Learn-verified: Microsoft 365 Business Basic is itself a qualifying Copilot base, so
     # the downgrade does not strip the Copilot entitlement -- text-only; both branches pin
     # Savings/Tier/Confidence unchanged so a wording regression can never silently move money.
-    It 'Discloses the co-held Copilot seat remains entitled on the Business Basic downgrade target' {
+    It 'Discloses the co-held Copilot seat remains entitled on the Business Basic downgrade target (FIX 2 positive pin: with-Teams source -> with-Teams target keeps Teams)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'Microsoft_365_Copilot_Business')
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
@@ -3595,8 +3595,60 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
         $rec.Text | Should -Match 'remains entitled on Microsoft 365 Business Basic'
+        # Fix wave 2, FIX 2 positive pin: with-Teams Standard -> with-Teams Basic keeps
+        # Teams -- must say so explicitly, not just "remains entitled".
+        $rec.Text | Should -Match 'but Teams Copilot surfaces continue'
         $std = $script:minimalSkuData.MonthlyPrices['M365_BUSINESS_STANDARD']
         $basic = $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS']
+        $rec.Savings | Should -Be ([math]::Round(($std - $basic) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    # Fix wave 2, FIX 2 negative pin (drift guard): the Teams-continuity claim above
+    # must genuinely come from SuiteIncludes membership, not a hardcoded $true --
+    # temporarily strip TEAMS1 from the target's own bundle AND ensure no other held
+    # SKU supplies it, and confirm the card flips to the loss wording. If a future
+    # M365SkuData.json edit ever dropped TEAMS1 from O365_BUSINESS_ESSENTIALS, this
+    # test (not just the positive pin above) would catch the silent flip to a false
+    # claim.
+    It 'FIX 2 negative pin: flips to the Teams-lost wording when the target''s own bundle is mutated to drop TEAMS1 (proves the claim is SuiteIncludes-derived, not hardcoded)' {
+        $originalIncludes = $script:minimalSkuData.SuiteIncludes['O365_BUSINESS_ESSENTIALS']
+        try {
+            $script:minimalSkuData.SuiteIncludes['O365_BUSINESS_ESSENTIALS'] = @($originalIncludes | Where-Object { $_ -ne 'TEAMS1' })
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'Microsoft_365_Copilot_Business')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario145) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Teams Copilot surfaces end with this switch'
+            $rec.Text | Should -Not -Match 'surfaces continue'
+        } finally {
+            $script:minimalSkuData.SuiteIncludes['O365_BUSINESS_ESSENTIALS'] = $originalIncludes
+        }
+    }
+
+    # FIX 1 shape 3 (task report): a no-Teams SOURCE downgrading to a no-Teams TARGET
+    # -- the user never had Teams before the switch, so a "loses Teams" claim would
+    # misattribute a loss to a switch that took nothing away. Must render NO Teams
+    # claim at all (neither "surfaces continue" nor the loss wording).
+    It 'FIX 1 shape 3: makes NO Teams claim when the no-Teams SOURCE downgrades to a no-Teams TARGET (user never had Teams to lose)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS', 'Microsoft_365_Copilot')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario145) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Microsoft 365 Copilot'
+        $rec.Text | Should -Match 'remains entitled on Microsoft 365 Business Basic EEA \(no Teams\)'
+        $rec.Text | Should -Not -Match 'surfaces continue'
+        $rec.Text | Should -Not -Match 'Teams Copilot surfaces end with this switch'
+        $rec.Text | Should -Not -Match 'no longer be available'
+        $std = Get-SkuMonthlyPrice 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'
+        $basic = Get-SkuMonthlyPrice 'Microsoft_365_Business_Basic_EEA_(no_Teams)'
         $rec.Savings | Should -Be ([math]::Round(($std - $basic) * 12, 2))
         $rec.Tier | Should -Be 2
         $rec.Confidence | Should -Be 'Medium'
@@ -7312,7 +7364,7 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
     # 365 E1 is itself a qualifying Copilot base, so the downgrade does not strip the
     # Copilot entitlement -- text-only; every branch below pins Savings/Tier/Confidence
     # unchanged so a wording regression can never silently move money.
-    It 'Discloses the co-held Copilot seat remains entitled on Office 365 E1 when Microsoft_365_Copilot is held' {
+    It 'Discloses the co-held Copilot seat remains entitled on Office 365 E1 when Microsoft_365_Copilot is held (FIX 2 positive pin: STANDARDPACK keeps Teams)' {
         $ctx = New-E3E1Ctx
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
         $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
@@ -7320,10 +7372,35 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
         $rec.Text | Should -Match 'remains entitled on Office 365 E1'
+        # Fix wave 2, FIX 2 positive pin: STANDARDPACK's own SuiteIncludes bundle
+        # carries TEAMS1 -- the card must say Teams continues, not just "entitled".
+        $rec.Text | Should -Match 'but Teams Copilot surfaces continue'
         $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $e1 = Get-SkuMonthlyPrice 'STANDARDPACK'
         $rec.Savings | Should -Be ([math]::Round(($e3 - $e1) * 12, 2))
         $rec.Tier | Should -Be 2
         $rec.Confidence | Should -Be 'Medium'
+    }
+
+    # Fix wave 2, FIX 2 negative pin (drift guard): the Teams-continuity claim above
+    # must genuinely come from STANDARDPACK's own SuiteIncludes membership, not a
+    # hardcoded $true -- temporarily strip TEAMS1 from it and confirm the card flips
+    # to the loss wording. If a future M365SkuData.json edit ever dropped TEAMS1 from
+    # STANDARDPACK, this test (not just the positive pin above) would catch the
+    # silent flip to a false claim with a green suite.
+    It 'FIX 2 negative pin: flips to the Teams-lost wording when STANDARDPACK''s own bundle is mutated to drop TEAMS1 (proves the claim is SuiteIncludes-derived, not hardcoded)' {
+        $originalIncludes = $script:minimalSkuData.SuiteIncludes['STANDARDPACK']
+        try {
+            $script:minimalSkuData.SuiteIncludes['STANDARDPACK'] = @($originalIncludes | Where-Object { $_ -ne 'TEAMS1' })
+            $ctx = New-E3E1Ctx
+            $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Teams Copilot surfaces end with this switch' -Because 'SPE_E3 (the source) genuinely carries TEAMS1, so with the mutated target this is a real loss, not shape 3'
+            $rec.Text | Should -Not -Match 'surfaces continue'
+        } finally {
+            $script:minimalSkuData.SuiteIncludes['STANDARDPACK'] = $originalIncludes
+        }
     }
 
     It 'Says nothing about Copilot when no Copilot SKU is held (money/tier/confidence unchanged)' {
@@ -14036,6 +14113,11 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $rec.Text | Should -Match 'Office 365 E5 EEA \(no Teams\)'
         $rec.Text | Should -Not -Match 'O365_w/o_Teams_Bundle_E5'
         $rec.Text | Should -Not -Match 'Office_365_w/o_Teams_Bundle_E5'
+        # Fix wave 2, FIX 3: pin all three of Savings/Tier/Confidence, not text alone.
+        $ep = Get-SkuMonthlyPrice 'ENTERPRISEPREMIUM'; $noTeams = Get-SkuMonthlyPrice 'Office_365_w/o_Teams_Bundle_E5'
+        $rec.Savings | Should -Be ([math]::Round(($ep - $noTeams) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
     }
 
     # Task C8 (2026-07-25) / fix wave 1 (2026-07-25): co-held Microsoft 365 Copilot seat
@@ -14061,8 +14143,8 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $rec = $results[0]
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
         $rec.Text | Should -Match 'remains entitled on Office 365 E1 \(no Teams\)'
-        $rec.Text | Should -Match 'are not part of'
-        $rec.Text | Should -Match 'no longer be available' -Because 'FIX 1: 090 removes the Teams entitlement by definition'
+        $rec.Text | Should -Match 'are not included' -Because 'fix wave 2, FIX 4: shortened from "...are not part of this plan"'
+        $rec.Text | Should -Match 'Teams Copilot surfaces end with this switch' -Because 'FIX 1: 090 removes the Teams entitlement by definition (no other held SKU keeps Teams here); fix wave 2 FIX 4 shortened this tail'
         $rec.Text | Should -Not -Match 'surfaces continue' -Because 'FIX 1: the pre-fix-wave-1 wording falsely claimed Teams Copilot surfaces continue on every no-Teams target'
         $std = Get-SkuMonthlyPrice 'STANDARDPACK'; $noTeams = Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)'
         $rec.Savings | Should -Be ([math]::Round(($std - $noTeams) * 12, 2))
@@ -14080,8 +14162,8 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $rec = $results[0]
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
         $rec.Text | Should -Match 'remains entitled on Microsoft 365 E3 \(no Teams\)'
-        $rec.Text | Should -Not -Match 'are not part of'
-        $rec.Text | Should -Match 'no longer be available' -Because 'FIX 1: even the desktop-apps-retaining variant must not omit the Teams consequence'
+        $rec.Text | Should -Not -Match 'are not included'
+        $rec.Text | Should -Match 'Teams Copilot surfaces end with this switch' -Because 'FIX 1: even the desktop-apps-retaining variant must not omit the Teams consequence; fix wave 2 FIX 4 shortened this tail'
         $rec.Text | Should -Not -Match 'surfaces continue'
         $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $noTeams = Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)'
         $rec.Savings | Should -Be ([math]::Round(($e3 - $noTeams) * 12, 2))
@@ -14101,7 +14183,14 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
         $results.Count | Should -Be 1
-        $results[0].Text | Should -Not -Match 'Copilot'
+        $rec = $results[0]
+        $rec.Text | Should -Not -Match 'Copilot'
+        # Fix wave 2, FIX 3: the Copilot note's suppression must not silently change
+        # the surrounding money/tier/confidence.
+        $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $noTeams = Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)'
+        $rec.Savings | Should -Be ([math]::Round(($e3 - $noTeams) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
     }
 
     It 'Still discloses the Copilot note for a held Microsoft_365_Copilot_Business seat on a Business-family no-Teams target (SPB -> Business Premium no-Teams)' {
@@ -14114,6 +14203,70 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $rec = $results[0]
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
         $rec.Text | Should -Match 'remains entitled on Microsoft 365 Business Premium \(no Teams\)'
+        $rec.Text | Should -Match 'Teams Copilot surfaces end with this switch' -Because 'no other held SKU keeps Teams here'
+        # Fix wave 2, FIX 3: complete the money/tier pins (Confidence alone was pinned before).
+        $spb = Get-SkuMonthlyPrice 'SPB'; $noTeams = Get-SkuMonthlyPrice 'Microsoft_365_Business_Premium_(no_Teams)'
+        $rec.Savings | Should -Be ([math]::Round(($spb - $noTeams) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    # ============================================================
+    # Fix wave 2 (task C8, CRITICAL) -- FIX 1 shapes 1 and 2: the Teams-continuity
+    # claim must reflect the user's SURVIVING Teams entitlement, not just the
+    # proposed target's own bundle. Both shapes hold a Copilot SKU so the rendered
+    # note actually contains a Teams clause to assert on.
+    # ============================================================
+
+    # Shape 1 (task report): a co-held STANDALONE Teams SKU survives the swap
+    # untouched. This is Get-TeamsDependentAddonNote's own documented real-tenant
+    # reference case (STANDARDPACK + MCOEV + standalone Microsoft_Teams_EEA_New) --
+    # before fix wave 2, Get-CopilotCoHeldNote's hardcoded -TargetKeepsTeams $false
+    # claimed Teams was lost here even though $tuAddonNote (computed one line above
+    # the Copilot note, from the SAME held-SKU list) already proves it survives.
+    It 'FIX 1 shape 1: Teams continues when a co-held standalone Teams SKU (Microsoft_Teams_EEA_New) survives the no-Teams swap' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'Microsoft_Teams_EEA_New', 'Microsoft_365_Copilot')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Match 'Microsoft 365 Copilot'
+        $rec.Text | Should -Match 'remains entitled on Office 365 E1 \(no Teams\)'
+        $rec.Text | Should -Match 'but Teams Copilot surfaces continue' -Because 'the co-held standalone Teams SKU survives the swap even though the TARGET itself has no Teams'
+        $rec.Text | Should -Not -Match 'Teams Copilot surfaces end with this switch'
+        $std = Get-SkuMonthlyPrice 'STANDARDPACK'; $noTeams = Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)'
+        $rec.Savings | Should -Be ([math]::Round(($std - $noTeams) * 12, 2))
+        $rec.Tier | Should -Be 2
+        # $tuAddonNote also fires for the co-held standalone Teams add-on itself
+        # (MCOEV/MCOMEETADV family membership -- Microsoft_Teams_EEA_New is not a
+        # Teams-dependent ADD-ON, it IS a Teams base, so $tuAddonNote stays empty and
+        # Confidence is unaffected by that mechanism); Confidence here is governed
+        # solely by whether $tuAddonNote fired.
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    # Shape 2: a SECOND, untouched Teams-bundling suite is co-held. $tuSku (the SKU
+    # actually being swapped) is picked by FIRST MATCH in $ctx.SkuList order against
+    # $teamsBundledSkus -- SPE_E3 is listed first here so it is the one replaced;
+    # STANDARDPACK (also Teams-bundling) survives untouched.
+    It 'FIX 1 shape 2: Teams continues when a second, untouched Teams-bundling suite (STANDARDPACK) is co-held' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'STANDARDPACK', 'Microsoft_365_Copilot')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Match 'Holds Microsoft 365 E3' -Because 'SPE_E3 is the first SkuList entry matching $teamsBundledSkus, so it is the one being replaced'
+        $rec.Text | Should -Match 'Microsoft 365 Copilot'
+        $rec.Text | Should -Match 'remains entitled on Microsoft 365 E3 \(no Teams\)'
+        $rec.Text | Should -Match 'and Teams Copilot surfaces' -Because 'STANDARDPACK survives the swap untouched and independently keeps Teams alive'
+        $rec.Text | Should -Not -Match 'Teams Copilot surfaces end with this switch'
+        $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $noTeams = Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)'
+        $rec.Savings | Should -Be ([math]::Round(($e3 - $noTeams) * 12, 2))
+        $rec.Tier | Should -Be 2
         $rec.Confidence | Should -Be 'Medium'
     }
 
