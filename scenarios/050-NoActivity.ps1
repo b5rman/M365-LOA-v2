@@ -46,15 +46,18 @@
         # meaningless "no workload activity" review with an implicit E1 comparison). A
         # genuinely unused identity license is still caught by the sign-in-based scenarios:
         # 030 (never signed in) and 040 (dormant) stay live for these users.
-        $identityOnlySkus = [System.Collections.Generic.HashSet[string]]::new(
-            [string[]]@('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
-                        'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5'),
-            [StringComparer]::OrdinalIgnoreCase)
+        # Task C10 (PR C, 2026-07-24, item 29): the identity-class SKU list moved to the
+        # single-source-of-truth Helpers.psm1 export Test-IdentityOnlyLicenseStack (also
+        # consumed by 030/040 for their own identity-only evidence-sentence wording). This
+        # guard keeps its own free-only-stack fallback below (unchanged) -- the helper
+        # deliberately requires at least one PAID identity SKU and returns false on an
+        # all-free/empty stack, which must still be suppressed here (no paid workload-bearing
+        # license either).
         # HashSet fallback via New-Object, not [Type]::new() -- see 100-CopilotAdoption.ps1's
         # CopilotQualifyingSkus fallback for the PowerShell 7.6.2 quirk this avoids.
         $freeSkuSet = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase) }
-        $paidNonIdentitySkus = @($ctx.SkuList | Where-Object { -not $identityOnlySkus.Contains($_) -and -not $freeSkuSet.Contains($_) })
-        if ($paidNonIdentitySkus.Count -eq 0) { return $null }
+        if ((Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet) -or
+            (@($ctx.SkuList | Where-Object { -not $freeSkuSet.Contains($_) }).Count -eq 0)) { return $null }
 
         # Check for any workload activity
         if ($ctx.HasAnyActivity) {

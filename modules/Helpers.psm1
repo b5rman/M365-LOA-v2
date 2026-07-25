@@ -1020,6 +1020,61 @@ function Test-HasHumanTeamsSignal {
     return ($TeamsCalls -gt 0 -or $TeamsPrivateMsg -gt 0 -or $TeamsMeetingsOrganized -gt 0)
 }
 
+function Test-IdentityOnlyLicenseStack {
+    <#
+    .SYNOPSIS
+        True when the user's PAID SKUs are all identity-class (Entra ID P1/P2, Entra ID
+        Governance, Entra Suite, EMS/EMS E5, Identity Threat Protection) -- licenses that
+        grant NO Exchange/Teams/OneDrive/SharePoint workload, so zero workload activity is
+        the EXPECTED state, not a waste signal.
+    .DESCRIPTION
+        Single source of truth for the identity-class SKU list, extracted from
+        050-NoActivity.ps1's identity-only suppression guard (PR C, Task C10, 2026-07-24,
+        item 29 -- "when a user only has an entra-id p1 we do not have to state the obvious
+        like: emails sent = 0, teams 0 -- because that license does not carry those
+        services"). Also consumed by 030-NeverSignedIn.ps1 and 040-Dormant.ps1 to swap
+        their "0 sent, 0 received, Teams 0, ..." evidence sentence for one naming the held
+        license instead of restating meaningless zeros -- money/Savings/Tier/Confidence are
+        untouched there; 030/040 still reclaim an unused identity license on the sign-in/
+        dormancy basis, per 050's own documented split.
+        Requires at least one PAID identity SKU: an all-free or empty SkuList returns
+        false (there is no paid identity license to name). 050's own guard separately
+        covers the all-free/no-paid-SKU case via its own free-only fallback check -- this
+        helper deliberately does not, so callers must not assume false here means "safe to
+        proceed" without their own free-only handling if that matters to them.
+    .PARAMETER SkuList
+        The user's held SKU partnumbers (ctx.SkuList).
+    .PARAMETER FreeSkuSet
+        Tenant-wide set of zero-priced SKU partnumbers (tenant.SkuData.FreeSkuSet). A free
+        SKU is excluded from the paid-SKU test either way. $null-tolerant -- treated as an
+        empty set when not supplied.
+    .OUTPUTS
+        bool
+    #>
+    param([string[]]$SkuList, [System.Collections.Generic.HashSet[string]]$FreeSkuSet)
+    $identitySkus = [System.Collections.Generic.HashSet[string]]::new(
+        [string[]]@('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
+                    'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5'),
+        [StringComparer]::OrdinalIgnoreCase)
+    # Deliberately a STATEMENT-form if/else, not `$free = if (...) {...} else {...}` --
+    # verified during Task C10 that an if/else used as a TAIL EXPRESSION pipeline-enumerates
+    # whichever branch returns the HashSet value: an EMPTY HashSet enumerates to nothing and
+    # collapses the assignment to $null (reproduced directly -- an empty
+    # [HashSet[string]]::new(...) returned from a tail-expression branch assigns $null every
+    # time), and a non-empty one silently degrades into a plain Object[] instead of staying a
+    # HashSet. A plain if/else statement assigning inside each branch avoids the pipeline
+    # capture entirely. HashSet fallback via New-Object, not [Type]::new(), for the same
+    # 7.6.2 quirk 100-CopilotAdoption.ps1's CopilotQualifyingSkus fallback avoids.
+    if ($null -ne $FreeSkuSet) {
+        $free = $FreeSkuSet
+    } else {
+        $free = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+    }
+    $paid = @($SkuList | Where-Object { $_ -and -not $free.Contains($_) })
+    $paidIdentity = @($paid | Where-Object { $identitySkus.Contains($_) })
+    return ($paid.Count -gt 0 -and $paidIdentity.Count -eq $paid.Count)
+}
+
 function Get-CopilotActiveApps {
     <#
     .SYNOPSIS
@@ -2720,6 +2775,7 @@ Export-ModuleMember -Function @(
     'Get-TeamsContinuityForSwap',
     'Get-AppsForBusinessScaNote',
     'Test-HasHumanTeamsSignal',
+    'Test-IdentityOnlyLicenseStack',
     'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',
     'Get-CombinedArbitrageSeats',

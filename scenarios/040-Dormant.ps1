@@ -124,7 +124,39 @@
         # (which fires in the truly-dormant path) can render section [3] too -- its all-zero
         # counters are informative there ("Workload activity (last 90d): 0 emails sent, ...").
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
-        $wlSummary = " Workload activity (last ${rpDays}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
+        # Task C10 (PR C, 2026-07-24, item 29): identity-class SKUs (Entra P1/P2, EMS, ITP
+        # -- Helpers.psm1 Test-IdentityOnlyLicenseStack, single source of truth extracted
+        # from 050-NoActivity's identical guard) grant no Exchange/Teams/OneDrive/SharePoint
+        # workload, so the "0 emails sent, 0 received, Teams 0, ..." line below just
+        # restates what the license already guarantees for a user with none of those
+        # services. Additionally gated on -not HasAnyActivity (not identity-only alone):
+        # Test-IdentityOnlyLicenseStack only inspects PAID SkuList entries, so a
+        # paid-identity-only stack can still show real measured activity via a co-held FREE
+        # workload-granting SKU (e.g. a viral Teams grant -- 165-ViralCleanup.ps1 exists
+        # precisely because this combination occurs in real tenants); without this guard the
+        # override could render "no M365 workloads to measure" in the interactive-activity
+        # branches below (STALE_SIGNIN, verdict-Automation), directly contradicting their
+        # own headline naming the detected activity. Deliberately a STATEMENT-form if/else
+        # for $freeSkuSet040, not a tail-expression assignment -- verified during this task
+        # that PowerShell 7.6.2 pipeline-enumerates a HashSet returned from an if/else tail
+        # expression (an empty one collapses to $null, a non-empty one silently degrades to
+        # Object[]); the statement form avoids that capture entirely.
+        if ($tenant -and $tenant.SkuData) {
+            $freeSkuSet040 = $tenant.SkuData.FreeSkuSet
+        } else {
+            $freeSkuSet040 = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+        }
+        $identityOnly040 = Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet040
+        if ($identityOnly040) {
+            $idNames040 = ($ctx.SkuList | Where-Object { $_ -and -not $freeSkuSet040.Contains($_) } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
+        } else {
+            $idNames040 = ''
+        }
+        if ($identityOnly040 -and -not $ctx.HasAnyActivity) {
+            $wlSummary = " Holds only identity licenses ($idNames040) -- no M365 workloads to measure."
+        } else {
+            $wlSummary = " Workload activity (last ${rpDays}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
+        }
         # $staleNiCite is the shared section [2] non-interactive citation used by the
         # verdict-Automation card family. Legitimately empty when no non-interactive sign-in
         # date is on record (plan-review fix #5) -- callers must not assume it is present.

@@ -597,6 +597,78 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario030) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
+
+    # Task C10 (PR C, 2026-07-24, item 29): "when a user only has an entra-id p1 we do not
+    # have to state the obvious like: emails sent = 0, teams 0 -- because that license does
+    # not carry those services." Identity-class licenses (Test-IdentityOnlyLicenseStack,
+    # Helpers.psm1, extracted from 050-NoActivity's identical guard) swap the zeros line for
+    # a sentence naming the license instead. Text-only -- 030 still reclaims an unused
+    # identity license on the sign-in basis (050's documented split), so Savings/Tier/
+    # Confidence must stay exactly what a mixed-stack holder would get.
+    Context 'Identity-only holder evidence sentence (Task C10)' {
+        It 'Genuinely-never-signed-in branch: identity-only holder gets the identity-only sentence, not the zeros line' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.HasAnyActivity = $false
+            $ctx.SkuList = @('AAD_PREMIUM')
+            $ctx.AnnualCost = 72.36; $ctx.MonthlyCost = 6.03
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030) -Context $ctx -TenantContext $script:tenant
+            $results.Count | Should -Be 1
+            $rec = $results[0]
+            $friendlyP1 = Resolve-SkuFriendlyName 'AAD_PREMIUM'
+            $rec.Text | Should -Match ([regex]::Escape("Holds only identity licenses ($friendlyP1) -- these carry no Exchange, Teams, OneDrive or SharePoint services, so no workload activity is expected."))
+            $rec.Text | Should -Not -Match '0 sent, 0 received'
+            $rec.Text | Should -Not -Match 'emails:'
+            # Money pins: 030 still books the full reclaim on the sign-in basis -- only the
+            # evidence sentence changes.
+            $rec.Savings | Should -Be $ctx.AnnualCost
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'Genuinely-never-signed-in branch: a mixed identity+productivity stack keeps the zeros line unchanged (regression)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.HasAnyActivity = $false
+            $ctx.SkuList = @('AAD_PREMIUM', 'STANDARDPACK')
+            $ctx.AnnualCost = 100.00; $ctx.MonthlyCost = 8.33
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030) -Context $ctx -TenantContext $script:tenant
+            $results.Count | Should -Be 1
+            $rec = $results[0]
+            $rec.Text | Should -Match ([regex]::Escape('Last 90d - emails: 0 sent, 0 received, Teams 0, OneDrive 0, SharePoint 0.'))
+            $rec.Text | Should -Not -Match 'Holds only identity licenses'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It '"Activity detected despite no sign-in" branch: an identity-only PAID stack does not suppress a real (partial) activity reading' {
+            # Contradiction guard: Test-IdentityOnlyLicenseStack only inspects PAID SkuList
+            # entries, so a stack that is identity-only BY PAID SKU can still show real
+            # measured activity via a co-held FREE workload-granting SKU (e.g. a viral
+            # Teams grant -- 165-ViralCleanup.ps1 exists precisely because this combination
+            # occurs in real tenants). The identity-only override must only replace the
+            # workload summary when HasAnyActivity is ALSO false, or this branch (entered
+            # only because real activity was measured) would render "no M365 workloads to
+            # measure" directly contradicting its own headline naming the detected activity.
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.SkuList = @('AAD_PREMIUM')
+            $ctx.EmailReceive = 50
+            $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Workload activity \(last 90d\)'
+            $rec.Text | Should -Not -Match 'Holds only identity licenses'
+        }
+    }
 }
 
 # ============================================================
@@ -1767,6 +1839,55 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $r.Text | Should -Not -Match 'release the license'
         # Old verbose wording must be gone
         $r.Text | Should -Not -Match 'SkuList contains only device-class licenses'
+    }
+
+    # Task C10 (PR C, 2026-07-24, item 29): same identity-only evidence-sentence swap as
+    # 030-NeverSignedIn (Test-IdentityOnlyLicenseStack, Helpers.psm1). Text-only -- 040
+    # still reclaims an unused identity license on the dormancy basis (050's documented
+    # split), so Savings/Tier/Confidence must stay exactly what a mixed-stack holder gets.
+    Context 'Identity-only holder evidence sentence (Task C10)' {
+        It 'Truly-dormant NI-recency AUTOMATION_ACCOUNT branch: identity-only holder gets the identity-only sentence, not the zeros line' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2025-03-27'
+            $ctx.IsAdmin = $false
+            $ctx.SkuList = @('AAD_PREMIUM')
+            $ctx.AnnualCost = 72.36
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $friendlyP1 = Resolve-SkuFriendlyName 'AAD_PREMIUM'
+            $rec.Text | Should -Match ([regex]::Escape("Holds only identity licenses ($friendlyP1) -- no M365 workloads to measure."))
+            $rec.Text | Should -Not -Match '0 emails sent, 0 received'
+            # Money pins: 040 still books the full reclaim on the dormancy basis -- only the
+            # evidence sentence changes. (Matches the pre-existing "matrix f" pin's
+            # Savings/Tier/Confidence for the same unqueried-verdict, non-admin shape.)
+            $rec.Savings | Should -Be $ctx.AnnualCost
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'Medium'
+        }
+
+        It 'STALE_SIGNIN branch: an identity-only PAID stack does not suppress a real (partial) activity reading' {
+            # Same contradiction guard as 030's twin test: $wlSummary is a single hoisted
+            # variable shared by the interactive-activity branches (this one) and the
+            # truly-dormant NI-recency sub-tag above -- the identity-only override must stay
+            # gated on -not HasAnyActivity so a co-held free workload-granting SKU (viral
+            # Teams grant) with genuine usage can't produce a self-contradictory card here.
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 45
+            $ctx.SkuList = @('AAD_PREMIUM')
+            $ctx.EmailSend = 1
+            $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+            $stale | Should -Not -BeNullOrEmpty
+            $stale.Text | Should -Match 'Workload activity \(last 90d\)'
+            $stale.Text | Should -Not -Match 'Holds only identity licenses'
+        }
     }
 }
 
@@ -5433,6 +5554,40 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
             $tenant = New-TestTenantContext
             $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
             ($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }) | Should -Not -BeNullOrEmpty -Because 'the paid productivity SKU is a real workload entitlement with zero measured use'
+        }
+
+        # Task C10 (PR C, 2026-07-24, item 29): 050's identity-only guard was rewired onto
+        # the new shared Helpers.psm1 Test-IdentityOnlyLicenseStack. These two cases pin the
+        # exact nuance the rewire had to preserve byte-identically: an identity SKU held
+        # ALONGSIDE a free SKU still counts as identity-only (the free SKU is excluded from
+        # the paid-SKU test either way), and a stack of ONLY free SKUs (no paid SKU at all,
+        # identity or otherwise) is covered by 050's own separate free-only fallback, which
+        # Test-IdentityOnlyLicenseStack deliberately does NOT cover on its own (it requires
+        # at least one paid identity SKU and returns false on an all-free/empty stack).
+        It 'Still skips a non-admin holding an identity SKU ALONGSIDE a free SKU (identity-plus-free-SKU case)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAdmin = $false
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.DaysSinceSignIn = 7; $ctx.LastSignIn = '2025-03-24'
+            $ctx.SkuList = @('AAD_PREMIUM', 'FLOW_FREE'); $ctx.AnnualCost = 72.36; $ctx.MonthlyCost = 6.03
+            $ctx.HasCpcEnterprise = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $results.Count | Should -Be 0 -Because 'FLOW_FREE is a free SKU and must be excluded from the paid-SKU test either way, leaving Entra ID P1 as the sole paid (identity-class) SKU'
+        }
+
+        It 'Still skips a non-admin holding ONLY free SKUs (no paid SKU at all -- 050''s own free-only fallback, not the helper)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAdmin = $false
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.DaysSinceSignIn = 7; $ctx.LastSignIn = '2025-03-24'
+            $ctx.SkuList = @('FLOW_FREE'); $ctx.AnnualCost = 0; $ctx.MonthlyCost = 0
+            $ctx.HasCpcEnterprise = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $results.Count | Should -Be 0 -Because 'a stack with no paid SKU at all has no paid workload-bearing license either -- Test-IdentityOnlyLicenseStack returns false here (no paid identity SKU to name), so 050 must still skip via its own free-only fallback'
         }
     }
 }

@@ -110,6 +110,30 @@
         # the absence of direct human-interaction evidence (see Test-HasHumanTeamsSignal).
         $hasHumanTeamsSignal = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
 
+        # Task C10 (PR C, 2026-07-24, item 29): identity-class SKUs (Entra P1/P2, EMS, ITP
+        # -- Helpers.psm1 Test-IdentityOnlyLicenseStack, single source of truth extracted
+        # from 050-NoActivity's identical guard) grant no Exchange/Teams/OneDrive/SharePoint
+        # workload, so a "0 sent, 0 received, Teams 0, ..." activity line just restates what
+        # the license already guarantees. Computed once here (identity-ness depends only on
+        # ctx.SkuList/tenant SkuData, not on which branch below fires) and consumed by both
+        # the "activity detected" branch's $wlSummary and the "genuinely never signed in"
+        # branch's $activityLine. Deliberately a STATEMENT-form if/else for $freeSkuSet030,
+        # not a tail-expression assignment -- verified during this task that PowerShell
+        # 7.6.2 pipeline-enumerates a HashSet returned from an if/else tail expression (an
+        # empty one collapses to $null, a non-empty one silently degrades to Object[]); the
+        # statement form avoids that capture entirely.
+        if ($tenant -and $tenant.SkuData) {
+            $freeSkuSet030 = $tenant.SkuData.FreeSkuSet
+        } else {
+            $freeSkuSet030 = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+        }
+        $identityOnly030 = Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet030
+        if ($identityOnly030) {
+            $idNames030 = ($ctx.SkuList | Where-Object { $_ -and -not $freeSkuSet030.Contains($_) } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
+        } else {
+            $idNames030 = ''
+        }
+
         # -- Shared-mailbox-candidate shape (2026-07-16, real-tenant "Apple ID" finding) --
         # A never-signed-in account whose ONLY activity is receiving mail (0 sent, N
         # received, zero Teams/OneDrive/SharePoint, no app usage) behaves like a
@@ -238,8 +262,20 @@
             # explicitly, since it can be the ONLY activity signal an account has.
             if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityDetails.Add("organized Teams meetings") }
             $activityStr = $activityDetails -join ', '
-            # Full workload summary for consultant reference
-            $wlSummary = " Workload activity (last ${rpd}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
+            # Full workload summary for consultant reference. Task C10: the identity-only
+            # override is additionally gated on -not HasAnyActivity (not identity-only
+            # alone) -- Test-IdentityOnlyLicenseStack only inspects PAID SkuList entries, so
+            # a paid-identity-only stack can still show real measured activity via a
+            # co-held FREE workload-granting SKU (e.g. a viral Teams grant --
+            # 165-ViralCleanup.ps1 exists precisely because this combination occurs in real
+            # tenants). This branch is entered ONLY because real activity was detected, so
+            # without this guard the override could render "no M365 workloads to measure"
+            # directly contradicting its own headline naming the detected activity.
+            if ($identityOnly030 -and -not $ctx.HasAnyActivity) {
+                $wlSummary = " Holds only identity licenses ($idNames030) -- no M365 workloads to measure."
+            } else {
+                $wlSummary = " Workload activity (last ${rpd}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
+            }
 
             # Receive-only shape + blockers ($isReceiveOnlyShape, $rcvArchiveBlocked,
             # $rcvOversize) are computed once, above, before the verdict-Automation branch --
@@ -374,7 +410,14 @@
             # 0 because the source reports were never loaded, NOT because there's no activity.
             # Emitting "0 sent, 0 received, Teams 0..." in that case would be misleading.
             $hasActivityData = $tenant -and $tenant.ContainsKey('AvailableData') -and ($tenant.AvailableData -contains 'ActivityData')
-            $activityLine = if ($hasActivityData) {
+            # Task C10: identity-only takes precedence over both other states -- it is
+            # derived purely from ctx.SkuList/tenant SkuData (not from whether the activity
+            # reports loaded), and this branch is only reached when NO activity signal fired
+            # the "activity detected" branch above, so the license-carries-no-workload
+            # premise holds regardless of $hasActivityData.
+            $activityLine = if ($identityOnly030) {
+                "Holds only identity licenses ($idNames030) -- these carry no Exchange, Teams, OneDrive or SharePoint services, so no workload activity is expected."
+            } elseif ($hasActivityData) {
                 "Last ${rpd}d - emails: $([int]$ctx.EmailSend) sent, $([int]$ctx.EmailReceive) received, Teams $([int]$ctx.TeamsTotal), OneDrive $([int]$ctx.ODTotal), SharePoint $([int]$ctx.SPTotal)."
             } else {
                 "No interactive sign-in on record (workload activity reports not loaded -- counts unavailable)."

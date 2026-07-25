@@ -3317,3 +3317,21 @@ Describe 'Get-UnlicensedOneDriveRetentionFact' {
         $wordCount | Should -BeLessOrEqual 50 -Because "word count was $wordCount"
     }
 }
+
+Describe 'Test-IdentityOnlyLicenseStack (Task C10, PR C item 29 -- extracted from 050-NoActivity''s identity-only guard)' {
+    It 'true when every paid SKU is identity-class' {
+        (Test-IdentityOnlyLicenseStack -SkuList @('AAD_PREMIUM','FLOW_FREE') -FreeSkuSet ([System.Collections.Generic.HashSet[string]]::new([string[]]@('FLOW_FREE'),[StringComparer]::OrdinalIgnoreCase))) | Should -BeTrue
+    }
+    It 'false when any paid non-identity SKU is held' {
+        (Test-IdentityOnlyLicenseStack -SkuList @('AAD_PREMIUM','STANDARDPACK') -FreeSkuSet ([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase))) | Should -BeFalse
+    }
+    It 'false for an empty/free-only stack (no paid identity license to speak about)' {
+        (Test-IdentityOnlyLicenseStack -SkuList @('FLOW_FREE') -FreeSkuSet ([System.Collections.Generic.HashSet[string]]::new([string[]]@('FLOW_FREE'),[StringComparer]::OrdinalIgnoreCase))) | Should -BeFalse
+    }
+    It 'true for a single standalone identity SKU with no FreeSkuSet supplied (null-tolerant)' {
+        (Test-IdentityOnlyLicenseStack -SkuList @('AAD_PREMIUM_P2') -FreeSkuSet $null) | Should -BeTrue
+    }
+    It 'false for a completely empty SkuList' {
+        (Test-IdentityOnlyLicenseStack -SkuList @() -FreeSkuSet ([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase))) | Should -BeFalse
+    }
+}
