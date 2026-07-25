@@ -1389,12 +1389,16 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 .savings-cell{font-family:'JetBrains Mono',monospace;font-weight:600;border-radius:4px;padding:3px 8px;display:inline-block;font-size:12px}
 .compcost-cell{font-family:'JetBrains Mono',monospace;font-weight:600;border-radius:4px;padding:3px 8px;display:inline-block;font-size:12px;background:var(--p-peach);color:#0a1628}
 .cat-badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:500;background:var(--purple-dim);color:#d0d0e8}
-/* Assessment confidence chip -- Review is deliberately the quietest of the three (dashed
-   outline, no solid fill) so a hedged finding never reads as settled as High/Medium. */
-.conf-chip{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:10px;font-size:10px;letter-spacing:.4px;text-transform:uppercase}
-.conf-high{background:rgba(61,218,215,.15);color:var(--p-teal)}
-.conf-medium{background:rgba(91,137,182,.18);color:#5b89b6}
-.conf-review{background:var(--overlay-soft);color:var(--text-dim);border:1px dashed var(--navy-border)}
+/* Assessment confidence chip -- deliberately OUTLINE-ONLY (transparent/near-transparent
+   fill, visible border, 4px near-square corners) so it can never be mistaken for a tag
+   bubble (renderTags/renderCatBadge: solid tinted fill, fully-rounded 20px pill, no
+   border). Prominence steps down High > Medium > Review through border weight and text
+   weight; Review is deliberately the quietest of the three (dashed, no crisp border, its
+   own neutral wash) so a hedged finding never reads as settled as High/Medium. */
+.conf-chip{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:4px;font-size:10px;letter-spacing:.4px;text-transform:uppercase;background:transparent}
+.conf-high{border:2px solid var(--p-teal);color:var(--p-teal);font-weight:700}
+.conf-medium{border:1px solid #5b89b6;color:#5b89b6;font-weight:600}
+.conf-review{background:var(--overlay-soft);color:var(--text-dim);border:1px dashed var(--navy-border);font-weight:500}
 /* SKU bars */
 .sku-row{display:flex;align-items:center;gap:12px;margin-bottom:10px}
 .sku-name{width:220px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0;color:var(--text-secondary)}

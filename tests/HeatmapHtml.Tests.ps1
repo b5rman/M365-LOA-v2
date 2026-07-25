@@ -2040,3 +2040,72 @@ Describe 'M365-Heatmap.ps1 -- Confidence chip on the user card (task B3)' {
         ($users | Where-Object { $_.UPN -eq 'noconf@c.com' }).Conf | Should -BeNullOrEmpty
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- Confidence chip reads as an outline, never a tag bubble (fix wave 1)' {
+    BeforeAll {
+        $script:heatmapSrcB3Fix = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+
+        function script:Get-CssRuleBody([string]$Selector) {
+            $m = [regex]::Match($script:heatmapSrcB3Fix, [regex]::Escape($Selector) + '\{([^}]*)\}')
+            $m.Success | Should -BeTrue -Because "the CSS selector '$Selector' must exist as its own rule"
+            return $m.Groups[1].Value
+        }
+    }
+
+    It 'Tag bubbles (renderTags) are a fully-rounded, solid-filled pill with no border -- the shape confidence chips must never match' {
+        # This pins the actual tag-bubble treatment so the divergence asserted below is
+        # measured against reality, not an assumption.
+        $script:heatmapSrcB3Fix | Should -Match "renderTags\._colorCache\[t\][\s\S]{0,400}border-radius:20px"
+    }
+
+    It 'The conf-chip base rule uses a small, non-pill border-radius distinct from the tag bubble''s 20px full round' {
+        $body = Get-CssRuleBody '.conf-chip'
+        $body | Should -Not -Match 'border-radius:\s*20px'
+        $body | Should -Match 'border-radius:\s*4px'
+    }
+
+    It 'The conf-chip base rule defaults to a transparent fill, so only an explicit border can ever read as the chip' {
+        $body = Get-CssRuleBody '.conf-chip'
+        $body | Should -Match 'background:\s*transparent'
+    }
+
+    It 'conf-high is outline-only -- a visible border and no solid tinted background fill' {
+        $body = Get-CssRuleBody '.conf-high'
+        $body | Should -Match 'border:\s*\S*\s*solid'
+        $body | Should -Not -Match 'background:\s*rgba\('
+    }
+
+    It 'conf-medium is outline-only -- a visible border and no solid tinted background fill' {
+        $body = Get-CssRuleBody '.conf-medium'
+        $body | Should -Match 'border:\s*\S*\s*solid'
+        $body | Should -Not -Match 'background:\s*rgba\('
+    }
+
+    It 'Neither conf-high nor conf-medium reuses a tag bubble''s exact fill colour as a background (teal/steel palette entries)' {
+        $high = Get-CssRuleBody '.conf-high'
+        $medium = Get-CssRuleBody '.conf-medium'
+        foreach ($body in @($high, $medium)) {
+            $body | Should -Not -Match 'background:\s*rgba\(61,\s*218,\s*215'
+            $body | Should -Not -Match 'background:\s*rgba\(91,\s*137,\s*182'
+        }
+    }
+
+    It 'Prominence ordering is visible structurally: High''s border is thicker (heavier) than Medium''s' {
+        $high = Get-CssRuleBody '.conf-high'
+        $medium = Get-CssRuleBody '.conf-medium'
+        $highMatch = [regex]::Match($high, 'border:\s*(\d+(?:\.\d+)?)px\s+solid')
+        $medMatch = [regex]::Match($medium, 'border:\s*(\d+(?:\.\d+)?)px\s+solid')
+        $highMatch.Success | Should -BeTrue -Because 'conf-high must declare a solid border width'
+        $medMatch.Success | Should -BeTrue -Because 'conf-medium must declare a solid border width'
+        [double]$highMatch.Groups[1].Value | Should -BeGreaterThan ([double]$medMatch.Groups[1].Value)
+    }
+
+    It 'conf-review keeps its dashed, no-crisp-border treatment as the quietest of the three' {
+        $body = Get-CssRuleBody '.conf-review'
+        $body | Should -Match 'border:\s*1px\s+dashed\s+var\(--navy-border\)'
+    }
+
+    It 'conf-review''s original, already-approved fill token is preserved byte-for-byte (no regression to the dark-theme literal or the light-theme ink-tint fix)' {
+        $script:heatmapSrcB3Fix | Should -Match ([regex]::Escape('background:var(--overlay-soft);color:var(--text-dim);border:1px dashed var(--navy-border)'))
+    }
+}
