@@ -25121,3 +25121,201 @@ Describe 'Task C5 -- 040-Dormant retention note drops the irrelevant April-2020 
         }
     }
 }
+
+# ============================================================
+# Task C7 (2026-07-25): 271-NeverActivated -- the closing proposed a bare "E1 or
+# Business Basic" (ambiguous -- STANDARDPACK is "Office 365 E1", there is no
+# "Microsoft 365 E1" product) with no price, and duplicated advice already given
+# by a sibling scenario that named and priced a concrete downgrade target on the
+# same user's card. Fix: resolve both target names/prices through the single
+# source of truth (never hand-written), price-guard each label independently
+# (never a false EUR 0.00), and defer the closing -- not the evidence half -- to
+# an already-priced prior downgrade. The defer is SAVINGS-AWARE: a hedged
+# (Savings=0) prior must not suppress the still-useful generic option list
+# (Test-SkuClaimedByPrior is not the right idiom here -- this is a TAG-presence
+# defer keyed to "did another scenario already price A target", not a SKU-claim
+# check keyed to one specific SKU).
+# ============================================================
+Describe 'Task C7 -- 271-NeverActivated resolved-name closing, price guard, prior-target deference' {
+    BeforeAll {
+        $script:c7s271     = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+        $script:c7s145     = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $script:c7s190     = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        $script:c7Tenant   = New-TestTenantContext
+        $script:c7E1Name   = Resolve-SkuFriendlyName 'STANDARDPACK'
+        $script:c7BasicName = Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS'
+    }
+
+    function script:New-C7BaseCtx {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.ActivatedPlatforms = ''
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-40).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $ctx.IsDormant = $false
+        return $ctx
+    }
+
+    function script:New-C7StubRec ([string]$Tag, [decimal]$Savings) {
+        $r = [Recommendation]::new()
+        $r.Tag = $Tag; $r.Text = 'stub'; $r.Tier = 2; $r.Confidence = 'Medium'; $r.Savings = $Savings
+        return $r
+    }
+
+    Context 'Sanity -- resolved names match the Learn-verified products (STANDARDPACK has no "Microsoft 365 E1" spelling)' {
+        It 'STANDARDPACK resolves to "Office 365 E1" and O365_BUSINESS_ESSENTIALS to "Microsoft 365 Business Basic"' {
+            $script:c7E1Name    | Should -Be 'Office 365 E1'
+            $script:c7BasicName | Should -Be 'Microsoft 365 Business Basic'
+        }
+    }
+
+    Context 'b) No prior target -- closing names resolved products with live prices, never the bare ambiguous form' {
+        It 'tradeoffs.Count -eq 0 branch: resolved names + live prices, generic closing intact, Savings stays 0' {
+            $ctx = New-C7BaseCtx
+            $results = Invoke-Scenarios -Scenarios @($script:c7s271) -Context $ctx -TenantContext $script:c7Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape($script:c7E1Name))
+            $rec.Text | Should -Match ([regex]::Escape($script:c7BasicName))
+            $e1Price = (Get-SkuMonthlyPrice 'STANDARDPACK').ToString('N2')
+            $bbPrice = (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS').ToString('N2')
+            $rec.Text | Should -Match ([regex]::Escape("$([char]0x20AC)$e1Price/mo"))
+            $rec.Text | Should -Match ([regex]::Escape("$([char]0x20AC)$bbPrice/mo"))
+            $rec.Text | Should -Not -Match 'candidate: E1 or Business Basic'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'tradeoffs.Count -gt 0 branch (oversized mailbox): resolved names + prices, trade-off list intact, boundary clean, Savings stays 0' {
+            $ctx = New-C7BaseCtx
+            $ctx.MailboxSizeMB = 60000
+            $results = Invoke-Scenarios -Scenarios @($script:c7s271) -Context $ctx -TenantContext $script:c7Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape($script:c7E1Name))
+            $rec.Text | Should -Match ([regex]::Escape($script:c7BasicName))
+            $rec.Text | Should -Match 'Trade-offs vs\. that class of target:'
+            $rec.Text | Should -Not -Match 'candidates?: E1 or Business Basic'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+        }
+    }
+
+    Context 'Price guard -- an unpriced target omits its parenthetical, never renders a false EUR 0.00' {
+        It 'STANDARDPACK unpriced: the E1 label has no parenthetical while Basic still shows its real price' {
+            $originalE1 = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+            try {
+                $script:minimalSkuData.MonthlyPrices['STANDARDPACK'] = 0
+                $ctx = New-C7BaseCtx
+                $results = Invoke-Scenarios -Scenarios @($script:c7s271) -Context $ctx -TenantContext $script:c7Tenant
+                $rec = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+                $rec | Should -Not -BeNullOrEmpty
+                $rec.Text | Should -Match ([regex]::Escape($script:c7E1Name))
+                $rec.Text | Should -Not -Match ([regex]::Escape("$($script:c7E1Name) ("))
+                $bbPrice = (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS').ToString('N2')
+                $rec.Text | Should -Match ([regex]::Escape("$($script:c7BasicName) ($([char]0x20AC)$bbPrice/mo)"))
+                $rec.Text | Should -Not -Match '\.\.'
+                $rec.Savings | Should -Be 0
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['STANDARDPACK'] = $originalE1
+            }
+        }
+
+        It 'Both targets unpriced: both labels stay bare, never a EUR 0.00 anywhere in the closing' {
+            $originalE1 = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+            $originalBasic = $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS']
+            try {
+                $script:minimalSkuData.MonthlyPrices['STANDARDPACK'] = 0
+                $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS'] = 0
+                $ctx = New-C7BaseCtx
+                $results = Invoke-Scenarios -Scenarios @($script:c7s271) -Context $ctx -TenantContext $script:c7Tenant
+                $rec = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+                $rec | Should -Not -BeNullOrEmpty
+                $rec.Text | Should -Match ([regex]::Escape($script:c7E1Name))
+                $rec.Text | Should -Match ([regex]::Escape($script:c7BasicName))
+                $rec.Text | Should -Not -Match ([regex]::Escape("$([char]0x20AC)0"))
+                $rec.Text | Should -Not -Match '\.\.'
+                $rec.Savings | Should -Be 0
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['STANDARDPACK'] = $originalE1
+                $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS'] = $originalBasic
+            }
+        }
+    }
+
+    Context 'a) Gate logic -- isolated priorResults fixtures (direct .Evaluate call, no engine dependency)' {
+        It 'a) savings-bearing BIZ_DOWNGRADE prior: closing defers, never the old ambiguous phrase, Savings stays 0' {
+            $ctx = New-C7BaseCtx
+            $result = & $script:c7s271.Evaluate $ctx @{ 'BIZ_DOWNGRADE' = @( (New-C7StubRec 'BIZ_DOWNGRADE' 76.44) ) } $script:c7Tenant
+            $rec = if ($result -is [array]) { $result[0] } else { $result }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'assessed separately on this user'
+            $rec.Text | Should -Not -Match 'Right-size candidate: E1 or Business Basic'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'savings-aware: a Savings=0 (hedged) BIZ_DOWNGRADE prior does NOT suppress the generic closing' {
+            $ctx = New-C7BaseCtx
+            $result = & $script:c7s271.Evaluate $ctx @{ 'BIZ_DOWNGRADE' = @( (New-C7StubRec 'BIZ_DOWNGRADE' 0) ) } $script:c7Tenant
+            $rec = if ($result -is [array]) { $result[0] } else { $result }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'assessed separately on this user'
+            $rec.Text | Should -Match ([regex]::Escape($script:c7E1Name))
+            $rec.Text | Should -Match ([regex]::Escape($script:c7BasicName))
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'the gate fires for every savings-bearing tag in the prior-target list' {
+            foreach ($tag in @('BIZ_DOWNGRADE','E3_TO_E1','FRONTLINE_DOWNGRADE','E1_TO_BASIC','E3_TO_BP','EXO_ONLY_DOWNGRADE')) {
+                $ctx = New-C7BaseCtx
+                $result = & $script:c7s271.Evaluate $ctx @{ $tag = @( (New-C7StubRec $tag 50) ) } $script:c7Tenant
+                $rec = if ($result -is [array]) { $result[0] } else { $result }
+                $rec | Should -Not -BeNullOrEmpty -Because "tag $tag must still let 271 fire (the evidence half survives)"
+                $rec.Text | Should -Match 'assessed separately on this user' -Because "tag $tag should trip the prior-target gate"
+                $rec.Savings | Should -Be 0
+            }
+        }
+    }
+
+    Context 'c) Chain tests -- real engine order, real emission, no fabricated priorResults' {
+        It 'positive: 145 (Priority 145) fires a savings-bearing BIZ_DOWNGRADE and 271 (Priority 271) defers to it end-to-end' {
+            $ctx = New-C7BaseCtx
+            $ctx.SkuList = @('M365_BUSINESS_STANDARD')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:c7s145, $script:c7s271) -Context $ctx -TenantContext $script:c7Tenant
+            $biz = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' } | Select-Object -First 1
+            $biz | Should -Not -BeNullOrEmpty -Because 'the chain test is vacuous if 145 did not actually fire a savings-bearing rec'
+            $biz.Savings | Should -BeGreaterThan 0
+            $na = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+            $na | Should -Not -BeNullOrEmpty -Because '271 must still surface its own evidence, not be silently dropped'
+            $na.Text | Should -Match 'No desktop Office activations on any tracked platform'
+            $na.Text | Should -Match 'assessed separately on this user'
+            $na.Text | Should -Not -Match ([regex]::Escape($script:c7E1Name))
+            $na.Text | Should -Not -Match ([regex]::Escape($script:c7BasicName))
+            $na.Text | Should -Not -Match '\.\.'
+            $na.Savings | Should -Be 0
+        }
+
+        It 'negative control: 190 fires E3_TO_E1 with Savings=0 (EXO unverified) and 271 does NOT defer -- a hedged prior never suppresses the generic list' {
+            $tenant = $script:c7Tenant.Clone()
+            $tenant.ExoConnected = $false
+            $ctx = New-C7BaseCtx
+            $ctx.SkuList = @('ENTERPRISEPACK')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.MailboxSizeMB = 1000
+            $results = Invoke-Scenarios -Scenarios @($script:c7s190, $script:c7s271) -Context $ctx -TenantContext $tenant
+            $e3e1 = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $e3e1 | Should -Not -BeNullOrEmpty -Because 'the negative control is vacuous if 190 did not actually fire E3_TO_E1'
+            $e3e1.Savings | Should -Be 0 -Because 'EXO-unverified must hedge to Savings=0, which is what exercises the savings-aware gate'
+            $na = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+            $na | Should -Not -BeNullOrEmpty
+            $na.Text | Should -Not -Match 'assessed separately on this user'
+            $na.Text | Should -Match ([regex]::Escape($script:c7E1Name))
+            $na.Text | Should -Match ([regex]::Escape($script:c7BasicName))
+            $na.Text | Should -Not -Match '\.\.'
+            $na.Savings | Should -Be 0
+        }
+    }
+}
