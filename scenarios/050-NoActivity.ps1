@@ -384,7 +384,7 @@
                 # a >10 GB mailbox or >50 GB OneDrive, so real mailbox/OD evidence always exists.
                 $coldNoteEligible = (-not $exoDataVerified050 -and (Test-HasMailboxEvidence -Ctx $ctx))
                 $coldNoteSuffix = if ($coldNoteEligible) {
-                    " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account. Confirm no hold applies before removing the license."
+                    " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account -- confirm no hold applies before removing the license."
                 } else { "" }
                 $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license.$coldNoteSuffix"
                 $rec2.Confidence = if ($coldNoteEligible) { 'Review' } else { 'High' }
