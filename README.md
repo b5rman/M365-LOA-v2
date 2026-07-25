@@ -638,10 +638,13 @@ actually produces it, rather than borrowed from a co-fired finding on the same u
   is unchanged, and its explanatory sub-line now reconciles to it exactly.
 - **Customer workbook (Excel) follows the same rule.** The same hygiene/compliance
   categories now leave the savings cell blank in the Assessments pivot instead of
-  inheriting a figure -- which also recovered a real Suite Inversion savings figure
-  (roughly 86/yr on a generated workbook) that a per-group classification had
-  previously hidden. The Dormant tab also no longer lists users who are workload-active
-  despite carrying a stale sign-in record.
+  inheriting a figure. A single category can also mix rows that earn savings with rows
+  that don't -- the pivot now classifies each row on its own instead of the whole
+  category at once, so a mixed category's total reflects only what its own
+  savings-earning rows contribute (on a generated workbook, the Suite Inversion row now
+  shows roughly 86/yr, its own genuinely-earned share, rather than the unfiltered total
+  of every row sharing that category). The Dormant tab also no longer lists users who
+  are workload-active despite carrying a stale sign-in record.
 - **Plain-text summary reconciles exactly.** A new "Other savings" line accounts for
   the remainder so the visible lines always sum to the headline figure, and the
   add-on shelfware row now names Audio Conferencing specifically instead of a
@@ -657,9 +660,13 @@ actually produces it, rather than borrowed from a co-fired finding on the same u
 
 Verified with the full automated test suite green and all five deliverables (dashboard,
 customer workbook, Word assessment report, remediation plan, remediation proposal)
-regenerated and inspected against reference report data. The savings-aware
-remediation grouping depends on the new savings-breakdown column, so it will first
-be visible on a freshly generated report rather than one produced before this update.
+regenerated from reference report data. Most of the changes above were directly
+inspected in that regenerated output; three could not be, and will only be observable
+on a freshly generated report: the savings-aware remediation grouping (depends on the
+new savings-breakdown column), the plain-text summary's "Other savings" reconciliation
+line, and the Word report's own reconciliation line. The latter two are sourced from
+the plain-text summary, which is produced only during a live, connected audit run --
+not by any of the standalone tools used to regenerate the other deliverables here.
 
 ### v0.9.78 -- Assessment-quality bundle (report window, retention cost, automation evidence, Audio Conferencing, Frontline, advisory bullet)
 

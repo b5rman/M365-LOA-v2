@@ -481,7 +481,15 @@ Close-ExcelPackage $pkg
 # ══════════════════════════════════════════════════════════════════════════════
 if ($tabRebuildData.Count -gt 0) {
     # Import User Report data as PSObjects (headers already renamed in Pass 1)
-    $allUsers = @(Import-Excel -Path $customerXlsx -WorksheetName 'User Report')
+    # FIX 1 (whole-branch review): column 98 'Savings Breakdown' carries RAW per-assessment
+    # figures -- pre-cap, pre-Tier-1-supersede -- that do not reconcile with 'Estimated
+    # Annual Savings (EUR)' shown next to it. ExcelWriter.psm1 already excludes it from its
+    # own "User Report"/category-tab exports, but a legacy or externally-produced source
+    # workbook could still carry it there -- exclude it again on this independent rebuild,
+    # same belt-and-braces reasoning as the DR-008 sanitizer re-applied at this call site
+    # below (a value could still start with '=' even after ExcelWriter.psm1's own fix).
+    # Select-Object -ExcludeProperty on an absent property is a documented no-op, not a throw.
+    $allUsers = @(Import-Excel -Path $customerXlsx -WorksheetName 'User Report' | Select-Object -ExcludeProperty 'Savings Breakdown')
 
     foreach ($tabName in $tabRebuildData.Keys) {
         $info = $tabRebuildData[$tabName]

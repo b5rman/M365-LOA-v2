@@ -637,6 +637,75 @@ Describe 'Assessments pivot blanks money for non-savings-route categories (PR A 
     }
 }
 
+Describe 'Savings Breakdown column excluded from the customer workbook (FIX 1, whole-branch review)' -Skip:(-not $script:hasImportExcel) {
+    # Column 98 'Savings Breakdown' (OutputWriter.psm1) carries RAW per-assessment TAG=amount
+    # figures -- pre-cap, pre-Tier-1-supersede -- so it does not reconcile with 'Estimated
+    # Annual Savings (EUR)' displayed next to it. Reproduces the exact concrete failure named
+    # in the review: a DORMANT (Tier 1, 104.40) + INACTIVE_ADDON (Tier 2, 27.72) user shows
+    # 'Estimated Annual Savings (EUR)' = 104.40 (Tier-1 MAX-supersede -- OutputWriter.psm1
+    # :126-129, a full removal REPLACES a co-fired Tier-2 delta, never adds to it) while the
+    # raw breakdown sums to 132.12 -- the exact divergence this column must not surface next
+    # to in a customer-facing workbook.
+    BeforeAll {
+        $ctx = New-MinimalUserContext -UPN 'dual@contoso.com' -AnnualCost 200.00 -MonthlyCost 16.67
+
+        $recDormant = [Recommendation]::new()
+        $recDormant.Tag = 'DORMANT'
+        $recDormant.Text = 'DORMANT - no sign-in beyond threshold'
+        $recDormant.Category = 'Dormant'
+        $recDormant.Savings = 104.40
+        $recDormant.Tier = 1
+        $recDormant.Priority = 40
+        $recDormant.Confidence = 'High'
+
+        $recAddon = [Recommendation]::new()
+        $recAddon.Tag = 'INACTIVE_ADDON'
+        $recAddon.Text = 'INACTIVE_ADDON - Visio unused'
+        $recAddon.Category = 'Shelfware'
+        $recAddon.Savings = 27.72
+        $recAddon.Tier = 2
+        $recAddon.Priority = 95
+        $recAddon.Confidence = 'High'
+
+        # This is the SAME row object OutputWriter.psm1's Build-UserRow contributes to the
+        # per-user CSV (Export-LicenseOptimizationCsv streams these exact objects) -- asserting
+        # against it directly is equivalent to asserting against the CSV, without needing a
+        # separate CSV round-trip.
+        $script:userRow = Build-UserRow -Context $ctx -Recommendations @($recDormant, $recAddon) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 200; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 104.40; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-savings-breakdown-excluded-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $script:xlOut = Export-LicenseOptimizationXlsx -UserRows @($script:userRow) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260725_000010'
+    }
+
+    It 'The per-user CSV row (Build-UserRow''s own output) still carries the raw, non-reconciling breakdown' {
+        $script:userRow.PSObject.Properties.Name | Should -Contain 'Savings Breakdown'
+        $script:userRow.'Savings Breakdown' | Should -Be 'DORMANT=104.40;INACTIVE_ADDON=27.72'
+        $script:userRow.'Estimated Annual Savings (EUR)' | Should -Be 104.40 -Because 'Tier-1 supersede -- the displayed figure does not sum the breakdown (132.12)'
+    }
+
+    It 'Is absent from the User Report sheet, without disturbing any other column' {
+        $pkg = Open-ExcelPackage -Path $script:xlOut
+        $ws = $pkg.Workbook.Worksheets['User Report']
+        $headers = 1..$ws.Dimension.End.Column | ForEach-Object { $ws.Cells[1, $_].Text }
+        $headers | Should -Not -Contain 'Savings Breakdown'
+        $headers | Should -Contain 'Estimated Annual Savings (EUR)'
+        $headers | Should -Contain 'DLP User Scope' -Because 'the column immediately before it in OutputWriter.psm1 must be unaffected'
+        $pkg.Dispose()
+    }
+
+    It 'Is absent from a rebuilt category tab (Dormant)' {
+        $rows = @(Import-Excel -Path $script:xlOut -WorksheetName 'Dormant')
+        $rows | Should -Not -BeNullOrEmpty
+        $rows[0].PSObject.Properties.Name | Should -Not -Contain 'Savings Breakdown'
+    }
+}
+
 Describe 'First-tag derivation KEEP-IN-SYNC drift-guard (Fix wave 2)' {
     <#
     modules/ExcelWriter.psm1's Assessments-pivot first-tag read (~:434-456) and

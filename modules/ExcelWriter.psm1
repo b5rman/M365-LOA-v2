@@ -134,6 +134,18 @@ function Export-LicenseOptimizationXlsx {
     # below) to decide whether a category's primary tag books real money of its own.
     $_routeMap = (Get-LoaTagDisplay).RouteMap
 
+    # FIX 1 (whole-branch review): column 98 'Savings Breakdown' (OutputWriter.psm1) carries
+    # RAW per-assessment TAG=amount figures -- pre-cap (OutputWriter.psm1:142) and pre-Tier-1
+    # supersede (a Tier-1 full removal REPLACES, never adds to, a co-fired Tier-2 delta) -- so
+    # it does not reconcile with 'Estimated Annual Savings (EUR)' displayed right next to it
+    # in this customer-facing workbook (e.g. DORMANT=104.40;INACTIVE_ADDON=27.72 sums to
+    # 132.12 next to a displayed 104.40). It stays in the per-user CSV, where
+    # RemediationEngine.psm1 is its intended consumer, but is excluded from every
+    # Export-Excel row-object site below that exports $UserRows wholesale (the "User Report"
+    # sheet and the category tabs) -- Select-Object -ExcludeProperty on an absent property is
+    # a documented no-op, not a throw, and preserves every other column's order.
+    $xlsxUserRows = @($UserRows | Select-Object -ExcludeProperty 'Savings Breakdown')
+
     $xlFile = Join-Path $OutputFolder "M365_LicenseOptimization_$Timestamp.xlsx"
     Write-Host "[INFO] Output XLSX: $([System.IO.Path]::GetFileName($xlFile))" -ForegroundColor Cyan
 
@@ -146,7 +158,8 @@ function Export-LicenseOptimizationXlsx {
     Write-Host "[3/9] Building User Report sheet..." -ForegroundColor Cyan
     # ConvertTo-XlsxSafeRows (DR-008): neutralizes a leading-'=' string property before
     # Export-Excel's row-object path can store it as a live formula (Helpers.psm1).
-    (ConvertTo-XlsxSafeRows -Rows $UserRows) | Export-Excel -Path $xlFile -WorksheetName "User Report" `
+    # $xlsxUserRows (FIX 1 above), not raw $UserRows -- excludes 'Savings Breakdown'.
+    (ConvertTo-XlsxSafeRows -Rows $xlsxUserRows) | Export-Excel -Path $xlFile -WorksheetName "User Report" `
         -TableName "UserReport" -TableStyle Medium6 `
         -FreezeTopRow -AutoFilter -AutoSize -PassThru | ForEach-Object {
         $ws = $_.Workbook.Worksheets["User Report"]
@@ -236,7 +249,9 @@ function Export-LicenseOptimizationXlsx {
     )
 
     foreach ($catTab in $categoryTabs) {
-        $filtered = @($UserRows | Where-Object {
+        # $xlsxUserRows (FIX 1 above), not raw $UserRows -- these category tabs also export
+        # the full row shape, so they need the same 'Savings Breakdown' exclusion.
+        $filtered = @($xlsxUserRows | Where-Object {
             $cat = $_.'Assessment Category'
             if ($catTab.ContainsKey('CategoryMatch')) { $cat -match $catTab.CategoryMatch }
             else { $cat -eq $catTab.Category }
@@ -456,8 +471,24 @@ function Export-LicenseOptimizationXlsx {
                 $firstTag = "$($rawAllTags -split '\s*;\s*' | Where-Object { $_ } | Select-Object -First 1)".Trim()
                 # A tag absent from RouteMap (never expected once TagDisplay.Tests.ps1's
                 # lockstep guard is honored, but not this module's contract to enforce), or a
-                # missing/empty first tag, defaults to 'savings' -- fail-open, since a false
-                # positive here would wrongly hide a real, earned savings figure from the customer.
+                # missing/empty first tag, defaults to 'savings' -- fail-open FOR THAT CASE,
+                # since a false positive there would wrongly hide a real, earned savings figure
+                # from the customer.
+                #
+                # NOT a blanket guarantee, though (FIX 3, whole-branch review): $firstTag is a
+                # proxy for the PRIMARY (winning) tag -- it holds on current data because
+                # OutputWriter.psm1 emits tags in scenario-priority order and the primary
+                # category is the lowest-Priority fired scenario, EXCEPT 030-NeverSignedIn's
+                # ONBOARDING_WATCH, which is emitted at Priority 9999 while sitting at file
+                # position 030 -- it can appear FIRST in 'All Tags' without ever being the
+                # primary category, and 15 savings-booking scenarios (070/230/240/210/100/125/
+                # 135/150/160/175/215/232/025/026/080) carry no ONBOARDING_WATCH deference. When
+                # that happens this classifies the row under ONBOARDING_WATCH's own 'info' route
+                # and blanks a savings figure that genuinely belongs to a different, co-fired
+                # tag -- money hidden, not shown. Column 98 'Savings Breakdown'
+                # (OutputWriter.psm1) is the precise per-tag signal that would close this gap;
+                # not changed here -- comment only. Mirrors the identical note in
+                # M365-Heatmap.ps1 (~:735-742) -- keep both honest in substance.
                 $rowRoute = if ($firstTag -and $_routeMap.ContainsKey($firstTag)) { $_routeMap[$firstTag] } else { 'savings' }
                 if ($rowRoute -eq 'savings' -or $firstTag -eq 'COPILOT_WATCHLIST') {
                     $sumSavings += ConvertTo-LoaDecimal $row.'Estimated Annual Savings (EUR)'

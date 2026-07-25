@@ -2727,13 +2727,20 @@ function renderDashboard() {
   const tilesWithSavings = TILES.filter(t => t.savings > 0).sort((a,b) => b.savings - a.savings);
   if (!tilesWithSavings.length) { breakdown.innerHTML = '<p class="text-muted">No potential savings data available.</p>'; return; }
   const maxSav = tilesWithSavings[0].savings;
+  // FIX 5 (whole-branch review): this chart filters on t.savings > 0 alone, which an
+  // advisory tile (e.g. Copilot At Risk -- advAmount rolled into t.savings, see the
+  // tile-build loop's `savings = tileAmount + advAmount` above) also satisfies. Without
+  // this marker an advisory bar rendered indistinguishable from a genuine booked-savings
+  // bar. Reuses the exact same marker markup/tooltip as the dt-savings tile card above,
+  // so the two surfaces cannot disagree about which tiles are advisory.
   const bars = tilesWithSavings.map(t => {
     const pct = (t.savings / maxSav * 100).toFixed(1);
     const idx = TILES.indexOf(t);
+    const advMark = t.advisory ? ' <span style="font-size:10px;color:var(--text-dim)" title="Advisory -- at-risk spend, not booked into subtotals">(advisory)</span>' : '';
     return `<div class="bd-row" onclick="clickTile(${idx})" style="cursor:pointer">
       <div class="bd-label">${escHtml(t.label)}</div>
       <div class="bd-track"><div class="bd-fill" style="width:${pct}%;background:#5b89b6"></div></div>
-      <div class="bd-amt">${fmtEur(t.savings)}</div>
+      <div class="bd-amt">${fmtEur(t.savings)}${advMark}</div>
     </div>`;
   }).join('');
   breakdown.innerHTML = bars;

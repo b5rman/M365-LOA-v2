@@ -183,6 +183,61 @@ Describe 'M365-SummaryXLS.ps1 -- rebuilt category tab neutralizes leading-= form
     }
 }
 
+# FIX 1 (whole-branch review): column 98 'Savings Breakdown' (OutputWriter.psm1) carries RAW
+# per-assessment TAG=amount figures -- pre-cap, pre-Tier-1-supersede -- that do not reconcile
+# with 'Estimated Annual Savings (EUR)' shown next to it. ExcelWriter.psm1 already excludes it
+# from its own "User Report"/category-tab exports (its own test coverage), but this standalone
+# post-processor never runs through ExcelWriter.psm1 -- it only ever sees a source workbook on
+# disk -- so it needs its own independent guard against a legacy/externally-produced source
+# workbook that still carries the raw column, same belt-and-braces reasoning as the DR-008
+# formula-injection fixture above (which deliberately simulates a pre-fix/legacy source too).
+Describe 'M365-SummaryXLS.ps1 -- Savings Breakdown excluded from the rebuilt tab (FIX 1)' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        $script:sbFolder = Join-Path $TestDrive 'sxls-savings-breakdown'
+        New-Item -ItemType Directory -Path $script:sbFolder -Force | Out-Null
+        $sbSrc = Join-Path $script:sbFolder 'M365_LicenseOptimization_20990101_000000.xlsx'
+        $sbUserRows = @(
+            [PSCustomObject]@{
+                'User Principal Name' = 'sb1@c.com'; 'Display Name' = 'Dual Finding User'
+                'Assessment Category' = 'Dormant'; 'All Tags' = 'DORMANT;INACTIVE_ADDON'
+                'Annual License Cost (EUR)' = 200
+                'Estimated Annual Savings (EUR)' = 104.40
+                'Savings Breakdown' = 'DORMANT=104.40;INACTIVE_ADDON=27.72'
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'ok4@c.com'; 'Display Name' = 'Clean User'
+                'Assessment Category' = 'No Findings'; 'All Tags' = ''
+                'Annual License Cost (EUR)' = 400
+                'Estimated Annual Savings (EUR)' = 0
+                'Savings Breakdown' = ''
+            }
+        )
+        $sbUserRows | Export-Excel -Path $sbSrc -WorksheetName 'User Report'
+        # Stale placeholder tab (2 rows unrelated to either fixture user) so the recomputed
+        # count (1) always differs and the rebuild path actually executes -- same idiom as the
+        # SHARED_MAILBOX_RETAIN and Dormant fixtures above.
+        @(
+            [PSCustomObject]@{ 'User Principal Name' = 'stalep6@c.com' }
+            [PSCustomObject]@{ 'User Principal Name' = 'stalep7@c.com' }
+        ) | Export-Excel -Path $sbSrc -WorksheetName 'Dormant'
+        & $script:scriptPath -OutputFolder $script:sbFolder *> $null
+        $script:sbOutFile = (Get-ChildItem $script:sbFolder -Filter 'M365_LicenseAssessment_*.xlsx' | Select-Object -First 1).FullName
+    }
+
+    It 'Is absent from the rebuilt Dormant category tab' {
+        $tab = @(Import-Excel -Path $script:sbOutFile -WorksheetName 'Dormant')
+        $tab | Should -Not -BeNullOrEmpty
+        $tab[0].PSObject.Properties.Name | Should -Not -Contain 'Savings Breakdown'
+    }
+
+    It '''Estimated Annual Savings (EUR)'' is unaffected -- no other column disturbed by the exclusion' {
+        $tab = @(Import-Excel -Path $script:sbOutFile -WorksheetName 'Dormant')
+        $row = $tab | Where-Object { $_.'User Principal Name' -eq 'sb1@c.com' }
+        $row | Should -Not -BeNullOrEmpty
+        [double]$row.'Estimated Annual Savings (EUR)' | Should -Be 104.40
+    }
+}
+
 # PR A (2026-07-24) item 25: stale-sign-in users are workload-ACTIVE by construction
 # (040-Dormant.ps1's hasInteractiveActivity branch -- STALE_SIGNIN fires only on users WITH
 # measured workload activity, just no recent sign-in RECORD) and already have their own

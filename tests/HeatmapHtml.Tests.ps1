@@ -1382,9 +1382,33 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $script:heatmapSrcA3 | Should -Match '\(advisory\)'
     }
 
+    It 'Source: the opportunity bar chart (dash-breakdown) marks an advisory tile''s bar consistently with its card (FIX 5, whole-branch review)' {
+        # TILES.filter(t => t.savings > 0) in renderDashboard's bar chart also matches an
+        # advisory-only tile (e.g. Copilot At Risk -- advAmount is rolled into t.savings by
+        # the tile-build loop), so without its own marker the bar was indistinguishable from
+        # a genuine booked-savings bar. Scoped to the dash-breakdown block specifically (not
+        # a whole-file match) so this cannot pass merely because the tile card above it
+        # already carries the marker.
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $breakdownStart = $script:heatmapSrcA3.IndexOf("const breakdown = document.getElementById('dash-breakdown')")
+        $breakdownEnd   = $script:heatmapSrcA3.IndexOf('breakdown.innerHTML = bars;')
+        $breakdownStart | Should -BeGreaterThan 0
+        $breakdownEnd   | Should -BeGreaterThan $breakdownStart
+        $breakdownBlock = $script:heatmapSrcA3.Substring($breakdownStart, $breakdownEnd - $breakdownStart)
+        $breakdownBlock | Should -Match 't\.advisory' -Because 'the bar chart must branch on the same advisory flag the tile card already uses'
+        $breakdownBlock | Should -Match '\(advisory\)' -Because 'the bar must carry the same "(advisory)" marker the card renders, not a silent bare figure'
+    }
+
     It 'Source: no literal em-dash or curly apostrophe was introduced -- JS keeps the escape-text convention' {
         $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
         $script:heatmapSrcA3 | Should -Match '&#39;' -Because 'the countOnly tooltip apostrophe must be the HTML entity, not a curly glyph'
+        # FIX 4 (whole-branch review): the title claimed both em-dash AND curly-apostrophe
+        # coverage, but only the apostrophe half was ever asserted here. The em-dash half is
+        # genuinely covered by the separate whole-file U+2014 ban Describe block below (task
+        # A4) -- this line closes the other half so the title matches what actually runs.
+        # Probe character built at runtime, never pasted as a literal glyph into this file.
+        $curlyApostrophe = [string][char]0x2019
+        $script:heatmapSrcA3 | Should -Not -Match ([regex]::Escape($curlyApostrophe)) -Because 'a literal curly apostrophe (U+2019) must never appear in this file'
     }
 
     It 'The KPI reconciliation text also renders as a visible sub-line under the Potential Annual Savings KPI, alongside the existing "% of annual spend" sub-line' {
