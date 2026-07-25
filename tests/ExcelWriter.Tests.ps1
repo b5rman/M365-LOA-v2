@@ -334,3 +334,108 @@ Describe 'cubic PR #95 P1 -- ExcelWriter resolves ConvertTo-XlsxSafeRows standal
         $probe | Should -Contain 'True'
     }
 }
+
+Describe 'Assessments pivot blanks money for non-savings-route categories (PR A item 23)' -Skip:(-not $script:hasImportExcel) {
+    # A category whose primary (first) tag routes 'compliance' or 'info' (TagDisplay.psm1
+    # RouteMap) structurally books no money of its own -- the pivot previously summed member
+    # rows' 'Estimated Annual Savings (EUR)' regardless, presenting OTHER findings' money as
+    # this category's own (the real Stale Sign-In 414,12 / Security Gap 2.609,76 class on the
+    # shipped reference run). This blanks the cell for those categories, except the deliberate
+    # COPILOT_WATCHLIST carve-out (advisory display precedent, PR #31), which keeps its figure.
+    BeforeAll {
+        # Shared column/row lookup helper -- raw EPPlus (not Import-Excel) so a blank cell
+        # can be distinguished from a coerced 0 (self-review requirement: genuinely null,
+        # not "" or 0). Defined in BeforeAll (not directly in the Describe body) so it is
+        # available in the Run phase inside every It block below -- Pester's Discovery
+        # phase (where bare Describe-body code executes) does not carry function
+        # definitions forward into Run-phase It blocks.
+        function Get-XlCellForCategory {
+            param($Worksheet, [string]$Category, [string]$Header)
+            $headerColIdx = 1..$Worksheet.Dimension.End.Column | Where-Object { $Worksheet.Cells[1, $_].Text -eq $Header }
+            $catColIdx    = 1..$Worksheet.Dimension.End.Column | Where-Object { $Worksheet.Cells[1, $_].Text -eq 'Assessment Category' }
+            $rowIdx = 2..$Worksheet.Dimension.End.Row | Where-Object { $Worksheet.Cells[$_, $catColIdx].Text -eq $Category }
+            if (-not $rowIdx) { return $null }
+            $range = $Worksheet.Cells[$rowIdx, $headerColIdx]
+            # Returns a plain wrapper object -- NEVER the raw EPPlus ExcelRange -- because
+            # OfficeOpenXml.ExcelRange implements IEnumerable/ICollection and reports Count=0 /
+            # enumerates to zero items for a genuinely blank cell (no stored value, exactly the
+            # case this Describe block exists to test). That makes both PowerShell's own
+            # pipeline unwrapping AND Pester's `Should -Not -BeNullOrEmpty` read a real, found
+            # row as "empty" -- confirmed via a standalone probe: `$range | Should -Not
+            # -BeNullOrEmpty` fails on a blank cell even though `$null -eq $range` is genuinely
+            # False. A plain PSCustomObject has no Count/enumeration semantics, so it carries
+            # only true null-vs-found ambiguity, which is what these tests actually assert on.
+            return [PSCustomObject]@{ Value = $range.Value; Text = $range.Text }
+        }
+
+        $ctxStale = New-MinimalUserContext -UPN 'stale@contoso.com' -AnnualCost 1000.00 -MonthlyCost 83.33
+        $recStale = [Recommendation]::new()
+        $recStale.Tag = 'STALE_SIGNIN'
+        $recStale.Text = 'STALE_SIGNIN - sign-in record is stale'
+        $recStale.Category = 'Stale Sign-In'
+        $recStale.Savings = 414.12
+        $recStale.Tier = 2
+        $recStale.Priority = 45
+        $recStale.Confidence = 'Review'
+        $staleRow = Build-UserRow -Context $ctxStale -Recommendations @($recStale) -PrimaryCategory 'Stale Sign-In' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $ctxDormant = New-MinimalUserContext -UPN 'dormant@contoso.com' -AnnualCost 300.00 -MonthlyCost 25.00
+        $recDormant = [Recommendation]::new()
+        $recDormant.Tag = 'DORMANT'
+        $recDormant.Text = 'DORMANT - no sign-in beyond threshold'
+        $recDormant.Category = 'Dormant'
+        $recDormant.Savings = 104.40
+        $recDormant.Tier = 1
+        $recDormant.Priority = 40
+        $recDormant.Confidence = 'High'
+        $dormantRow = Build-UserRow -Context $ctxDormant -Recommendations @($recDormant) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $ctxWatch = New-MinimalUserContext -UPN 'watch@contoso.com' -AnnualCost 500.00 -MonthlyCost 41.67
+        $recWatch = [Recommendation]::new()
+        $recWatch.Tag = 'COPILOT_WATCHLIST'
+        $recWatch.Text = 'COPILOT_WATCHLIST - active Copilot license, at-risk spend'
+        $recWatch.Category = 'Copilot Watchlist'
+        $recWatch.Savings = 250.00
+        $recWatch.Tier = 2
+        $recWatch.Priority = 100
+        $recWatch.Confidence = 'Medium'
+        $watchRow = Build-UserRow -Context $ctxWatch -Recommendations @($recWatch) -PrimaryCategory 'Copilot Watchlist' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 1800; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 768.52; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-pivot-route-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $script:xlOut = Export-LicenseOptimizationXlsx -UserRows @($staleRow, $dormantRow, $watchRow) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260725_000000'
+    }
+
+    It 'Blanks the savings cell for Stale Sign-In (STALE_SIGNIN routes info)' {
+        $pkg = Open-ExcelPackage -Path $script:xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Stale Sign-In' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Stale Sign-In pivot row must exist'
+        $cell.Value | Should -BeNullOrEmpty -Because 'a category routing info must not display another finding''s money as its own'
+        $cell.Text | Should -BeNullOrEmpty -Because 'a blank cell must render as blank, not a coerced 0,00'
+        $pkg.Dispose()
+    }
+
+    It 'Keeps the real figure for Dormant (a genuine savings-route category), unchanged' {
+        $pkg = Open-ExcelPackage -Path $script:xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Dormant' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Dormant pivot row must exist'
+        [double]$cell.Value | Should -Be 104.40
+        $pkg.Dispose()
+    }
+
+    It 'Keeps the figure for Copilot Watchlist despite COPILOT_WATCHLIST routing info (advisory-display carve-out, PR #31)' {
+        $pkg = Open-ExcelPackage -Path $script:xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Copilot Watchlist' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Copilot Watchlist pivot row must exist'
+        [double]$cell.Value | Should -Be 250.00
+        $pkg.Dispose()
+    }
+}

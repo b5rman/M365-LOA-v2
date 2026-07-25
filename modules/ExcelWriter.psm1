@@ -18,6 +18,14 @@ if (-not (Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue)) {
     Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
 }
 
+# PR A item 23: same conditional-import guard idiom as the Helpers guard above (module
+# scope, NOT -Force [would reset another module's script-scope state], NOT -Global
+# [would leak into the caller's session]) -- brings in Get-LoaTagDisplay's RouteMap,
+# used by the Assessments pivot below to blank money for non-savings-route categories.
+if (-not (Get-Command Get-LoaTagDisplay -ErrorAction SilentlyContinue)) {
+    Import-Module "$PSScriptRoot\TagDisplay.psm1"
+}
+
 # ── Private helper: locale-robust decimal parse ─────────────────────────────────
 # KEEP IN SYNC with the identical copy in M365-SummaryXLS.ps1 (that standalone
 # post-processor cannot import this module, so the function is duplicated).
@@ -121,6 +129,10 @@ function Export-LicenseOptimizationXlsx {
         return $null
     }
     Import-Module ImportExcel -DisableNameChecking -Force
+
+    # PR A item 23: bound once at function top, consumed by the Assessments pivot ([9/9]
+    # below) to decide whether a category's primary tag books real money of its own.
+    $_routeMap = (Get-LoaTagDisplay).RouteMap
 
     $xlFile = Join-Path $OutputFolder "M365_LicenseOptimization_$Timestamp.xlsx"
     Write-Host "[INFO] Output XLSX: $([System.IO.Path]::GetFileName($xlFile))" -ForegroundColor Cyan
@@ -396,15 +408,32 @@ function Export-LicenseOptimizationXlsx {
         Where-Object { $_.'Assessment Category' -and $_.'Assessment Category' -ne 'No Findings' } |
         Group-Object -Property 'Assessment Category' |
         ForEach-Object {
-            $annualCost = ($_.Group | ForEach-Object {
-                ConvertTo-LoaDecimal $_.'Estimated Annual Savings (EUR)'
-            } | Measure-Object -Sum).Sum
+            # PR A item 23: a category whose primary tag routes 'compliance' or 'info' books no
+            # money of its own -- summing member rows' savings under the column "Estimated Annual
+            # Savings (EUR)" presented other findings' money as this category's savings (the
+            # Stale Sign-In 414,12 / Security Gap 2.609,76 class). Blank the cell instead
+            # (exec-CSV count-only precedent, PR #113 item B). COPILOT_WATCHLIST keeps its figure
+            # (advisory display precedent, PR #31).
+            # Property-guarded (StrictMode-safe) read: a trimmed/legacy CSV missing the
+            # 'All Tags' column must not throw -- PSObject.Properties[...] returns $null
+            # for an absent property instead of the throw a bare .'All Tags' dot-access
+            # would raise under this module's Set-StrictMode -Version Latest.
+            $allTagsProp = $_.Group[0].PSObject.Properties['All Tags']
+            $firstTag = if ($allTagsProp -and $allTagsProp.Value) { (("$($allTagsProp.Value)" -split ';')[0]).Trim() } else { '' }
+            # A tag absent from RouteMap (never expected once TagDisplay.Tests.ps1's
+            # lockstep guard is honored, but not this module's contract to enforce)
+            # defaults to 'savings' -- fail-open, since a false positive here would
+            # wrongly hide a real, earned savings figure from the customer.
+            $groupRoute = if ($firstTag -and $_routeMap.ContainsKey($firstTag)) { $_routeMap[$firstTag] } else { 'savings' }
+            $sumSavings = if ($groupRoute -eq 'savings' -or $firstTag -eq 'COPILOT_WATCHLIST') {
+                ($_.Group | ForEach-Object { ConvertTo-LoaDecimal $_.'Estimated Annual Savings (EUR)' } | Measure-Object -Sum).Sum
+            } else { $null }
             [PSCustomObject]@{
                 'Assessment Category'            = $_.Name
                 'User Count'                      = $_.Count
                 # Header must say what the value IS: this sums Estimated Annual Savings,
                 # not license cost -- the old 'Annual Cost (EUR)' label misled customers
-                'Estimated Annual Savings (EUR)' = [math]::Round($annualCost, 2)
+                'Estimated Annual Savings (EUR)' = if ($null -ne $sumSavings) { [math]::Round($sumSavings, 2) } else { $null }
             }
         } | Sort-Object 'Estimated Annual Savings (EUR)' -Descending)
 
