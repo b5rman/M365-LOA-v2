@@ -1043,3 +1043,64 @@ Describe 'M365-RemediationPlan.ps1 -- Task C6: advisory-lead vocabulary widened 
         $script:isAdvisoryRegexRp.IsMatch($s) | Should -BeFalse -Because "'$s' is a finding/explanatory sentence, not a suggested-action lead -- wrongly floating it would tear it out of context"
     }
 }
+
+Describe 'M365-RemediationPlan.ps1 -- self-hosted font embedding (task B5: mechanism + CDN fallback)' {
+    BeforeAll {
+        # $PSScriptRoot inside the INVOKED M365-RemediationPlan.ps1 resolves to the repo root
+        # (the script's own directory) -- not this test file's directory -- since the generator
+        # is dot-run via `& $script:scriptPath`. So the font source dir it reads from is the
+        # real repo-adjacent assets/fonts, never anything under $TestDrive. The embed test
+        # below must create it there and remove it in a `finally` so it never leaks into
+        # the working tree (PR B does not ship font binaries -- see pr-b-constraints.md).
+        $script:repoRoot    = Split-Path $script:scriptPath -Parent
+        $script:repoFontDir = Join-Path $script:repoRoot 'assets' 'fonts'
+    }
+
+    It 'Ships today''s CDN fallback -- Google Fonts <link> + permissive CSP -- when assets/fonts is absent (the shipped state on this branch)' {
+        Test-Path $script:repoFontDir | Should -BeFalse -Because 'assets/fonts must not exist on this branch (PR B ships the mechanism, not font binaries); if this fails, the fallback premise no longer holds'
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'font-fallback')
+        $html = Invoke-Renderer -Folder $folder
+        $html | Should -Match ([regex]::Escape('<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet">'))
+        $html | Should -Match ([regex]::Escape("style-src 'unsafe-inline' https://fonts.googleapis.com data:"))
+        $html | Should -Match ([regex]::Escape("font-src 'self' data: https://fonts.gstatic.com"))
+        $html | Should -Not -Match '@font-face'
+    }
+
+    It 'Embeds @font-face data: URIs and tightens the CSP once matching files exist in assets/fonts (dormant mechanism activating)' {
+        New-Item -ItemType Directory -Path $script:repoFontDir -Force | Out-Null
+        try {
+            $bytesA = [byte[]](1..16)
+            $bytesB = [byte[]](200..215)
+            # Two candidates for the SAME slot (Sora weight 400) prove the -First 1 pick is
+            # deterministic (alphabetically-first "v13" wins over "v27"), not filesystem-order
+            # dependent.
+            [IO.File]::WriteAllBytes((Join-Path $script:repoFontDir 'sora-v27-latin-regular.woff2'), $bytesA)
+            [IO.File]::WriteAllBytes((Join-Path $script:repoFontDir 'sora-v13-latin-regular.woff2'), $bytesB)
+            foreach ($f in @(
+                'sora-v27-latin-600.woff2', 'sora-v27-latin-700.woff2', 'sora-v27-latin-800.woff2',
+                'jetbrains-mono-v13-latin-regular.woff2', 'jetbrains-mono-v13-latin-500.woff2',
+                'jetbrains-mono-v13-latin-600.woff2', 'jetbrains-mono-v13-latin-700.woff2'
+            )) {
+                [IO.File]::WriteAllBytes((Join-Path $script:repoFontDir $f), $bytesA)
+            }
+
+            $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'font-embed')
+            $html = Invoke-Renderer -Folder $folder
+
+            $html | Should -Not -Match 'fonts\.googleapis\.com' -Because 'the CDN link must be replaced entirely once fonts are embedded'
+            $html | Should -Not -Match 'fonts\.gstatic\.com'     -Because 'the font-src CDN origin must be dropped once fonts are embedded'
+
+            $expectedSora400 = "@font-face{font-family:'Sora';font-style:normal;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,$([Convert]::ToBase64String($bytesB))) format('woff2')}"
+            $html | Should -Match ([regex]::Escape($expectedSora400)) -Because 'the alphabetically-first matching file (v13) must win deterministically over v27'
+
+            $expectedJbm700Prefix = "@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:700;font-display:swap;src:url(data:font/woff2;base64,"
+            $html | Should -Match ([regex]::Escape($expectedJbm700Prefix))
+
+            $html | Should -Match ([regex]::Escape("style-src 'unsafe-inline' data:"))
+            $html | Should -Match ([regex]::Escape("font-src 'self' data:"))
+        } finally {
+            Remove-Item -Path $script:repoFontDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Test-Path $script:repoFontDir | Should -BeFalse -Because 'the temporary fixture directory must never leak into the working tree'
+    }
+}

@@ -302,6 +302,49 @@ $safeReportDate = ConvertTo-HtmlSafe $reportDate
 # content). $htmlHead runs up to end of <h1>; $htmlTail picks up right after the
 # tenant-label line; the two per-output header lines ($realHeaderLine /
 # $demoHeaderLine, below) are assembled between them per-output.
+
+# ── Self-hosted fonts (PR B): embed woff2 as data: URIs so client-site laptops with ──
+# blocked/slow CDN access render identically offline. Falls back to the Google Fonts
+# CDN link (today's shipped behavior) when assets/fonts is absent -- this ships dormant
+# until approved font files are dropped into assets/fonts/, at which point embedding
+# turns on automatically with no further code change.
+# KEEP IN SYNC with the identical block in M365-Heatmap.ps1.
+$_fontCss = ''
+$_fontDir = Join-Path $PSScriptRoot 'assets' 'fonts'
+$_fontMap = @(
+    @{File='sora-v*-latin-regular.woff2';           Family='Sora';           Weight=400},
+    @{File='sora-v*-latin-600.woff2';                Family='Sora';           Weight=600},
+    @{File='sora-v*-latin-700.woff2';                Family='Sora';           Weight=700},
+    @{File='sora-v*-latin-800.woff2';                Family='Sora';           Weight=800},
+    @{File='jetbrains-mono-v*-latin-regular.woff2';  Family='JetBrains Mono'; Weight=400},
+    @{File='jetbrains-mono-v*-latin-500.woff2';      Family='JetBrains Mono'; Weight=500},
+    @{File='jetbrains-mono-v*-latin-600.woff2';      Family='JetBrains Mono'; Weight=600},
+    @{File='jetbrains-mono-v*-latin-700.woff2';      Family='JetBrains Mono'; Weight=700}
+)
+foreach ($_f in $_fontMap) {
+    # Sort-Object Name makes the -First 1 pick deterministic if more than one file
+    # ever matches the wildcard (e.g. two vendored versions left in assets/fonts).
+    # -ErrorAction SilentlyContinue means a missing assets/fonts directory produces
+    # no error output at all -- this is the shipped-today state, not an edge case.
+    $_hit = @(Get-ChildItem -Path $_fontDir -Filter $_f.File -ErrorAction SilentlyContinue | Sort-Object Name) | Select-Object -First 1
+    if ($_hit) {
+        $_b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_hit.FullName))
+        $_fontCss += "@font-face{font-family:'$($_f.Family)';font-style:normal;font-weight:$($_f.Weight);font-display:swap;src:url(data:font/woff2;base64,$_b64) format('woff2')}`n"
+    }
+}
+$_fontsEmbedded = [bool]$_fontCss
+$_fontBlock = if ($_fontsEmbedded) {
+    "<style>`n$_fontCss</style>"
+} else {
+    '<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet">'
+}
+# CSP is built from these pieces so the embed path can drop both font-CDN origins
+# entirely (data: is already allowed for the base64 src on both directives); the
+# CDN-fallback path keeps them, byte-identical to the CSP shipped before this change.
+$_cspStyleSrc = if ($_fontsEmbedded) { "'unsafe-inline' data:" } else { "'unsafe-inline' https://fonts.googleapis.com data:" }
+$_cspFontSrc  = if ($_fontsEmbedded) { "'self' data:" } else { "'self' data: https://fonts.gstatic.com" }
+$_cspContent  = "default-src 'self'; script-src 'unsafe-inline'; style-src $_cspStyleSrc; img-src 'self' data:; font-src $_cspFontSrc; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+
 $htmlHead = @"
 <!DOCTYPE html>
 <html lang="en">
@@ -312,10 +355,10 @@ $htmlHead = @"
      is escHtml() (JS layer) + ConvertTo-HtmlSafe (PS layer). This header removes cheap
      escalation surfaces: no plugins, no remote/base-tag hijack, no outbound calls.
      KEEP IN SYNC with CSP block in M365-Heatmap.ps1 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com data:; img-src 'self' data:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="$_cspContent">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>M365 Remediation Plan</title>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet">
+$_fontBlock
 <style>
 /* Base CSS -- KEEP IN SYNC with :root / base styles in M365-Heatmap.ps1 */
 :root{

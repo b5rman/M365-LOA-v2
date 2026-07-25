@@ -98,12 +98,12 @@
         if ($srcPrice -gt 0 -and $tgtPrice -gt 0 -and ($srcPrice - $tgtPrice) -gt 0) {
             $save   = [math]::Round($srcPrice - $tgtPrice, 2)
             $annual = [math]::Round($save * 12, 2)
-            $rec.Text = "User holds $srcName ($eur$($srcPrice.ToString('N2'))/mo) but has $callCtx. Consider whether downgrading to $tgtName ($eur$($tgtPrice.ToString('N2'))/mo) is appropriate -- review whether this user needs to place international calls, even occasionally. Note: getPstnCalls does not report Telstra calling plans. Potential savings: $eur$($save.ToString('N2'))/mo ($eur$($annual.ToString('N2'))/yr)."
+            $rec.Text = "User holds $srcName ($eur$($srcPrice.ToString('N2'))/mo) but has $callCtx. Consider whether downgrading to $tgtName ($eur$($tgtPrice.ToString('N2'))/mo) is appropriate -- review whether this user needs to place international calls, even occasionally. Note: Microsoft's PSTN call log does not include Telstra calling plans. Potential savings: $eur$($save.ToString('N2'))/mo ($eur$($annual.ToString('N2'))/yr)."
             $rec.Savings = $annual; $rec.Confidence = 'Medium'
         } else {
             # Target plan not in the current price list (e.g. GCC variants): surface the
             # candidate without a euro figure rather than assert an unverifiable number.
-            $rec.Text = "User holds $srcName but has $callCtx. Consider whether downgrading to $tgtName (the domestic-only equivalent) is appropriate -- review whether this user needs international calling. A savings figure is unavailable because the domestic plan is not in the current price list. Note: getPstnCalls does not report Telstra calling plans."
+            $rec.Text = "User holds $srcName but has $callCtx. Consider whether downgrading to $tgtName (the domestic-only equivalent) is appropriate -- review whether this user needs international calling. A savings figure is unavailable because the domestic plan is not in the current price list. Note: Microsoft's PSTN call log does not include Telstra calling plans."
             $rec.Savings = 0; $rec.Confidence = 'Review'
         }
         return $rec
