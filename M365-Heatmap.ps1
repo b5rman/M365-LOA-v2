@@ -320,6 +320,7 @@ $userData = foreach ($r in $rows) {
         Rec      = $rec
         AdminPriv = if ($r.'Admin Privilege Level') { $r.'Admin Privilege Level' } else { '' }
         CpApps   = if ($r.'Copilot Active Apps') { $r.'Copilot Active Apps' } else { '' }
+        Conf     = if ($r.'Assessment Confidence') { $r.'Assessment Confidence' } else { '' }
     }
 }
 $userData = @($userData)
@@ -929,7 +930,7 @@ function To-JsonString([object]$obj) {
 
 # ── Prepare JS data ───────────────────────────────────────────────────────────
 $topUsers = @($userData | Sort-Object Savings -Descending |
-    Select-Object Name, UPN, Dept, Cost, Savings, CompCost, Category, Tags, RawTags, Licenses, Rec, AdminPriv, CpApps)
+    Select-Object Name, UPN, Dept, Cost, Savings, CompCost, Category, Tags, RawTags, Licenses, Rec, AdminPriv, CpApps, Conf)
 
 $skuJs = @($skuData | ForEach-Object {
     $catArr = @($_.Categories.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 5 |
@@ -1388,6 +1389,12 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 .savings-cell{font-family:'JetBrains Mono',monospace;font-weight:600;border-radius:4px;padding:3px 8px;display:inline-block;font-size:12px}
 .compcost-cell{font-family:'JetBrains Mono',monospace;font-weight:600;border-radius:4px;padding:3px 8px;display:inline-block;font-size:12px;background:var(--p-peach);color:#0a1628}
 .cat-badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:500;background:var(--purple-dim);color:#d0d0e8}
+/* Assessment confidence chip -- Review is deliberately the quietest of the three (dashed
+   outline, no solid fill) so a hedged finding never reads as settled as High/Medium. */
+.conf-chip{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:10px;font-size:10px;letter-spacing:.4px;text-transform:uppercase}
+.conf-high{background:rgba(61,218,215,.15);color:var(--p-teal)}
+.conf-medium{background:rgba(91,137,182,.18);color:#5b89b6}
+.conf-review{background:var(--overlay-soft);color:var(--text-dim);border:1px dashed var(--navy-border)}
 /* SKU bars */
 .sku-row{display:flex;align-items:center;gap:12px;margin-bottom:10px}
 .sku-name{width:220px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0;color:var(--text-secondary)}
@@ -1817,6 +1824,13 @@ function routeBadge(rawTags, savings) {
   const hasCompliance = tags.some(t => TAG_ROUTE_MAP[t] === 'compliance');
   if (!hasSavings || !hasCompliance) return '';
   return ' <span data-tip="Savings route AND compliance route assessed -- a per-user decision is needed" style="display:inline-block;font-size:9px;font-weight:700;color:var(--p-purple);border:1px solid var(--p-purple);border-radius:3px;padding:0 3px;vertical-align:middle;margin-left:4px">route</span>';
+}
+function confChip(conf) {
+  // Confidence chip: Review is visually demoted -- it flags hedged findings whose figures
+  // are conditional, distinct from money-bearing High/Medium assessments.
+  if (!conf) return '';
+  var hedge = conf === 'Review' ? ' -- verify before acting; figures are conditional' : '';
+  return '<span class="conf-chip conf-' + escHtml(conf.toLowerCase()) + '" title="Assessment confidence: ' + escHtml(conf) + hedge + '">' + escHtml(conf) + '</span>';
 }
 function renderCatBadge(category) {
   if (!category) return '';
@@ -3020,7 +3034,7 @@ function showUserDetail(u) {
       </div>
       <div class="modal-field">
         <div class="mf-label">Category</div>
-        <div class="mf-value">${renderCatBadge(u.Category)}${renderTags(u.Tags, 99)}</div>
+        <div class="mf-value">${renderCatBadge(u.Category)}${renderTags(u.Tags, 99)}${confChip(u.Conf)}</div>
       </div>
       <div class="modal-field">
         <div class="mf-label">Annual License Cost</div>

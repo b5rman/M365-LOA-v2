@@ -14,13 +14,15 @@ BeforeAll {
             [string]$Savings = '0', [string]$CompCost = '0', [string]$Cost = '0',
             [string]$Recommendation = 'Review whether the license is still needed.',
             [string]$Licenses = 'Microsoft 365 E3',
-            [string]$Tier = ''
+            [string]$Tier = '',
+            [string]$Confidence = ''
         )
         [PSCustomObject][ordered]@{
             'User Principal Name'              = $Upn
             'Display Name'                     = $Name
             'Department'                       = 'IT'
             'Assessment Category'              = $Category
+            'Assessment Confidence'            = $Confidence
             'Assessment'                       = $Recommendation
             'Assessment Tier'                  = $Tier
             'All Tags'                         = $AllTags
@@ -1970,5 +1972,71 @@ Describe 'M365-Heatmap.ps1 -- Task C6: advisory-lead vocabulary widened (51-card
         @{ label = '050 "The current license (X/mo) may be oversized..." -- parenthetical breaks the literal lead, compound sentence already ends on its own advice, does NOT float'; s = 'The current license (X/mo) may be oversized -- consider replacing with Office 365 E1 (Y/mo) for basic web/mobile access.' }
     ) {
         $script:isAdvisoryRegexHm.IsMatch($s) | Should -BeFalse -Because "'$s' is a finding/explanatory sentence, not a suggested-action lead -- wrongly floating it would tear it out of context"
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- Confidence chip on the user card (task B3)' {
+    BeforeAll {
+        $script:heatmapSrcB3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+    }
+
+    function script:Get-UsersB3([string]$Html) {
+        $m = [regex]::Match($Html, 'const USERS\s*=\s*(\[.*?\]);')
+        $m.Success | Should -BeTrue
+        return ($m.Groups[1].Value | ConvertFrom-Json)
+    }
+
+    It 'Defines a confChip() render helper alongside admBadge()/routeBadge()' {
+        $script:heatmapSrcB3 | Should -Match 'function confChip\(conf\)'
+    }
+
+    It 'confChip() returns an empty string for a falsy conf -- an absent value renders no chip, not "undefined"' {
+        $script:heatmapSrcB3 | Should -Match 'if\s*\(!conf\)\s*return\s*'''';'
+    }
+
+    It 'Declares the conf-chip CSS class and one variant per confidence value' {
+        $script:heatmapSrcB3 | Should -Match '\.conf-chip\{'
+        $script:heatmapSrcB3 | Should -Match '\.conf-high\{'
+        $script:heatmapSrcB3 | Should -Match '\.conf-medium\{'
+        $script:heatmapSrcB3 | Should -Match '\.conf-review\{'
+    }
+
+    It 'Builds the chip''s CSS class from the lower-cased confidence value, so it can only ever match a declared conf-* class' {
+        $script:heatmapSrcB3 | Should -Match "conf-'\s*\+\s*escHtml\(conf\.toLowerCase\(\)\)"
+    }
+
+    It 'Review carries a distinct hedge tooltip -- visually and semantically demoted vs High/Medium' {
+        $script:heatmapSrcB3 | Should -Match 'verify before acting; figures are conditional'
+        $script:heatmapSrcB3 | Should -Match "conf\s*===\s*'Review'"
+    }
+
+    It 'confChip is called from the user detail Category field, right after the category badges' {
+        $script:heatmapSrcB3 | Should -Match '\$\{renderCatBadge\(u\.Category\)\}\$\{renderTags\(u\.Tags,\s*99\)\}\$\{confChip\(u\.Conf\)\}'
+    }
+
+    It 'The topUsers Select-Object projection carries the new Conf field through to the USERS payload' {
+        $script:heatmapSrcB3 | Should -Match 'Select-Object[^\r\n]*\bConf\b'
+    }
+
+    It 'The USERS payload carries the row''s Confidence value under Conf, for each of the three confidence levels' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'high@c.com'   -Name 'Hi'  -Category 'Dormant Account'      -AllTags 'DORMANT'              -Savings '100' -Confidence 'High'),
+            (New-HeatmapUserRow -Upn 'medium@c.com' -Name 'Med' -Category 'Dormant Account'       -AllTags 'DORMANT'              -Savings '50'  -Confidence 'Medium'),
+            (New-HeatmapUserRow -Upn 'review@c.com' -Name 'Rev' -Category 'Frontline Downgrade'    -AllTags 'FRONTLINE_DOWNGRADE'  -Savings '0'   -Confidence 'Review')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'conf-chip-values')
+        $users = Get-UsersB3 $html
+        ($users | Where-Object { $_.UPN -eq 'high@c.com' }).Conf   | Should -Be 'High'
+        ($users | Where-Object { $_.UPN -eq 'medium@c.com' }).Conf | Should -Be 'Medium'
+        ($users | Where-Object { $_.UPN -eq 'review@c.com' }).Conf | Should -Be 'Review'
+    }
+
+    It 'A row with no Confidence value carries an empty Conf rather than a fabricated one' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'noconf@c.com' -Name 'NoConf' -Category 'Dormant Account' -AllTags 'DORMANT' -Savings '20' -Confidence '')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'conf-chip-absent')
+        $users = Get-UsersB3 $html
+        ($users | Where-Object { $_.UPN -eq 'noconf@c.com' }).Conf | Should -BeNullOrEmpty
     }
 }
