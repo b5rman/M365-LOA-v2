@@ -103,7 +103,7 @@
             $teamsDesktopNote = if ($ctx.TeamsUsesDesktop -and $isNoTeams) {
                 " Note: the target Business Basic SKU does NOT include Teams -- verify this user's Teams desktop usage is accounted for (e.g. a separate Teams license) before downgrading."
             } elseif ($ctx.TeamsUsesDesktop) {
-                " The Teams desktop client is unaffected by this downgrade -- Business Basic still includes it."
+                " The Teams desktop client is unaffected by this downgrade -- Microsoft 365 Business Basic still includes it."
             } else { "" }
 
             # Price-guard (repo convention 106/232/026): the EEA no-Teams Standard variants have

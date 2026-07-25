@@ -3370,6 +3370,41 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $secGap.Text | Should -Match 'endpoints only, not email'
     }
 
+    It 'Task C9 (item 11): subject/verb agreement for a single held no-security SKU (singular "includes")' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.Capabilities = @{
+            MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+            MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario140) -Context $ctx -TenantContext $script:tenant
+        $secGap = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $secGap | Should -Not -BeNullOrEmpty
+        $secGap.Tier | Should -Be 3
+        $secGap.Confidence | Should -Be 'Review'
+        $secGap.Savings | Should -Be 0
+        $secGap.Text | Should -Match 'Business Standard includes no'
+    }
+
+    It 'Task C9 (item 11): subject/verb agreement for multiple held no-security SKUs (plural "include")' {
+        # The pre-fix single-string join made a 2-SKU holder read "Basic; Standard includes
+        # no ..." -- verb agreement was singular no matter how many SKUs were joined.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS_PREMIUM')
+        $ctx.Capabilities = @{
+            MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+            MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario140) -Context $ctx -TenantContext $script:tenant
+        $secGap = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $secGap | Should -Not -BeNullOrEmpty
+        $secGap.Tier | Should -Be 3
+        $secGap.Confidence | Should -Be 'Review'
+        $secGap.Savings | Should -Be 0
+        $secGap.Text | Should -Match 'Business Basic and Microsoft 365 Business Standard include no'
+        $secGap.Text | Should -Not -Match '; Microsoft 365 Business Standard includes'
+    }
+
     It 'Does not fire when Capabilities is null' {
         $ctx = New-BaseUserContext
         $ctx.Capabilities = $null
@@ -3746,9 +3781,16 @@ Describe 'RC6 -- 145-BusinessDowngrade "(no desktop)" scoped to Office apps only
         $results = Invoke-Scenarios -Scenarios @($script:scenario145b) -Context $ctx -TenantContext $script:tenant145b
         $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
         $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Savings | Should -BeGreaterThan 0
         $rec.Text | Should -Match 'no desktop Office app usage'
         $rec.Text | Should -Match 'Outlook'
         $rec.Text | Should -Match 'Teams desktop'
+        # Task C9 (item 14): first-mention naming -- this note names "Business Basic" BEFORE
+        # the full "Microsoft 365 Business Basic" name is introduced later in the same rec
+        # (the "A downgrade to ..." sentence), so the bare abbreviation must not appear first.
+        $rec.Text | Should -Match ([regex]::Escape('Microsoft 365 Business Basic still includes it.'))
     }
 
     It 'Priced path: no Teams-desktop note when the user does not use Teams desktop either' {
@@ -7158,9 +7200,13 @@ Describe 'Scenario evaluation -- 190-Arbitrage' {
         $rec | Should -Not -BeNullOrEmpty
         $e3 = Get-SkuMonthlyPrice 'ENTERPRISEPACK'; $e1 = Get-SkuMonthlyPrice 'STANDARDPACK'
         $rec.Savings | Should -Be ([math]::Round(($e3 - $e1) * 12, 2))
+        $rec.Tier | Should -Be 2
         $rec.Confidence | Should -Be 'Medium'
         $rec.Text | Should -Match 'Defender for Office 365'
         $rec.Text | Should -Not -Match 'netted out'
+        # Task C9 (item 14): first-mention naming -- "is under E1's 50 GB limit" named the
+        # bare abbreviation before "Office 365 E1" is introduced later in the same sentence.
+        $rec.Text | Should -Match "Office 365 E1's 50 GB limit"
     }
 
     It 'Does not fire when a prior Tier 1 scenario (DORMANT) has already fired' {
@@ -9064,6 +9110,7 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500; $ctx.SPTotal = 8
         $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 1
+        $results[0].Tier | Should -Be 2
         $results[0].Confidence | Should -Be 'Review'
         $results[0].Savings | Should -Be 0
         # F3 web/mobile apps DO support editing (Learn) -- the rationale is Kiosk-tier storage,
@@ -9071,6 +9118,38 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results[0].Text | Should -Match 'Kiosk-tier'
         $results[0].Text | Should -Match 'do support editing'
         $results[0].Text | Should -Not -Match 'view-only'
+        # Task C9 (item 10): "otherwise a candidate for $targetName" sidesteps a/an
+        # agreement entirely by putting the article on the fixed word "candidate", not the
+        # variable product name -- DESKLESSPACK resolves to "Office 365 F3" (a vowel-sound
+        # name the old "a $targetName" wording rendered as the wrong "a Office 365 F3").
+        $results[0].Text | Should -Match 'a candidate for Office 365 F3'
+        $results[0].Text | Should -Not -Match ' a Office'
+    }
+
+    It 'Task C9 (item 10): article fix also holds for an "a"-taking product name (SP-hedge branch, no-Teams Business Basic -> Microsoft 365 F3 EEA (no Teams))' {
+        # Under real M365SkuPricing.csv data this source/target pair prices to a NEGATIVE
+        # delta (4.90 -> 8.12), which would be caught by the price guard before ever
+        # reaching the SP-hedge branch under test -- override the target price (established
+        # $script:minimalSkuData.MonthlyPrices mutation pattern, e.g. Scenarios.Tests.ps1
+        # ~line 402) so a real positive-savings SP-hedge card is reachable here, restoring
+        # the real price afterward so no other test in the suite is affected.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_Business_Basic_EEA_(no_Teams)')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500; $ctx.SPTotal = 8
+        $tenant = New-TestTenantContext
+        $originalPrice = $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)']
+        try {
+            $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)'] = [decimal]1.00
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $tenant
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)'] = $originalPrice
+        }
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Tier | Should -Be 2
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Savings | Should -Be 0
+        $results[0].Text | Should -Match 'a candidate for Microsoft 365 F3 EEA \(no Teams\)'
     }
 
     It 'Demotes the savings-bearing downgrade to Review/Savings=0 with the cause-neutral note when ExoConnected is false (EXO-unverified: HasArchiveMailbox/IsLitigationHold read false)' {
@@ -9320,9 +9399,36 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $ctx.MissingDataSources = @('MailboxUsage')
         $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 1
+        $results[0].Tier | Should -Be 2
         $results[0].Confidence | Should -Be 'Review'
         $results[0].Savings    | Should -Be 0
         $results[0].Text       | Should -Match 'mailbox size could not be measured'
+        # Task C9 (item 10): same article fix at the RC2 unmeasured-mailbox site.
+        $results[0].Text | Should -Match 'a candidate for Office 365 F3'
+        $results[0].Text | Should -Not -Match ' a Office'
+    }
+
+    It 'Task C9 (item 10): article fix also holds for an "a"-taking product name at the RC2 unmeasured-mailbox branch (no-Teams Business Basic -> Microsoft 365 F3 EEA (no Teams))' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_Business_Basic_EEA_(no_Teams)')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10
+        $ctx.MailboxSizeMB = $null
+        $ctx.MissingDataSources = @('MailboxUsage')
+        $tenant = New-TestTenantContext
+        $originalPrice = $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)']
+        try {
+            $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)'] = [decimal]1.00
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $tenant
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)'] = $originalPrice
+        }
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Tier | Should -Be 2
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Savings | Should -Be 0
+        $results[0].Text | Should -Match 'mailbox size could not be measured'
+        $results[0].Text | Should -Match 'a candidate for Microsoft 365 F3 EEA \(no Teams\)'
     }
 
     It 'Null mailbox size WITHOUT the MailboxUsage token stays on the savings path (measured-absent per the RC2 token contract -- plan-review fix #6)' {
@@ -10314,9 +10420,12 @@ Describe 'Scenario evaluation -- 190-Arbitrage extended' {
             $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
             $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
+            $rec.Tier | Should -Be 2
             $rec.Confidence | Should -Be 'Review'
             $rec.Savings | Should -Be 0
             $rec.Text | Should -Match 'could not be verified'
+            # Task C9 (item 14): first-mention naming holds on the EXO-unverified branch too.
+            $rec.Text | Should -Match "Office 365 E1's 50 GB limit"
         }
 
         It 'Keeps the euro delta in prose as a conditional even though Savings is zeroed' {

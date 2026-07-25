@@ -54,7 +54,11 @@
         if (-not $hasFullDefenderStack) {
             # No protection at all
             if ($onBusinessNoSec -and -not $hasAnyDefenderCap -and -not $onBusinessPrem -and -not $hasFlwDefender) {
-                $bizSku = ($ctx.SkuList | Where-Object { $_ -in $businessNoSecurity } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+                # Task C9 (item 11): a subject built from a ';'-joined list took a singular
+                # verb regardless of how many SKUs were joined ("Basic; Standard includes no
+                # ..."). $bizSku now carries its own verb, agreeing with the actual count.
+                $bizNames = @($ctx.SkuList | Where-Object { $_ -in $businessNoSecurity } | ForEach-Object { Resolve-SkuFriendlyName $_ })
+                $bizSku = if ($bizNames.Count -gt 1) { "$($bizNames -join ' and ') include" } else { "$($bizNames -join '') includes" }
                 # Defender Suite for Business is an add-on to Microsoft 365 Business Premium ONLY.
                 # Recommending it for Business Basic/Standard users is misleading -- those users
                 # must first upgrade to Business Premium. List standalone Defender for Business
@@ -96,7 +100,7 @@
                 # sentence starting "(1)" can never split since "(" is not [A-Z]. Reshaped
                 # from "Options: (1) ... or (2) ..." into two Option N: sentences so each
                 # remedy renders as its own bullet.
-                $rec.Text = "$dormancyGapNote$bizSku includes no endpoint or email threat protection. Option 1: upgrade to Microsoft 365 Business Premium, which adds Defender for Business, MDO P1, Intune and Entra ID P1. Option 2: add standalone Defender for Business for endpoints, plus standalone MDO P1 for email. Defender for Business alone covers endpoints only, not email.$sgExposureNote$sgRiskCaNote"
+                $rec.Text = "$dormancyGapNote$bizSku no endpoint or email threat protection. Option 1: upgrade to Microsoft 365 Business Premium, which adds Defender for Business, MDO P1, Intune and Entra ID P1. Option 2: add standalone Defender for Business for endpoints, plus standalone MDO P1 for email. Defender for Business alone covers endpoints only, not email.$sgExposureNote$sgRiskCaNote"
                 $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
                 $results.Add($rec)
             }
