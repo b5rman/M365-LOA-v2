@@ -610,7 +610,56 @@ App registration\
 
 ## Version
 
-Current: **v0.9.78**
+Current: **v0.9.79**
+
+### v0.9.79 -- Every savings figure is now traceable to the assessment that earns it
+
+A money-display-accuracy pass across all five deliverables. The exact per-user and
+per-tenant savings totals are unchanged everywhere they were already correct -- this
+release is about making sure every euro on screen is attached to the finding that
+actually produces it, rather than borrowed from a co-fired finding on the same user.
+
+- **New savings-breakdown column.** The detailed report now carries a column listing
+  each fired assessment on a user alongside the amount it individually contributes,
+  so every other deliverable can attribute a user's savings precisely instead of
+  guessing from priority order.
+- **Remediation plan groups users under the assessment that pays.** Where a user
+  carries more than one savings-eligible assessment, the remediation plan now
+  prefers the one that actually books the money over the first savings-capable
+  assessment in priority order -- a hedged, review-only finding could previously
+  advertise savings its own action could never deliver.
+- **Dashboard tiles no longer show a euro figure they don't own.** Hygiene and
+  compliance-review categories -- which carry no savings of their own -- now show a
+  dash instead of an amount borrowed from a different, co-fired finding on the same
+  user (roughly 5,000/yr of previously misattributed tile money removed on a
+  generated dashboard). At-risk Copilot spend is now marked advisory rather than
+  presented as a confirmed reclaim. The tile detail view was updated to match, so a
+  card and the list behind it can no longer disagree. The headline savings figure
+  is unchanged, and its explanatory sub-line now reconciles to it exactly.
+- **Customer workbook (Excel) follows the same rule.** The same hygiene/compliance
+  categories now leave the savings cell blank in the Assessments pivot instead of
+  inheriting a figure -- which also recovered a real Suite Inversion savings figure
+  (roughly 86/yr on a generated workbook) that a per-group classification had
+  previously hidden. The Dormant tab also no longer lists users who are workload-active
+  despite carrying a stale sign-in record.
+- **Plain-text summary reconciles exactly.** A new "Other savings" line accounts for
+  the remainder so the visible lines always sum to the headline figure, and the
+  add-on shelfware row now names Audio Conferencing specifically instead of a
+  generic label.
+- **Word report tier subtotals corrected.** Tier subtotals now come from the same
+  authoritative reconciliation used everywhere else in the report, rather than
+  being recomputed from tile data -- a mismatch that had understated the Tier 1
+  subtotal by roughly two-thirds on a generated report. Categories with no savings
+  of their own now render as a line with no figure instead of silently disappearing,
+  and the reconciliation now renders exactly. A related null-safety fix restored
+  Copilot Adoption content that a latent crash had been silently replacing with
+  stale placeholder values.
+
+Verified with the full automated test suite green and all five deliverables (dashboard,
+customer workbook, Word assessment report, remediation plan, remediation proposal)
+regenerated and inspected against reference report data. The savings-aware
+remediation grouping depends on the new savings-breakdown column, so it will first
+be visible on a freshly generated report rather than one produced before this update.
 
 ### v0.9.78 -- Assessment-quality bundle (report window, retention cost, automation evidence, Audio Conferencing, Frontline, advisory bullet)
 
