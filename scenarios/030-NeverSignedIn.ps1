@@ -50,7 +50,7 @@
                 # slot (e.g. a hypothetical EXO_SHELFWARE at 275 -- now also suppressed via
                 # the mirrored deference guards, but the priority must not rely on that).
                 $watch.Priority   = 9999
-                $watch.Text       = "Account was created $createdDays days ago (created $($ctx.AccountCreatedDate)) and has not signed in yet. This is likely onboarding lag rather than license waste -- review whether the rollout for this account is on track. The account will be assessed for reclaim once it is 60+ days old. Annual license cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                $watch.Text       = "Account was created $createdDays days ago (created $($ctx.AccountCreatedDate)) and has not signed in yet. This is likely onboarding lag rather than license waste -- review whether the rollout for this account is on track. The account will be assessed for reclaim once it is 60+ days old."
                 $watch.Savings    = 0
                 $watch.Confidence = 'Review'
                 $watch.Tier       = 2
@@ -179,7 +179,7 @@
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
             $rec.Category = 'Automation Account'
             $rec.Priority = 28
-            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030Verdict.Suffix)$dataBackupNote"
+            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote$($hold030Verdict.Suffix)$dataBackupNote"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = if ($hold030Verdict.Demote) { 'Review' } elseif ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
             $rec.Tier       = 1
@@ -199,7 +199,7 @@
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
             $rec.Category = 'Automation Account'
             $rec.Priority = 28  # wins over base NEVER_SIGNED_IN (30) for primary category
-            $rec.Text = "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030Pattern.Suffix)$dataBackupNote"
+            $rec.Text = "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$($hold030Pattern.Suffix)$dataBackupNote"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = if ($hold030Pattern.Demote) { 'Review' } else { 'Medium' }
             $rec.Tier       = 1
@@ -432,7 +432,7 @@
 
             $rec = [Recommendation]::new()
             if ($ctx.AnnualCost -gt 0) {
-                $rec.Text = "$activityLine$signInQualifier$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030.Suffix)$dataBackupNote"
+                $rec.Text = "$activityLine$signInQualifier$policyWarning$($hold030.Suffix)$dataBackupNote"
                 $rec.Savings = $ctx.AnnualCost
             } else {
                 $rec.Text = "$activityLine$signInQualifier No financial impact -- cleanup candidate.$($hold030.Suffix)$dataBackupNote"

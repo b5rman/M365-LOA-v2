@@ -83,7 +83,7 @@
                 # Shared mailboxes on hold REQUIRE a license (cannot be unlicensed or deleted)
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'SHARED_MAILBOX_HOLD'
-                $rec.Text       = "Shared mailbox is on litigation hold and requires an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                $rec.Text       = "Shared mailbox is on litigation hold and requires an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss."
                 $rec.Confidence = 'High'
                 $rec.Tier       = 3
                 $rec.Savings    = 0
@@ -153,7 +153,7 @@
         if (-not $exoConnected) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
-            $rec.Text       = "Account sign-in is blocked. Cannot check litigation hold status (EXO not connected). Review whether active holds exist before removing the license to avoid data loss. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$dataBackupNote"
+            $rec.Text       = "Account sign-in is blocked. Cannot check litigation hold status (EXO not connected). Review whether active holds exist before removing the license to avoid data loss.$dataBackupNote"
             $rec.Confidence = 'Review'
             $rec.Tier       = 1
             $rec.Savings    = $userAnnualCost
@@ -177,7 +177,7 @@
             # and does not apply to shared mailboxes.
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
-            $rec.Text       = "Account is disabled and converted to a shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive) or an E3/E5 suite. Exchange Plan 1 and Business Basic/Standard/Premium all cap shared mailboxes at 50 GB. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+            $rec.Text       = "Account is disabled and converted to a shared mailbox over 50 GB ($mbDisplay) -- requires Exchange Online Plan 2 (100 GB + auto-expanding archive) or an E3/E5 suite. Exchange Plan 1 and Business Basic/Standard/Premium all cap shared mailboxes at 50 GB."
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
@@ -229,7 +229,7 @@
         if ($ctx.IsSharedMailbox -and ($userAnnualCost -gt 0 -or $ctx.HasUnknownSku)) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
-            $rec.Text       = "Account is disabled and converted to a shared mailbox. Shared mailboxes typically do not require a user license (under 50 GB). If the mailbox is still actively delegated, consider removing the paid license. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$dataBackupNote"
+            $rec.Text       = "Account is disabled and converted to a shared mailbox. Shared mailboxes typically do not require a user license (under 50 GB). If the mailbox is still actively delegated, consider removing the paid license.$dataBackupNote"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1
@@ -280,7 +280,7 @@
 
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT'
-            $rec.Text       = "Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed to reduce costs. Annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2')).$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$dataBackupNote"
+            $rec.Text       = "Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed to reduce costs.$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$dataBackupNote"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1

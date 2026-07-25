@@ -182,7 +182,7 @@
                     $rec.Confidence = 'Review'
                     $rec.Tier       = 2
                 } else {
-                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)$dataBackupNote"
+                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$($hold.Suffix)$dataBackupNote"
                     $rec.Savings    = $ctx.AnnualCost
                     # RC3/Task 4-consistent: this is the same AUTOMATION_ACCOUNT non-admin
                     # Tier-1 full-savings tag the hold-disclosure guard below already
@@ -238,7 +238,6 @@
             }
         } else {
             # Truly dormant -- build base rec but defer adding until we know if a sub-tag fires
-            $costSuffix = if ($ctx.IsAdmin) { "" } else { " Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))." }
             $niNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
                 " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
             } else { "" }
@@ -301,12 +300,14 @@
             # shape (HasAnyActivity true blocks every sub-tag, EmailReceive below the
             # SHARED_MBX_CANDIDATE gate) and on licensed dormant guests (IsGuest blocks the
             # AUTOMATION_ACCOUNT sub-tag), breaking the byte-identical-to-master contract.
-            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$costSuffix$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$($hold.Suffix)$dataBackupNote"
+            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$($hold.Suffix)$dataBackupNote"
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
             $baseRec.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
             # Tier is admin-aware (D5 checkpoint, 2026-07-21): an admin's base DORMANT card
-            # deliberately shows NO euro figure ($costSuffix is blanked for admins above) --
-            # the admin's money path is the DORMANT_ADMIN sub-tag, not this base card. At
+            # deliberately books NO savings -- the admin's money path is the DORMANT_ADMIN
+            # sub-tag, not this base card (Task C4, 2026-07-25, later removed the base card's
+            # own "Annual cost: EUR..." bullet entirely, for admin and non-admin alike, as a
+            # duplicate of the card header -- unrelated to this Tier/Savings split). At
             # Tier 1 the OutputWriter Tier-1 fallback would book the full AnnualCost this card
             # never claims (Savings is already 0 for admins). Tier 2 keeps the rec out of that
             # override so the money column matches the card (admins book 0 here). Non-admin is
@@ -354,7 +355,7 @@
                 $rec2.Confidence = 'Review'
                 $rec2.Tier       = 2
             } else {
-                $rec2.Text = "No interactive sign-in for $daysSinceSignIn days. Last non-interactive sign-in: $lastNI ($daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago).$wlSummary $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)$dataBackupNote"
+                $rec2.Text = "No interactive sign-in for $daysSinceSignIn days. Last non-interactive sign-in: $lastNI ($daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago).$wlSummary $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
                 $rec2.Savings = $ctx.AnnualCost
                 # NiSignatureVerdict 'Automation' is direct sign-in log evidence (vs. the
                 # indirect NI-recency heuristic alone) -- bump Confidence to High, but
@@ -374,7 +375,7 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'AUTOMATION_ACCOUNT'
             $rec2.Category   = 'Automation Account'
-            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)$dataBackupNote"
+            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'Medium' }
             $rec2.Tier       = 1

@@ -978,7 +978,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec.Savings | Should -Be 100.00
             $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days, yet M365 workload activity continues." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
-                "$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                "$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate."
             $rec.Text | Should -Be $expectedText
         }
 
@@ -1207,7 +1207,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days. Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
                 " This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate." +
-                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
             $rec.Text | Should -Be $expectedText
         }
 
@@ -1230,7 +1230,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days. Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
                 " This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate." +
-                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
             $rec.Text | Should -Be $expectedText
         }
 
@@ -1467,7 +1467,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Medium'
             $expectedText = "service account UPN pattern detected. No interactive sign-in for $($ctx.DaysSinceSignIn) days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate." +
-                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
             $rec.Text | Should -Be $expectedText
         }
     }
@@ -4508,8 +4508,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec.Savings | Should -Be 100.00
             ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 0
             $expectedText = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use." +
-                "$($ctx.NiEvidence) Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed)." +
-                " Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                "$($ctx.NiEvidence) Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed)."
             $rec.Text | Should -Be $expectedText
         }
 
@@ -4570,8 +4569,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'High'
             $expectedText = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use." +
-                "$($ctx.NiEvidence) The account also matches a service-account naming pattern. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed)." +
-                " Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                "$($ctx.NiEvidence) The account also matches a service-account naming pattern. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed)."
             $rec.Text | Should -Be $expectedText
         }
 
@@ -4738,7 +4736,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Medium'
             $rec.Priority | Should -Be 28
-            $expectedText = "Possible automation account -- service account UPN pattern detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $expectedText = "Possible automation account -- service account UPN pattern detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed)."
             $rec.Text | Should -Be $expectedText
         }
 
@@ -22002,7 +22000,7 @@ Describe 'Sign-in evidence follow-ups -- AUTOMATION_ACCOUNT deference + 030 patt
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Medium'
             $rec.Priority | Should -Be 28
-            $expectedText = "Possible automation account -- service account UPN pattern detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $expectedText = "Possible automation account -- service account UPN pattern detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed)."
             $rec.Text | Should -Be $expectedText
         }
     }
@@ -24042,6 +24040,505 @@ Describe 'Fix wave 2 -- callout notes render as one self-contained callout (dang
             $noteFragment | Should -Match 'confirm neither applies before removing the license'
             $rec.Confidence | Should -Be 'Review'
             $rec.Tier | Should -Be 2
+        }
+    }
+}
+
+# ------------------------------------------------------------
+# Task C4 (2026-07-25): the card header already shows the user's whole-account
+# annual license cost, so a bare "Annual cost: EUR<N2>" / "Annual license cost:
+# EUR<N2>" bullet built from $ctx.AnnualCost or the file-local $userAnnualCost
+# alias is pure duplication (154 cards on the reference run). Removed at every
+# whole-account site in 010/020/028/030/040/050/135/270. Per-SKU cost sentences
+# ($shelfCost/$cpcAnnualCost/$copilotAnnual/$tsAnnual/$cpAnnual/$pbiProCost/
+# $ppuAnnual/$winCost/$appAnnual/256's own $annualCost) are UNTOUCHED -- there
+# the euro figure is the only place that specific add-on/SKU's own price
+# appears, and removing it would delete real information, not a duplicate.
+# ------------------------------------------------------------
+Describe 'Task C4 -- Annual-cost bullet dropped at user-total sites; per-SKU sites keep their own figure' {
+    BeforeAll {
+        $script:c4Tenant = New-TestTenantContext
+        $script:c4s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:c4s020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $script:c4s028 = $script:allScenarios | Where-Object { $_.Priority -eq 28 -and $_.Tag -eq 'DEVICE_ACCOUNT' }
+        $script:c4s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:c4s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:c4s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:c4s135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $script:c4s270 = $script:allScenarios | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+        $script:c4s150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        $script:c4s175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+    }
+
+    Context '010-DisabledAccount (5 user-total sites)' {
+        It 'SHARED_MAILBOX_HOLD (:86): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLitigationHold = $true
+            $ctx.IsSharedMailbox = $true
+            $ctx.AnnualCost = 200
+            $results = Invoke-Scenarios -Scenarios @($script:c4s010) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_HOLD' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'may result in data loss\.$'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 3
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'DISABLED_ACCOUNT_REVIEW (:156, EXO not connected): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.AnnualCost = 150
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:c4s010) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT_REVIEW' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'Review whether active holds exist before removing the license to avoid data loss\.'
+            $rec.Savings | Should -Be 150
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It 'DISABLED_SHARED_MAILBOX over 50 GB (:180): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 60000
+            $ctx.AnnualCost = 96
+            $results = Invoke-Scenarios -Scenarios @($script:c4s010) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'all cap shared mailboxes at 50 GB\.$'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'DISABLED_SHARED_MAILBOX plain, no MDO/archive (:232): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 1000
+            $ctx.AnnualCost = 84
+            $results = Invoke-Scenarios -Scenarios @($script:c4s010) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            # MailboxSizeMB=1000 (>100 MB) also trips the data-backup IMPORTANT note; the
+            # boundary right where the removed cost bullet used to sit is the interesting
+            # assertion here (no double period, no dangling reference to the deleted figure).
+            $rec.Text | Should -Match 'consider removing the paid license\. IMPORTANT: this account has data'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 84
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'DISABLED_ACCOUNT generic (:283): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.AnnualCost = 400
+            $results = Invoke-Scenarios -Scenarios @($script:c4s010) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match "Review whether the license can be removed to reduce costs\."
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 400
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+    }
+
+    Context '020-SharedMailbox (3 user-total sites)' {
+        It 'SHARED_MAILBOX_HOLD (:49): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsSharedMailbox = $true
+            $ctx.IsLitigationHold = $true
+            $ctx.AnnualCost = 200
+            $results = Invoke-Scenarios -Scenarios @($script:c4s020) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_HOLD' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'may result in data loss\.$'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 3
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'SHARED_MAILBOX_RETAIN, size unknown (:66): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = $null
+            $ctx.AnnualCost = 150
+            $results = Invoke-Scenarios -Scenarios @($script:c4s020) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'before removing the license\.$'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It 'SHARED_MAILBOX safe-remove (:173): no cost bullet, facts/money/tier survive, checks-note boundary intact' {
+            $ctx = New-BaseUserContext
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 1000
+            $ctx.ArchiveStatus = 'None'
+            $ctx.AnnualCost = 84
+            $results = Invoke-Scenarios -Scenarios @($script:c4s020) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match '\. Checks passed for this mailbox'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 84
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+    }
+
+    Context '028-DeviceAccount (1 user-total site)' {
+        It 'DEVICE_ACCOUNT (:136): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('INTUNE_A_D')
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 60
+            $results = Invoke-Scenarios -Scenarios @($script:c4s028) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Be 'Device-managed account.'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+        }
+    }
+
+    Context '030-NeverSignedIn (4 user-total sites)' {
+        It 'ONBOARDING_WATCH (:53): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AccountCreatedDate = '2026-06-25'
+            $ctx.DaysSinceAccountCreated = 40
+            $ctx.AnnualCost = 120
+            $results = Invoke-Scenarios -Scenarios @($script:c4s030) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual (license )?cost:'
+            $rec.Text | Should -Match 'it is 60\+ days old\.$'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It 'AUTOMATION_ACCOUNT, NI-verdict branch (:182): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 100
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence sentence.'
+            $results = Invoke-Scenarios -Scenarios @($script:c4s030) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'no user license needed\)\.$'
+            $rec.Savings | Should -Be 100
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'Medium'
+        }
+
+        It 'AUTOMATION_ACCOUNT, pattern branch (:202): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_report@contoso.com'
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 130
+            $results = Invoke-Scenarios -Scenarios @($script:c4s030) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'no user license needed\)\.$'
+            $rec.Savings | Should -Be 130
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'Medium'
+        }
+
+        It 'NEVER_SIGNED_IN flat branch (:435): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AccountCreatedDate = '2024-05-01'
+            $ctx.DaysSinceAccountCreated = 800
+            $ctx.AnnualCost = 220
+            $results = Invoke-Scenarios -Scenarios @($script:c4s030) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'this account has genuinely never signed in\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 220
+            $rec.Tier | Should -Be 1
+        }
+    }
+
+    Context '040-Dormant (4 user-total sites)' {
+        It 'AUTOMATION_ACCOUNT, NI-verdict non-admin branch (:185): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.AnnualCost = 100
+            $ctx.IsAdmin = $false
+            $ctx.EmailSend = 50; $ctx.EmailReceive = 100
+            $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence sentence.'
+            $results = Invoke-Scenarios -Scenarios @($script:c4s040) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'is appropriate\.$'
+            $rec.Savings | Should -Be 100
+            $rec.Tier | Should -Be 1
+        }
+
+        It 'Base DORMANT non-admin, $costSuffix removed (:241/:304): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 90
+            $ctx.IsAdmin = $false
+            $ctx.HasAnyActivity = $false
+            $ctx.AnnualCost = 300
+            $results = Invoke-Scenarios -Scenarios @($script:c4s040) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'may be a candidate for removal or reassignment\. No M365 workload activity'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 300
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'AUTOMATION_ACCOUNT, NI-recency non-admin branch (:357): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2025-03-27'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            $results = Invoke-Scenarios -Scenarios @($script:c4s040) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'is appropriate\. No M365 workload activity'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 300
+            $rec.Tier | Should -Be 1
+        }
+
+        It 'AUTOMATION_ACCOUNT, pattern branch (:377): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_batch@contoso.com'
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 90
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $false
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 250
+            $results = Invoke-Scenarios -Scenarios @($script:c4s040) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'is appropriate\. No M365 workload activity'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 250
+            $rec.Tier | Should -Be 1
+        }
+    }
+
+    Context '050-NoActivity (5 user-total sites)' {
+        It 'BACKGROUND_SYNC (:69): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $true
+            $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0
+            $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.SPViewed = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 84
+            $results = Invoke-Scenarios -Scenarios @($script:c4s050) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'before considering license removal\.$'
+            $rec.Savings | Should -Be 84
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'Medium'
+        }
+
+        It 'CPC Enterprise, no positive right-size delta (:196): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 84
+            $ctx.MonthlyCost = 1
+            $ctx.HasCpcEnterprise = $true
+            $ctx.CpcDaysSinceSignIn = 5
+            $results = Invoke-Scenarios -Scenarios @($script:c4s050) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'justifies the current suite\.$'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'E1 downgrade blocked by litigation hold (:233): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 84
+            $ctx.DaysSinceSignIn = 10
+            $ctx.IsLitigationHold = $true
+            $results = Invoke-Scenarios -Scenarios @($script:c4s050) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'would open a downgrade path\.$'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'E1 downgrade, no positive delta (:284): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 84
+            $ctx.MonthlyCost = 1
+            $ctx.DaysSinceSignIn = 10
+            $results = Invoke-Scenarios -Scenarios @($script:c4s050) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'may warrant further review\.$'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'Flat removal, no recent sign-in/no Cloud PC (:335): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 400
+            $ctx.DaysSinceSignIn = 45
+            $results = Invoke-Scenarios -Scenarios @($script:c4s050) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'may be a candidate for removal or reassignment\.$'
+            $rec.Savings | Should -Be 400
+            $rec.Tier | Should -Be 1
+        }
+    }
+
+    Context '135-ForwardingMailbox (2 user-total sites)' {
+        It 'Dormant forward-only (:81): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.ForwardingTarget = 'external@othertenant.com'
+            $ctx.ForwardingIsExternal = $true
+            $ctx.AnnualCost = 96
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $results = Invoke-Scenarios -Scenarios @($script:c4s135) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'is an option\.$'
+            $rec.Savings | Should -Be 96
+            $rec.Tier | Should -Be 2
+        }
+
+        It 'Low-email forward-only (:119): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.ForwardingTarget = 'external@othertenant.com'
+            $ctx.ForwardingIsExternal = $true
+            $ctx.AnnualCost = 96
+            $ctx.IsDormant = $false
+            $ctx.EmailIntensity = 'Low'
+            $ctx.DeliverAndForward = $false
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:c4s135) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'is an option\.$'
+            $rec.Savings | Should -Be 96
+            $rec.Tier | Should -Be 2
+        }
+    }
+
+    Context '270-StaleActivation (1 user-total site)' {
+        It 'STALE_ACTIVATION (:62): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.ActivatedPlatforms = 'Windows'
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.AnnualCost = 400
+            $results = Invoke-Scenarios -Scenarios @($script:c4s270) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual (license )?cost:'
+            $rec.Text | Should -Match 'worth reviewing for this user\.$'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Medium'
+        }
+    }
+
+    # Positive controls: two KEPT per-SKU sites (untouched by this task) still carry
+    # their own "Annual cost:" figure -- guards a future sweep from removing these by
+    # mistake under the same-looking literal text.
+    Context 'KEPT per-SKU sites still carry their own cost figure (regression guard)' {
+        It '150-CloudPcUtilization CPC_NEVER_SIGNED_IN/CPC_DORMANT (:143) keeps the Cloud PC''s own annual cost' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('CPC_E_1C_2GB_64GB')
+            $ctx.IsDormant = $true
+            $ctx.LastSignIn = ''
+            $ctx.SignInDataLoaded = $true
+            $ctx.DaysSinceSignIn = 100
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ $ctx.UPN = 0 }
+            $results = Invoke-Scenarios -Scenarios @($script:c4s150) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -in @('CPC_NEVER_SIGNED_IN', 'CPC_DORMANT') } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: '
+            $expectedCpcAnnual = [math]::Round((Get-SkuMonthlyPrice 'CPC_E_1C_2GB_64GB') * 12, 2)
+            $rec.Text | Should -Match ([regex]::Escape("Annual cost: $([char]0x20AC)$($expectedCpcAnnual.ToString('N2'))"))
+        }
+
+        It '175-PowerBIReview Path 1 (:43) keeps Power BI Pro''s own annual cost, not the whole account total' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO')
+            $ctx.AnnualCost = 5000
+            $tenant = New-TestTenantContext
+            $tenant.HasPbiPremiumCapacity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:c4s175) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'PBI_REVIEW' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: '
+            $expectedPbiAnnual = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
+            $rec.Text | Should -Match ([regex]::Escape("Annual cost: $([char]0x20AC)$($expectedPbiAnnual.ToString('N2'))"))
+            $rec.Text | Should -Not -Match ([regex]::Escape("Annual cost: $([char]0x20AC)5.000,00")) -Because 'must not accidentally render the whole-account 5000 total'
+            $rec.Savings | Should -Be 0
         }
     }
 }
