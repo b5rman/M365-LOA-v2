@@ -131,11 +131,24 @@
             if ($ctx.ODTotal -gt 0) { [void]$bdActParts.Add("$($ctx.ODTotal) OneDrive actions") }
             $bdActNote = if ($bdActParts.Count -gt 0) { " Activity: $($bdActParts -join ', ')." } else { "" }
 
-            # Task C8 (2026-07-25): a co-held Microsoft 365 Copilot seat is disclosed on
-            # this priced branch. Microsoft 365 Business Basic (either Teams variant) is
-            # itself a qualifying Copilot base (Learn-verified) and never carries desktop
-            # Office apps either way, so the default (no-desktop) wording applies to both.
-            $copilotNote145 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetName (Resolve-SkuFriendlyName $basicSku)
+            # Task C8 (2026-07-25) / fix wave 1 (2026-07-25): a co-held Microsoft 365
+            # Copilot seat is disclosed on this priced branch. Microsoft 365 Business
+            # Basic (either Teams variant) never carries desktop Office apps, so the
+            # default (no-desktop) wording applies to both -- and both variants are
+            # eligible Copilot bases for EITHER edition (full or Business), so
+            # -TargetSku/-SkuData (FIX 2/3) always confirm eligibility for a held
+            # Business-edition seat here, unlike 090's Enterprise/F-series targets.
+            # -TargetKeepsTeams (FIX 1) is derived from the TARGET's own
+            # SkuData.SuiteIncludes membership of TEAMS1, not from $isNoTeams directly
+            # -- same idiom 090 uses for -TargetHasDesktopApps -- so the claim is always
+            # read from the target's real bundle, never assumed from the branch that
+            # picked it.
+            $bdTargetKeepsTeams = $null
+            if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('SuiteIncludes') -and
+                $tenant.SkuData.SuiteIncludes.ContainsKey($basicSku)) {
+                $bdTargetKeepsTeams = (@($tenant.SkuData.SuiteIncludes[$basicSku]) -contains 'TEAMS1')
+            }
+            $copilotNote145 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku $basicSku -TargetName (Resolve-SkuFriendlyName $basicSku) -TargetKeepsTeams $bdTargetKeepsTeams -SkuData $tenant.SkuData
 
             $rec = [Recommendation]::new()
             $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$securityForkNote$coHeldBasicNote$copilotNote145"

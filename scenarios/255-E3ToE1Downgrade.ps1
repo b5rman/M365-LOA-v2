@@ -132,12 +132,26 @@
         # likewise only a confirmed fact when EXO was actually connected.
         $exoDataVerified255 = Test-ExoDataVerified -Tenant $tenant
 
-        # Task C8 (2026-07-25): a co-held Microsoft 365 Copilot seat is disclosed on the
-        # PRICED branch only (the unverified-EXO fallback below never confirms a target).
-        # Office 365 E1 is itself a qualifying Copilot base (Learn-verified), so this
-        # downgrade never strips the entitlement -- reassuring disclosure, not a warning.
+        # Task C8 (2026-07-25) / fix wave 1 (2026-07-25): a co-held Microsoft 365 Copilot
+        # seat is disclosed on the PRICED branch only (the unverified-EXO fallback below
+        # never confirms a target). Office 365 E1 (STANDARDPACK) is on the FULL Copilot
+        # edition's broad Learn-published eligible-base list, so a held Microsoft_365_
+        # Copilot seat's entitlement genuinely survives this downgrade. It is NOT on the
+        # narrower Microsoft 365 Copilot Business list (Business Basic/Standard/Premium/
+        # Apps for Business only, Learn-verified 2026-07-25) -- -TargetSku/-SkuData
+        # (fix wave 1, FIX 2/3) let the helper withhold the reassurance for a held
+        # Business-edition seat instead of asserting an entitlement E1 does not carry.
+        # -TargetKeepsTeams (FIX 1): STANDARDPACK's own SkuData.SuiteIncludes bundles
+        # TEAMS1 (post EC-settlement Office 365 E1 includes Teams), derived the same way
+        # 145 derives it rather than hardcoded, so a future pricing/packaging change to
+        # this target is reflected automatically instead of silently going stale.
         $e1Name = Resolve-SkuFriendlyName 'STANDARDPACK'
-        $copilotNote255 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetName $e1Name
+        $e1KeepsTeams = $null
+        if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('SuiteIncludes') -and
+            $tenant.SkuData.SuiteIncludes.ContainsKey('STANDARDPACK')) {
+            $e1KeepsTeams = (@($tenant.SkuData.SuiteIncludes['STANDARDPACK']) -contains 'TEAMS1')
+        }
+        $copilotNote255 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku 'STANDARDPACK' -TargetName $e1Name -TargetKeepsTeams $e1KeepsTeams -SkuData $tenant.SkuData
 
         $rec = [Recommendation]::new()
         if ($exoDataVerified255) {

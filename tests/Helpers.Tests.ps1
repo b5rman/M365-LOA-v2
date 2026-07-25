@@ -1904,16 +1904,26 @@ Describe 'Get-StandaloneEntraP1Note (CodeRabbit DRY finding, PR #54)' {
     }
 }
 
-Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note)' {
-    It 'Returns the disclosure when Microsoft_365_Copilot is co-held' {
+Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix wave 1, 2026-07-25)' {
+    BeforeAll {
+        # Real SkuData needed for FIX 2 (Business-family target membership) and FIX 3
+        # (canonical Copilot-SKU lists) -- mirrors Get-TeamsDependentAddonNote's own
+        # Describe block idiom (Helpers.Tests.ps1, $script:tdaSkuData).
+        $script:cpSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+    }
+
+    It 'Returns the disclosure when Microsoft_365_Copilot is co-held (full edition, no -TargetSku needed)' {
         $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1'
         $n | Should -Match 'Microsoft 365 Copilot'
         $n | Should -Match 'remains entitled on Office 365 E1'
         $n | Should -Match 'desktop'
     }
 
-    It 'Returns the disclosure when the Business-flavored Microsoft_365_Copilot_Business is co-held' {
-        $n = Get-CopilotCoHeldNote -SkuList @('SPB', 'Microsoft_365_Copilot_Business') -TargetName 'Business Basic'
+    It 'Returns the disclosure when the Business-flavored Microsoft_365_Copilot_Business is co-held on a Business-family target' {
+        # FIX 2: the Business edition's reassurance now requires -TargetSku to confirm
+        # target-family eligibility -- O365_BUSINESS_ESSENTIALS (Microsoft 365 Business
+        # Basic) is genuinely on Learn's Copilot-Business eligible-base list.
+        $n = Get-CopilotCoHeldNote -SkuList @('SPB', 'Microsoft_365_Copilot_Business') -TargetSku 'O365_BUSINESS_ESSENTIALS' -TargetName 'Business Basic' -SkuData $script:cpSkuData
         $n | Should -Match 'Microsoft 365 Copilot'
         $n | Should -Match 'remains entitled on Business Basic'
     }
@@ -1925,10 +1935,21 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note)' {
     It 'Does NOT fire on SPE_E3_RPA1 -- a full E3 Unattended-RPA suite, not an interactive Copilot add-on (026-NonHumanAddon precedent)' {
         # SPE_E3_RPA1 rides along in Helpers' CopilotProductivitySkus map (consumed by
         # 026/050/100) but is a suite, not an add-on -- 026 explicitly excludes it via its
-        # own $notAddOns set. This helper must never have included it in the first place
-        # (it hand-writes the two real Learn String IDs rather than reading the tenant map),
-        # but this test locks the exclusion so a future "helpful" widening can't reintroduce it.
+        # own $notAddOns set. This test locks the exclusion both with and without -SkuData
+        # (FIX 3: the exclusion applies to the SkuData-derived list too, not just the
+        # bare-call fallback) so a future "helpful" widening can't reintroduce it.
         Get-CopilotCoHeldNote -SkuList @('SPE_E3_RPA1') -TargetName 'Office 365 E1' | Should -Be ''
+        Get-CopilotCoHeldNote -SkuList @('SPE_E3_RPA1') -TargetName 'Office 365 E1' -SkuData $script:cpSkuData | Should -Be ''
+    }
+
+    It 'Does NOT fire on MICROSOFT_COPILOT -- the free/legacy Copilot, not the paid Microsoft 365 Copilot add-on this note is about (FIX 3)' {
+        # MICROSOFT_COPILOT rides along in SkuData.CopilotProductivitySkus (consumed by
+        # other callers) but carries no price row and no skuFriendlyNames entry anywhere
+        # in M365SkuData.json/M365SkuPricing.csv -- it is a genuinely different, free
+        # product, not an edition of the paid add-on this note discloses. Undocumented/
+        # untested before fix wave 1; now excluded and locked with AND without -SkuData.
+        Get-CopilotCoHeldNote -SkuList @('MICROSOFT_COPILOT') -TargetName 'Office 365 E1' | Should -Be ''
+        Get-CopilotCoHeldNote -SkuList @('MICROSOFT_COPILOT') -TargetName 'Office 365 E1' -SkuData $script:cpSkuData | Should -Be ''
     }
 
     It 'Empty SkuList returns empty (no throw)' {
@@ -1946,6 +1967,88 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note)' {
         $n | Should -Not -Match 'are not part of'
     }
 
+    Context 'FIX 1 -- Teams-continuity claim is tri-state and never guessed' {
+        It 'States Teams Copilot surfaces continue ONLY when -TargetKeepsTeams is $true' {
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1' -TargetKeepsTeams $true
+            $n | Should -Match 'Teams Copilot surfaces continue'
+        }
+
+        It 'States Teams surfaces are LOST -- never "continue" -- when -TargetKeepsTeams is $false (090''s entire trigger population)' {
+            # This is the CRITICAL finding: 090-TeamsUnbundling's whole action is removing
+            # the Teams entitlement, so the old unconditional "web and Teams Copilot
+            # surfaces continue" claim was false for every one of its targets. This test
+            # is written to fail against that old wording -- it must never claim continuity
+            # on a Teams-removing target.
+            $n = Get-CopilotCoHeldNote -SkuList @('STANDARDPACK', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1 (no Teams)' -TargetKeepsTeams $false
+            $n | Should -Match 'no longer be available'
+            $n | Should -Not -Match 'surfaces continue'
+            $n | Should -Not -Match 'web and Teams Copilot surfaces continue' -Because 'this exact phrase was the pre-fix-wave-1 false claim on every no-Teams target'
+        }
+
+        It 'Makes NO Teams claim at all when -TargetKeepsTeams is omitted (unknown) -- never asserts a guess either way' {
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1'
+            $n | Should -Not -Match 'Teams'
+        }
+
+        It 'Also states Teams surfaces are lost on the desktop-app-retaining (090 M365 E3-family) variant -- the desktop clause alone previously omitted the Teams consequence entirely' {
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Microsoft 365 E3 (no Teams)' -TargetHasDesktopApps $true -TargetKeepsTeams $false
+            $n | Should -Match 'desktop'
+            $n | Should -Match 'no longer be available'
+            $n | Should -Not -Match 'surfaces continue'
+        }
+    }
+
+    Context 'FIX 2 -- Microsoft 365 Copilot Business is eligible on a narrower base list than the full edition' {
+        It 'Suppresses the reassurance when the Business edition is held and the target is OUTSIDE the Business family (e.g. Office 365 E1, 255''s target)' {
+            # Learn ("License options for Microsoft 365 Copilot", verified 2026-07-25):
+            # Microsoft 365 Copilot Business is eligible ONLY on Business Basic/Standard/
+            # Premium/Apps for Business -- Office 365 E1 is not on that list (though it IS
+            # on the much broader full-edition list). The pre-fix-wave-1 helper rendered a
+            # reassurance here unconditionally; this test fails against that old behavior.
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot_Business') -TargetSku 'STANDARDPACK' -TargetName 'Office 365 E1' -SkuData $script:cpSkuData
+            $n | Should -Be ''
+        }
+
+        It 'Suppresses the reassurance for a held Business-edition seat when -TargetSku is not supplied (cannot confirm eligibility)' {
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot_Business') -TargetName 'Office 365 E1' -SkuData $script:cpSkuData
+            $n | Should -Be ''
+        }
+
+        It 'Renders for the Business edition on a no-Teams Business-family target too (090''s Business Premium/Standard/Basic no-Teams targets)' {
+            $n = Get-CopilotCoHeldNote -SkuList @('SPB', 'Microsoft_365_Copilot_Business') -TargetSku 'Microsoft_365_Business_Premium_(no_Teams)' -TargetName 'Microsoft 365 Business Premium (no Teams)' -TargetKeepsTeams $false -SkuData $script:cpSkuData
+            $n | Should -Match 'remains entitled on Microsoft 365 Business Premium \(no Teams\)'
+        }
+
+        It 'Still renders for the FULL Microsoft_365_Copilot edition on a non-Business target with no -TargetSku (broadly eligible, no target-family check needed)' {
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1'
+            $n | Should -Not -Be ''
+            $n | Should -Match 'remains entitled on Office 365 E1'
+        }
+    }
+
+    Context 'FIX 3 -- Copilot add-on identification is derived from SkuData''s canonical lists (drift guard)' {
+        It 'Recognizes a Copilot SKU added to SkuData.CopilotProductivitySkus that is not one of the two hardcoded literals -- proves the list is read, not hand-picked' {
+            $fakeSkuData = @{ CopilotProductivitySkus = @('SOME_FUTURE_COPILOT_SKU'); CopilotBusinessSkus = @() }
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'SOME_FUTURE_COPILOT_SKU') -TargetName 'Office 365 E1' -SkuData $fakeSkuData
+            $n | Should -Not -Be '' -Because 'a future addition to the canonical CopilotProductivitySkus list must be picked up automatically'
+        }
+
+        It 'Recognizes a Copilot SKU added to SkuData.CopilotBusinessSkus that is not the hardcoded literal' {
+            $fakeSkuData = @{
+                CopilotProductivitySkus = @()
+                CopilotBusinessSkus     = @('SOME_FUTURE_COPILOT_BUSINESS_SKU')
+                BusinessStandardSkus    = @('FAKE_BIZ_TARGET')
+            }
+            $n = Get-CopilotCoHeldNote -SkuList @('SPB', 'SOME_FUTURE_COPILOT_BUSINESS_SKU') -TargetSku 'FAKE_BIZ_TARGET' -TargetName 'Fake Business Target' -SkuData $fakeSkuData
+            $n | Should -Not -Be ''
+        }
+
+        It 'A missing -SkuData falls back to the original two-literal list (pre-existing bare-call callers keep working)' {
+            $n = Get-CopilotCoHeldNote -SkuList @('Microsoft_365_Copilot') -TargetName 'Office 365 E1'
+            $n | Should -Not -Be ''
+        }
+    }
+
     It 'Leading-space + terminated-sentence boundary: begins " Note:" and ends with a period, no internal unterminated sentence' {
         $n = Get-CopilotCoHeldNote -SkuList @('Microsoft_365_Copilot') -TargetName 'Office 365 E1'
         $n | Should -Match '^ Note:'
@@ -1956,6 +2059,28 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note)' {
         # fragment this into more than one bullet.
         $splitter = [regex]'([.!?])\s+(?=[A-Z0-9])'
         $splitter.Matches($n.Trim()).Count | Should -Be 0
+    }
+
+    It 'Boundary check holds across every -TargetHasDesktopApps x -TargetKeepsTeams combination (fix wave 1, all 6 rendered variants)' {
+        $splitter = [regex]'([.!?])\s+(?=[A-Z0-9])'
+        $combos = @(
+            @{ Desktop = $false; Teams = $true }
+            @{ Desktop = $false; Teams = $false }
+            @{ Desktop = $false; Teams = $null }
+            @{ Desktop = $true;  Teams = $true }
+            @{ Desktop = $true;  Teams = $false }
+            @{ Desktop = $true;  Teams = $null }
+        )
+        foreach ($c in $combos) {
+            $params = @{ SkuList = @('SPE_E3', 'Microsoft_365_Copilot'); TargetName = 'Office 365 E1'; TargetHasDesktopApps = $c.Desktop }
+            if ($null -ne $c.Teams) { $params.TargetKeepsTeams = $c.Teams }
+            $n = Get-CopilotCoHeldNote @params
+            $n | Should -Match '^ Note:' -Because "Desktop=$($c.Desktop) Teams=$($c.Teams)"
+            $n | Should -Match '\.$' -Because "Desktop=$($c.Desktop) Teams=$($c.Teams)"
+            $n | Should -Not -Match '  ' -Because "Desktop=$($c.Desktop) Teams=$($c.Teams) -- no double space"
+            $n | Should -Not -Match '\.\.' -Because "Desktop=$($c.Desktop) Teams=$($c.Teams) -- no double period"
+            $splitter.Matches($n.Trim()).Count | Should -Be 0 -Because "Desktop=$($c.Desktop) Teams=$($c.Teams)"
+        }
     }
 }
 

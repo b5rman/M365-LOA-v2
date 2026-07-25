@@ -54,8 +54,23 @@
             'SPE_E3' = 'Microsoft_365_E3_(no_Teams)'; 'SPE_E5' = 'Microsoft_365_E5_(no_Teams)'
             'MICROSOFT365_E5' = 'Microsoft_365_E5_(no_Teams)'
             'MICROSOFT365_E3' = 'Microsoft_365_E3_(no_Teams)'
-            'ENTERPRISEPACK' = 'O365_w/o_Teams_Bundle_E3'; 'ENTERPRISEPREMIUM' = 'O365_w/o_Teams_Bundle_E5'
-            'ENTERPRISEPREMIUM_NOPSTNCONF' = 'O365_w/o_Teams_Bundle_E5'
+            'ENTERPRISEPACK' = 'O365_w/o_Teams_Bundle_E3'
+            # Fix wave 1 (2026-07-25, FIX 4): the E5 no-Teams target was spelled
+            # 'O365_w/o_Teams_Bundle_E5' (mirroring the E3 sibling's own 'O365_' prefix)
+            # -- but Microsoft's own licensing-service-plan-reference is inconsistent
+            # between the two: the E3 no-Teams spelling really is 'O365_w/o_Teams_Bundle_E3'
+            # (Learn-verified, unchanged), while the E5 no-Teams spelling is
+            # 'Office_365_w/o_Teams_Bundle_E5' (with the full 'Office_365' prefix --
+            # Learn String ID cf50bae9-29e8-4775-b07c-56ee10e3776d, product name
+            # "Office 365 E5 EEA (no Teams)", verified 2026-07-25). The old spelling was
+            # never a real Microsoft String ID -- Resolve-SkuFriendlyName had nothing to
+            # resolve it against, so it rendered raw on the card. Corrected to the real,
+            # already Learn-verified, already-priced (same 35.71/mo row) spelling that
+            # 085-SuiteInversion.ps1 and Helpers.psm1's own PbiProBearingSuites/
+            # PremiumSuites sets already use -- money-neutral (M365SkuPricing.csv prices
+            # both spellings identically), text-only fix.
+            'ENTERPRISEPREMIUM' = 'Office_365_w/o_Teams_Bundle_E5'
+            'ENTERPRISEPREMIUM_NOPSTNCONF' = 'Office_365_w/o_Teams_Bundle_E5'
             'SPB' = 'Microsoft_365_Business_Premium_(no_Teams)'; 'O365_BUSINESS_PREMIUM' = 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'
             # Modern Business Standard partnumber (verified against Learn in the 2026-06
             # audit for 270/271); the legacy O365_BUSINESS_PREMIUM entry above only
@@ -126,26 +141,6 @@
         $tuDelta = $tuCurrentPrice - $tuNoTeamsPrice
         $tuAnnualSave = [math]::Round($tuDelta * 12, 2)
 
-        # Task C8 (2026-07-25): a co-held Microsoft 365 Copilot seat is disclosed on the
-        # priced branch only (the generic fallback below never names a specific target
-        # SKU). Every no-Teams target here only ever strips TEAMS1 -- desktop Office app
-        # entitlement (OFFICESUBSCRIPTION / O365_BUSINESS) carries over unchanged from
-        # whatever the CURRENT suite already has (verified: Microsoft 365 E3 (no Teams)
-        # still lists OFFICESUBSCRIPTION in M365SkuData.json, unlike Office 365 E1 (no
-        # Teams), which never had desktop apps to begin with) -- so the desktop-apps
-        # determination reads the SOURCE sku's own SuiteIncludes entry (always populated
-        # for every SKU that reaches this branch) rather than the target's, which is
-        # missing for some no-Teams spellings (e.g. O365_w/o_Teams_Bundle_E5).
-        $tuHasDesktopApps = $false
-        if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('SuiteIncludes') -and
-            $tenant.SkuData.SuiteIncludes.ContainsKey($tuSku)) {
-            $tuIncludes = @($tenant.SkuData.SuiteIncludes[$tuSku])
-            $tuHasDesktopApps = ($tuIncludes -contains 'OFFICESUBSCRIPTION') -or ($tuIncludes -contains 'O365_BUSINESS')
-        }
-        $copilotNote090 = if ($tuNoTeamsSku) {
-            Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetName (Resolve-SkuFriendlyName $tuNoTeamsSku) -TargetHasDesktopApps $tuHasDesktopApps
-        } else { "" }
-
         $rec = [Recommendation]::new()
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
 
@@ -157,6 +152,35 @@
         $contrastNote = if ($contrastParts.Count -gt 0) { " Active elsewhere: $($contrastParts -join ', ')." } else { "" }
 
         if ($tuDelta -gt 0 -and $tuNoTeamsPrice -gt 0) {
+            # Task C8 (2026-07-25) / fix wave 1 (FIX 7, 2026-07-25): $tuHasDesktopApps and
+            # $copilotNote090 are only ever used inside this priced branch (the generic
+            # fallback else-branch below never names a specific target SKU), so both are
+            # computed here rather than unconditionally above.
+            #
+            # Desktop-app entitlement: every no-Teams target here only ever strips TEAMS1
+            # -- desktop Office app entitlement (OFFICESUBSCRIPTION / O365_BUSINESS)
+            # carries over unchanged from whatever the CURRENT suite already has
+            # (verified: Microsoft 365 E3 (no Teams) still lists OFFICESUBSCRIPTION in
+            # M365SkuData.json, unlike Office 365 E1 (no Teams), which never had desktop
+            # apps to begin with) -- so the desktop-apps determination reads the SOURCE
+            # sku's own SuiteIncludes entry (always populated for every SKU that reaches
+            # this branch) rather than the target's, which is missing for some no-Teams
+            # spellings (e.g. Office_365_F3_EEA_(no_Teams)).
+            $tuHasDesktopApps = $false
+            if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('SuiteIncludes') -and
+                $tenant.SkuData.SuiteIncludes.ContainsKey($tuSku)) {
+                $tuIncludes = @($tenant.SkuData.SuiteIncludes[$tuSku])
+                $tuHasDesktopApps = ($tuIncludes -contains 'OFFICESUBSCRIPTION') -or ($tuIncludes -contains 'O365_BUSINESS')
+            }
+            # Fix wave 1 (FIX 1): this scenario's entire action IS removing the Teams
+            # entitlement -- -TargetKeepsTeams is always $false here, by definition, not
+            # derived from a SuiteIncludes lookup (several no-Teams spellings in
+            # $teamsUnbundlingMap have no SuiteIncludes entry at all to look up, which
+            # would otherwise read as "unknown" and silently drop a claim we actually
+            # know to be true). -TargetSku/-SkuData also passed (fix wave 1, FIX 2/3) so
+            # a held Microsoft_365_Copilot_Business seat's eligibility on this specific
+            # target can be confirmed rather than assumed.
+            $copilotNote090 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku $tuNoTeamsSku -TargetName (Resolve-SkuFriendlyName $tuNoTeamsSku) -TargetHasDesktopApps $tuHasDesktopApps -TargetKeepsTeams $false -SkuData $tenant.SkuData
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in the last $rpDays days.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr).$tuPstnCaveat$tuAddonNote$tuAdminNote$copilotNote090"
             $rec.Savings = $tuAnnualSave
         } else {

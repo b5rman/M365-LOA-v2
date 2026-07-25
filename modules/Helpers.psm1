@@ -518,53 +518,161 @@ function Get-CopilotCoHeldNote {
     <#
     .SYNOPSIS
         Disclosure for a co-held Microsoft 365 Copilot seat on a base-downgrade
-        assessment card (task C8, 2026-07-25). Twin of Get-StandaloneEntraP1Note.
+        assessment card (task C8, 2026-07-25; fix wave 1, 2026-07-25). Twin of
+        Get-StandaloneEntraP1Note.
     .DESCRIPTION
-        Learn-verified 2026-07-24 ("Minimum requirements to deploy Microsoft 365
-        Copilot"): qualifying bases include Office 365 E1/E1 Plus/E3/E5 AND Microsoft
-        365 Business Basic/Standard/Premium (plus their no-Teams variants) -- every
-        target 255-E3ToE1Downgrade.ps1, 145-BusinessDowngrade.ps1, and
-        090-TeamsUnbundling.ps1 propose is itself a qualifying base, so a co-held
-        Copilot seat's ENTITLEMENT survives every one of these downgrades. This note
-        is a reassuring disclosure, never a warning that the downgrade breaks Copilot.
+        Fix wave 1 closed three accuracy gaps found reviewing the original task C8
+        cut of this helper:
 
-        Hand-writes the two real Learn String IDs (Microsoft_365_Copilot /
-        Microsoft_365_Copilot_Business) rather than reading tenant.SkuData -- a pure
-        helper has no tenant context, mirroring Get-StandaloneEntraP1Note's own
-        AAD_PREMIUM literal. This deliberately excludes two entries that ride along in
-        Helpers' own $copilotProductivitySkus map: SPE_E3_RPA1 (a full E3 Unattended-
-        RPA SUITE, not an interactive add-on -- 026-NonHumanAddon.ps1 excludes it for
-        the identical reason) and the legacy/free MICROSOFT_COPILOT spelling (unpriced,
-        no Learn friendly name -- Scenarios.Tests.ps1 already documents it as "the free
-        MICROSOFT_COPILOT" distinct from the real priced add-on this note is about).
+        FIX 1 (Teams claim was false on every no-Teams target): the original wording
+        unconditionally claimed "web and Teams Copilot surfaces continue" -- false on
+        090-TeamsUnbundling.ps1's entire trigger population (its whole action IS
+        removing the Teams entitlement) and unstated on the desktop-app variant
+        (silently omitting the one material Copilot consequence of that swap). Teams
+        continuity is now its own tri-state -TargetKeepsTeams input ($true keeps /
+        $false removes / $null unknown -> no Teams claim at all, never a guess).
+        090 passes $false unconditionally (a no-Teams swap is removing TEAMS1 BY
+        DEFINITION -- no lookup needed, and several of its no-Teams targets have no
+        SuiteIncludes entry to look up at all). 145/255 derive it from the PROPOSED
+        target's own SkuData.SuiteIncludes membership of TEAMS1 (mirrors the existing
+        -TargetHasDesktopApps derivation idiom one caller over).
 
-        The desktop-app clause is conditional on -TargetHasDesktopApps: 255/145's
-        targets (Office 365 E1, Business Basic) never carry desktop Office apps, but
-        090's no-Teams targets only ever strip TEAMS1 -- several (e.g. Microsoft 365 E3
-        (no Teams), which keeps OFFICESUBSCRIPTION per M365SkuData.json) still bundle
-        full desktop Office apps, and claiming otherwise would be a false claim on the
-        card. Callers derive this from the CURRENT (source) suite's own SuiteIncludes
-        entry, since the no-Teams swap never touches desktop-app entitlement.
+        FIX 2 (Copilot Business eligible-base list is narrower than the full edition's):
+        Learn ("License options for Microsoft 365 Copilot",
+        https://learn.microsoft.com/microsoft-365/copilot/microsoft-365-copilot-licensing,
+        verified 2026-07-25) publishes TWO separate eligible-base lists under one page:
+        "Microsoft 365 Copilot Business" is eligible ONLY on Microsoft 365 Business
+        Basic / Business Standard / Business Premium / Microsoft 365 Apps for Business.
+        "Microsoft 365 Copilot" (the full edition) is eligible on a much broader list
+        that separately names Office 365 E1/E3/E5, Microsoft 365 E3/E5/E7/F1/F3, the
+        same three Business tiers, Apps for business/enterprise, Teams-only plans,
+        and several standalone Exchange/SharePoint/OneDrive/Visio/Project plans. Every
+        target 255/145/090 propose IS on the full edition's broad list (independently
+        checked against the SkuData.CopilotQualifyingSkus set this repo already builds
+        from that same Learn page -- see Initialize-SkuData), so a held
+        Microsoft_365_Copilot seat's entitlement genuinely survives every downgrade
+        here without further checking. A held Microsoft_365_Copilot_Business seat is
+        different: 255's Office 365 E1 target, and several of 090's Enterprise/F-series
+        no-Teams targets, are OUTSIDE the Business edition's narrow list, so the old
+        unconditional reassurance was false for that population. The reassurance now
+        renders for the Business edition ONLY when the caller's -TargetSku is a member
+        of SkuData's BusinessPremiumSkus / BusinessStandardSkus / BusinessNoSecurity
+        sets (the same family lists Get-PremiumSuiteSet -IncludeBusinessFamily draws
+        on, which already carry every no-Teams/EEA spelling these three callers
+        propose); when -TargetSku is absent or SkuData lacks those sets, eligibility
+        cannot be confirmed and the function says nothing rather than assert it.
+
+        FIX 3 (Copilot-add-on identification was a hand-picked 2-of-4 literal list):
+        the add-on set is now derived from SkuData.CopilotProductivitySkus and
+        SkuData.CopilotBusinessSkus (Initialize-SkuData's own canonical lists) via the
+        new -SkuData parameter, minus two DELIBERATE, documented, test-locked
+        exclusions that ride along in those canonical lists for other consumers:
+          - SPE_E3_RPA1: a full E3 Unattended-RPA SUITE, not an interactive add-on --
+            026-NonHumanAddon.ps1's own $notAddOns excludes it for the identical reason.
+          - MICROSOFT_COPILOT: the free/legacy "Microsoft Copilot" product, NOT the
+            paid Microsoft 365 Copilot add-on this note is about -- it carries no price
+            row and no skuFriendlyNames entry anywhere in M365SkuData.json /
+            M365SkuPricing.csv (verified 2026-07-25), and Scenarios.Tests.ps1 already
+            documents it elsewhere as "the free MICROSOFT_COPILOT" distinct from the
+            real priced add-on. A missing -SkuData falls back to the same two-literal
+            list task C8 shipped with, so pre-existing bare calls keep working.
+
+        This is a reassuring disclosure when it fires, never a warning that the
+        downgrade breaks Copilot -- when eligibility cannot be confirmed either way
+        (Teams continuity or, for the Business edition, base eligibility) the function
+        omits that claim rather than assert something that might be false.
     .PARAMETER SkuList
         The user's held SKU partnumbers (ctx.SkuList).
+    .PARAMETER TargetSku
+        The downgrade target's raw partnumber. Required to confirm a held
+        Microsoft_365_Copilot_Business seat's eligibility against SkuData's
+        Business-family sets (FIX 2); the full Microsoft_365_Copilot edition does not
+        need it (broadly eligible on every target these callers propose). Optional --
+        a held Business-edition seat with no -TargetSku renders no reassurance rather
+        than an unconfirmed one.
     .PARAMETER TargetName
         The downgrade target's resolved friendly name (Resolve-SkuFriendlyName).
     .PARAMETER TargetHasDesktopApps
         True when the downgrade target retains desktop Office app entitlement
         (OFFICESUBSCRIPTION / O365_BUSINESS). Default $false, correct for every
-        255/145 target; 090 callers must compute and pass the real value per-target.
+        255/145 target; 090 callers must compute and pass the real value per-target
+        (derived from the CURRENT/source suite's own SuiteIncludes -- the no-Teams
+        swap never touches desktop-app entitlement, but the target SKU's own
+        SuiteIncludes entry is missing for several no-Teams spellings).
+    .PARAMETER TargetKeepsTeams
+        Tri-state (FIX 1): $true when the proposed target's own SkuData.SuiteIncludes
+        bundle still carries TEAMS1, $false when it does not, $null (default) when
+        unknown -- omits any Teams claim rather than guess. 090 passes $false
+        unconditionally (its entire action is a Teams-removing swap by definition).
+        145/255 derive this from the target's own SuiteIncludes membership.
+    .PARAMETER SkuData
+        The tenant SkuData hashtable (tenant.SkuData) carrying CopilotProductivitySkus,
+        CopilotBusinessSkus, BusinessPremiumSkus, BusinessStandardSkus, and
+        BusinessNoSecurity. Missing keys degrade to the task-C8 hardcoded fallback list
+        for add-on identification, and to "cannot confirm" (no reassurance) for a held
+        Business-edition seat's target-family check.
     .OUTPUTS
         string: the disclosure sentence (leading space, ready to append) when a
-        Copilot SKU is held, otherwise an empty string.
+        Copilot SKU is held AND its entitlement on the target can be confirmed,
+        otherwise an empty string.
     #>
-    param([string[]]$SkuList, [string]$TargetName, [bool]$TargetHasDesktopApps = $false)
-    $cpSkus = @('Microsoft_365_Copilot', 'Microsoft_365_Copilot_Business')
-    $held = @($SkuList | Where-Object { $_ -in $cpSkus }) | Select-Object -First 1
-    if (-not $held) { return '' }
-    if ($TargetHasDesktopApps) {
-        return " Note: the co-held Microsoft 365 Copilot add-on remains entitled on $TargetName (it is a qualifying Copilot base), so this downgrade does not affect that seat, including its desktop-app experiences (Word/Excel/PowerPoint desktop), which $TargetName also includes."
+    param(
+        [string[]]$SkuList,
+        [string]$TargetSku,
+        [string]$TargetName,
+        [bool]$TargetHasDesktopApps = $false,
+        [Nullable[bool]]$TargetKeepsTeams = $null,
+        [hashtable]$SkuData
+    )
+    # FIX 3: derive the add-on set from the canonical SkuData lists (falling back to
+    # task C8's original two-literal list when SkuData is absent), minus the two
+    # documented non-add-on exclusions.
+    $notCopilotAddOns = @('SPE_E3_RPA1', 'MICROSOFT_COPILOT')
+    $cpFullSourceSkus = if ($SkuData -and $SkuData.ContainsKey('CopilotProductivitySkus')) { @($SkuData.CopilotProductivitySkus) } else { @('MICROSOFT_COPILOT', 'Microsoft_365_Copilot', 'SPE_E3_RPA1') }
+    $cpBizSourceSkus  = if ($SkuData -and $SkuData.ContainsKey('CopilotBusinessSkus'))  { @($SkuData.CopilotBusinessSkus) }  else { @('Microsoft_365_Copilot_Business') }
+    $cpFullSkus = @($cpFullSourceSkus | Where-Object { $_ -notin $notCopilotAddOns })
+    $cpBizSkus  = @($cpBizSourceSkus  | Where-Object { $_ -notin $notCopilotAddOns })
+
+    $heldFull = @($SkuList | Where-Object { $_ -in $cpFullSkus }) | Select-Object -First 1
+    $heldBiz = $null
+    if (-not $heldFull) {
+        $heldBiz = @($SkuList | Where-Object { $_ -in $cpBizSkus }) | Select-Object -First 1
     }
-    return " Note: the co-held Microsoft 365 Copilot add-on remains entitled on $TargetName (it is a qualifying Copilot base), so this downgrade does not affect that seat; Copilot's desktop-app experiences (Word/Excel/PowerPoint desktop) are not part of $TargetName -- web and Teams Copilot surfaces continue."
+    if (-not $heldFull -and -not $heldBiz) { return '' }
+
+    # FIX 2: the Business edition's eligible-base list is narrower than the full
+    # edition's -- confirm the proposed target is actually in the Business family
+    # before reassuring; when it cannot be confirmed, say nothing rather than risk a
+    # false entitlement claim (the full edition needs no such check -- every target
+    # these callers propose is already on its much broader Learn-published list).
+    if ($heldBiz) {
+        $bizFamily = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        if ($SkuData) {
+            foreach ($key in @('BusinessPremiumSkus', 'BusinessStandardSkus', 'BusinessNoSecurity')) {
+                if ($SkuData.ContainsKey($key)) {
+                    foreach ($s in @($SkuData[$key])) { [void]$bizFamily.Add($s) }
+                }
+            }
+        }
+        if (-not $TargetSku -or -not $bizFamily.Contains($TargetSku)) { return '' }
+    }
+
+    # FIX 1: desktop-app and Teams-continuity are independent, truthful clauses --
+    # neither is asserted unless the caller supplied real data for it.
+    $desktopClause = if ($TargetHasDesktopApps) {
+        ", including its desktop-app experiences (Word/Excel/PowerPoint)"
+    } else {
+        "; its desktop-app experiences (Word/Excel/PowerPoint) are not part of this plan"
+    }
+    $teamsClause = if ($null -eq $TargetKeepsTeams) {
+        ""
+    } elseif ($TargetKeepsTeams) {
+        if ($TargetHasDesktopApps) { " and Teams Copilot surfaces" } else { ", but Teams Copilot surfaces continue" }
+    } else {
+        if ($TargetHasDesktopApps) { "; Copilot's Teams surfaces would no longer be available after this switch" } else { ", and Copilot's Teams surfaces would no longer be available after this switch" }
+    }
+
+    return " Note: the co-held Microsoft 365 Copilot add-on remains entitled on $TargetName (a qualifying Copilot base)$desktopClause$teamsClause."
 }
 
 function Get-TeamsDependentAddonNote {

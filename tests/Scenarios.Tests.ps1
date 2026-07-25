@@ -14008,7 +14008,7 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $results[0].Text | Should -Match 'Microsoft 365 F3 EEA \(no Teams\)'
     }
 
-    It 'Regression-guards ENTERPRISEPREMIUM -> O365_w/o_Teams_Bundle_E5 price resolution (non-zero, savings-bearing branch exercised)' {
+    It 'Regression-guards ENTERPRISEPREMIUM -> Office_365_w/o_Teams_Bundle_E5 price resolution (non-zero, savings-bearing branch exercised)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('ENTERPRISEPREMIUM')
         $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
@@ -14018,16 +14018,40 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $results[0].Savings | Should -BeGreaterThan 0
     }
 
-    # Task C8 (2026-07-25): co-held Microsoft 365 Copilot seat disclosed on the priced
-    # no-Teams downgrade card (Get-CopilotCoHeldNote, Helpers.psm1). Learn-verified: every
-    # no-Teams target here (only TEAMS1 removed) is itself a qualifying Copilot base, so
-    # the downgrade never strips the Copilot entitlement -- BUT the target's desktop-Office
-    # entitlement varies: STANDARDPACK's target (Office 365 E1, no Teams) never had desktop
-    # apps, while SPE_E3's target (Microsoft 365 E3, no Teams) keeps OFFICESUBSCRIPTION
-    # (090 only ever strips Teams). The helper's -TargetHasDesktopApps switch, derived from
-    # the CURRENT (source) suite's own SuiteIncludes entry, must render the right claim for
-    # each; text-only, both fixtures pin Savings/Tier unchanged.
-    It 'Discloses the co-held Copilot seat remains entitled on Office 365 E1 (no Teams) -- STANDARDPACK''s target has no desktop apps' {
+    # Fix wave 1 (FIX 4, 2026-07-25): the target partnumber was corrected from the
+    # non-existent 'O365_w/o_Teams_Bundle_E5' to the real, Learn-verified
+    # 'Office_365_w/o_Teams_Bundle_E5' (product name "Office 365 E5 EEA (no Teams)",
+    # String ID cf50bae9-29e8-4775-b07c-56ee10e3776d) -- Resolve-SkuFriendlyName had
+    # nothing to resolve the old spelling against, so the raw partnumber rendered
+    # verbatim on the card, twice (once in the switch-target sentence, once inside the
+    # co-held Copilot note). Money-neutral: both spellings price at the same 35.71/mo.
+    It 'Resolves the ENTERPRISEPREMIUM no-Teams target to its real friendly name -- no raw partnumber leaks onto the card (FIX 4)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPREMIUM')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Match 'Office 365 E5 EEA \(no Teams\)'
+        $rec.Text | Should -Not -Match 'O365_w/o_Teams_Bundle_E5'
+        $rec.Text | Should -Not -Match 'Office_365_w/o_Teams_Bundle_E5'
+    }
+
+    # Task C8 (2026-07-25) / fix wave 1 (2026-07-25): co-held Microsoft 365 Copilot seat
+    # disclosed on the priced no-Teams downgrade card (Get-CopilotCoHeldNote,
+    # Helpers.psm1). A held Microsoft_365_Copilot (full edition) seat's entitlement
+    # genuinely survives every no-Teams target here (all on Learn's broad eligible-base
+    # list) -- BUT the target's desktop-Office entitlement varies: STANDARDPACK's target
+    # (Office 365 E1, no Teams) never had desktop apps, while SPE_E3's target (Microsoft
+    # 365 E3, no Teams) keeps OFFICESUBSCRIPTION (090 only ever strips Teams). The
+    # helper's -TargetHasDesktopApps switch, derived from the CURRENT (source) suite's
+    # own SuiteIncludes entry, must render the right claim for each. FIX 1 (2026-07-25):
+    # 090's entire action is removing the Teams entitlement -- both fixtures now also
+    # pin that the card says so and never claims Teams surfaces continue (the pre-fix
+    # wording that was false on every target here). Text-only, both fixtures pin
+    # Savings/Tier/Confidence unchanged.
+    It 'Discloses the co-held Copilot seat remains entitled on Office 365 E1 (no Teams) -- STANDARDPACK''s target has no desktop apps, and Teams surfaces are lost' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('STANDARDPACK', 'Microsoft_365_Copilot')
         $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
@@ -14038,12 +14062,15 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
         $rec.Text | Should -Match 'remains entitled on Office 365 E1 \(no Teams\)'
         $rec.Text | Should -Match 'are not part of'
+        $rec.Text | Should -Match 'no longer be available' -Because 'FIX 1: 090 removes the Teams entitlement by definition'
+        $rec.Text | Should -Not -Match 'surfaces continue' -Because 'FIX 1: the pre-fix-wave-1 wording falsely claimed Teams Copilot surfaces continue on every no-Teams target'
         $std = Get-SkuMonthlyPrice 'STANDARDPACK'; $noTeams = Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)'
         $rec.Savings | Should -Be ([math]::Round(($std - $noTeams) * 12, 2))
         $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
     }
 
-    It 'Discloses the co-held Copilot seat WITHOUT claiming a desktop-app loss on the no-Teams M365 E3 target (still bundles desktop Office apps)' {
+    It 'Discloses the co-held Copilot seat WITHOUT claiming a desktop-app loss on the no-Teams M365 E3 target (still bundles desktop Office apps), and still states Teams surfaces are lost' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
         $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
@@ -14054,9 +14081,40 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
         $rec.Text | Should -Match 'remains entitled on Microsoft 365 E3 \(no Teams\)'
         $rec.Text | Should -Not -Match 'are not part of'
+        $rec.Text | Should -Match 'no longer be available' -Because 'FIX 1: even the desktop-apps-retaining variant must not omit the Teams consequence'
+        $rec.Text | Should -Not -Match 'surfaces continue'
         $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $noTeams = Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)'
         $rec.Savings | Should -Be ([math]::Round(($e3 - $noTeams) * 12, 2))
         $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    # Fix wave 1 (FIX 2, 2026-07-25): Microsoft 365 Copilot Business is eligible on a
+    # narrower base list than the full edition (Business Basic/Standard/Premium/Apps for
+    # Business only, Learn-verified). 090's Enterprise/F-series no-Teams targets are
+    # outside that list -- the pre-fix-wave-1 helper reassured unconditionally regardless
+    # of edition, which was false for a Business-edition seat on these targets.
+    It 'Suppresses the Copilot note for a held Microsoft_365_Copilot_Business seat on an Enterprise no-Teams target (FIX 2 -- Business edition not eligible on Microsoft 365 E3)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot_Business')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Not -Match 'Copilot'
+    }
+
+    It 'Still discloses the Copilot note for a held Microsoft_365_Copilot_Business seat on a Business-family no-Teams target (SPB -> Business Premium no-Teams)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB', 'Microsoft_365_Copilot_Business')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Match 'Microsoft 365 Copilot'
+        $rec.Text | Should -Match 'remains entitled on Microsoft 365 Business Premium \(no Teams\)'
+        $rec.Confidence | Should -Be 'Medium'
     }
 
     It 'Says nothing about Copilot when no Copilot SKU is held (money unchanged)' {
@@ -14071,6 +14129,7 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $std = Get-SkuMonthlyPrice 'STANDARDPACK'; $noTeams = Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)'
         $rec.Savings | Should -Be ([math]::Round(($std - $noTeams) * 12, 2))
         $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
     }
 
     It 'File header comment no longer scopes the finding to "EEA" as a tenant qualifier' {
