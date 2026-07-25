@@ -74,25 +74,29 @@
                 # verified against M365SkuData.json:679 (M365_DEFENDER_SUITE_BUSINESS SuiteIncludes
                 # contains AAD_PREMIUM_P2) and :960 (planCapabilities.EntraIdTier = "P2").
                 # Plan B item 4 (collapse): the standalone "Defender Suite requires Business
-                # Premium base / option (1) is the prerequisite" Note that used to sit in
+                # Premium base / Option 1 is the prerequisite" Note that used to sit in
                 # $rec.Text unconditionally is folded into THIS cross-ref -- the Suite is only
                 # load-bearing on the joint-resolution path (RISK_CA co-fired). When RISK_CA
                 # did NOT fire, $sgRiskCaNote stays "" and the Suite is not mentioned at all
-                # (the :94 anti-upsell rule -- options (1)/(2) already give both remedy halves).
+                # (the :94 anti-upsell rule -- Option 1/Option 2 already give both remedy halves).
                 # This note is now self-contained: it names the Suite once (no "named above"),
-                # cites option (1) once, and states the base-license prerequisite the dropped
+                # cites Option 1 once, and states the base-license prerequisite the dropped
                 # Note used to carry.
                 $sgRiskCaNote = if ($priorResults.ContainsKey('RISK_CA_COMPLIANCE')) {
-                    " Related: a separately-assessed identity-protection gap (risk-based Conditional Access without Entra ID P2) also applies to this user. The Microsoft Defender Suite for Business Premium add-on requires Business Premium as its base, so option (1) plus that add-on -- which includes Entra ID P2 -- would resolve both gaps; review the two assessments jointly, and if that route is taken, standalone Entra ID P2 is not additionally needed."
+                    " Related: a separately-assessed identity-protection gap (risk-based Conditional Access without Entra ID P2) also applies to this user. The Microsoft Defender Suite for Business Premium add-on requires Business Premium as its base, so Option 1 plus that add-on -- which includes Entra ID P2 -- would resolve both gaps; review the two assessments jointly, and if that route is taken, standalone Entra ID P2 is not additionally needed."
                 } else { "" }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'SECURITY_GAP'
-                # RC7 ordinal 50: option (2) previously named only Defender for Business, which
+                # RC7 ordinal 50: Option 2 previously named only Defender for Business, which
                 # is endpoint-only (Microsoft Learn mdb-overview/mdb-faq) -- a customer choosing
                 # it alone would still have the email half of the stated gap (no endpoint OR
                 # email threat protection) wide open. Now names the email-side standalone
                 # remedy (MDO P1) alongside it so both halves of the gap have a path.
-                $rec.Text = "$dormancyGapNote$bizSku includes no endpoint or email threat protection. Options: (1) upgrade to Microsoft 365 Business Premium (adds Defender for Business, MDO P1, Intune, Entra ID P1), or (2) add standalone Defender for Business for the endpoint side plus standalone MDO P1 for the email side (Defender for Business alone covers endpoint only, not email).$sgExposureNote$sgRiskCaNote"
+                # Task C2 (item 7): the sentence splitter is (?<=[.!?])\s+(?=[A-Z]) -- a
+                # sentence starting "(1)" can never split since "(" is not [A-Z]. Reshaped
+                # from "Options: (1) ... or (2) ..." into two Option N: sentences so each
+                # remedy renders as its own bullet.
+                $rec.Text = "$dormancyGapNote$bizSku includes no endpoint or email threat protection. Option 1: upgrade to Microsoft 365 Business Premium, which adds Defender for Business, MDO P1, Intune and Entra ID P1. Option 2: add standalone Defender for Business for endpoints, plus standalone MDO P1 for email. Defender for Business alone covers endpoints only, not email.$sgExposureNote$sgRiskCaNote"
                 $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
                 $results.Add($rec)
             }

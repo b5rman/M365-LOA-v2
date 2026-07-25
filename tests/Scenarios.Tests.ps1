@@ -3351,7 +3351,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
     }
 
     It 'Names MDO P1 as the email-side remedy alongside Defender for Business (ordinal 50, RC7)' {
-        # Defender for Business is endpoint-only (Learn-verified) -- option (2) must also
+        # Defender for Business is endpoint-only (Learn-verified) -- Option 2 must also
         # cover the email half of the stated "no endpoint OR email" gap.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
@@ -3363,8 +3363,11 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $secGap = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
         $secGap | Should -Not -BeNullOrEmpty
         $secGap.Text | Should -Match 'standalone Defender for Business'
-        $secGap.Text | Should -Match 'MDO P1 for the email side'
-        $secGap.Text | Should -Match 'endpoint only, not email'
+        # Task C2 sanctioned rebaseline: the RC7 email-half warning is now its own
+        # sentence ("Option 2: add ... for endpoints, plus standalone MDO P1 for email.")
+        # instead of a parenthetical clause on the run-on Options sentence.
+        $secGap.Text | Should -Match 'MDO P1 for email'
+        $secGap.Text | Should -Match 'endpoints only, not email'
     }
 
     It 'Does not fire when Capabilities is null' {
@@ -16586,6 +16589,89 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
         }
     }
 
+    Context 'Task C2 -- Option 1/Option 2 sentence shape (item 7 -- the 222-card Options run-on)' {
+        It 'Visio Plan 2 priced-downgrade branch renders Option 1/Option 2 sentences, not the old Options: (1) run-on' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT')
+            $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'Option 1: downgrade to Visio Plan 1'
+            $r[0].Text | Should -Match 'Option 2: remove entirely'
+            $r[0].Text | Should -Not -Match 'Options: \(1\)'
+            $r[0].Text | Should -Not -Match 'or \(2\)'
+            $r[0].Text | Should -Match '\. Option 1: '
+            $r[0].Text | Should -Match '\. Option 2: '
+            # euro figures preserved (VISIOONLINE_PLAN1 target = 4.30/mo; VISIOCLIENT full cost
+            # = 13.00/mo -> 156.00/yr; downgrade delta = (13.00-4.30)*12 = 104.40/yr).
+            # .ToString('N2') is culture-dependent (this run's en-BE culture renders "4,30" not
+            # "4.30") -- compute the expected strings the same way the source does, don't
+            # hardcode a period decimal separator.
+            [decimal]$dgPriceExp = Get-SkuMonthlyPrice 'VISIOONLINE_PLAN1'
+            $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$($dgPriceExp.ToString('N2'))/mo"))
+            $r[0].Text | Should -Match ([regex]::Escape("saves $([char]0x20AC)$((104.40).ToString('N2'))/yr"))
+            $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((156.00).ToString('N2'))/yr"))
+            # money-safety pin (text-only task -- these must be unchanged)
+            $r[0].Savings | Should -Be 104.40
+            $r[0].Tier | Should -Be 2
+            $r[0].Confidence | Should -Be 'Review'
+        }
+
+        It 'Project Plan 3 priced-downgrade branch (PROJECT_P1 priced) renders Option 1/Option 2 sentences, not the old Options: (1) run-on' {
+            # PROJECT_P1 has no price row in M365SkuPricing.csv today, so the priced Options
+            # branch (line 251) never fires in production -- inject a price to exercise it,
+            # same idiom as the MCOMEETADV/EXCHANGEENTERPRISE price-guard tests elsewhere in
+            # this file ($script:minimalSkuData is the SAME hashtable Get-SkuMonthlyPrice reads).
+            $originalPrice = $script:minimalSkuData.MonthlyPrices['PROJECT_P1']
+            try {
+                $script:minimalSkuData.MonthlyPrices['PROJECT_P1'] = 10.00
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('SPE_E3', 'PROJECTPROFESSIONAL')
+                $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
+                $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+                $r.Count | Should -Be 1
+                $r[0].Text | Should -Match 'Option 1: downgrade to Planner Plan 1'
+                $r[0].Text | Should -Match 'Option 2: remove entirely'
+                $r[0].Text | Should -Not -Match 'Options: \(1\)'
+                $r[0].Text | Should -Not -Match 'or \(2\)'
+                $r[0].Text | Should -Match '\. Option 1: '
+                $r[0].Text | Should -Match '\. Option 2: '
+                $r[0].Text | Should -Match 'drops full Project Online access and Roadmap editing'
+                # euro figures preserved: PROJECTPROFESSIONAL is 29.30/mo (351.60/yr); target
+                # injected at 10.00/mo -> downgrade delta = (29.30-10.00)*12 = 231.60/yr.
+                # .ToString('N2') is culture-dependent (see the Visio test above) -- compute
+                # the expected strings the same way, don't hardcode a period separator.
+                $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((10.00).ToString('N2'))/mo"))
+                $r[0].Text | Should -Match ([regex]::Escape("saves $([char]0x20AC)$((231.60).ToString('N2'))/yr"))
+                $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((351.60).ToString('N2'))/yr"))
+                # money-safety pin
+                $r[0].Savings | Should -Be 231.60
+                $r[0].Tier | Should -Be 2
+                $r[0].Confidence | Should -Be 'Review'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['PROJECT_P1'] = $originalPrice
+            }
+        }
+
+        It 'Project Plan 5 (Premium) priced-downgrade branch keeps the Plan-5-only extra clause inside the Option 1 sentence' {
+            $originalPrice = $script:minimalSkuData.MonthlyPrices['PROJECT_P1']
+            try {
+                $script:minimalSkuData.MonthlyPrices['PROJECT_P1'] = 10.00
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('SPE_E3', 'PROJECTPREMIUM')
+                $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
+                $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+                $r.Count | Should -Be 1
+                $r[0].Text | Should -Match 'Option 1: downgrade to Planner Plan 1'
+                $r[0].Text | Should -Match 'resource capacity planning and portfolio analysis/prioritization'
+                $r[0].Text | Should -Match 'Option 2: remove entirely'
+                $r[0].Text | Should -Not -Match 'Options: \(1\)'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['PROJECT_P1'] = $originalPrice
+            }
+        }
+    }
+
     Context 'RC7 (ordinal 32) -- Project does not get Visio''s "keeps the licensed web app" claim' {
         It 'Project Plan 3 downgrade mention names the real web-capability loss, not Visio''s "keeps the licensed web app" claim' {
             # PROJECT_P1 has no price row in M365SkuPricing.csv, so this takes the unpriced
@@ -21312,8 +21398,13 @@ Describe 'Batch 3 -- 140-SecurityGap exposure + RISK_CA cross-ref (Items 8+11b)'
         $rec | Should -Not -BeNullOrEmpty
         # collapse: the Defender Suite for Business Premium is named exactly once
         ([regex]::Matches($rec.Text, 'Microsoft Defender Suite for Business Premium')).Count | Should -Be 1
-        # "option (1)" cited exactly once (was twice)
-        ([regex]::Matches($rec.Text, 'option \(1\)')).Count | Should -Be 1
+        # Task C2 sanctioned rebaseline: "option (1)" (lowercase, parenthesized) became
+        # "Option 1" (item 7's reshape). "Option 1" as a bare phrase now legitimately
+        # appears twice in this text (once defining it in the base sentence, once
+        # referencing it in the cross-ref note) -- that is NOT a return of the historical
+        # duplicate-citation bug this test guards against. Pin the cross-ref's own
+        # reference instead, which is exactly what "cited exactly once" originally meant.
+        ([regex]::Matches($rec.Text, 'so Option 1 plus that add-on')).Count | Should -Be 1
         # the standalone Note's redundant prerequisite restatement is gone
         $rec.Text | Should -Not -Match 'prerequisite for that upgrade path'
         # the cross-ref no longer dangles off the dropped Note
@@ -21338,14 +21429,58 @@ Describe 'Batch 3 -- 140-SecurityGap exposure + RISK_CA cross-ref (Items 8+11b)'
         $rec.Text | Should -Not -Match 'Microsoft Defender Suite for Business Premium'
         $rec.Text | Should -Not -Match 'prerequisite for that upgrade path'
         # both remedy halves (the actual options) survive unchanged
+        # Task C2 sanctioned rebaseline: same wording change as the ordinal-50 test above.
         $rec.Text | Should -Match 'standalone Defender for Business'
-        $rec.Text | Should -Match 'MDO P1 for the email side'
-        $rec.Text | Should -Match 'endpoint only, not email'
+        $rec.Text | Should -Match 'MDO P1 for email'
+        $rec.Text | Should -Match 'endpoints only, not email'
         # money-safety pin
         $rec.Tier | Should -Be 3
         $rec.Confidence | Should -Be 'Review'
         $rec.ComplianceCost | Should -Be 0
         $rec.Savings | Should -Be 0
+    }
+
+    Context 'Task C2 -- Option 1/Option 2 sentence shape (item 7 -- the 222-card Options run-on)' {
+        It 'SECURITY_GAP renders both remedies as separate Option N: sentences that split on the renderer boundary, not the old Options: (1) run-on' {
+            $ctx = New-B3SecGapCtx
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:b3s140) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Option 1: upgrade to Microsoft 365 Business Premium'
+            $rec.Text | Should -Match 'Option 2: add standalone Defender for Business for endpoints, plus standalone MDO P1 for email'
+            $rec.Text | Should -Not -Match 'Options: \(1\)'
+            $rec.Text | Should -Not -Match 'or \(2\)'
+            # renderer join check: each Option sentence is preceded by '. ' + capital -- the
+            # old '(1)'/'(2)' shape could never split here since '(' is not [A-Z]
+            $rec.Text | Should -Match '\. Option 1: '
+            $rec.Text | Should -Match '\. Option 2: '
+            # money-safety pin (text-only task -- these must be unchanged)
+            $rec.Tier | Should -Be 3
+            $rec.Confidence | Should -Be 'Review'
+            $rec.ComplianceCost | Should -Be 0
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'SECURITY_GAP $sgRiskCaNote cites "Option 1" (not "option (1)") when RISK_CA co-fired' {
+            $ctx = New-B3SecGapCtx
+            $ctx.MatchedScopedRiskPolicy = $true
+            $ctx.RiskPolicies = 'Sign-in risk policy'
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:b3s110b, $script:b3s140) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'so Option 1 plus that add-on'
+            $rec.Text | Should -Not -Match 'option \(1\)'
+            # the two pinned substrings from the earlier collapse fix must survive verbatim
+            $rec.Text | Should -Match 'includes Entra ID P2'
+            $rec.Text | Should -Match 'standalone Entra ID P2 is not additionally needed'
+            # money-safety pin
+            $rec.Tier | Should -Be 3
+            $rec.Confidence | Should -Be 'Review'
+            $rec.ComplianceCost | Should -Be 0
+            $rec.Savings | Should -Be 0
+        }
     }
 }
 

@@ -245,10 +245,14 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
                     if ($activationsVerifiable -and $dgPrice -gt 0 -and $dgAnnualSave -gt 0 -and -not $alreadyHoldsTarget) {
+                        # Task C2 (item 7): the sentence splitter is (?<=[.!?])\s+(?=[A-Z]) --
+                        # a sentence starting "(1)" can never split since "(" is not [A-Z].
+                        # Reshaped from "Options: (1) ... or (2) ..." into two Option N:
+                        # sentences so each remedy renders as its own bullet.
                         if ($isVisioDowngrade) {
-                            $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Options: (1) downgrade to $(Resolve-SkuFriendlyName $dgTarget) ($([char]0x20AC)$($dgPrice.ToString('N2'))/mo), which keeps the licensed web app -- saves $([char]0x20AC)$($dgAnnualSave.ToString('N2'))/yr; or (2) remove entirely ($([char]0x20AC)$($shelfCost.ToString('N2'))/yr) if the web app is also unused -- web usage cannot be verified with the reports this tool collects.$seededNote$swActNote"
+                            $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Option 1: downgrade to $(Resolve-SkuFriendlyName $dgTarget) ($([char]0x20AC)$($dgPrice.ToString('N2'))/mo), which keeps the licensed web app -- saves $([char]0x20AC)$($dgAnnualSave.ToString('N2'))/yr. Option 2: remove entirely ($([char]0x20AC)$($shelfCost.ToString('N2'))/yr) if the web app is also unused -- web usage cannot be verified with the reports this tool collects.$seededNote$swActNote"
                         } else {
-                            $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Options: (1) downgrade to $(Resolve-SkuFriendlyName $dgTarget) ($([char]0x20AC)$($dgPrice.ToString('N2'))/mo), which keeps basic web-based task updates but drops full Project Online access and Roadmap editing$projectPlan5ExtraNote -- saves $([char]0x20AC)$($dgAnnualSave.ToString('N2'))/yr; or (2) remove entirely ($([char]0x20AC)$($shelfCost.ToString('N2'))/yr) if Project Online access is also unused -- web usage cannot be verified with the reports this tool collects.$swActNote"
+                            $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Option 1: downgrade to $(Resolve-SkuFriendlyName $dgTarget) ($([char]0x20AC)$($dgPrice.ToString('N2'))/mo), which keeps basic web-based task updates but drops full Project Online access and Roadmap editing$projectPlan5ExtraNote -- saves $([char]0x20AC)$($dgAnnualSave.ToString('N2'))/yr. Option 2: remove entirely ($([char]0x20AC)$($shelfCost.ToString('N2'))/yr) if Project Online access is also unused -- web usage cannot be verified with the reports this tool collects.$swActNote"
                         }
                         $rec.Savings = $dgAnnualSave; $rec.Confidence = 'Review'
                     } elseif ($activationsVerifiable) {
