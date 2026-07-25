@@ -3536,7 +3536,7 @@ function showTileGuide() {
     'Standalone Licenses':'Individual product licenses (e.g., Exchange, SharePoint) that could be consolidated into a suite (e.g., M365 E3) for better value or simpler management.',
     'Inactive Teams Entitlement':'Suite bundles Teams but zero Teams activity detected. A "Without Teams" variant may reduce cost.',
     'Inactive Audio Conferencing':'No calling or conferencing usage detected. The "No Audio Conferencing" variant is typically lower cost.',
-    'Calling Plan Right-Sizing':'User holds the Domestic and International Calling Plan but every PSTN call in the reporting window was confirmed domestic. The domestic-only plan may fit -- verify whether occasional international calling is required before downgrading. Note: Microsoft''s PSTN call log does not include Telstra calling plans.',
+    'Calling Plan Right-Sizing':'User holds the Domestic and International Calling Plan but every PSTN call in the reporting window was confirmed domestic. The domestic-only plan may fit -- verify whether occasional international calling is required before downgrading. Note: Microsoft\'s PSTN call log does not include Telstra calling plans.',
     'Bundle Opportunity':'Multiple standalone licenses assigned separately. Combining them into a single suite (e.g., M365 E3 or Business Premium) may reduce overall cost.',
     'Web-Only Mailbox':'Web-only access with minimal mailbox usage. A lighter plan provides the same functionality at lower cost.',
     'Forwarding Mailbox Review':'All inbound email is forwarded. Consider whether a Mail Contact or shared mailbox would suffice.',

@@ -3,6 +3,13 @@
 # Covers audit #4 (Copilot-Active rows with secondary savings must count in the headline
 # savings KPI) and crit gap 6 (the same rows' Tier-3 compliance cost must count too), so
 # the heatmap reconciles with the exec summary and remediation plan.
+
+# node is an OPTIONAL dependency, needed only for the emitted-JavaScript syntax guard
+# (task B6) near the bottom of this file -- evaluated at Pester DISCOVERY time (file
+# scope, not inside BeforeAll) so the -Skip parameter on that Describe block can
+# actually see it. Mirrors SummaryXLS.Tests.ps1's ImportExcel self-skip idiom.
+$script:hasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
+
 BeforeAll {
     $script:scriptPath = "$PSScriptRoot\..\M365-Heatmap.ps1"
 
@@ -2228,5 +2235,85 @@ Describe 'M365-Heatmap.ps1 -- self-hosted font embedding (task B5: mechanism + C
             Remove-Item -Path $script:repoFontDir -Recurse -Force -ErrorAction SilentlyContinue
         }
         Test-Path $script:repoFontDir | Should -BeFalse -Because 'the temporary fixture directory must never leak into the working tree'
+    }
+}
+
+# Task B6 (2026-07-25) -- REGRESSION GUARD for a real defect that shipped past every
+# other test in this file. The whole client-side dashboard (tiles, filters, sorting,
+# modals -- everything) is driven by inline <script> blocks built inside PowerShell
+# here-strings. Someone wrote `Microsoft''s` in a JS string literal there, using
+# PowerShell's doubled-single-quote escape convention -- which only collapses '' -> '
+# inside a REGULAR quoted string ('...'), NOT inside a here-string (@'...'@ / @"..."@).
+# The here-string passed the two literal apostrophes straight through into the
+# generated HTML, which closed the JS string one character early and opened a second,
+# unterminated one right after it -- a SyntaxError that killed ALL JavaScript on the
+# page. Every test above this point asserts via regex against extracted TEXT and has
+# no JavaScript-EXECUTION harness, so this shipped past 2999 green tests.
+#
+# WHAT THIS GUARDS: extracts every inline <script>...</script> block from the ACTUAL
+# rendered HTML (i.e. post-concatenation of the interpolated @"..."@ head and the
+# appended literal @'...'@ body that together make up the main dashboard script --
+# so a bug sitting exactly at the seam between the two here-strings is caught too,
+# not just a bug fully inside one or the other) and runs `node --check` against each
+# extracted block as its own file.
+#
+# WHAT THIS DOES NOT GUARD: `node --check` is a SYNTAX-ONLY parse -- it never
+# executes a single line of the script. It cannot catch wrong variable/function
+# names, runtime TypeErrors, incorrect DOM references, off-by-one logic bugs, or
+# anything that is grammatically valid JavaScript but wrong at runtime (the browser
+# globals `document`/`window`/`localStorage` the boot script references are never
+# resolved or even looked at by `--check`, which is exactly why a self-contained
+# syntax check works at all here). It also does not cover inline HTML event-handler
+# attributes (e.g. onclick="...") living outside a <script> tag -- a broken quote
+# there is a different failure class (HTML-attribute-quoting, not JS-string-literal
+# syntax) and is not exercised by this guard. A future maintainer should read a green
+# run here as "the emitted script can be parsed", not as "the dashboard works".
+Describe 'M365-Heatmap.ps1 -- emitted JavaScript syntax guard (node --check)' -Skip:(-not $script:hasNode) {
+
+    BeforeAll {
+        function script:Get-InlineScriptBlocks {
+            param([string]$Html)
+            [regex]::Matches($Html, '(?s)<script>(.*?)</script>') | ForEach-Object { $_.Groups[1].Value }
+        }
+
+        # Writes the extracted JS to a real temp file (node needs a path, not stdin
+        # piping semantics we want to rely on cross-platform) OUTSIDE of TestDrive, so
+        # the finally block's explicit Remove-Item is the thing actually proving no
+        # temp file can leak into the repo -- not Pester's TestDrive auto-cleanup.
+        function script:Test-NodeScriptSyntax {
+            param([string]$JsSource)
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-jscheck-$([guid]::NewGuid().ToString('N')).js")
+            try {
+                [System.IO.File]::WriteAllText($tmp, $JsSource, [System.Text.Encoding]::UTF8)
+                $out = & node --check $tmp 2>&1
+                return @{ ExitCode = $LASTEXITCODE; Output = ($out | Out-String) }
+            } finally {
+                Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'Emits exactly the two expected inline <script> blocks (pre-paint theme boot + main dashboard script)' {
+        # If a third inline <script> is ever added, this guard must be extended to
+        # cover it too -- this assertion makes that omission loud instead of silent.
+        $rows = @((New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500'))
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'jsguard-count')
+        $blocks = @(Get-InlineScriptBlocks -Html $html)
+        $blocks.Count | Should -Be 2 -Because 'the pre-paint theme boot script and the main dashboard script are the only two inline <script> blocks this file emits'
+    }
+
+    It 'Every inline <script> block is syntactically valid JavaScript (node --check)' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'jsguard-syntax')
+        $blocks = @(Get-InlineScriptBlocks -Html $html)
+        $blocks.Count | Should -BeGreaterThan 0 -Because 'the extraction regex must actually find the inline script blocks or this test proves nothing'
+
+        foreach ($js in $blocks) {
+            $result = Test-NodeScriptSyntax -JsSource $js
+            $result.ExitCode | Should -Be 0 -Because "node --check reported a syntax error -- this only checks parseability, not runtime behavior:`n$($result.Output)"
+        }
     }
 }

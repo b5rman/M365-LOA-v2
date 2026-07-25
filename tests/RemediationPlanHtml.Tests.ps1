@@ -1,5 +1,12 @@
 ﻿# RemediationPlanHtml.Tests.ps1 -- smoke tests for the M365-RemediationPlan.ps1 renderer.
 # Fixture-driven: tiny CSVs in TestDrive (must NOT depend on the gitignored output/ folder).
+
+# node is an OPTIONAL dependency, needed only for the emitted-JavaScript syntax guard
+# (task B6) near the bottom of this file -- evaluated at Pester DISCOVERY time (file
+# scope, not inside BeforeAll) so the -Skip parameter on that Describe block can
+# actually see it. Mirrors SummaryXLS.Tests.ps1's ImportExcel self-skip idiom.
+$script:hasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
+
 BeforeAll {
     $script:scriptPath = "$PSScriptRoot\..\M365-RemediationPlan.ps1"
 
@@ -1102,5 +1109,68 @@ Describe 'M365-RemediationPlan.ps1 -- self-hosted font embedding (task B5: mecha
             Remove-Item -Path $script:repoFontDir -Recurse -Force -ErrorAction SilentlyContinue
         }
         Test-Path $script:repoFontDir | Should -BeFalse -Because 'the temporary fixture directory must never leak into the working tree'
+    }
+}
+
+# Task B6 (2026-07-25) -- same defect class + guard as M365-Heatmap.ps1's
+# "emitted JavaScript syntax guard" Describe block in HeatmapHtml.Tests.ps1 (read
+# that block's header comment for the full story: a PowerShell '' escape, valid
+# only inside a REGULAR quoted string, does not collapse inside a here-string and
+# silently corrupted a JS string literal, killing all client-side JS on the page).
+# This dashboard emits its script the same way (interpolated @"..."@ head +
+# appended literal @'...'@ body, concatenated at generation time inside
+# New-RemediationPlanScriptHead + $literalJsBlock), so it carries the identical
+# exposure and gets the identical guard.
+#
+# WHAT THIS GUARDS: every inline <script>...</script> block in the ACTUAL rendered
+# (non-demo) HTML, parsed with `node --check`.
+#
+# WHAT THIS DOES NOT GUARD: `node --check` is SYNTAX-ONLY -- it never executes the
+# script, so it cannot catch wrong variable/function names, runtime errors, or any
+# logic bug that is grammatically valid JavaScript. It also does not cover inline
+# HTML event-handler attributes (onclick="...") outside a <script> tag, and it is
+# only run against the real (non -DemoOutput) file -- the demo file shares the same
+# $literalJsBlock verbatim, so it is not independently exercised here.
+Describe 'M365-RemediationPlan.ps1 -- emitted JavaScript syntax guard (node --check)' -Skip:(-not $script:hasNode) {
+
+    BeforeAll {
+        function script:Get-InlineScriptBlocks {
+            param([string]$Html)
+            [regex]::Matches($Html, '(?s)<script>(.*?)</script>') | ForEach-Object { $_.Groups[1].Value }
+        }
+
+        # Real temp file OUTSIDE of TestDrive -- the finally block's explicit
+        # Remove-Item is what proves no temp file can leak into the repo, not
+        # Pester's TestDrive auto-cleanup.
+        function script:Test-NodeScriptSyntax {
+            param([string]$JsSource)
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-jscheck-$([guid]::NewGuid().ToString('N')).js")
+            try {
+                [System.IO.File]::WriteAllText($tmp, $JsSource, [System.Text.Encoding]::UTF8)
+                $out = & node --check $tmp 2>&1
+                return @{ ExitCode = $LASTEXITCODE; Output = ($out | Out-String) }
+            } finally {
+                Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'Emits exactly the two expected inline <script> blocks (pre-paint theme boot + main dashboard script)' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'jsguard-count')
+        $html = Invoke-Renderer -Folder $folder
+        $blocks = @(Get-InlineScriptBlocks -Html $html)
+        $blocks.Count | Should -Be 2 -Because 'the pre-paint theme boot script and the main dashboard script are the only two inline <script> blocks this file emits'
+    }
+
+    It 'Every inline <script> block is syntactically valid JavaScript (node --check)' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'jsguard-syntax')
+        $html = Invoke-Renderer -Folder $folder
+        $blocks = @(Get-InlineScriptBlocks -Html $html)
+        $blocks.Count | Should -BeGreaterThan 0 -Because 'the extraction regex must actually find the inline script blocks or this test proves nothing'
+
+        foreach ($js in $blocks) {
+            $result = Test-NodeScriptSyntax -JsSource $js
+            $result.ExitCode | Should -Be 0 -Because "node --check reported a syntax error -- this only checks parseability, not runtime behavior:`n$($result.Output)"
+        }
     }
 }
