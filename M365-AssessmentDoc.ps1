@@ -123,6 +123,7 @@ $result = @{
     complianceCost       = ''
     tier1                = @{ items = @(); subtotal = '' }
     tier2                = @{ items = @(); subtotal = '' }
+    otherSavings         = ''
     poolWaste            = @{ items = @(); total = '' }
     accountFlags         = @()
     activityFlags        = @()
@@ -184,6 +185,15 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             if ($trimmed -match 'Estimated Optimization Potential\s*:\s*(€[\d.,]+)\s*\((.+?)\)') {
                 $result.optimizationPotential = $Matches[1]
                 $result.optimizationPct = $Matches[2]
+            }
+            # "Other savings" (Task A5) is appended after the Tier 2 Subtotal line, which
+            # already flips $currentSection to 'EXEC' on the line before this one is read --
+            # so this line is genuinely processed here, not under 'TIER2'. Adding this check
+            # to 'TIER2' instead would require the Subtotal handler to delay its own section
+            # flip, and this exact line also matches 'TIER2''s generic ':\s*€' item capture,
+            # which would swallow it as a bogus extra Tier 2 row. 'EXEC' has no such catch-all.
+            if ($trimmed -match 'Other savings [^:]*:\s*(.+?)/yr') {
+                $result.otherSavings = $Matches[1].Trim()
             }
             # Tier 1 items
             if ($trimmed -match 'TIER 1') { $currentSection = 'TIER1'; continue }
@@ -456,31 +466,44 @@ if ($heatmapHtml) {
             [decimal]$tier1Sum = 0
             [decimal]$tier2Sum = 0
             foreach ($t in $tiles) {
-                if ($t.savings -gt 0 -and $t.label -ne 'Unassigned Licenses') {
+                # countOnly/advisory (Task A3): a countOnly tile books no savings of its
+                # own (its money is earned by another, co-fired finding) -- it must still
+                # surface here as a '--' row rather than silently vanishing. An advisory
+                # tile keeps its real amount (informational, e.g. Copilot At Risk) but must
+                # not be double-counted into the display sums below, which are diagnostics
+                # only now (see the "tile rows (display)" note after this loop).
+                $isCountOnly = [bool]($t.PSObject.Properties['countOnly'] -and $t.countOnly)
+                $isAdvisory  = [bool]($t.PSObject.Properties['advisory'] -and $t.advisory)
+                if (($t.savings -gt 0 -or $isCountOnly) -and $t.label -ne 'Unassigned Licenses') {
                     $item = @{
-                        category = $t.label
-                        amount   = '€' + ([decimal]$t.savings).ToString('N2', $deDE)
-                        count    = [string]$t.users
+                        category  = $t.label
+                        amount    = if ($isCountOnly) { '--' } else { '€' + ([decimal]$t.savings).ToString('N2', $deDE) }
+                        count     = [string]$t.users
+                        countOnly = $isCountOnly
+                        advisory  = $isAdvisory
                     }
                     if ($t.tier -eq 1) {
                         $heatmapTier1 += $item
-                        $tier1Sum += [decimal]$t.savings
+                        if (-not $isAdvisory) { $tier1Sum += [decimal]$t.savings }
                     } elseif ($t.tier -eq 2) {
                         $heatmapTier2 += $item
-                        $tier2Sum += [decimal]$t.savings
+                        if (-not $isAdvisory) { $tier2Sum += [decimal]$t.savings }
                     }
                 }
             }
             if ($heatmapTier1.Count -gt 0) {
                 $result.tier1.items = $heatmapTier1
-                $result.tier1.subtotal = '€' + $tier1Sum.ToString('N2', $deDE)
             }
             if ($heatmapTier2.Count -gt 0) {
                 $result.tier2.items = $heatmapTier2
-                $result.tier2.subtotal = '€' + $tier2Sum.ToString('N2', $deDE)
             }
-            Write-Host "  Tier 1: $($heatmapTier1.Count) tile(s), €$($tier1Sum.ToString('N2', $deDE))" -ForegroundColor DarkGray
-            Write-Host "  Tier 2: $($heatmapTier2.Count) tile(s), €$($tier2Sum.ToString('N2', $deDE))" -ForegroundColor DarkGray
+            # tile rows (display): the .txt-parsed partition subtotals (Tier N Subtotal,
+            # matched above from the summary text) stay authoritative -- they are the real
+            # per-user savings partition. These tile sums are primary-category-attributed
+            # display totals only (a countOnly/advisory row structurally cannot sum to the
+            # real subtotal by design) and are NEVER written back into $result.
+            Write-Host "  Tier 1 tile rows (display): $($heatmapTier1.Count) tile(s), €$($tier1Sum.ToString('N2', $deDE))" -ForegroundColor DarkGray
+            Write-Host "  Tier 2 tile rows (display): $($heatmapTier2.Count) tile(s), €$($tier2Sum.ToString('N2', $deDE))" -ForegroundColor DarkGray
         }
 
         # ── POOL_SKUS → Pool waste ───────────────────────────────────────────
