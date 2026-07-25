@@ -2109,3 +2109,63 @@ Describe 'M365-Heatmap.ps1 -- Confidence chip reads as an outline, never a tag b
         $script:heatmapSrcB3Fix | Should -Match ([regex]::Escape('background:var(--overlay-soft);color:var(--text-dim);border:1px dashed var(--navy-border)'))
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- "only savings-bearing" toggle on the User Analysis table (task B4)' {
+    BeforeAll {
+        $script:heatmapSrcB4 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+    }
+
+    It 'Adds a savings-only checkbox to the filter bar, wired to the same re-render call the text/dept/category filters already use' {
+        $script:heatmapSrcB4 | Should -Match '<label class="filter-toggle"><input type="checkbox" id="flt-savings-only" onchange="renderUserTable\(\)"> Only savings-bearing findings</label>'
+    }
+
+    It 'Reads the checkbox state defensively, mirroring the existing null-guarded dept-filter read' {
+        $script:heatmapSrcB4 | Should -Match "const savOnly = document\.getElementById\('flt-savings-only'\) \? document\.getElementById\('flt-savings-only'\)\.checked : false;"
+    }
+
+    It 'The savings-only predicate lives inside the SAME USERS.filter(u => {...}) block as the name/category/department filters -- one single-pass composition, not a second filtering mechanism' {
+        $m = [regex]::Match($script:heatmapSrcB4, 'let data = USERS\.filter\(u => \{([\s\S]*?)return true;\s*\}\);')
+        $m.Success | Should -BeTrue -Because 'renderUserTable must still build its row set via one single-pass filter callback'
+        $block = $m.Groups[1].Value
+        $block | Should -Match 'if\s*\(q\s*&&'
+        $block | Should -Match 'if\s*\(cat\s*&&'
+        $block | Should -Match 'if\s*\(dept\s*&&'
+        $block | Should -Match 'if\s*\(savOnly\s*&&\s*!\(u\.Savings\s*>\s*0\)\)\s*return false;'
+    }
+
+    It 'The predicate reads u.Savings -- the same numeric field already rendered in the Savings/yr cell and used for row-color scaling and default sort -- not a category-name heuristic' {
+        # Guards against the naive-but-wrong alternative: inferring "savings-bearing" from
+        # Category text (the exact per-primary-category undercount bug class this bundle's
+        # tag-based-counting predecessors fixed elsewhere). The toggle must gate on the row's
+        # own attributed money figure, which already accounts for co-fired/secondary tags.
+        $script:heatmapSrcB4 | Should -Not -Match "savOnly\s*&&\s*.*u\.Category"
+    }
+
+    It 'Declares theme-safe CSS for the toggle label (resolves via existing --text-secondary/--p-teal tokens, defined in both the dark default and the light override)' {
+        $script:heatmapSrcB4 | Should -Match '\.filter-toggle\{[^}]*color:var\(--text-secondary\)'
+        $script:heatmapSrcB4 | Should -Match '\.filter-toggle\{[^}]*cursor:pointer'
+    }
+
+    It 'Resets the checkbox out of the generic ".filter-row input" text-box styling (padding/border/background), so it renders as a native checkbox, not a broken text field' {
+        $script:heatmapSrcB4 | Should -Match '\.filter-row input\[type=checkbox\]\{[^}]*width:auto'
+        $script:heatmapSrcB4 | Should -Match '\.filter-row input\[type=checkbox\]\{[^}]*accent-color:var\(--p-teal\)'
+    }
+
+    It 'Introduces no literal em-dash or curly apostrophe -- ASCII-only source (task B4 contributes zero new violations to the file-wide guard)' {
+        $script:heatmapSrcB4 | Should -Not -Match [char]0x2014
+        $script:heatmapSrcB4 | Should -Not -Match "Only savings-bearing findings[$([char]0x2018)$([char]0x2019)]"
+    }
+
+    It 'The USERS payload carries the true per-row Savings figure the predicate reads: zero for a savings-free finding, nonzero for a money-bearing one' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'zero@c.com'  -Name 'ZeroSav' -Category 'Sign-In Hygiene'  -AllTags 'STALE_SIGNIN' -Savings '0'),
+            (New-HeatmapUserRow -Upn 'money@c.com'  -Name 'HasSav'  -Category 'Dormant Account'  -AllTags 'DORMANT'     -Savings '240')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'savings-only-filter')
+        $m = [regex]::Match($html, 'const USERS\s*=\s*(\[.*?\]);')
+        $m.Success | Should -BeTrue
+        $users = $m.Groups[1].Value | ConvertFrom-Json
+        ($users | Where-Object { $_.UPN -eq 'zero@c.com' }).Savings  | Should -Be 0
+        ($users | Where-Object { $_.UPN -eq 'money@c.com' }).Savings | Should -Be 240
+    }
+}

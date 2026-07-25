@@ -1430,6 +1430,8 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 .filter-row input,.filter-row select{padding:7px 12px;border:1px solid var(--navy-border);border-radius:6px;font-size:13px;outline:none;background:var(--navy-surface);color:var(--text-primary)}
 .filter-row input:focus,.filter-row select:focus{border-color:var(--p-teal)}
 .filter-row input::placeholder{color:var(--text-dim)}
+.filter-row input[type=checkbox]{width:auto;padding:0;border:none;background:none;accent-color:var(--p-teal)}
+.filter-toggle{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-secondary);cursor:pointer;user-select:none;white-space:nowrap}
 .badge-count{background:var(--p-purple);color:#fff;border-radius:10px;padding:1px 8px;font-size:11px;margin-left:6px}
 /* Welcome overlay */
 .welcome-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:2000;align-items:center;justify-content:center}
@@ -1629,6 +1631,7 @@ $(if ($kpiCompCost -gt 0) {
         <input type="text" id="user-filter" placeholder="Filter by name / UPN" oninput="renderUserTable()" style="max-width:300px">
         <select id="dept-filter" onchange="renderUserTable()"><option value="">All departments</option></select>
         <select id="cat-filter" onchange="renderUserTable()"><option value="">All categories</option></select>
+        <label class="filter-toggle"><input type="checkbox" id="flt-savings-only" onchange="renderUserTable()"> Only savings-bearing findings</label>
       </div>
     </div>
     <div class="tbl-wrap">
@@ -2982,12 +2985,21 @@ function renderUserTable() {
   const q    = document.getElementById('user-filter').value.toLowerCase();
   const cat  = document.getElementById('cat-filter').value;
   const dept = document.getElementById('dept-filter') ? document.getElementById('dept-filter').value : '';
-  const isFiltered = q || cat || dept;
+  const savOnly = document.getElementById('flt-savings-only') ? document.getElementById('flt-savings-only').checked : false;
+  const isFiltered = q || cat || dept || savOnly;
   let data = USERS.filter(u => {
     // All users with assessments are shown -- zero-impact rows included for completeness
     if (q && !(u.Name||'').toLowerCase().includes(q) && !(u.UPN||'').toLowerCase().includes(q) && !(u.Dept||'').toLowerCase().includes(q)) return false;
     if (cat && u.Category !== cat) return false;
     if (dept && (u.Dept||'') !== dept) return false;
+    // The row's OWN attributed money figure -- already the sum of every fired finding for
+    // this user (Tier-1 supersede/cap-at-AnnualCost applied), the same value rendered in the
+    // Savings/yr cell and used for row-color scaling and the default sort. Deliberately NOT a
+    // Category-name check: a row's primary Category can be a zero-savings finding (e.g. a
+    // Stale Sign-In review) while its Savings figure is honestly zero too, or -- on a
+    // different user -- a co-fired tag can carry real money under a different-looking
+    // Category; the numeric field is the only reliable "does this row carry money" signal.
+    if (savOnly && !(u.Savings > 0)) return false;
     return true;
   });
   data.sort((a,b) => {
