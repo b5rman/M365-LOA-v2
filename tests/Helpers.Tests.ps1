@@ -2932,12 +2932,27 @@ Describe 'ConvertTo-XlsxSafeRows KEEP-IN-SYNC drift-guard (PR #101 final-review 
 Describe 'Get-UnlicensedOneDriveRetentionFact' {
     It 'Returns the canonical retention + cost fact (USD pay-as-you-go rates, deletion fallback)' {
         $s = Get-UnlicensedOneDriveRetentionFact
-        $s | Should -Match 'read-only after 60 days'
-        $s | Should -Match 'archived after 93 days'
+        $s | Should -Match 'read-only at 60 days'
+        $s | Should -Match 'archived at 93'
         $s | Should -Match 'USD 0\.05/GB/month'
+        $s | Should -Match 'USD 0\.60/GB'
         $s | Should -Match 'USD 0\.60/GB to reactivate'
         $s | Should -Match 'eventually deleted'
         $s | Should -Not -Match '^\s'      # composable: no leading space
         $s | Should -Not -Match '\.$'      # composable: no trailing period
+    }
+
+    It 'Task C3: is real sentences (an internal boundary the renderer can split on), not one run-on' {
+        # PR-C constraints resolution #5: the shipped splitter is
+        # /([.!?])\s+(?=[A-Z0-9])/g -- a literal '. ' followed by a capital letter (or
+        # digit) is exactly what formatRecBody looks for to break a body into bullets.
+        $s = Get-UnlicensedOneDriveRetentionFact
+        $s | Should -Match '\. [A-Z]' -Because 'formatRecBody must be able to split this fragment into more than one bullet'
+    }
+
+    It 'Task C3: fragment word count stays well under the old ~70-word run-on (<= 50 words)' {
+        $s = Get-UnlicensedOneDriveRetentionFact
+        $wordCount = @($s -split '\s+' | Where-Object { $_ }).Count
+        $wordCount | Should -BeLessOrEqual 50 -Because "word count was $wordCount"
     }
 }

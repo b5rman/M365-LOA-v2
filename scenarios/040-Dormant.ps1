@@ -105,7 +105,7 @@
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $backupParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             if ($backupParts.Count -gt 0) {
                 $odSuffix = if ($hasOdBackupData) { "; $(Get-UnlicensedOneDriveRetentionFact)." } else { "." }
-                $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- consider backing up or migrating this content before removing the license$odSuffix"
+                $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- back up or migrate this content before removing the license$odSuffix"
             }
         }
         # SHARED_MBX_CANDIDATE preserves the mailbox via conversion -- only OneDrive is at
@@ -114,7 +114,7 @@
         $odConversionNote = ""
         if ($hasOdBackupData) {
             $odGB = [math]::Round($ctx.ODStorageMB / 1024, 1)
-            $odConversionNote = " IMPORTANT: the mailbox is preserved by conversion, but this account's OneDrive has data ($odGB GB); consider backing up or migrating this content before removing the license, as $(Get-UnlicensedOneDriveRetentionFact)."
+            $odConversionNote = " IMPORTANT: the mailbox is preserved by conversion, but this account's OneDrive has data ($odGB GB). Back up or migrate this content before removing the license; $(Get-UnlicensedOneDriveRetentionFact)."
         }
 
         # run-review item D: both AUTOMATION_ACCOUNT card families share one skeleton

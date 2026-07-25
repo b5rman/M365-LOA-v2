@@ -43,7 +43,7 @@
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $backupParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             if ($backupParts.Count -gt 0) {
                 $odSuffix = if ($hasOdBackupData) { "; $(Get-UnlicensedOneDriveRetentionFact)." } else { "." }
-                $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- consider backing up or migrating this content before removing the license$odSuffix"
+                $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- back up or migrate this content before removing the license$odSuffix"
             }
         }
         # INACTIVE_HOLD below deletes the account while a litigation hold is active --
@@ -53,7 +53,7 @@
         $odHoldBackupNote = ""
         if ($hasOdBackupData) {
             $odGB = [math]::Round($ctx.ODStorageMB / 1024, 1)
-            $odHoldBackupNote = " IMPORTANT: Litigation Hold protects the mailbox but not OneDrive -- this account's OneDrive has data ($odGB GB); consider backing up or migrating this content, as $(Get-UnlicensedOneDriveRetentionFact)."
+            $odHoldBackupNote = " IMPORTANT: Litigation Hold protects the mailbox but not OneDrive -- this account's OneDrive has data ($odGB GB). Back up or migrate this content; $(Get-UnlicensedOneDriveRetentionFact)."
         }
 
         # Litigation hold scenarios

@@ -2291,7 +2291,7 @@ function Get-UnlicensedOneDriveRetentionFact {
         first). Returned as a composable fragment: no leading space, no trailing period.
         Rates are Microsoft USD list prices -- do not convert to EUR.
     #>
-    return "an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days; retaining the archived data is not free -- with unlicensed-account billing enabled it is charged at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus USD 0.60/GB to reactivate), and without billing enabled the content is eventually deleted"
+    return "an unlicensed OneDrive becomes read-only at 60 days and is archived at 93. Retaining the archive is billed at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus USD 0.60/GB to reactivate); without unlicensed-account billing enabled, the content is eventually deleted"
 }
 
 function Test-FullCostRemovalClaimed {
