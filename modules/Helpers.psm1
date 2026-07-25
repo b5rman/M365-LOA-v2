@@ -772,7 +772,12 @@ function Test-SkuListHasTeamsBase {
         The user's held SKU partnumbers to search.
     .PARAMETER SkuData
         The tenant SkuData hashtable carrying SkuCoverageAliases and SuiteIncludes.
-        Missing keys degrade to "no match" for that lookup, never a false positive.
+        Missing keys degrade to "no match" for that lookup, so an absent entry never
+        invents a Teams base. Scoped caveat: this is an entitlement-ASSIGNMENT read, so
+        an assigned-but-service-plan-disabled TEAMS1, or a co-held Teams SKU another
+        assessment flags for removal, both still count as surviving. Same exposure and
+        same direction of error as Get-TeamsDependentAddonNote's own walk (PR #83) and
+        as 080/082/279's $coHeldAppsSku disabled-plan blind spot -- documented, not fixed.
     .PARAMETER ExcludeSkus
         SKUs to skip while searching -- typically the SKU(s) an assessment proposes
         to remove, since they will no longer be held after the change and must not
