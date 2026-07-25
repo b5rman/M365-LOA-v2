@@ -1904,6 +1904,61 @@ Describe 'Get-StandaloneEntraP1Note (CodeRabbit DRY finding, PR #54)' {
     }
 }
 
+Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note)' {
+    It 'Returns the disclosure when Microsoft_365_Copilot is co-held' {
+        $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1'
+        $n | Should -Match 'Microsoft 365 Copilot'
+        $n | Should -Match 'remains entitled on Office 365 E1'
+        $n | Should -Match 'desktop'
+    }
+
+    It 'Returns the disclosure when the Business-flavored Microsoft_365_Copilot_Business is co-held' {
+        $n = Get-CopilotCoHeldNote -SkuList @('SPB', 'Microsoft_365_Copilot_Business') -TargetName 'Business Basic'
+        $n | Should -Match 'Microsoft 365 Copilot'
+        $n | Should -Match 'remains entitled on Business Basic'
+    }
+
+    It 'Returns empty when no Copilot SKU is held' {
+        Get-CopilotCoHeldNote -SkuList @('SPE_E3') -TargetName 'Office 365 E1' | Should -Be ''
+    }
+
+    It 'Does NOT fire on SPE_E3_RPA1 -- a full E3 Unattended-RPA suite, not an interactive Copilot add-on (026-NonHumanAddon precedent)' {
+        # SPE_E3_RPA1 rides along in Helpers' CopilotProductivitySkus map (consumed by
+        # 026/050/100) but is a suite, not an add-on -- 026 explicitly excludes it via its
+        # own $notAddOns set. This helper must never have included it in the first place
+        # (it hand-writes the two real Learn String IDs rather than reading the tenant map),
+        # but this test locks the exclusion so a future "helpful" widening can't reintroduce it.
+        Get-CopilotCoHeldNote -SkuList @('SPE_E3_RPA1') -TargetName 'Office 365 E1' | Should -Be ''
+    }
+
+    It 'Empty SkuList returns empty (no throw)' {
+        Get-CopilotCoHeldNote -SkuList @() -TargetName 'Office 365 E1' | Should -Be ''
+    }
+
+    It 'Does not claim a desktop-app loss when -TargetHasDesktopApps is set (090 no-Teams E3/E5 targets keep desktop Office apps)' {
+        # 090-TeamsUnbundling only strips Teams -- several of its no-Teams targets (e.g.
+        # Microsoft_365_E3_(no_Teams)) still carry OFFICESUBSCRIPTION and would render a
+        # false claim under the default (E1/Business-Basic-shaped) wording.
+        $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Microsoft 365 E3 (no Teams)' -TargetHasDesktopApps $true
+        $n | Should -Match 'Microsoft 365 Copilot'
+        $n | Should -Match 'remains entitled on Microsoft 365 E3 \(no Teams\)'
+        $n | Should -Match 'desktop'
+        $n | Should -Not -Match 'are not part of'
+    }
+
+    It 'Leading-space + terminated-sentence boundary: begins " Note:" and ends with a period, no internal unterminated sentence' {
+        $n = Get-CopilotCoHeldNote -SkuList @('Microsoft_365_Copilot') -TargetName 'Office 365 E1'
+        $n | Should -Match '^ Note:'
+        $n | Should -Match '\.$'
+        # Only the trailing period should exist before end-of-string -- no earlier
+        # [.!?] followed by whitespace+capital/digit (the shipped splitter,
+        # ([.!?])\s+(?=[A-Z0-9]) -- pr-c-constraints.md resolution #5), which would
+        # fragment this into more than one bullet.
+        $splitter = [regex]'([.!?])\s+(?=[A-Z0-9])'
+        $splitter.Matches($n.Trim()).Count | Should -Be 0
+    }
+}
+
 Describe 'Get-CpcFamilyFloorPrice (RC1 ord 54)' {
     BeforeAll {
         # Prime the module-scoped price table -- this Describe runs standalone.

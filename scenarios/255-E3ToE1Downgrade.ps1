@@ -132,9 +132,16 @@
         # likewise only a confirmed fact when EXO was actually connected.
         $exoDataVerified255 = Test-ExoDataVerified -Tenant $tenant
 
+        # Task C8 (2026-07-25): a co-held Microsoft 365 Copilot seat is disclosed on the
+        # PRICED branch only (the unverified-EXO fallback below never confirms a target).
+        # Office 365 E1 is itself a qualifying Copilot base (Learn-verified), so this
+        # downgrade never strips the entitlement -- reassuring disclosure, not a warning.
+        $e1Name = Resolve-SkuFriendlyName 'STANDARDPACK'
+        $copilotNote255 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetName $e1Name
+
         $rec = [Recommendation]::new()
         if ($exoDataVerified255) {
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use.$e1ActNote Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use.$e1ActNote Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2')).$copilotNote255"
             $rec.Savings = $netAnnualSave
         } else {
             $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online data was not collected this run) -- confirm neither applies before downgrading. If clear, Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"

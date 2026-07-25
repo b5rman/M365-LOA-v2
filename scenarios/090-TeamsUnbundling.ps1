@@ -126,6 +126,26 @@
         $tuDelta = $tuCurrentPrice - $tuNoTeamsPrice
         $tuAnnualSave = [math]::Round($tuDelta * 12, 2)
 
+        # Task C8 (2026-07-25): a co-held Microsoft 365 Copilot seat is disclosed on the
+        # priced branch only (the generic fallback below never names a specific target
+        # SKU). Every no-Teams target here only ever strips TEAMS1 -- desktop Office app
+        # entitlement (OFFICESUBSCRIPTION / O365_BUSINESS) carries over unchanged from
+        # whatever the CURRENT suite already has (verified: Microsoft 365 E3 (no Teams)
+        # still lists OFFICESUBSCRIPTION in M365SkuData.json, unlike Office 365 E1 (no
+        # Teams), which never had desktop apps to begin with) -- so the desktop-apps
+        # determination reads the SOURCE sku's own SuiteIncludes entry (always populated
+        # for every SKU that reaches this branch) rather than the target's, which is
+        # missing for some no-Teams spellings (e.g. O365_w/o_Teams_Bundle_E5).
+        $tuHasDesktopApps = $false
+        if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('SuiteIncludes') -and
+            $tenant.SkuData.SuiteIncludes.ContainsKey($tuSku)) {
+            $tuIncludes = @($tenant.SkuData.SuiteIncludes[$tuSku])
+            $tuHasDesktopApps = ($tuIncludes -contains 'OFFICESUBSCRIPTION') -or ($tuIncludes -contains 'O365_BUSINESS')
+        }
+        $copilotNote090 = if ($tuNoTeamsSku) {
+            Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetName (Resolve-SkuFriendlyName $tuNoTeamsSku) -TargetHasDesktopApps $tuHasDesktopApps
+        } else { "" }
+
         $rec = [Recommendation]::new()
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
 
@@ -137,7 +157,7 @@
         $contrastNote = if ($contrastParts.Count -gt 0) { " Active elsewhere: $($contrastParts -join ', ')." } else { "" }
 
         if ($tuDelta -gt 0 -and $tuNoTeamsPrice -gt 0) {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in the last $rpDays days.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr).$tuPstnCaveat$tuAddonNote$tuAdminNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in the last $rpDays days.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr).$tuPstnCaveat$tuAddonNote$tuAdminNote$copilotNote090"
             $rec.Savings = $tuAnnualSave
         } else {
             $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in the last $rpDays days.$contrastNote The equivalent 'Without Teams' SKU may be an option.$tuPstnCaveat$tuAddonNote$tuAdminNote"

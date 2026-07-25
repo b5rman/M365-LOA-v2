@@ -514,6 +514,59 @@ function Get-StandaloneEntraP1Note {
     return ""
 }
 
+function Get-CopilotCoHeldNote {
+    <#
+    .SYNOPSIS
+        Disclosure for a co-held Microsoft 365 Copilot seat on a base-downgrade
+        assessment card (task C8, 2026-07-25). Twin of Get-StandaloneEntraP1Note.
+    .DESCRIPTION
+        Learn-verified 2026-07-24 ("Minimum requirements to deploy Microsoft 365
+        Copilot"): qualifying bases include Office 365 E1/E1 Plus/E3/E5 AND Microsoft
+        365 Business Basic/Standard/Premium (plus their no-Teams variants) -- every
+        target 255-E3ToE1Downgrade.ps1, 145-BusinessDowngrade.ps1, and
+        090-TeamsUnbundling.ps1 propose is itself a qualifying base, so a co-held
+        Copilot seat's ENTITLEMENT survives every one of these downgrades. This note
+        is a reassuring disclosure, never a warning that the downgrade breaks Copilot.
+
+        Hand-writes the two real Learn String IDs (Microsoft_365_Copilot /
+        Microsoft_365_Copilot_Business) rather than reading tenant.SkuData -- a pure
+        helper has no tenant context, mirroring Get-StandaloneEntraP1Note's own
+        AAD_PREMIUM literal. This deliberately excludes two entries that ride along in
+        Helpers' own $copilotProductivitySkus map: SPE_E3_RPA1 (a full E3 Unattended-
+        RPA SUITE, not an interactive add-on -- 026-NonHumanAddon.ps1 excludes it for
+        the identical reason) and the legacy/free MICROSOFT_COPILOT spelling (unpriced,
+        no Learn friendly name -- Scenarios.Tests.ps1 already documents it as "the free
+        MICROSOFT_COPILOT" distinct from the real priced add-on this note is about).
+
+        The desktop-app clause is conditional on -TargetHasDesktopApps: 255/145's
+        targets (Office 365 E1, Business Basic) never carry desktop Office apps, but
+        090's no-Teams targets only ever strip TEAMS1 -- several (e.g. Microsoft 365 E3
+        (no Teams), which keeps OFFICESUBSCRIPTION per M365SkuData.json) still bundle
+        full desktop Office apps, and claiming otherwise would be a false claim on the
+        card. Callers derive this from the CURRENT (source) suite's own SuiteIncludes
+        entry, since the no-Teams swap never touches desktop-app entitlement.
+    .PARAMETER SkuList
+        The user's held SKU partnumbers (ctx.SkuList).
+    .PARAMETER TargetName
+        The downgrade target's resolved friendly name (Resolve-SkuFriendlyName).
+    .PARAMETER TargetHasDesktopApps
+        True when the downgrade target retains desktop Office app entitlement
+        (OFFICESUBSCRIPTION / O365_BUSINESS). Default $false, correct for every
+        255/145 target; 090 callers must compute and pass the real value per-target.
+    .OUTPUTS
+        string: the disclosure sentence (leading space, ready to append) when a
+        Copilot SKU is held, otherwise an empty string.
+    #>
+    param([string[]]$SkuList, [string]$TargetName, [bool]$TargetHasDesktopApps = $false)
+    $cpSkus = @('Microsoft_365_Copilot', 'Microsoft_365_Copilot_Business')
+    $held = @($SkuList | Where-Object { $_ -in $cpSkus }) | Select-Object -First 1
+    if (-not $held) { return '' }
+    if ($TargetHasDesktopApps) {
+        return " Note: the co-held Microsoft 365 Copilot add-on remains entitled on $TargetName (it is a qualifying Copilot base), so this downgrade does not affect that seat, including its desktop-app experiences (Word/Excel/PowerPoint desktop), which $TargetName also includes."
+    }
+    return " Note: the co-held Microsoft 365 Copilot add-on remains entitled on $TargetName (it is a qualifying Copilot base), so this downgrade does not affect that seat; Copilot's desktop-app experiences (Word/Excel/PowerPoint desktop) are not part of $TargetName -- web and Teams Copilot surfaces continue."
+}
+
 function Get-TeamsDependentAddonNote {
     <#
     .SYNOPSIS
@@ -2361,6 +2414,7 @@ Export-ModuleMember -Function @(
     'Get-WindowsStandaloneSkus',
     'Get-IntuneStandaloneSkus',
     'Get-StandaloneEntraP1Note',
+    'Get-CopilotCoHeldNote',
     'Get-TeamsDependentAddonNote',
     'Get-AppsForBusinessScaNote',
     'Test-HasHumanTeamsSignal',
