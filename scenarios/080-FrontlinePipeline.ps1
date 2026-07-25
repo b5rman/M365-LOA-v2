@@ -56,6 +56,15 @@
         $currentSuiteName = Resolve-SkuFriendlyName $userPremiumSku
         $currentPrice = Get-SkuMonthlyPrice $userPremiumSku
 
+        # Final whole-branch review FIX 3: this scenario's F-series downgrade target is
+        # SPE_F1 (see :201 below), NOT the Office 365 F3 (DESKLESSPACK) spelling -- the two
+        # products carry different entitlements (SPE_F1's suiteIncludes carries AAD_PREMIUM
+        # + INTUNE_A; DESKLESSPACK carries neither). A bare "F3" earlier in this file left
+        # that ambiguous, in particular on GUARD3's licensing-prerequisites claim, which is
+        # true only for SPE_F1. Resolved once here (never hand-written) and reused wherever
+        # "F3" needs a full-name antecedent before any bare abbreviation.
+        $f3FriendlyName = Resolve-SkuFriendlyName "SPE_F1"
+
         # A co-held standalone Apps SKU independently entitles desktop Office regardless of
         # what happens to $userPremiumSku -- the "F3 deactivates Office" warnings below must
         # not assert that unconditionally when this account also holds one (issue #45).
@@ -115,7 +124,7 @@
                 if ($netSave -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports ${rescueQuotaGB} GB mailbox + 50 GB archive. A downgrade may be worth considering.$complianceNote Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr). Note: verify current archive size is under 50 GB before downgrading -- archive size isn't available in the collected usage reports."
+                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports ${rescueQuotaGB} GB mailbox + 50 GB archive. A downgrade may be worth considering.$complianceNote Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr). Note: verify current archive size is under 50 GB before downgrading -- archive size isn't available in the collected usage reports."
                     $rec.Savings = $netSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     return $rec
                 } else {
@@ -126,9 +135,9 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
                     if ($compAddon -gt 0) {
-                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable. Downgrading to $rescueTarget would also require compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo for CA/MDO coverage), negating the cost benefit."
+                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable. Downgrading to $rescueTarget would also require compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo for CA/MDO coverage), negating the cost benefit."
                     } else {
-                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so F3 is not suitable. A downgrade to $rescueTarget shows no cost benefit at current pricing data -- verify the current SKU's price before acting."
+                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable. A downgrade to $rescueTarget shows no cost benefit at current pricing data -- verify the current SKU's price before acting."
                     }
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return $rec
@@ -137,7 +146,7 @@
             # No rescue path (mailbox too large) - emit BLOCKED
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-            $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but user has an active archive mailbox and a $mbDisp mailbox. F3 Exchange Kiosk caps the primary mailbox at 2 GB and has zero archive rights -- at this mailbox size, F3 is not a viable target on storage grounds alone, independent of the archive. Migrating or removing the archive would not by itself resolve the primary mailbox size gap; this account does not appear to be an F-series candidate on storage grounds."
+            $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but user has an active archive mailbox and a $mbDisp mailbox. $f3FriendlyName Exchange Kiosk caps the primary mailbox at 2 GB and has zero archive rights -- at this mailbox size, F3 is not a viable target on storage grounds alone, independent of the archive. Migrating or removing the archive would not by itself resolve the primary mailbox size gap; this account does not appear to be an F-series candidate on storage grounds."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
@@ -161,9 +170,9 @@
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
             if ($coHeldAppsSku) {
                 $coHeldName = Resolve-SkuFriendlyName $coHeldAppsSku
-                $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but Office is activated on $winActTotal Windows/Mac devices. This account also separately holds $coHeldName, which independently entitles desktop Office regardless of a $currentSuiteName downgrade -- verify whether that entitlement still covers this account's desktop Office needs before assuming an F3 downgrade would deactivate Office on these devices."
+                $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but Office is activated on $winActTotal Windows/Mac devices. This account also separately holds $coHeldName, which independently entitles desktop Office regardless of a $currentSuiteName downgrade -- verify whether that entitlement still covers this account's desktop Office needs before assuming a $f3FriendlyName downgrade would deactivate Office on these devices."
             } else {
-                $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but Office is activated on $winActTotal Windows/Mac devices. F3 does not include desktop Office apps in any form -- a downgrade would deactivate Office on all of these devices. Confirming the user no longer needs desktop Office (and retiring those activations) would open the path to F3, rather than simply reducing the device count."
+                $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but Office is activated on $winActTotal Windows/Mac devices. $f3FriendlyName does not include desktop Office apps in any form -- a downgrade would deactivate Office on all of these devices. Confirming the user no longer needs desktop Office (and retiring those activations) would open the path to F3, rather than simply reducing the device count."
             }
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
@@ -183,7 +192,14 @@
                 # necessarily E3), so it does not introduce the upgrade TARGET. "M365 E3"
                 # one clause later was the first real identification. Minimal fix: reuse the
                 # same "M365 E3" wording already established at its next mention.
-                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a Cloud PC Enterprise license ($cpcSkuName) -- F3 technically meets Windows 365's licensing prerequisites (Windows Enterprise, Intune, and Entra ID P1 are included), but M365 E3 avoids F3's 2 GB storage caps and frontline-eligibility terms that a Cloud PC user would likely exceed. M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) may be a better fit. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
+                # Final whole-branch review FIX 3: "F3 technically meets ... prerequisites"
+                # was also a bare abbreviation -- and materially ambiguous, since the claim
+                # (Windows Enterprise + Intune + Entra ID P1 included) is true only for
+                # Microsoft 365 F3 (SPE_F1, $f3FriendlyName above), not Office 365 F3
+                # (DESKLESSPACK, which bundles none of the three). The second "F3" mention
+                # (in "avoids F3's 2 GB storage caps") stays bare -- the full name is now
+                # established earlier in this same card.
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a Cloud PC Enterprise license ($cpcSkuName) -- $f3FriendlyName technically meets Windows 365's licensing prerequisites (Windows Enterprise, Intune, and Entra ID P1 are included), but M365 E3 avoids F3's 2 GB storage caps and frontline-eligibility terms that a Cloud PC user would likely exceed. M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) may be a better fit. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
                 $rec.Savings = $e3Save; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 return $rec
             }

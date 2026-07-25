@@ -951,6 +951,101 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $rec.Text | Should -Match 'MDO policy scope'
     }
 
+    # Final whole-branch review FIX 4: the reclaim figure(s) in the BLOCKED variant's
+    # $reclaimOption clause (both the non-MDO ":511" leg and the MDO-scoped ":508" leg) were
+    # built directly from $ctx.AnnualCost with no -gt-0 guard -- the exact class already fixed
+    # one clause away at 040:433 ($admSpendClause). Reachable whenever a held SKU has no
+    # pricing row (SkuInventory's own console warning confirms this happens on real tenants).
+    It 'FIX 4: BLOCKED variant with an unpriced held SKU (AnnualCost=0) omits the reclaim figure instead of rendering a false EUR 0,00' {
+        # Non-MDO leg (040:511's clause).
+        $ctxNoMdo = New-BaseUserContext
+        $ctxNoMdo.IsDormant = $true
+        $ctxNoMdo.DaysSinceSignIn = 279
+        $ctxNoMdo.AnnualCost = 0   # unpriced held SKU
+        $ctxNoMdo.MailboxType = 'UserMailbox'
+        $ctxNoMdo.IsSharedMailbox = $false
+        $ctxNoMdo.IsAdmin = $false
+        $ctxNoMdo.EmailSend = 0
+        $ctxNoMdo.EmailReceive = 1053
+        $ctxNoMdo.MailboxSizeMB = 3934.4
+        $ctxNoMdo.ArchiveStatus = 'Active'
+        $ctxNoMdo.HasAnyActivity = $true
+        $resultsNoMdo = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctxNoMdo -TenantContext $script:tenant
+        $recNoMdo = $resultsNoMdo | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $recNoMdo | Should -Not -BeNullOrEmpty
+        $recNoMdo.Savings | Should -Be 0
+        $recNoMdo.Text | Should -Not -Match ([regex]::Escape("$([char]0x20AC)0,00"))
+        $recNoMdo.Text | Should -Not -Match ([regex]::Escape("$([char]0x20AC)0.00"))
+        $recNoMdo.Text | Should -Not -Match '\.\.'
+
+        # MDO-scoped leg (040:508's clause -- both the netted figure and the "excluding from
+        # MDO scope" figure derive from the same unpriced $ctx.AnnualCost).
+        $ctxMdo = New-BaseUserContext
+        $ctxMdo.IsDormant = $true
+        $ctxMdo.DaysSinceSignIn = 279
+        $ctxMdo.AnnualCost = 0   # unpriced held SKU
+        $ctxMdo.MailboxType = 'UserMailbox'
+        $ctxMdo.IsSharedMailbox = $false
+        $ctxMdo.IsAdmin = $false
+        $ctxMdo.EmailSend = 0
+        $ctxMdo.EmailReceive = 1053
+        $ctxMdo.MailboxSizeMB = 3934.4
+        $ctxMdo.ArchiveStatus = 'Active'
+        $ctxMdo.MdoCoverageNonBuiltIn = $true
+        $ctxMdo.MdoPolicyCoverage = 'AntiPhish:Default'
+        $ctxMdo.HasAnyActivity = $true
+        $resultsMdo = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctxMdo -TenantContext $script:tenant
+        $recMdo = $resultsMdo | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $recMdo | Should -Not -BeNullOrEmpty
+        $recMdo.Savings | Should -Be 0
+        $recMdo.Text | Should -Not -Match ([regex]::Escape("$([char]0x20AC)0,00"))
+        $recMdo.Text | Should -Not -Match ([regex]::Escape("$([char]0x20AC)0.00"))
+        $recMdo.Text | Should -Not -Match '\.\.'
+    }
+
+    It 'FIX 4: BLOCKED variant with a genuine priced AnnualCost still renders the reclaim figure (regression -- non-MDO and MDO-scoped legs)' {
+        # Non-MDO leg: same fixture as the "archive is active" test above, asserting the
+        # figure directly (that test only asserted the text contains 'archive').
+        $ctxNoMdo = New-BaseUserContext
+        $ctxNoMdo.IsDormant = $true
+        $ctxNoMdo.DaysSinceSignIn = 279
+        $ctxNoMdo.AnnualCost = 114.96
+        $ctxNoMdo.MailboxType = 'UserMailbox'
+        $ctxNoMdo.IsSharedMailbox = $false
+        $ctxNoMdo.IsAdmin = $false
+        $ctxNoMdo.EmailSend = 0
+        $ctxNoMdo.EmailReceive = 1053
+        $ctxNoMdo.MailboxSizeMB = 3934.4
+        $ctxNoMdo.ArchiveStatus = 'Active'
+        $ctxNoMdo.HasAnyActivity = $true
+        $resultsNoMdo = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctxNoMdo -TenantContext $script:tenant
+        $recNoMdo = $resultsNoMdo | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $recNoMdo | Should -Not -BeNullOrEmpty
+        $recNoMdo.Text | Should -Match '114[.,]96'
+
+        # MDO-scoped leg: same fixture as the MDO-netting test above (94.20 netted, and
+        # 114.96 for the "excluding from MDO scope" alternative) -- both figures present.
+        $ctxMdo = New-BaseUserContext
+        $ctxMdo.IsDormant = $true
+        $ctxMdo.DaysSinceSignIn = 279
+        $ctxMdo.AnnualCost = 114.96
+        $ctxMdo.MailboxType = 'UserMailbox'
+        $ctxMdo.IsSharedMailbox = $false
+        $ctxMdo.IsAdmin = $false
+        $ctxMdo.EmailSend = 0
+        $ctxMdo.EmailReceive = 1053
+        $ctxMdo.MailboxSizeMB = 3934.4
+        $ctxMdo.ArchiveStatus = 'Active'
+        $ctxMdo.MdoCoverageNonBuiltIn = $true
+        $ctxMdo.MdoPolicyCoverage = 'AntiPhish:Default'
+        $ctxMdo.HasAnyActivity = $true
+        $resultsMdo = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctxMdo -TenantContext $script:tenant
+        $recMdo = $resultsMdo | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $recMdo | Should -Not -BeNullOrEmpty
+        $recMdo.Text | Should -Match '94[.,]20'
+        $recMdo.Text | Should -Match '114[.,]96'
+    }
+
     It 'Fires neither DORMANT nor (Option A) STALE_SIGNIN -- suppresses STALE_SIGNIN when the user is clearly active' {
         # Option A: real interactive activity that clears the clearly-active bar
         # (send+receive = 150 >= 50) means an old interactive sign-in is a benign
@@ -2319,6 +2414,118 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline' {
         $rec.Tier | Should -Be 2
         $rec.Confidence | Should -Be 'Medium'
         $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    # Final whole-branch review FIX 3: GUARD3's licensing-prerequisites claim ("Windows
+    # Enterprise, Intune, and Entra ID P1 are included") is true only for Microsoft 365 F3
+    # (SPE_F1, this scenario's real downgrade target -- see :201) -- verified against
+    # M365SkuData.json (SPE_F1 suiteIncludes carries AAD_PREMIUM + INTUNE_A) and against
+    # Microsoft Learn's licensing-service-plan-reference (SPE_F1 also bundles
+    # WIN10_ENT_LOC_F1 "Windows 10 Enterprise E3 (Local Only)"; the Windows 365 Reserve
+    # licensing doc separately confirms "Microsoft 365 F3" as one of the subscriptions that
+    # already meets Windows 365's Windows Enterprise/Intune/Entra ID P1 prerequisite).
+    # Office 365 F3 (DESKLESSPACK) bundles none of the three -- a bare "F3" is ambiguous
+    # between the two products. Name resolved via Resolve-SkuFriendlyName, never hand-written.
+    It 'FIX 3: GUARD3 resolves "F3" to Microsoft 365 F3 (Resolve-SkuFriendlyName ''SPE_F1'') before the bare abbreviation, on the licensing-prerequisites claim' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $false
+        $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+        $ctx.HasCpcEnterprise = $true
+        $ctx.SkuList = @('SPE_E5', 'CPC_E_4_16')
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $f3Name = Resolve-SkuFriendlyName 'SPE_F1'
+        $f3Name | Should -Be 'Microsoft 365 F3'
+        $rec.Text | Should -Match ([regex]::Escape("$f3Name technically meets Windows 365's licensing prerequisites"))
+        Assert-FullNameBeforeAbbreviation -Text $rec.Text -FullName $f3Name -Abbreviation 'F3'
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'FIX 3: GUARD1 (archive-blocked rescue and no-rescue variants) names Microsoft 365 F3 in full before any bare "F3"' {
+        $f3Name = Resolve-SkuFriendlyName 'SPE_F1'
+
+        # Rescue path (mailbox under the 45 GB threshold, netSave > 0) -- single "F3" mention.
+        $rescueCtx = New-BaseUserContext
+        $rescueCtx.HasAnyActivity = $true
+        $rescueCtx.UsesDesktop = $false; $rescueCtx.UsesWeb = $true; $rescueCtx.UsesMobile = $false
+        $rescueCtx.TeamsUsesDesktop = $false; $rescueCtx.TeamsUsesWeb = $true
+        $rescueCtx.HasArchiveMailbox = $true; $rescueCtx.MailboxSizeMB = 5000; $rescueCtx.ODStorageMB = 200
+        $rescueCtx.M365App = [PSCustomObject]@{ 'User Principal Name' = $rescueCtx.UPN }
+        $rescueCtx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $rescueCtx.UPN }
+        $rescueResults = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $rescueCtx -TenantContext $script:tenant
+        $rescueRec = $rescueResults | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' }
+        $rescueRec | Should -Not -BeNullOrEmpty
+        Assert-FullNameBeforeAbbreviation -Text $rescueRec.Text -FullName $f3Name -Abbreviation 'F3'
+        $rescueRec.Tier | Should -Be 2
+        $rescueRec.Confidence | Should -Be 'Medium'
+        $rescueRec.Savings | Should -BeGreaterThan 0
+
+        # No-rescue path (archive + mailbox at/over 45 GB) -- two "F3" mentions in one card.
+        $blockedCtx = New-BaseUserContext
+        $blockedCtx.HasAnyActivity = $true
+        $blockedCtx.UsesDesktop = $false; $blockedCtx.UsesWeb = $true; $blockedCtx.UsesMobile = $false
+        $blockedCtx.TeamsUsesDesktop = $false; $blockedCtx.TeamsUsesWeb = $true
+        $blockedCtx.HasArchiveMailbox = $true; $blockedCtx.MailboxSizeMB = 50000; $blockedCtx.ODStorageMB = 200
+        $blockedCtx.M365App = [PSCustomObject]@{ 'User Principal Name' = $blockedCtx.UPN }
+        $blockedCtx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $blockedCtx.UPN }
+        $blockedResults = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $blockedCtx -TenantContext $script:tenant
+        $blockedRec = $blockedResults | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' }
+        $blockedRec | Should -Not -BeNullOrEmpty
+        Assert-FullNameBeforeAbbreviation -Text $blockedRec.Text -FullName $f3Name -Abbreviation 'F3'
+        $blockedRec.Tier | Should -Be 2
+        $blockedRec.Confidence | Should -Be 'Review'
+        $blockedRec.Savings | Should -Be 0
+    }
+
+    It 'FIX 3: GUARD2 (multi-PC, co-held and non-co-held) names Microsoft 365 F3 in full before any bare "F3"' {
+        $f3Name = Resolve-SkuFriendlyName 'SPE_F1'
+
+        # Non-co-held: "F3 does not include desktop Office apps in any form ..."
+        $ctx1 = New-BaseUserContext
+        $ctx1.HasAnyActivity = $true
+        $ctx1.UsesDesktop = $false; $ctx1.UsesWeb = $true; $ctx1.UsesMobile = $false
+        $ctx1.TeamsUsesDesktop = $false; $ctx1.TeamsUsesWeb = $true
+        $ctx1.HasArchiveMailbox = $false; $ctx1.MailboxSizeMB = 500; $ctx1.ODStorageMB = 200
+        $ctx1.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx1.UPN }
+        $tenant1 = New-TestTenantContext
+        $tenant1.Lookups.Activations = @{
+            ($ctx1.UPN) = @( [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps'; 'Windows' = '2'; 'Mac' = '1' } )
+        }
+        $results1 = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx1 -TenantContext $tenant1
+        $rec1 = $results1 | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' }
+        $rec1 | Should -Not -BeNullOrEmpty
+        Assert-FullNameBeforeAbbreviation -Text $rec1.Text -FullName $f3Name -Abbreviation 'F3'
+        $rec1.Tier | Should -Be 2
+        $rec1.Confidence | Should -Be 'Review'
+        $rec1.Savings | Should -Be 0
+
+        # Co-held standalone Apps SKU: "... assuming an F3 downgrade would deactivate Office ..."
+        $ctx2 = New-BaseUserContext
+        $ctx2.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
+        $ctx2.HasAnyActivity = $true
+        $ctx2.UsesDesktop = $false; $ctx2.UsesWeb = $true; $ctx2.UsesMobile = $false
+        $ctx2.TeamsUsesDesktop = $false; $ctx2.TeamsUsesWeb = $true
+        $ctx2.HasArchiveMailbox = $false; $ctx2.MailboxSizeMB = 500; $ctx2.ODStorageMB = 200
+        $ctx2.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx2.UPN }
+        $tenant2 = New-TestTenantContext
+        $tenant2.Lookups.Activations = @{
+            ($ctx2.UPN) = @( [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps'; 'Windows' = '2'; 'Mac' = '1' } )
+        }
+        $results2 = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx2 -TenantContext $tenant2
+        $rec2 = $results2 | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' }
+        $rec2 | Should -Not -BeNullOrEmpty
+        Assert-FullNameBeforeAbbreviation -Text $rec2.Text -FullName $f3Name -Abbreviation 'F3'
+        $rec2.Tier | Should -Be 2
+        $rec2.Confidence | Should -Be 'Review'
+        $rec2.Savings | Should -Be 0
     }
 
     It 'Batch 4b FRONTLINE_RESCUE: rec text carries the verify-archive-size-under-50GB caveat' {
@@ -25664,6 +25871,11 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $rec.Text | Should -Match 'Annual cost: .+\.$'
             $rec.Text | Should -Not -Match '\.\.'
             $rec.Confidence | Should -Be 'High'
+            # Whole-branch review FIX 5: pin all three money properties, not Confidence alone.
+            # Savings derived from the live price (never a formatted literal) so the pin is
+            # culture-independent -- this branch already shipped two locale-dependent pins.
+            $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'MCOPSTN1') * 12, 2))
+            $rec.Tier | Should -Be 2
         }
 
         It '105-TeamsPhone fallback-proxy branch (:247) ends the cost sentence with a period' {
@@ -25680,6 +25892,9 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $rec.Text | Should -Match 'Annual cost: .+\.$'
             $rec.Text | Should -Not -Match '\.\.'
             $rec.Confidence | Should -Be 'Review'
+            # Whole-branch review FIX 5: see the sibling test above.
+            $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'MCOPSTN1') * 12, 2))
+            $rec.Tier | Should -Be 2
         }
 
         It '150-CloudPcUtilization CPC_DORMANT/CPC_NEVER_SIGNED_IN 0-hours branch (:143) ends the cost sentence with a period' {
@@ -25697,6 +25912,12 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'Annual cost: .+\.$'
             $rec.Text | Should -Not -Match '\.\.'
+            # Whole-branch review FIX 5: 150 has the thinnest money coverage in the repo
+            # (1 of 14 CPC_DORMANT tests asserted .Savings), so pin all three here. Tier is
+            # the scenario default (the 0-hour branch sets no explicit Tier).
+            $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'CPC_E_1C_2GB_64GB') * 12, 2))
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High'
         }
 
         It '175-PowerBIReview Path 1 (:43) ends the cost sentence with a period' {
@@ -25711,6 +25932,9 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $rec.Text | Should -Match 'Annual cost: .+\.$'
             $rec.Text | Should -Not -Match '\.\.'
             $rec.Savings | Should -Be 0
+            # Whole-branch review FIX 5: complete the money pin (Savings alone was asserted).
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
         }
 
         It '215-WindowsLicenseWaste $baseText (:86) is deliberately left unterminated -- always dash-continued, never the string end' {

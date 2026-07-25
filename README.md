@@ -627,7 +627,7 @@ throughout.
   (data-retention notes, hold warnings, and similar) were rebuilt as one
   self-contained sentence each, so a continuation clause can no longer render
   above the sentence that introduces it.
-- **The account-level cost line is no longer repeated.** Roughly 30 cards
+- **The account-level cost line is no longer repeated.** Roughly 150 cards
   restated the whole-account annual cost as its own bullet even though the
   card header already shows that figure; the restatement is dropped and every
   per-SKU price line is kept and properly terminated.
@@ -635,7 +635,7 @@ throughout.
   wasn't clear was reworded, and a card that could show a false EUR 0.00 now
   omits the figure instead.
 - **The suggested action always renders last.** The phrase set the dashboard
-  recognizes as a closing recommendation was widened from two phrases to
+  recognizes as a closing suggested action was widened from two phrases to
   seven, closing the remaining cases where the suggested action rendered in
   the middle of a card instead of as its conclusion -- 54 ordering issues
   resolved to zero on a generated dashboard.

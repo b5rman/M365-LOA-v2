@@ -502,13 +502,29 @@
             }
             $mdoP1CostB   = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
             $mdoP1AnnualB = [math]::Round($mdoP1CostB * 12, 2)
+            # Final whole-branch review FIX 4: both legs below built their reclaim figure(s)
+            # directly from $ctx.AnnualCost with no -gt-0 guard -- reachable whenever a held
+            # SKU has no pricing row (Get-SkuMonthlyPrice returns 0; SkuInventory's own
+            # pricing-coverage warning confirms this happens on real tenants), which would
+            # render a false "EUR 0,00/yr" claim. Mirrors the $admSpendClause guard one
+            # clause away (this file's DORMANT_ADMIN branch) -- omit the money fragment and
+            # keep a grammatically complete, honest alternative when the figure is unpriced.
+            $hasPricedAnnualCostB = $ctx.AnnualCost -gt 0
             if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1AnnualB -gt 0) {
-                $rawNetB = [math]::Round($ctx.AnnualCost - $mdoP1AnnualB, 2)
-                $netB = if ($rawNetB -lt [decimal]0) { [decimal]0 } else { $rawNetB }
-                $reclaimOption = "if not, conversion while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1AnnualB.ToString('N2'))/yr, so the MDO policy remains enforceable) would free approximately $([char]0x20AC)$($netB.ToString('N2'))/yr, or excluding the mailbox from MDO policy scope would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                if ($hasPricedAnnualCostB) {
+                    $rawNetB = [math]::Round($ctx.AnnualCost - $mdoP1AnnualB, 2)
+                    $netB = if ($rawNetB -lt [decimal]0) { [decimal]0 } else { $rawNetB }
+                    $reclaimOption = "if not, conversion while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1AnnualB.ToString('N2'))/yr, so the MDO policy remains enforceable) would free approximately $([char]0x20AC)$($netB.ToString('N2'))/yr, or excluding the mailbox from MDO policy scope would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                } else {
+                    $reclaimOption = "if not, conversion would still leave a choice between keeping a standalone Defender for O365 P1 add-on or excluding the mailbox from MDO policy scope -- current pricing data does not show an annual cost to quote for either path"
+                }
                 $mdoRetainNote = " Note: the retain-an-Exchange-license path also requires a standalone Defender for O365 P1 add-on while the mailbox remains in MDO policy scope."
             } else {
-                $reclaimOption = "if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                $reclaimOption = if ($hasPricedAnnualCostB) {
+                    "if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                } else {
+                    "if not, conversion would free the license, though current pricing data does not show an annual cost to quote"
+                }
                 $mdoRetainNote = ""
             }
             $rec2 = [Recommendation]::new()
