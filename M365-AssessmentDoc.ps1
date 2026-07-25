@@ -119,6 +119,11 @@ $result = @{
     tenantId             = ''
     totalAnnualSpend     = ''
     optimizationPotential = ''
+    # Fix wave 1 (FIX 1): the .txt-parsed exact-cents value, kept separate from
+    # optimizationPotential (below) which the heatmap KPI override (whole euros) overwrites
+    # -- the reconciliation line's RHS must equal the sum of its four named parts exactly,
+    # which only the .txt-parsed figure does.
+    optimizationPotentialExact = ''
     optimizationPct      = ''
     complianceCost       = ''
     tier1                = @{ items = @(); subtotal = '' }
@@ -184,6 +189,10 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             }
             if ($trimmed -match 'Estimated Optimization Potential\s*:\s*(€[\d.,]+)\s*\((.+?)\)') {
                 $result.optimizationPotential = $Matches[1]
+                # Fix wave 1 (FIX 1): seed the exact-cents twin from the same capture, before
+                # the heatmap KPI override (below) can overwrite optimizationPotential with a
+                # whole-euro figure -- this field is never touched by that override.
+                $result.optimizationPotentialExact = $Matches[1]
                 $result.optimizationPct = $Matches[2]
             }
             # "Other savings" (Task A5) is appended after the Tier 2 Subtotal line, which
@@ -508,7 +517,12 @@ if ($heatmapHtml) {
 
         # ── POOL_SKUS → Pool waste ───────────────────────────────────────────
         if ($htmlContent -match 'const POOL_SKUS\s*=\s*(\[.*\]);') {
-            $poolSkus = $Matches[1] | ConvertFrom-Json
+            # @(...) wrap (Fix wave 1, FIX 4): '[]' | ConvertFrom-Json returns $null (not an
+            # empty array), and $null.Count throws PropertyNotFoundException under this
+            # script's Set-StrictMode -Version Latest -- confirmed to fire on a real run (a
+            # healthy tenant with zero unassigned-seat SKUs), which aborts the WHOLE try block
+            # and silently strands SUB_ALERTS/COPILOT_ROI/USERS on stale .txt values below.
+            $poolSkus = @($Matches[1] | ConvertFrom-Json)
             if ($poolSkus.Count -gt 0) {
                 $poolItems = @()
                 [decimal]$poolTotal = 0
@@ -528,7 +542,11 @@ if ($heatmapHtml) {
 
         # ── SUB_ALERTS → Subscription alerts ─────────────────────────────────
         if ($htmlContent -match 'const SUB_ALERTS\s*=\s*(\[.*\]);') {
-            $subAlerts = $Matches[1] | ConvertFrom-Json
+            # @(...) wrap (Fix wave 1, FIX 4): same null-safety exposure as POOL_SKUS above --
+            # this is the site that fired for real (reference-run preview heatmap carries
+            # 'const SUB_ALERTS = []' for a healthy tenant), silently skipping COPILOT_ROI and
+            # USERS/recDistribution.
+            $subAlerts = @($Matches[1] | ConvertFrom-Json)
             if ($subAlerts.Count -gt 0) {
                 $alertItems = @()
                 foreach ($a in $subAlerts) {

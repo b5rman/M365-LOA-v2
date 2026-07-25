@@ -382,15 +382,25 @@ if (tier2Items.length > 0) {
       txt(d.tier2.subtotal, { bold: true, color: PURPLE, size: 20 })
     ], { after: 200 }));
   }
-  if (d.otherSavings) {
-    coverChildren.push(para([
-      txt('Other savings (secondary findings on compliance/hygiene-primary users): ', { size: 20 }),
-      txt(d.otherSavings, { bold: true, color: PURPLE, size: 20 })
-    ], { after: 80 }));
-    coverChildren.push(para([
-      txt(`Tier 1 + Tier 2 + Other savings + Unassigned pool = ${d.optimizationPotential || '—'}`, { color: GREY, size: 16, italics: true })
-    ], { after: 200 }));
-  }
+}
+
+// Other savings + reconciliation (Fix wave 1, FIX 3): deliberately OUTSIDE the Tier 2
+// items gate above -- a tenant can have Other savings (secondary findings on
+// compliance/hygiene-primary users) with zero Tier 2 tile rows, and the reconciliation
+// line's meaning does not depend on Tier 2 having any rows to show either.
+if (d.otherSavings) {
+  // FIX 2: append the /yr unit so this figure matches its Tier 1/Tier 2 subtotal siblings,
+  // which already carry it in the captured .txt value (e.g. "Tier 2 Subtotal: €4.745,64/yr").
+  coverChildren.push(para([
+    txt('Other savings (secondary findings on compliance/hygiene-primary users): ', { size: 20 }),
+    txt(`${d.otherSavings}/yr`, { bold: true, color: PURPLE, size: 20 })
+  ], { after: 80 }));
+  // FIX 1: prefer the .txt-parsed exact-cents figure so this equation's two sides actually
+  // balance; fall back to the (whole-euro, heatmap-KPI-derived) optimizationPotential for an
+  // older output folder whose .txt predates the exact field.
+  coverChildren.push(para([
+    txt(`Tier 1 + Tier 2 + Other savings + Unassigned pool = ${d.optimizationPotentialExact || d.optimizationPotential || '—'}`, { color: GREY, size: 16, italics: true })
+  ], { after: 200 }));
 }
 
 // Pool waste

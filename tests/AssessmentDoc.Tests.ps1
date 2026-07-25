@@ -197,16 +197,29 @@ Describe 'generate-report.js -- tier tables render countOnly/advisory + the reco
         $script:jsSrc.Contains('Tier 1 + Tier 2 + Other savings + Unassigned pool = ${d.optimizationPotential') | Should -BeTrue
     }
 
-    It 'The reconciliation block sits inside the Tier 2 items section (never renders with zero Tier 2 categories)' {
-        $tier2SectionIdx = $script:jsSrc.IndexOf('const tier2Items = d.tier2')
-        $otherSavingsIdx = $script:jsSrc.IndexOf('if (d.otherSavings) {')
+    It 'REBASELINE (Fix wave 1, FIX 3): the reconciliation block now sits OUTSIDE the Tier 2 items gate, so it still renders for a tenant with Other savings but zero Tier 2 tile rows. This deliberately replaces the prior "sits inside the Tier 2 items section" pin -- that was the defect being fixed (a real tenant with countOnly/advisory-only Tier 2 rows could lose the reconciliation line entirely).' {
+        # The old nested placement was a 2-space-indented `if (d.otherSavings) {` living inside
+        # `if (tier2Items.length > 0) { ... }`. Confirm that exact indented form is gone.
+        $script:jsSrc.Contains("`n  if (d.otherSavings) {") | Should -BeFalse
+        # The new placement is a top-level (0-indent) statement.
+        $script:jsSrc.Contains("`nif (d.otherSavings) {") | Should -BeTrue
+
+        $tier2SectionIdx  = $script:jsSrc.IndexOf('const tier2Items = d.tier2')
+        $otherSavingsIdx  = $script:jsSrc.IndexOf("`nif (d.otherSavings) {")
+        $poolSectionIdx   = $script:jsSrc.IndexOf('// Pool waste')
         $tier2SectionIdx | Should -BeGreaterThan 0
+        # Still renders after the Tier 2 section (ordering unchanged) ...
         $otherSavingsIdx | Should -BeGreaterThan $tier2SectionIdx
-        # The pool-waste section (the next major block) must start AFTER the otherSavings
-        # block, confirming otherSavings is nested inside Tier 2's own `if` and not spliced
-        # in some unrelated location.
-        $poolSectionIdx = $script:jsSrc.IndexOf('// Pool waste')
+        # ... and still before Pool waste ...
         $poolSectionIdx | Should -BeGreaterThan $otherSavingsIdx
+        # ... but is no longer NESTED inside the Tier 2 `if (tier2Items.length > 0) { ... }`
+        # block: the Tier 2 block's own closing brace (at 0-indent, immediately after the
+        # Tier 2 Subtotal `if`) must appear BEFORE the otherSavings block opens. The file is
+        # CRLF (`r`n) -- search for `n}`r, not `n}`n, or the trailing half of the CRLF pair
+        # right after the closing brace never matches.
+        $tier2BlockCloseIdx = $script:jsSrc.IndexOf("`n}`r", $tier2SectionIdx)
+        $tier2BlockCloseIdx | Should -BeGreaterThan 0
+        $tier2BlockCloseIdx | Should -BeLessThan $otherSavingsIdx
     }
 }
 
@@ -220,5 +233,189 @@ Describe 'generate-report.js -- "About the figures" paragraph no longer overclai
         $script:jsSrc.Contains("attribute each user\'s findings to one primary category") | Should -BeTrue
         $script:jsSrc.Contains("so rows marked \'—\' or \'(advisory)\' are excluded and displayed rows need not sum to the subtotal") | Should -BeTrue
         $script:jsSrc.Contains('The Excel workbook carries the full per-user detail, where a user may appear under multiple findings.') | Should -BeTrue
+    }
+}
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# Fix wave 1 -- four review findings closed on top of Task A6's landed change:
+#   FIX 1: the reconciliation line's RHS was 16 cents off (whole-euro heatmap KPI vs the
+#          exact-cents sum of its four named parts) -- a new optimizationPotentialExact field
+#          preserves the .txt-parsed exact value, decoupled from the KPI override.
+#   FIX 2: "Other savings" rendered without its /yr unit, unlike its Tier 1/2 subtotal
+#          siblings in the same three-line block.
+#   FIX 3: the reconciliation line was nested inside the Tier-2-items gate, so a tenant with
+#          Other savings but zero Tier 2 tile rows silently lost it (rebaseline above).
+#   FIX 4: '[]' | ConvertFrom-Json returns $null under this PowerShell, and $null.Count
+#          throws under Set-StrictMode -Version Latest -- fires for real on a healthy tenant
+#          (reference-run preview heatmap carries 'const SUB_ALERTS = []'), aborting the rest
+#          of the heatmap-override try block (COPILOT_ROI, USERS/recDistribution silently
+#          fall back to stale .txt values).
+# ─────────────────────────────────────────────────────────────────────────────────────────
+
+Describe 'M365-AssessmentDoc.ps1 -- optimizationPotentialExact stays exact, decoupled from the KPI override (Fix wave 1, FIX 1)' {
+    It '$result seeds optimizationPotentialExact as an empty string, alongside optimizationPotential' {
+        $script:docSrc.Contains("optimizationPotential = ''") | Should -BeTrue
+        $script:docSrc.Contains("optimizationPotentialExact = ''") | Should -BeTrue
+    }
+
+    It 'The .txt EXEC-section parse sets optimizationPotentialExact from the same regex match as optimizationPotential' {
+        $script:docSrc.Contains('$result.optimizationPotential = $Matches[1]') | Should -BeTrue
+        $script:docSrc.Contains('$result.optimizationPotentialExact = $Matches[1]') | Should -BeTrue
+    }
+
+    It 'Behavior: the exact shipped EXEC regex captures the same cents-precise value for both fields from a real reference-run-shaped line' {
+        $regex = [regex]'Estimated Optimization Potential\s*:\s*(€[\d.,]+)\s*\((.+?)\)'
+        $sampleLine = '  Estimated Optimization Potential   : €107.660,16  (45.0% of annual spend)'
+        $m = $regex.Match($sampleLine)
+        $m.Success | Should -BeTrue
+        $m.Groups[1].Value | Should -Be '€107.660,16'
+    }
+
+    It 'The heatmap KPI override block (whole-euro figure) never touches optimizationPotentialExact -- it stays the .txt-parsed exact value' {
+        $kpiStart = $script:docSrc.IndexOf('# ── KPI hero numbers')
+        $kpiEnd   = $script:docSrc.IndexOf('# ── TILES')
+        $kpiStart | Should -BeGreaterThan 0
+        $kpiEnd | Should -BeGreaterThan $kpiStart
+        $kpiBlock = $script:docSrc.Substring($kpiStart, $kpiEnd - $kpiStart)
+        # The override DOES still overwrite the plain (whole-euro) field...
+        $kpiBlock.Contains('$result.optimizationPotential = ') | Should -BeTrue
+        # ...but must never touch the exact-cents twin.
+        $kpiBlock.Contains('optimizationPotentialExact') | Should -BeFalse
+    }
+}
+
+Describe 'generate-report.js -- reconciliation RHS prefers the exact figure, falls back to the KPI figure (Fix wave 1, FIX 1)' {
+    It 'The reconciliation line reads optimizationPotentialExact first, falling back to optimizationPotential then the em-dash placeholder' {
+        $script:jsSrc.Contains('Tier 1 + Tier 2 + Other savings + Unassigned pool = ${d.optimizationPotentialExact || d.optimizationPotential || ') | Should -BeTrue
+    }
+
+    It 'The old bare optimizationPotential-only reconciliation RHS is gone (16-cent mismatch class)' {
+        $script:jsSrc.Contains('Tier 1 + Tier 2 + Other savings + Unassigned pool = ${d.optimizationPotential || ') | Should -BeFalse
+    }
+
+    It 'The headline KPI box (Estimated Optimization Potential callout) is untouched -- still the whole-euro heatmap figure, not the exact one' {
+        # [char]0x2014 (em-dash), not a literal glyph, per this task's ASCII-only-in-PowerShell-
+        # strings constraint -- generate-report.js legitimately uses the literal glyph, this
+        # PowerShell test file does not.
+        $emDash = [char]0x2014
+        $script:jsSrc.Contains("txt(d.optimizationPotential || '$emDash', { bold: true, color: PURPLE, size: 36 })") | Should -BeTrue
+    }
+}
+
+Describe 'generate-report.js -- Other savings amount carries the /yr unit like its Tier subtotal siblings (Fix wave 1, FIX 2)' {
+    It 'The old bare (unit-less) render of d.otherSavings is gone' {
+        $script:jsSrc.Contains('txt(d.otherSavings, { bold: true, color: PURPLE, size: 20 })') | Should -BeFalse
+    }
+
+    It 'The Other-savings amount is rendered with an appended /yr suffix' {
+        $script:jsSrc.Contains('txt(`${d.otherSavings}/yr`, { bold: true, color: PURPLE, size: 20 })') | Should -BeTrue
+    }
+
+    It 'The truthiness guard still reads the raw (unit-less) d.otherSavings field -- only the render call changed shape' {
+        $script:jsSrc.Contains('if (d.otherSavings) {') | Should -BeTrue
+    }
+}
+
+Describe 'M365-AssessmentDoc.ps1 -- heatmap-override JSON array reads are null-safe (Fix wave 1, FIX 4)' {
+    BeforeAll {
+        # Extracts the real, currently-shipped POOL_SKUS -> SUB_ALERTS -> COPILOT_ROI -> USERS
+        # override chain out of M365-AssessmentDoc.ps1 (same IndexOf-between-anchors idiom as
+        # Invoke-TilesBlockFixture above -- proves the actual shipped logic, not a re-implementation)
+        # and runs it under Set-StrictMode -Version Latest against fixture JSON, so an empty-array
+        # regression ('[]' | ConvertFrom-Json -> $null -> $null.Count throws) is caught for real.
+        function script:Invoke-PostTilesBlockFixture {
+            param(
+                [array]$PoolSkus = @(),
+                [array]$SubAlerts = @(),
+                [hashtable]$CopilotRoi = @{ total = 5; active = 3; watchlist = 1; reclaim = 1; annualInvestment = 100.00 },
+                [array]$Users = @(
+                    @{ Category = 'Security Gap' }, @{ Category = 'Security Gap' }, @{ Category = 'No Findings' }
+                )
+            )
+
+            $startMarker = "if (`$htmlContent -match 'const POOL_SKUS"
+            $endMarker   = '    } catch {'
+            $startIdx = $script:docSrc.IndexOf($startMarker)
+            $endIdx   = $script:docSrc.IndexOf($endMarker)
+            if ($startIdx -lt 0 -or $endIdx -lt 0 -or $endIdx -le $startIdx) {
+                throw 'Could not locate the POOL_SKUS..USERS override block anchors in M365-AssessmentDoc.ps1 -- source shape changed, update this test harness'
+            }
+            $blockText = $script:docSrc.Substring($startIdx, $endIdx - $startIdx)
+
+            # Mirror the real heatmap's per-line const layout -- each regex is greedy-but-
+            # single-line, so TILES/POOL_SKUS/SUB_ALERTS/etc. must each sit on their own line.
+            function local:ToJsonArray([array]$Items) {
+                if ($Items.Count -eq 0) { return '[]' }
+                $json = $Items | ConvertTo-Json -Compress -Depth 6
+                if ($Items.Count -eq 1 -and -not $json.TrimStart().StartsWith('[')) { $json = "[$json]" }
+                return $json
+            }
+
+            $poolJson  = ToJsonArray $PoolSkus
+            $subJson   = ToJsonArray $SubAlerts
+            $cpJson    = $CopilotRoi | ConvertTo-Json -Compress -Depth 6
+            $usersJson = ToJsonArray $Users
+
+            $htmlContent = "<html><script>`n" +
+                "const POOL_SKUS = $poolJson;`n" +
+                "const SUB_ALERTS = $subJson;`n" +
+                "const COPILOT_ROI = $cpJson;`n" +
+                "const USERS = $usersJson;`n" +
+                "</script></html>"
+            $deDE = [System.Globalization.CultureInfo]::GetCultureInfo('de-DE')
+            $result = @{
+                poolWaste          = @{ items = @(); total = '' }
+                subscriptionAlerts = @()
+                copilot            = @{ totalHolders = 0; activeCount = 0; watchlistCount = 0; reclaimCount = 0; items = @() }
+                recDistribution    = @()
+            }
+
+            $sb = [scriptblock]::Create("Set-StrictMode -Version Latest`n" + $blockText)
+            & $sb
+
+            return $result
+        }
+    }
+
+    It 'THE CORE FIX: an empty POOL_SKUS array does not throw under Set-StrictMode (was: PropertyNotFoundException on $null.Count)' {
+        { Invoke-PostTilesBlockFixture -PoolSkus @() -SubAlerts @(@{ sku = 'Test SKU'; status = 'Enabled'; days = 30; consumed = 1 }) } | Should -Not -Throw
+    }
+
+    It 'THE CORE FIX: an empty SUB_ALERTS array does not throw under Set-StrictMode, matching the real reference-run preview heatmap ("const SUB_ALERTS = []")' {
+        { Invoke-PostTilesBlockFixture -PoolSkus @(@{ sku = 'Visio Plan 2'; unassigned = 9; waste = 1404.00 }) -SubAlerts @() } | Should -Not -Throw
+    }
+
+    It 'THE CORE FIX: BOTH POOL_SKUS and SUB_ALERTS empty simultaneously -- override block survives and still populates COPILOT_ROI + USERS/recDistribution (the actual failure mode: a caught crash silently stranded these on stale .txt values)' {
+        # Called directly (not via a `{ } | Should -Not -Throw` wrapper) -- an assignment
+        # inside that scriptblock form does not propagate to this scope, which would have
+        # left every assertion below silently checking a $null $r. A throw here still fails
+        # the test (Pester reports the uncaught exception), which is all "does not throw"
+        # needs -- the isolated single-array tests above already pin that behavior precisely.
+        $r = Invoke-PostTilesBlockFixture -PoolSkus @() -SubAlerts @()
+        $r.poolWaste.items.Count | Should -Be 0
+        $r.poolWaste.total | Should -Be ''
+        $r.subscriptionAlerts.Count | Should -Be 0
+        $r.copilot.totalHolders | Should -Be 5
+        $r.copilot.activeCount | Should -Be 3
+        $r.recDistribution.Count | Should -BeGreaterThan 0
+        ($r.recDistribution | Where-Object { $_.category -eq 'Security Gap' }).count | Should -Be '2'
+    }
+
+    It 'Regression guard: a populated POOL_SKUS and SUB_ALERTS still parse exactly as before' {
+        $r = Invoke-PostTilesBlockFixture `
+            -PoolSkus @(@{ sku = 'Visio Plan 2'; unassigned = 9; waste = 1404.00 }) `
+            -SubAlerts @(@{ sku = 'Test SKU'; status = 'Enabled'; days = 30; consumed = 1 })
+        $r.poolWaste.items.Count | Should -Be 1
+        $r.poolWaste.items[0].sku | Should -Be 'Visio Plan 2'
+        $r.poolWaste.total | Should -Be '€1.404,00'
+        $r.subscriptionAlerts.Count | Should -Be 1
+        $r.subscriptionAlerts[0].days | Should -Be '30d'
+    }
+
+    It 'Source: both null-safety fixes use the @(...) array-wrap idiom, not a manual null-check' {
+        $script:docSrc.Contains('$poolSkus = @($Matches[1] | ConvertFrom-Json)') | Should -BeTrue
+        $script:docSrc.Contains('$subAlerts = @($Matches[1] | ConvertFrom-Json)') | Should -BeTrue
+        $script:docSrc.Contains('$poolSkus = $Matches[1] | ConvertFrom-Json') | Should -BeFalse
+        $script:docSrc.Contains('$subAlerts = $Matches[1] | ConvertFrom-Json') | Should -BeFalse
     }
 }
