@@ -121,7 +121,7 @@
                 $rec.Text += " This assessment covers only the standalone Teams license -- the account's other paid licenses ($($otherPaidSkus -join ', ')) are not included in this figure."
             }
         } else {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, but the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive shows activity. Full removal would also remove mailbox/web/file access -- review whether Teams is genuinely needed before reclaiming. Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2'))"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, but the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive shows activity. Full removal would also remove mailbox/web/file access -- review whether Teams is genuinely needed before reclaiming. Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2'))."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
         return $rec

@@ -242,7 +242,7 @@
             } else { "" }
             $annualCost = [math]::Round($currentPrice * 12, 2)
             # Same guard on the closing figure: no "Annual cost: EUR 0.00" for an unpriced SKU.
-            $annualCostNote = if ($currentPrice -gt 0) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))" } else { "" }
+            $annualCostNote = if ($currentPrice -gt 0) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))." } else { "" }
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$complianceNote$exoTeamsAddonNote$annualCostNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }

@@ -372,7 +372,7 @@
             # does not have to track the flat-removal branch's now-helper-driven
             # unverified-EXO-first priority for the same synthetic edge case.
             if ($ctx.IsLitigationHold) {
-                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). This mailbox is on litigation hold -- the license cannot be safely removed while the hold is active (removing it does not lift the hold and may leave the account in an inconsistent state); review the hold before any change. Migrating OneDrive content to a SharePoint Archive site may still be worth considering independently of the hold."
+                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). This mailbox is on litigation hold -- the license cannot be safely removed while the hold is active (removing it does not lift the hold and may leave the account in an inconsistent state); review the hold before any change. Migrating OneDrive content to a SharePoint Archive site may still be worth considering independently of the hold."
                 $rec2.Confidence = 'Review'
             } else {
                 # cubic round-1 (P2, item 2): this branch previously rendered High-confidence
@@ -386,7 +386,7 @@
                 $coldNoteSuffix = if ($coldNoteEligible) {
                     " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account -- confirm no hold applies before removing the license."
                 } else { "" }
-                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license.$coldNoteSuffix"
+                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license.$coldNoteSuffix"
                 $rec2.Confidence = if ($coldNoteEligible) { 'Review' } else { 'High' }
             }
             $rec2.Savings = 0; $rec2.Tier = 1

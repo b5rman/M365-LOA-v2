@@ -146,7 +146,7 @@
                             $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Reallocating to a more active user may be worth considering. Savings: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
                             $rec.Savings = $copilotAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                         } else {
-                            $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned and zero M365 workload activity, but the Copilot usage report was unavailable this run -- Copilot activity could not be measured. Verify Copilot usage before reclaiming. Annual cost: $([char]0x20AC)$($copilotAnnual.ToString('N2'))"
+                            $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned and zero M365 workload activity, but the Copilot usage report was unavailable this run -- Copilot activity could not be measured. Verify Copilot usage before reclaiming. Annual cost: $([char]0x20AC)$($copilotAnnual.ToString('N2'))."
                             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                         }
                         $results.Add($rec)

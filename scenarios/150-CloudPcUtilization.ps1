@@ -140,10 +140,10 @@
                     if ($ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq '')) {
                         $rec.Tag = if ($ctx.CpcNeverSignedIn) { 'CPC_NEVER_SIGNED_IN' } else { 'CPC_DORMANT' }
                         $rec.Confidence = 'High'
-                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the Cloud PC connection report's recent window and no recent sign-in activity.$cpcNeverNote$cpcActivityStr The Cloud PC license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the Cloud PC connection report's recent window and no recent sign-in activity.$cpcNeverNote$cpcActivityStr The Cloud PC license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
                     } else {
                         $rec.Tag = 'CPC_LOW_USAGE'; $rec.Confidence = 'Medium'
-                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the Cloud PC connection report's recent window, but $cpcActivityClaim.$cpcActivityStr Consider whether the Cloud PC is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the Cloud PC connection report's recent window, but $cpcActivityClaim.$cpcActivityStr Consider whether the Cloud PC is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
                     }
                     $results.Add($rec)
                 } elseif ($cpcHours -lt 10) {
@@ -179,12 +179,12 @@
                     if ($cpcDownsizeAnnual -gt 0) {
                         $rec.Confidence = 'Medium'
                         $rec.Savings = $cpcDownsizeAnnual
-                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) shows only $cpcHoursRound connected hours in the Cloud PC connection report's recent window.$cpcActivityStr Downsizing to the smallest configuration in the same Cloud PC family may be worth exploring (approx. $([char]0x20AC)$($cpcDownsizeAnnual.ToString('N2'))/yr lower), or reclaiming the Cloud PC entirely ($([char]0x20AC)$($cpcAnnualCost.ToString('N2'))/yr) if it is no longer needed.$cpcPartialNote Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) shows only $cpcHoursRound connected hours in the Cloud PC connection report's recent window.$cpcActivityStr Downsizing to the smallest configuration in the same Cloud PC family may be worth exploring (approx. $([char]0x20AC)$($cpcDownsizeAnnual.ToString('N2'))/yr lower), or reclaiming the Cloud PC entirely ($([char]0x20AC)$($cpcAnnualCost.ToString('N2'))/yr) if it is no longer needed.$cpcPartialNote Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
                     } else {
                         $rec.Confidence = 'Review'
                         $rec.Savings = 0
                         $cpcNoDeltaReason = if ($cpcDeltaUnresolved) { 'the held configuration is not in the price catalogue, so a downsize delta could not be quantified' } else { 'the held configuration is already the smallest in its family, so no downsize delta exists' }
-                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) shows only $cpcHoursRound connected hours in the Cloud PC connection report's recent window.$cpcActivityStr Downsizing or reclaiming may be worth exploring, but $cpcNoDeltaReason -- review whether the Cloud PC is still needed (a full reclaim would free $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))/yr). Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) shows only $cpcHoursRound connected hours in the Cloud PC connection report's recent window.$cpcActivityStr Downsizing or reclaiming may be worth exploring, but $cpcNoDeltaReason -- review whether the Cloud PC is still needed (a full reclaim would free $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))/yr). Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
                     }
                     $results.Add($rec)
                 }
@@ -195,11 +195,11 @@
                 if ($ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq '')) {
                     $rec.Tag = if ($ctx.CpcNeverSignedIn) { 'CPC_NEVER_SIGNED_IN' } else { 'CPC_DORMANT' }
                     $rec.Confidence = 'High'
-                    $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and there is no recent sign-in activity.$cpcNeverNote$cpcActivityStr The license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                    $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and there is no recent sign-in activity.$cpcNeverNote$cpcActivityStr The license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
                 } else {
                     # RC6 ord 53: same evidence-gated claim as the CPC_LOW_USAGE branch above.
                     $rec.Tag = 'CPC_LOW_USAGE'; $rec.Confidence = 'Medium'
-                    $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and $cpcActivityClaim.$cpcActivityStr Consider whether the Cloud PC assignment is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))"
+                    $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and $cpcActivityClaim.$cpcActivityStr Consider whether the Cloud PC assignment is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
                 }
                 $results.Add($rec)
             }

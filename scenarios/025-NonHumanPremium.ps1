@@ -74,7 +74,7 @@
             # Get-SkuMonthlyPrice returns 0.00 for a SKU missing from M365SkuPricing.csv --
             # without this guard, the savings calc below would treat the target as free and
             # inflate savings to the full annual cost (matches 160-RoomEquipment's pattern).
-            $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 instead (no pricing data available for EXCHANGEENTERPRISE -- verify cost before acting). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+            $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 instead (no pricing data available for EXCHANGEENTERPRISE -- verify cost before acting)."
             $rec.Savings = 0
             $rec.Confidence = 'Review'
         } else {
@@ -83,7 +83,7 @@
                 $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2'))/yr$otherSkuNote"
                 $rec.Savings = $nhSavingsAnnual
             } else {
-                $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead."
                 $rec.Savings = 0
             }
             $rec.Confidence = 'High'

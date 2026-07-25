@@ -24542,3 +24542,390 @@ Describe 'Task C4 -- Annual-cost bullet dropped at user-total sites; per-SKU sit
         }
     }
 }
+
+# ------------------------------------------------------------
+# Task C4 Part 2 (2026-07-25): the just-completed whole-account cost-bullet
+# removal (commit 33eecd6) enumerated its 25 whole-account sites by literal-
+# searching "Annual cost:" / "Annual license cost:" -- a third spelling,
+# "Current annual cost:", existed at 8 more whole-account sites across
+# 010/020/025/050 and was missed. Removed here, EXCEPT one: 020-SharedMailbox's
+# MDO-swap branch (:115) explicitly claims the replacement add-on continues
+# protection "at lower cost" -- a comparison clause that reads on the current
+# license's cost -- so that one site is KEPT, unchanged, with its own
+# regression guard below.
+#
+# Separately, the ~24 remaining "Annual cost:"/"Annual license cost:" sentences
+# (the legitimate per-SKU keep-sites the prior task correctly left alone) are
+# normalized to a trailing period -- the dashboards split the body into
+# bullets on ([.!?])\s+(?=[A-Z0-9]); an un-terminated cost sentence merges with
+# whatever text follows it into one long bullet, the exact defect this whole
+# effort exists to remove. 215-WindowsLicenseWaste's $baseText (:86) is
+# deliberately left untouched: it is ALWAYS continued via " -- <lowercase
+# clause>" (never the last thing in the string), the same "--" continuation
+# convention used throughout this codebase for one flowing sentence -- a dash
+# never satisfies the splitter's [A-Z0-9] lookahead, so no merge risk exists
+# there, and adding a period would only read worse ("EUR 100.00. -- this
+# user's Cloud PC...").
+# ------------------------------------------------------------
+Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; per-SKU cost sentences terminated' {
+    BeforeAll {
+        $script:c4pTenant = New-TestTenantContext
+        $script:c4pS010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:c4pS020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $script:c4pS025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $script:c4pS050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:c4pS091 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $script:c4pS095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:c4pS100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:c4pS105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $script:c4pS150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        $script:c4pS175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        $script:c4pS215 = $script:allScenarios | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $script:c4pS256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $script:c4pS279 = $script:allScenarios | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }
+    }
+
+    Context 'Part 1 -- the 8 "Current annual cost:" sites (7 removed, 1 kept)' {
+        It '010-DisabledAccount active-archive DISABLED_SHARED_MAILBOX (:197): no bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLicensed = $true
+            $ctx.IsLitigationHold = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 10000
+            $ctx.ArchiveStatus = 'Active'
+            $ctx.AnnualCost = 96
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS010) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Current annual cost'
+            $rec.Text | Should -Match 'active in-place archive'
+            $rec.Text | Should -Match 'mo combined\)\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It '010-DisabledAccount MDO-swap DISABLED_SHARED_MAILBOX (:212): no bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'AntiPhish-Default;SafeLinks-1'
+            $ctx.Capabilities = @{}
+            $ctx.AnnualCost = 400
+            $ctx.MailboxSizeMB = 5000
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS010) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Current annual cost'
+            $rec.Text | Should -Match 'Defender for Office 365 P1 add-on'
+            $rec.Text | Should -Match '/yr\)\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $mdoP1Annual = [math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2)
+            $rec.Savings | Should -Be ([math]::Max([decimal]0, $ctx.AnnualCost - $mdoP1Annual))
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It '020-SharedMailbox active-archive SHARED_MAILBOX_RETAIN (:138): no bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared020archive@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.MailboxSizeMB = 10000
+            $ctx.IsLitigationHold = $false
+            $ctx.ArchiveStatus = 'Active'
+            $ctx.AnnualCost = 100
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS020) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Current annual cost'
+            $rec.Text | Should -Match 'mo combined\)\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It '025-NonHumanPremium unpriced-target branch (:77): no bullet, facts/tier survive' {
+            $originalPrice = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            try {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = 0
+                $ctx = New-BaseUserContext
+                $ctx.IsSharedMailbox = $true
+                $ctx.SkuList = @('SPE_E3')
+                $ctx.AnnualCost = 400; $ctx.MonthlyCost = [math]::Round(400 / 12, 2)
+                $results = Invoke-Scenarios -Scenarios @($script:c4pS025) -Context $ctx -TenantContext $script:c4pTenant
+                $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' } | Select-Object -First 1
+                $rec | Should -Not -BeNullOrEmpty
+                $rec.Text | Should -Not -Match 'Current annual cost'
+                $rec.Text | Should -Match 'verify cost before acting\)\.$'
+                $rec.Text | Should -Not -Match '\.\.'
+                $rec.Savings | Should -Be 0
+                $rec.Confidence | Should -Be 'Review'
+                $rec.Tier | Should -Be 2
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $originalPrice
+            }
+        }
+
+        It '025-NonHumanPremium zero/negative-savings branch (:86): no bullet, facts/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsSharedMailbox = $true
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.MonthlyCost = 5.00; $ctx.AnnualCost = 60.00
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS025) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Current annual cost'
+            $rec.Text | Should -Match 'instead\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'High'
+            $rec.Tier | Should -Be 2
+        }
+
+        It '050-NoActivity COLD_STORAGE litigation-hold branch (:375): no bullet, facts/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 400
+            $ctx.DaysSinceSignIn = 45
+            $ctx.IsLitigationHold = $true
+            $ctx.MailboxSizeMB = 15000
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS050) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'COLD_STORAGE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Current annual cost'
+            $rec.Text | Should -Match '\(Mailbox: [\d.]+ GB\)\. This mailbox is on litigation hold'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It '050-NoActivity COLD_STORAGE no-hold branch (:389): no bullet, facts/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 400
+            $ctx.DaysSinceSignIn = 45
+            $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 15000
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS050) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'COLD_STORAGE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Current annual cost'
+            $rec.Text | Should -Match '\(Mailbox: [\d.]+ GB\)\. Consider converting the mailbox to Shared or Inactive'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+    }
+
+    Context 'Part 1 regression guard -- 020-SharedMailbox MDO-swap branch (:115) is KEPT ("at lower cost" comparison)' {
+        It 'Still carries "Current annual cost:" -- removing it would leave "at lower cost" comparing against nothing' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared020mdo@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.MailboxSizeMB = 10000
+            $ctx.IsLitigationHold = $false
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'SafeLinks:Default'
+            $ctx.AnnualCost = 100
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS020) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'at lower cost'
+            $rec.Text | Should -Match 'Current annual cost: '
+            $mdoP1Annual = [math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2)
+            $rec.Savings | Should -Be ([math]::Max([decimal]0, $ctx.AnnualCost - $mdoP1Annual))
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High'
+        }
+    }
+
+    Context 'Part 2 -- per-SKU "Annual cost:" sentences terminated with a period (representative sample)' {
+        It '091-TeamsStandaloneShelfware bundled-active branch (:124) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_EEA_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 12; $ctx.UsesWeb = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS091) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It '095-Shelfware Teams Premium attendee-active branch (:81) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'Microsoft_Teams_Premium')
+            $ctx.TeamsMeetingsOrganized = 0
+            $ctx.TeamsTotal = 15
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS095) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It '095-Shelfware already-holds-target branch (:259) already had a period -- byte-stable, never doubled' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT', 'VISIOONLINE_PLAN1')
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS095) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and (([string[]]$_.Metadata['FlaggedSkus']) -contains 'VISIOCLIENT') } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 156.00
+        }
+
+        It '100-CopilotAdoption unmeasured-usage COPILOT_RECLAIM branch (:149) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+            $ctx.HasAnyActivity = $false; $ctx.CopilotUsage = $null
+            $tNoCopilot = @{
+                SkuData = $script:minimalSkuData
+                AvailableData = @('SignInData', 'ActivityData', 'ActivationsData')   # NO CopilotData
+                ReportPeriod = 'D90'
+                Lookups = @{ Activations = @{} }
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS100) -Context $ctx -TenantContext $tNoCopilot
+            $rec = $results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It '105-TeamsPhone authoritative-PSTN branch (:244) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'phoneuser105a@contoso.com'
+            $ctx.SkuList = @('MCOPSTN1')
+            $ctx.Teams = $true
+            $ctx.TeamsCalls = 25
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+            $tenant.PstnCallProfile = @{}
+            $recs = & $script:c4pS105.Evaluate $ctx @{} $tenant
+            $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It '105-TeamsPhone fallback-proxy branch (:247) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'phoneuser105b@contoso.com'
+            $ctx.SkuList = @('MCOPSTN1')
+            $ctx.Teams = $true
+            $ctx.TeamsCalls = 0
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $tenant = New-TestTenantContext   # no PstnData
+            $recs = & $script:c4pS105.Evaluate $ctx @{} $tenant
+            $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It '150-CloudPcUtilization CPC_DORMANT/CPC_NEVER_SIGNED_IN 0-hours branch (:143) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('CPC_E_1C_2GB_64GB')
+            $ctx.IsDormant = $true
+            $ctx.LastSignIn = ''
+            $ctx.SignInDataLoaded = $true
+            $ctx.DaysSinceSignIn = 100
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ $ctx.UPN = 0 }
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS150) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -in @('CPC_NEVER_SIGNED_IN', 'CPC_DORMANT') } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+        }
+
+        It '175-PowerBIReview Path 1 (:43) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO')
+            $ctx.AnnualCost = 5000
+            $tenant = New-TestTenantContext
+            $tenant.HasPbiPremiumCapacity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS175) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'PBI_REVIEW' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+        }
+
+        It '215-WindowsLicenseWaste $baseText (:86) is deliberately left unterminated -- always dash-continued, never the string end' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('WIN10_PRO_ENT_SUB')
+            $ctx.ActivatedPlatforms = 'Mac'
+            $tenant = New-TestTenantContext
+            $tenant.Lookups = @{ Activations = @{ ($ctx.UPN) = @( [PSCustomObject]@{ 'Windows' = '0'; 'Mac' = '1'; 'iOS' = '0'; 'Android' = '0' } ) } }
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS215) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: [^.]+ -- '
+            $rec.Text | Should -Not -Match '\.\.'
+        }
+
+        It '256-ExoOnlyDowngrade Review branch (:245-246) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $tenant = New-TestTenantContext
+            $tenant.Lookups = @{ Activations = @{ ($ctx.UPN) = @( [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps for enterprise'; 'Windows' = '1'; 'Mac' = '0' } ) } }
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS256) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+        }
+
+        It '279-StandaloneAppsReview (:68) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS279) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'STANDALONE_APPS' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+        }
+    }
+}
