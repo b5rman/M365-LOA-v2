@@ -2650,7 +2650,17 @@ function formatRecBody(body) {
   // mid-sentence "review" or a NOTE referring to its neighbor is never torn out of
   // context); callout sentences (NOTE/SECURITY/CAUTION/IMPORTANT) pin after the floated
   // advice so the visual order stays bullets -> advice -> callout blocks.
-  var isAdvisory = function(s){ return /^(Consider |Review )/.test(s); };
+  // Task C6 (2026-07-25, 51-card "may be a candidate" class from run 20260724_215811):
+  // widened from the original Consider/Review pair to also recognize the report's own
+  // fixed "may be a candidate" vocabulary. Still a closed set of literal action-leading
+  // phrases, deliberately NOT a broad "contains" heuristic -- a sentence that merely
+  // CONTAINS one of these words but does not START with one of these phrases stays put.
+  // Deliberate exclusions: compound explanatory sentences that merely CONTAIN "may be a
+  // candidate" mid-sentence (e.g. 095's Audio-Conferencing sentence -- starts "Audio
+  // Conferencing lets participants...", already ends on its own advice) and 273's
+  // conditional "If this represents the same person..."/"If the other account is
+  // inactive..." -- both stay in place, unmatched by design.
+  var isAdvisory = function(s){ return /^(Consider |Review |The license may be a candidate|The current license may|May be a candidate|Desktop app access may)/.test(s); };
   var isCallout  = function(s){ return /\b(NOTE|SECURITY|CAUTION|IMPORTANT):/i.test(s); };
   var normals = sentences.filter(function(s){ return !isAdvisory(s) && !isCallout(s); });
   var advice  = sentences.filter(function(s){ return isAdvisory(s) && !isCallout(s); });
