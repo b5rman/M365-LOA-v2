@@ -414,26 +414,45 @@ function Export-LicenseOptimizationXlsx {
             # Stale Sign-In 414,12 / Security Gap 2.609,76 class). Blank the cell instead
             # (exec-CSV count-only precedent, PR #113 item B). COPILOT_WATCHLIST keeps its figure
             # (advisory display precedent, PR #31).
-            # Property-guarded (StrictMode-safe) read: a trimmed/legacy CSV missing the
-            # 'All Tags' column must not throw -- PSObject.Properties[...] returns $null
-            # for an absent property instead of the throw a bare .'All Tags' dot-access
-            # would raise under this module's Set-StrictMode -Version Latest.
-            $allTagsProp = $_.Group[0].PSObject.Properties['All Tags']
-            $firstTag = if ($allTagsProp -and $allTagsProp.Value) { (("$($allTagsProp.Value)" -split ';')[0]).Trim() } else { '' }
-            # A tag absent from RouteMap (never expected once TagDisplay.Tests.ps1's
-            # lockstep guard is honored, but not this module's contract to enforce)
-            # defaults to 'savings' -- fail-open, since a false positive here would
-            # wrongly hide a real, earned savings figure from the customer.
-            $groupRoute = if ($firstTag -and $_routeMap.ContainsKey($firstTag)) { $_routeMap[$firstTag] } else { 'savings' }
-            $sumSavings = if ($groupRoute -eq 'savings' -or $firstTag -eq 'COPILOT_WATCHLIST') {
-                ($_.Group | ForEach-Object { ConvertTo-LoaDecimal $_.'Estimated Annual Savings (EUR)' } | Measure-Object -Sum).Sum
-            } else { $null }
+            #
+            # Fix wave 1 (CRITICAL): route is classified PER ROW, not once from $_.Group[0].
+            # ScenarioEngine.psm1:154 gives a rec the scenario's static Category unless a branch
+            # overrides it, so ONE Assessment Category can legitimately hold rows whose OWN first
+            # tag routes DIFFERENTLY (verified on the real 20260724_215811 run: 'Suite Inversion'
+            # has 8 E5_CONSOLIDATION/info rows + 1 SUITE_INVERSION/savings row worth EUR 86.40).
+            # Deciding the whole group's route from Group[0] alone hid that EUR 86.40 whenever
+            # the group's FIRST row happened to be an info row -- an order-dependent bug that
+            # silently discarded real, earned savings. Mirrors M365-Heatmap.ps1's per-row tile
+            # model (~:733-764) so the two customer-facing surfaces cannot disagree.
+            $sumSavings = [decimal]0
+            $anyContributed = $false
+            foreach ($row in $_.Group) {
+                # Property-guarded (StrictMode-safe) read: a trimmed/legacy CSV missing the
+                # 'All Tags' column must not throw -- PSObject.Properties[...] returns $null
+                # for an absent property instead of the throw a bare .'All Tags' dot-access
+                # would raise under this module's Set-StrictMode -Version Latest.
+                $allTagsProp = $row.PSObject.Properties['All Tags']
+                $firstTag = if ($allTagsProp -and $allTagsProp.Value) { (("$($allTagsProp.Value)" -split ';')[0]).Trim() } else { '' }
+                # A tag absent from RouteMap (never expected once TagDisplay.Tests.ps1's
+                # lockstep guard is honored, but not this module's contract to enforce), or a
+                # missing/empty first tag, defaults to 'savings' -- fail-open, since a false
+                # positive here would wrongly hide a real, earned savings figure from the customer.
+                $rowRoute = if ($firstTag -and $_routeMap.ContainsKey($firstTag)) { $_routeMap[$firstTag] } else { 'savings' }
+                if ($rowRoute -eq 'savings' -or $firstTag -eq 'COPILOT_WATCHLIST') {
+                    $sumSavings += ConvertTo-LoaDecimal $row.'Estimated Annual Savings (EUR)'
+                    $anyContributed = $true
+                }
+            }
             [PSCustomObject]@{
                 'Assessment Category'            = $_.Name
                 'User Count'                      = $_.Count
                 # Header must say what the value IS: this sums Estimated Annual Savings,
-                # not license cost -- the old 'Annual Cost (EUR)' label misled customers
-                'Estimated Annual Savings (EUR)' = if ($null -ne $sumSavings) { [math]::Round($sumSavings, 2) } else { $null }
+                # not license cost -- the old 'Annual Cost (EUR)' label misled customers.
+                # Blank (genuine $null, never 0) ONLY when the category has rows but NONE
+                # of them contributed -- i.e. every row was route-suppressed. [math]::Round
+                # on $null silently returns 0, which would render a false EUR 0,00, so the
+                # null-aware assignment below is load-bearing and must not be simplified away.
+                'Estimated Annual Savings (EUR)' = if ($anyContributed) { [math]::Round($sumSavings, 2) } else { $null }
             }
         } | Sort-Object 'Estimated Annual Savings (EUR)' -Descending)
 

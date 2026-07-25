@@ -438,4 +438,98 @@ Describe 'Assessments pivot blanks money for non-savings-route categories (PR A 
         [double]$cell.Value | Should -Be 250.00
         $pkg.Dispose()
     }
+
+    # ── Fix wave 1: mixed-route category (CRITICAL finding) ────────────────────
+    # ScenarioEngine.psm1:154 gives a rec the scenario's static Category unless a branch
+    # overrides it, so ONE Assessment Category can legitimately hold rows whose OWN first
+    # tag routes DIFFERENTLY -- 'Suite Inversion' mixes E5_CONSOLIDATION (info, Savings 0)
+    # rows with a SUITE_INVERSION (savings) row. The old code read only $_.Group[0]'s first
+    # tag to decide the WHOLE group's route -- when the group's first row happened to be an
+    # info-route row, the group blanked even though another row in the SAME group genuinely
+    # earned savings. Verified on the real 20260724_215811 reference run: 'Suite Inversion'
+    # has 9 rows (8 E5_CONSOLIDATION + 1 SUITE_INVERSION/86.40) and Group[0] lands on an
+    # info row, hiding EUR 86.40 of real, earned savings with no warning.
+    It 'Sums the real earned savings when the savings-route row is ordered AFTER info-route rows in the same category' {
+        $ctxInfo = New-MinimalUserContext -UPN 'e5consolidation@contoso.com' -AnnualCost 600.00 -MonthlyCost 50.00
+        $recInfo = [Recommendation]::new()
+        $recInfo.Tag = 'E5_CONSOLIDATION'
+        $recInfo.Text = 'E5_CONSOLIDATION - add-ons do not exceed E5 cost, single-SKU consolidation possible'
+        $recInfo.Category = 'Suite Inversion'
+        $recInfo.Savings = 0
+        $recInfo.Tier = 2
+        $recInfo.Priority = 85
+        $recInfo.Confidence = 'High'
+        $infoRow = Build-UserRow -Context $ctxInfo -Recommendations @($recInfo) -PrimaryCategory 'Suite Inversion' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $ctxSavings = New-MinimalUserContext -UPN 'suiteinversion@contoso.com' -AnnualCost 700.00 -MonthlyCost 58.33
+        $recSavings = [Recommendation]::new()
+        $recSavings.Tag = 'SUITE_INVERSION'
+        $recSavings.Text = 'SUITE_INVERSION - E3 + qualifying add-ons exceed E5 cost'
+        $recSavings.Category = 'Suite Inversion'
+        $recSavings.Savings = 86.40
+        $recSavings.Tier = 2
+        $recSavings.Priority = 85
+        $recSavings.Confidence = 'High'
+        $savingsRow = Build-UserRow -Context $ctxSavings -Recommendations @($recSavings) -PrimaryCategory 'Suite Inversion' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 1300; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 86.40; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-mixed-route-order1-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        # Info-route row FIRST, savings-route row SECOND -- exactly the ordering that broke
+        # the old $_.Group[0]-only code (Group[0] would be the info row).
+        $xlOut = Export-LicenseOptimizationXlsx -UserRows @($infoRow, $savingsRow) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260725_000002'
+
+        $pkg = Open-ExcelPackage -Path $xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Suite Inversion' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Suite Inversion pivot row must exist'
+        $cell.Value | Should -Not -BeNullOrEmpty -Because 'the group has ONE row that genuinely earns savings -- the cell must not go blank just because another row in the same group routes info'
+        [double]$cell.Value | Should -Be 86.40
+        $pkg.Dispose()
+    }
+
+    It 'Produces the identical 86.40 total when the savings-route row is ordered FIRST (order-independence proof)' {
+        $ctxInfo = New-MinimalUserContext -UPN 'e5consolidation2@contoso.com' -AnnualCost 600.00 -MonthlyCost 50.00
+        $recInfo = [Recommendation]::new()
+        $recInfo.Tag = 'E5_CONSOLIDATION'
+        $recInfo.Text = 'E5_CONSOLIDATION - add-ons do not exceed E5 cost, single-SKU consolidation possible'
+        $recInfo.Category = 'Suite Inversion'
+        $recInfo.Savings = 0
+        $recInfo.Tier = 2
+        $recInfo.Priority = 85
+        $recInfo.Confidence = 'High'
+        $infoRow = Build-UserRow -Context $ctxInfo -Recommendations @($recInfo) -PrimaryCategory 'Suite Inversion' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $ctxSavings = New-MinimalUserContext -UPN 'suiteinversion2@contoso.com' -AnnualCost 700.00 -MonthlyCost 58.33
+        $recSavings = [Recommendation]::new()
+        $recSavings.Tag = 'SUITE_INVERSION'
+        $recSavings.Text = 'SUITE_INVERSION - E3 + qualifying add-ons exceed E5 cost'
+        $recSavings.Category = 'Suite Inversion'
+        $recSavings.Savings = 86.40
+        $recSavings.Tier = 2
+        $recSavings.Priority = 85
+        $recSavings.Confidence = 'High'
+        $savingsRow = Build-UserRow -Context $ctxSavings -Recommendations @($recSavings) -PrimaryCategory 'Suite Inversion' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 1300; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 86.40; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-mixed-route-order2-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        # Savings-route row FIRST this time -- the result must not depend on row order.
+        $xlOut = Export-LicenseOptimizationXlsx -UserRows @($savingsRow, $infoRow) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260725_000003'
+
+        $pkg = Open-ExcelPackage -Path $xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Suite Inversion' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Suite Inversion pivot row must exist'
+        [double]$cell.Value | Should -Be 86.40
+        $pkg.Dispose()
+    }
 }
