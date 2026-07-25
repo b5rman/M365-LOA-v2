@@ -1054,13 +1054,15 @@ function Export-OptimizationSummaryText {
 
     # PR A (2026-07-24): narrate the exec CSV's OTHER SAVINGS reconciliation row (PR #27)
     # so the .txt's visible lines + subtotals sum to the Estimated Optimization Potential.
-    # This function has no local $totalSavings (pool-EXCLUDED) equivalent -- unlike
-    # Build-ExecutiveSummary, it derives totals from $SummaryRows via $totalMoneyOnTable
-    # (the CSV's own "Estimated Optimization Potential", pool-INCLUDED). Subtracting this
-    # function's own $unassignedPoolTotal (recomputed the same way, :750-774) recovers the
-    # pool-excluded total, mirroring Build-ExecutiveSummary:339 (totalSavings - (tier1+tier2))
-    # with this function's own local names.
-    $txtTotalSavingsNoPool = [math]::Round($totalMoneyOnTable - $unassignedPoolTotal, 2)
+    # Fix wave 1 (review finding 1): this used to derive the pool-EXCLUDED total indirectly
+    # as $totalMoneyOnTable - $unassignedPoolTotal, where $unassignedPoolTotal is recomputed
+    # from the OPTIONAL -SubscribedSkus param -- correctness silently depended on the caller
+    # passing -SubscribedSkus identically to BOTH generators, and omitting it produced a
+    # WRONG figure rather than an absent one. $UserRows is Mandatory here, so instead sum
+    # savings directly from it, exactly mirroring Build-ExecutiveSummary's own $totalSavings
+    # (:106-107) -- this is now independent of the pool parameter entirely.
+    $txtTotalSavingsNoPool = ($UserRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
+    if (-not $txtTotalSavingsNoPool) { $txtTotalSavingsNoPool = 0 }
     $txtOtherSavings = [math]::Round($txtTotalSavingsNoPool - ($tier1Total + $tier2Total), 2)
     if ($txtOtherSavings -gt 0) {
         $otherPctTxt = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($txtOtherSavings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }

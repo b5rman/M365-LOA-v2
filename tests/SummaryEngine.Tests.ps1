@@ -912,6 +912,75 @@ Describe 'Export-OptimizationSummaryText -- Other savings reconciliation line (P
         $content = Get-Content $outPath -Raw
         $content | Should -Not -Match 'Other savings'
     }
+
+    # Fix wave 1 (review findings 1+2): the two tests above both omit -SubscribedSkus from
+    # BOTH generator calls, so the pool loop in each short-circuits over an empty array and
+    # never runs -- they only ever exercised the tier-category exclusion sets, never the pool
+    # handling the "Other savings" figure is supposed to stay independent of. These two tests
+    # pass a REAL -SubscribedSkus fixture with genuine unassigned-seat pool waste to exercise
+    # that path, and prove the .txt figure no longer depends on the optional parameter at all.
+
+    It 'txt "Other savings" line equals the CSV OTHER SAVINGS amount when the pool loop has real unassigned-seat waste (exercises the pool path, not the empty-array short-circuit)' {
+        $rows = @(
+            (New-MockUserRow -UPN 'other2@c.com' -AnnualCost 150 -Savings 150 -Category 'Compliance Gap' -Tags 'COMPLIANCE_GAP;RISK_CA_COMPLIANCE')
+        )
+        $sku = New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 80
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku)
+
+        $csvOtherRow = $summary | Where-Object { $_.Category -like 'OTHER SAVINGS*' }
+        $csvOtherRow | Should -Not -BeNullOrEmpty
+        $csvOtherRow.'Annual Amount (EUR)' | Should -Be 150 -Because 'Compliance Gap is neither Tier 1 nor Tier 2, so its whole savings falls to OTHER SAVINGS'
+
+        # Confirms the fixture genuinely produces pool waste -- guards against this test
+        # silently degrading back into the empty-array short-circuit it exists to avoid.
+        $poolRow = $summary | Where-Object { $_.Tier -eq 'Pool' -and $_.Category -eq 'POOL WASTE TOTAL' }
+        $poolRow | Should -Not -BeNullOrEmpty
+        $poolRow.'Annual Amount (EUR)' | Should -BeGreaterThan 0 -Because 'SPE_E3 has 20 unassigned seats at a real list price'
+
+        $outPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp 'OTHERSAV03'
+        $content = Get-Content $outPath -Raw
+        if ($content -match 'Other savings[^:]*:\s*.(\d+)[.,](\d{2})') {
+            $txtOther = [decimal]"$($Matches[1]).$($Matches[2])"
+        } else {
+            throw "'Other savings' line not found in the expected EUR N,NN format"
+        }
+        $txtOther | Should -Be $csvOtherRow.'Annual Amount (EUR)'
+    }
+
+    It 'txt "Other savings" amount is independent of -SubscribedSkus -- omitting it from the .txt call produces the SAME figure as passing the real pool fixture' {
+        $rows = @(
+            (New-MockUserRow -UPN 'other3@c.com' -AnnualCost 150 -Savings 150 -Category 'Compliance Gap' -Tags 'COMPLIANCE_GAP;RISK_CA_COMPLIANCE')
+        )
+        $sku = New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 80
+        # SummaryRows genuinely carries real pool waste (built WITH the fixture) -- this is
+        # what an actual audit run's SummaryRows looks like regardless of what the .txt call
+        # below receives.
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku)
+
+        # Correct production call: -SubscribedSkus passed identically to both generators.
+        $outPathWith = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp 'OTHERSAV04A'
+        $contentWith = Get-Content $outPathWith -Raw
+        if ($contentWith -match 'Other savings[^:]*:\s*.(\d+)[.,](\d{2})') {
+            $txtOtherWith = [decimal]"$($Matches[1]).$($Matches[2])"
+        } else {
+            throw "'Other savings' line not found in the expected EUR N,NN format (with -SubscribedSkus)"
+        }
+
+        # -SubscribedSkus OMITTED from the .txt call -- the exact unenforced-invariant gap
+        # this fix closes. Pre-fix, this silently produced a WRONG pool-inflated figure
+        # instead of an absent one. Post-fix the .txt total is summed directly from
+        # $UserRows, so it must not depend on this parameter at all.
+        $outPathWithout = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'OTHERSAV04B'
+        $contentWithout = Get-Content $outPathWithout -Raw
+        if ($contentWithout -match 'Other savings[^:]*:\s*.(\d+)[.,](\d{2})') {
+            $txtOtherWithout = [decimal]"$($Matches[1]).$($Matches[2])"
+        } else {
+            throw "'Other savings' line not found in the expected EUR N,NN format (without -SubscribedSkus)"
+        }
+
+        $txtOtherWithout | Should -Be $txtOtherWith -Because 'the .txt total must be summed directly from $UserRows, independent of the optional pool parameter'
+        $txtOtherWithout | Should -Be 150
+    }
 }
 
 # ════════════════════════════════════════════════════════════════
