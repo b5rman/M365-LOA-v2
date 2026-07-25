@@ -14,6 +14,16 @@ jobs:
         with:
           persist-credentials: false
 
+      # Required by the emitted-JavaScript syntax guard in tests/HeatmapHtml.Tests.ps1
+      # and tests/RemediationPlanHtml.Tests.ps1 (node --check on every inline <script>
+      # block). Those Describe blocks self-skip when node isn't on PATH, so without
+      # this step the guard's coverage would silently depend on windows-latest
+      # happening to ship node rather than running unconditionally on every build.
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+
       - name: Install Pester
         shell: pwsh
         run: |

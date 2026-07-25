@@ -2273,7 +2273,15 @@ Describe 'M365-Heatmap.ps1 -- emitted JavaScript syntax guard (node --check)' -S
     BeforeAll {
         function script:Get-InlineScriptBlocks {
             param([string]$Html)
-            [regex]::Matches($Html, '(?s)<script>(.*?)</script>') | ForEach-Object { $_.Groups[1].Value }
+            # Matches <script> AND an attributed opening tag (e.g. <script type="module">,
+            # <script defer>) so a future block using either never silently escapes this
+            # guard's count/syntax check. Empty bodies are skipped explicitly -- an
+            # external <script src="..."></script> reference would otherwise match with
+            # a blank capture, trivially pass `node --check` (an empty file is valid JS),
+            # and inflate $blocks.Count past the pinned "exactly 2 blocks" invariant.
+            [regex]::Matches($Html, '(?s)<script[^>]*>(.*?)</script>') |
+                ForEach-Object { $_.Groups[1].Value } |
+                Where-Object { $_.Trim().Length -gt 0 }
         }
 
         # Writes the extracted JS to a real temp file (node needs a path, not stdin

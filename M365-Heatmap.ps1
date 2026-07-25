@@ -1439,7 +1439,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
    own neutral wash) so a hedged finding never reads as settled as High/Medium. */
 .conf-chip{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:4px;font-size:10px;letter-spacing:.4px;text-transform:uppercase;background:transparent}
 .conf-high{border:2px solid var(--p-teal);color:var(--p-teal);font-weight:700}
-.conf-medium{border:1px solid #5b89b6;color:#5b89b6;font-weight:600}
+.conf-medium{border:1px solid var(--p-steel);color:var(--p-steel);font-weight:600}
 .conf-review{background:var(--overlay-soft);color:var(--text-dim);border:1px dashed var(--navy-border);font-weight:500}
 /* SKU bars */
 .sku-row{display:flex;align-items:center;gap:12px;margin-bottom:10px}

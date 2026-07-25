@@ -632,9 +632,9 @@ wall that I am staring at":
   license.
 - **A new assessment Confidence chip** (High / Medium / Review) on the
   heatmap's user card. It is drawn as an outline, deliberately different from
-  the filled tag and category bubbles beside it, so the two can never be
-  confused. Review is the visually quietest of the three, because it marks a
-  hedged finding whose figures are conditional.
+  the filled tag and category bubbles beside it, so the two are easy to tell
+  apart at a glance. Review is the visually quietest of the three, because it
+  marks a hedged finding whose figures are conditional.
 - **A new "only savings-bearing findings" toggle** on the user analysis
   table, composing with the existing category and text filters.
 - **Groundwork for self-hosted fonts.** Both dashboards can now embed their
@@ -660,8 +660,10 @@ wall that I am staring at":
   no filters, no sorting, no modals -- while every existing automated test
   still passed, since none of them execute the generated script. It is fixed,
   and both HTML-generating test files now run a real JavaScript syntax check
-  over every emitted script block, so this class of defect cannot recur
-  unnoticed.
+  over every emitted script block. The guard needs `node` on PATH; CI now
+  provisions it explicitly (see the workflow), so this class of defect cannot
+  recur unnoticed there. Locally, the guard self-skips silently if `node`
+  isn't installed -- it is a safety net, not a substitute for CI.
 
 Verified with the full automated test suite green (3003 tests), both
 dashboards regenerated from reference report data, and confirmed directly in
