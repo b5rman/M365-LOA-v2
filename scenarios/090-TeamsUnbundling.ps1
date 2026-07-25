@@ -137,7 +137,7 @@
         $contrastNote = if ($contrastParts.Count -gt 0) { " Active elsewhere: $($contrastParts -join ', ')." } else { "" }
 
         if ($tuDelta -gt 0 -and $tuNoTeamsPrice -gt 0) {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in the last $rpDays days.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr)$tuPstnCaveat$tuAddonNote$tuAdminNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in the last $rpDays days.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr).$tuPstnCaveat$tuAddonNote$tuAdminNote"
             $rec.Savings = $tuAnnualSave
         } else {
             $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in the last $rpDays days.$contrastNote The equivalent 'Without Teams' SKU may be an option.$tuPstnCaveat$tuAddonNote$tuAdminNote"

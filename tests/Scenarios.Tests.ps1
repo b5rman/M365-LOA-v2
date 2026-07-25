@@ -21440,6 +21440,28 @@ Describe 'Batch 3 -- cross-references 090/195/225 (Items 11a/11c/11d)' {
         $r.Text | Should -Match 'does not transfer to the receiver'
     }
 
+    It '090 terminates the savings sentence before the admin-review note (PR-C Task C1, renderer join fix)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.IsAdmin = $true
+        $ctx.AdminRolesDisplay = 'Global Administrator'
+        $ctx.HasTeamsEntitlement = $true
+        $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s060b, $script:b3s090) -Context $ctx -TenantContext $script:b3t7
+        ($results | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' }).Count | Should -Be 1 -Because 'ADMIN_REVIEW must actually fire for the cross-ref to be provable'
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        # The renderer splits bullets on (?<=[.!?])\s+(?=[A-Z]) -- without a terminating
+        # period after the "/yr)" close-paren, this sentence merges with the appended
+        # admin-review note into one 56-word run-on bullet (PR #107 class).
+        $r.Text | Should -Match '/yr\)\. A separate assessment'
+        # Text-only fix: money/tier/confidence must be byte-identical.
+        $r.Savings | Should -Be 38.88
+        $r.Tier | Should -Be 2
+        $r.Confidence | Should -Be 'Medium'
+    }
+
     It '090 carries no admin note when ADMIN_REVIEW did not fire' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3')
