@@ -487,9 +487,13 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 /* Task B2 (2026-07-25): tighter vertical rhythm so 5 legend sections + 12 rows
    fit one screen without the modal box scrolling -- scoped to .guide-modal only,
    the shared .modal-section/.guide-legend spacing used by the package/user-detail
-   modals (which hold far less content per screen) is untouched. */
-.guide-modal .modal-section{margin-bottom:8px}
-.guide-modal .guide-legend li{padding:5px 0}
+   modals (which hold far less content per screen) is untouched.
+   Fix wave 1 (2026-07-25): restoring 4 review-flagged facts pushed 3 rows to a
+   second line; tightened further (row padding 5px->3px, section gap 8px->6px)
+   rather than shortening those facts back out -- still comfortably readable, and
+   still scoped to .guide-modal only. */
+.guide-modal .modal-section{margin-bottom:6px}
+.guide-modal .guide-legend li{padding:3px 0}
 /* Demo share-safety banner (DR-012) -- shown only while the page is in demo mode */
 .demo-banner{margin-top:14px;padding:10px 16px;border-radius:10px;font-size:12px;font-weight:600;line-height:1.5;position:relative}
 .demo-banner-unsafe{background:var(--pink-dim);border:1px solid var(--p-pink);color:var(--p-pink)}
@@ -1573,7 +1577,7 @@ document.getElementById('modal-content').addEventListener('input', function(e) {
 function showHowItWorks() {
   _modalPkg = null; _modalIsComp = false;   // not a package view -- keeps Reset/Import from refreshing it
   var h = '<h3>How this remediation plan works</h3>'
-    + '<p class="guide-lead">Every package is <strong>advisory</strong> -- it presents options from observed usage; each decision stays with your organization.</p>'
+    + '<p class="guide-lead">Every package (a card grouping users or SKUs behind one action) is <strong>advisory</strong> -- it presents options from observed usage; each decision stays with your organization.</p>'
     + '<div class="guide-modal">'
     + '<div class="modal-section"><div class="m-label">The three phases</div><ul class="guide-legend">'
     +   '<li><span class="glabel">Phase 1</span><span>Quick wins -- no end-user interaction needed.</span></li>'
@@ -1581,16 +1585,16 @@ function showHowItWorks() {
     +   '<li><span class="glabel">Phase 3</span><span>Structural changes -- plan alongside your broader roadmap.</span></li>'
     + '</ul></div>'
     + '<div class="modal-section"><div class="m-label">Risk chips</div><ul class="guide-legend">'
-    +   '<li><span class="chip chip-risk-low">risk: Low</span><span>No end-user impact expected when the package prerequisites hold.</span></li>'
+    +   '<li><span class="chip chip-risk-low">risk: Low</span><span>No end-user impact expected when the package prerequisites hold. Reflects the action class, not the individual.</span></li>'
     +   '<li><span class="chip chip-risk-medium">risk: Medium</span><span>Changes what the user is licensed for -- confirm case by case.</span></li>'
     +   '<li><span class="chip chip-risk-high">risk: High</span><span>Touches a compliance/security gap or a held mailbox -- involve that owner first.</span></li>'
     + '</ul></div>'
     + '<div class="modal-section"><div class="m-label">Deadline chip</div><ul class="guide-legend">'
-    +   '<li><span class="chip chip-deadline">true-down before [date]</span><span>Pool package only: annual seats true down at renewal -- act before this date.</span></li>'
+    +   '<li><span class="chip chip-deadline">true-down before [date]</span><span>Pool package only: annual seats true down at renewal -- act before this date. No chip means no known renewal constraint.</span></li>'
     + '</ul></div>'
     + '<div class="modal-section"><div class="m-label">Figures</div><ul class="guide-legend">'
     +   '<li><span class="trk trk-sav">Savings</span><span>Teal: recoverable spend. Each user counts in exactly one package -- never double-counted.</span></li>'
-    +   '<li><span class="trk trk-comp">Compliance</span><span>Peach: cost to close gaps -- de-risk, not savings; never mixed into recoverable totals.</span></li>'
+    +   '<li><span class="trk trk-comp">Compliance</span><span>Peach: cost to close gaps -- de-risk, not savings; never mixed into recoverable totals. Excluding the gap from policy scope avoids licensing it.</span></li>'
     + '</ul></div>'
     + '<div class="modal-section"><div class="m-label">Tracking</div><ul class="guide-legend">'
     +   '<li><span class="glabel">Tick a row</span><span>Auto-saves in this browser instantly; survives reload.</span></li>'

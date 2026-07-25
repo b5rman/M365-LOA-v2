@@ -306,6 +306,45 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*Pool package only*'
         $script:html | Should -BeLike '*renewal*'
     }
+    It 'Guide modal defines "package" where the reader first meets the term (fix wave 1, review finding 1)' {
+        # Task B2's rewrite used "package" throughout without ever defining it. The
+        # lead paragraph is the reader's first encounter with the word, so the
+        # definition belongs there, not as a separate new block.
+        $script:html | Should -BeLike '*Every package (a card grouping users or SKUs behind one action) is <strong>advisory</strong>*'
+    }
+    It 'Guide modal scopes the risk chip to the action class, not the individual user (fix wave 1, review finding 2)' {
+        # Without this, a High chip reads as a judgement of a specific person
+        # rather than a property of the action class shared by the package.
+        $script:html | Should -BeLike '*Reflects the action class, not the individual*'
+    }
+    It 'Guide modal explains an ABSENT deadline chip, not just a present one (fix wave 1, review finding 3)' {
+        # A package with no deadline chip has no known renewal constraint --
+        # absence is information, not an oversight in the deliverable.
+        $script:html | Should -BeLike '*No chip means no known renewal constraint*'
+    }
+    It 'Guide modal keeps the policy-scope-exclusion alternative to licensing a compliance gap (fix wave 1, review finding 4)' {
+        # The product's own assessments (e.g. 110-ComplianceGaps) present policy-scope
+        # exclusion as a real alternative to buying a license -- the guide must not
+        # imply licensing is the only path to closing a compliance gap.
+        $script:html | Should -BeLike '*Excluding the gap from policy scope avoids licensing it*'
+    }
+    It 'Guide modal copy stays within the ~250-word restoration budget (fix wave 1)' {
+        # Same extraction method as the Task B2 report's word count: the JS string
+        # literal concatenation building `var h`, tags stripped, whitespace-split.
+        $match = [regex]::Match(
+            $script:html,
+            "function showHowItWorks\(\)[\s\S]*?var h = (?<lit>[\s\S]*?);\s*\r?\n\s*document\.getElementById\('modal-content'\)\.innerHTML = h;"
+        )
+        $match.Success | Should -BeTrue
+        $literal = $match.Groups['lit'].Value
+        # Concatenated single-quoted JS string literal -> decode to plain text:
+        # drop the `+` joiners and surrounding quotes on each line, then strip HTML tags.
+        $decoded = ($literal -split "(?:'\s*\+\s*\r?\n?\s*')") -join ''
+        $decoded = $decoded.Trim() -replace "^'", '' -replace "'$", ''
+        $plain = [regex]::Replace($decoded, '<[^>]+>', ' ')
+        $words = $plain -split '\s+' | Where-Object { $_ -ne '' }
+        $words.Count | Should -BeLessOrEqual 250
+    }
     It 'Renders the unplanned appendix section markup with a customer-facing heading' {
         $script:html | Should -BeLike '*unplanned*'
         $script:html | Should -BeLike '*Additional findings*'
