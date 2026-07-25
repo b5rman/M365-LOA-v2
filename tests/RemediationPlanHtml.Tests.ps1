@@ -238,8 +238,12 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*de-risk, not savings*'
     }
     It 'Guide modal explains BOTH money figures: savings (single-claimant attribution) and compliance (Bruno 2026-07-20)' {
-        $script:html | Should -BeLike '*Savings and compliance figures*'
-        $script:html | Should -BeLike '*attributed to exactly one*'
+        # Task B2 (2026-07-25): section retitled "Figures" as part of the one-legend-
+        # language rewrite; the single-claimant framing moved to "counts in exactly one".
+        # (m-label div matched exactly, not just the bare word -- "figures" already
+        # appears in unrelated inline-JS comments elsewhere in the rendered page.)
+        $script:html | Should -BeLike '*<div class="m-label">Figures</div>*'
+        $script:html | Should -BeLike '*counts in exactly one*'
         # The de-risk framing survives inside the combined section (and the lane header).
         $script:html | Should -BeLike '*de-risk, not savings*'
     }
@@ -254,8 +258,11 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*The three phases*'
         # auto-open once per browser (localStorage flag), like the heatmap welcome
         $script:html | Should -BeLike '*loa_remplan_guide_seen*'
-        # cross-track section describes the lane-named column, not the retired "Other track"
-        $script:html | Should -BeLike '*Cross-track status*'
+        # Task B2 (2026-07-25): "Tracking your progress" and "Cross-track status" were
+        # merged into one "Tracking" legend section (one visual language, one screen);
+        # the merged done/open row still names the lane-named column, never the retired
+        # "Other track" wording.
+        $script:html | Should -BeLike '*<div class="m-label">Tracking</div>*'
         $script:html | Should -Not -BeLike '*The "Other track" column*'
     }
     It 'Guide modal explains risk chips (verified against RemediationActions.json RiskClass semantics)' {
@@ -269,7 +276,9 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*Low*'
         $script:html | Should -BeLike '*Medium*'
         $script:html | Should -BeLike '*High*'
-        $script:html | Should -BeLike '*compliance or security gap*'
+        # Task B2 (2026-07-25): tightened to one line per row; "compliance or security
+        # gap" reworded to "compliance/security gap" (same claim, terser).
+        $script:html | Should -BeLike '*compliance/security gap*'
         $script:html | Should -Not -BeLike '*telephony*'
         # Task-7 review finding: "redundant or zero-activity license" is not the
         # cause of ALL 37 Low actions (APPS_ARBITRAGE is a cost-arbitrage swap on
@@ -290,8 +299,11 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         # Build-RemediationPlan (RemediationEngine.psm1): DeadlineDate is populated
         # ONLY on the unassigned-license pool package (earliest Enabled subscription's
         # Next Lifecycle Date); every per-user package hardcodes DeadlineDate = $null.
-        $script:html | Should -BeLike '*Deadline chips*'
-        $script:html | Should -BeLike '*unassigned-license pool package*'
+        # Task B2 (2026-07-25): heading tightened to singular "Deadline chip" (there is
+        # only one deadline chip variant, unlike the three risk chips); row wording
+        # tightened to "Pool package only" (same fact, terser).
+        $script:html | Should -BeLike '*<div class="m-label">Deadline chip</div>*'
+        $script:html | Should -BeLike '*Pool package only*'
         $script:html | Should -BeLike '*renewal*'
     }
     It 'Renders the unplanned appendix section markup with a customer-facing heading' {
