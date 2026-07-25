@@ -14659,12 +14659,15 @@ Describe 'Scenario evaluation -- 040-Dormant hold disclosure via Get-HoldDisclos
 
 # ------------------------------------------------------------
 # PR6-T2 (D5 checkpoint, 2026-07-21): the base DORMANT rec for an ADMIN deliberately
-# shows NO euro figure (costSuffix blanked at scenarios/040-Dormant.ps1's base branch)
-# because an admin's money path is the DORMANT_ADMIN sub-tag, not this base card. The
-# rec's Savings is already 0 for admins, but at Tier 1 the OutputWriter Tier-1 fallback
+# books NO savings (Savings=0) because an admin's money path is the DORMANT_ADMIN
+# sub-tag, not this base card. At Tier 1 the OutputWriter Tier-1 fallback
 # (modules/OutputWriter.psm1) books the full AnnualCost the card never claims. Making the
 # base rec Tier 2 for admins keeps it out of the Tier-1 override so the money column
 # matches the card (books 0). Non-admin base rec is byte-identical (Tier 1, full cost).
+# NOTE (Task C4, 2026-07-25): the base rec's own "Annual cost: EUR..." bullet ($costSuffix)
+# was removed entirely at scenarios/040-Dormant.ps1's base branch -- for admin and
+# non-admin alike, as a duplicate of the card header -- unrelated to the Tier/Savings
+# split this Describe block covers. $costSuffix no longer exists.
 # ------------------------------------------------------------
 Describe 'Scenario evaluation -- 040-Dormant base rec admin-aware Tier (PR6-T2, D5 checkpoint)' {
     BeforeAll {
@@ -24537,7 +24540,13 @@ Describe 'Task C4 -- Annual-cost bullet dropped at user-total sites; per-SKU sit
             $rec.Text | Should -Match 'Annual cost: '
             $expectedPbiAnnual = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec.Text | Should -Match ([regex]::Escape("Annual cost: $([char]0x20AC)$($expectedPbiAnnual.ToString('N2'))"))
-            $rec.Text | Should -Not -Match ([regex]::Escape("Annual cost: $([char]0x20AC)5.000,00")) -Because 'must not accidentally render the whole-account 5000 total'
+            # Culture-independent: was a hardcoded European-format literal ("5.000,00"),
+            # which is vacuously true under a period-decimal culture (en-US renders the
+            # whole-account total as "5,000.00", never matching the hardcoded string, so
+            # the assertion wouldn't catch the regression it exists to catch on CI). Build
+            # the wrong-value string the same way the scenario would render it, under
+            # whatever culture the process is actually running.
+            $rec.Text | Should -Not -Match ([regex]::Escape("Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))")) -Because 'must not accidentally render the whole-account 5000 total'
             $rec.Savings | Should -Be 0
         }
     }
@@ -24755,6 +24764,53 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $rec.Tier | Should -Be 2
             $rec.Confidence | Should -Be 'High'
         }
+
+        It 'Terminates the cost sentence with a period (no MdoUpnNote continuation): last surviving un-terminated cost sentence in scenarios/' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared020mdoterm@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.MailboxSizeMB = 10000
+            $ctx.IsLitigationHold = $false
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'SafeLinks:Default'
+            $ctx.AnnualCost = 100
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS020) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            # Culture-independent: build the expected fragment from the same ToString('N2')
+            # call the scenario itself uses, under whatever culture the process is running.
+            $expectedCostFragment = [regex]::Escape("Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))")
+            $rec.Text | Should -Match ($expectedCostFragment + '\.')
+            $rec.Text | Should -Not -Match '\.\.'
+        }
+
+        It 'MdoUpnNote continuation (:115 + M365-LOA-v08.ps1 :587) renders as its own sentence, not merged into the cost figure' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared020mdoterm2@fabrikam.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.MailboxSizeMB = 10000
+            $ctx.IsLitigationHold = $false
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'SafeLinks:Default'
+            $ctx.AnnualCost = 100
+            $ctx.MdoUpnNote = " Note: This mailbox's sign-in name uses the fabrikam.com domain, but its primary email address (@contoso.com) is covered by MDO policies."
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS020) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $expectedCostFragment = [regex]::Escape("Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))")
+            $rec.Text | Should -Match ($expectedCostFragment + '\. Note: ')
+            $rec.Text | Should -Not -Match '\.\.'
+        }
     }
 
     Context 'Part 2 -- per-SKU "Annual cost:" sentences terminated with a period (representative sample)' {
@@ -24891,7 +24947,16 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $results = Invoke-Scenarios -Scenarios @($script:c4pS215) -Context $ctx -TenantContext $tenant
             $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match 'Annual cost: [^.]+ -- '
+            # Culture-independent (was '[^.]+', which cannot cross the decimal point of
+            # the formatted N2 figure under a period-decimal culture like en-US -- CI runs
+            # windows-latest with no culture override, so this pin red'd there while passing
+            # locally under a comma-decimal culture). '.+' (any char, incl. a literal '.')
+            # still asserts the dash-continuation genuinely follows the cost figure; the
+            # explicit -Not assertion pins the actual intent -- the sentence is NEVER
+            # period-terminated before its ' -- ' continuation (always dash-continued, per
+            # the file header comment above), regardless of decimal separator.
+            $rec.Text | Should -Match 'Annual cost: .+ -- '
+            $rec.Text | Should -Not -Match 'Annual cost: \S+\. -- '
             $rec.Text | Should -Not -Match '\.\.'
         }
 
