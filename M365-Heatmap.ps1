@@ -754,8 +754,21 @@ $tileData = @($tileDefs | ForEach-Object {
         # scalar then throws PropertyNotFoundException -- verified live, every single-tag row
         # crashed the tile loop. Piping straight to Select-Object -First 1 sidesteps it: the
         # single-item-or-nothing result is cast straight to [string], never indexed as an array.
-        $mAllTagsRaw = "$($m.'All Tags')"
-        $firstTag = [string]($mAllTagsRaw -split '\s*;\s*' | Where-Object { $_ } | Select-Object -First 1)
+        # Fix wave 2 PARITY FIX: this copy dropped modules/ExcelWriter.psm1's own .Trim() when
+        # the split-filter rewrite above (FIX 2) landed, so a value with leading whitespace
+        # before its first real tag (e.g. '  E5_CONSOLIDATION;OTHER') matched RouteMap in
+        # ExcelWriter.psm1 (still trimmed there) but not here -- the two customer-facing
+        # surfaces disagreed. Restored via a string-interpolation wrap ("$(...)".Trim()),
+        # deliberately NOT the [string](...) cast used just below: casting an EMPTY filtered
+        # pipeline (every segment dropped by Where-Object, e.g. a blank/whitespace-only raw
+        # value) to [string] yields a genuine PowerShell $null, not an empty string, and
+        # chaining .Trim() directly onto that throws "cannot call a method on a null-valued
+        # expression" (verified live) -- string interpolation always yields a real string, so
+        # .Trim() on it is always safe. KEEP-IN-SYNC with ExcelWriter.psm1's Assessments-pivot
+        # first-tag read (~:434-448) -- both copies must derive a row's first tag identically.
+        # Guarded by tests/ExcelWriter.Tests.ps1's 'first-tag derivation KEEP-IN-SYNC' test.
+        $rawAllTags = "$($m.'All Tags')"
+        $firstTag = "$($rawAllTags -split '\s*;\s*' | Where-Object { $_ } | Select-Object -First 1)".Trim()
         $route = if ($firstTag -and $_tagRouteMap.ContainsKey($firstTag)) { $_tagRouteMap[$firstTag] } else { 'savings' }
         if ($firstTag -eq 'COPILOT_WATCHLIST')  { $advAmount  += $rowSav }
         elseif ($route -eq 'savings')            { $tileAmount += $rowSav }

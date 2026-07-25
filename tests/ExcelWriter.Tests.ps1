@@ -532,4 +532,147 @@ Describe 'Assessments pivot blanks money for non-savings-route categories (PR A 
         [double]$cell.Value | Should -Be 86.40
         $pkg.Dispose()
     }
+
+    # ── Fix wave 2: fail-open regression tests (Finding 2) ──────────────────────
+    # These three fail-open paths were verified only by an ad-hoc dev script during Fix
+    # wave 2's development and never committed. Fail-open is the requirement here: when
+    # the per-row first-tag read cannot classify a row (missing property / empty value /
+    # a tag RouteMap doesn't know about), the category must still SHOW its real, earned
+    # money -- a false positive on the route gate is worse than an occasional false
+    # negative (over-broad display), since hiding real money from the customer is the
+    # one outcome this whole pivot must never produce.
+    It 'Shows the real savings figure when a row is entirely missing the All Tags property (fail-open)' {
+        $ctx = New-MinimalUserContext -UPN 'notagsprop@contoso.com' -AnnualCost 900.00 -MonthlyCost 75.00
+        $rec = [Recommendation]::new()
+        $rec.Tag = 'DORMANT'
+        $rec.Text = 'DORMANT - no sign-in beyond threshold'
+        $rec.Category = 'Dormant'
+        $rec.Savings = 900.00
+        $rec.Tier = 1
+        $rec.Priority = 40
+        $rec.Confidence = 'High'
+        $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+        # Simulates a trimmed/legacy CSV that never had the column at all -- PSObject.Properties
+        # is the only way to actually remove a NoteProperty, not just blank its value.
+        $row.PSObject.Properties.Remove('All Tags')
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 900; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 900; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-failopen-noprop-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $xlOut = Export-LicenseOptimizationXlsx -UserRows @($row) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260725_000004'
+
+        $pkg = Open-ExcelPackage -Path $xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Dormant' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Dormant pivot row must exist'
+        [double]$cell.Value | Should -Be 900.00 -Because 'a row missing the All Tags property entirely must fail OPEN and still show its real money, never hide it'
+        $pkg.Dispose()
+    }
+
+    It 'Shows the real savings figure when All Tags is present but empty (fail-open)' {
+        $ctx = New-MinimalUserContext -UPN 'emptytags@contoso.com' -AnnualCost 725.00 -MonthlyCost 60.42
+        $rec = [Recommendation]::new()
+        $rec.Tag = 'DORMANT'
+        $rec.Text = 'DORMANT - no sign-in beyond threshold'
+        $rec.Category = 'Dormant'
+        $rec.Savings = 725.00
+        $rec.Tier = 1
+        $rec.Priority = 40
+        $rec.Confidence = 'High'
+        $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $row.'All Tags' = ''
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 725; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 725; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-failopen-emptytags-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $xlOut = Export-LicenseOptimizationXlsx -UserRows @($row) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260725_000005'
+
+        $pkg = Open-ExcelPackage -Path $xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Dormant' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Dormant pivot row must exist'
+        [double]$cell.Value | Should -Be 725.00 -Because 'an empty All Tags value must fail OPEN and still show its real money, never hide it'
+        $pkg.Dispose()
+    }
+
+    It 'Shows the real savings figure when the first tag is not a RouteMap key (fail-open)' {
+        $ctx = New-MinimalUserContext -UPN 'unknowntag@contoso.com' -AnnualCost 640.00 -MonthlyCost 53.33
+        $rec = [Recommendation]::new()
+        $rec.Tag = 'DORMANT'
+        $rec.Text = 'DORMANT - no sign-in beyond threshold'
+        $rec.Category = 'Dormant'
+        $rec.Savings = 640.00
+        $rec.Tier = 1
+        $rec.Priority = 40
+        $rec.Confidence = 'High'
+        $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+        # A tag deliberately absent from TagDisplay.psm1's RouteMap (never expected once
+        # TagDisplay.Tests.ps1's own lockstep guard is honored, but not this module's contract
+        # to enforce) -- the read must default to 'savings', not silently hide the money.
+        $row.'All Tags' = 'NOT_A_REAL_ROUTEMAP_TAG'
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 640; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 640; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-failopen-unknowntag-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $xlOut = Export-LicenseOptimizationXlsx -UserRows @($row) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260725_000006'
+
+        $pkg = Open-ExcelPackage -Path $xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Dormant' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Dormant pivot row must exist'
+        [double]$cell.Value | Should -Be 640.00 -Because 'a first tag absent from RouteMap must fail OPEN and still show its real money, never hide it'
+        $pkg.Dispose()
+    }
+}
+
+Describe 'First-tag derivation KEEP-IN-SYNC drift-guard (Fix wave 2)' {
+    <#
+    modules/ExcelWriter.psm1's Assessments-pivot first-tag read (~:434-456) and
+    M365-Heatmap.ps1's tile first-tag read (~:757-771) are a documented KEEP-IN-SYNC pair --
+    both must split/filter/trim a row's 'All Tags' value IDENTICALLY (drop empty/whitespace-only
+    segments, then trim the winning segment), or the XLSX pivot and the heatmap tile grid can
+    classify the SAME row's money differently. Both copies were deliberately written to share
+    the same local variable name ($rawAllTags) feeding an identical
+    "$($rawAllTags -split '\s*;\s*' | Where-Object { $_ } | Select-Object -First 1)".Trim()
+    expression, so this extracts that literal `$firstTag = ...` statement from both files'
+    sources (regex-anchored on the shared $rawAllTags name, tolerant of each site's own
+    indentation and CRLF line endings) and asserts the extracted text is identical after
+    whitespace normalization -- a future edit to only one copy fails this test instead of
+    silently drifting.
+    #>
+    BeforeAll {
+        function script:Get-FirstTagDerivationLine {
+            param([string]$Text)
+            $m = [regex]::Match($Text, '(?m)^[ \t]*\$firstTag\s*=\s*"\$\(\$rawAllTags.*?\)"\.Trim\(\)[ \t]*\r?$')
+            if (-not $m.Success) { return $null }
+            return ($m.Value.Trim() -replace '\s+', ' ')
+        }
+        $script:excelWriterText = Get-Content -Raw "$PSScriptRoot\..\modules\ExcelWriter.psm1"
+        $script:heatmapText     = Get-Content -Raw "$PSScriptRoot\..\M365-Heatmap.ps1"
+    }
+
+    It 'The $firstTag derivation is extractable from both ExcelWriter.psm1 and M365-Heatmap.ps1' {
+        $a = Get-FirstTagDerivationLine -Text $script:excelWriterText
+        $b = Get-FirstTagDerivationLine -Text $script:heatmapText
+        $a | Should -Not -BeNullOrEmpty -Because 'the $firstTag derivation must be present (and shaped as documented) in modules/ExcelWriter.psm1'
+        $b | Should -Not -BeNullOrEmpty -Because 'the $firstTag derivation must be present (and shaped as documented) in M365-Heatmap.ps1'
+    }
+
+    It 'The $firstTag derivation (whitespace-normalized) is identical between ExcelWriter.psm1 and M365-Heatmap.ps1' {
+        $a = Get-FirstTagDerivationLine -Text $script:excelWriterText
+        $b = Get-FirstTagDerivationLine -Text $script:heatmapText
+        $a | Should -BeExactly $b -Because 'the two customer-facing surfaces (XLSX pivot and heatmap tile grid) must classify a row''s first tag identically -- this is a documented KEEP-IN-SYNC copy and has drifted'
+    }
 }

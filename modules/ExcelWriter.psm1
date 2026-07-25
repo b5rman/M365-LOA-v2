@@ -423,7 +423,13 @@ function Export-LicenseOptimizationXlsx {
             # Deciding the whole group's route from Group[0] alone hid that EUR 86.40 whenever
             # the group's FIRST row happened to be an info row -- an order-dependent bug that
             # silently discarded real, earned savings. Mirrors M365-Heatmap.ps1's per-row tile
-            # model (~:733-764) so the two customer-facing surfaces cannot disagree.
+            # model (~:733-764) -- the CLASSIFICATION SHAPE (per row, keyed on that row's OWN
+            # first tag) matches in both files, and the exact split/filter/trim expression that
+            # derives a row's first tag is a documented KEEP-IN-SYNC copy between the two files
+            # (Fix wave 2, see the derivation below), guarded by a drift-guard test in
+            # tests/ExcelWriter.Tests.ps1. That is a guarantee the copies are KEPT in sync, not
+            # a proof they cannot diverge -- "cannot disagree" overstated it; a future edit to
+            # only one copy now fails that test instead of silently drifting.
             $sumSavings = [decimal]0
             $anyContributed = $false
             foreach ($row in $_.Group) {
@@ -432,7 +438,22 @@ function Export-LicenseOptimizationXlsx {
                 # for an absent property instead of the throw a bare .'All Tags' dot-access
                 # would raise under this module's Set-StrictMode -Version Latest.
                 $allTagsProp = $row.PSObject.Properties['All Tags']
-                $firstTag = if ($allTagsProp -and $allTagsProp.Value) { (("$($allTagsProp.Value)" -split ';')[0]).Trim() } else { '' }
+                $rawAllTags = if ($allTagsProp) { "$($allTagsProp.Value)" } else { '' }
+                # KEEP-IN-SYNC with M365-Heatmap.ps1's tile first-tag derivation (~:758) -- both
+                # copies must split/filter/trim a row's 'All Tags' value IDENTICALLY, or the
+                # XLSX pivot and the heatmap tile grid can classify the same row's money
+                # differently (Fix wave 2 finding). Filtered split (drops empty/whitespace-only
+                # segments -- a plain ';' split left a leading stray ';' as a blank first
+                # segment, which fell through to the fail-open default below even though a real
+                # tag followed it) then trimmed. Deliberately a string-interpolation wrap
+                # ("$(...)".Trim()), NOT a [string](...) cast: casting an EMPTY filtered
+                # pipeline (every segment dropped by Where-Object, e.g. a blank/whitespace-only
+                # raw value) to [string] yields a genuine PowerShell $null under this module's
+                # Set-StrictMode -Version Latest -- not an empty string -- and chaining .Trim()
+                # directly onto that throws (verified live). String interpolation always yields
+                # a real string, so .Trim() on it is always safe. Guarded by this file's own
+                # 'first-tag derivation KEEP-IN-SYNC' drift-guard test.
+                $firstTag = "$($rawAllTags -split '\s*;\s*' | Where-Object { $_ } | Select-Object -First 1)".Trim()
                 # A tag absent from RouteMap (never expected once TagDisplay.Tests.ps1's
                 # lockstep guard is honored, but not this module's contract to enforce), or a
                 # missing/empty first tag, defaults to 'savings' -- fail-open, since a false
