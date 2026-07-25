@@ -1763,6 +1763,54 @@ Describe 'M365-Heatmap.ps1 -- Welcome overlay (guide-refresh Task 4: live pricin
     }
 }
 
+Describe 'M365-Heatmap.ps1 -- Welcome overlay (Task B1: numbered manual-steps restructure)' {
+    BeforeAll {
+        $script:heatmapSrcB1 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $rowsB1 = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $script:htmlB1 = Invoke-Heatmap -Rows $rowsB1 -Folder (Join-Path $TestDrive 'welcome-b1-steps')
+    }
+
+    It 'Contains the three numbered step headings' {
+        $script:heatmapSrcB1 | Should -Match ([regex]::Escape('Every finding is an option, not a decision.'))
+        $script:heatmapSrcB1 | Should -Match ([regex]::Escape('The two headline figures are not additive.'))
+        $script:heatmapSrcB1 | Should -Match ([regex]::Escape('Most organizations land in between.'))
+    }
+
+    It 'Does NOT contain the closing-homily sentence' {
+        $script:heatmapSrcB1 | Should -Not -Match ([regex]::Escape('Every finding in this report carries this duality'))
+    }
+
+    It 'Renders all three step markers (ws-n) in the generated HTML' {
+        $script:htmlB1 | Should -Match ([regex]::Escape('<span class="ws-n">1</span>'))
+        $script:htmlB1 | Should -Match ([regex]::Escape('<span class="ws-n">2</span>'))
+        $script:htmlB1 | Should -Match ([regex]::Escape('<span class="ws-n">3</span>'))
+    }
+
+    It 'Retitles the worked-example heading using the mdash entity, not a literal glyph' {
+        $script:htmlB1 | Should -Match ([regex]::Escape('<h4>Worked example &mdash; one user, two outcomes</h4>'))
+    }
+
+    It 'Keeps the path cards and worked-example structure intact (not deleted by the rewrite)' {
+        $script:htmlB1 | Should -Match ([regex]::Escape('PATH A &mdash; Optimize &amp; Save'))
+        $script:htmlB1 | Should -Match ([regex]::Escape('PATH B &mdash; Remediate &amp; Comply'))
+        $script:htmlB1 | Should -Match ([regex]::Escape('Option A &mdash; Optimize &amp; Save'))
+        $script:htmlB1 | Should -Match ([regex]::Escape('Option B &mdash; Remediate &amp; Comply'))
+    }
+
+    It 'Still renders the live worked-example price (never a false EUR 0.00, no leaked $welcome... literal)' {
+        $exoRow = Import-Csv "$PSScriptRoot\..\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq 'EXCHANGESTANDARD' } | Select-Object -First 1
+        $expectedAnnual = [int][math]::Round([decimal]$exoRow.MonthlyPriceEUR * 12, 0)
+        $script:htmlB1 | Should -Match ([regex]::Escape("Exchange Online Plan 1 (&euro;$expectedAnnual/yr)"))
+        $script:htmlB1 | Should -Not -Match '\$welcome[A-Za-z]+' -Because 'an unexpanded PowerShell variable must never leak into rendered HTML'
+    }
+
+    It 'Adds the .welcome-step CSS rule' {
+        $script:heatmapSrcB1 | Should -Match ([regex]::Escape('.welcome-step{display:flex'))
+        $script:heatmapSrcB1 | Should -Match ([regex]::Escape('.welcome-step .ws-n{'))
+        $script:heatmapSrcB1 | Should -Match ([regex]::Escape('.welcome-step .ws-cap{'))
+    }
+}
+
 Describe 'M365-Heatmap.ps1 -- disclaimer4 usage window (guide-refresh Task 4: reuse $usagePeriodDays, no third derivation)' {
     BeforeAll {
         $script:heatmapSrc4b = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw

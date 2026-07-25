@@ -1429,6 +1429,9 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 .welcome-box p,.welcome-box li{font-size:13px;line-height:1.7;color:var(--text-secondary)}
 .welcome-box ul{margin:4px 0 0 18px;padding:0}
 .welcome-box li{margin-bottom:2px}
+.welcome-step{display:flex;gap:12px;align-items:flex-start;margin:10px 0}
+.welcome-step .ws-n{flex:0 0 22px;height:22px;border-radius:50%;background:var(--p-teal);color:var(--p-dark-navy);font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center}
+.welcome-step .ws-cap{display:block;font-size:12px;color:var(--text-dim);margin-top:2px}
 .welcome-paths{display:flex;gap:16px;margin:14px 0}
 .welcome-path{flex:1;background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:10px;padding:16px}
 .welcome-path h4{margin:0 0 8px;font-size:13px;font-weight:700}
@@ -1481,8 +1484,10 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 <div class="welcome-overlay" id="welcome-overlay" onclick="if(event.target===this)closeWelcome()">
   <div class="welcome-box">
     <h2>Understanding This Assessment</h2>
-    <p>This assessment presents <strong>options, not decisions</strong>. Most users flagged in the analysis sit at a decision point where one path leads to a cost saving and the other leads to a compliance investment; a smaller share of findings are purely informational, carrying no savings or compliance cost on either path, and simply flag something worth a closer look. The financial outcome depends entirely on the decisions your organization makes for each user.</p>
-    <p>The two headline figures in this report are <strong>not additive</strong>. They represent the outer bounds of a decision matrix:</p>
+    <div class="welcome-step"><span class="ws-n">1</span><div><strong>Every finding is an option, not a decision.</strong>
+    <span class="ws-cap">Some findings are purely informational -- no saving, no cost, just worth a closer look.</span></div></div>
+    <div class="welcome-step"><span class="ws-n">2</span><div><strong>The two headline figures are not additive.</strong>
+    <span class="ws-cap">They are the outer bounds of a decision matrix:</span></div></div>
     <div class="welcome-paths">
       <div class="welcome-path save">
         <h4>PATH A &mdash; Optimize &amp; Save</h4>
@@ -1503,10 +1508,11 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
         </ul>
       </div>
     </div>
-    <p>In practice, most organizations apply a mix: optimizing some users while remediating others. The actual financial outcome is unique to your organization and will emerge from the decisions made on a per-user or per-group basis.</p>
+    <div class="welcome-step"><span class="ws-n">3</span><div><strong>Most organizations land in between.</strong>
+    <span class="ws-cap">The real outcome emerges from your per-user decisions.</span></div></div>
 
     <div class="welcome-example">
-      <h4>Example: Exchange Online Plan 1 User</h4>
+      <h4>Worked example &mdash; one user, two outcomes</h4>
       <p style="font-size:12px;color:var(--text-dim);margin:0 0 10px">A user holds Exchange Online Plan 1$welcomeExoIntro and is in scope of Conditional Access and Defender for Office 365 policies, but has neither entitlement assigned.</p>
       <div class="ex-cols">
         <div class="ex-col save">
@@ -1527,7 +1533,6 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
         </div>
       </div>
     </div>
-    <p style="font-size:12px;color:var(--text-dim);margin-top:10px">Same user. Same data. Two very different financial outcomes. Every finding in this report carries this duality. We present the data and options; the choices are yours.</p>
 
     <div class="welcome-footer">
       <label><input type="checkbox" id="welcome-hide-cb"> Don't show this again</label>
