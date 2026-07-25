@@ -740,7 +740,22 @@ $tileData = @($tileDefs | ForEach-Object {
         # scenarios carry no ONBOARDING_WATCH deference. Column 98 'Savings Breakdown' (added
         # earlier in this same PR) is the precise per-tag signal that would replace this proxy
         # once audit CSVs carry it. Not changed here -- comment only.
-        $firstTag = (("$($m.'All Tags')" -split ';')[0]).Trim()
+        # Fix wave 2 FIX 2: derive the first tag the same way :307 builds RawTags -- split on
+        # '\s*;\s*' and drop empty segments -- instead of a plain ';' split. A plain split left
+        # a leading empty/whitespace-only segment (e.g. an 'All Tags' value starting with a
+        # stray '; ') as firstTag='', which fell through to the 'savings' default and showed
+        # money that the JS side (which reads the already-filtered RawTags[0] built at :307)
+        # correctly suppressed -- the same PS-vs-JS divergence class as FIX 1, on the tag
+        # derivation instead of the map lookup.
+        # Deliberately NOT `$mTagArr = if (...) { @(...) } else { @() }` then `$mTagArr[0]`:
+        # under Set-StrictMode -Version 2 that idiom collapses a ONE-element array to a bare
+        # scalar across the if/else return (the same class of pitfall Helpers.psm1's
+        # Get-AvailableDataTokens `,[string[]]` comment warns about), and `.Count` on that
+        # scalar then throws PropertyNotFoundException -- verified live, every single-tag row
+        # crashed the tile loop. Piping straight to Select-Object -First 1 sidesteps it: the
+        # single-item-or-nothing result is cast straight to [string], never indexed as an array.
+        $mAllTagsRaw = "$($m.'All Tags')"
+        $firstTag = [string]($mAllTagsRaw -split '\s*;\s*' | Where-Object { $_ } | Select-Object -First 1)
         $route = if ($firstTag -and $_tagRouteMap.ContainsKey($firstTag)) { $_tagRouteMap[$firstTag] } else { 'savings' }
         if ($firstTag -eq 'COPILOT_WATCHLIST')  { $advAmount  += $rowSav }
         elseif ($route -eq 'savings')            { $tileAmount += $rowSav }
@@ -880,6 +895,10 @@ $kpiCompUsers = @($rows | Where-Object { (Parse-Decimal $_.'Estimated Compliance
 # headline of 107660, since each part was N0-rounded independently). Deriving the
 # per-user part from the rounded whole minus the rounded pool guarantees the printed
 # parts always reconcile to the printed headline.
+# Fix wave 2 FIX 3: also consumed by the KPI good tile's hover title= tooltip, which used
+# to format its own two independently-N0-rounded expressions and could disagree with this
+# sub-line by the same rounding unit. Both surfaces must read from these two variables so
+# they always print the identical pair.
 $_kpiPoolR    = [math]::Round($unassignedWaste, 0)
 $_kpiPerUserR = [math]::Round($kpiSavingsPot, 0) - $_kpiPoolR
 
@@ -1524,7 +1543,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
       <div class="value">&euro;$([string]::Format('{0:N0}', $kpiTotalSpendWithPool))/yr</div>
       <div class="sub">assigned + unassigned</div>
     </div>
-    <div class="kpi good" title="Per-user savings: &euro;$([string]::Format('{0:N0}', [decimal]($kpiSavingsPot - $unassignedWaste))) + Unassigned licenses: &euro;$([string]::Format('{0:N0}', $unassignedWaste))&#10;&#10;Individual tiles may overlap (users can appear in multiple tiles), so tile totals do not sum to this figure.">
+    <div class="kpi good" title="Per-user savings: &euro;$([string]::Format('{0:N0}', $_kpiPerUserR)) + Unassigned licenses: &euro;$([string]::Format('{0:N0}', $_kpiPoolR))&#10;&#10;Individual tiles may overlap (users can appear in multiple tiles), so tile totals do not sum to this figure.">
       <div class="label">Potential Annual Savings</div>
       <div class="value">&euro;$([string]::Format('{0:N0}', $kpiSavingsPot))/yr</div>
       <div class="sub">$kpiSavingsPct% of annual spend</div>
@@ -2754,10 +2773,21 @@ function showTileModal(idx) {
   // total-vs-dash class -- previously the card correctly showed a bare dash while the
   // modal it opened claimed a nonzero total). COPILOT_WATCHLIST is the one carve-out --
   // its money is kept, matching the card's own advAmount handling.
+  // Fix wave 2 FIX 1: TAG_ROUTE_MAP lookups here must be case-insensitive to match the
+  // PS-side gate at :743-745 (a plain PowerShell hashtable's ContainsKey/-eq are
+  // case-insensitive by default) -- TAG_ROUTE_MAP is a plain JS object, so bracket lookup
+  // and === are case-SENSITIVE, and a tag emitted in any casing other than the map's key
+  // would gate on the card but not in this modal, reopening the card-vs-modal
+  // contradiction fix wave 1 closed. Unreachable on today's SCREAMING_SNAKE tag data (this
+  // is a standalone script that reads arbitrary CSVs). firstTag is normalized to upper
+  // case up front so the existing 'COPILOT_WATCHLIST' comparisons below stay
+  // case-insensitive too, without changing their literal text.
+  const TAG_ROUTE_MAP_UC = {};
+  Object.keys(TAG_ROUTE_MAP).forEach(k => { TAG_ROUTE_MAP_UC[k.toUpperCase()] = TAG_ROUTE_MAP[k]; });
   const routeOf = u => {
     const uTags = Array.isArray(u.RawTags) ? u.RawTags : (u.RawTags ? [u.RawTags] : []);
-    const firstTag = uTags.length ? String(uTags[0]).trim() : '';
-    const route = (firstTag && TAG_ROUTE_MAP[firstTag]) ? TAG_ROUTE_MAP[firstTag] : 'savings';
+    const firstTag = (uTags.length ? String(uTags[0]).trim() : '').toUpperCase();
+    const route = (firstTag && TAG_ROUTE_MAP_UC[firstTag]) ? TAG_ROUTE_MAP_UC[firstTag] : 'savings';
     return { firstTag, route };
   };
   let tileAmount = 0, advAmount = 0;

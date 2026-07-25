@@ -1421,6 +1421,83 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $pool | Should -Be 1
         $perUser | Should -Be 0
     }
+
+    It 'Fix wave 2 FIX 1: Source -- the JS route lookup builds a case-insensitive (upper-cased) copy of TAG_ROUTE_MAP instead of indexing the raw case-sensitive object directly' {
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 | Should -Match 'const TAG_ROUTE_MAP_UC\s*=\s*\{\}' -Because 'a derived upper-cased map must exist so lookups no longer depend on the CSV''s tag casing matching the RouteMap keys exactly'
+        $script:heatmapSrcA3 | Should -Match 'TAG_ROUTE_MAP_UC\[k\.toUpperCase\(\)\]\s*=\s*TAG_ROUTE_MAP\[k\]'
+    }
+
+    It 'Fix wave 2 FIX 1: Source -- firstTag is normalized with .toUpperCase() before both the map lookup and the COPILOT_WATCHLIST comparisons, whose literal text stays unchanged' {
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 | Should -Match "const firstTag\s*=\s*\(uTags\.length\s*\?\s*String\(uTags\[0\]\)\.trim\(\)\s*:\s*''\)\.toUpperCase\(\)" -Because 'normalizing firstTag itself keeps the existing literal COPILOT_WATCHLIST comparisons (below) case-insensitive without rewording them'
+        # The pre-existing fix-wave-1 pins (still present, unmoved) already assert these two
+        # comparisons are literally 'firstTag === ''COPILOT_WATCHLIST''' /
+        # 'firstTag !== ''COPILOT_WATCHLIST''' -- re-asserted here as the explicit fix-wave-2
+        # regression guard tying the two facts together (normalize once, compare literally).
+        $script:heatmapSrcA3 | Should -Match "firstTag\s*===\s*'COPILOT_WATCHLIST'"
+        $script:heatmapSrcA3 | Should -Match "firstTag\s*!==\s*'COPILOT_WATCHLIST'"
+    }
+
+    It 'Fix wave 2 FIX 2: a row whose "All Tags" starts with a stray "; " segment before the real first tag produces the identical tile amount as a clean row (mirrors the :307 filtered-split idiom)' {
+        # Pre-fix, ($m.'All Tags' -split ';')[0] on '; STALE_SIGNIN' yields the leading empty
+        # segment '' (unfiltered), which fell through to the 'savings' default route and
+        # wrongly counted the row's money -- exactly the divergence class FIX 1 closes for
+        # casing, applied here to tag-array derivation instead.
+        $cleanRows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Stale Sign-In' -AllTags 'STALE_SIGNIN' -Savings '414' -Tier '2')
+        )
+        $strayRows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Stale Sign-In' -AllTags '; STALE_SIGNIN' -Savings '414' -Tier '2')
+        )
+        $htmlClean = Invoke-Heatmap -Rows $cleanRows -Folder (Join-Path $TestDrive 'firsttag-clean')
+        $htmlStray = Invoke-Heatmap -Rows $strayRows -Folder (Join-Path $TestDrive 'firsttag-stray')
+
+        $tileClean = (Get-TilesA3 $htmlClean) | Where-Object { $_.label -eq 'Stale Sign-In' }
+        $tileStray = (Get-TilesA3 $htmlStray) | Where-Object { $_.label -eq 'Stale Sign-In' }
+        $tileClean | Should -Not -BeNullOrEmpty
+        $tileStray | Should -Not -BeNullOrEmpty
+
+        [decimal]$tileStray.savings | Should -Be ([decimal]$tileClean.savings) -Because 'a stray leading empty tag segment must not change the route-gate outcome'
+        $tileStray.countOnly | Should -Be $tileClean.countOnly
+        $tileStray.users | Should -Be $tileClean.users
+        [decimal]$tileStray.savings | Should -Be 0 -Because 'STALE_SIGNIN routes info -- both rows must suppress the money'
+        $tileStray.countOnly | Should -Be $true
+    }
+
+    It 'Fix wave 2 FIX 3: the KPI good tile''s hover tooltip prints the same two rounded numbers as the visible sub-line, both summing exactly to the headline' {
+        # Same 0.6/0.6 fixture as the FIX 3 (fix wave 1) sub-line test above: pre-fix, the
+        # tooltip formatted [decimal]($kpiSavingsPot - $unassignedWaste) and $unassignedWaste
+        # independently (round(0.6)=1 each => "1 + 1"), while the already-fixed sub-line used
+        # the pre-reconciled $_kpiPerUserR/$_kpiPoolR (round(1.2)=1, minus round(0.6)=1 => "0 +
+        # 1") -- same headline, two different-looking breakdowns on one card.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '0.6')
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Pool'; Category = 'Microsoft 365 E3'; Users = '1'; 'Annual Amount (EUR)' = '0.6' }
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'kpi-tooltip-subline-match') -SummaryRows $summaryRows
+
+        $headlineMatch = [regex]::Match($html, 'Potential Annual Savings</div>\s*<div class="value">&euro;([\d,]+)/yr</div>')
+        $headlineMatch.Success | Should -BeTrue
+        $headline = [int]($headlineMatch.Groups[1].Value -replace ',','')
+
+        $tooltipMatch = [regex]::Match($html, 'title="Per-user savings: &euro;([\d,]+) \+ Unassigned licenses: &euro;([\d,]+)')
+        $tooltipMatch.Success | Should -BeTrue -Because 'the KPI good tile must carry a Per-user savings / Unassigned licenses tooltip'
+        $tooltipPerUser = [int]($tooltipMatch.Groups[1].Value -replace ',','')
+        $tooltipPool    = [int]($tooltipMatch.Groups[2].Value -replace ',','')
+
+        $sublineMatch = [regex]::Match($html, '=\s*&euro;([\d,]+) per-user savings \+ &euro;([\d,]+) unassigned seats')
+        $sublineMatch.Success | Should -BeTrue
+        $sublinePerUser = [int]($sublineMatch.Groups[1].Value -replace ',','')
+        $sublinePool    = [int]($sublineMatch.Groups[2].Value -replace ',','')
+
+        $tooltipPerUser | Should -Be $sublinePerUser -Because 'the tooltip and the sub-line must print the identical per-user figure, not independently-rounded ones'
+        $tooltipPool    | Should -Be $sublinePool -Because 'the tooltip and the sub-line must print the identical pool figure'
+        ($tooltipPerUser + $tooltipPool) | Should -Be $headline -Because 'the tooltip''s two parts must also sum exactly to the printed headline'
+        $headline | Should -Be 1
+        $tooltipPool | Should -Be 1
+        $tooltipPerUser | Should -Be 0
+    }
 }
 
 Describe 'M365-Heatmap.ps1 -- Assessment Guide modal chrome (guide-refresh Task 1: advisory tone + real report window)' {
