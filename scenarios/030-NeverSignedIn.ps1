@@ -115,13 +115,18 @@
         # from 050-NoActivity's identical guard) grant no Exchange/Teams/OneDrive/SharePoint
         # workload, so a "0 sent, 0 received, Teams 0, ..." activity line just restates what
         # the license already guarantees. Computed once here (identity-ness depends only on
-        # ctx.SkuList/tenant SkuData, not on which branch below fires) and consumed by both
-        # the "activity detected" branch's $wlSummary and the "genuinely never signed in"
-        # branch's $activityLine. Deliberately a STATEMENT-form if/else for $freeSkuSet030,
-        # not a tail-expression assignment -- verified during this task that PowerShell
-        # 7.6.2 pipeline-enumerates a HashSet returned from an if/else tail expression (an
-        # empty one collapses to $null, a non-empty one silently degrades to Object[]); the
-        # statement form avoids that capture entirely.
+        # ctx.SkuList/tenant SkuData, not on which branch below fires); consumed by the
+        # "genuinely never signed in" branch's $activityLine below only -- fix wave 1
+        # (2026-07-25) REMOVED the equivalent override from the "activity detected despite
+        # no sign-in" branch, since that branch's own gate guarantees some activity was
+        # found, so an identity-only zero-workloads sentence could never be honest there
+        # (see the removed-override comment further down for the full analysis). Deliberately
+        # a STATEMENT-form if/else for $freeSkuSet030, not a tail-expression assignment --
+        # verified during this task that PowerShell's pipeline unrolls an IEnumerable
+        # returned from an if/else used as a tail expression (a by-design, version-
+        # independent semantic, not a bug that might be fixed upstream): an empty HashSet
+        # collapses the assignment to $null, a non-empty one silently degrades to Object[].
+        # The statement form avoids that capture entirely.
         if ($tenant -and $tenant.SkuData) {
             $freeSkuSet030 = $tenant.SkuData.FreeSkuSet
         } else {
@@ -262,20 +267,29 @@
             # explicitly, since it can be the ONLY activity signal an account has.
             if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityDetails.Add("organized Teams meetings") }
             $activityStr = $activityDetails -join ', '
-            # Full workload summary for consultant reference. Task C10: the identity-only
-            # override is additionally gated on -not HasAnyActivity (not identity-only
-            # alone) -- Test-IdentityOnlyLicenseStack only inspects PAID SkuList entries, so
-            # a paid-identity-only stack can still show real measured activity via a
-            # co-held FREE workload-granting SKU (e.g. a viral Teams grant --
-            # 165-ViralCleanup.ps1 exists precisely because this combination occurs in real
-            # tenants). This branch is entered ONLY because real activity was detected, so
-            # without this guard the override could render "no M365 workloads to measure"
-            # directly contradicting its own headline naming the detected activity.
-            if ($identityOnly030 -and -not $ctx.HasAnyActivity) {
-                $wlSummary = " Holds only identity licenses ($idNames030) -- no M365 workloads to measure."
-            } else {
-                $wlSummary = " Workload activity (last ${rpd}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
-            }
+            # Full workload summary for consultant reference. Fix wave 1 (2026-07-25): the
+            # identity-only override that used to sit here was REMOVED, not merely
+            # re-guarded. This elseif's own gate (above) requires at least one of
+            # EmailSend/EmailReceive/TeamsTotal/ODTotal/SPTotal/UsesDesktop/UsesWeb/
+            # UsesMobile/$hasHumanTeamsSignal to be true, and every one of those terms
+            # except $hasHumanTeamsSignal directly forces ctx.HasAnyActivity=true
+            # (UserContext.psm1's HasAnyActivity sums EmailTotal/TeamsTotal/ODTotal/SPTotal/
+            # Uses*/TeamsUses*). $hasHumanTeamsSignal itself is true via TeamsCalls or
+            # TeamsPrivateMsg only when TeamsTotal>0 (both are TeamsTotal summands), which
+            # also forces HasAnyActivity=true. The ONLY way to reach this branch with
+            # HasAnyActivity still false is TeamsMeetingsOrganized>0 alone (deliberately NOT
+            # a TeamsTotal summand) -- and that is exactly the case the old
+            # "-not HasAnyActivity" guard let through: $activityStr above would already be
+            # naming "organized Teams meetings" as the detected activity, so "no M365
+            # workloads to measure" always contradicted this same rec's own headline. The
+            # guard could only ever fire in the one case that breaks it, so it is removed
+            # rather than tightened further. The identity-only zeros-avoidance sentence is
+            # still correct, with no guard needed, in the "genuinely never signed in" else
+            # branch below, which by construction of this same elseif chain has zero
+            # activity signal of any kind. (040-Dormant.ps1's sibling override never had this
+            # gap -- it folds $hasHumanTeamsSignal into its own branch-selecting flag before
+            # either branch runs.)
+            $wlSummary = " Workload activity (last ${rpd}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
 
             # Receive-only shape + blockers ($isReceiveOnlyShape, $rcvArchiveBlocked,
             # $rcvOversize) are computed once, above, before the verdict-Automation branch --
@@ -416,7 +430,7 @@
             # the "activity detected" branch above, so the license-carries-no-workload
             # premise holds regardless of $hasActivityData.
             $activityLine = if ($identityOnly030) {
-                "Holds only identity licenses ($idNames030) -- these carry no Exchange, Teams, OneDrive or SharePoint services, so no workload activity is expected."
+                "Holds only identity-class paid licenses ($idNames030) -- these carry no Exchange, Teams, OneDrive or SharePoint services, so no workload activity is expected."
             } elseif ($hasActivityData) {
                 "Last ${rpd}d - emails: $([int]$ctx.EmailSend) sent, $([int]$ctx.EmailReceive) received, Teams $([int]$ctx.TeamsTotal), OneDrive $([int]$ctx.ODTotal), SharePoint $([int]$ctx.SPTotal)."
             } else {

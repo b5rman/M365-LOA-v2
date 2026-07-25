@@ -1064,7 +1064,8 @@ function Test-IdentityOnlyLicenseStack {
     # time), and a non-empty one silently degrades into a plain Object[] instead of staying a
     # HashSet. A plain if/else statement assigning inside each branch avoids the pipeline
     # capture entirely. HashSet fallback via New-Object, not [Type]::new(), for the same
-    # 7.6.2 quirk 100-CopilotAdoption.ps1's CopilotQualifyingSkus fallback avoids.
+    # by-design, version-independent tail-expression quirk 100-CopilotAdoption.ps1's
+    # CopilotQualifyingSkus fallback avoids.
     if ($null -ne $FreeSkuSet) {
         $free = $FreeSkuSet
     } else {

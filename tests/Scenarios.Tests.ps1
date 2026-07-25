@@ -618,7 +618,10 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn' {
             $results.Count | Should -Be 1
             $rec = $results[0]
             $friendlyP1 = Resolve-SkuFriendlyName 'AAD_PREMIUM'
-            $rec.Text | Should -Match ([regex]::Escape("Holds only identity licenses ($friendlyP1) -- these carry no Exchange, Teams, OneDrive or SharePoint services, so no workload activity is expected."))
+            # Fix wave 1 rebaseline: wording made the PAID scope explicit ("identity-class
+            # paid licenses") -- Test-IdentityOnlyLicenseStack only inspects paid SKUs, so a
+            # co-held FREE workload-granting SKU can still exist on the same account.
+            $rec.Text | Should -Match ([regex]::Escape("Holds only identity-class paid licenses ($friendlyP1) -- these carry no Exchange, Teams, OneDrive or SharePoint services, so no workload activity is expected."))
             $rec.Text | Should -Not -Match '0 sent, 0 received'
             $rec.Text | Should -Not -Match 'emails:'
             # Money pins: 030 still books the full reclaim on the sign-in basis -- only the
@@ -667,6 +670,41 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'Workload activity \(last 90d\)'
             $rec.Text | Should -Not -Match 'Holds only identity licenses'
+        }
+
+        It '"Activity detected despite no sign-in" branch: TeamsMeetingsOrganized-only activity does not trigger the identity-only zero-workloads contradiction (fix wave 1)' {
+            # Reproduces the exact fix-wave-1 finding: TeamsMeetingsOrganized is NOT one of
+            # TeamsTotal's summands (UserContext.psm1), so it is the ONLY way to enter this
+            # elseif branch (via $hasHumanTeamsSignal) while ctx.HasAnyActivity stays false --
+            # every OTHER entry condition (EmailSend/EmailReceive/TeamsTotal/ODTotal/SPTotal/
+            # UsesDesktop/UsesWeb/UsesMobile, or hasHumanTeamsSignal via TeamsCalls/
+            # TeamsPrivateMsg) directly implies HasAnyActivity=true. Before the fix, the old
+            # "identityOnly -and -not HasAnyActivity" guard fired in exactly this case and
+            # rendered "Holds only identity licenses (...) -- no M365 workloads to measure."
+            # right next to a headline naming "organized Teams meetings" as the detected
+            # activity -- a self-contradicting customer card.
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.SkuList = @('AAD_PREMIUM')
+            $ctx.AnnualCost = 72.36; $ctx.MonthlyCost = 6.03
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 0
+            $ctx.TeamsTotal = 0; $ctx.TeamsCalls = 0; $ctx.TeamsPrivateMsg = 0
+            $ctx.TeamsMeetingsOrganized = 3
+            $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.HasAnyActivity = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030) -Context $ctx -TenantContext $script:tenant
+            $results.Count | Should -Be 1
+            $rec = $results[0]
+            $rec.Text | Should -Match 'organized Teams meetings'
+            $rec.Text | Should -Not -Match 'no M365 workloads to measure' -Because 'the headline already names organized Teams meetings as detected activity -- the identity-only zero-workloads sentence must never appear alongside it'
+            $rec.Text | Should -Not -Match 'Holds only identity'
+            $rec.Text | Should -Match 'Workload activity \(last 90d\)'
+            # Money pins: text-only fix -- this branch's Savings/Tier/Confidence are untouched.
+            $rec.Savings    | Should -Be 0
+            $rec.Tier       | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
         }
     }
 }
@@ -1860,7 +1898,9 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $friendlyP1 = Resolve-SkuFriendlyName 'AAD_PREMIUM'
-            $rec.Text | Should -Match ([regex]::Escape("Holds only identity licenses ($friendlyP1) -- no M365 workloads to measure."))
+            # Fix wave 1 rebaseline: wording made the PAID scope explicit ("identity-class
+            # paid licenses") -- see 030's twin rebaseline for the rationale.
+            $rec.Text | Should -Match ([regex]::Escape("Holds only identity-class paid licenses ($friendlyP1) -- no M365 workloads to measure."))
             $rec.Text | Should -Not -Match '0 emails sent, 0 received'
             # Money pins: 040 still books the full reclaim on the dormancy basis -- only the
             # evidence sentence changes. (Matches the pre-existing "matrix f" pin's

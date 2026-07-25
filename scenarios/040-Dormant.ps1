@@ -138,9 +138,11 @@
         # branches below (STALE_SIGNIN, verdict-Automation), directly contradicting their
         # own headline naming the detected activity. Deliberately a STATEMENT-form if/else
         # for $freeSkuSet040, not a tail-expression assignment -- verified during this task
-        # that PowerShell 7.6.2 pipeline-enumerates a HashSet returned from an if/else tail
-        # expression (an empty one collapses to $null, a non-empty one silently degrades to
-        # Object[]); the statement form avoids that capture entirely.
+        # that PowerShell's pipeline unrolls an IEnumerable returned from an if/else used as
+        # a tail expression (a by-design, version-independent semantic, not a bug that might
+        # be fixed upstream): an empty HashSet collapses the assignment to $null, a
+        # non-empty one silently degrades to Object[]. The statement form avoids that
+        # capture entirely.
         if ($tenant -and $tenant.SkuData) {
             $freeSkuSet040 = $tenant.SkuData.FreeSkuSet
         } else {
@@ -153,7 +155,7 @@
             $idNames040 = ''
         }
         if ($identityOnly040 -and -not $ctx.HasAnyActivity) {
-            $wlSummary = " Holds only identity licenses ($idNames040) -- no M365 workloads to measure."
+            $wlSummary = " Holds only identity-class paid licenses ($idNames040) -- no M365 workloads to measure."
         } else {
             $wlSummary = " Workload activity (last ${rpDays}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
         }
