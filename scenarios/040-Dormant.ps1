@@ -248,7 +248,7 @@
             # the same property the Entra admin center shows. For very old dates, surface a
             # note explaining the data source so the reader doesn't distrust an accurate date.
             $retentionNote = if ([int]$daysSinceSignIn -gt 365) {
-                ' Note: the last-sign-in date comes from the Entra signInActivity property, which is retained for the life of the account -- dates older than a year remain reliable, though the property only reflects sign-in attempts recorded since April 2020.'
+                ' Note: the last-sign-in date is stored on the account itself, not in the sign-in log, so dates older than a year remain accurate.'
             } else { '' }
             # Hold-safety disclosure guard: removing a license from a mailbox under
             # litigation hold triggers Microsoft's 30-day grace period, after which content
@@ -391,10 +391,16 @@
             $adminNiNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
                 " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
             } else { " No non-interactive sign-in record found." }
+            # Repo convention: never render a false EUR 0,00 -- an admin whose SKUs are
+            # all free (AnnualCost 0) has no "unused license spend" to name, so that
+            # money-specific fragment is gated on AnnualCost > 0 (mirrors
+            # 256-ExoOnlyDowngrade's $annualCostNote/$suitePriceLabel -gt-0 gate); the
+            # access-control-review advice is true either way and stays in both branches.
+            $admSpendClause = if ($ctx.AnnualCost -gt 0) { " This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls." } else { " This is an opportunity to tighten access controls." }
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'DORMANT_ADMIN'
             $rec2.Category   = 'Dormant Admin Review'
-            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Consider removing the admin role or reassigning the license.$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
+            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote$admSpendClause Consider removing the admin role or reassigning the license.$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
             $rec2.Tier       = 1

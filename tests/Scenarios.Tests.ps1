@@ -23834,7 +23834,10 @@ Describe 'v0.9.71 -- sentence-boundary periods before appended evidence notes (r
         $results = Invoke-Scenarios -Scenarios @($script:sbp040) -Context $ctx -TenantContext $script:sbpTenant
         $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '\. Note: the last-sign-in date comes from'
+        # Task C5 (2026-07-25) reworded this note's content (dropped the irrelevant
+        # April-2020 absent-date clause -- see the "Task C5" Describe block) but the
+        # boundary property this test pins (a period precedes "Note:") is unchanged.
+        $rec.Text | Should -Match '\. Note: the last-sign-in date is stored'
         $rec.Text | Should -Not -Match '\.\.'
     }
 
@@ -24991,6 +24994,130 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $rec.Text | Should -Match 'Annual cost: .+\.$'
             $rec.Text | Should -Not -Match '\.\.'
             $rec.Savings | Should -Be 0
+        }
+    }
+}
+
+# ------------------------------------------------------------
+# Task C5 (2026-07-25): two independent 040-Dormant text fixes (plan items 3, 12).
+#
+# (1) $retentionNote -- the note explaining why a last-sign-in date older than a
+# year is still trustworthy -- only fires when the base DORMANT branch already
+# has a REAL recorded $daysSinceSignIn (it is gated on `[int]$daysSinceSignIn
+# -gt 365`, i.e. a date exists and is old). Its trailing clause about
+# signInActivity "only reflecting sign-in attempts recorded since April 2020"
+# disambiguates an ABSENT date (030-NeverSignedIn's actual use case for that
+# fact) -- irrelevant when the reader already holds a concrete date in hand.
+# Verified 18/18 on the reference run per the task brief. Reworded to state
+# only what is relevant here: the property lives on the account object, not
+# the short-retention sign-in log, so an old date is still accurate.
+#
+# (2) DORMANT_ADMIN's spend sentence unconditionally rendered "unused license
+# spend (EUR0,00/yr)" for an admin whose SKUs are all free (AnnualCost 0) -- a
+# false EUR 0,00 claim (repo convention: OMIT a figure that cannot be computed,
+# never render a zero -- see 256-ExoOnlyDowngrade's $annualCostNote/
+# $suitePriceLabel, both gated `-gt 0`). The money-specific fragment is now
+# gated on AnnualCost > 0; the access-control-review advice, which is true
+# regardless of cost, is kept either way so "reassigning the license" still
+# reads sensibly for a free-SKU admin.
+# ------------------------------------------------------------
+Describe 'Task C5 -- 040-Dormant retention note drops the irrelevant April-2020 clause; DORMANT_ADMIN never claims a false EUR0,00 spend' {
+    BeforeAll {
+        $script:c5s040   = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:c5Tenant = New-TestTenantContext
+    }
+
+    Context 'Retention-provenance note ($retentionNote, base DORMANT rec, >365 days)' {
+        function script:New-C5BaseDormantCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.IsRoomOrEquipment = $false
+            $ctx.IsSharedMailbox = $false
+            $ctx.IsAdmin = $false
+            $ctx.DaysSinceSignIn = 400
+            $ctx.AnnualCost = 400
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 20   # <=100, avoids SHARED_MBX_CANDIDATE shape
+            $ctx.MailboxSizeMB = 50                       # <=100, avoids SHARED_MBX_CANDIDATE shape
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2026-07-01'
+            $ctx.NiSignatureVerdict = 'UserDevice'   # avoids the AUTOMATION_ACCOUNT NI-recency sub-tag
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 20 events, 6 distinct applications, 80% from a registered device. This pattern is consistent with a user's enrolled device or apps refreshing tokens, not unattended automation."
+            return $ctx
+        }
+
+        It 'a) >365 days: names the real provenance and drops the irrelevant April-2020 clause, money unchanged' {
+            $ctx = New-C5BaseDormantCtx
+            $results = Invoke-Scenarios -Scenarios @($script:c5s040) -Context $ctx -TenantContext $script:c5Tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'stored on the account itself'
+            $rec.Text | Should -Not -Match 'April 2020'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings    | Should -Be 400
+            $rec.Tier       | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'control: <=365 days does not fire the retention note at all' {
+            $ctx = New-C5BaseDormantCtx
+            $ctx.DaysSinceSignIn = 200
+            $results = Invoke-Scenarios -Scenarios @($script:c5s040) -Context $ctx -TenantContext $script:c5Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'stored on the account itself'
+            $rec.Text | Should -Not -Match 'April 2020'
+        }
+    }
+
+    Context 'DORMANT_ADMIN spend clause -- no false EUR0,00 on a free-SKU admin' {
+        function script:New-C5DormantAdminCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 120
+            $ctx.IsAdmin = $true
+            $ctx.AdminRolesDisplay = 'Global Administrator'
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $false
+            return $ctx
+        }
+
+        It 'b) AnnualCost 0: drops the spend claim, keeps the access-control-review advice, money/tier/confidence unchanged' {
+            $ctx = New-C5DormantAdminCtx
+            $ctx.AnnualCost = 0
+            $results = Invoke-Scenarios -Scenarios @($script:c5s040) -Context $ctx -TenantContext $script:c5Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'unused license spend'
+            $rec.Text | Should -Match 'tighten access controls'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings    | Should -Be 0
+            $rec.Tier       | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'c) AnnualCost > 0: still states the real unused-spend figure' {
+            $ctx = New-C5DormantAdminCtx
+            $ctx.AnnualCost = 300
+            $results = Invoke-Scenarios -Scenarios @($script:c5s040) -Context $ctx -TenantContext $script:c5Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'unused license spend \('
+            $expectedAnnual = ([decimal]300).ToString('N2')
+            $rec.Text | Should -Match ([regex]::Escape("$([char]0x20AC)$expectedAnnual/yr"))
+            $rec.Text | Should -Match 'tighten access controls'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings    | Should -Be 300
+            $rec.Tier       | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
         }
     }
 }
