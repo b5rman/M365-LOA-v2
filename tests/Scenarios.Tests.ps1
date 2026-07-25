@@ -21005,6 +21005,16 @@ Describe 'RC6 -- 025-NonHumanPremium whole-account savings disclosure (ord 12)' 
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'assumes' -Because 'the savings figure covers the WHOLE account, not just the named premium suite'
         $rec.Text | Should -Match 'Copilot'
+        # Task C11 (renderer join sweep): the "Potential savings: EUR.../yr" sentence
+        # directly preceded $otherSkuNote with no terminator, so the renderer's splitter
+        # (`([.!?])\s+(?=[A-Z0-9])`) could never break before "This figure assumes...",
+        # merging both sentences into one run-on bullet -- same bug class as the 090/C1 fix.
+        $exo2Price = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
+        $expectedSavings = [math]::Round(($ctx.MonthlyCost - $exo2Price) * 12, 2)
+        $rec.Text | Should -Match '/yr\.\s+This figure assumes' -Because 'the savings sentence must terminate before the appended disclosure sentence'
+        $rec.Savings | Should -Be $expectedSavings
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'High'
     }
 
     It 'No disclosure clause when the premium suite is the only priced SKU (byte-identical common case)' {
