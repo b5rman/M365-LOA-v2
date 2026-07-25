@@ -103,7 +103,15 @@
             $teamsDesktopNote = if ($ctx.TeamsUsesDesktop -and $isNoTeams) {
                 " Note: the target Business Basic SKU does NOT include Teams -- verify this user's Teams desktop usage is accounted for (e.g. a separate Teams license) before downgrading."
             } elseif ($ctx.TeamsUsesDesktop) {
-                " The Teams desktop client is unaffected by this downgrade -- Microsoft 365 Business Basic still includes it."
+                # Task C9 fix wave 1 (FIX 2): resolved via Resolve-SkuFriendlyName -- $basicSku
+                # is already in scope on this branch and is resolved dynamically two sentences
+                # later in this same rec.Text ("A downgrade to $(Resolve-SkuFriendlyName
+                # $basicSku)..."); the prior hardcoded literal named the same product two
+                # different ways in one card, exactly the naming-drift class this repo's
+                # resolver-only rule exists to prevent (WIN_DEF_ATP/MDATP_XPLAT P1/P2 swap
+                # precedent). Text is byte-identical today -- Resolve-SkuFriendlyName
+                # 'O365_BUSINESS_ESSENTIALS' already returns "Microsoft 365 Business Basic".
+                " The Teams desktop client is unaffected by this downgrade -- $(Resolve-SkuFriendlyName $basicSku) still includes it."
             } else { "" }
 
             # Price-guard (repo convention 106/232/026): the EEA no-Teams Standard variants have

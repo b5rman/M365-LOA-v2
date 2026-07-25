@@ -177,7 +177,13 @@
                 $cpcSkuName = ($ctx.SkuList | Where-Object { $_ -match '^(CPC_E_|Windows_365_E_)' } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
-                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a Cloud PC Enterprise license ($cpcSkuName) -- F3 technically meets Windows 365's licensing prerequisites (Windows Enterprise, Intune, and Entra ID P1 are included), but E3 avoids F3's 2 GB storage caps and frontline-eligibility terms that a Cloud PC user would likely exceed. M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) may be a better fit. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
+                # Task C9 fix wave 1 (FIX 1 re-sweep): "but E3 avoids..." was a bare
+                # abbreviation with no full-name antecedent -- $currentSuiteName above names
+                # the CURRENT suite (which this scenario also pipelines as E5/SPB, not
+                # necessarily E3), so it does not introduce the upgrade TARGET. "M365 E3"
+                # one clause later was the first real identification. Minimal fix: reuse the
+                # same "M365 E3" wording already established at its next mention.
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a Cloud PC Enterprise license ($cpcSkuName) -- F3 technically meets Windows 365's licensing prerequisites (Windows Enterprise, Intune, and Entra ID P1 are included), but M365 E3 avoids F3's 2 GB storage caps and frontline-eligibility terms that a Cloud PC user would likely exceed. M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) may be a better fit. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
                 $rec.Savings = $e3Save; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 return $rec
             }

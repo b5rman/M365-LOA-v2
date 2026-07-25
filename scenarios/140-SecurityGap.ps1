@@ -58,7 +58,18 @@
                 # verb regardless of how many SKUs were joined ("Basic; Standard includes no
                 # ..."). $bizSku now carries its own verb, agreeing with the actual count.
                 $bizNames = @($ctx.SkuList | Where-Object { $_ -in $businessNoSecurity } | ForEach-Object { Resolve-SkuFriendlyName $_ })
-                $bizSku = if ($bizNames.Count -gt 1) { "$($bizNames -join ' and ') include" } else { "$($bizNames -join '') includes" }
+                # Task C9 fix wave 1 (FIX 3): natural-English join for any count -- plain
+                # "-join ' and '" renders "A and B and C" for 3+ SKUs. Not currently reachable
+                # (the matched SKU family is effectively mutually exclusive per tenant
+                # edition), but trivially wrong if that ever changes. 1- and 2-item output
+                # stays byte-identical (a 1-item array joined with any separator collapses to
+                # the single element regardless of separator -- existing tests pin both).
+                $bizJoined = if ($bizNames.Count -le 2) {
+                    $bizNames -join ' and '
+                } else {
+                    "$($bizNames[0..($bizNames.Count - 2)] -join ', ') and $($bizNames[-1])"
+                }
+                $bizSku = if ($bizNames.Count -gt 1) { "$bizJoined include" } else { "$bizJoined includes" }
                 # Defender Suite for Business is an add-on to Microsoft 365 Business Premium ONLY.
                 # Recommending it for Business Basic/Standard users is misleading -- those users
                 # must first upgrade to Business Premium. List standalone Defender for Business

@@ -43,6 +43,26 @@ BeforeAll {
         $ctx.DaysSinceSignIn = 10
         return $ctx
     }
+
+    # Task C9 fix wave 1 -- shared assertion helper for the "full product name must precede
+    # any bare abbreviation of the same product" first-mention rule. $FullName must end with
+    # $Abbreviation (e.g. FullName='Office 365 E1', Abbreviation='E1') -- an "E1" match that is
+    # immediately preceded by the full name's own prefix ("Office 365 ") is treated as PART of
+    # the full-name occurrence, not a bare mention; every other standalone match of
+    # \b$Abbreviation\b must occur at or after the full name's first appearance in $Text.
+    function script:Assert-FullNameBeforeAbbreviation {
+        param([string]$Text, [string]$FullName, [string]$Abbreviation)
+        $fullNameIndex = $Text.IndexOf($FullName)
+        $fullNameIndex | Should -BeGreaterThan -1 -Because "the full product name '$FullName' must appear somewhere in the text"
+        $prefixLen = $FullName.Length - $Abbreviation.Length
+        $prefix = $FullName.Substring(0, $prefixLen)
+        foreach ($m in [regex]::Matches($Text, "\b$([regex]::Escape($Abbreviation))\b")) {
+            $isPartOfFullName = ($m.Index -ge $prefixLen) -and ($Text.Substring($m.Index - $prefixLen, $prefixLen) -eq $prefix)
+            if (-not $isPartOfFullName) {
+                $m.Index | Should -BeGreaterOrEqual $fullNameIndex -Because "a bare '$Abbreviation' at index $($m.Index) must not precede the full name '$FullName' (first at index $fullNameIndex)"
+            }
+        }
+    }
 }
 
 Describe 'Scenario contract compliance' {
@@ -2115,6 +2135,31 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline' {
         $rec.Text | Should -Match 'frontline-eligibility terms'
     }
 
+    # Task C9 fix wave 1 (FIX 1 re-sweep): the current suite named at the start of this rec
+    # ($currentSuiteName) is not necessarily E3 -- this scenario also pipelines E5/SPB
+    # holders -- so the bare "E3" naming the CPC upgrade target had no full-name antecedent
+    # anywhere in the text until "M365 E3" appeared one sentence later.
+    It 'Task C9 fix wave 1 (FIX 1 re-sweep): GUARD3 names the full product before the bare "E3" abbreviation' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $false
+        $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+        $ctx.HasCpcEnterprise = $true
+        $ctx.SkuList = @('SPE_E5', 'CPC_E_4_16')
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape('M365 E3 avoids'))
+        Assert-FullNameBeforeAbbreviation -Text $rec.Text -FullName 'M365 E3' -Abbreviation 'E3'
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
     It 'Batch 4b FRONTLINE_RESCUE: rec text carries the verify-archive-size-under-50GB caveat' {
         $ctx = New-BaseUserContext
         $ctx.HasAnyActivity = $true
@@ -3405,6 +3450,30 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $secGap.Text | Should -Not -Match '; Microsoft 365 Business Standard includes'
     }
 
+    It 'Task C9 fix wave 1 (FIX 3): natural-English list join for three or more held no-security SKUs (Oxford comma before "and", not "A and B and C")' {
+        # -join ' and ' rendered "A and B and C" for 3+ SKUs before this fix -- not currently
+        # reachable in production (the matched SKU family is effectively mutually exclusive
+        # per tenant edition), but the real tenant.SkuData.BusinessNoSecurity list carries
+        # three distinct-friendly-name SKUs (O365_BUSINESS_ESSENTIALS -> Microsoft 365
+        # Business Basic, O365_BUSINESS_PREMIUM -> Microsoft 365 Business Standard,
+        # O365_BUSINESS -> Microsoft 365 Apps for Business), so this fixture forces the
+        # branch without inventing data.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS_PREMIUM', 'O365_BUSINESS')
+        $ctx.Capabilities = @{
+            MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+            MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario140) -Context $ctx -TenantContext $script:tenant
+        $secGap = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $secGap | Should -Not -BeNullOrEmpty
+        $secGap.Tier | Should -Be 3
+        $secGap.Confidence | Should -Be 'Review'
+        $secGap.Savings | Should -Be 0
+        $secGap.Text | Should -Match ([regex]::Escape('Microsoft 365 Business Basic, Microsoft 365 Business Standard and Microsoft 365 Apps for Business include no'))
+        $secGap.Text | Should -Not -Match 'Business Basic and Microsoft 365 Business Standard and Microsoft 365 Apps for Business'
+    }
+
     It 'Does not fire when Capabilities is null' {
         $ctx = New-BaseUserContext
         $ctx.Capabilities = $null
@@ -3791,6 +3860,20 @@ Describe 'RC6 -- 145-BusinessDowngrade "(no desktop)" scoped to Office apps only
         # the full "Microsoft 365 Business Basic" name is introduced later in the same rec
         # (the "A downgrade to ..." sentence), so the bare abbreviation must not appear first.
         $rec.Text | Should -Match ([regex]::Escape('Microsoft 365 Business Basic still includes it.'))
+    }
+
+    # Task C9 fix wave 1 (FIX 2): the item-14 fix above hardcoded the literal "Microsoft 365
+    # Business Basic" even though $basicSku ('O365_BUSINESS_ESSENTIALS' on this branch) is
+    # already in scope and is resolved dynamically two sentences later in this SAME rec.Text
+    # via Resolve-SkuFriendlyName -- naming the same product two different ways in one card
+    # is exactly what the repo's resolver-only naming rule exists to prevent. Source-invariant
+    # (the rendered text is byte-identical either way, since Resolve-SkuFriendlyName
+    # 'O365_BUSINESS_ESSENTIALS' already returns exactly "Microsoft 365 Business Basic" --
+    # only reading the source proves which one is actually happening).
+    It 'Task C9 fix wave 1 (FIX 2): the Teams-desktop-unaffected note resolves Business Basic via Resolve-SkuFriendlyName, not a hardcoded literal (source-invariant)' {
+        $source = Get-Content -Path "$PSScriptRoot\..\scenarios\145-BusinessDowngrade.ps1" -Raw
+        $source | Should -Match ([regex]::Escape('$(Resolve-SkuFriendlyName $basicSku) still includes it.'))
+        $source | Should -Not -Match ([regex]::Escape('Microsoft 365 Business Basic still includes it.'))
     }
 
     It 'Priced path: no Teams-desktop note when the user does not use Teams desktop either' {
@@ -6683,8 +6766,28 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite' {
         $frank = $results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }
         $frank | Should -Not -BeNullOrEmpty
         $frank.Text | Should -Match 'Excluding'
-        $frank.Text | Should -Match 'not included in E3'
+        # Task C9 fix wave 1 (FIX 1 re-sweep) SANCTIONED REBASELINE: "not included in E3" was
+        # a bare-abbreviation first mention -- this exclusion clause is the FIRST place "E3"
+        # appears in the text, before "M365 E3" is introduced one clause later. Now reads
+        # "not included in M365 E3", matching the file's own established "M365 E3" naming
+        # convention (same sentence, unchanged otherwise).
+        $frank.Text | Should -Match 'not included in M365 E3'
         $frank.Text | Should -Match 'remain as separate add-on cost'
+    }
+
+    # Task C9 fix wave 1 (FIX 1 re-sweep): general ordering guarantee alongside the
+    # sanctioned rebaseline above.
+    It 'Task C9 fix wave 1 (FIX 1 re-sweep): names the full product before the bare "E3" abbreviation when uncovered add-ons are excluded' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_F1', 'AAD_PREMIUM', 'THREAT_INTELLIGENCE')
+        $ctx.MonthlyCost = 45; $ctx.AnnualCost = 540  # 45 - 4.30 = 40.70 >= E3 (34.90)
+        $results = Invoke-Scenarios -Scenarios @($script:scenario195) -Context $ctx -TenantContext $script:tenant
+        $frank = $results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }
+        $frank | Should -Not -BeNullOrEmpty
+        Assert-FullNameBeforeAbbreviation -Text $frank.Text -FullName 'M365 E3' -Abbreviation 'E3'
+        $frank.Tier | Should -Be 2
+        $frank.Confidence | Should -Be 'Medium'
+        $frank.Savings | Should -Be 0
     }
 
     It 'Fires FRANKENSTEIN_BUNDLE when Business Basic + Apps for Business exceeds Business Standard' {
@@ -7509,6 +7612,25 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
             $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
             $rec.Confidence | Should -Be 'Medium'
             $rec.Text | Should -Match 'mailbox is'
+        }
+
+        # Task C9 fix wave 1 (FIX 1): the earlier "item 14" sweep fixed this exact class of
+        # bug on 190-Arbitrage's twin branch and on 255's own unmeasured-mailbox branch, but
+        # missed this branch -- its grep for the literal "50 GB limit" didn't match this
+        # branch's "50 GB E1 limit" phrasing (the abbreviation sits INSIDE the searched
+        # substring, so the bare mention preceded any full-name mention in the rendered text).
+        It 'Task C9 fix wave 1 (FIX 1): the measured in-range mailbox clause names the full product before the bare abbreviation' {
+            $ctx = New-E3E1Ctx
+            $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty -Because 'E3_TO_E1 must actually fire for the wording assertion below to mean anything'
+            $rec.Text | Should -Match ([regex]::Escape("under Office 365 E1's 50 GB limit"))
+            $rec.Text | Should -Not -Match '50 GB E1 limit' -Because 'the historical bug named the bare abbreviation before any full name existed in the text'
+            Assert-FullNameBeforeAbbreviation -Text $rec.Text -FullName 'Office 365 E1' -Abbreviation 'E1'
+            # Money/tier/confidence are unaffected by this text-only fix.
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Savings | Should -BeGreaterThan 0
         }
     }
 

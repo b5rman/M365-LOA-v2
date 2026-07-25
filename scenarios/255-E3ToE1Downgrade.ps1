@@ -105,16 +105,26 @@
         # identical NOTE.
         $netAnnualSave = [math]::Max([decimal]0, [math]::Round(($delta - $compAddon) * 12, 2))
 
+        # Task C9 fix wave 1 (FIX 1): $e1Name resolves the E1 target's friendly name via
+        # Resolve-SkuFriendlyName (never a hardcoded literal, mirroring FIX 2's principle) --
+        # hoisted here (was previously assigned much further down, just above the Copilot
+        # note) so the measured-mailbox branch of $mbxNote below can introduce "Office 365
+        # E1" by full name before the bare "E1" abbreviation, matching the unmeasured-
+        # mailbox sibling branch's existing style ("under Office 365 E1's 50 GB quota") --
+        # the one first-mention violation the earlier item-14 sweep missed, since its grep
+        # for the literal "50 GB limit" didn't match this branch's "50 GB E1 limit" order.
+        $e1Name = Resolve-SkuFriendlyName 'STANDARDPACK'
+
         # RC2 (finding #82): a null MailboxSizeMB passes the line-22 gate silently (it only
         # blocks when the value IS known and >= 50000), so the rec previously fired at full
         # confidence/savings while simply omitting the mailbox clause -- an unmeasured size
         # rendered as if E1's 50 GB fit had been confirmed.
         $mailboxSizeUnknown = ($null -eq $ctx.MailboxSizeMB)
         $mbxNote = if ($mailboxSizeUnknown) {
-            " -- mailbox size could not be measured; verify it is under Office 365 E1's 50 GB quota before downgrading"
+            " -- mailbox size could not be measured; verify it is under $e1Name's 50 GB quota before downgrading"
         } else {
             $mbD = if ($ctx.MailboxSizeMB -ge 1024) { "$([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([math]::Round($ctx.MailboxSizeMB, 0)) MB" }
-            ", mailbox is $mbD (under 50 GB E1 limit)"
+            ", mailbox is $mbD (under $e1Name's 50 GB limit)"
         }
 
         # Activity volume context
@@ -155,8 +165,8 @@
         # to whether $userE3 itself carried TEAMS1) so this call site cannot silently
         # go stale if a future SkuData edit ever dropped TEAMS1 from STANDARDPACK, and
         # so all three Get-CopilotCoHeldNote call sites share one derivation instead of
-        # three independent (two previously buggy) copies.
-        $e1Name = Resolve-SkuFriendlyName 'STANDARDPACK'
+        # three independent (two previously buggy) copies. ($e1Name itself is now resolved
+        # earlier, next to $mbxNote -- see the fix wave 1 comment there.)
         $e1KeepsTeams = Get-TeamsContinuityForSwap -SkuList $ctx.SkuList -ReplacedSku $userE3 -TargetSku 'STANDARDPACK' -SkuData $tenant.SkuData -RequireSourceHadTeams
         $copilotNote255 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku 'STANDARDPACK' -TargetName $e1Name -TargetKeepsTeams $e1KeepsTeams -SkuData $tenant.SkuData
 
