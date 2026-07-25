@@ -1331,6 +1331,49 @@ Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for T
             $result.Demote | Should -BeTrue
         }
     }
+
+    # Fix wave 2 (2026-07-25): formatRecBody (M365-Heatmap.ps1 / M365-RemediationPlan.ps1
+    # KEEP-IN-SYNC twin) classifies a split SENTENCE as a NOTE/CAUTION/IMPORTANT callout
+    # only when THAT sentence itself carries the token, and callouts always render AFTER
+    # every plain bullet regardless of source order (deliberate, unchanged by this fix).
+    # Both Suffix strings used to span more than one sentence -- only the token-carrying
+    # first sentence became the callout, and every later sentence ("If either applies...",
+    # "Removing the license starts...", "Resolve the hold question...") lost the token and
+    # rendered as a dangling continuation bullet ABOVE its own callout. Fixed by removing
+    # the internal `[.!?]\s+[A-Z0-9]` boundary from each Suffix so it renders as ONE
+    # self-contained callout.
+    Context 'Fix wave 2 -- Suffix renders as one self-contained callout (dangling-reference fix)' {
+        It 'The CAUTION suffix has no internal sentence boundary' {
+            $ctx = @{ IsLitigationHold = $true }
+            $tenant = @{ ExoConnected = $true }
+            $suffix = (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix
+            $suffix | Should -Not -Match '[.!?]\s+[A-Z0-9]'
+        }
+        It 'The CAUTION suffix keeps every fact: litigation hold, 30-day grace period, permanent deletion, Inactive Mailbox conversion on a qualifying plan, resolve the hold question' {
+            $ctx = @{ IsLitigationHold = $true }
+            $tenant = @{ ExoConnected = $true }
+            $suffix = (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix
+            $suffix | Should -Match 'this mailbox is on litigation hold'
+            $suffix | Should -Match '30-day grace period'
+            $suffix | Should -Match 'permanent deletion'
+            $suffix | Should -Match 'Inactive Mailbox conversion on a qualifying plan'
+            $suffix | Should -Match 'resolve the hold question before reclaiming'
+        }
+        It 'The unverified-EXO NOTE suffix has no internal sentence boundary' {
+            $ctx = @{ IsLitigationHold = $false; MailboxSizeMB = 500 }
+            $tenant = @{ ExoConnected = $false }
+            $suffix = (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix
+            $suffix | Should -Not -Match '[.!?]\s+[A-Z0-9]'
+        }
+        It 'The unverified-EXO NOTE suffix keeps every fact: not collected, litigation hold status, confirm no hold applies' {
+            $ctx = @{ IsLitigationHold = $false; MailboxSizeMB = 500 }
+            $tenant = @{ ExoConnected = $false }
+            $suffix = (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix
+            $suffix | Should -Match 'Exchange Online data was not collected during this run'
+            $suffix | Should -Match 'litigation hold status could not be verified for this account'
+            $suffix | Should -Match 'confirm no hold applies before removing the license'
+        }
+    }
 }
 
 Describe 'Test-HasMailboxEvidence (adversarial review item 3 -- Graph-sourced mailbox-evidence gate)' {

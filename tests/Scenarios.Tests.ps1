@@ -22989,10 +22989,16 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'OneDrive has data \(5(\.0)? GB\)'
             $rec.Text | Should -Match 'mailbox is preserved by conversion'
             $rec.Text | Should -Not -Match 'mailbox: \d'   # the mailbox-GB phrasing must not appear
-            # Fix wave 1: the hold/conversion clause is its own leading sentence; the
-            # action+fragment sentence follows and the fragment itself stays unbroken.
-            $rec.Text | Should -Match 'OneDrive has data \(5(\.0)? GB\)\. Back up or migrate this content before removing the license; an unlicensed OneDrive'
+            # Fix wave 2: the hold/conversion clause and the action+fragment sentence are now
+            # ONE self-contained callout (joined via "--", not a period) -- the withdrawn
+            # 2-sentence shape let the second sentence ("Back up ... eventually deleted.")
+            # render as a dangling bullet ABOVE its own IMPORTANT callout (formatRecBody only
+            # tags the token-carrying sentence; callouts always render last).
+            $rec.Text | Should -Match 'OneDrive has data \(5(\.0)? GB\) -- back up or migrate this content before removing the license; an unlicensed OneDrive'
             $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
+            $importantIdx = $rec.Text.IndexOf('IMPORTANT:')
+            $importantIdx | Should -BeGreaterThan -1
+            $rec.Text.Substring($importantIdx) | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'the IMPORTANT note must render as one self-contained callout, not a callout plus a dangling continuation bullet'
             # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
             $rec.Savings    | Should -Be $ctx.AnnualCost
             $rec.Tier       | Should -Be 1
@@ -23051,10 +23057,16 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'Litigation Hold protects the mailbox but not OneDrive'
             $rec.Text | Should -Match 'back(ing)? up'
             $rec.Text | Should -Match 'OneDrive.*5(\.0)? GB'
-            # Fix wave 1: the hold clause is its own leading sentence; the action+fragment
-            # sentence follows and the fragment itself stays unbroken.
-            $rec.Text | Should -Match 'OneDrive has data \(5(\.0)? GB\)\. Back up or migrate this content; an unlicensed OneDrive'
+            # Fix wave 2: the hold clause and the action+fragment sentence are now ONE
+            # self-contained callout (joined via "--", not a period) -- the withdrawn
+            # 2-sentence shape let the second sentence ("Back up ... eventually deleted.")
+            # render as a dangling bullet ABOVE its own IMPORTANT callout (formatRecBody only
+            # tags the token-carrying sentence; callouts always render last).
+            $rec.Text | Should -Match 'OneDrive has data \(5(\.0)? GB\) -- back up or migrate this content; an unlicensed OneDrive'
             $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
+            $importantIdx = $rec.Text.IndexOf('IMPORTANT:')
+            $importantIdx | Should -BeGreaterThan -1
+            $rec.Text.Substring($importantIdx) | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'the IMPORTANT note must render as one self-contained callout, not a callout plus a dangling continuation bullet'
             # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
             $rec.Savings    | Should -Be $ctx.AnnualCost
             $rec.Tier       | Should -Be 1
@@ -23898,5 +23910,138 @@ Describe 'v0.9.71 -- sentence-boundary periods before appended evidence notes (r
         $rec.Text | Should -Match 'The user already holds'
         $rec.Text | Should -Match '\. The user already holds'
         $rec.Text | Should -Not -Match '\.\.'
+    }
+}
+
+# ------------------------------------------------------------
+# Fix wave 2 (2026-07-25): formatRecBody (M365-Heatmap.ps1 / M365-RemediationPlan.ps1
+# KEEP-IN-SYNC twin) classifies a split SENTENCE as a NOTE/CAUTION/IMPORTANT callout only
+# when that individual sentence itself carries the token, and callouts always render AFTER
+# every plain bullet regardless of source order (deliberate, unchanged by this fix). Both
+# 256-ExoOnlyDowngrade's exoUnverifiedNote (3 wording variants -- only 1 of the 3 was
+# reachable by the single-line-assignment detector; the other 2 live inside a multi-line
+# ternary) and 275-StandaloneExoShelfware's exoUnverifiedNote spanned more than one
+# sentence, so every sentence after the first ("If either applies...", "Confirm neither
+# applies...") lost the NOTE: token and rendered as a dangling continuation bullet ABOVE
+# its own callout. Fixed by removing the internal `[.!?]\s+[A-Z0-9]` boundary from each
+# note so it renders as ONE self-contained callout; the two Get-HoldDisclosure sites (030/
+# 040/050/155/205's shared CAUTION/NOTE) are pinned directly in Helpers.Tests.ps1's
+# 'Get-HoldDisclosure' Describe -- 'Fix wave 2' Context, and the 010/040
+# IMPORTANT-note sites are pinned in their own pre-existing Describes above (rebaselined
+# in this same wave).
+# ------------------------------------------------------------
+Describe 'Fix wave 2 -- callout notes render as one self-contained callout (dangling-reference fix)' {
+    BeforeAll {
+        $script:fw2SplitRe = '[.!?]\s+[A-Z0-9]'
+    }
+
+    Context '256-ExoOnlyDowngrade: exoUnverifiedNote (3 wording variants, EXO not connected)' {
+        BeforeAll {
+            $script:fw2r256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        }
+        function script:New-Fw2T6Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.MailboxSizeMB = 1000
+            return $ctx
+        }
+
+        It 'Both-figures variant (confident branch, Plan 2 priced): no internal boundary, keeps both figures' {
+            # This is the ONE variant (line 292 of the source) the detector could reach --
+            # a single-line double-quoted assignment.
+            $ctx = New-Fw2T6Ctx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:fw2r256) -Context $ctx -TenantContext $tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $idx = $r[0].Text.IndexOf(' -- NOTE:')
+            $idx | Should -BeGreaterThan -1
+            $noteFragment = $r[0].Text.Substring($idx)
+            $noteFragment | Should -Not -Match $script:fw2SplitRe
+            $noteFragment | Should -Match 'Exchange Online data was not collected this run'
+            $noteFragment | Should -Match 'the correct downgrade target is Exchange Online Plan 2 instead'
+            $noteFragment | Should -Match 'rather than'
+            $noteFragment | Should -Match 'verify before acting'
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Not-worthwhile variant (confident branch, Plan 2 delta <= 0): no internal boundary, no invented delta' {
+            # Source line 300 -- NOT reachable by the detector (no "=" on that physical line;
+            # it's a bare string literal inside a multi-line ternary's else-branch).
+            $originalPlan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            try {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+                $ctx = New-Fw2T6Ctx
+                $tenant = New-TestTenantContext
+                $tenant.ExoConnected = $false
+                $results = Invoke-Scenarios -Scenarios @($script:fw2r256) -Context $ctx -TenantContext $tenant
+                $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+                $r.Count | Should -Be 1
+                $idx = $r[0].Text.IndexOf(' -- NOTE:')
+                $idx | Should -BeGreaterThan -1
+                $noteFragment = $r[0].Text.Substring($idx)
+                $noteFragment | Should -Not -Match $script:fw2SplitRe
+                $noteFragment | Should -Match 'may not be worthwhile at this price difference'
+                $r[0].Confidence | Should -Be 'Review'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $originalPlan2Price
+            }
+        }
+
+        It 'Price-guard variant (confident branch, Plan 2 unpriced): no internal boundary, no invented delta' {
+            # Source line 298 -- NOT reachable by the detector (same multi-line-ternary gap).
+            $originalPlan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            try {
+                $script:minimalSkuData.MonthlyPrices.Remove('EXCHANGEENTERPRISE')
+                $ctx = New-Fw2T6Ctx
+                $tenant = New-TestTenantContext
+                $tenant.ExoConnected = $false
+                $results = Invoke-Scenarios -Scenarios @($script:fw2r256) -Context $ctx -TenantContext $tenant
+                $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+                $r.Count | Should -Be 1
+                $idx = $r[0].Text.IndexOf(' -- NOTE:')
+                $idx | Should -BeGreaterThan -1
+                $noteFragment = $r[0].Text.Substring($idx)
+                $noteFragment | Should -Not -Match $script:fw2SplitRe
+                $noteFragment | Should -Match 'a Plan 2 savings figure is unavailable because it is not in the current price list'
+                $noteFragment | Should -Not -Match '\d[.,]\d\d\s+rather than' -Because 'no invented delta may be cited when the Plan 2 price is unavailable'
+                $r[0].Confidence | Should -Be 'Review'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $originalPlan2Price
+            }
+        }
+    }
+
+    Context '275-StandaloneExoShelfware: exoUnverifiedNote (EXO not connected)' {
+        BeforeAll {
+            $script:fw2r275 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        }
+        It 'No internal boundary, keeps both facts (not collected, confirm neither applies)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.EmailTotal = 0
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:fw2r275) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+            $rec | Should -Not -BeNullOrEmpty
+            # Isolated to the note's own natural end ("...before removing the license.") --
+            # NOT to end-of-string, since $archiveNote/$savingsLine legitimately follow with
+            # their own new sentence(s) and must not be mistaken for a dangling continuation.
+            $m = [regex]::Match($rec.Text, '(?s)( -- NOTE:.*?before removing the license\.)')
+            $m.Success | Should -BeTrue -Because 'the exoUnverifiedNote must be present and end at its own natural boundary'
+            $noteFragment = $m.Groups[1].Value
+            $noteFragment | Should -Not -Match $script:fw2SplitRe
+            $noteFragment | Should -Match 'litigation hold and archive status could not be verified for this mailbox'
+            $noteFragment | Should -Match 'confirm neither applies before removing the license'
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+        }
     }
 }

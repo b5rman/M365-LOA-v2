@@ -2262,13 +2262,13 @@ function Get-HoldDisclosure {
             return @{ Suffix = ""; Demote = $false }
         }
         return @{
-            Suffix = " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account. Confirm no hold applies before removing the license."
+            Suffix = " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account -- confirm no hold applies before removing the license."
             Demote = $true
         }
     }
     if ($Ctx.IsLitigationHold) {
         return @{
-            Suffix = " -- CAUTION: this mailbox is on litigation hold. Removing the license starts Microsoft's 30-day grace period toward permanent deletion; the hold requires the license (or an Inactive Mailbox conversion on a qualifying plan) to be preserved. Resolve the hold question before reclaiming."
+            Suffix = " -- CAUTION: this mailbox is on litigation hold, and removing the license starts Microsoft's 30-day grace period toward permanent deletion; the hold requires the license (or an Inactive Mailbox conversion on a qualifying plan) to be preserved -- resolve the hold question before reclaiming."
             Demote = $true
         }
     }

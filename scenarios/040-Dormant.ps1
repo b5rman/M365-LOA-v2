@@ -114,7 +114,7 @@
         $odConversionNote = ""
         if ($hasOdBackupData) {
             $odGB = [math]::Round($ctx.ODStorageMB / 1024, 1)
-            $odConversionNote = " IMPORTANT: the mailbox is preserved by conversion, but this account's OneDrive has data ($odGB GB). Back up or migrate this content before removing the license; $(Get-UnlicensedOneDriveRetentionFact)."
+            $odConversionNote = " IMPORTANT: the mailbox is preserved by conversion, but this account's OneDrive has data ($odGB GB) -- back up or migrate this content before removing the license; $(Get-UnlicensedOneDriveRetentionFact)."
         }
 
         # run-review item D: both AUTOMATION_ACCOUNT card families share one skeleton

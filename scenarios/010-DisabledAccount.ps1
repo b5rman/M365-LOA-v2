@@ -53,7 +53,7 @@
         $odHoldBackupNote = ""
         if ($hasOdBackupData) {
             $odGB = [math]::Round($ctx.ODStorageMB / 1024, 1)
-            $odHoldBackupNote = " IMPORTANT: Litigation Hold protects the mailbox but not OneDrive -- this account's OneDrive has data ($odGB GB). Back up or migrate this content; $(Get-UnlicensedOneDriveRetentionFact)."
+            $odHoldBackupNote = " IMPORTANT: Litigation Hold protects the mailbox but not OneDrive -- this account's OneDrive has data ($odGB GB) -- back up or migrate this content; $(Get-UnlicensedOneDriveRetentionFact)."
         }
 
         # Litigation hold scenarios
