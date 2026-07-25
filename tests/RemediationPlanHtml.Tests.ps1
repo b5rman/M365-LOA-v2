@@ -939,7 +939,9 @@ Describe 'M365-RemediationPlan.ps1 -- formatRecBody advisory sentences render la
         # Task C6 (2026-07-25) widened this from the original Consider/Review pair to also
         # recognize the report's own "may be a candidate" vocabulary (the 51-card class from
         # run 20260724_215811) -- still a closed set, deliberately not a broad "contains" heuristic.
-        $script:remPlanSource | Should -Match ([regex]::Escape("/^(Consider |Review |The license may be a candidate|The current license may|May be a candidate|Desktop app access may)/"))
+        # Fix wave 1 (2026-07-25) added the seventh alternative for 150's "The Cloud PC license
+        # may be a candidate..." variant.
+        $script:remPlanSource | Should -Match ([regex]::Escape("/^(Consider |Review |The license may be a candidate|The current license may|May be a candidate|Desktop app access may|The Cloud PC license may be a candidate)/"))
         $script:remPlanSource | Should -Match 'advisory'   # the partition comment ships with the code
     }
 
@@ -961,8 +963,8 @@ Describe 'M365-RemediationPlan.ps1 -- Task C6: advisory-lead vocabulary widened 
         $script:isAdvisoryRegexRp = [regex]::new($Matches[1])
     }
 
-    It 'the shipped regex literal is exactly the widened six-alternative vocabulary' {
-        $expected = '/^(Consider |Review |The license may be a candidate|The current license may|May be a candidate|Desktop app access may)/'
+    It 'the shipped regex literal is exactly the widened seven-alternative vocabulary' {
+        $expected = '/^(Consider |Review |The license may be a candidate|The current license may|May be a candidate|Desktop app access may|The Cloud PC license may be a candidate)/'
         $script:remPlanSrcC6 | Should -Match ([regex]::Escape($expected))
     }
 
@@ -973,6 +975,7 @@ Describe 'M365-RemediationPlan.ps1 -- Task C6: advisory-lead vocabulary widened 
         @{ label = '030/040 "May be a candidate for conversion to a shared mailbox..." floats'; s = 'May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).' }
         @{ label = '270 "Desktop app access may be worth reviewing for this user." floats'; s = 'Desktop app access may be worth reviewing for this user.' }
         @{ label = '150 exact-match variant "The license may be a candidate for removal or reassignment." (no "Cloud PC" insert) floats'; s = 'The license may be a candidate for removal or reassignment.' }
+        @{ label = '150 "The Cloud PC license may be a candidate for removal or reassignment." floats (fix wave 1 -- new seventh alternative)'; s = 'The Cloud PC license may be a candidate for removal or reassignment.' }
         @{ label = 'pre-existing "Consider whether..." still recognized (regression guard)'; s = 'Consider whether this mailbox serves a purpose before acting.' }
         @{ label = 'pre-existing "Review whether..." still recognized (regression guard)'; s = 'Review whether the license can be removed to reduce costs.' }
     ) {
@@ -984,7 +987,6 @@ Describe 'M365-RemediationPlan.ps1 -- Task C6: advisory-lead vocabulary widened 
         @{ label = '273 conditional "If this represents the same person..." is a finding/condition, not an advisory lead, does NOT float'; s = 'If this represents the same person (for example a rehire, name change, or a leftover account from a role transition), consolidating to a single account may be worth reviewing.' }
         @{ label = '273 conditional "If the other account is inactive..." same reasoning, does NOT float'; s = 'If the other account is inactive, its license cost may already be flagged separately.' }
         @{ label = '255 "Desktop app access and Plan 2 features may not be needed..." -- different phrase (words inserted before "may"), does NOT float'; s = 'Desktop app access and Plan 2 features may not be needed for this user.' }
-        @{ label = '150 "The Cloud PC license may be a candidate..." -- different phrase ("Cloud PC" inserted before "license"), known scope boundary not covered by this task, does NOT float'; s = 'The Cloud PC license may be a candidate for removal or reassignment.' }
         @{ label = '050 "The current license (X/mo) may be oversized..." -- parenthetical breaks the literal lead, compound sentence already ends on its own advice, does NOT float'; s = 'The current license (X/mo) may be oversized -- consider replacing with Office 365 E1 (Y/mo) for basic web/mobile access.' }
     ) {
         $script:isAdvisoryRegexRp.IsMatch($s) | Should -BeFalse -Because "'$s' is a finding/explanatory sentence, not a suggested-action lead -- wrongly floating it would tear it out of context"

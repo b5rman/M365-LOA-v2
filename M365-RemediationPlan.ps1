@@ -1220,7 +1220,11 @@ function formatRecBody(body) {
   // Conferencing lets participants...", already ends on its own advice) and 273's
   // conditional "If this represents the same person..."/"If the other account is
   // inactive..." -- both stay in place, unmatched by design.
-  var isAdvisory = function(s){ return /^(Consider |Review |The license may be a candidate|The current license may|May be a candidate|Desktop app access may)/.test(s); };
+  // Fix wave 1 (2026-07-25): 150-CloudPcUtilization.ps1's 0-hour branch emits "The Cloud
+  // PC license may be a candidate for removal or reassignment." -- an inserted product
+  // name kept it out of the Task C6 set even though it is the same suggested-action lead
+  // as its sibling variants. Added as a seventh literal alternative (still closed-set).
+  var isAdvisory = function(s){ return /^(Consider |Review |The license may be a candidate|The current license may|May be a candidate|Desktop app access may|The Cloud PC license may be a candidate)/.test(s); };
   var isCallout  = function(s){ return /\b(NOTE|SECURITY|CAUTION|IMPORTANT):/i.test(s); };
   var normals = sentences.filter(function(s){ return !isAdvisory(s) && !isCallout(s); });
   var advice  = sentences.filter(function(s){ return isAdvisory(s) && !isCallout(s); });
