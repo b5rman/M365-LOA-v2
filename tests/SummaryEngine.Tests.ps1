@@ -874,6 +874,77 @@ Describe 'CSV / .txt narrative consistency -- final-review fix wave' {
 }
 
 # ════════════════════════════════════════════════════════════════
+# PR A (2026-07-24): .txt "Other savings" reconciliation line
+# ════════════════════════════════════════════════════════════════
+# Build-ExecutiveSummary emits an OTHER SAVINGS row (PR #27) so Tier 1 + Tier 2 + Other +
+# Pool reconciles exactly to the Estimated Optimization Potential headline -- but the .txt
+# narrative had no equivalent line, so its visible subtotals did not reconcile for a reader
+# auditing the .txt alone. This pins the new .txt line against the CSV's own OTHER SAVINGS
+# amount (same idiom as the "CSV / .txt narrative consistency" block above).
+
+Describe 'Export-OptimizationSummaryText -- Other savings reconciliation line (PR A)' {
+
+    It 'txt "Other savings" line equals the CSV OTHER SAVINGS amount for a Tier-3-primary user with secondary reclaim' {
+        $rows = @(
+            (New-MockUserRow -UPN 'other@c.com' -AnnualCost 150 -Savings 150 -Category 'Compliance Gap' -Tags 'COMPLIANCE_GAP;RISK_CA_COMPLIANCE')
+        )
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'OTHERSAV01'
+        $content = Get-Content $outPath -Raw
+
+        $csvOtherRow = $summary | Where-Object { $_.Category -like 'OTHER SAVINGS*' }
+        $csvOtherRow | Should -Not -BeNullOrEmpty
+        $csvOtherRow.'Annual Amount (EUR)' | Should -Be 150 -Because 'Compliance Gap is neither a Tier-1 nor Tier-2 category, so its whole savings falls to OTHER SAVINGS'
+
+        $content | Should -Match 'Other savings'
+        if ($content -match 'Other savings[^:]*:\s*.(\d+)[.,](\d{2})') {
+            $txtOther = [decimal]"$($Matches[1]).$($Matches[2])"
+        } else {
+            throw "'Other savings' line not found in the expected EUR N,NN format"
+        }
+        $txtOther | Should -Be $csvOtherRow.'Annual Amount (EUR)'
+    }
+
+    It 'txt "Other savings" line does not render when there is nothing to reconcile (clean tenant, no spurious line)' {
+        $rows = @((New-MockUserRow -UPN 'clean@c.com' -Category 'No Findings'))
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'OTHERSAV02'
+        $content = Get-Content $outPath -Raw
+        $content | Should -Not -Match 'Other savings'
+    }
+}
+
+# ════════════════════════════════════════════════════════════════
+# PR A (2026-07-24): honest add-on / frontline-descriptor labels
+# ════════════════════════════════════════════════════════════════
+# The Tier-1 shelfware row's parenthetical named only Visio/Project/PBI Pro, but standalone
+# Audio Conferencing (MCOMEETADV) reclaims have landed in this same row since PR #113 item C
+# -- the old label lied by omission. The Frontline-downgrade descriptor separately overstated
+# the population as strictly "mailbox under 2 GB", when the count also includes blocked and
+# review-only cases.
+
+Describe 'Build-ExecutiveSummary -- Unused Premium Add-Ons label names Audio Conf (PR A)' {
+    It 'Tier 1 shelfware row label reads "(Visio/Project/PBI/Audio Conf)", not the old "(Visio/Project/PBI Pro)"' {
+        $rows = @((New-MockUserRow -UPN 'sw@c.com' -Category 'Shelfware' -Tags 'INACTIVE_ADDON' -Savings 50 -AnnualCost 50))
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $row = $summary | Where-Object { $_.Category -like 'Unused Premium Add-Ons*' }
+        $row | Should -Not -BeNullOrEmpty
+        $row.Category | Should -Be 'Unused Premium Add-Ons (Visio/Project/PBI/Audio Conf)' -Because 'standalone MCOMEETADV reclaims land in this row since PR #113 item C -- the old parenthetical omitted Audio Conf'
+    }
+}
+
+Describe 'Export-OptimizationSummaryText -- Frontline downgrade descriptor no longer overstates the count (PR A)' {
+    It 'E1/Basic -> Frontline F3/F1 descriptor reads the new wording, not the old "mailbox under 2 GB" qualifier' {
+        $rows = @((New-MockUserRow -UPN 'fd@c.com' -Category 'Frontline Downgrade' -Tags 'FRONTLINE_DOWNGRADE' -Savings 40 -AnnualCost 40))
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $outPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'FRONTDESC01'
+        $content = Get-Content $outPath -Raw
+        $content | Should -Match 'E1/Basic -> Frontline F3/F1\s*:\s*\d+\s*<-\s*web/mobile-only E1/Basic holders -- count includes blocked and review-only cases'
+        $content | Should -Not -Match 'E1 or Business Basic, web/mobile only, mailbox under 2 GB'
+    }
+}
+
+# ════════════════════════════════════════════════════════════════
 # Subscription alerts -- no fabricated day counts, no zero-seat noise
 # ════════════════════════════════════════════════════════════════
 

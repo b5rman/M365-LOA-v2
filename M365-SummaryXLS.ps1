@@ -122,7 +122,10 @@ $removeCategories.Add('No Findings') | Out-Null
 
 $tabCategoryMap = [ordered]@{
     'Admin Review'       = @('Admin Review', 'Dormant Admin Review')
-    'Dormant'            = @('Dormant', 'Stale Sign-In')
+    # STALE_SIGNIN removed (PR A 2026-07-24): stale-sign-in users are workload-ACTIVE by
+    # construction (040's hasInteractiveActivity branch) and have their own tab -- listing
+    # them under Dormant misstated 23 active users as dormant on the 20260724 run.
+    'Dormant'            = @('Dormant')
     'Disabled Account'   = @('Disabled Account', 'Disabled Shared Mailbox')
     # 'Shared Mailbox Candidate' included to match ExcelWriter's '^Shared Mailbox' prefix
     # intent -- the rebuild list omitting it silently dropped candidate rows from the tab
@@ -142,7 +145,10 @@ $tabCategoryMap = [ordered]@{
 # the 'All Tags' column (union -- current members never drop out).
 $tabTagMap = @{
     'Admin Review'       = @('ADMIN_REVIEW', 'DORMANT_ADMIN')
-    'Dormant'            = @('DORMANT', 'STALE_SIGNIN')
+    # STALE_SIGNIN removed (PR A 2026-07-24): stale-sign-in users are workload-ACTIVE by
+    # construction (040's hasInteractiveActivity branch) and have their own tab -- listing
+    # them under Dormant misstated 23 active users as dormant on the 20260724 run.
+    'Dormant'            = @('DORMANT')
     'Disabled Account'   = @('DISABLED_ACCOUNT', 'DISABLED_ACCOUNT_REVIEW', 'DISABLED_SHARED_MAILBOX')
     # SHARED_MAILBOX_RETAIN (DR-016/D3, deep-review 2026-07-19 item 4): 020-SharedMailbox's
     # retain-only branches (mailbox size unknown / over 50 GB / active archive -- savings-0

@@ -212,7 +212,11 @@ function Build-ExecutiveSummary {
     # PR #31 Copilot precedent). Never-demoted high-priority rows (Dormant/Disabled/
     # Never Signed In/No Activity/Shared Mailbox/Automation/Non-Human Premium) keep
     # $catCount, where tag- and primary-based counts are identical by construction.
-    & $addRow "Tier 1" "Unused Premium Add-Ons (Visio/Project/PBI Pro)" (& $tagCount @('INACTIVE_ADDON')) (& $catSavings "Shelfware") ""
+    # PR A (2026-07-24): parenthetical widened -- standalone MCOMEETADV (Audio Conferencing)
+    # reclaims have landed under the Shelfware/INACTIVE_ADDON category since PR #113 item C
+    # (095-Shelfware.ps1's dedicated MCOMEETADV branch); the old "PBI Pro" wording lied by
+    # omission for those users.
+    & $addRow "Tier 1" "Unused Premium Add-Ons (Visio/Project/PBI/Audio Conf)" (& $tagCount @('INACTIVE_ADDON')) (& $catSavings "Shelfware") ""
     & $addRow "Tier 1" "Copilot Reclaim (zero usage & zero readiness)" (& $catCount "Copilot Reclaim") (& $catSavings "Copilot Reclaim") ""
     & $addRow "Tier 1" "Copilot At Risk (zero usage, active in M365)" (& $catCount "Copilot At Risk") (& $catSavings "Copilot At Risk") ""
     & $addRow "Tier 1" "Shared Mailbox (no license needed under 50 GB)" (& $catCount "Shared Mailbox") (& $catSavings "Shared Mailbox") ""
@@ -1047,6 +1051,21 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Stale Sign-In (workload activity, no recent SI)   : $staleSignInCount users (hygiene review -- no savings booked under this finding)")
     [void]$sb.AppendLine("    ----------------------------------------")
     [void]$sb.AppendLine("    Tier 2 Subtotal             : $E$($tier2Total.ToString('N2'))/yr  ($tier2Pct%)")
+
+    # PR A (2026-07-24): narrate the exec CSV's OTHER SAVINGS reconciliation row (PR #27)
+    # so the .txt's visible lines + subtotals sum to the Estimated Optimization Potential.
+    # This function has no local $totalSavings (pool-EXCLUDED) equivalent -- unlike
+    # Build-ExecutiveSummary, it derives totals from $SummaryRows via $totalMoneyOnTable
+    # (the CSV's own "Estimated Optimization Potential", pool-INCLUDED). Subtracting this
+    # function's own $unassignedPoolTotal (recomputed the same way, :750-774) recovers the
+    # pool-excluded total, mirroring Build-ExecutiveSummary:339 (totalSavings - (tier1+tier2))
+    # with this function's own local names.
+    $txtTotalSavingsNoPool = [math]::Round($totalMoneyOnTable - $unassignedPoolTotal, 2)
+    $txtOtherSavings = [math]::Round($txtTotalSavingsNoPool - ($tier1Total + $tier2Total), 2)
+    if ($txtOtherSavings -gt 0) {
+        $otherPctTxt = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($txtOtherSavings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
+        [void]$sb.AppendLine("    Other savings (Tier-3/hygiene-primary users' secondary reclaim) : $E$($txtOtherSavings.ToString('N2'))/yr  ($otherPctTxt%) -- included in Estimated Optimization Potential")
+    }
     [void]$sb.AppendLine("")
 
     # ── TENANT POOL ──
@@ -1151,7 +1170,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Frontline rescue               : $frontlineRescue <- F3 blocked (archive) but web/mobile only -- rescue to E1 or Business Basic")
     [void]$sb.AppendLine("  Standalone apps waste        : $standaloneAppsWaste <- desktop app SKU but only web/mobile usage")
     [void]$sb.AppendLine("  F3 to F1 downgrade           : $f3ToF1Downgrade <- F3 user with empty mailbox/OneDrive")
-    [void]$sb.AppendLine("  E1/Basic -> Frontline F3/F1  : $frontlineDowngrade <- E1 or Business Basic, web/mobile only, mailbox under 2 GB")
+    [void]$sb.AppendLine("  E1/Basic -> Frontline F3/F1  : $frontlineDowngrade <- web/mobile-only E1/Basic holders -- count includes blocked and review-only cases")
     [void]$sb.AppendLine("  Frontline add-on bloat       : $frontlineAddonBloat <- F-series base + add-ons exceed Business Premium/E3 cost")
     [void]$sb.AppendLine("  No desktop app users         : $noDesktopCount <- candidates for web-only / F-license")
     [void]$sb.AppendLine("  Mobile-only app users        : $mobileOnly  <- candidates for frontline license")

@@ -183,6 +183,77 @@ Describe 'M365-SummaryXLS.ps1 -- rebuilt category tab neutralizes leading-= form
     }
 }
 
+# PR A (2026-07-24) item 25: stale-sign-in users are workload-ACTIVE by construction
+# (040-Dormant.ps1's hasInteractiveActivity branch -- STALE_SIGNIN fires only on users WITH
+# measured workload activity, just no recent sign-in RECORD) and already have their own
+# 'Stale Sign-In' tab -- listing them under 'Dormant' too misstated 23 active users as
+# dormant on the 20260724 run. Both $tabCategoryMap['Dormant'] and $tabTagMap['Dormant']
+# must drop the Stale-Sign-In category/tag while the dedicated 'Stale Sign-In' tab (and a
+# genuinely DORMANT-tagged row) stay unaffected.
+Describe 'M365-SummaryXLS.ps1 -- Dormant tab drops stale-sign-in users (PR A)' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        $script:dormFolder = Join-Path $TestDrive 'sxls-dormant'
+        New-Item -ItemType Directory -Path $script:dormFolder -Force | Out-Null
+        $dormSrc = Join-Path $script:dormFolder 'M365_LicenseOptimization_20990101_000000.xlsx'
+        $dormUserRows = @(
+            [PSCustomObject]@{
+                'User Principal Name' = 'stale1@c.com'; 'Display Name' = 'Stale Sign-In User'
+                'Assessment Category' = 'Stale Sign-In'; 'All Tags' = 'STALE_SIGNIN'
+                'Annual License Cost (EUR)' = 96
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'dorm1@c.com'; 'Display Name' = 'Real Dormant User'
+                'Assessment Category' = 'Dormant'; 'All Tags' = 'DORMANT'
+                'Annual License Cost (EUR)' = 96
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'ok3@c.com'; 'Display Name' = 'Clean User'
+                'Assessment Category' = 'No Findings'; 'All Tags' = ''
+                'Annual License Cost (EUR)' = 400
+            }
+        )
+        $dormUserRows | Export-Excel -Path $dormSrc -WorksheetName 'User Report'
+        # Stale placeholder tabs seeded with counts that differ from the recomputed count
+        # EITHER BEFORE OR AFTER the fix (Dormant: pre-fix recomputes 2 [dorm1+stale1],
+        # post-fix recomputes 1 [dorm1 only] -- 3 placeholders differs from both, so the
+        # rebuild always fires regardless of fix state, same idiom as the
+        # SHARED_MAILBOX_RETAIN fixture above).
+        @(
+            [PSCustomObject]@{ 'User Principal Name' = 'stalep1@c.com' }
+            [PSCustomObject]@{ 'User Principal Name' = 'stalep2@c.com' }
+            [PSCustomObject]@{ 'User Principal Name' = 'stalep3@c.com' }
+        ) | Export-Excel -Path $dormSrc -WorksheetName 'Dormant'
+        @(
+            [PSCustomObject]@{ 'User Principal Name' = 'stalep4@c.com' }
+            [PSCustomObject]@{ 'User Principal Name' = 'stalep5@c.com' }
+        ) | Export-Excel -Path $dormSrc -WorksheetName 'Stale Sign-In'
+        & $script:scriptPath -OutputFolder $script:dormFolder *> $null
+        $script:dormOutFile = (Get-ChildItem $script:dormFolder -Filter 'M365_LicenseAssessment_*.xlsx' | Select-Object -First 1).FullName
+    }
+
+    It 'A STALE_SIGNIN-tagged/categorized row appears on the Stale Sign-In tab' {
+        $tab = @(Import-Excel -Path $script:dormOutFile -WorksheetName 'Stale Sign-In')
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'stale1@c.com' }).Count | Should -Be 1
+    }
+
+    It 'A STALE_SIGNIN-tagged/categorized row does NOT appear on the Dormant tab' {
+        $tab = @(Import-Excel -Path $script:dormOutFile -WorksheetName 'Dormant')
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'stale1@c.com' }).Count | Should -Be 0 -Because 'stale-sign-in users are workload-ACTIVE by construction, not dormant, and already have their own tab'
+    }
+
+    It 'A genuinely DORMANT-tagged row still appears on the Dormant tab (regression guard)' {
+        $tab = @(Import-Excel -Path $script:dormOutFile -WorksheetName 'Dormant')
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'dorm1@c.com' }).Count | Should -Be 1
+    }
+
+    It 'Users with no matching category or tag stay out of either tab' {
+        $dormantTab = @(Import-Excel -Path $script:dormOutFile -WorksheetName 'Dormant')
+        $staleTab   = @(Import-Excel -Path $script:dormOutFile -WorksheetName 'Stale Sign-In')
+        @($dormantTab | Where-Object { $_.'User Principal Name' -eq 'ok3@c.com' }).Count | Should -Be 0
+        @($staleTab   | Where-Object { $_.'User Principal Name' -eq 'ok3@c.com' }).Count | Should -Be 0
+    }
+}
+
 Describe 'M365-SummaryXLS.ps1 -- legacy pre-rename workbook tolerance' -Skip:(-not $script:hasImportExcel) {
 
     BeforeAll {
