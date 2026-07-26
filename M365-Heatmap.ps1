@@ -882,17 +882,16 @@ $kpiSavingsPct = if ($kpiTotalSpendWithPool -gt 0) { [math]::Round($kpiSavingsPo
 $kpiCompCost  = [decimal](($rows | ForEach-Object { Parse-Decimal $_.'Estimated Compliance Cost (EUR)' } | Measure-Object -Sum).Sum)
 $kpiCompUsers = @($rows | Where-Object { (Parse-Decimal $_.'Estimated Compliance Cost (EUR)') -gt 0 }).Count
 
-# Fix wave 1: the "Potential Annual Savings" KPI sub-line prints two rounded parts
-# (per-user savings + unassigned pool) that must sum EXACTLY to the printed whole
-# (kpiSavingsPot, also independently rounded) -- rounding each part on its own can be
-# off by 1 from rounding the sum (a real run printed 24249 + 83412 = 107661 against a
-# headline of 107660, since each part was N0-rounded independently). Deriving the
-# per-user part from the rounded whole minus the rounded pool guarantees the printed
-# parts always reconcile to the printed headline.
-# Fix wave 2 FIX 3: also consumed by the KPI good tile's hover title= tooltip, which used
-# to format its own two independently-N0-rounded expressions and could disagree with this
-# sub-line by the same rounding unit. Both surfaces must read from these two variables so
-# they always print the identical pair.
+# The "Potential Annual Savings" breakdown prints two rounded parts (per-user savings +
+# unassigned pool) that must sum EXACTLY to the printed whole (kpiSavingsPot, also
+# independently rounded) -- rounding each part on its own can be off by 1 from rounding the
+# sum (a real run printed 24249 + 83412 = 107661 against a headline of 107660, since each
+# part was N0-rounded independently). Deriving the per-user part from the rounded whole
+# minus the rounded pool guarantees the printed parts always reconcile to the headline.
+# SOLE CONSUMER is now that tile's hover title= tooltip: the breakdown used to ALSO print as
+# a second visible sub-line, removed 2026-07-26 as duplication of the tooltip it sits on.
+# Keep the derivation anyway -- the tooltip formats the same pair and would drift back into
+# the off-by-one above if either figure were re-rounded independently at the call site.
 $_kpiPoolR    = [math]::Round($unassignedWaste, 0)
 $_kpiPerUserR = [math]::Round($kpiSavingsPot, 0) - $_kpiPoolR
 
@@ -1592,7 +1591,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
       <div class="sub">licensed, mailbox, and policy-targeted accounts</div>
     </div>
     <div class="kpi alert" title="Users with at least one actionable finding. Excludes accounts with nothing to flag, whether licensed (No Findings) or unlicensed, and Copilot Active users with no additional savings or compliance cost attached (shown in the Copilot Adoption tab).">
-      <div class="label">With Assessments</div>
+      <div class="label">With Actionable Findings</div>
       <div class="value">$kpiWithRec</div>
       <div class="sub">$([math]::Round($kpiWithRec / [math]::Max($kpiTotalUsers,1) * 100, 0))% of users</div>
     </div>
@@ -1605,7 +1604,6 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
       <div class="label">Potential Annual Savings</div>
       <div class="value">&euro;$([string]::Format('{0:N0}', $kpiSavingsPot))/yr</div>
       <div class="sub">$kpiSavingsPct% of annual spend</div>
-      <div class="sub">= &euro;$([string]::Format('{0:N0}', $_kpiPerUserR)) per-user savings + &euro;$([string]::Format('{0:N0}', $_kpiPoolR)) unassigned seats &mdash; tiles overlap by design; this headline never double-counts</div>
     </div>
 $(if ($kpiCompCost -gt 0) {
     "    <div class=`"kpi`" title=`"Cost to close compliance gaps (CA P1, MDO P1, PIM P2) for users covered by security policies but missing the required license entitlement.&#10;&#10;This figure is not additive with savings -- see the How It Works guide for details.`">
@@ -3665,6 +3663,17 @@ function showTileGuide() {
     html += '</table></div>';
   });
   html += '</div>';
+  // Confidence legend. The chips are rendered with the SAME .conf-chip classes the user
+  // table and user modal use (confChip()), so the legend cannot drift from the real thing
+  // the way a hand-styled swatch would. Wording matches each chip's own hover title.
+  html += '<div style="margin-top:24px;padding-top:16px;border-top:1px solid var(--overlay-med)">';
+  html += '<h3 style="color:var(--text-dim);font-size:14px;margin-bottom:8px">\uD83C\uDFAF Assessment Confidence</h3>';
+  html += '<p style="color:var(--text-dim);font-size:12px;margin:0 0 10px">How firmly the evidence supports the finding. Confidence describes the strength of the evidence, not the size of the amount -- a High-confidence finding can be worth a few euros, and a Review finding can carry a large conditional figure.</p>';
+  html += '<table style="width:100%;border-collapse:collapse;font-size:13px">';
+  html += '<tr><td style="padding:4px 8px;width:120px"><span class="conf-chip conf-high">High</span></td><td style="padding:4px 8px;color:#999">The data needed to reach the conclusion was collected and agrees. The stated amount can be treated as the expected figure.</td></tr>';
+  html += '<tr><td style="padding:4px 8px"><span class="conf-chip conf-medium">Medium</span></td><td style="padding:4px 8px;color:#999">The finding rests on a reasonable but indirect signal -- for example usage reports that cannot see every way a workload is used. Confirm the specific point named in the assessment text before acting.</td></tr>';
+  html += '<tr><td style="padding:4px 8px"><span class="conf-chip conf-review">Review</span></td><td style="padding:4px 8px;color:#999">Deliberately hedged: something the assessment depends on could not be verified, or a blocker was found (a legal hold, an archive in use, a dependency). Any amount shown is conditional on clearing what the text names, so verify before acting.</td></tr>';
+  html += '</table></div>';
   html += '<div style="margin-top:24px;padding-top:16px;border-top:1px solid var(--overlay-med)">';
   html += '<h3 style="color:var(--text-dim);font-size:14px;margin-bottom:8px">\uD83D\uDD12 Admin Badges</h3>';
   html += '<table style="width:100%;border-collapse:collapse;font-size:13px">';

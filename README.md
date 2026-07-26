@@ -618,6 +618,70 @@ App registration\
 
 Current: **v0.9.81**
 
+### v0.9.83 -- Dashboard headline reads cleanly, and the confidence chips are explained
+
+Three fixes from reading a freshly generated dashboard, all presentation-only -- no figure
+on any deliverable changes.
+
+- **Two counters no longer look like they disagree.** The Overview KPI and the "All Users
+  with Assessments" tab both used the word "assessments" while counting different things:
+  the KPI leaves out Copilot Active users who have no savings or compliance cost attached
+  (they are informational, not something to act on) and the tab does not. On a real report
+  that read as 494 against 529 with nothing to explain the gap. Both figures were correct;
+  the KPI is now labelled **"With Actionable Findings"** so the narrower one says so on its
+  face. Its hover text, which already spelled out the exclusions, is unchanged.
+- **The Potential Annual Savings tile lost its duplicate line.** It printed the per-user /
+  unassigned-seat split as a second line of small print directly beneath the tile, saying
+  the same thing as the tooltip the tile already carries. The tile now shows just the
+  percentage of annual spend; hover for the breakdown.
+- **The Assessment Guide now explains the confidence chips.** High, Medium and Review
+  appeared on every user card with no legend anywhere in the report. The guide has a section
+  describing what each one means -- including that Review is deliberately hedged and its
+  figures are conditional on whatever the assessment text names -- and that confidence
+  describes the strength of the evidence, not the size of the amount. The legend renders the
+  real chips rather than look-alikes, so it cannot drift from what the report shows.
+
+### v0.9.82 -- Sign-in log profiling is genuinely faster this time (measured, not assumed)
+
+The non-interactive sign-in profiling stage now issues four queries at a time instead of
+one after another. On a run with around 100 candidate accounts this takes the stage from
+roughly 16 minutes to about 4-5.
+
+Two earlier releases tried to speed this stage up and neither actually did, so this one
+was measured on a live tenant before any code changed:
+
+- **What was actually slow.** A single sign-in log query takes 4-9 seconds to come back.
+  Because every query waited for the previous one to finish, the stage spent about 16
+  minutes issuing roughly 115 requests -- a rate of about a fifth of what Microsoft's
+  published limit for this data allows. Two consecutive full runs recorded no throttling
+  at all, so the tool was never being held back by Microsoft's rate limit; it was simply
+  waiting on one response at a time.
+- **Why the delay between queries wasn't the problem.** v0.9.52-v0.9.54 added a deliberate
+  minimum gap between queries to stay under that published limit. That gap is only applied
+  when a query returns faster than the minimum -- and these queries never do, so it was
+  never actually adding any wait. Correct safeguard, but not the cause.
+- **Why the larger page size wasn't either.** v0.9.77 raised the page size from 100 rows to
+  999 and this release corrects that entry's claim: it did cut the number of requests per
+  account by roughly half, but each larger page took proportionally longer to come back, and
+  the two effects cancelled out (997 seconds versus 941 before it, on consecutive runs of
+  the same tenant). Page size is a zero-sum trade on this endpoint. It was still worth
+  keeping for a different reason: it removed a silent cap that was truncating the
+  classifier's evidence at 300 sign-in events per account where the real figure was 411 or
+  more, so assessments are based on complete data. Accuracy, not speed.
+- **What this release changes.** Running four queries at once hides the per-query wait,
+  while the pacing safeguard is now applied across the group rather than to each query, so
+  the *average* request rate still stays under Microsoft's published limit. The limit --
+  rather than the waiting -- becomes what sets the pace, which is the fastest this stage can
+  legitimately run. A read-only measurement against a live tenant confirmed four
+  simultaneous queries complete 3-4x faster than the same four in sequence, with no
+  throttling.
+
+Unchanged: every classification threshold, the 7-day window, the 300-account cap, and the
+soft-fail behaviour (a tenant that cannot use this endpoint still fails on the very first
+query and every affected assessment keeps its existing hedged wording). The number of
+simultaneous queries is configurable, and setting it to 1 restores one-at-a-time behaviour
+if a tenant ever needs it.
+
 ### v0.9.81 -- The two dashboards read like a manual, not a wall of text
 
 A presentation pass on the heatmap and remediation plan's explanatory surfaces,
@@ -734,47 +798,6 @@ found and fixed, described above), and both dashboards regenerated from
 reference report data with the affected cards inspected directly in the
 rendered output.
 
-### v0.9.80 -- Sign-in log profiling is genuinely faster this time (measured, not assumed)
-
-The non-interactive sign-in profiling stage now issues four queries at a time instead of
-one after another. On a run with around 100 candidate accounts this takes the stage from
-roughly 16 minutes to about 4-5.
-
-Two earlier releases tried to speed this stage up and neither actually did, so this one
-was measured on a live tenant before any code changed:
-
-- **What was actually slow.** A single sign-in log query takes 4-9 seconds to come back.
-  Because every query waited for the previous one to finish, the stage spent about 16
-  minutes issuing roughly 115 requests -- a rate of about a fifth of what Microsoft's
-  published limit for this data allows. Two consecutive full runs recorded no throttling
-  at all, so the tool was never being held back by Microsoft's rate limit; it was simply
-  waiting on one response at a time.
-- **Why the delay between queries wasn't the problem.** v0.9.52-v0.9.54 added a deliberate
-  minimum gap between queries to stay under that published limit. That gap is only applied
-  when a query returns faster than the minimum -- and these queries never do, so it was
-  never actually adding any wait. Correct safeguard, but not the cause.
-- **Why the larger page size wasn't either.** v0.9.77 raised the page size from 100 rows to
-  999 and this release corrects that entry's claim: it did cut the number of requests per
-  account by roughly half, but each larger page took proportionally longer to come back, and
-  the two effects cancelled out (997 seconds versus 941 before it, on consecutive runs of
-  the same tenant). Page size is a zero-sum trade on this endpoint. It was still worth
-  keeping for a different reason: it removed a silent cap that was truncating the
-  classifier's evidence at 300 sign-in events per account where the real figure was 411 or
-  more, so assessments are based on complete data. Accuracy, not speed.
-- **What this release changes.** Running four queries at once hides the per-query wait,
-  while the pacing safeguard is now applied across the group rather than to each query, so
-  the *average* request rate still stays under Microsoft's published limit. The limit --
-  rather than the waiting -- becomes what sets the pace, which is the fastest this stage can
-  legitimately run. A read-only measurement against a live tenant confirmed four
-  simultaneous queries complete 3-4x faster than the same four in sequence, with no
-  throttling.
-
-Unchanged: every classification threshold, the 7-day window, the 300-account cap, and the
-soft-fail behaviour (a tenant that cannot use this endpoint still fails on the very first
-query and every affected assessment keeps its existing hedged wording). The number of
-simultaneous queries is configurable, and setting it to 1 restores one-at-a-time behaviour
-if a tenant ever needs it.
-
 ### v0.9.79 -- Every savings figure is now traceable to the assessment that earns it
 
 A money-display-accuracy pass across all five deliverables. The exact per-user and
@@ -875,11 +898,11 @@ not by any of the standalone tools used to regenerate the other deliverables her
 
 ### v0.9.77 -- Sign-in log profiling page size raised to the endpoint maximum
 
-> **Correction (v0.9.80):** the speed claim in this entry did not hold up when measured.
+> **Correction (v0.9.82):** the speed claim in this entry did not hold up when measured.
 > The larger page size did cut the number of requests per account, but each larger page
 > took proportionally longer to return and the two effects cancelled out -- consecutive
 > real runs recorded 941 and 997 seconds. The genuine benefit of this change is the larger
-> evidence sample described below, not a faster stage. See v0.9.80 for the measurement and
+> evidence sample described below, not a faster stage. See v0.9.82 for the measurement and
 > the change that did make it faster.
 
 - The non-interactive sign-in profiling stage now requests the Microsoft Graph
