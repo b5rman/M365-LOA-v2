@@ -94,9 +94,14 @@
         } elseif ($userE3 -eq 'ENTERPRISEPACK' -and $ctx.MdoCoverageNonBuiltIn) {
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg $true
             $compAddon = $netInfo.MonthlyAddon
-            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which Office 365 E1 does not. This user appears to be in Defender for Office 365 scope; the replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below. Review whether any Safe Links / Safe Attachments / anti-phishing dependency exists before downgrading.$entraP1Note"
+            # The MDO dependency is a question this audit has already answered from collected
+            # EXO policy scope -- Get-MdoDependencyFinding states the determination (or names
+            # the reason it could not be made) instead of asking the reader to check. It used
+            # to ask on this branch immediately after asserting the user IS in MDO scope,
+            # contradicting itself in one sentence.
+            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which Office 365 E1 does not. The replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
         } elseif ($userE3 -eq 'ENTERPRISEPACK') {
-            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which Office 365 E1 does not. Review whether any Safe Links / Safe Attachments / anti-phishing dependency exists before downgrading.$entraP1Note"
+            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which Office 365 E1 does not.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
         }
 
         # NOTE: the zero MUST be typed [decimal] -- with a bare int 0 the .NET binder can pick

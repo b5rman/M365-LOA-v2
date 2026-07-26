@@ -111,7 +111,22 @@
                 # sentence starting "(1)" can never split since "(" is not [A-Z]. Reshaped
                 # from "Options: (1) ... or (2) ..." into two Option N: sentences so each
                 # remedy renders as its own bullet.
-                $rec.Text = "$dormancyGapNote$bizSku no endpoint or email threat protection. Option 1: upgrade to Microsoft 365 Business Premium, which adds Defender for Business, MDO P1, Intune and Entra ID P1. Option 2: add standalone Defender for Business for endpoints, plus standalone MDO P1 for email. Defender for Business alone covers endpoints only, not email.$sgExposureNote$sgRiskCaNote"
+                # 2026-07-26 factual correction: this said the SKU "includes no endpoint or
+                # email threat protection". The email half was wrong -- per Microsoft Learn
+                # ("All subscriptions in Microsoft 365 for business include the built-in
+                # security features for all cloud mailboxes against malware, spam, and
+                # phishing (spoofing) in email"), every Exchange Online plan carries the
+                # built-in rung of the MDO ladder (built-in -> P1 -> P2), on by default. The
+                # customer's mail IS being filtered today; the genuine gap is the P1 layer
+                # (Safe Links, Safe Attachments, impersonation protection, real-time
+                # detections). Claiming zero protection is both untrue and easy for an admin
+                # to disprove in one look at the portal, which discredits the finding.
+                # The "Defender for Business alone covers endpoints only, not email" sentence
+                # is CORRECT and deliberately kept: MDB is an endpoint solution (Learn:
+                # "threats on devices"), which is exactly why Option 2 needs MDO P1 too. Not
+                # to be confused with the Defender SUITE for Business Premium add-on, which
+                # does include MDO P2 -- that is the separate note further below.
+                $rec.Text = "$dormancyGapNote$bizSku only the built-in mailbox protection (anti-spam, anti-malware, spoof protection) and no managed endpoint security. Option 1: upgrade to Microsoft 365 Business Premium, which adds Defender for Business, MDO P1, Intune and Entra ID P1. Option 2: add standalone Defender for Business for endpoints, plus standalone MDO P1 for email. Defender for Business alone covers endpoints only, not email.$sgExposureNote$sgRiskCaNote"
                 $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
                 $results.Add($rec)
             }

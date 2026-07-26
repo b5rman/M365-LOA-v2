@@ -616,7 +616,7 @@ App registration\
 
 ## Version
 
-Current: **v0.9.81**
+Current: **v0.9.83**
 
 ### v0.9.83 -- Dashboard headline reads cleanly, and the confidence chips are explained
 

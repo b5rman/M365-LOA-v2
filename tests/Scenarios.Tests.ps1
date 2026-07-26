@@ -3796,7 +3796,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $secGap.Tier | Should -Be 3
         $secGap.Confidence | Should -Be 'Review'
         $secGap.Savings | Should -Be 0
-        $secGap.Text | Should -Match 'Business Standard includes no'
+        $secGap.Text | Should -Match 'Business Standard includes only the built-in'
     }
 
     It 'Task C9 (item 11): subject/verb agreement for multiple held no-security SKUs (plural "include")' {
@@ -3814,7 +3814,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $secGap.Tier | Should -Be 3
         $secGap.Confidence | Should -Be 'Review'
         $secGap.Savings | Should -Be 0
-        $secGap.Text | Should -Match 'Business Basic and Microsoft 365 Business Standard include no'
+        $secGap.Text | Should -Match 'Business Basic and Microsoft 365 Business Standard include only the built-in'
         $secGap.Text | Should -Not -Match '; Microsoft 365 Business Standard includes'
     }
 
@@ -3838,7 +3838,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $secGap.Tier | Should -Be 3
         $secGap.Confidence | Should -Be 'Review'
         $secGap.Savings | Should -Be 0
-        $secGap.Text | Should -Match ([regex]::Escape('Microsoft 365 Business Basic, Microsoft 365 Business Standard and Microsoft 365 Apps for Business include no'))
+        $secGap.Text | Should -Match ([regex]::Escape('Microsoft 365 Business Basic, Microsoft 365 Business Standard and Microsoft 365 Apps for Business include only'))
         $secGap.Text | Should -Not -Match 'Business Basic and Microsoft 365 Business Standard and Microsoft 365 Apps for Business'
     }
 
@@ -7690,7 +7690,13 @@ Describe 'Scenario evaluation -- 190-Arbitrage' {
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -Match 'Defender for Office 365'
         $rec.Text | Should -Match 'netted out'
-        $rec.Text | Should -Match 'Review whether'
+        # 2026-07-26: this used to assert 'Review whether' -- the card asked the reader
+        # to check for an MDO dependency immediately after asserting the user IS in MDO
+        # scope and pricing the replacement. That question is answered from collected EXO
+        # policy scope, so the text now STATES the determination. Asserting the statement
+        # (and that the ask is gone) is strictly stronger than asserting the ask existed.
+        $rec.Text | Should -Match 'dependency is confirmed, not assumed'
+        $rec.Text | Should -Not -Match 'Review whether any Safe Links'
     }
 
     It 'Keeps the full O365 E3->E1 delta (Medium) but adds an MDO awareness note when NOT in MDO scope' {
@@ -7871,7 +7877,13 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -Match 'Defender for Office 365'
         $rec.Text | Should -Match 'netted out'
-        $rec.Text | Should -Match 'Review whether'
+        # 2026-07-26: this used to assert 'Review whether' -- the card asked the reader
+        # to check for an MDO dependency immediately after asserting the user IS in MDO
+        # scope and pricing the replacement. That question is answered from collected EXO
+        # policy scope, so the text now STATES the determination. Asserting the statement
+        # (and that the ask is gone) is strictly stronger than asserting the ask existed.
+        $rec.Text | Should -Match 'dependency is confirmed, not assumed'
+        $rec.Text | Should -Not -Match 'Review whether any Safe Links'
     }
 
     It 'Adds a Defender for Office 365 awareness note (no netting) for an ENTERPRISEPACK holder NOT in MDO scope' {

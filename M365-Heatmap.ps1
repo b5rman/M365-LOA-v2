@@ -3087,8 +3087,12 @@ function showUserDetail(u) {
       </div>
       <div class="modal-field">
         <div class="mf-label">Category</div>
-        <div class="mf-value">${renderCatBadge(u.Category)}${renderTags(u.Tags, 99)}${confChip(u.Conf)}</div>
+        <div class="mf-value">${renderCatBadge(u.Category)}${renderTags(u.Tags, 99)}</div>
       </div>
+      ${u.Conf ? `<div class="modal-field">
+        <div class="mf-label">Confidence</div>
+        <div class="mf-value">${confChip(u.Conf)}</div>
+      </div><div class="modal-field"></div>` : ''}
       <div class="modal-field">
         <div class="mf-label">Annual License Cost</div>
         <div class="mf-value" style="font-weight:600">${fmtEur(u.Cost)}</div>

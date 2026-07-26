@@ -487,6 +487,68 @@ function Get-IntuneStandaloneSkus {
     return @("INTUNE_A","INTUNE_A_D","EMS","EMSPREMIUM","INTUNE_SMB","INTUNE_P1","INTUNE_EDU","INTUNE_A_GOV","INTUNE_A_D_GOV","INTUNE_A_VL")
 }
 
+function Get-MdoDependencyFinding {
+    <#
+    .SYNOPSIS
+        States what the audit DETERMINED about a user's Defender for Office 365 dependency
+        on an E3 -> E1 downgrade, instead of asking the reader to go and find out.
+    .DESCRIPTION
+        Both E3->E1 recommendations (255-E3ToE1Downgrade and 190-Arbitrage's mirrored O365
+        leg) used to close with "Review whether any Safe Links / Safe Attachments /
+        anti-phishing dependency exists before downgrading" -- on BOTH branches. That is a
+        question the audit has already answered: MDO policy scope per user is collected from
+        Exchange Online into ctx.MdoCoverageNonBuiltIn / ctx.MdoPolicyCoverage, and the
+        caller has just used that very signal to decide whether to net the replacement MDO
+        P1 cost. On the in-scope branch the ask directly contradicted the sentence before it
+        ("this user appears to be in Defender for Office 365 scope ... review whether a
+        dependency exists"); on the not-in-scope branch it delegated a check that had
+        already come back negative.
+
+        Three states, because "no policy found" only means something when EXO was actually
+        collected -- on a -SkipEXO run MdoCoverageNonBuiltIn is $false for EVERY user, which
+        is indistinguishable from genuinely-not-covered (the RC2 discipline):
+
+          unverified  -> keep the ask, and name the cause (cause-neutral, PR #102 idiom)
+          in scope    -> state the confirmed scope; the caller has netted the replacement
+          not in scope-> state that no policy was found, AND that the downgrade keeps the
+                         built-in mailbox protection (anti-spam, anti-malware, spoof
+                         protection) that ships with every Exchange Online plan including
+                         E1 -- so the reader is not left assuming email protection is lost
+
+        BuiltInProtection is excluded from the policy count for the same reason 110 excludes
+        it: it is Microsoft's free preset applying to all mailboxes and creates no licensing
+        dependency, so counting it would overstate the MDO footprint.
+    .PARAMETER Ctx
+        The [UserContext] -- reads MdoCoverageNonBuiltIn and MdoPolicyCoverage.
+    .PARAMETER Tenant
+        TenantContext, for the Test-ExoDataVerified gate.
+    .OUTPUTS
+        [string] a single sentence (leading space) to append to the compliance note.
+    #>
+    param(
+        [Parameter(Mandatory)]$Ctx,
+        [Parameter(Mandatory)][hashtable]$Tenant
+    )
+    if (-not (Test-ExoDataVerified -Tenant $Tenant)) {
+        return " Exchange Online data was not collected this run, so Defender for Office 365 policy scope could not be checked -- review whether any Safe Links / Safe Attachments / anti-phishing dependency exists before downgrading."
+    }
+    if ($Ctx.MdoCoverageNonBuiltIn) {
+        # NEVER print a count that came back 0 here. MdoCoverageNonBuiltIn true with no
+        # nameable non-built-in entry should not happen in production (the orchestrator
+        # derives the flag from the same Coverage string, and even the domain-scope fallback
+        # writes a 'DomainScope:<domain>' entry), but printing "in scope of 0 policies" would
+        # assert a confirmation while showing zero evidence for it -- the precise failure
+        # this whole change exists to remove. Fall back to the unquantified statement.
+        $names = @("$($Ctx.MdoPolicyCoverage)" -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' })
+        if ($names.Count -eq 0) {
+            return " The dependency is confirmed, not assumed: this account is in Defender for Office 365 scope."
+        }
+        $pol = if ($names.Count -eq 1) { 'policy' } else { 'policies' }
+        return " The dependency is confirmed, not assumed: this account is in scope of $($names.Count) Defender for Office 365 $pol ($($names -join ', '))."
+    }
+    return " No Safe Links, Safe Attachments or anti-phishing policy was found targeting this account, so no Defender for Office 365 dependency was detected. Office 365 E1 keeps the built-in mailbox protection (anti-spam, anti-malware, spoof protection) that comes with every Exchange Online plan."
+}
+
 function Get-StandaloneEntraP1Note {
     <#
     .SYNOPSIS
@@ -2769,6 +2831,7 @@ Export-ModuleMember -Function @(
     'Get-StandaloneAppsSkus',
     'Get-WindowsStandaloneSkus',
     'Get-IntuneStandaloneSkus',
+    'Get-MdoDependencyFinding',
     'Get-StandaloneEntraP1Note',
     'Get-CopilotCoHeldNote',
     'Test-SkuListHasTeamsBase',
