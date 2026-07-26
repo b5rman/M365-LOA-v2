@@ -2835,7 +2835,7 @@ function Test-HasMailboxEvidence {
     return [bool]($Ctx.MailboxSizeMB -gt 0 -or $Ctx.EmailTotal -gt 0 -or $Ctx.EmailRead -gt 0 -or $Ctx.HasArchiveMailbox -or $Ctx.IsSharedMailbox -or $hasExchangeEntitlement)
 }
 
-function Get-MailboxLocation {
+function Get-LoaMailboxLocation {
     <#
     .SYNOPSIS
         Classifies WHERE this account's mailbox lives: 'Cloud', 'OnPremises', 'None', or
@@ -2953,7 +2953,7 @@ function Get-HoldDisclosure {
     # removing the licence endangers no mailbox, and the errand below is noise. Removing an
     # M365 licence has no authority over an on-premises mailbox -- it lives in the customer's
     # own database, and Microsoft's 30-day-grace-then-permanent-deletion clock is an Exchange
-    # ONLINE rule. See Get-MailboxLocation for the Learn-verified detection.
+    # ONLINE rule. See Get-LoaMailboxLocation for the Learn-verified detection.
     #
     # POSITIVE FORM ON PURPOSE (never `-ne 'Cloud'`): a $Ctx hashtable predating this field
     # yields $null, which matches neither value, so every existing fixture and every -SkipEXO
@@ -3114,7 +3114,7 @@ Export-ModuleMember -Function @(
     'Test-SkuBundlesEntraP2',
     'Test-FullCostRemovalClaimed',
     'Test-ExoDataVerified',
-    'Get-MailboxLocation',
+    'Get-LoaMailboxLocation',
     'Get-HoldDisclosure',
     'Get-UnlicensedOneDriveRetentionFact',
     'Test-HasMailboxEvidence',

@@ -615,7 +615,7 @@ Describe 'Build-UserContext stamps MailboxLocation (hybrid on-premises detection
     <#
     Wires the Get-EXORecipient sweep through to the per-user context so scenarios can tell a
     genuinely-absent Exchange Online mailbox (on-premises, or none at all) from one the
-    audit simply failed to look at. See Helpers.psm1 Get-MailboxLocation for the
+    audit simply failed to look at. See Helpers.psm1 Get-LoaMailboxLocation for the
     Learn-verified detection rules and the deliberate OnPremises/None distinction.
     #>
     It 'Stamps Cloud for a user with a mailbox record' {
@@ -655,6 +655,37 @@ Describe 'Build-UserContext stamps MailboxLocation (hybrid on-premises detection
             -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
         $ctx.MailboxLocation | Should -Be 'Unknown'
     }
+    It 'Survives an Exchange Online cmdlet of the same shape being present in the session' {
+        <#
+        REGRESSION, live run 20260726_230414: the helper was originally named
+        Get-MailboxLocation, which is ALSO a real Exchange Online cmdlet. The suite was green
+        because Pester never connects to Exchange Online, but in production
+        Connect-ExchangeOnline generates that cmdlet into the session, it won command
+        resolution, and Build-UserContext died with "A parameter cannot be found that matches
+        parameter name 'MailboxType'" -- for all 3,388 users, aborting the whole run.
+
+        A manifest-based collision check would NOT have caught this: EXO's module manifest
+        exports only 33 commands and Get-MailboxLocation is not among them -- it is
+        REST-backed and materialises at connect time. So this test reproduces the actual
+        failure mode instead: define a same-named global function with an incompatible
+        signature, exactly as the real cmdlet would, and require Build-UserContext to be
+        unaffected. Fails against the pre-rename code, passes against Get-LoaMailboxLocation.
+        #>
+        function global:Get-MailboxLocation { param([string]$Identity) throw 'EXO cmdlet shadowed the helper' }
+        try {
+            $sku = New-MockSkuInventoryData
+            $sku.LkpRecipientType = @{ 'user@contoso.com' = 'MailUser' }
+            $sku.RecipientSweepLoaded = $true
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $sku -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx | Should -Not -BeNullOrEmpty
+            $ctx.MailboxLocation | Should -Be 'OnPremises'
+        } finally {
+            Remove-Item -Path 'function:global:Get-MailboxLocation' -ErrorAction SilentlyContinue
+        }
+    }
+
     It 'Stamps Unknown when the contract keys are absent entirely (back-compat for pre-sweep fixtures)' {
         # New-MockSkuInventoryData deliberately carries neither key -- every fixture that
         # predates the sweep must keep behaving exactly as it did, i.e. never suppress.

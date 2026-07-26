@@ -350,7 +350,7 @@ Describe 'Get-TenantSkuInventory recipient sweep (hybrid on-premises detection)'
         $script:rcptBlock | Should -Match "-PropertySets\s+Minimum\s*,\s*Archive"
     }
     It 'Records the sweep outcome so a FAILED sweep is distinguishable from an empty one' {
-        # RC2 discipline. Without this flag, Get-MailboxLocation cannot tell "no recipient
+        # RC2 discipline. Without this flag, Get-LoaMailboxLocation cannot tell "no recipient
         # record exists" from "we never asked", and the second must never suppress.
         $script:rcptBlock | Should -Match '\$recipientSweepLoaded\s*=\s*\$true'
         $script:skuInvSrc | Should -Match '\$recipientSweepLoaded\s*=\s*\$false'

@@ -128,7 +128,7 @@ class UserContext {
     [string]$MailboxType
     # WHERE the mailbox lives: 'Cloud' | 'OnPremises' | 'None' | 'Unknown'. Stamped by
     # UserContext.psm1 from SkuInventory's Get-EXORecipient sweep; see Helpers.psm1
-    # Get-MailboxLocation for the classification rules. Defaults to 'Unknown' -- NOT '' and
+    # Get-LoaMailboxLocation for the classification rules. Defaults to 'Unknown' -- NOT '' and
     # never 'None' -- so a directly-constructed context (every fixture predating the sweep,
     # and any -SkipEXO run) can never accidentally satisfy the on-premises hold suppression.
     [string]$MailboxLocation = 'Unknown'

@@ -3621,7 +3621,7 @@ Describe 'SKU capability data -- verified against the licensing matrix' {
     }
 }
 
-Describe 'Get-MailboxLocation (hybrid on-premises mailbox classifier)' {
+Describe 'Get-LoaMailboxLocation (hybrid on-premises mailbox classifier)' {
     <#
     Three-state classifier behind the on-premises suppression. #123 made
     Test-ExoDataVerified per-user aware, which correctly stopped 010/030/040 asserting
@@ -3651,46 +3651,46 @@ Describe 'Get-MailboxLocation (hybrid on-premises mailbox classifier)' {
     #>
 
     It 'Classifies a user with a cloud mailbox record as Cloud' {
-        Get-MailboxLocation -MailboxType 'UserMailbox' -RecipientType 'UserMailbox' -SweepLoaded $true | Should -Be 'Cloud'
+        Get-LoaMailboxLocation -MailboxType 'UserMailbox' -RecipientType 'UserMailbox' -SweepLoaded $true | Should -Be 'Cloud'
     }
     It 'Classifies a mail-enabled user with no cloud mailbox as OnPremises' {
-        Get-MailboxLocation -MailboxType '' -RecipientType 'MailUser' -SweepLoaded $true | Should -Be 'OnPremises'
+        Get-LoaMailboxLocation -MailboxType '' -RecipientType 'MailUser' -SweepLoaded $true | Should -Be 'OnPremises'
     }
     It 'Classifies an account absent from the recipient sweep as None' {
-        Get-MailboxLocation -MailboxType '' -RecipientType '' -SweepLoaded $true | Should -Be 'None'
+        Get-LoaMailboxLocation -MailboxType '' -RecipientType '' -SweepLoaded $true | Should -Be 'None'
     }
     It 'Classifies as Unknown when the recipient sweep did not run, so a failed sweep is never read as on-premises' {
         # RC2 discipline: unmeasured must stay distinguishable from measured-absent. Reading
         # a failed sweep as OnPremises would silently suppress a genuine hold warning.
-        Get-MailboxLocation -MailboxType '' -RecipientType '' -SweepLoaded $false | Should -Be 'Unknown'
+        Get-LoaMailboxLocation -MailboxType '' -RecipientType '' -SweepLoaded $false | Should -Be 'Unknown'
     }
     It 'Still classifies a swept cloud mailbox as Cloud even when the recipient sweep failed' {
         # The mailbox record itself is proof of a cloud mailbox; it does not need the sweep.
-        Get-MailboxLocation -MailboxType 'UserMailbox' -RecipientType '' -SweepLoaded $false | Should -Be 'Cloud'
+        Get-LoaMailboxLocation -MailboxType 'UserMailbox' -RecipientType '' -SweepLoaded $false | Should -Be 'Cloud'
     }
     It 'Treats every cloud mailbox recipient type as Cloud even without a mailbox-sweep record' {
         foreach ($t in 'UserMailbox', 'SharedMailbox', 'RoomMailbox', 'EquipmentMailbox') {
-            Get-MailboxLocation -MailboxType '' -RecipientType $t -SweepLoaded $true | Should -Be 'Cloud'
+            Get-LoaMailboxLocation -MailboxType '' -RecipientType $t -SweepLoaded $true | Should -Be 'Cloud'
         }
     }
     It 'Treats the Remote*Mailbox family as OnPremises' {
         foreach ($t in 'RemoteUserMailbox', 'RemoteSharedMailbox', 'RemoteRoomMailbox', 'RemoteEquipmentMailbox') {
-            Get-MailboxLocation -MailboxType '' -RecipientType $t -SweepLoaded $true | Should -Be 'OnPremises'
+            Get-LoaMailboxLocation -MailboxType '' -RecipientType $t -SweepLoaded $true | Should -Be 'OnPremises'
         }
     }
     It 'Treats a non-mailbox recipient type as None, not OnPremises' {
         foreach ($t in 'MailContact', 'MailUniversalDistributionGroup', 'GroupMailbox', 'DynamicDistributionGroup') {
-            Get-MailboxLocation -MailboxType '' -RecipientType $t -SweepLoaded $true | Should -Be 'None'
+            Get-LoaMailboxLocation -MailboxType '' -RecipientType $t -SweepLoaded $true | Should -Be 'None'
         }
     }
     It 'Is case-insensitive on recipient type' {
-        Get-MailboxLocation -MailboxType '' -RecipientType 'mailuser' -SweepLoaded $true | Should -Be 'OnPremises'
+        Get-LoaMailboxLocation -MailboxType '' -RecipientType 'mailuser' -SweepLoaded $true | Should -Be 'OnPremises'
     }
     It 'Treats whitespace-only values as absent' {
-        Get-MailboxLocation -MailboxType '   ' -RecipientType '   ' -SweepLoaded $true | Should -Be 'None'
+        Get-LoaMailboxLocation -MailboxType '   ' -RecipientType '   ' -SweepLoaded $true | Should -Be 'None'
     }
     It 'Defaults to Unknown when SweepLoaded is omitted (back-compat for callers predating the sweep)' {
-        Get-MailboxLocation -MailboxType '' -RecipientType '' | Should -Be 'Unknown'
+        Get-LoaMailboxLocation -MailboxType '' -RecipientType '' | Should -Be 'Unknown'
     }
 
     <#
@@ -3702,16 +3702,16 @@ Describe 'Get-MailboxLocation (hybrid on-premises mailbox classifier)' {
     contradict each other and the safe reading is Cloud (keep the disclosure).
     #>
     It 'Prefers Cloud over OnPremises when Graph independently evidences a cloud mailbox' {
-        Get-MailboxLocation -MailboxType '' -RecipientType 'MailUser' -SweepLoaded $true -HasCloudMailboxEvidence $true | Should -Be 'Cloud'
+        Get-LoaMailboxLocation -MailboxType '' -RecipientType 'MailUser' -SweepLoaded $true -HasCloudMailboxEvidence $true | Should -Be 'Cloud'
     }
     It 'Is byte-identical when HasCloudMailboxEvidence is omitted' {
-        Get-MailboxLocation -MailboxType '' -RecipientType 'MailUser' -SweepLoaded $true | Should -Be 'OnPremises'
+        Get-LoaMailboxLocation -MailboxType '' -RecipientType 'MailUser' -SweepLoaded $true | Should -Be 'OnPremises'
     }
     It 'Classifies the cloud-only mail-user variants as None, not OnPremises' {
         # GuestMailUser (B2B) and SharedWithMailUser are cloud-native object types with no
         # on-premises mailbox behind them; only the bare MailUser value is the hybrid marker.
         foreach ($t in 'GuestMailUser', 'SharedWithMailUser') {
-            Get-MailboxLocation -MailboxType '' -RecipientType $t -SweepLoaded $true | Should -Be 'None'
+            Get-LoaMailboxLocation -MailboxType '' -RecipientType $t -SweepLoaded $true | Should -Be 'None'
         }
     }
 }
