@@ -379,6 +379,7 @@ CLI override.
 | `-ReportPeriod` | D90 | Lookback window: D7, D30, D90, D180 |
 | `-OutputFolder` | `<script folder>\output` | Folder for output files (auto-created if missing) |
 | `-InactiveSignInDays` | 30 | Days without sign-in to flag as dormant (1-365) |
+| `-SignInMaxConcurrency` | 4 | Simultaneous non-interactive sign-in log queries (1-8). 1 runs them one at a time; only lower this if a tenant starts returning throttling errors on that endpoint. Raising it does not help -- Microsoft's published rate limit for this data, not the number of queries in flight, sets the ceiling |
 | `-SkipEXO` | Off | Run without Exchange Online (skips mailbox type/litigation hold/MDO) |
 | `-SkipCompliance` | Value of `-SkipEXO` | Skip Security & Compliance posture collection (DLP, sensitivity labels, retention) |
 | `-VerboseLog` | Off | Enable DEBUG-level logging for per-user/per-scenario tracing |
