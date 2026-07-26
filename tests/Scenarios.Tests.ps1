@@ -43,6 +43,26 @@ BeforeAll {
         $ctx.DaysSinceSignIn = 10
         return $ctx
     }
+
+    # Task C9 fix wave 1 -- shared assertion helper for the "full product name must precede
+    # any bare abbreviation of the same product" first-mention rule. $FullName must end with
+    # $Abbreviation (e.g. FullName='Office 365 E1', Abbreviation='E1') -- an "E1" match that is
+    # immediately preceded by the full name's own prefix ("Office 365 ") is treated as PART of
+    # the full-name occurrence, not a bare mention; every other standalone match of
+    # \b$Abbreviation\b must occur at or after the full name's first appearance in $Text.
+    function script:Assert-FullNameBeforeAbbreviation {
+        param([string]$Text, [string]$FullName, [string]$Abbreviation)
+        $fullNameIndex = $Text.IndexOf($FullName)
+        $fullNameIndex | Should -BeGreaterThan -1 -Because "the full product name '$FullName' must appear somewhere in the text"
+        $prefixLen = $FullName.Length - $Abbreviation.Length
+        $prefix = $FullName.Substring(0, $prefixLen)
+        foreach ($m in [regex]::Matches($Text, "\b$([regex]::Escape($Abbreviation))\b")) {
+            $isPartOfFullName = ($m.Index -ge $prefixLen) -and ($Text.Substring($m.Index - $prefixLen, $prefixLen) -eq $prefix)
+            if (-not $isPartOfFullName) {
+                $m.Index | Should -BeGreaterOrEqual $fullNameIndex -Because "a bare '$Abbreviation' at index $($m.Index) must not precede the full name '$FullName' (first at index $fullNameIndex)"
+            }
+        }
+    }
 }
 
 Describe 'Scenario contract compliance' {
@@ -577,6 +597,116 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario030) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
+
+    # Task C10 (PR C, 2026-07-24, item 29): "when a user only has an entra-id p1 we do not
+    # have to state the obvious like: emails sent = 0, teams 0 -- because that license does
+    # not carry those services." Identity-class licenses (Test-IdentityOnlyLicenseStack,
+    # Helpers.psm1, extracted from 050-NoActivity's identical guard) swap the zeros line for
+    # a sentence naming the license instead. Text-only -- 030 still reclaims an unused
+    # identity license on the sign-in basis (050's documented split), so Savings/Tier/
+    # Confidence must stay exactly what a mixed-stack holder would get.
+    Context 'Identity-only holder evidence sentence (Task C10)' {
+        It 'Genuinely-never-signed-in branch: identity-only holder gets the identity-only sentence, not the zeros line' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.HasAnyActivity = $false
+            $ctx.SkuList = @('AAD_PREMIUM')
+            $ctx.AnnualCost = 72.36; $ctx.MonthlyCost = 6.03
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030) -Context $ctx -TenantContext $script:tenant
+            $results.Count | Should -Be 1
+            $rec = $results[0]
+            $friendlyP1 = Resolve-SkuFriendlyName 'AAD_PREMIUM'
+            # Fix wave 1 rebaseline: wording made the PAID scope explicit ("identity-class
+            # paid licenses") -- Test-IdentityOnlyLicenseStack only inspects paid SKUs, so a
+            # co-held FREE workload-granting SKU can still exist on the same account.
+            $rec.Text | Should -Match ([regex]::Escape("Holds only identity-class paid licenses ($friendlyP1) -- these carry no Exchange, Teams, OneDrive or SharePoint services, so no workload activity is expected."))
+            $rec.Text | Should -Not -Match '0 sent, 0 received'
+            $rec.Text | Should -Not -Match 'emails:'
+            # Money pins: 030 still books the full reclaim on the sign-in basis -- only the
+            # evidence sentence changes.
+            $rec.Savings | Should -Be $ctx.AnnualCost
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'Genuinely-never-signed-in branch: a mixed identity+productivity stack keeps the zeros line unchanged (regression)' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.HasAnyActivity = $false
+            $ctx.SkuList = @('AAD_PREMIUM', 'STANDARDPACK')
+            $ctx.AnnualCost = 100.00; $ctx.MonthlyCost = 8.33
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030) -Context $ctx -TenantContext $script:tenant
+            $results.Count | Should -Be 1
+            $rec = $results[0]
+            $rec.Text | Should -Match ([regex]::Escape('Last 90d - emails: 0 sent, 0 received, Teams 0, OneDrive 0, SharePoint 0.'))
+            $rec.Text | Should -Not -Match 'Holds only identity licenses'
+            $rec.Savings | Should -Be $ctx.AnnualCost
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It '"Activity detected despite no sign-in" branch: an identity-only PAID stack does not suppress a real (partial) activity reading' {
+            # Contradiction guard: Test-IdentityOnlyLicenseStack only inspects PAID SkuList
+            # entries, so a stack that is identity-only BY PAID SKU can still show real
+            # measured activity via a co-held FREE workload-granting SKU (e.g. a viral
+            # Teams grant -- 165-ViralCleanup.ps1 exists precisely because this combination
+            # occurs in real tenants). The identity-only override must only replace the
+            # workload summary when HasAnyActivity is ALSO false, or this branch (entered
+            # only because real activity was measured) would render "no M365 workloads to
+            # measure" directly contradicting its own headline naming the detected activity.
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.SkuList = @('AAD_PREMIUM')
+            $ctx.EmailReceive = 50
+            $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Workload activity \(last 90d\)'
+            $rec.Text | Should -Not -Match 'Holds only identity licenses'
+        }
+
+        It '"Activity detected despite no sign-in" branch: TeamsMeetingsOrganized-only activity does not trigger the identity-only zero-workloads contradiction (fix wave 1)' {
+            # Reproduces the exact fix-wave-1 finding: TeamsMeetingsOrganized is NOT one of
+            # TeamsTotal's summands (UserContext.psm1), so it is the ONLY way to enter this
+            # elseif branch (via $hasHumanTeamsSignal) while ctx.HasAnyActivity stays false --
+            # every OTHER entry condition (EmailSend/EmailReceive/TeamsTotal/ODTotal/SPTotal/
+            # UsesDesktop/UsesWeb/UsesMobile, or hasHumanTeamsSignal via TeamsCalls/
+            # TeamsPrivateMsg) directly implies HasAnyActivity=true. Before the fix, the old
+            # "identityOnly -and -not HasAnyActivity" guard fired in exactly this case and
+            # rendered "Holds only identity licenses (...) -- no M365 workloads to measure."
+            # right next to a headline naming "organized Teams meetings" as the detected
+            # activity -- a self-contradicting customer card.
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.SkuList = @('AAD_PREMIUM')
+            $ctx.AnnualCost = 72.36; $ctx.MonthlyCost = 6.03
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 0
+            $ctx.TeamsTotal = 0; $ctx.TeamsCalls = 0; $ctx.TeamsPrivateMsg = 0
+            $ctx.TeamsMeetingsOrganized = 3
+            $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.HasAnyActivity = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario030) -Context $ctx -TenantContext $script:tenant
+            $results.Count | Should -Be 1
+            $rec = $results[0]
+            $rec.Text | Should -Match 'organized Teams meetings'
+            $rec.Text | Should -Not -Match 'no M365 workloads to measure' -Because 'the headline already names organized Teams meetings as detected activity -- the identity-only zero-workloads sentence must never appear alongside it'
+            $rec.Text | Should -Not -Match 'Holds only identity'
+            $rec.Text | Should -Match 'Workload activity \(last 90d\)'
+            # Money pins: text-only fix -- this branch's Savings/Tier/Confidence are untouched.
+            $rec.Savings    | Should -Be 0
+            $rec.Tier       | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+        }
+    }
 }
 
 # ============================================================
@@ -821,6 +951,101 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $rec.Text | Should -Match 'MDO policy scope'
     }
 
+    # Final whole-branch review FIX 4: the reclaim figure(s) in the BLOCKED variant's
+    # $reclaimOption clause (both the non-MDO ":511" leg and the MDO-scoped ":508" leg) were
+    # built directly from $ctx.AnnualCost with no -gt-0 guard -- the exact class already fixed
+    # one clause away at 040:433 ($admSpendClause). Reachable whenever a held SKU has no
+    # pricing row (SkuInventory's own console warning confirms this happens on real tenants).
+    It 'FIX 4: BLOCKED variant with an unpriced held SKU (AnnualCost=0) omits the reclaim figure instead of rendering a false EUR 0,00' {
+        # Non-MDO leg (040:511's clause).
+        $ctxNoMdo = New-BaseUserContext
+        $ctxNoMdo.IsDormant = $true
+        $ctxNoMdo.DaysSinceSignIn = 279
+        $ctxNoMdo.AnnualCost = 0   # unpriced held SKU
+        $ctxNoMdo.MailboxType = 'UserMailbox'
+        $ctxNoMdo.IsSharedMailbox = $false
+        $ctxNoMdo.IsAdmin = $false
+        $ctxNoMdo.EmailSend = 0
+        $ctxNoMdo.EmailReceive = 1053
+        $ctxNoMdo.MailboxSizeMB = 3934.4
+        $ctxNoMdo.ArchiveStatus = 'Active'
+        $ctxNoMdo.HasAnyActivity = $true
+        $resultsNoMdo = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctxNoMdo -TenantContext $script:tenant
+        $recNoMdo = $resultsNoMdo | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $recNoMdo | Should -Not -BeNullOrEmpty
+        $recNoMdo.Savings | Should -Be 0
+        $recNoMdo.Text | Should -Not -Match ([regex]::Escape("$([char]0x20AC)0,00"))
+        $recNoMdo.Text | Should -Not -Match ([regex]::Escape("$([char]0x20AC)0.00"))
+        $recNoMdo.Text | Should -Not -Match '\.\.'
+
+        # MDO-scoped leg (040:508's clause -- both the netted figure and the "excluding from
+        # MDO scope" figure derive from the same unpriced $ctx.AnnualCost).
+        $ctxMdo = New-BaseUserContext
+        $ctxMdo.IsDormant = $true
+        $ctxMdo.DaysSinceSignIn = 279
+        $ctxMdo.AnnualCost = 0   # unpriced held SKU
+        $ctxMdo.MailboxType = 'UserMailbox'
+        $ctxMdo.IsSharedMailbox = $false
+        $ctxMdo.IsAdmin = $false
+        $ctxMdo.EmailSend = 0
+        $ctxMdo.EmailReceive = 1053
+        $ctxMdo.MailboxSizeMB = 3934.4
+        $ctxMdo.ArchiveStatus = 'Active'
+        $ctxMdo.MdoCoverageNonBuiltIn = $true
+        $ctxMdo.MdoPolicyCoverage = 'AntiPhish:Default'
+        $ctxMdo.HasAnyActivity = $true
+        $resultsMdo = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctxMdo -TenantContext $script:tenant
+        $recMdo = $resultsMdo | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $recMdo | Should -Not -BeNullOrEmpty
+        $recMdo.Savings | Should -Be 0
+        $recMdo.Text | Should -Not -Match ([regex]::Escape("$([char]0x20AC)0,00"))
+        $recMdo.Text | Should -Not -Match ([regex]::Escape("$([char]0x20AC)0.00"))
+        $recMdo.Text | Should -Not -Match '\.\.'
+    }
+
+    It 'FIX 4: BLOCKED variant with a genuine priced AnnualCost still renders the reclaim figure (regression -- non-MDO and MDO-scoped legs)' {
+        # Non-MDO leg: same fixture as the "archive is active" test above, asserting the
+        # figure directly (that test only asserted the text contains 'archive').
+        $ctxNoMdo = New-BaseUserContext
+        $ctxNoMdo.IsDormant = $true
+        $ctxNoMdo.DaysSinceSignIn = 279
+        $ctxNoMdo.AnnualCost = 114.96
+        $ctxNoMdo.MailboxType = 'UserMailbox'
+        $ctxNoMdo.IsSharedMailbox = $false
+        $ctxNoMdo.IsAdmin = $false
+        $ctxNoMdo.EmailSend = 0
+        $ctxNoMdo.EmailReceive = 1053
+        $ctxNoMdo.MailboxSizeMB = 3934.4
+        $ctxNoMdo.ArchiveStatus = 'Active'
+        $ctxNoMdo.HasAnyActivity = $true
+        $resultsNoMdo = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctxNoMdo -TenantContext $script:tenant
+        $recNoMdo = $resultsNoMdo | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $recNoMdo | Should -Not -BeNullOrEmpty
+        $recNoMdo.Text | Should -Match '114[.,]96'
+
+        # MDO-scoped leg: same fixture as the MDO-netting test above (94.20 netted, and
+        # 114.96 for the "excluding from MDO scope" alternative) -- both figures present.
+        $ctxMdo = New-BaseUserContext
+        $ctxMdo.IsDormant = $true
+        $ctxMdo.DaysSinceSignIn = 279
+        $ctxMdo.AnnualCost = 114.96
+        $ctxMdo.MailboxType = 'UserMailbox'
+        $ctxMdo.IsSharedMailbox = $false
+        $ctxMdo.IsAdmin = $false
+        $ctxMdo.EmailSend = 0
+        $ctxMdo.EmailReceive = 1053
+        $ctxMdo.MailboxSizeMB = 3934.4
+        $ctxMdo.ArchiveStatus = 'Active'
+        $ctxMdo.MdoCoverageNonBuiltIn = $true
+        $ctxMdo.MdoPolicyCoverage = 'AntiPhish:Default'
+        $ctxMdo.HasAnyActivity = $true
+        $resultsMdo = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctxMdo -TenantContext $script:tenant
+        $recMdo = $resultsMdo | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $recMdo | Should -Not -BeNullOrEmpty
+        $recMdo.Text | Should -Match '94[.,]20'
+        $recMdo.Text | Should -Match '114[.,]96'
+    }
+
     It 'Fires neither DORMANT nor (Option A) STALE_SIGNIN -- suppresses STALE_SIGNIN when the user is clearly active' {
         # Option A: real interactive activity that clears the clearly-active bar
         # (send+receive = 150 >= 50) means an old interactive sign-in is a benign
@@ -978,7 +1203,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec.Savings | Should -Be 100.00
             $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days, yet M365 workload activity continues." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
-                "$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                "$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate."
             $rec.Text | Should -Be $expectedText
         }
 
@@ -1207,7 +1432,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days. Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
                 " This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate." +
-                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
             $rec.Text | Should -Be $expectedText
         }
 
@@ -1230,7 +1455,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days. Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
                 " This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate." +
-                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
             $rec.Text | Should -Be $expectedText
         }
 
@@ -1467,7 +1692,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Medium'
             $expectedText = "service account UPN pattern detected. No interactive sign-in for $($ctx.DaysSinceSignIn) days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate." +
-                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
             $rec.Text | Should -Be $expectedText
         }
     }
@@ -1747,6 +1972,57 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         $r.Text | Should -Not -Match 'release the license'
         # Old verbose wording must be gone
         $r.Text | Should -Not -Match 'SkuList contains only device-class licenses'
+    }
+
+    # Task C10 (PR C, 2026-07-24, item 29): same identity-only evidence-sentence swap as
+    # 030-NeverSignedIn (Test-IdentityOnlyLicenseStack, Helpers.psm1). Text-only -- 040
+    # still reclaims an unused identity license on the dormancy basis (050's documented
+    # split), so Savings/Tier/Confidence must stay exactly what a mixed-stack holder gets.
+    Context 'Identity-only holder evidence sentence (Task C10)' {
+        It 'Truly-dormant NI-recency AUTOMATION_ACCOUNT branch: identity-only holder gets the identity-only sentence, not the zeros line' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2025-03-27'
+            $ctx.IsAdmin = $false
+            $ctx.SkuList = @('AAD_PREMIUM')
+            $ctx.AnnualCost = 72.36
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $friendlyP1 = Resolve-SkuFriendlyName 'AAD_PREMIUM'
+            # Fix wave 1 rebaseline: wording made the PAID scope explicit ("identity-class
+            # paid licenses") -- see 030's twin rebaseline for the rationale.
+            $rec.Text | Should -Match ([regex]::Escape("Holds only identity-class paid licenses ($friendlyP1) -- no M365 workloads to measure."))
+            $rec.Text | Should -Not -Match '0 emails sent, 0 received'
+            # Money pins: 040 still books the full reclaim on the dormancy basis -- only the
+            # evidence sentence changes. (Matches the pre-existing "matrix f" pin's
+            # Savings/Tier/Confidence for the same unqueried-verdict, non-admin shape.)
+            $rec.Savings | Should -Be $ctx.AnnualCost
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'Medium'
+        }
+
+        It 'STALE_SIGNIN branch: an identity-only PAID stack does not suppress a real (partial) activity reading' {
+            # Same contradiction guard as 030's twin test: $wlSummary is a single hoisted
+            # variable shared by the interactive-activity branches (this one) and the
+            # truly-dormant NI-recency sub-tag above -- the identity-only override must stay
+            # gated on -not HasAnyActivity so a co-held free workload-granting SKU (viral
+            # Teams grant) with genuine usage can't produce a self-contradictory card here.
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 45
+            $ctx.SkuList = @('AAD_PREMIUM')
+            $ctx.EmailSend = 1
+            $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+            $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+            $stale | Should -Not -BeNullOrEmpty
+            $stale.Text | Should -Match 'Workload activity \(last 90d\)'
+            $stale.Text | Should -Not -Match 'Holds only identity licenses'
+        }
     }
 }
 
@@ -2113,6 +2389,143 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline' {
         $rec.Text | Should -Match 'technically meets'
         $rec.Text | Should -Match '2 GB storage cap'
         $rec.Text | Should -Match 'frontline-eligibility terms'
+    }
+
+    # Task C9 fix wave 1 (FIX 1 re-sweep): the current suite named at the start of this rec
+    # ($currentSuiteName) is not necessarily E3 -- this scenario also pipelines E5/SPB
+    # holders -- so the bare "E3" naming the CPC upgrade target had no full-name antecedent
+    # anywhere in the text until "M365 E3" appeared one sentence later.
+    It 'Task C9 fix wave 1 (FIX 1 re-sweep): GUARD3 names the full product before the bare "E3" abbreviation' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $false
+        $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+        $ctx.HasCpcEnterprise = $true
+        $ctx.SkuList = @('SPE_E5', 'CPC_E_4_16')
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape('M365 E3 avoids'))
+        Assert-FullNameBeforeAbbreviation -Text $rec.Text -FullName 'M365 E3' -Abbreviation 'E3'
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    # Final whole-branch review FIX 3: GUARD3's licensing-prerequisites claim ("Windows
+    # Enterprise, Intune, and Entra ID P1 are included") is true only for Microsoft 365 F3
+    # (SPE_F1, this scenario's real downgrade target -- see :201) -- verified against
+    # M365SkuData.json (SPE_F1 suiteIncludes carries AAD_PREMIUM + INTUNE_A) and against
+    # Microsoft Learn's licensing-service-plan-reference (SPE_F1 also bundles
+    # WIN10_ENT_LOC_F1 "Windows 10 Enterprise E3 (Local Only)"; the Windows 365 Reserve
+    # licensing doc separately confirms "Microsoft 365 F3" as one of the subscriptions that
+    # already meets Windows 365's Windows Enterprise/Intune/Entra ID P1 prerequisite).
+    # Office 365 F3 (DESKLESSPACK) bundles none of the three -- a bare "F3" is ambiguous
+    # between the two products. Name resolved via Resolve-SkuFriendlyName, never hand-written.
+    It 'FIX 3: GUARD3 resolves "F3" to Microsoft 365 F3 (Resolve-SkuFriendlyName ''SPE_F1'') before the bare abbreviation, on the licensing-prerequisites claim' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $false
+        $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+        $ctx.HasCpcEnterprise = $true
+        $ctx.SkuList = @('SPE_E5', 'CPC_E_4_16')
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $f3Name = Resolve-SkuFriendlyName 'SPE_F1'
+        $f3Name | Should -Be 'Microsoft 365 F3'
+        $rec.Text | Should -Match ([regex]::Escape("$f3Name technically meets Windows 365's licensing prerequisites"))
+        Assert-FullNameBeforeAbbreviation -Text $rec.Text -FullName $f3Name -Abbreviation 'F3'
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'FIX 3: GUARD1 (archive-blocked rescue and no-rescue variants) names Microsoft 365 F3 in full before any bare "F3"' {
+        $f3Name = Resolve-SkuFriendlyName 'SPE_F1'
+
+        # Rescue path (mailbox under the 45 GB threshold, netSave > 0) -- single "F3" mention.
+        $rescueCtx = New-BaseUserContext
+        $rescueCtx.HasAnyActivity = $true
+        $rescueCtx.UsesDesktop = $false; $rescueCtx.UsesWeb = $true; $rescueCtx.UsesMobile = $false
+        $rescueCtx.TeamsUsesDesktop = $false; $rescueCtx.TeamsUsesWeb = $true
+        $rescueCtx.HasArchiveMailbox = $true; $rescueCtx.MailboxSizeMB = 5000; $rescueCtx.ODStorageMB = 200
+        $rescueCtx.M365App = [PSCustomObject]@{ 'User Principal Name' = $rescueCtx.UPN }
+        $rescueCtx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $rescueCtx.UPN }
+        $rescueResults = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $rescueCtx -TenantContext $script:tenant
+        $rescueRec = $rescueResults | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' }
+        $rescueRec | Should -Not -BeNullOrEmpty
+        Assert-FullNameBeforeAbbreviation -Text $rescueRec.Text -FullName $f3Name -Abbreviation 'F3'
+        $rescueRec.Tier | Should -Be 2
+        $rescueRec.Confidence | Should -Be 'Medium'
+        $rescueRec.Savings | Should -BeGreaterThan 0
+
+        # No-rescue path (archive + mailbox at/over 45 GB) -- two "F3" mentions in one card.
+        $blockedCtx = New-BaseUserContext
+        $blockedCtx.HasAnyActivity = $true
+        $blockedCtx.UsesDesktop = $false; $blockedCtx.UsesWeb = $true; $blockedCtx.UsesMobile = $false
+        $blockedCtx.TeamsUsesDesktop = $false; $blockedCtx.TeamsUsesWeb = $true
+        $blockedCtx.HasArchiveMailbox = $true; $blockedCtx.MailboxSizeMB = 50000; $blockedCtx.ODStorageMB = 200
+        $blockedCtx.M365App = [PSCustomObject]@{ 'User Principal Name' = $blockedCtx.UPN }
+        $blockedCtx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $blockedCtx.UPN }
+        $blockedResults = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $blockedCtx -TenantContext $script:tenant
+        $blockedRec = $blockedResults | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' }
+        $blockedRec | Should -Not -BeNullOrEmpty
+        Assert-FullNameBeforeAbbreviation -Text $blockedRec.Text -FullName $f3Name -Abbreviation 'F3'
+        $blockedRec.Tier | Should -Be 2
+        $blockedRec.Confidence | Should -Be 'Review'
+        $blockedRec.Savings | Should -Be 0
+    }
+
+    It 'FIX 3: GUARD2 (multi-PC, co-held and non-co-held) names Microsoft 365 F3 in full before any bare "F3"' {
+        $f3Name = Resolve-SkuFriendlyName 'SPE_F1'
+
+        # Non-co-held: "F3 does not include desktop Office apps in any form ..."
+        $ctx1 = New-BaseUserContext
+        $ctx1.HasAnyActivity = $true
+        $ctx1.UsesDesktop = $false; $ctx1.UsesWeb = $true; $ctx1.UsesMobile = $false
+        $ctx1.TeamsUsesDesktop = $false; $ctx1.TeamsUsesWeb = $true
+        $ctx1.HasArchiveMailbox = $false; $ctx1.MailboxSizeMB = 500; $ctx1.ODStorageMB = 200
+        $ctx1.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx1.UPN }
+        $tenant1 = New-TestTenantContext
+        $tenant1.Lookups.Activations = @{
+            ($ctx1.UPN) = @( [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps'; 'Windows' = '2'; 'Mac' = '1' } )
+        }
+        $results1 = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx1 -TenantContext $tenant1
+        $rec1 = $results1 | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' }
+        $rec1 | Should -Not -BeNullOrEmpty
+        Assert-FullNameBeforeAbbreviation -Text $rec1.Text -FullName $f3Name -Abbreviation 'F3'
+        $rec1.Tier | Should -Be 2
+        $rec1.Confidence | Should -Be 'Review'
+        $rec1.Savings | Should -Be 0
+
+        # Co-held standalone Apps SKU: "... assuming an F3 downgrade would deactivate Office ..."
+        $ctx2 = New-BaseUserContext
+        $ctx2.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
+        $ctx2.HasAnyActivity = $true
+        $ctx2.UsesDesktop = $false; $ctx2.UsesWeb = $true; $ctx2.UsesMobile = $false
+        $ctx2.TeamsUsesDesktop = $false; $ctx2.TeamsUsesWeb = $true
+        $ctx2.HasArchiveMailbox = $false; $ctx2.MailboxSizeMB = 500; $ctx2.ODStorageMB = 200
+        $ctx2.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx2.UPN }
+        $tenant2 = New-TestTenantContext
+        $tenant2.Lookups.Activations = @{
+            ($ctx2.UPN) = @( [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps'; 'Windows' = '2'; 'Mac' = '1' } )
+        }
+        $results2 = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx2 -TenantContext $tenant2
+        $rec2 = $results2 | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' }
+        $rec2 | Should -Not -BeNullOrEmpty
+        Assert-FullNameBeforeAbbreviation -Text $rec2.Text -FullName $f3Name -Abbreviation 'F3'
+        $rec2.Tier | Should -Be 2
+        $rec2.Confidence | Should -Be 'Review'
+        $rec2.Savings | Should -Be 0
     }
 
     It 'Batch 4b FRONTLINE_RESCUE: rec text carries the verify-archive-size-under-50GB caveat' {
@@ -3351,7 +3764,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
     }
 
     It 'Names MDO P1 as the email-side remedy alongside Defender for Business (ordinal 50, RC7)' {
-        # Defender for Business is endpoint-only (Learn-verified) -- option (2) must also
+        # Defender for Business is endpoint-only (Learn-verified) -- Option 2 must also
         # cover the email half of the stated "no endpoint OR email" gap.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
@@ -3363,8 +3776,70 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $secGap = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
         $secGap | Should -Not -BeNullOrEmpty
         $secGap.Text | Should -Match 'standalone Defender for Business'
-        $secGap.Text | Should -Match 'MDO P1 for the email side'
-        $secGap.Text | Should -Match 'endpoint only, not email'
+        # Task C2 sanctioned rebaseline: the RC7 email-half warning is now its own
+        # sentence ("Option 2: add ... for endpoints, plus standalone MDO P1 for email.")
+        # instead of a parenthetical clause on the run-on Options sentence.
+        $secGap.Text | Should -Match 'MDO P1 for email'
+        $secGap.Text | Should -Match 'endpoints only, not email'
+    }
+
+    It 'Task C9 (item 11): subject/verb agreement for a single held no-security SKU (singular "includes")' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+        $ctx.Capabilities = @{
+            MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+            MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario140) -Context $ctx -TenantContext $script:tenant
+        $secGap = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $secGap | Should -Not -BeNullOrEmpty
+        $secGap.Tier | Should -Be 3
+        $secGap.Confidence | Should -Be 'Review'
+        $secGap.Savings | Should -Be 0
+        $secGap.Text | Should -Match 'Business Standard includes no'
+    }
+
+    It 'Task C9 (item 11): subject/verb agreement for multiple held no-security SKUs (plural "include")' {
+        # The pre-fix single-string join made a 2-SKU holder read "Basic; Standard includes
+        # no ..." -- verb agreement was singular no matter how many SKUs were joined.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS_PREMIUM')
+        $ctx.Capabilities = @{
+            MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+            MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario140) -Context $ctx -TenantContext $script:tenant
+        $secGap = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $secGap | Should -Not -BeNullOrEmpty
+        $secGap.Tier | Should -Be 3
+        $secGap.Confidence | Should -Be 'Review'
+        $secGap.Savings | Should -Be 0
+        $secGap.Text | Should -Match 'Business Basic and Microsoft 365 Business Standard include no'
+        $secGap.Text | Should -Not -Match '; Microsoft 365 Business Standard includes'
+    }
+
+    It 'Task C9 fix wave 1 (FIX 3): natural-English list join for three or more held no-security SKUs (Oxford comma before "and", not "A and B and C")' {
+        # -join ' and ' rendered "A and B and C" for 3+ SKUs before this fix -- not currently
+        # reachable in production (the matched SKU family is effectively mutually exclusive
+        # per tenant edition), but the real tenant.SkuData.BusinessNoSecurity list carries
+        # three distinct-friendly-name SKUs (O365_BUSINESS_ESSENTIALS -> Microsoft 365
+        # Business Basic, O365_BUSINESS_PREMIUM -> Microsoft 365 Business Standard,
+        # O365_BUSINESS -> Microsoft 365 Apps for Business), so this fixture forces the
+        # branch without inventing data.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS_PREMIUM', 'O365_BUSINESS')
+        $ctx.Capabilities = @{
+            MdoP1 = $false; MdoP2 = $false; MdeP1 = $false
+            MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false
+        }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario140) -Context $ctx -TenantContext $script:tenant
+        $secGap = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $secGap | Should -Not -BeNullOrEmpty
+        $secGap.Tier | Should -Be 3
+        $secGap.Confidence | Should -Be 'Review'
+        $secGap.Savings | Should -Be 0
+        $secGap.Text | Should -Match ([regex]::Escape('Microsoft 365 Business Basic, Microsoft 365 Business Standard and Microsoft 365 Apps for Business include no'))
+        $secGap.Text | Should -Not -Match 'Business Basic and Microsoft 365 Business Standard and Microsoft 365 Apps for Business'
     }
 
     It 'Does not fire when Capabilities is null' {
@@ -3577,6 +4052,96 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
         $rec.Savings | Should -Be ([math]::Round(($std - $basic) * 12, 2))
     }
 
+    # Task C8 (2026-07-25): co-held Microsoft 365 Copilot seat disclosed on the priced
+    # Business Standard->Basic downgrade card (Get-CopilotCoHeldNote, Helpers.psm1).
+    # Learn-verified: Microsoft 365 Business Basic is itself a qualifying Copilot base, so
+    # the downgrade does not strip the Copilot entitlement -- text-only; both branches pin
+    # Savings/Tier/Confidence unchanged so a wording regression can never silently move money.
+    It 'Discloses the co-held Copilot seat remains entitled on the Business Basic downgrade target (FIX 2 positive pin: with-Teams source -> with-Teams target keeps Teams)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'Microsoft_365_Copilot_Business')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario145) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Microsoft 365 Copilot'
+        $rec.Text | Should -Match 'remains entitled on Microsoft 365 Business Basic'
+        # Fix wave 2, FIX 2 positive pin: with-Teams Standard -> with-Teams Basic keeps
+        # Teams -- must say so explicitly, not just "remains entitled".
+        $rec.Text | Should -Match 'but Teams Copilot surfaces continue'
+        $std = $script:minimalSkuData.MonthlyPrices['M365_BUSINESS_STANDARD']
+        $basic = $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS']
+        $rec.Savings | Should -Be ([math]::Round(($std - $basic) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    # Fix wave 2, FIX 2 negative pin (drift guard): the Teams-continuity claim above
+    # must genuinely come from SuiteIncludes membership, not a hardcoded $true --
+    # temporarily strip TEAMS1 from the target's own bundle AND ensure no other held
+    # SKU supplies it, and confirm the card flips to the loss wording. If a future
+    # M365SkuData.json edit ever dropped TEAMS1 from O365_BUSINESS_ESSENTIALS, this
+    # test (not just the positive pin above) would catch the silent flip to a false
+    # claim.
+    It 'FIX 2 negative pin: flips to the Teams-lost wording when the target''s own bundle is mutated to drop TEAMS1 (proves the claim is SuiteIncludes-derived, not hardcoded)' {
+        $originalIncludes = $script:minimalSkuData.SuiteIncludes['O365_BUSINESS_ESSENTIALS']
+        try {
+            $script:minimalSkuData.SuiteIncludes['O365_BUSINESS_ESSENTIALS'] = @($originalIncludes | Where-Object { $_ -ne 'TEAMS1' })
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'Microsoft_365_Copilot_Business')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:scenario145) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Teams Copilot surfaces end with this switch'
+            $rec.Text | Should -Not -Match 'surfaces continue'
+        } finally {
+            $script:minimalSkuData.SuiteIncludes['O365_BUSINESS_ESSENTIALS'] = $originalIncludes
+        }
+    }
+
+    # FIX 1 shape 3 (task report): a no-Teams SOURCE downgrading to a no-Teams TARGET
+    # -- the user never had Teams before the switch, so a "loses Teams" claim would
+    # misattribute a loss to a switch that took nothing away. Must render NO Teams
+    # claim at all (neither "surfaces continue" nor the loss wording).
+    It 'FIX 1 shape 3: makes NO Teams claim when the no-Teams SOURCE downgrades to a no-Teams TARGET (user never had Teams to lose)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS', 'Microsoft_365_Copilot')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario145) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Microsoft 365 Copilot'
+        $rec.Text | Should -Match 'remains entitled on Microsoft 365 Business Basic EEA \(no Teams\)'
+        $rec.Text | Should -Not -Match 'surfaces continue'
+        $rec.Text | Should -Not -Match 'Teams Copilot surfaces end with this switch'
+        $rec.Text | Should -Not -Match 'no longer be available'
+        $std = Get-SkuMonthlyPrice 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'
+        $basic = Get-SkuMonthlyPrice 'Microsoft_365_Business_Basic_EEA_(no_Teams)'
+        $rec.Savings | Should -Be ([math]::Round(($std - $basic) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    It 'Says nothing about Copilot when no Copilot SKU is held (money/tier/confidence unchanged)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_BUSINESS_STANDARD')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario145) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'Copilot'
+        $std = $script:minimalSkuData.MonthlyPrices['M365_BUSINESS_STANDARD']
+        $basic = $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS']
+        $rec.Savings | Should -Be ([math]::Round(($std - $basic) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
     It 'BIZ_DOWNGRADE labels the SECURITY_GAP fork when co-fired (chained Invoke-Scenarios call)' {
         # M365_BUSINESS_STANDARD is verified present in BOTH modules/Helpers.psm1's
         # $businessNoSecurity (140's gate, Helpers.psm1:1098) AND $businessStandardSkus
@@ -3653,9 +4218,30 @@ Describe 'RC6 -- 145-BusinessDowngrade "(no desktop)" scoped to Office apps only
         $results = Invoke-Scenarios -Scenarios @($script:scenario145b) -Context $ctx -TenantContext $script:tenant145b
         $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
         $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Savings | Should -BeGreaterThan 0
         $rec.Text | Should -Match 'no desktop Office app usage'
         $rec.Text | Should -Match 'Outlook'
         $rec.Text | Should -Match 'Teams desktop'
+        # Task C9 (item 14): first-mention naming -- this note names "Business Basic" BEFORE
+        # the full "Microsoft 365 Business Basic" name is introduced later in the same rec
+        # (the "A downgrade to ..." sentence), so the bare abbreviation must not appear first.
+        $rec.Text | Should -Match ([regex]::Escape('Microsoft 365 Business Basic still includes it.'))
+    }
+
+    # Task C9 fix wave 1 (FIX 2): the item-14 fix above hardcoded the literal "Microsoft 365
+    # Business Basic" even though $basicSku ('O365_BUSINESS_ESSENTIALS' on this branch) is
+    # already in scope and is resolved dynamically two sentences later in this SAME rec.Text
+    # via Resolve-SkuFriendlyName -- naming the same product two different ways in one card
+    # is exactly what the repo's resolver-only naming rule exists to prevent. Source-invariant
+    # (the rendered text is byte-identical either way, since Resolve-SkuFriendlyName
+    # 'O365_BUSINESS_ESSENTIALS' already returns exactly "Microsoft 365 Business Basic" --
+    # only reading the source proves which one is actually happening).
+    It 'Task C9 fix wave 1 (FIX 2): the Teams-desktop-unaffected note resolves Business Basic via Resolve-SkuFriendlyName, not a hardcoded literal (source-invariant)' {
+        $source = Get-Content -Path "$PSScriptRoot\..\scenarios\145-BusinessDowngrade.ps1" -Raw
+        $source | Should -Match ([regex]::Escape('$(Resolve-SkuFriendlyName $basicSku) still includes it.'))
+        $source | Should -Not -Match ([regex]::Escape('Microsoft 365 Business Basic still includes it.'))
     }
 
     It 'Priced path: no Teams-desktop note when the user does not use Teams desktop either' {
@@ -4505,8 +5091,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec.Savings | Should -Be 100.00
             ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 0
             $expectedText = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use." +
-                "$($ctx.NiEvidence) Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed)." +
-                " Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                "$($ctx.NiEvidence) Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed)."
             $rec.Text | Should -Be $expectedText
         }
 
@@ -4567,8 +5152,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'High'
             $expectedText = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use." +
-                "$($ctx.NiEvidence) The account also matches a service-account naming pattern. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed)." +
-                " Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                "$($ctx.NiEvidence) The account also matches a service-account naming pattern. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed)."
             $rec.Text | Should -Be $expectedText
         }
 
@@ -4735,7 +5319,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Medium'
             $rec.Priority | Should -Be 28
-            $expectedText = "Possible automation account -- service account UPN pattern detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $expectedText = "Possible automation account -- service account UPN pattern detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed)."
             $rec.Text | Should -Be $expectedText
         }
 
@@ -5217,6 +5801,40 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
             $tenant = New-TestTenantContext
             $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
             ($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }) | Should -Not -BeNullOrEmpty -Because 'the paid productivity SKU is a real workload entitlement with zero measured use'
+        }
+
+        # Task C10 (PR C, 2026-07-24, item 29): 050's identity-only guard was rewired onto
+        # the new shared Helpers.psm1 Test-IdentityOnlyLicenseStack. These two cases pin the
+        # exact nuance the rewire had to preserve byte-identically: an identity SKU held
+        # ALONGSIDE a free SKU still counts as identity-only (the free SKU is excluded from
+        # the paid-SKU test either way), and a stack of ONLY free SKUs (no paid SKU at all,
+        # identity or otherwise) is covered by 050's own separate free-only fallback, which
+        # Test-IdentityOnlyLicenseStack deliberately does NOT cover on its own (it requires
+        # at least one paid identity SKU and returns false on an all-free/empty stack).
+        It 'Still skips a non-admin holding an identity SKU ALONGSIDE a free SKU (identity-plus-free-SKU case)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAdmin = $false
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.DaysSinceSignIn = 7; $ctx.LastSignIn = '2025-03-24'
+            $ctx.SkuList = @('AAD_PREMIUM', 'FLOW_FREE'); $ctx.AnnualCost = 72.36; $ctx.MonthlyCost = 6.03
+            $ctx.HasCpcEnterprise = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $results.Count | Should -Be 0 -Because 'FLOW_FREE is a free SKU and must be excluded from the paid-SKU test either way, leaving Entra ID P1 as the sole paid (identity-class) SKU'
+        }
+
+        It 'Still skips a non-admin holding ONLY free SKUs (no paid SKU at all -- 050''s own free-only fallback, not the helper)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAdmin = $false
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.DaysSinceSignIn = 7; $ctx.LastSignIn = '2025-03-24'
+            $ctx.SkuList = @('FLOW_FREE'); $ctx.AnnualCost = 0; $ctx.MonthlyCost = 0
+            $ctx.HasCpcEnterprise = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
+            $results.Count | Should -Be 0 -Because 'a stack with no paid SKU at all has no paid workload-bearing license either -- Test-IdentityOnlyLicenseStack returns false here (no paid identity SKU to name), so 050 must still skip via its own free-only fallback'
         }
     }
 }
@@ -6550,8 +7168,28 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite' {
         $frank = $results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }
         $frank | Should -Not -BeNullOrEmpty
         $frank.Text | Should -Match 'Excluding'
-        $frank.Text | Should -Match 'not included in E3'
+        # Task C9 fix wave 1 (FIX 1 re-sweep) SANCTIONED REBASELINE: "not included in E3" was
+        # a bare-abbreviation first mention -- this exclusion clause is the FIRST place "E3"
+        # appears in the text, before "M365 E3" is introduced one clause later. Now reads
+        # "not included in M365 E3", matching the file's own established "M365 E3" naming
+        # convention (same sentence, unchanged otherwise).
+        $frank.Text | Should -Match 'not included in M365 E3'
         $frank.Text | Should -Match 'remain as separate add-on cost'
+    }
+
+    # Task C9 fix wave 1 (FIX 1 re-sweep): general ordering guarantee alongside the
+    # sanctioned rebaseline above.
+    It 'Task C9 fix wave 1 (FIX 1 re-sweep): names the full product before the bare "E3" abbreviation when uncovered add-ons are excluded' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_F1', 'AAD_PREMIUM', 'THREAT_INTELLIGENCE')
+        $ctx.MonthlyCost = 45; $ctx.AnnualCost = 540  # 45 - 4.30 = 40.70 >= E3 (34.90)
+        $results = Invoke-Scenarios -Scenarios @($script:scenario195) -Context $ctx -TenantContext $script:tenant
+        $frank = $results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }
+        $frank | Should -Not -BeNullOrEmpty
+        Assert-FullNameBeforeAbbreviation -Text $frank.Text -FullName 'M365 E3' -Abbreviation 'E3'
+        $frank.Tier | Should -Be 2
+        $frank.Confidence | Should -Be 'Medium'
+        $frank.Savings | Should -Be 0
     }
 
     It 'Fires FRANKENSTEIN_BUNDLE when Business Basic + Apps for Business exceeds Business Standard' {
@@ -7067,9 +7705,13 @@ Describe 'Scenario evaluation -- 190-Arbitrage' {
         $rec | Should -Not -BeNullOrEmpty
         $e3 = Get-SkuMonthlyPrice 'ENTERPRISEPACK'; $e1 = Get-SkuMonthlyPrice 'STANDARDPACK'
         $rec.Savings | Should -Be ([math]::Round(($e3 - $e1) * 12, 2))
+        $rec.Tier | Should -Be 2
         $rec.Confidence | Should -Be 'Medium'
         $rec.Text | Should -Match 'Defender for Office 365'
         $rec.Text | Should -Not -Match 'netted out'
+        # Task C9 (item 14): first-mention naming -- "is under E1's 50 GB limit" named the
+        # bare abbreviation before "Office 365 E1" is introduced later in the same sentence.
+        $rec.Text | Should -Match "Office 365 E1's 50 GB limit"
     }
 
     It 'Does not fire when a prior Tier 1 scenario (DORMANT) has already fired' {
@@ -7268,6 +7910,62 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
         $rec.Text | Should -Not -Match 'Entra ID P1'
     }
 
+    # Task C8 (2026-07-25): co-held Microsoft 365 Copilot seat disclosed on the priced
+    # E3->E1 downgrade card (Get-CopilotCoHeldNote, Helpers.psm1). Learn-verified: Office
+    # 365 E1 is itself a qualifying Copilot base, so the downgrade does not strip the
+    # Copilot entitlement -- text-only; every branch below pins Savings/Tier/Confidence
+    # unchanged so a wording regression can never silently move money.
+    It 'Discloses the co-held Copilot seat remains entitled on Office 365 E1 when Microsoft_365_Copilot is held (FIX 2 positive pin: STANDARDPACK keeps Teams)' {
+        $ctx = New-E3E1Ctx
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Microsoft 365 Copilot'
+        $rec.Text | Should -Match 'remains entitled on Office 365 E1'
+        # Fix wave 2, FIX 2 positive pin: STANDARDPACK's own SuiteIncludes bundle
+        # carries TEAMS1 -- the card must say Teams continues, not just "entitled".
+        $rec.Text | Should -Match 'but Teams Copilot surfaces continue'
+        $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $e1 = Get-SkuMonthlyPrice 'STANDARDPACK'
+        $rec.Savings | Should -Be ([math]::Round(($e3 - $e1) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    # Fix wave 2, FIX 2 negative pin (drift guard): the Teams-continuity claim above
+    # must genuinely come from STANDARDPACK's own SuiteIncludes membership, not a
+    # hardcoded $true -- temporarily strip TEAMS1 from it and confirm the card flips
+    # to the loss wording. If a future M365SkuData.json edit ever dropped TEAMS1 from
+    # STANDARDPACK, this test (not just the positive pin above) would catch the
+    # silent flip to a false claim with a green suite.
+    It 'FIX 2 negative pin: flips to the Teams-lost wording when STANDARDPACK''s own bundle is mutated to drop TEAMS1 (proves the claim is SuiteIncludes-derived, not hardcoded)' {
+        $originalIncludes = $script:minimalSkuData.SuiteIncludes['STANDARDPACK']
+        try {
+            $script:minimalSkuData.SuiteIncludes['STANDARDPACK'] = @($originalIncludes | Where-Object { $_ -ne 'TEAMS1' })
+            $ctx = New-E3E1Ctx
+            $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Teams Copilot surfaces end with this switch' -Because 'SPE_E3 (the source) genuinely carries TEAMS1, so with the mutated target this is a real loss, not shape 3'
+            $rec.Text | Should -Not -Match 'surfaces continue'
+        } finally {
+            $script:minimalSkuData.SuiteIncludes['STANDARDPACK'] = $originalIncludes
+        }
+    }
+
+    It 'Says nothing about Copilot when no Copilot SKU is held (money/tier/confidence unchanged)' {
+        $ctx = New-E3E1Ctx
+        $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'Copilot'
+        $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $e1 = Get-SkuMonthlyPrice 'STANDARDPACK'
+        $rec.Savings | Should -Be ([math]::Round(($e3 - $e1) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
     It 'Floors savings at 0 (never negative) when compAddon exceeds the raw delta' {
         $ctx = New-E3E1Ctx
         $ctx.CaPolicies = 'Require MFA for all users'
@@ -7316,6 +8014,25 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
             $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
             $rec.Confidence | Should -Be 'Medium'
             $rec.Text | Should -Match 'mailbox is'
+        }
+
+        # Task C9 fix wave 1 (FIX 1): the earlier "item 14" sweep fixed this exact class of
+        # bug on 190-Arbitrage's twin branch and on 255's own unmeasured-mailbox branch, but
+        # missed this branch -- its grep for the literal "50 GB limit" didn't match this
+        # branch's "50 GB E1 limit" phrasing (the abbreviation sits INSIDE the searched
+        # substring, so the bare mention preceded any full-name mention in the rendered text).
+        It 'Task C9 fix wave 1 (FIX 1): the measured in-range mailbox clause names the full product before the bare abbreviation' {
+            $ctx = New-E3E1Ctx
+            $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty -Because 'E3_TO_E1 must actually fire for the wording assertion below to mean anything'
+            $rec.Text | Should -Match ([regex]::Escape("under Office 365 E1's 50 GB limit"))
+            $rec.Text | Should -Not -Match '50 GB E1 limit' -Because 'the historical bug named the bare abbreviation before any full name existed in the text'
+            Assert-FullNameBeforeAbbreviation -Text $rec.Text -FullName 'Office 365 E1' -Abbreviation 'E1'
+            # Money/tier/confidence are unaffected by this text-only fix.
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Savings | Should -BeGreaterThan 0
         }
     }
 
@@ -8917,6 +9634,7 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500; $ctx.SPTotal = 8
         $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 1
+        $results[0].Tier | Should -Be 2
         $results[0].Confidence | Should -Be 'Review'
         $results[0].Savings | Should -Be 0
         # F3 web/mobile apps DO support editing (Learn) -- the rationale is Kiosk-tier storage,
@@ -8924,6 +9642,38 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results[0].Text | Should -Match 'Kiosk-tier'
         $results[0].Text | Should -Match 'do support editing'
         $results[0].Text | Should -Not -Match 'view-only'
+        # Task C9 (item 10): "otherwise a candidate for $targetName" sidesteps a/an
+        # agreement entirely by putting the article on the fixed word "candidate", not the
+        # variable product name -- DESKLESSPACK resolves to "Office 365 F3" (a vowel-sound
+        # name the old "a $targetName" wording rendered as the wrong "a Office 365 F3").
+        $results[0].Text | Should -Match 'a candidate for Office 365 F3'
+        $results[0].Text | Should -Not -Match ' a Office'
+    }
+
+    It 'Task C9 (item 10): article fix also holds for an "a"-taking product name (SP-hedge branch, no-Teams Business Basic -> Microsoft 365 F3 EEA (no Teams))' {
+        # Under real M365SkuPricing.csv data this source/target pair prices to a NEGATIVE
+        # delta (4.90 -> 8.12), which would be caught by the price guard before ever
+        # reaching the SP-hedge branch under test -- override the target price (established
+        # $script:minimalSkuData.MonthlyPrices mutation pattern, e.g. Scenarios.Tests.ps1
+        # ~line 402) so a real positive-savings SP-hedge card is reachable here, restoring
+        # the real price afterward so no other test in the suite is affected.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_Business_Basic_EEA_(no_Teams)')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500; $ctx.SPTotal = 8
+        $tenant = New-TestTenantContext
+        $originalPrice = $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)']
+        try {
+            $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)'] = [decimal]1.00
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $tenant
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)'] = $originalPrice
+        }
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Tier | Should -Be 2
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Savings | Should -Be 0
+        $results[0].Text | Should -Match 'a candidate for Microsoft 365 F3 EEA \(no Teams\)'
     }
 
     It 'Demotes the savings-bearing downgrade to Review/Savings=0 with the cause-neutral note when ExoConnected is false (EXO-unverified: HasArchiveMailbox/IsLitigationHold read false)' {
@@ -9173,9 +9923,36 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $ctx.MissingDataSources = @('MailboxUsage')
         $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 1
+        $results[0].Tier | Should -Be 2
         $results[0].Confidence | Should -Be 'Review'
         $results[0].Savings    | Should -Be 0
         $results[0].Text       | Should -Match 'mailbox size could not be measured'
+        # Task C9 (item 10): same article fix at the RC2 unmeasured-mailbox site.
+        $results[0].Text | Should -Match 'a candidate for Office 365 F3'
+        $results[0].Text | Should -Not -Match ' a Office'
+    }
+
+    It 'Task C9 (item 10): article fix also holds for an "a"-taking product name at the RC2 unmeasured-mailbox branch (no-Teams Business Basic -> Microsoft 365 F3 EEA (no Teams))' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_Business_Basic_EEA_(no_Teams)')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10
+        $ctx.MailboxSizeMB = $null
+        $ctx.MissingDataSources = @('MailboxUsage')
+        $tenant = New-TestTenantContext
+        $originalPrice = $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)']
+        try {
+            $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)'] = [decimal]1.00
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $tenant
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)'] = $originalPrice
+        }
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'FRONTLINE_DOWNGRADE'
+        $results[0].Tier | Should -Be 2
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Savings | Should -Be 0
+        $results[0].Text | Should -Match 'mailbox size could not be measured'
+        $results[0].Text | Should -Match 'a candidate for Microsoft 365 F3 EEA \(no Teams\)'
     }
 
     It 'Null mailbox size WITHOUT the MailboxUsage token stays on the savings path (measured-absent per the RC2 token contract -- plan-review fix #6)' {
@@ -10167,9 +10944,12 @@ Describe 'Scenario evaluation -- 190-Arbitrage extended' {
             $results = Invoke-Scenarios -Scenarios @($script:scenario190ext) -Context $ctx -TenantContext $tenant
             $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
+            $rec.Tier | Should -Be 2
             $rec.Confidence | Should -Be 'Review'
             $rec.Savings | Should -Be 0
             $rec.Text | Should -Match 'could not be verified'
+            # Task C9 (item 14): first-mention naming holds on the EXO-unverified branch too.
+            $rec.Text | Should -Match "Office 365 E1's 50 GB limit"
         }
 
         It 'Keeps the euro delta in prose as a conditional even though Savings is zeroed' {
@@ -13938,7 +14718,7 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $results[0].Text | Should -Match 'Microsoft 365 F3 EEA \(no Teams\)'
     }
 
-    It 'Regression-guards ENTERPRISEPREMIUM -> O365_w/o_Teams_Bundle_E5 price resolution (non-zero, savings-bearing branch exercised)' {
+    It 'Regression-guards ENTERPRISEPREMIUM -> Office_365_w/o_Teams_Bundle_E5 price resolution (non-zero, savings-bearing branch exercised)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('ENTERPRISEPREMIUM')
         $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
@@ -13946,6 +14726,196 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
         $results.Count | Should -Be 1
         $results[0].Savings | Should -BeGreaterThan 0
+    }
+
+    # Fix wave 1 (FIX 4, 2026-07-25): the target partnumber was corrected from the
+    # non-existent 'O365_w/o_Teams_Bundle_E5' to the real, Learn-verified
+    # 'Office_365_w/o_Teams_Bundle_E5' (product name "Office 365 E5 EEA (no Teams)",
+    # String ID cf50bae9-29e8-4775-b07c-56ee10e3776d) -- Resolve-SkuFriendlyName had
+    # nothing to resolve the old spelling against, so the raw partnumber rendered
+    # verbatim on the card, twice (once in the switch-target sentence, once inside the
+    # co-held Copilot note). Money-neutral: both spellings price at the same 35.71/mo.
+    It 'Resolves the ENTERPRISEPREMIUM no-Teams target to its real friendly name -- no raw partnumber leaks onto the card (FIX 4)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPREMIUM')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Match 'Office 365 E5 EEA \(no Teams\)'
+        $rec.Text | Should -Not -Match 'O365_w/o_Teams_Bundle_E5'
+        $rec.Text | Should -Not -Match 'Office_365_w/o_Teams_Bundle_E5'
+        # Fix wave 2, FIX 3: pin all three of Savings/Tier/Confidence, not text alone.
+        $ep = Get-SkuMonthlyPrice 'ENTERPRISEPREMIUM'; $noTeams = Get-SkuMonthlyPrice 'Office_365_w/o_Teams_Bundle_E5'
+        $rec.Savings | Should -Be ([math]::Round(($ep - $noTeams) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    # Task C8 (2026-07-25) / fix wave 1 (2026-07-25): co-held Microsoft 365 Copilot seat
+    # disclosed on the priced no-Teams downgrade card (Get-CopilotCoHeldNote,
+    # Helpers.psm1). A held Microsoft_365_Copilot (full edition) seat's entitlement
+    # genuinely survives every no-Teams target here (all on Learn's broad eligible-base
+    # list) -- BUT the target's desktop-Office entitlement varies: STANDARDPACK's target
+    # (Office 365 E1, no Teams) never had desktop apps, while SPE_E3's target (Microsoft
+    # 365 E3, no Teams) keeps OFFICESUBSCRIPTION (090 only ever strips Teams). The
+    # helper's -TargetHasDesktopApps switch, derived from the CURRENT (source) suite's
+    # own SuiteIncludes entry, must render the right claim for each. FIX 1 (2026-07-25):
+    # 090's entire action is removing the Teams entitlement -- both fixtures now also
+    # pin that the card says so and never claims Teams surfaces continue (the pre-fix
+    # wording that was false on every target here). Text-only, both fixtures pin
+    # Savings/Tier/Confidence unchanged.
+    It 'Discloses the co-held Copilot seat remains entitled on Office 365 E1 (no Teams) -- STANDARDPACK''s target has no desktop apps, and Teams surfaces are lost' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'Microsoft_365_Copilot')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Match 'Microsoft 365 Copilot'
+        $rec.Text | Should -Match 'remains entitled on Office 365 E1 \(no Teams\)'
+        $rec.Text | Should -Match 'are not included' -Because 'fix wave 2, FIX 4: shortened from "...are not part of this plan"'
+        $rec.Text | Should -Match 'Teams Copilot surfaces end with this switch' -Because 'FIX 1: 090 removes the Teams entitlement by definition (no other held SKU keeps Teams here); fix wave 2 FIX 4 shortened this tail'
+        $rec.Text | Should -Not -Match 'surfaces continue' -Because 'FIX 1: the pre-fix-wave-1 wording falsely claimed Teams Copilot surfaces continue on every no-Teams target'
+        $std = Get-SkuMonthlyPrice 'STANDARDPACK'; $noTeams = Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)'
+        $rec.Savings | Should -Be ([math]::Round(($std - $noTeams) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    It 'Discloses the co-held Copilot seat WITHOUT claiming a desktop-app loss on the no-Teams M365 E3 target (still bundles desktop Office apps), and still states Teams surfaces are lost' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Match 'Microsoft 365 Copilot'
+        $rec.Text | Should -Match 'remains entitled on Microsoft 365 E3 \(no Teams\)'
+        $rec.Text | Should -Not -Match 'are not included'
+        $rec.Text | Should -Match 'Teams Copilot surfaces end with this switch' -Because 'FIX 1: even the desktop-apps-retaining variant must not omit the Teams consequence; fix wave 2 FIX 4 shortened this tail'
+        $rec.Text | Should -Not -Match 'surfaces continue'
+        $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $noTeams = Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)'
+        $rec.Savings | Should -Be ([math]::Round(($e3 - $noTeams) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    # Fix wave 1 (FIX 2, 2026-07-25): Microsoft 365 Copilot Business is eligible on a
+    # narrower base list than the full edition (Business Basic/Standard/Premium/Apps for
+    # Business only, Learn-verified). 090's Enterprise/F-series no-Teams targets are
+    # outside that list -- the pre-fix-wave-1 helper reassured unconditionally regardless
+    # of edition, which was false for a Business-edition seat on these targets.
+    It 'Suppresses the Copilot note for a held Microsoft_365_Copilot_Business seat on an Enterprise no-Teams target (FIX 2 -- Business edition not eligible on Microsoft 365 E3)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot_Business')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Not -Match 'Copilot'
+        # Fix wave 2, FIX 3: the Copilot note's suppression must not silently change
+        # the surrounding money/tier/confidence.
+        $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $noTeams = Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)'
+        $rec.Savings | Should -Be ([math]::Round(($e3 - $noTeams) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    It 'Still discloses the Copilot note for a held Microsoft_365_Copilot_Business seat on a Business-family no-Teams target (SPB -> Business Premium no-Teams)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB', 'Microsoft_365_Copilot_Business')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Match 'Microsoft 365 Copilot'
+        $rec.Text | Should -Match 'remains entitled on Microsoft 365 Business Premium \(no Teams\)'
+        $rec.Text | Should -Match 'Teams Copilot surfaces end with this switch' -Because 'no other held SKU keeps Teams here'
+        # Fix wave 2, FIX 3: complete the money/tier pins (Confidence alone was pinned before).
+        $spb = Get-SkuMonthlyPrice 'SPB'; $noTeams = Get-SkuMonthlyPrice 'Microsoft_365_Business_Premium_(no_Teams)'
+        $rec.Savings | Should -Be ([math]::Round(($spb - $noTeams) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    # ============================================================
+    # Fix wave 2 (task C8, CRITICAL) -- FIX 1 shapes 1 and 2: the Teams-continuity
+    # claim must reflect the user's SURVIVING Teams entitlement, not just the
+    # proposed target's own bundle. Both shapes hold a Copilot SKU so the rendered
+    # note actually contains a Teams clause to assert on.
+    # ============================================================
+
+    # Shape 1 (task report): a co-held STANDALONE Teams SKU survives the swap
+    # untouched. This is Get-TeamsDependentAddonNote's own documented real-tenant
+    # reference case (STANDARDPACK + MCOEV + standalone Microsoft_Teams_EEA_New) --
+    # before fix wave 2, Get-CopilotCoHeldNote's hardcoded -TargetKeepsTeams $false
+    # claimed Teams was lost here even though $tuAddonNote (computed one line above
+    # the Copilot note, from the SAME held-SKU list) already proves it survives.
+    It 'FIX 1 shape 1: Teams continues when a co-held standalone Teams SKU (Microsoft_Teams_EEA_New) survives the no-Teams swap' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK', 'Microsoft_Teams_EEA_New', 'Microsoft_365_Copilot')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Match 'Microsoft 365 Copilot'
+        $rec.Text | Should -Match 'remains entitled on Office 365 E1 \(no Teams\)'
+        $rec.Text | Should -Match 'but Teams Copilot surfaces continue' -Because 'the co-held standalone Teams SKU survives the swap even though the TARGET itself has no Teams'
+        $rec.Text | Should -Not -Match 'Teams Copilot surfaces end with this switch'
+        $std = Get-SkuMonthlyPrice 'STANDARDPACK'; $noTeams = Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)'
+        $rec.Savings | Should -Be ([math]::Round(($std - $noTeams) * 12, 2))
+        $rec.Tier | Should -Be 2
+        # $tuAddonNote also fires for the co-held standalone Teams add-on itself
+        # (MCOEV/MCOMEETADV family membership -- Microsoft_Teams_EEA_New is not a
+        # Teams-dependent ADD-ON, it IS a Teams base, so $tuAddonNote stays empty and
+        # Confidence is unaffected by that mechanism); Confidence here is governed
+        # solely by whether $tuAddonNote fired.
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    # Shape 2: a SECOND, untouched Teams-bundling suite is co-held. $tuSku (the SKU
+    # actually being swapped) is picked by FIRST MATCH in $ctx.SkuList order against
+    # $teamsBundledSkus -- SPE_E3 is listed first here so it is the one replaced;
+    # STANDARDPACK (also Teams-bundling) survives untouched.
+    It 'FIX 1 shape 2: Teams continues when a second, untouched Teams-bundling suite (STANDARDPACK) is co-held' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'STANDARDPACK', 'Microsoft_365_Copilot')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Match 'Holds Microsoft 365 E3' -Because 'SPE_E3 is the first SkuList entry matching $teamsBundledSkus, so it is the one being replaced'
+        $rec.Text | Should -Match 'Microsoft 365 Copilot'
+        $rec.Text | Should -Match 'remains entitled on Microsoft 365 E3 \(no Teams\)'
+        $rec.Text | Should -Match 'and Teams Copilot surfaces' -Because 'STANDARDPACK survives the swap untouched and independently keeps Teams alive'
+        $rec.Text | Should -Not -Match 'Teams Copilot surfaces end with this switch'
+        $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $noTeams = Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)'
+        $rec.Savings | Should -Be ([math]::Round(($e3 - $noTeams) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    It 'Says nothing about Copilot when no Copilot SKU is held (money unchanged)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s090) -Context $ctx -TenantContext $script:b2Tenant
+        $results.Count | Should -Be 1
+        $rec = $results[0]
+        $rec.Text | Should -Not -Match 'Copilot'
+        $std = Get-SkuMonthlyPrice 'STANDARDPACK'; $noTeams = Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)'
+        $rec.Savings | Should -Be ([math]::Round(($std - $noTeams) * 12, 2))
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
     }
 
     It 'File header comment no longer scopes the finding to "EEA" as a tenant qualifier' {
@@ -14658,12 +15628,15 @@ Describe 'Scenario evaluation -- 040-Dormant hold disclosure via Get-HoldDisclos
 
 # ------------------------------------------------------------
 # PR6-T2 (D5 checkpoint, 2026-07-21): the base DORMANT rec for an ADMIN deliberately
-# shows NO euro figure (costSuffix blanked at scenarios/040-Dormant.ps1's base branch)
-# because an admin's money path is the DORMANT_ADMIN sub-tag, not this base card. The
-# rec's Savings is already 0 for admins, but at Tier 1 the OutputWriter Tier-1 fallback
+# books NO savings (Savings=0) because an admin's money path is the DORMANT_ADMIN
+# sub-tag, not this base card. At Tier 1 the OutputWriter Tier-1 fallback
 # (modules/OutputWriter.psm1) books the full AnnualCost the card never claims. Making the
 # base rec Tier 2 for admins keeps it out of the Tier-1 override so the money column
 # matches the card (books 0). Non-admin base rec is byte-identical (Tier 1, full cost).
+# NOTE (Task C4, 2026-07-25): the base rec's own "Annual cost: EUR..." bullet ($costSuffix)
+# was removed entirely at scenarios/040-Dormant.ps1's base branch -- for admin and
+# non-admin alike, as a duplicate of the card header -- unrelated to the Tier/Savings
+# split this Describe block covers. $costSuffix no longer exists.
 # ------------------------------------------------------------
 Describe 'Scenario evaluation -- 040-Dormant base rec admin-aware Tier (PR6-T2, D5 checkpoint)' {
     BeforeAll {
@@ -16583,6 +17556,89 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             $r.Count | Should -Be 1
             $r[0].Savings | Should -Be 156.00
             $r[0].Text | Should -BeLike '*already holds Visio Plan 1*'
+        }
+    }
+
+    Context 'Task C2 -- Option 1/Option 2 sentence shape (item 7 -- the 222-card Options run-on)' {
+        It 'Visio Plan 2 priced-downgrade branch renders Option 1/Option 2 sentences, not the old Options: (1) run-on' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT')
+            $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'Option 1: downgrade to Visio Plan 1'
+            $r[0].Text | Should -Match 'Option 2: remove entirely'
+            $r[0].Text | Should -Not -Match 'Options: \(1\)'
+            $r[0].Text | Should -Not -Match 'or \(2\)'
+            $r[0].Text | Should -Match '\. Option 1: '
+            $r[0].Text | Should -Match '\. Option 2: '
+            # euro figures preserved (VISIOONLINE_PLAN1 target = 4.30/mo; VISIOCLIENT full cost
+            # = 13.00/mo -> 156.00/yr; downgrade delta = (13.00-4.30)*12 = 104.40/yr).
+            # .ToString('N2') is culture-dependent (this run's en-BE culture renders "4,30" not
+            # "4.30") -- compute the expected strings the same way the source does, don't
+            # hardcode a period decimal separator.
+            [decimal]$dgPriceExp = Get-SkuMonthlyPrice 'VISIOONLINE_PLAN1'
+            $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$($dgPriceExp.ToString('N2'))/mo"))
+            $r[0].Text | Should -Match ([regex]::Escape("saves $([char]0x20AC)$((104.40).ToString('N2'))/yr"))
+            $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((156.00).ToString('N2'))/yr"))
+            # money-safety pin (text-only task -- these must be unchanged)
+            $r[0].Savings | Should -Be 104.40
+            $r[0].Tier | Should -Be 2
+            $r[0].Confidence | Should -Be 'Review'
+        }
+
+        It 'Project Plan 3 priced-downgrade branch (PROJECT_P1 priced) renders Option 1/Option 2 sentences, not the old Options: (1) run-on' {
+            # PROJECT_P1 has no price row in M365SkuPricing.csv today, so the priced Options
+            # branch (line 251) never fires in production -- inject a price to exercise it,
+            # same idiom as the MCOMEETADV/EXCHANGEENTERPRISE price-guard tests elsewhere in
+            # this file ($script:minimalSkuData is the SAME hashtable Get-SkuMonthlyPrice reads).
+            $originalPrice = $script:minimalSkuData.MonthlyPrices['PROJECT_P1']
+            try {
+                $script:minimalSkuData.MonthlyPrices['PROJECT_P1'] = 10.00
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('SPE_E3', 'PROJECTPROFESSIONAL')
+                $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
+                $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+                $r.Count | Should -Be 1
+                $r[0].Text | Should -Match 'Option 1: downgrade to Planner Plan 1'
+                $r[0].Text | Should -Match 'Option 2: remove entirely'
+                $r[0].Text | Should -Not -Match 'Options: \(1\)'
+                $r[0].Text | Should -Not -Match 'or \(2\)'
+                $r[0].Text | Should -Match '\. Option 1: '
+                $r[0].Text | Should -Match '\. Option 2: '
+                $r[0].Text | Should -Match 'drops full Project Online access and Roadmap editing'
+                # euro figures preserved: PROJECTPROFESSIONAL is 29.30/mo (351.60/yr); target
+                # injected at 10.00/mo -> downgrade delta = (29.30-10.00)*12 = 231.60/yr.
+                # .ToString('N2') is culture-dependent (see the Visio test above) -- compute
+                # the expected strings the same way, don't hardcode a period separator.
+                $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((10.00).ToString('N2'))/mo"))
+                $r[0].Text | Should -Match ([regex]::Escape("saves $([char]0x20AC)$((231.60).ToString('N2'))/yr"))
+                $r[0].Text | Should -Match ([regex]::Escape("$([char]0x20AC)$((351.60).ToString('N2'))/yr"))
+                # money-safety pin
+                $r[0].Savings | Should -Be 231.60
+                $r[0].Tier | Should -Be 2
+                $r[0].Confidence | Should -Be 'Review'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['PROJECT_P1'] = $originalPrice
+            }
+        }
+
+        It 'Project Plan 5 (Premium) priced-downgrade branch keeps the Plan-5-only extra clause inside the Option 1 sentence' {
+            $originalPrice = $script:minimalSkuData.MonthlyPrices['PROJECT_P1']
+            try {
+                $script:minimalSkuData.MonthlyPrices['PROJECT_P1'] = 10.00
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('SPE_E3', 'PROJECTPREMIUM')
+                $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
+                $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+                $r.Count | Should -Be 1
+                $r[0].Text | Should -Match 'Option 1: downgrade to Planner Plan 1'
+                $r[0].Text | Should -Match 'resource capacity planning and portfolio analysis/prioritization'
+                $r[0].Text | Should -Match 'Option 2: remove entirely'
+                $r[0].Text | Should -Not -Match 'Options: \(1\)'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['PROJECT_P1'] = $originalPrice
+            }
         }
     }
 
@@ -20156,6 +21212,16 @@ Describe 'RC6 -- 025-NonHumanPremium whole-account savings disclosure (ord 12)' 
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'assumes' -Because 'the savings figure covers the WHOLE account, not just the named premium suite'
         $rec.Text | Should -Match 'Copilot'
+        # Task C11 (renderer join sweep): the "Potential savings: EUR.../yr" sentence
+        # directly preceded $otherSkuNote with no terminator, so the renderer's splitter
+        # (`([.!?])\s+(?=[A-Z0-9])`) could never break before "This figure assumes...",
+        # merging both sentences into one run-on bullet -- same bug class as the 090/C1 fix.
+        $exo2Price = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
+        $expectedSavings = [math]::Round(($ctx.MonthlyCost - $exo2Price) * 12, 2)
+        $rec.Text | Should -Match '/yr\.\s+This figure assumes' -Because 'the savings sentence must terminate before the appended disclosure sentence'
+        $rec.Savings | Should -Be $expectedSavings
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'High'
     }
 
     It 'No disclosure clause when the premium suite is the only priced SKU (byte-identical common case)' {
@@ -21312,8 +22378,13 @@ Describe 'Batch 3 -- 140-SecurityGap exposure + RISK_CA cross-ref (Items 8+11b)'
         $rec | Should -Not -BeNullOrEmpty
         # collapse: the Defender Suite for Business Premium is named exactly once
         ([regex]::Matches($rec.Text, 'Microsoft Defender Suite for Business Premium')).Count | Should -Be 1
-        # "option (1)" cited exactly once (was twice)
-        ([regex]::Matches($rec.Text, 'option \(1\)')).Count | Should -Be 1
+        # Task C2 sanctioned rebaseline: "option (1)" (lowercase, parenthesized) became
+        # "Option 1" (item 7's reshape). "Option 1" as a bare phrase now legitimately
+        # appears twice in this text (once defining it in the base sentence, once
+        # referencing it in the cross-ref note) -- that is NOT a return of the historical
+        # duplicate-citation bug this test guards against. Pin the cross-ref's own
+        # reference instead, which is exactly what "cited exactly once" originally meant.
+        ([regex]::Matches($rec.Text, 'so Option 1 plus that add-on')).Count | Should -Be 1
         # the standalone Note's redundant prerequisite restatement is gone
         $rec.Text | Should -Not -Match 'prerequisite for that upgrade path'
         # the cross-ref no longer dangles off the dropped Note
@@ -21338,14 +22409,58 @@ Describe 'Batch 3 -- 140-SecurityGap exposure + RISK_CA cross-ref (Items 8+11b)'
         $rec.Text | Should -Not -Match 'Microsoft Defender Suite for Business Premium'
         $rec.Text | Should -Not -Match 'prerequisite for that upgrade path'
         # both remedy halves (the actual options) survive unchanged
+        # Task C2 sanctioned rebaseline: same wording change as the ordinal-50 test above.
         $rec.Text | Should -Match 'standalone Defender for Business'
-        $rec.Text | Should -Match 'MDO P1 for the email side'
-        $rec.Text | Should -Match 'endpoint only, not email'
+        $rec.Text | Should -Match 'MDO P1 for email'
+        $rec.Text | Should -Match 'endpoints only, not email'
         # money-safety pin
         $rec.Tier | Should -Be 3
         $rec.Confidence | Should -Be 'Review'
         $rec.ComplianceCost | Should -Be 0
         $rec.Savings | Should -Be 0
+    }
+
+    Context 'Task C2 -- Option 1/Option 2 sentence shape (item 7 -- the 222-card Options run-on)' {
+        It 'SECURITY_GAP renders both remedies as separate Option N: sentences that split on the renderer boundary, not the old Options: (1) run-on' {
+            $ctx = New-B3SecGapCtx
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:b3s140) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Option 1: upgrade to Microsoft 365 Business Premium'
+            $rec.Text | Should -Match 'Option 2: add standalone Defender for Business for endpoints, plus standalone MDO P1 for email'
+            $rec.Text | Should -Not -Match 'Options: \(1\)'
+            $rec.Text | Should -Not -Match 'or \(2\)'
+            # renderer join check: each Option sentence is preceded by '. ' + capital -- the
+            # old '(1)'/'(2)' shape could never split here since '(' is not [A-Z]
+            $rec.Text | Should -Match '\. Option 1: '
+            $rec.Text | Should -Match '\. Option 2: '
+            # money-safety pin (text-only task -- these must be unchanged)
+            $rec.Tier | Should -Be 3
+            $rec.Confidence | Should -Be 'Review'
+            $rec.ComplianceCost | Should -Be 0
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'SECURITY_GAP $sgRiskCaNote cites "Option 1" (not "option (1)") when RISK_CA co-fired' {
+            $ctx = New-B3SecGapCtx
+            $ctx.MatchedScopedRiskPolicy = $true
+            $ctx.RiskPolicies = 'Sign-in risk policy'
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:b3s110b, $script:b3s140) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'so Option 1 plus that add-on'
+            $rec.Text | Should -Not -Match 'option \(1\)'
+            # the two pinned substrings from the earlier collapse fix must survive verbatim
+            $rec.Text | Should -Match 'includes Entra ID P2'
+            $rec.Text | Should -Match 'standalone Entra ID P2 is not additionally needed'
+            # money-safety pin
+            $rec.Tier | Should -Be 3
+            $rec.Confidence | Should -Be 'Review'
+            $rec.ComplianceCost | Should -Be 0
+            $rec.Savings | Should -Be 0
+        }
     }
 }
 
@@ -21438,6 +22553,28 @@ Describe 'Batch 3 -- cross-references 090/195/225 (Items 11a/11c/11d)' {
         $r = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must fire on this fixture'
         $r.Text | Should -Match 'does not transfer to the receiver'
+    }
+
+    It '090 terminates the savings sentence before the admin-review note (PR-C Task C1, renderer join fix)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.IsAdmin = $true
+        $ctx.AdminRolesDisplay = 'Global Administrator'
+        $ctx.HasTeamsEntitlement = $true
+        $ctx.TeamsTotal = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:b3s060b, $script:b3s090) -Context $ctx -TenantContext $script:b3t7
+        ($results | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' }).Count | Should -Be 1 -Because 'ADMIN_REVIEW must actually fire for the cross-ref to be provable'
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        # The renderer splits bullets on (?<=[.!?])\s+(?=[A-Z]) -- without a terminating
+        # period after the "/yr)" close-paren, this sentence merges with the appended
+        # admin-review note into one 56-word run-on bullet (PR #107 class).
+        $r.Text | Should -Match '/yr\)\. A separate assessment'
+        # Text-only fix: money/tier/confidence must be byte-identical.
+        $r.Savings | Should -Be 38.88
+        $r.Tier | Should -Be 2
+        $r.Confidence | Should -Be 'Medium'
     }
 
     It '090 carries no admin note when ADMIN_REVIEW did not fire' {
@@ -21845,7 +22982,7 @@ Describe 'Sign-in evidence follow-ups -- AUTOMATION_ACCOUNT deference + 030 patt
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Medium'
             $rec.Priority | Should -Be 28
-            $expectedText = "Possible automation account -- service account UPN pattern detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $expectedText = "Possible automation account -- service account UPN pattern detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed)."
             $rec.Text | Should -Be $expectedText
         }
     }
@@ -22641,11 +23778,15 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'back(ing)? up'
             $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
-            $rec.Text | Should -Match 'read-only after 60 days'
-            $rec.Text | Should -Match 'archived after 93 days'
+            $rec.Text | Should -Match 'read-only at 60 days'
+            $rec.Text | Should -Match 'archived at 93'
             # Run-review item F: the note now states the pay-as-you-go archive cost.
             $rec.Text | Should -Match 'USD 0\.05/GB/month'
             $rec.Text | Should -Match 'USD 0\.60/GB to reactivate'
+            # Fix wave 1: the fragment stays ONE sentence (no internal sentence boundary) so
+            # it renders as a single self-contained callout, not a dangling-reference pair.
+            $rec.Text | Should -Match 'back up or migrate this content before removing the license; an unlicensed OneDrive'
+            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
             # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
             $rec.Savings    | Should -Be $ctx.AnnualCost
             $rec.Tier       | Should -Be 1
@@ -22828,6 +23969,20 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'OneDrive has data \(5(\.0)? GB\)'
             $rec.Text | Should -Match 'mailbox is preserved by conversion'
             $rec.Text | Should -Not -Match 'mailbox: \d'   # the mailbox-GB phrasing must not appear
+            # Fix wave 2: the hold/conversion clause and the action+fragment sentence are now
+            # ONE self-contained callout (joined via "--", not a period) -- the withdrawn
+            # 2-sentence shape let the second sentence ("Back up ... eventually deleted.")
+            # render as a dangling bullet ABOVE its own IMPORTANT callout (formatRecBody only
+            # tags the token-carrying sentence; callouts always render last).
+            $rec.Text | Should -Match 'OneDrive has data \(5(\.0)? GB\) -- back up or migrate this content before removing the license; an unlicensed OneDrive'
+            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
+            $importantIdx = $rec.Text.IndexOf('IMPORTANT:')
+            $importantIdx | Should -BeGreaterThan -1
+            $rec.Text.Substring($importantIdx) | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'the IMPORTANT note must render as one self-contained callout, not a callout plus a dangling continuation bullet'
+            # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
+            $rec.Savings    | Should -Be $ctx.AnnualCost
+            $rec.Tier       | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
         }
 
         It 'Does NOT append the OneDrive note when OneDrive is empty (the always-present mailbox size alone must not trigger it)' {
@@ -22882,6 +24037,20 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'Litigation Hold protects the mailbox but not OneDrive'
             $rec.Text | Should -Match 'back(ing)? up'
             $rec.Text | Should -Match 'OneDrive.*5(\.0)? GB'
+            # Fix wave 2: the hold clause and the action+fragment sentence are now ONE
+            # self-contained callout (joined via "--", not a period) -- the withdrawn
+            # 2-sentence shape let the second sentence ("Back up ... eventually deleted.")
+            # render as a dangling bullet ABOVE its own IMPORTANT callout (formatRecBody only
+            # tags the token-carrying sentence; callouts always render last).
+            $rec.Text | Should -Match 'OneDrive has data \(5(\.0)? GB\) -- back up or migrate this content; an unlicensed OneDrive'
+            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
+            $importantIdx = $rec.Text.IndexOf('IMPORTANT:')
+            $importantIdx | Should -BeGreaterThan -1
+            $rec.Text.Substring($importantIdx) | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'the IMPORTANT note must render as one self-contained callout, not a callout plus a dangling continuation bullet'
+            # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
+            $rec.Savings    | Should -Be $ctx.AnnualCost
+            $rec.Tier       | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
         }
 
         It 'Does NOT append the OneDrive note when OneDrive is empty' {
@@ -22945,6 +24114,14 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
             # Run-review item F: the note now states the pay-as-you-go archive cost.
             $rec.Text | Should -Match 'USD 0\.05/GB/month'
+            # Fix wave 1: the fragment stays ONE sentence (no internal sentence boundary) so
+            # it renders as a single self-contained callout, not a dangling-reference pair.
+            $rec.Text | Should -Match 'back up or migrate this content before removing the license; an unlicensed OneDrive'
+            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
+            # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
+            $rec.Savings    | Should -Be $ctx.AnnualCost
+            $rec.Tier       | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
         }
 
         It 'Does NOT append the data-backup note when no data is present' {
@@ -23042,6 +24219,14 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
             # Run-review item F: the note now states the pay-as-you-go archive cost.
             $rec.Text | Should -Match 'USD 0\.05/GB/month'
+            # Fix wave 1: the fragment stays ONE sentence (no internal sentence boundary) so
+            # it renders as a single self-contained callout, not a dangling-reference pair.
+            $rec.Text | Should -Match 'back up or migrate this content before removing the license; an unlicensed OneDrive'
+            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
+            # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
+            $rec.Savings    | Should -Be $ctx.AnnualCost
+            $rec.Tier       | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
         }
 
         It 'Does NOT append the data-backup note when neither store has data' {
@@ -23628,7 +24813,10 @@ Describe 'v0.9.71 -- sentence-boundary periods before appended evidence notes (r
         $results = Invoke-Scenarios -Scenarios @($script:sbp040) -Context $ctx -TenantContext $script:sbpTenant
         $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '\. Note: the last-sign-in date comes from'
+        # Task C5 (2026-07-25) reworded this note's content (dropped the irrelevant
+        # April-2020 absent-date clause -- see the "Task C5" Describe block) but the
+        # boundary property this test pins (a period precedes "Note:") is unchanged.
+        $rec.Text | Should -Match '\. Note: the last-sign-in date is stored'
         $rec.Text | Should -Not -Match '\.\.'
     }
 
@@ -23705,5 +24893,1425 @@ Describe 'v0.9.71 -- sentence-boundary periods before appended evidence notes (r
         $rec.Text | Should -Match 'The user already holds'
         $rec.Text | Should -Match '\. The user already holds'
         $rec.Text | Should -Not -Match '\.\.'
+    }
+}
+
+# ------------------------------------------------------------
+# Fix wave 2 (2026-07-25): formatRecBody (M365-Heatmap.ps1 / M365-RemediationPlan.ps1
+# KEEP-IN-SYNC twin) classifies a split SENTENCE as a NOTE/CAUTION/IMPORTANT callout only
+# when that individual sentence itself carries the token, and callouts always render AFTER
+# every plain bullet regardless of source order (deliberate, unchanged by this fix). Both
+# 256-ExoOnlyDowngrade's exoUnverifiedNote (3 wording variants -- only 1 of the 3 was
+# reachable by the single-line-assignment detector; the other 2 live inside a multi-line
+# ternary) and 275-StandaloneExoShelfware's exoUnverifiedNote spanned more than one
+# sentence, so every sentence after the first ("If either applies...", "Confirm neither
+# applies...") lost the NOTE: token and rendered as a dangling continuation bullet ABOVE
+# its own callout. Fixed by removing the internal `[.!?]\s+[A-Z0-9]` boundary from each
+# note so it renders as ONE self-contained callout; the two Get-HoldDisclosure sites (030/
+# 040/050/155/205's shared CAUTION/NOTE) are pinned directly in Helpers.Tests.ps1's
+# 'Get-HoldDisclosure' Describe -- 'Fix wave 2' Context, and the 010/040
+# IMPORTANT-note sites are pinned in their own pre-existing Describes above (rebaselined
+# in this same wave).
+# ------------------------------------------------------------
+Describe 'Fix wave 2 -- callout notes render as one self-contained callout (dangling-reference fix)' {
+    BeforeAll {
+        $script:fw2SplitRe = '[.!?]\s+[A-Z0-9]'
+    }
+
+    Context '256-ExoOnlyDowngrade: exoUnverifiedNote (3 wording variants, EXO not connected)' {
+        BeforeAll {
+            $script:fw2r256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        }
+        function script:New-Fw2T6Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.MailboxSizeMB = 1000
+            return $ctx
+        }
+
+        It 'Both-figures variant (confident branch, Plan 2 priced): no internal boundary, keeps both figures' {
+            # This is the ONE variant (line 292 of the source) the detector could reach --
+            # a single-line double-quoted assignment.
+            $ctx = New-Fw2T6Ctx
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:fw2r256) -Context $ctx -TenantContext $tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $idx = $r[0].Text.IndexOf(' -- NOTE:')
+            $idx | Should -BeGreaterThan -1
+            $noteFragment = $r[0].Text.Substring($idx)
+            $noteFragment | Should -Not -Match $script:fw2SplitRe
+            $noteFragment | Should -Match 'Exchange Online data was not collected this run'
+            $noteFragment | Should -Match 'the correct downgrade target is Exchange Online Plan 2 instead'
+            $noteFragment | Should -Match 'rather than'
+            $noteFragment | Should -Match 'verify before acting'
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Not-worthwhile variant (confident branch, Plan 2 delta <= 0): no internal boundary, no invented delta' {
+            # Source line 300 -- NOT reachable by the detector (no "=" on that physical line;
+            # it's a bare string literal inside a multi-line ternary's else-branch).
+            $originalPlan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            try {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+                $ctx = New-Fw2T6Ctx
+                $tenant = New-TestTenantContext
+                $tenant.ExoConnected = $false
+                $results = Invoke-Scenarios -Scenarios @($script:fw2r256) -Context $ctx -TenantContext $tenant
+                $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+                $r.Count | Should -Be 1
+                $idx = $r[0].Text.IndexOf(' -- NOTE:')
+                $idx | Should -BeGreaterThan -1
+                $noteFragment = $r[0].Text.Substring($idx)
+                $noteFragment | Should -Not -Match $script:fw2SplitRe
+                $noteFragment | Should -Match 'may not be worthwhile at this price difference'
+                $r[0].Confidence | Should -Be 'Review'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $originalPlan2Price
+            }
+        }
+
+        It 'Price-guard variant (confident branch, Plan 2 unpriced): no internal boundary, no invented delta' {
+            # Source line 298 -- NOT reachable by the detector (same multi-line-ternary gap).
+            $originalPlan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            try {
+                $script:minimalSkuData.MonthlyPrices.Remove('EXCHANGEENTERPRISE')
+                $ctx = New-Fw2T6Ctx
+                $tenant = New-TestTenantContext
+                $tenant.ExoConnected = $false
+                $results = Invoke-Scenarios -Scenarios @($script:fw2r256) -Context $ctx -TenantContext $tenant
+                $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+                $r.Count | Should -Be 1
+                $idx = $r[0].Text.IndexOf(' -- NOTE:')
+                $idx | Should -BeGreaterThan -1
+                $noteFragment = $r[0].Text.Substring($idx)
+                $noteFragment | Should -Not -Match $script:fw2SplitRe
+                $noteFragment | Should -Match 'a Plan 2 savings figure is unavailable because it is not in the current price list'
+                $noteFragment | Should -Not -Match '\d[.,]\d\d\s+rather than' -Because 'no invented delta may be cited when the Plan 2 price is unavailable'
+                $r[0].Confidence | Should -Be 'Review'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $originalPlan2Price
+            }
+        }
+    }
+
+    Context '275-StandaloneExoShelfware: exoUnverifiedNote (EXO not connected)' {
+        BeforeAll {
+            $script:fw2r275 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        }
+        It 'No internal boundary, keeps both facts (not collected, confirm neither applies)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.EmailTotal = 0
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:fw2r275) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+            $rec | Should -Not -BeNullOrEmpty
+            # Isolated to the note's own natural end ("...before removing the license.") --
+            # NOT to end-of-string, since $archiveNote/$savingsLine legitimately follow with
+            # their own new sentence(s) and must not be mistaken for a dangling continuation.
+            $m = [regex]::Match($rec.Text, '(?s)( -- NOTE:.*?before removing the license\.)')
+            $m.Success | Should -BeTrue -Because 'the exoUnverifiedNote must be present and end at its own natural boundary'
+            $noteFragment = $m.Groups[1].Value
+            $noteFragment | Should -Not -Match $script:fw2SplitRe
+            $noteFragment | Should -Match 'litigation hold and archive status could not be verified for this mailbox'
+            $noteFragment | Should -Match 'confirm neither applies before removing the license'
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+        }
+    }
+}
+
+# ------------------------------------------------------------
+# Task C4 (2026-07-25): the card header already shows the user's whole-account
+# annual license cost, so a bare "Annual cost: EUR<N2>" / "Annual license cost:
+# EUR<N2>" bullet built from $ctx.AnnualCost or the file-local $userAnnualCost
+# alias is pure duplication (154 cards on the reference run). Removed at every
+# whole-account site in 010/020/028/030/040/050/135/270. Per-SKU cost sentences
+# ($shelfCost/$cpcAnnualCost/$copilotAnnual/$tsAnnual/$cpAnnual/$pbiProCost/
+# $ppuAnnual/$winCost/$appAnnual/256's own $annualCost) are UNTOUCHED -- there
+# the euro figure is the only place that specific add-on/SKU's own price
+# appears, and removing it would delete real information, not a duplicate.
+# ------------------------------------------------------------
+Describe 'Task C4 -- Annual-cost bullet dropped at user-total sites; per-SKU sites keep their own figure' {
+    BeforeAll {
+        $script:c4Tenant = New-TestTenantContext
+        $script:c4s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:c4s020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $script:c4s028 = $script:allScenarios | Where-Object { $_.Priority -eq 28 -and $_.Tag -eq 'DEVICE_ACCOUNT' }
+        $script:c4s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:c4s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:c4s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:c4s135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $script:c4s270 = $script:allScenarios | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+        $script:c4s150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        $script:c4s175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+    }
+
+    Context '010-DisabledAccount (5 user-total sites)' {
+        It 'SHARED_MAILBOX_HOLD (:86): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLitigationHold = $true
+            $ctx.IsSharedMailbox = $true
+            $ctx.AnnualCost = 200
+            $results = Invoke-Scenarios -Scenarios @($script:c4s010) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_HOLD' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'may result in data loss\.$'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 3
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'DISABLED_ACCOUNT_REVIEW (:156, EXO not connected): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.AnnualCost = 150
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:c4s010) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT_REVIEW' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'Review whether active holds exist before removing the license to avoid data loss\.'
+            $rec.Savings | Should -Be 150
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It 'DISABLED_SHARED_MAILBOX over 50 GB (:180): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 60000
+            $ctx.AnnualCost = 96
+            $results = Invoke-Scenarios -Scenarios @($script:c4s010) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'all cap shared mailboxes at 50 GB\.$'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'DISABLED_SHARED_MAILBOX plain, no MDO/archive (:232): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 1000
+            $ctx.AnnualCost = 84
+            $results = Invoke-Scenarios -Scenarios @($script:c4s010) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            # MailboxSizeMB=1000 (>100 MB) also trips the data-backup IMPORTANT note; the
+            # boundary right where the removed cost bullet used to sit is the interesting
+            # assertion here (no double period, no dangling reference to the deleted figure).
+            $rec.Text | Should -Match 'consider removing the paid license\. IMPORTANT: this account has data'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 84
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'DISABLED_ACCOUNT generic (:283): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.AnnualCost = 400
+            $results = Invoke-Scenarios -Scenarios @($script:c4s010) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match "Review whether the license can be removed to reduce costs\."
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 400
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+    }
+
+    Context '020-SharedMailbox (3 user-total sites)' {
+        It 'SHARED_MAILBOX_HOLD (:49): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsSharedMailbox = $true
+            $ctx.IsLitigationHold = $true
+            $ctx.AnnualCost = 200
+            $results = Invoke-Scenarios -Scenarios @($script:c4s020) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_HOLD' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'may result in data loss\.$'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 3
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'SHARED_MAILBOX_RETAIN, size unknown (:66): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = $null
+            $ctx.AnnualCost = 150
+            $results = Invoke-Scenarios -Scenarios @($script:c4s020) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'before removing the license\.$'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It 'SHARED_MAILBOX safe-remove (:173): no cost bullet, facts/money/tier survive, checks-note boundary intact' {
+            $ctx = New-BaseUserContext
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 1000
+            $ctx.ArchiveStatus = 'None'
+            $ctx.AnnualCost = 84
+            $results = Invoke-Scenarios -Scenarios @($script:c4s020) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match '\. Checks passed for this mailbox'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 84
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+    }
+
+    Context '028-DeviceAccount (1 user-total site)' {
+        It 'DEVICE_ACCOUNT (:136): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('INTUNE_A_D')
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 60
+            $results = Invoke-Scenarios -Scenarios @($script:c4s028) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Be 'Device-managed account.'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+        }
+    }
+
+    Context '030-NeverSignedIn (4 user-total sites)' {
+        It 'ONBOARDING_WATCH (:53): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AccountCreatedDate = '2026-06-25'
+            $ctx.DaysSinceAccountCreated = 40
+            $ctx.AnnualCost = 120
+            $results = Invoke-Scenarios -Scenarios @($script:c4s030) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual (license )?cost:'
+            $rec.Text | Should -Match 'it is 60\+ days old\.$'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It 'AUTOMATION_ACCOUNT, NI-verdict branch (:182): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 100
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence sentence.'
+            $results = Invoke-Scenarios -Scenarios @($script:c4s030) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'no user license needed\)\.$'
+            $rec.Savings | Should -Be 100
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'Medium'
+        }
+
+        It 'AUTOMATION_ACCOUNT, pattern branch (:202): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_report@contoso.com'
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AnnualCost = 130
+            $results = Invoke-Scenarios -Scenarios @($script:c4s030) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'no user license needed\)\.$'
+            $rec.Savings | Should -Be 130
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'Medium'
+        }
+
+        It 'NEVER_SIGNED_IN flat branch (:435): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.AccountCreatedDate = '2024-05-01'
+            $ctx.DaysSinceAccountCreated = 800
+            $ctx.AnnualCost = 220
+            $results = Invoke-Scenarios -Scenarios @($script:c4s030) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'this account has genuinely never signed in\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 220
+            $rec.Tier | Should -Be 1
+        }
+    }
+
+    Context '040-Dormant (4 user-total sites)' {
+        It 'AUTOMATION_ACCOUNT, NI-verdict non-admin branch (:185): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $ctx.AnnualCost = 100
+            $ctx.IsAdmin = $false
+            $ctx.EmailSend = 50; $ctx.EmailReceive = 100
+            $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence sentence.'
+            $results = Invoke-Scenarios -Scenarios @($script:c4s040) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'is appropriate\.$'
+            $rec.Savings | Should -Be 100
+            $rec.Tier | Should -Be 1
+        }
+
+        It 'Base DORMANT non-admin, $costSuffix removed (:241/:304): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 90
+            $ctx.IsAdmin = $false
+            $ctx.HasAnyActivity = $false
+            $ctx.AnnualCost = 300
+            $results = Invoke-Scenarios -Scenarios @($script:c4s040) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'may be a candidate for removal or reassignment\. No M365 workload activity'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 300
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'AUTOMATION_ACCOUNT, NI-recency non-admin branch (:357): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 60
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2025-03-27'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 300
+            $results = Invoke-Scenarios -Scenarios @($script:c4s040) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'is appropriate\. No M365 workload activity'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 300
+            $rec.Tier | Should -Be 1
+        }
+
+        It 'AUTOMATION_ACCOUNT, pattern branch (:377): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'svc_batch@contoso.com'
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 90
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $false
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 250
+            $results = Invoke-Scenarios -Scenarios @($script:c4s040) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'is appropriate\. No M365 workload activity'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 250
+            $rec.Tier | Should -Be 1
+        }
+    }
+
+    Context '050-NoActivity (5 user-total sites)' {
+        It 'BACKGROUND_SYNC (:69): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $true
+            $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0
+            $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.SPViewed = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 84
+            $results = Invoke-Scenarios -Scenarios @($script:c4s050) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'before considering license removal\.$'
+            $rec.Savings | Should -Be 84
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'Medium'
+        }
+
+        It 'CPC Enterprise, no positive right-size delta (:196): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 84
+            $ctx.MonthlyCost = 1
+            $ctx.HasCpcEnterprise = $true
+            $ctx.CpcDaysSinceSignIn = 5
+            $results = Invoke-Scenarios -Scenarios @($script:c4s050) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'justifies the current suite\.$'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'E1 downgrade blocked by litigation hold (:233): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 84
+            $ctx.DaysSinceSignIn = 10
+            $ctx.IsLitigationHold = $true
+            $results = Invoke-Scenarios -Scenarios @($script:c4s050) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'would open a downgrade path\.$'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'E1 downgrade, no positive delta (:284): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 84
+            $ctx.MonthlyCost = 1
+            $ctx.DaysSinceSignIn = 10
+            $results = Invoke-Scenarios -Scenarios @($script:c4s050) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'may warrant further review\.$'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'Flat removal, no recent sign-in/no Cloud PC (:335): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 400
+            $ctx.DaysSinceSignIn = 45
+            $results = Invoke-Scenarios -Scenarios @($script:c4s050) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'may be a candidate for removal or reassignment\.$'
+            $rec.Savings | Should -Be 400
+            $rec.Tier | Should -Be 1
+        }
+    }
+
+    Context '135-ForwardingMailbox (2 user-total sites)' {
+        It 'Dormant forward-only (:81): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.ForwardingTarget = 'external@othertenant.com'
+            $ctx.ForwardingIsExternal = $true
+            $ctx.AnnualCost = 96
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 200
+            $results = Invoke-Scenarios -Scenarios @($script:c4s135) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'is an option\.$'
+            $rec.Savings | Should -Be 96
+            $rec.Tier | Should -Be 2
+        }
+
+        It 'Low-email forward-only (:119): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.ForwardingTarget = 'external@othertenant.com'
+            $ctx.ForwardingIsExternal = $true
+            $ctx.AnnualCost = 96
+            $ctx.IsDormant = $false
+            $ctx.EmailIntensity = 'Low'
+            $ctx.DeliverAndForward = $false
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $results = Invoke-Scenarios -Scenarios @($script:c4s135) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match 'is an option\.$'
+            $rec.Savings | Should -Be 96
+            $rec.Tier | Should -Be 2
+        }
+    }
+
+    Context '270-StaleActivation (1 user-total site)' {
+        It 'STALE_ACTIVATION (:62): no cost bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.ActivatedPlatforms = 'Windows'
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.AnnualCost = 400
+            $results = Invoke-Scenarios -Scenarios @($script:c4s270) -Context $ctx -TenantContext $script:c4Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Annual (license )?cost:'
+            $rec.Text | Should -Match 'worth reviewing for this user\.$'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Medium'
+        }
+    }
+
+    # Positive controls: two KEPT per-SKU sites (untouched by this task) still carry
+    # their own "Annual cost:" figure -- guards a future sweep from removing these by
+    # mistake under the same-looking literal text.
+    Context 'KEPT per-SKU sites still carry their own cost figure (regression guard)' {
+        It '150-CloudPcUtilization CPC_NEVER_SIGNED_IN/CPC_DORMANT (:143) keeps the Cloud PC''s own annual cost' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('CPC_E_1C_2GB_64GB')
+            $ctx.IsDormant = $true
+            $ctx.LastSignIn = ''
+            $ctx.SignInDataLoaded = $true
+            $ctx.DaysSinceSignIn = 100
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ $ctx.UPN = 0 }
+            $results = Invoke-Scenarios -Scenarios @($script:c4s150) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -in @('CPC_NEVER_SIGNED_IN', 'CPC_DORMANT') } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: '
+            $expectedCpcAnnual = [math]::Round((Get-SkuMonthlyPrice 'CPC_E_1C_2GB_64GB') * 12, 2)
+            $rec.Text | Should -Match ([regex]::Escape("Annual cost: $([char]0x20AC)$($expectedCpcAnnual.ToString('N2'))"))
+        }
+
+        It '175-PowerBIReview Path 1 (:43) keeps Power BI Pro''s own annual cost, not the whole account total' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO')
+            $ctx.AnnualCost = 5000
+            $tenant = New-TestTenantContext
+            $tenant.HasPbiPremiumCapacity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:c4s175) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'PBI_REVIEW' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: '
+            $expectedPbiAnnual = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
+            $rec.Text | Should -Match ([regex]::Escape("Annual cost: $([char]0x20AC)$($expectedPbiAnnual.ToString('N2'))"))
+            # Culture-independent: was a hardcoded European-format literal ("5.000,00"),
+            # which is vacuously true under a period-decimal culture (en-US renders the
+            # whole-account total as "5,000.00", never matching the hardcoded string, so
+            # the assertion wouldn't catch the regression it exists to catch on CI). Build
+            # the wrong-value string the same way the scenario would render it, under
+            # whatever culture the process is actually running.
+            $rec.Text | Should -Not -Match ([regex]::Escape("Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))")) -Because 'must not accidentally render the whole-account 5000 total'
+            $rec.Savings | Should -Be 0
+        }
+    }
+}
+
+# ------------------------------------------------------------
+# Task C4 Part 2 (2026-07-25): the just-completed whole-account cost-bullet
+# removal (commit 33eecd6) enumerated its 25 whole-account sites by literal-
+# searching "Annual cost:" / "Annual license cost:" -- a third spelling,
+# "Current annual cost:", existed at 8 more whole-account sites across
+# 010/020/025/050 and was missed. Removed here, EXCEPT one: 020-SharedMailbox's
+# MDO-swap branch (:115) explicitly claims the replacement add-on continues
+# protection "at lower cost" -- a comparison clause that reads on the current
+# license's cost -- so that one site is KEPT, unchanged, with its own
+# regression guard below.
+#
+# Separately, the ~24 remaining "Annual cost:"/"Annual license cost:" sentences
+# (the legitimate per-SKU keep-sites the prior task correctly left alone) are
+# normalized to a trailing period -- the dashboards split the body into
+# bullets on ([.!?])\s+(?=[A-Z0-9]); an un-terminated cost sentence merges with
+# whatever text follows it into one long bullet, the exact defect this whole
+# effort exists to remove. 215-WindowsLicenseWaste's $baseText (:86) is
+# deliberately left untouched: it is ALWAYS continued via " -- <lowercase
+# clause>" (never the last thing in the string), the same "--" continuation
+# convention used throughout this codebase for one flowing sentence -- a dash
+# never satisfies the splitter's [A-Z0-9] lookahead, so no merge risk exists
+# there, and adding a period would only read worse ("EUR 100.00. -- this
+# user's Cloud PC...").
+# ------------------------------------------------------------
+Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; per-SKU cost sentences terminated' {
+    BeforeAll {
+        $script:c4pTenant = New-TestTenantContext
+        $script:c4pS010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:c4pS020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $script:c4pS025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $script:c4pS050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:c4pS091 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $script:c4pS095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:c4pS100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:c4pS105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $script:c4pS150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        $script:c4pS175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        $script:c4pS215 = $script:allScenarios | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $script:c4pS256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $script:c4pS279 = $script:allScenarios | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }
+    }
+
+    Context 'Part 1 -- the 8 "Current annual cost:" sites (7 removed, 1 kept)' {
+        It '010-DisabledAccount active-archive DISABLED_SHARED_MAILBOX (:197): no bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLicensed = $true
+            $ctx.IsLitigationHold = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 10000
+            $ctx.ArchiveStatus = 'Active'
+            $ctx.AnnualCost = 96
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS010) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Current annual cost'
+            $rec.Text | Should -Match 'active in-place archive'
+            $rec.Text | Should -Match 'mo combined\)\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It '010-DisabledAccount MDO-swap DISABLED_SHARED_MAILBOX (:212): no bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'AntiPhish-Default;SafeLinks-1'
+            $ctx.Capabilities = @{}
+            $ctx.AnnualCost = 400
+            $ctx.MailboxSizeMB = 5000
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS010) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Current annual cost'
+            $rec.Text | Should -Match 'Defender for Office 365 P1 add-on'
+            $rec.Text | Should -Match '/yr\)\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $mdoP1Annual = [math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2)
+            $rec.Savings | Should -Be ([math]::Max([decimal]0, $ctx.AnnualCost - $mdoP1Annual))
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It '020-SharedMailbox active-archive SHARED_MAILBOX_RETAIN (:138): no bullet, facts/money/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared020archive@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.MailboxSizeMB = 10000
+            $ctx.IsLitigationHold = $false
+            $ctx.ArchiveStatus = 'Active'
+            $ctx.AnnualCost = 100
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS020) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Current annual cost'
+            $rec.Text | Should -Match 'mo combined\)\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It '025-NonHumanPremium unpriced-target branch (:77): no bullet, facts/tier survive' {
+            $originalPrice = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            try {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = 0
+                $ctx = New-BaseUserContext
+                $ctx.IsSharedMailbox = $true
+                $ctx.SkuList = @('SPE_E3')
+                $ctx.AnnualCost = 400; $ctx.MonthlyCost = [math]::Round(400 / 12, 2)
+                $results = Invoke-Scenarios -Scenarios @($script:c4pS025) -Context $ctx -TenantContext $script:c4pTenant
+                $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' } | Select-Object -First 1
+                $rec | Should -Not -BeNullOrEmpty
+                $rec.Text | Should -Not -Match 'Current annual cost'
+                $rec.Text | Should -Match 'verify cost before acting\)\.$'
+                $rec.Text | Should -Not -Match '\.\.'
+                $rec.Savings | Should -Be 0
+                $rec.Confidence | Should -Be 'Review'
+                $rec.Tier | Should -Be 2
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $originalPrice
+            }
+        }
+
+        It '025-NonHumanPremium zero/negative-savings branch (:86): no bullet, facts/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.IsSharedMailbox = $true
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.MonthlyCost = 5.00; $ctx.AnnualCost = 60.00
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS025) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Current annual cost'
+            $rec.Text | Should -Match 'instead\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'High'
+            $rec.Tier | Should -Be 2
+        }
+
+        It '050-NoActivity COLD_STORAGE litigation-hold branch (:375): no bullet, facts/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 400
+            $ctx.DaysSinceSignIn = 45
+            $ctx.IsLitigationHold = $true
+            $ctx.MailboxSizeMB = 15000
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS050) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'COLD_STORAGE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Current annual cost'
+            $rec.Text | Should -Match '\(Mailbox: [\d.]+ GB\)\. This mailbox is on litigation hold'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It '050-NoActivity COLD_STORAGE no-hold branch (:389): no bullet, facts/tier survive' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 400
+            $ctx.DaysSinceSignIn = 45
+            $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 15000
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS050) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'COLD_STORAGE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Current annual cost'
+            $rec.Text | Should -Match '\(Mailbox: [\d.]+ GB\)\. Consider converting the mailbox to Shared or Inactive'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+    }
+
+    Context 'Part 1 regression guard -- 020-SharedMailbox MDO-swap branch (:115) is KEPT ("at lower cost" comparison)' {
+        It 'Still carries "Current annual cost:" -- removing it would leave "at lower cost" comparing against nothing' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared020mdo@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.MailboxSizeMB = 10000
+            $ctx.IsLitigationHold = $false
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'SafeLinks:Default'
+            $ctx.AnnualCost = 100
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS020) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'at lower cost'
+            $rec.Text | Should -Match 'Current annual cost: '
+            $mdoP1Annual = [math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2)
+            $rec.Savings | Should -Be ([math]::Max([decimal]0, $ctx.AnnualCost - $mdoP1Annual))
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'Terminates the cost sentence with a period (no MdoUpnNote continuation): last surviving un-terminated cost sentence in scenarios/' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared020mdoterm@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.MailboxSizeMB = 10000
+            $ctx.IsLitigationHold = $false
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'SafeLinks:Default'
+            $ctx.AnnualCost = 100
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS020) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            # Culture-independent: build the expected fragment from the same ToString('N2')
+            # call the scenario itself uses, under whatever culture the process is running.
+            $expectedCostFragment = [regex]::Escape("Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))")
+            $rec.Text | Should -Match ($expectedCostFragment + '\.')
+            $rec.Text | Should -Not -Match '\.\.'
+        }
+
+        It 'MdoUpnNote continuation (:115 + M365-LOA-v08.ps1 :587) renders as its own sentence, not merged into the cost figure' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared020mdoterm2@fabrikam.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.MailboxSizeMB = 10000
+            $ctx.IsLitigationHold = $false
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'SafeLinks:Default'
+            $ctx.AnnualCost = 100
+            $ctx.MdoUpnNote = " Note: This mailbox's sign-in name uses the fabrikam.com domain, but its primary email address (@contoso.com) is covered by MDO policies."
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS020) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $expectedCostFragment = [regex]::Escape("Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))")
+            $rec.Text | Should -Match ($expectedCostFragment + '\. Note: ')
+            $rec.Text | Should -Not -Match '\.\.'
+        }
+    }
+
+    Context 'Part 2 -- per-SKU "Annual cost:" sentences terminated with a period (representative sample)' {
+        It '091-TeamsStandaloneShelfware bundled-active branch (:124) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_EEA_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 12; $ctx.UsesWeb = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS091) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It '095-Shelfware Teams Premium attendee-active branch (:81) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'Microsoft_Teams_Premium')
+            $ctx.TeamsMeetingsOrganized = 0
+            $ctx.TeamsTotal = 15
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS095) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It '095-Shelfware already-holds-target branch (:259) already had a period -- byte-stable, never doubled' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT', 'VISIOONLINE_PLAN1')
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS095) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and (([string[]]$_.Metadata['FlaggedSkus']) -contains 'VISIOCLIENT') } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 156.00
+        }
+
+        It '100-CopilotAdoption unmeasured-usage COPILOT_RECLAIM branch (:149) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+            $ctx.HasAnyActivity = $false; $ctx.CopilotUsage = $null
+            $tNoCopilot = @{
+                SkuData = $script:minimalSkuData
+                AvailableData = @('SignInData', 'ActivityData', 'ActivationsData')   # NO CopilotData
+                ReportPeriod = 'D90'
+                Lookups = @{ Activations = @{} }
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS100) -Context $ctx -TenantContext $tNoCopilot
+            $rec = $results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It '105-TeamsPhone authoritative-PSTN branch (:244) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'phoneuser105a@contoso.com'
+            $ctx.SkuList = @('MCOPSTN1')
+            $ctx.Teams = $true
+            $ctx.TeamsCalls = 25
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'PstnData')
+            $tenant.PstnCallProfile = @{}
+            $recs = & $script:c4pS105.Evaluate $ctx @{} $tenant
+            $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Confidence | Should -Be 'High'
+            # Whole-branch review FIX 5: pin all three money properties, not Confidence alone.
+            # Savings derived from the live price (never a formatted literal) so the pin is
+            # culture-independent -- this branch already shipped two locale-dependent pins.
+            $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'MCOPSTN1') * 12, 2))
+            $rec.Tier | Should -Be 2
+        }
+
+        It '105-TeamsPhone fallback-proxy branch (:247) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'phoneuser105b@contoso.com'
+            $ctx.SkuList = @('MCOPSTN1')
+            $ctx.Teams = $true
+            $ctx.TeamsCalls = 0
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $tenant = New-TestTenantContext   # no PstnData
+            $recs = & $script:c4pS105.Evaluate $ctx @{} $tenant
+            $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Confidence | Should -Be 'Review'
+            # Whole-branch review FIX 5: see the sibling test above.
+            $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'MCOPSTN1') * 12, 2))
+            $rec.Tier | Should -Be 2
+        }
+
+        It '150-CloudPcUtilization CPC_DORMANT/CPC_NEVER_SIGNED_IN 0-hours branch (:143) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('CPC_E_1C_2GB_64GB')
+            $ctx.IsDormant = $true
+            $ctx.LastSignIn = ''
+            $ctx.SignInDataLoaded = $true
+            $ctx.DaysSinceSignIn = 100
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ $ctx.UPN = 0 }
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS150) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -in @('CPC_NEVER_SIGNED_IN', 'CPC_DORMANT') } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            # Whole-branch review FIX 5: 150 has the thinnest money coverage in the repo
+            # (1 of 14 CPC_DORMANT tests asserted .Savings), so pin all three here. Tier is
+            # the scenario default (the 0-hour branch sets no explicit Tier).
+            $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'CPC_E_1C_2GB_64GB') * 12, 2))
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It '175-PowerBIReview Path 1 (:43) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO')
+            $ctx.AnnualCost = 5000
+            $tenant = New-TestTenantContext
+            $tenant.HasPbiPremiumCapacity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS175) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'PBI_REVIEW' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+            # Whole-branch review FIX 5: complete the money pin (Savings alone was asserted).
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It '215-WindowsLicenseWaste $baseText (:86) is deliberately left unterminated -- always dash-continued, never the string end' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('WIN10_PRO_ENT_SUB')
+            $ctx.ActivatedPlatforms = 'Mac'
+            $tenant = New-TestTenantContext
+            $tenant.Lookups = @{ Activations = @{ ($ctx.UPN) = @( [PSCustomObject]@{ 'Windows' = '0'; 'Mac' = '1'; 'iOS' = '0'; 'Android' = '0' } ) } }
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS215) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            # Culture-independent (was '[^.]+', which cannot cross the decimal point of
+            # the formatted N2 figure under a period-decimal culture like en-US -- CI runs
+            # windows-latest with no culture override, so this pin red'd there while passing
+            # locally under a comma-decimal culture). '.+' (any char, incl. a literal '.')
+            # still asserts the dash-continuation genuinely follows the cost figure; the
+            # explicit -Not assertion pins the actual intent -- the sentence is NEVER
+            # period-terminated before its ' -- ' continuation (always dash-continued, per
+            # the file header comment above), regardless of decimal separator.
+            $rec.Text | Should -Match 'Annual cost: .+ -- '
+            $rec.Text | Should -Not -Match 'Annual cost: \S+\. -- '
+            $rec.Text | Should -Not -Match '\.\.'
+        }
+
+        It '256-ExoOnlyDowngrade Review branch (:245-246) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $tenant = New-TestTenantContext
+            $tenant.Lookups = @{ Activations = @{ ($ctx.UPN) = @( [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps for enterprise'; 'Windows' = '1'; 'Mac' = '0' } ) } }
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS256) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+        }
+
+        It '279-StandaloneAppsReview (:68) ends the cost sentence with a period' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'OFFICESUBSCRIPTION')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:c4pS279) -Context $ctx -TenantContext $script:c4pTenant
+            $rec = $results | Where-Object { $_.Tag -eq 'STANDALONE_APPS' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Annual cost: .+\.$'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+        }
+    }
+}
+
+# ------------------------------------------------------------
+# Task C5 (2026-07-25): two independent 040-Dormant text fixes (plan items 3, 12).
+#
+# (1) $retentionNote -- the note explaining why a last-sign-in date older than a
+# year is still trustworthy -- only fires when the base DORMANT branch already
+# has a REAL recorded $daysSinceSignIn (it is gated on `[int]$daysSinceSignIn
+# -gt 365`, i.e. a date exists and is old). Its trailing clause about
+# signInActivity "only reflecting sign-in attempts recorded since April 2020"
+# disambiguates an ABSENT date (030-NeverSignedIn's actual use case for that
+# fact) -- irrelevant when the reader already holds a concrete date in hand.
+# Verified 18/18 on the reference run per the task brief. Reworded to state
+# only what is relevant here: the property lives on the account object, not
+# the short-retention sign-in log, so an old date is still accurate.
+#
+# (2) DORMANT_ADMIN's spend sentence unconditionally rendered "unused license
+# spend (EUR0,00/yr)" for an admin whose SKUs are all free (AnnualCost 0) -- a
+# false EUR 0,00 claim (repo convention: OMIT a figure that cannot be computed,
+# never render a zero -- see 256-ExoOnlyDowngrade's $annualCostNote/
+# $suitePriceLabel, both gated `-gt 0`). The money-specific fragment is now
+# gated on AnnualCost > 0; the access-control-review advice, which is true
+# regardless of cost, is kept either way so "reassigning the license" still
+# reads sensibly for a free-SKU admin.
+# ------------------------------------------------------------
+Describe 'Task C5 -- 040-Dormant retention note drops the irrelevant April-2020 clause; DORMANT_ADMIN never claims a false EUR0,00 spend' {
+    BeforeAll {
+        $script:c5s040   = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:c5Tenant = New-TestTenantContext
+    }
+
+    Context 'Retention-provenance note ($retentionNote, base DORMANT rec, >365 days)' {
+        function script:New-C5BaseDormantCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.IsRoomOrEquipment = $false
+            $ctx.IsSharedMailbox = $false
+            $ctx.IsAdmin = $false
+            $ctx.DaysSinceSignIn = 400
+            $ctx.AnnualCost = 400
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 20   # <=100, avoids SHARED_MBX_CANDIDATE shape
+            $ctx.MailboxSizeMB = 50                       # <=100, avoids SHARED_MBX_CANDIDATE shape
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2026-07-01'
+            $ctx.NiSignatureVerdict = 'UserDevice'   # avoids the AUTOMATION_ACCOUNT NI-recency sub-tag
+            $ctx.NiEvidence = " Non-interactive sign-in log (last 7 days): 20 events, 6 distinct applications, 80% from a registered device. This pattern is consistent with a user's enrolled device or apps refreshing tokens, not unattended automation."
+            return $ctx
+        }
+
+        It 'a) >365 days: names the real provenance and drops the irrelevant April-2020 clause, money unchanged' {
+            $ctx = New-C5BaseDormantCtx
+            $results = Invoke-Scenarios -Scenarios @($script:c5s040) -Context $ctx -TenantContext $script:c5Tenant
+            ($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'stored on the account itself'
+            $rec.Text | Should -Not -Match 'April 2020'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings    | Should -Be 400
+            $rec.Tier       | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'control: <=365 days does not fire the retention note at all' {
+            $ctx = New-C5BaseDormantCtx
+            $ctx.DaysSinceSignIn = 200
+            $results = Invoke-Scenarios -Scenarios @($script:c5s040) -Context $ctx -TenantContext $script:c5Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'stored on the account itself'
+            $rec.Text | Should -Not -Match 'April 2020'
+        }
+    }
+
+    Context 'DORMANT_ADMIN spend clause -- no false EUR0,00 on a free-SKU admin' {
+        function script:New-C5DormantAdminCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 120
+            $ctx.IsAdmin = $true
+            $ctx.AdminRolesDisplay = 'Global Administrator'
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $false
+            return $ctx
+        }
+
+        It 'b) AnnualCost 0: drops the spend claim, keeps the access-control-review advice, money/tier/confidence unchanged' {
+            $ctx = New-C5DormantAdminCtx
+            $ctx.AnnualCost = 0
+            $results = Invoke-Scenarios -Scenarios @($script:c5s040) -Context $ctx -TenantContext $script:c5Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'unused license spend'
+            $rec.Text | Should -Match 'tighten access controls'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings    | Should -Be 0
+            $rec.Tier       | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'c) AnnualCost > 0: still states the real unused-spend figure' {
+            $ctx = New-C5DormantAdminCtx
+            $ctx.AnnualCost = 300
+            $results = Invoke-Scenarios -Scenarios @($script:c5s040) -Context $ctx -TenantContext $script:c5Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'unused license spend \('
+            $expectedAnnual = ([decimal]300).ToString('N2')
+            $rec.Text | Should -Match ([regex]::Escape("$([char]0x20AC)$expectedAnnual/yr"))
+            $rec.Text | Should -Match 'tighten access controls'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings    | Should -Be 300
+            $rec.Tier       | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+    }
+}
+
+# ============================================================
+# Task C7 (2026-07-25): 271-NeverActivated -- the closing proposed a bare "E1 or
+# Business Basic" (ambiguous -- STANDARDPACK is "Office 365 E1", there is no
+# "Microsoft 365 E1" product) with no price, and duplicated advice already given
+# by a sibling scenario that named and priced a concrete downgrade target on the
+# same user's card. Fix: resolve both target names/prices through the single
+# source of truth (never hand-written), price-guard each label independently
+# (never a false EUR 0.00), and defer the closing -- not the evidence half -- to
+# an already-priced prior downgrade. The defer is SAVINGS-AWARE: a hedged
+# (Savings=0) prior must not suppress the still-useful generic option list
+# (Test-SkuClaimedByPrior is not the right idiom here -- this is a TAG-presence
+# defer keyed to "did another scenario already price A target", not a SKU-claim
+# check keyed to one specific SKU).
+# ============================================================
+Describe 'Task C7 -- 271-NeverActivated resolved-name closing, price guard, prior-target deference' {
+    BeforeAll {
+        $script:c7s271     = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+        $script:c7s145     = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $script:c7s190     = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        $script:c7Tenant   = New-TestTenantContext
+        $script:c7E1Name   = Resolve-SkuFriendlyName 'STANDARDPACK'
+        $script:c7BasicName = Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS'
+    }
+
+    function script:New-C7BaseCtx {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.ActivatedPlatforms = ''
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-40).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $ctx.IsDormant = $false
+        return $ctx
+    }
+
+    function script:New-C7StubRec ([string]$Tag, [decimal]$Savings) {
+        $r = [Recommendation]::new()
+        $r.Tag = $Tag; $r.Text = 'stub'; $r.Tier = 2; $r.Confidence = 'Medium'; $r.Savings = $Savings
+        return $r
+    }
+
+    Context 'Sanity -- resolved names match the Learn-verified products (STANDARDPACK has no "Microsoft 365 E1" spelling)' {
+        It 'STANDARDPACK resolves to "Office 365 E1" and O365_BUSINESS_ESSENTIALS to "Microsoft 365 Business Basic"' {
+            $script:c7E1Name    | Should -Be 'Office 365 E1'
+            $script:c7BasicName | Should -Be 'Microsoft 365 Business Basic'
+        }
+    }
+
+    Context 'b) No prior target -- closing names resolved products with live prices, never the bare ambiguous form' {
+        It 'tradeoffs.Count -eq 0 branch: resolved names + live prices, generic closing intact, Savings stays 0' {
+            $ctx = New-C7BaseCtx
+            $results = Invoke-Scenarios -Scenarios @($script:c7s271) -Context $ctx -TenantContext $script:c7Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape($script:c7E1Name))
+            $rec.Text | Should -Match ([regex]::Escape($script:c7BasicName))
+            $e1Price = (Get-SkuMonthlyPrice 'STANDARDPACK').ToString('N2')
+            $bbPrice = (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS').ToString('N2')
+            $rec.Text | Should -Match ([regex]::Escape("$([char]0x20AC)$e1Price/mo"))
+            $rec.Text | Should -Match ([regex]::Escape("$([char]0x20AC)$bbPrice/mo"))
+            $rec.Text | Should -Not -Match 'candidate: E1 or Business Basic'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'tradeoffs.Count -gt 0 branch (oversized mailbox): resolved names + prices, trade-off list intact, boundary clean, Savings stays 0' {
+            $ctx = New-C7BaseCtx
+            $ctx.MailboxSizeMB = 60000
+            $results = Invoke-Scenarios -Scenarios @($script:c7s271) -Context $ctx -TenantContext $script:c7Tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape($script:c7E1Name))
+            $rec.Text | Should -Match ([regex]::Escape($script:c7BasicName))
+            $rec.Text | Should -Match 'Trade-offs vs\. that class of target:'
+            $rec.Text | Should -Not -Match 'candidates?: E1 or Business Basic'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+        }
+    }
+
+    Context 'Price guard -- an unpriced target omits its parenthetical, never renders a false EUR 0.00' {
+        It 'STANDARDPACK unpriced: the E1 label has no parenthetical while Basic still shows its real price' {
+            $originalE1 = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+            try {
+                $script:minimalSkuData.MonthlyPrices['STANDARDPACK'] = 0
+                $ctx = New-C7BaseCtx
+                $results = Invoke-Scenarios -Scenarios @($script:c7s271) -Context $ctx -TenantContext $script:c7Tenant
+                $rec = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+                $rec | Should -Not -BeNullOrEmpty
+                $rec.Text | Should -Match ([regex]::Escape($script:c7E1Name))
+                $rec.Text | Should -Not -Match ([regex]::Escape("$($script:c7E1Name) ("))
+                $bbPrice = (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS').ToString('N2')
+                $rec.Text | Should -Match ([regex]::Escape("$($script:c7BasicName) ($([char]0x20AC)$bbPrice/mo)"))
+                $rec.Text | Should -Not -Match '\.\.'
+                $rec.Savings | Should -Be 0
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['STANDARDPACK'] = $originalE1
+            }
+        }
+
+        It 'Both targets unpriced: both labels stay bare, never a EUR 0.00 anywhere in the closing' {
+            $originalE1 = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+            $originalBasic = $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS']
+            try {
+                $script:minimalSkuData.MonthlyPrices['STANDARDPACK'] = 0
+                $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS'] = 0
+                $ctx = New-C7BaseCtx
+                $results = Invoke-Scenarios -Scenarios @($script:c7s271) -Context $ctx -TenantContext $script:c7Tenant
+                $rec = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+                $rec | Should -Not -BeNullOrEmpty
+                $rec.Text | Should -Match ([regex]::Escape($script:c7E1Name))
+                $rec.Text | Should -Match ([regex]::Escape($script:c7BasicName))
+                $rec.Text | Should -Not -Match ([regex]::Escape("$([char]0x20AC)0"))
+                $rec.Text | Should -Not -Match '\.\.'
+                $rec.Savings | Should -Be 0
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['STANDARDPACK'] = $originalE1
+                $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS'] = $originalBasic
+            }
+        }
+    }
+
+    Context 'a) Gate logic -- isolated priorResults fixtures (direct .Evaluate call, no engine dependency)' {
+        It 'a) savings-bearing BIZ_DOWNGRADE prior: closing defers, never the old ambiguous phrase, Savings stays 0' {
+            $ctx = New-C7BaseCtx
+            $result = & $script:c7s271.Evaluate $ctx @{ 'BIZ_DOWNGRADE' = @( (New-C7StubRec 'BIZ_DOWNGRADE' 76.44) ) } $script:c7Tenant
+            $rec = if ($result -is [array]) { $result[0] } else { $result }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'assessed separately on this user'
+            $rec.Text | Should -Not -Match 'Right-size candidate: E1 or Business Basic'
+            $rec.Text | Should -Not -Match '\.\.'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'savings-aware: a Savings=0 (hedged) BIZ_DOWNGRADE prior does NOT suppress the generic closing' {
+            $ctx = New-C7BaseCtx
+            $result = & $script:c7s271.Evaluate $ctx @{ 'BIZ_DOWNGRADE' = @( (New-C7StubRec 'BIZ_DOWNGRADE' 0) ) } $script:c7Tenant
+            $rec = if ($result -is [array]) { $result[0] } else { $result }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'assessed separately on this user'
+            $rec.Text | Should -Match ([regex]::Escape($script:c7E1Name))
+            $rec.Text | Should -Match ([regex]::Escape($script:c7BasicName))
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'the gate fires for every savings-bearing tag in the prior-target list' {
+            foreach ($tag in @('BIZ_DOWNGRADE','E3_TO_E1','FRONTLINE_DOWNGRADE','E1_TO_BASIC','E3_TO_BP','EXO_ONLY_DOWNGRADE')) {
+                $ctx = New-C7BaseCtx
+                $result = & $script:c7s271.Evaluate $ctx @{ $tag = @( (New-C7StubRec $tag 50) ) } $script:c7Tenant
+                $rec = if ($result -is [array]) { $result[0] } else { $result }
+                $rec | Should -Not -BeNullOrEmpty -Because "tag $tag must still let 271 fire (the evidence half survives)"
+                $rec.Text | Should -Match 'assessed separately on this user' -Because "tag $tag should trip the prior-target gate"
+                $rec.Savings | Should -Be 0
+            }
+        }
+    }
+
+    Context 'c) Chain tests -- real engine order, real emission, no fabricated priorResults' {
+        It 'positive: 145 (Priority 145) fires a savings-bearing BIZ_DOWNGRADE and 271 (Priority 271) defers to it end-to-end' {
+            $ctx = New-C7BaseCtx
+            $ctx.SkuList = @('M365_BUSINESS_STANDARD')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:c7s145, $script:c7s271) -Context $ctx -TenantContext $script:c7Tenant
+            $biz = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' } | Select-Object -First 1
+            $biz | Should -Not -BeNullOrEmpty -Because 'the chain test is vacuous if 145 did not actually fire a savings-bearing rec'
+            $biz.Savings | Should -BeGreaterThan 0
+            $na = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+            $na | Should -Not -BeNullOrEmpty -Because '271 must still surface its own evidence, not be silently dropped'
+            $na.Text | Should -Match 'No desktop Office activations on any tracked platform'
+            $na.Text | Should -Match 'assessed separately on this user'
+            $na.Text | Should -Not -Match ([regex]::Escape($script:c7E1Name))
+            $na.Text | Should -Not -Match ([regex]::Escape($script:c7BasicName))
+            $na.Text | Should -Not -Match '\.\.'
+            $na.Savings | Should -Be 0
+        }
+
+        It 'negative control: 190 fires E3_TO_E1 with Savings=0 (EXO unverified) and 271 does NOT defer -- a hedged prior never suppresses the generic list' {
+            $tenant = $script:c7Tenant.Clone()
+            $tenant.ExoConnected = $false
+            $ctx = New-C7BaseCtx
+            $ctx.SkuList = @('ENTERPRISEPACK')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.MailboxSizeMB = 1000
+            $results = Invoke-Scenarios -Scenarios @($script:c7s190, $script:c7s271) -Context $ctx -TenantContext $tenant
+            $e3e1 = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+            $e3e1 | Should -Not -BeNullOrEmpty -Because 'the negative control is vacuous if 190 did not actually fire E3_TO_E1'
+            $e3e1.Savings | Should -Be 0 -Because 'EXO-unverified must hedge to Savings=0, which is what exercises the savings-aware gate'
+            $na = $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+            $na | Should -Not -BeNullOrEmpty
+            $na.Text | Should -Not -Match 'assessed separately on this user'
+            $na.Text | Should -Match ([regex]::Escape($script:c7E1Name))
+            $na.Text | Should -Match ([regex]::Escape($script:c7BasicName))
+            $na.Text | Should -Not -Match '\.\.'
+            $na.Savings | Should -Be 0
+        }
     }
 }

@@ -50,7 +50,7 @@
                 # slot (e.g. a hypothetical EXO_SHELFWARE at 275 -- now also suppressed via
                 # the mirrored deference guards, but the priority must not rely on that).
                 $watch.Priority   = 9999
-                $watch.Text       = "Account was created $createdDays days ago (created $($ctx.AccountCreatedDate)) and has not signed in yet. This is likely onboarding lag rather than license waste -- review whether the rollout for this account is on track. The account will be assessed for reclaim once it is 60+ days old. Annual license cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                $watch.Text       = "Account was created $createdDays days ago (created $($ctx.AccountCreatedDate)) and has not signed in yet. This is likely onboarding lag rather than license waste -- review whether the rollout for this account is on track. The account will be assessed for reclaim once it is 60+ days old."
                 $watch.Savings    = 0
                 $watch.Confidence = 'Review'
                 $watch.Tier       = 2
@@ -80,7 +80,7 @@
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $backupParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             if ($backupParts.Count -gt 0) {
                 $odSuffix = if ($hasOdBackupData) { "; $(Get-UnlicensedOneDriveRetentionFact)." } else { "." }
-                $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- consider backing up or migrating this content before removing the license$odSuffix"
+                $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- back up or migrate this content before removing the license$odSuffix"
             }
         }
 
@@ -109,6 +109,35 @@
         # an unregistered device produces -- gates the verdict-Automation branch below on
         # the absence of direct human-interaction evidence (see Test-HasHumanTeamsSignal).
         $hasHumanTeamsSignal = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
+
+        # Task C10 (PR C, 2026-07-24, item 29): identity-class SKUs (Entra P1/P2, EMS, ITP
+        # -- Helpers.psm1 Test-IdentityOnlyLicenseStack, single source of truth extracted
+        # from 050-NoActivity's identical guard) grant no Exchange/Teams/OneDrive/SharePoint
+        # workload, so a "0 sent, 0 received, Teams 0, ..." activity line just restates what
+        # the license already guarantees. Computed once here (identity-ness depends only on
+        # ctx.SkuList/tenant SkuData, not on which branch below fires); consumed by the
+        # "genuinely never signed in" branch's $activityLine below only -- fix wave 1
+        # (2026-07-25) REMOVED the equivalent override from the "activity detected despite
+        # no sign-in" branch, since that branch's own gate guarantees some activity was
+        # found, so an identity-only zero-workloads sentence could never be honest there
+        # (see the removed-override comment further down for the full analysis). Deliberately
+        # a STATEMENT-form if/else for $freeSkuSet030, not a tail-expression assignment --
+        # verified during this task that PowerShell's pipeline unrolls an IEnumerable
+        # returned from an if/else used as a tail expression (a by-design, version-
+        # independent semantic, not a bug that might be fixed upstream): an empty HashSet
+        # collapses the assignment to $null, a non-empty one silently degrades to Object[].
+        # The statement form avoids that capture entirely.
+        if ($tenant -and $tenant.SkuData) {
+            $freeSkuSet030 = $tenant.SkuData.FreeSkuSet
+        } else {
+            $freeSkuSet030 = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+        }
+        $identityOnly030 = Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet030
+        if ($identityOnly030) {
+            $idNames030 = ($ctx.SkuList | Where-Object { $_ -and -not $freeSkuSet030.Contains($_) } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
+        } else {
+            $idNames030 = ''
+        }
 
         # -- Shared-mailbox-candidate shape (2026-07-16, real-tenant "Apple ID" finding) --
         # A never-signed-in account whose ONLY activity is receiving mail (0 sent, N
@@ -179,7 +208,7 @@
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
             $rec.Category = 'Automation Account'
             $rec.Priority = 28
-            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030Verdict.Suffix)$dataBackupNote"
+            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote$($hold030Verdict.Suffix)$dataBackupNote"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = if ($hold030Verdict.Demote) { 'Review' } elseif ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
             $rec.Tier       = 1
@@ -199,7 +228,7 @@
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
             $rec.Category = 'Automation Account'
             $rec.Priority = 28  # wins over base NEVER_SIGNED_IN (30) for primary category
-            $rec.Text = "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed). Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030Pattern.Suffix)$dataBackupNote"
+            $rec.Text = "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$($hold030Pattern.Suffix)$dataBackupNote"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = if ($hold030Pattern.Demote) { 'Review' } else { 'Medium' }
             $rec.Tier       = 1
@@ -238,7 +267,28 @@
             # explicitly, since it can be the ONLY activity signal an account has.
             if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityDetails.Add("organized Teams meetings") }
             $activityStr = $activityDetails -join ', '
-            # Full workload summary for consultant reference
+            # Full workload summary for consultant reference. Fix wave 1 (2026-07-25): the
+            # identity-only override that used to sit here was REMOVED, not merely
+            # re-guarded. This elseif's own gate (above) requires at least one of
+            # EmailSend/EmailReceive/TeamsTotal/ODTotal/SPTotal/UsesDesktop/UsesWeb/
+            # UsesMobile/$hasHumanTeamsSignal to be true, and every one of those terms
+            # except $hasHumanTeamsSignal directly forces ctx.HasAnyActivity=true
+            # (UserContext.psm1's HasAnyActivity sums EmailTotal/TeamsTotal/ODTotal/SPTotal/
+            # Uses*/TeamsUses*). $hasHumanTeamsSignal itself is true via TeamsCalls or
+            # TeamsPrivateMsg only when TeamsTotal>0 (both are TeamsTotal summands), which
+            # also forces HasAnyActivity=true. The ONLY way to reach this branch with
+            # HasAnyActivity still false is TeamsMeetingsOrganized>0 alone (deliberately NOT
+            # a TeamsTotal summand) -- and that is exactly the case the old
+            # "-not HasAnyActivity" guard let through: $activityStr above would already be
+            # naming "organized Teams meetings" as the detected activity, so "no M365
+            # workloads to measure" always contradicted this same rec's own headline. The
+            # guard could only ever fire in the one case that breaks it, so it is removed
+            # rather than tightened further. The identity-only zeros-avoidance sentence is
+            # still correct, with no guard needed, in the "genuinely never signed in" else
+            # branch below, which by construction of this same elseif chain has zero
+            # activity signal of any kind. (040-Dormant.ps1's sibling override never had this
+            # gap -- it folds $hasHumanTeamsSignal into its own branch-selecting flag before
+            # either branch runs.)
             $wlSummary = " Workload activity (last ${rpd}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
 
             # Receive-only shape + blockers ($isReceiveOnlyShape, $rcvArchiveBlocked,
@@ -374,7 +424,14 @@
             # 0 because the source reports were never loaded, NOT because there's no activity.
             # Emitting "0 sent, 0 received, Teams 0..." in that case would be misleading.
             $hasActivityData = $tenant -and $tenant.ContainsKey('AvailableData') -and ($tenant.AvailableData -contains 'ActivityData')
-            $activityLine = if ($hasActivityData) {
+            # Task C10: identity-only takes precedence over both other states -- it is
+            # derived purely from ctx.SkuList/tenant SkuData (not from whether the activity
+            # reports loaded), and this branch is only reached when NO activity signal fired
+            # the "activity detected" branch above, so the license-carries-no-workload
+            # premise holds regardless of $hasActivityData.
+            $activityLine = if ($identityOnly030) {
+                "Holds only identity-class paid licenses ($idNames030) -- these carry no Exchange, Teams, OneDrive or SharePoint services, so no workload activity is expected."
+            } elseif ($hasActivityData) {
                 "Last ${rpd}d - emails: $([int]$ctx.EmailSend) sent, $([int]$ctx.EmailReceive) received, Teams $([int]$ctx.TeamsTotal), OneDrive $([int]$ctx.ODTotal), SharePoint $([int]$ctx.SPTotal)."
             } else {
                 "No interactive sign-in on record (workload activity reports not loaded -- counts unavailable)."
@@ -432,7 +489,7 @@
 
             $rec = [Recommendation]::new()
             if ($ctx.AnnualCost -gt 0) {
-                $rec.Text = "$activityLine$signInQualifier$policyWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold030.Suffix)$dataBackupNote"
+                $rec.Text = "$activityLine$signInQualifier$policyWarning$($hold030.Suffix)$dataBackupNote"
                 $rec.Savings = $ctx.AnnualCost
             } else {
                 $rec.Text = "$activityLine$signInQualifier No financial impact -- cleanup candidate.$($hold030.Suffix)$dataBackupNote"

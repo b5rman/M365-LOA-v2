@@ -105,16 +105,26 @@
         # identical NOTE.
         $netAnnualSave = [math]::Max([decimal]0, [math]::Round(($delta - $compAddon) * 12, 2))
 
+        # Task C9 fix wave 1 (FIX 1): $e1Name resolves the E1 target's friendly name via
+        # Resolve-SkuFriendlyName (never a hardcoded literal, mirroring FIX 2's principle) --
+        # hoisted here (was previously assigned much further down, just above the Copilot
+        # note) so the measured-mailbox branch of $mbxNote below can introduce "Office 365
+        # E1" by full name before the bare "E1" abbreviation, matching the unmeasured-
+        # mailbox sibling branch's existing style ("under Office 365 E1's 50 GB quota") --
+        # the one first-mention violation the earlier item-14 sweep missed, since its grep
+        # for the literal "50 GB limit" didn't match this branch's "50 GB E1 limit" order.
+        $e1Name = Resolve-SkuFriendlyName 'STANDARDPACK'
+
         # RC2 (finding #82): a null MailboxSizeMB passes the line-22 gate silently (it only
         # blocks when the value IS known and >= 50000), so the rec previously fired at full
         # confidence/savings while simply omitting the mailbox clause -- an unmeasured size
         # rendered as if E1's 50 GB fit had been confirmed.
         $mailboxSizeUnknown = ($null -eq $ctx.MailboxSizeMB)
         $mbxNote = if ($mailboxSizeUnknown) {
-            " -- mailbox size could not be measured; verify it is under Office 365 E1's 50 GB quota before downgrading"
+            " -- mailbox size could not be measured; verify it is under $e1Name's 50 GB quota before downgrading"
         } else {
             $mbD = if ($ctx.MailboxSizeMB -ge 1024) { "$([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([math]::Round($ctx.MailboxSizeMB, 0)) MB" }
-            ", mailbox is $mbD (under 50 GB E1 limit)"
+            ", mailbox is $mbD (under $e1Name's 50 GB limit)"
         }
 
         # Activity volume context
@@ -132,9 +142,37 @@
         # likewise only a confirmed fact when EXO was actually connected.
         $exoDataVerified255 = Test-ExoDataVerified -Tenant $tenant
 
+        # Task C8 (2026-07-25) / fix wave 1 (2026-07-25): a co-held Microsoft 365 Copilot
+        # seat is disclosed on the PRICED branch only (the unverified-EXO fallback below
+        # never confirms a target). Office 365 E1 (STANDARDPACK) is on the FULL Copilot
+        # edition's broad Learn-published eligible-base list, so a held Microsoft_365_
+        # Copilot seat's entitlement genuinely survives this downgrade. It is NOT on the
+        # narrower Microsoft 365 Copilot Business list (Business Basic/Standard/Premium/
+        # Apps for Business only, Learn-verified 2026-07-25) -- -TargetSku/-SkuData
+        # (fix wave 1, FIX 2/3) let the helper withhold the reassurance for a held
+        # Business-edition seat instead of asserting an entitlement E1 does not carry.
+        # -TargetKeepsTeams (FIX 1): STANDARDPACK's own SkuData.SuiteIncludes bundles
+        # TEAMS1 (post EC-settlement Office 365 E1 includes Teams).
+        #
+        # Fix wave 2 (FIX 1): fix wave 1 read this from ONLY STANDARDPACK's own
+        # SuiteIncludes membership -- for THIS scenario that happens to always be
+        # $true today (every e3Suites entry -- SPE_E3/MICROSOFT365_E3/ENTERPRISEPACK --
+        # is independently verified Teams-bundling, so a genuine "loses Teams" claim
+        # was never reachable here), but it was still a target-only read, the same
+        # class of bug that was flatly wrong on 090/145. Re-derived on the identical
+        # basis those two now use (Get-TeamsContinuityForSwap -RequireSourceHadTeams,
+        # checking the target's own bundle OR any other held SKU before falling back
+        # to whether $userE3 itself carried TEAMS1) so this call site cannot silently
+        # go stale if a future SkuData edit ever dropped TEAMS1 from STANDARDPACK, and
+        # so all three Get-CopilotCoHeldNote call sites share one derivation instead of
+        # three independent (two previously buggy) copies. ($e1Name itself is now resolved
+        # earlier, next to $mbxNote -- see the fix wave 1 comment there.)
+        $e1KeepsTeams = Get-TeamsContinuityForSwap -SkuList $ctx.SkuList -ReplacedSku $userE3 -TargetSku 'STANDARDPACK' -SkuData $tenant.SkuData -RequireSourceHadTeams
+        $copilotNote255 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku 'STANDARDPACK' -TargetName $e1Name -TargetKeepsTeams $e1KeepsTeams -SkuData $tenant.SkuData
+
         $rec = [Recommendation]::new()
         if ($exoDataVerified255) {
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use.$e1ActNote Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use.$e1ActNote Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2')).$copilotNote255"
             $rec.Savings = $netAnnualSave
         } else {
             $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online data was not collected this run) -- confirm neither applies before downgrading. If clear, Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"

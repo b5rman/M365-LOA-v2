@@ -610,7 +610,60 @@ App registration\
 
 ## Version
 
-Current: **v0.9.79**
+Current: **v0.9.80**
+
+### v0.9.80 -- Assessment cards read as clean prose, top to bottom
+
+A readability pass across the assessment text itself, not the numbers. Every
+fix below is text-only -- savings, tier, and confidence figures are unchanged
+throughout.
+
+- **No more mid-sentence run-ons.** A missing period had been merging two
+  sentences into a single 56-word bullet on affected cards; fixed at the source.
+- **"Options: (1) ... or (2) ..." now reads as two clear sentences** ("Option 1:
+  ... Option 2: ...") instead of one long parenthetical list, on 222 cards in a
+  generated dashboard -- each option now renders as its own bullet.
+- **Multi-part callout notes no longer split awkwardly.** Nine callout sites
+  (data-retention notes, hold warnings, and similar) were rebuilt as one
+  self-contained sentence each, so a continuation clause can no longer render
+  above the sentence that introduces it.
+- **The account-level cost line is no longer repeated.** Roughly 150 cards
+  restated the whole-account annual cost as its own bullet even though the
+  card header already shows that figure; the restatement is dropped and every
+  per-SKU price line is kept and properly terminated.
+- **Two small Dormant-assessment fixes:** a note whose relevance to the reader
+  wasn't clear was reworded, and a card that could show a false EUR 0.00 now
+  omits the figure instead.
+- **The suggested action always renders last.** The phrase set the dashboard
+  recognizes as a closing suggested action was widened from two phrases to
+  seven, closing the remaining cases where the suggested action rendered in
+  the middle of a card instead of as its conclusion -- 54 ordering issues
+  resolved to zero on a generated dashboard.
+- **A downgrade assessment now names its target unambiguously and prices it
+  honestly**, and no longer proposes the same downgrade another assessment on
+  the same user has already proposed.
+- **Co-held Copilot licenses are disclosed on downgrade cards.** When a user
+  being assessed for a base-license downgrade separately holds a Microsoft 365
+  Copilot add-on, the card now states plainly, per downgrade target, whether
+  the add-on stays entitled and what happens to its desktop and Teams surfaces.
+- **Three wording fixes:** a mismatched article, a sentence whose subject was
+  a bare license-code list, and two products that were named only by their
+  short code on first mention are now spelled out in full before any
+  abbreviation is used.
+- **Identity-only license holders no longer see a "0 emails, 0 Teams,
+  0 OneDrive, 0 SharePoint" line** -- that license class doesn't carry any of
+  those services, so the line was never meaningful. Reclaim value for these
+  accounts is unchanged.
+- **One additional sentence-boundary fix found during verification:** a
+  savings figure on the non-human premium-suite assessment could run directly
+  into the following disclosure sentence with no terminator when the account
+  also held other priced licenses; now properly terminated.
+
+Verified with the full automated test suite green, a source-wide sweep for
+mid-sentence run-ons and unterminated sentence joins (one further instance
+found and fixed, described above), and both dashboards regenerated from
+reference report data with the affected cards inspected directly in the
+rendered output.
 
 ### v0.9.79 -- Every savings figure is now traceable to the assessment that earns it
 

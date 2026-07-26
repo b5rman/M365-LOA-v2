@@ -1331,6 +1331,49 @@ Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for T
             $result.Demote | Should -BeTrue
         }
     }
+
+    # Fix wave 2 (2026-07-25): formatRecBody (M365-Heatmap.ps1 / M365-RemediationPlan.ps1
+    # KEEP-IN-SYNC twin) classifies a split SENTENCE as a NOTE/CAUTION/IMPORTANT callout
+    # only when THAT sentence itself carries the token, and callouts always render AFTER
+    # every plain bullet regardless of source order (deliberate, unchanged by this fix).
+    # Both Suffix strings used to span more than one sentence -- only the token-carrying
+    # first sentence became the callout, and every later sentence ("If either applies...",
+    # "Removing the license starts...", "Resolve the hold question...") lost the token and
+    # rendered as a dangling continuation bullet ABOVE its own callout. Fixed by removing
+    # the internal `[.!?]\s+[A-Z0-9]` boundary from each Suffix so it renders as ONE
+    # self-contained callout.
+    Context 'Fix wave 2 -- Suffix renders as one self-contained callout (dangling-reference fix)' {
+        It 'The CAUTION suffix has no internal sentence boundary' {
+            $ctx = @{ IsLitigationHold = $true }
+            $tenant = @{ ExoConnected = $true }
+            $suffix = (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix
+            $suffix | Should -Not -Match '[.!?]\s+[A-Z0-9]'
+        }
+        It 'The CAUTION suffix keeps every fact: litigation hold, 30-day grace period, permanent deletion, Inactive Mailbox conversion on a qualifying plan, resolve the hold question' {
+            $ctx = @{ IsLitigationHold = $true }
+            $tenant = @{ ExoConnected = $true }
+            $suffix = (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix
+            $suffix | Should -Match 'this mailbox is on litigation hold'
+            $suffix | Should -Match '30-day grace period'
+            $suffix | Should -Match 'permanent deletion'
+            $suffix | Should -Match 'Inactive Mailbox conversion on a qualifying plan'
+            $suffix | Should -Match 'resolve the hold question before reclaiming'
+        }
+        It 'The unverified-EXO NOTE suffix has no internal sentence boundary' {
+            $ctx = @{ IsLitigationHold = $false; MailboxSizeMB = 500 }
+            $tenant = @{ ExoConnected = $false }
+            $suffix = (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix
+            $suffix | Should -Not -Match '[.!?]\s+[A-Z0-9]'
+        }
+        It 'The unverified-EXO NOTE suffix keeps every fact: not collected, litigation hold status, confirm no hold applies' {
+            $ctx = @{ IsLitigationHold = $false; MailboxSizeMB = 500 }
+            $tenant = @{ ExoConnected = $false }
+            $suffix = (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix
+            $suffix | Should -Match 'Exchange Online data was not collected during this run'
+            $suffix | Should -Match 'litigation hold status could not be verified for this account'
+            $suffix | Should -Match 'confirm no hold applies before removing the license'
+        }
+    }
 }
 
 Describe 'Test-HasMailboxEvidence (adversarial review item 3 -- Graph-sourced mailbox-evidence gate)' {
@@ -1858,6 +1901,210 @@ Describe 'Get-StandaloneEntraP1Note (CodeRabbit DRY finding, PR #54)' {
 
     It 'Returns an empty string when AAD_PREMIUM is not held' {
         Get-StandaloneEntraP1Note -SkuList @('ENTERPRISEPACK') | Should -Be ''
+    }
+}
+
+Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix wave 1, 2026-07-25)' {
+    BeforeAll {
+        # Real SkuData needed for FIX 2 (Business-family target membership) and FIX 3
+        # (canonical Copilot-SKU lists) -- mirrors Get-TeamsDependentAddonNote's own
+        # Describe block idiom (Helpers.Tests.ps1, $script:tdaSkuData).
+        $script:cpSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+    }
+
+    It 'Returns the disclosure when Microsoft_365_Copilot is co-held (full edition, no -TargetSku needed)' {
+        $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1'
+        $n | Should -Match 'Microsoft 365 Copilot'
+        $n | Should -Match 'remains entitled on Office 365 E1'
+        $n | Should -Match 'desktop'
+    }
+
+    It 'Returns the disclosure when the Business-flavored Microsoft_365_Copilot_Business is co-held on a Business-family target' {
+        # FIX 2: the Business edition's reassurance now requires -TargetSku to confirm
+        # target-family eligibility -- O365_BUSINESS_ESSENTIALS (Microsoft 365 Business
+        # Basic) is genuinely on Learn's Copilot-Business eligible-base list.
+        $n = Get-CopilotCoHeldNote -SkuList @('SPB', 'Microsoft_365_Copilot_Business') -TargetSku 'O365_BUSINESS_ESSENTIALS' -TargetName 'Business Basic' -SkuData $script:cpSkuData
+        $n | Should -Match 'Microsoft 365 Copilot'
+        $n | Should -Match 'remains entitled on Business Basic'
+    }
+
+    It 'Returns empty when no Copilot SKU is held' {
+        Get-CopilotCoHeldNote -SkuList @('SPE_E3') -TargetName 'Office 365 E1' | Should -Be ''
+    }
+
+    It 'Does NOT fire on SPE_E3_RPA1 -- a full E3 Unattended-RPA suite, not an interactive Copilot add-on (026-NonHumanAddon precedent)' {
+        # SPE_E3_RPA1 rides along in Helpers' CopilotProductivitySkus map (consumed by
+        # 026/050/100) but is a suite, not an add-on -- 026 explicitly excludes it via its
+        # own $notAddOns set. This test locks the exclusion both with and without -SkuData
+        # (FIX 3: the exclusion applies to the SkuData-derived list too, not just the
+        # bare-call fallback) so a future "helpful" widening can't reintroduce it.
+        Get-CopilotCoHeldNote -SkuList @('SPE_E3_RPA1') -TargetName 'Office 365 E1' | Should -Be ''
+        Get-CopilotCoHeldNote -SkuList @('SPE_E3_RPA1') -TargetName 'Office 365 E1' -SkuData $script:cpSkuData | Should -Be ''
+    }
+
+    It 'Does NOT fire on MICROSOFT_COPILOT -- the free/legacy Copilot, not the paid Microsoft 365 Copilot add-on this note is about (FIX 3)' {
+        # MICROSOFT_COPILOT rides along in SkuData.CopilotProductivitySkus (consumed by
+        # other callers) but carries no price row and no skuFriendlyNames entry anywhere
+        # in M365SkuData.json/M365SkuPricing.csv -- it is a genuinely different, free
+        # product, not an edition of the paid add-on this note discloses. Undocumented/
+        # untested before fix wave 1; now excluded and locked with AND without -SkuData.
+        Get-CopilotCoHeldNote -SkuList @('MICROSOFT_COPILOT') -TargetName 'Office 365 E1' | Should -Be ''
+        Get-CopilotCoHeldNote -SkuList @('MICROSOFT_COPILOT') -TargetName 'Office 365 E1' -SkuData $script:cpSkuData | Should -Be ''
+    }
+
+    It 'Empty SkuList returns empty (no throw)' {
+        Get-CopilotCoHeldNote -SkuList @() -TargetName 'Office 365 E1' | Should -Be ''
+    }
+
+    It 'Does not claim a desktop-app loss when -TargetHasDesktopApps is set (090 no-Teams E3/E5 targets keep desktop Office apps)' {
+        # 090-TeamsUnbundling only strips Teams -- several of its no-Teams targets (e.g.
+        # Microsoft_365_E3_(no_Teams)) still carry OFFICESUBSCRIPTION and would render a
+        # false claim under the default (E1/Business-Basic-shaped) wording.
+        $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Microsoft 365 E3 (no Teams)' -TargetHasDesktopApps $true
+        $n | Should -Match 'Microsoft 365 Copilot'
+        $n | Should -Match 'remains entitled on Microsoft 365 E3 \(no Teams\)'
+        $n | Should -Match 'desktop'
+        $n | Should -Not -Match 'are not included' -Because 'fix wave 2, FIX 4: shortened from "...are not part of this plan"'
+    }
+
+    Context 'FIX 1 -- Teams-continuity claim is tri-state and never guessed' {
+        It 'States Teams Copilot surfaces continue ONLY when -TargetKeepsTeams is $true' {
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1' -TargetKeepsTeams $true
+            $n | Should -Match 'Teams Copilot surfaces continue'
+        }
+
+        It 'States Teams surfaces are LOST -- never "continue" -- when -TargetKeepsTeams is $false (090''s entire trigger population)' {
+            # This is the CRITICAL finding: 090-TeamsUnbundling's whole action is removing
+            # the Teams entitlement, so the old unconditional "web and Teams Copilot
+            # surfaces continue" claim was false for every one of its targets. This test
+            # is written to fail against that old wording -- it must never claim continuity
+            # on a Teams-removing target.
+            $n = Get-CopilotCoHeldNote -SkuList @('STANDARDPACK', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1 (no Teams)' -TargetKeepsTeams $false
+            $n | Should -Match 'Teams Copilot surfaces end with this switch' -Because 'fix wave 2, FIX 4: shortened from "...would no longer be available after this switch"'
+            $n | Should -Not -Match 'surfaces continue'
+            $n | Should -Not -Match 'web and Teams Copilot surfaces continue' -Because 'this exact phrase was the pre-fix-wave-1 false claim on every no-Teams target'
+        }
+
+        It 'Makes NO Teams claim at all when -TargetKeepsTeams is omitted (unknown) -- never asserts a guess either way' {
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1'
+            $n | Should -Not -Match 'Teams'
+        }
+
+        It 'Also states Teams surfaces are lost on the desktop-app-retaining (090 M365 E3-family) variant -- the desktop clause alone previously omitted the Teams consequence entirely' {
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Microsoft 365 E3 (no Teams)' -TargetHasDesktopApps $true -TargetKeepsTeams $false
+            $n | Should -Match 'desktop'
+            $n | Should -Match 'Teams Copilot surfaces end with this switch'
+            $n | Should -Not -Match 'surfaces continue'
+        }
+    }
+
+    Context 'FIX 2 -- Microsoft 365 Copilot Business is eligible on a narrower base list than the full edition' {
+        It 'Suppresses the reassurance when the Business edition is held and the target is OUTSIDE the Business family (e.g. Office 365 E1, 255''s target)' {
+            # Learn ("License options for Microsoft 365 Copilot", verified 2026-07-25):
+            # Microsoft 365 Copilot Business is eligible ONLY on Business Basic/Standard/
+            # Premium/Apps for Business -- Office 365 E1 is not on that list (though it IS
+            # on the much broader full-edition list). The pre-fix-wave-1 helper rendered a
+            # reassurance here unconditionally; this test fails against that old behavior.
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot_Business') -TargetSku 'STANDARDPACK' -TargetName 'Office 365 E1' -SkuData $script:cpSkuData
+            $n | Should -Be ''
+        }
+
+        It 'Suppresses the reassurance for a held Business-edition seat when -TargetSku is not supplied (cannot confirm eligibility)' {
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot_Business') -TargetName 'Office 365 E1' -SkuData $script:cpSkuData
+            $n | Should -Be ''
+        }
+
+        It 'Renders for the Business edition on a no-Teams Business-family target too (090''s Business Premium/Standard/Basic no-Teams targets)' {
+            $n = Get-CopilotCoHeldNote -SkuList @('SPB', 'Microsoft_365_Copilot_Business') -TargetSku 'Microsoft_365_Business_Premium_(no_Teams)' -TargetName 'Microsoft 365 Business Premium (no Teams)' -TargetKeepsTeams $false -SkuData $script:cpSkuData
+            $n | Should -Match 'remains entitled on Microsoft 365 Business Premium \(no Teams\)'
+        }
+
+        It 'Still renders for the FULL Microsoft_365_Copilot edition on a non-Business target with no -TargetSku (broadly eligible, no target-family check needed)' {
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1'
+            $n | Should -Not -Be ''
+            $n | Should -Match 'remains entitled on Office 365 E1'
+        }
+    }
+
+    Context 'FIX 3 -- Copilot add-on identification is derived from SkuData''s canonical lists (drift guard)' {
+        It 'Recognizes a Copilot SKU added to SkuData.CopilotProductivitySkus that is not one of the two hardcoded literals -- proves the list is read, not hand-picked' {
+            $fakeSkuData = @{ CopilotProductivitySkus = @('SOME_FUTURE_COPILOT_SKU'); CopilotBusinessSkus = @() }
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'SOME_FUTURE_COPILOT_SKU') -TargetName 'Office 365 E1' -SkuData $fakeSkuData
+            $n | Should -Not -Be '' -Because 'a future addition to the canonical CopilotProductivitySkus list must be picked up automatically'
+        }
+
+        It 'Recognizes a Copilot SKU added to SkuData.CopilotBusinessSkus that is not the hardcoded literal' {
+            $fakeSkuData = @{
+                CopilotProductivitySkus = @()
+                CopilotBusinessSkus     = @('SOME_FUTURE_COPILOT_BUSINESS_SKU')
+                BusinessStandardSkus    = @('FAKE_BIZ_TARGET')
+            }
+            $n = Get-CopilotCoHeldNote -SkuList @('SPB', 'SOME_FUTURE_COPILOT_BUSINESS_SKU') -TargetSku 'FAKE_BIZ_TARGET' -TargetName 'Fake Business Target' -SkuData $fakeSkuData
+            $n | Should -Not -Be ''
+        }
+
+        It 'A missing -SkuData falls back to the original two-literal list (pre-existing bare-call callers keep working)' {
+            $n = Get-CopilotCoHeldNote -SkuList @('Microsoft_365_Copilot') -TargetName 'Office 365 E1'
+            $n | Should -Not -Be ''
+        }
+    }
+
+    It 'Leading-space + terminated-sentence boundary: begins " Note:" and ends with a period, no internal unterminated sentence' {
+        $n = Get-CopilotCoHeldNote -SkuList @('Microsoft_365_Copilot') -TargetName 'Office 365 E1'
+        $n | Should -Match '^ Note:'
+        $n | Should -Match '\.$'
+        # Only the trailing period should exist before end-of-string -- no earlier
+        # [.!?] followed by whitespace+capital/digit (the shipped splitter,
+        # ([.!?])\s+(?=[A-Z0-9]) -- pr-c-constraints.md resolution #5), which would
+        # fragment this into more than one bullet.
+        $splitter = [regex]'([.!?])\s+(?=[A-Z0-9])'
+        $splitter.Matches($n.Trim()).Count | Should -Be 0
+    }
+
+    It 'Boundary check holds across every -TargetHasDesktopApps x -TargetKeepsTeams combination (fix wave 1, all 6 rendered variants)' {
+        $splitter = [regex]'([.!?])\s+(?=[A-Z0-9])'
+        $combos = @(
+            @{ Desktop = $false; Teams = $true }
+            @{ Desktop = $false; Teams = $false }
+            @{ Desktop = $false; Teams = $null }
+            @{ Desktop = $true;  Teams = $true }
+            @{ Desktop = $true;  Teams = $false }
+            @{ Desktop = $true;  Teams = $null }
+        )
+        foreach ($c in $combos) {
+            $params = @{ SkuList = @('SPE_E3', 'Microsoft_365_Copilot'); TargetName = 'Office 365 E1'; TargetHasDesktopApps = $c.Desktop }
+            if ($null -ne $c.Teams) { $params.TargetKeepsTeams = $c.Teams }
+            $n = Get-CopilotCoHeldNote @params
+            $n | Should -Match '^ Note:' -Because "Desktop=$($c.Desktop) Teams=$($c.Teams)"
+            $n | Should -Match '\.$' -Because "Desktop=$($c.Desktop) Teams=$($c.Teams)"
+            $n | Should -Not -Match '  ' -Because "Desktop=$($c.Desktop) Teams=$($c.Teams) -- no double space"
+            $n | Should -Not -Match '\.\.' -Because "Desktop=$($c.Desktop) Teams=$($c.Teams) -- no double period"
+            $splitter.Matches($n.Trim()).Count | Should -Be 0 -Because "Desktop=$($c.Desktop) Teams=$($c.Teams)"
+        }
+    }
+
+    # Fix wave 2, FIX 4: the note is one sentence -> one rendered bullet (heatmap/
+    # remediation-plan formatRecBody splitter). Longest real -TargetName across all
+    # three call sites is 090's "Microsoft 365 E5 EEA (no Teams) without Audio
+    # Conferencing" (SPE_E5_NOPSTNCONF's target) -- pins the true worst case, not a
+    # synthetic name, against the 40-word budget for every Desktop x Teams combo.
+    It 'Stays under 40 words for every Desktop x Teams combination on the longest real -TargetName in production use (FIX 4)' {
+        $longestRealTarget = 'Microsoft 365 E5 EEA (no Teams) without Audio Conferencing'
+        $combos = @(
+            @{ Desktop = $false; Teams = $true }
+            @{ Desktop = $false; Teams = $false }
+            @{ Desktop = $false; Teams = $null }
+            @{ Desktop = $true;  Teams = $true }
+            @{ Desktop = $true;  Teams = $false }
+            @{ Desktop = $true;  Teams = $null }
+        )
+        foreach ($c in $combos) {
+            $params = @{ SkuList = @('SPE_E5_NOPSTNCONF', 'Microsoft_365_Copilot'); TargetName = $longestRealTarget; TargetHasDesktopApps = $c.Desktop }
+            if ($null -ne $c.Teams) { $params.TargetKeepsTeams = $c.Teams }
+            $n = Get-CopilotCoHeldNote @params
+            $wordCount = ($n.Trim() -split '\s+').Count
+            $wordCount | Should -BeLessThan 40 -Because "Desktop=$($c.Desktop) Teams=$($c.Teams): '$n'"
+        }
     }
 }
 
@@ -2693,6 +2940,102 @@ Describe 'Get-TeamsDependentAddonNote (Batch 2 co-held disclosure)' {
     }
 }
 
+Describe 'Test-SkuListHasTeamsBase (fix wave 2, task C8 -- extracted from Get-TeamsDependentAddonNote''s -ReplacedSku walk)' {
+    BeforeAll {
+        $script:tbSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+    }
+
+    It 'True on a direct TEAMS1 entry' {
+        Test-SkuListHasTeamsBase -SkuList @('TEAMS1') -SkuData $script:tbSkuData | Should -BeTrue
+    }
+
+    It 'True via SkuCoverageAliases (Microsoft_Teams_EEA_New resolves to TEAMS1)' {
+        Test-SkuListHasTeamsBase -SkuList @('Microsoft_Teams_EEA_New') -SkuData $script:tbSkuData | Should -BeTrue
+    }
+
+    It 'True via SkuCoverageAliases (Microsoft_Teams_Enterprise_New resolves to TEAMS1)' {
+        Test-SkuListHasTeamsBase -SkuList @('Microsoft_Teams_Enterprise_New') -SkuData $script:tbSkuData | Should -BeTrue
+    }
+
+    It 'True via SuiteIncludes bundle membership (a Teams-bundling suite, e.g. STANDARDPACK)' {
+        Test-SkuListHasTeamsBase -SkuList @('STANDARDPACK') -SkuData $script:tbSkuData | Should -BeTrue
+    }
+
+    It 'False when nothing in the list provides Teams' {
+        Test-SkuListHasTeamsBase -SkuList @('MCOEV', 'POWER_BI_PRO') -SkuData $script:tbSkuData | Should -BeFalse
+    }
+
+    It 'False on an empty list (no throw)' {
+        Test-SkuListHasTeamsBase -SkuList @() -SkuData $script:tbSkuData | Should -BeFalse
+    }
+
+    It '-ExcludeSkus skips a match that would otherwise be found' {
+        Test-SkuListHasTeamsBase -SkuList @('STANDARDPACK') -SkuData $script:tbSkuData -ExcludeSkus @('STANDARDPACK') | Should -BeFalse
+    }
+
+    It '-ExcludeSkus does not suppress a DIFFERENT held Teams-providing SKU' {
+        Test-SkuListHasTeamsBase -SkuList @('STANDARDPACK', 'SPE_E3') -SkuData $script:tbSkuData -ExcludeSkus @('STANDARDPACK') | Should -BeTrue
+    }
+
+    It 'A missing -SkuData degrades to false rather than throwing' {
+        Test-SkuListHasTeamsBase -SkuList @('STANDARDPACK') -SkuData $null | Should -BeFalse
+    }
+}
+
+Describe 'Get-TeamsContinuityForSwap (fix wave 2, CRITICAL -- Get-CopilotCoHeldNote''s -TargetKeepsTeams derivation)' {
+    BeforeAll {
+        $script:tcSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+    }
+
+    It 'True when the proposed target itself carries TEAMS1 (e.g. with-Teams Business Basic)' {
+        Get-TeamsContinuityForSwap -SkuList @('M365_BUSINESS_STANDARD') -ReplacedSku 'M365_BUSINESS_STANDARD' -TargetSku 'O365_BUSINESS_ESSENTIALS' -SkuData $script:tcSkuData | Should -BeTrue
+    }
+
+    # Shape 1 (task report): a no-Teams swap when a co-held STANDALONE Teams SKU
+    # survives untouched. This is exactly Get-TeamsDependentAddonNote's own
+    # real-tenant reference case (STANDARDPACK + MCOEV + standalone
+    # Microsoft_Teams_EEA_New) -- the pre-fix-wave-2 wording read this as a loss.
+    It 'True when the target has no Teams but a co-held standalone Teams SKU survives (shape 1)' {
+        $r = Get-TeamsContinuityForSwap -SkuList @('STANDARDPACK', 'Microsoft_Teams_EEA_New') -ReplacedSku 'STANDARDPACK' -TargetSku 'Office_365_E1_(no_Teams)' -SkuData $script:tcSkuData
+        $r | Should -BeTrue
+    }
+
+    # Shape 2: a no-Teams swap when a SECOND, untouched Teams-bundling suite is held.
+    It 'True when the target has no Teams but a second Teams-bundling suite survives (shape 2)' {
+        $r = Get-TeamsContinuityForSwap -SkuList @('SPE_E3', 'STANDARDPACK') -ReplacedSku 'SPE_E3' -TargetSku 'Microsoft_365_E3_(no_Teams)' -SkuData $script:tcSkuData
+        $r | Should -BeTrue
+    }
+
+    It 'False when neither the target nor any other held SKU provides Teams (-RequireSourceHadTeams omitted)' {
+        $r = Get-TeamsContinuityForSwap -SkuList @('STANDARDPACK') -ReplacedSku 'STANDARDPACK' -TargetSku 'Office_365_E1_(no_Teams)' -SkuData $script:tcSkuData
+        $r | Should -BeFalse
+    }
+
+    # Shape 3: -RequireSourceHadTeams withholds the loss claim when the SOURCE never
+    # had Teams to begin with (a no-Teams source -> no-Teams target downgrade, 145's
+    # own trigger shape) -- the switch cannot be blamed for a loss that predates it.
+    It 'Null (no claim) when -RequireSourceHadTeams is set and the source SKU never carried TEAMS1 (shape 3)' {
+        $r = Get-TeamsContinuityForSwap -SkuList @('MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS') -ReplacedSku 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS' -TargetSku 'Microsoft_365_Business_Basic_EEA_(no_Teams)' -SkuData $script:tcSkuData -RequireSourceHadTeams
+        $r | Should -BeNullOrEmpty
+        $r | Should -Not -Be $false -Because 'must be $null, not $false -- $false and $null are both "falsy" in Pester -BeNullOrEmpty so this asserts the exact type/value distinction explicitly'
+    }
+
+    It 'False (genuine loss) when -RequireSourceHadTeams is set and the source SKU DID carry TEAMS1' {
+        $r = Get-TeamsContinuityForSwap -SkuList @('STANDARDPACK') -ReplacedSku 'STANDARDPACK' -TargetSku 'Office_365_E1_(no_Teams)' -SkuData $script:tcSkuData -RequireSourceHadTeams
+        $r | Should -Be $false
+    }
+
+    It 'RequireSourceHadTeams is irrelevant once the surviving-Teams check already returns true' {
+        $r = Get-TeamsContinuityForSwap -SkuList @('MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS', 'Microsoft_Teams_EEA_New') -ReplacedSku 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS' -TargetSku 'Microsoft_365_Business_Basic_EEA_(no_Teams)' -SkuData $script:tcSkuData -RequireSourceHadTeams
+        $r | Should -BeTrue
+    }
+
+    It 'Missing -TargetSku does not throw and still runs the other-held-SKU check' {
+        $r = Get-TeamsContinuityForSwap -SkuList @('STANDARDPACK', 'SPE_E3') -ReplacedSku 'STANDARDPACK' -SkuData $script:tcSkuData
+        $r | Should -BeTrue
+    }
+}
+
 Describe 'Get-AppsForBusinessScaNote (Batch 2 DRY extraction from 190-Arbitrage)' {
     It 'Returns the exact Learn-verified SCA caveat clause, byte-identical to the pre-extraction 190 text' {
         Get-AppsForBusinessScaNote | Should -Be 'Apps for Business lacks Shared Computer Activation and a few advanced Excel/virtualization features -- verify no RDS/VDI/shared-computer deployment depends on this before downgrading.'
@@ -2932,12 +3275,63 @@ Describe 'ConvertTo-XlsxSafeRows KEEP-IN-SYNC drift-guard (PR #101 final-review 
 Describe 'Get-UnlicensedOneDriveRetentionFact' {
     It 'Returns the canonical retention + cost fact (USD pay-as-you-go rates, deletion fallback)' {
         $s = Get-UnlicensedOneDriveRetentionFact
-        $s | Should -Match 'read-only after 60 days'
-        $s | Should -Match 'archived after 93 days'
+        $s | Should -Match 'read-only at 60 days'
+        $s | Should -Match 'archived at 93 days'
         $s | Should -Match 'USD 0\.05/GB/month'
+        $s | Should -Match 'USD 0\.60/GB'
         $s | Should -Match 'USD 0\.60/GB to reactivate'
         $s | Should -Match 'eventually deleted'
         $s | Should -Not -Match '^\s'      # composable: no leading space
         $s | Should -Not -Match '\.$'      # composable: no trailing period
+    }
+
+    It 'Fix wave 1: renders as ONE self-contained callout -- no internal sentence boundary' {
+        # Run-review defect (fix wave 1): formatRecBody's splitter is the literal
+        # /([.!?])\s+(?=[A-Z0-9])/g used by both M365-Heatmap.ps1 and
+        # M365-RemediationPlan.ps1 -- a '.'/'!'/'?' followed by whitespace and a capital
+        # letter or digit anywhere inside this fragment lets the dashboards tear it into
+        # two bullets. isCallout() only classifies a sentence as a styled callout when
+        # THAT sentence itself carries an IMPORTANT:/NOTE:/CAUTION:/SECURITY: token, and
+        # callouts are always appended AFTER every plain bullet regardless of source
+        # order -- so a mid-fragment split puts the second half (no token) above the
+        # first half's callout, and the reader hits "Retaining the archive..."/"the
+        # content is eventually deleted" before ever reading what "the archive"/"the
+        # content" refers to. The fragment must stay one sentence so it renders as
+        # exactly one callout, in order, at every one of its five call sites.
+        $s = Get-UnlicensedOneDriveRetentionFact
+        $s | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'a mid-fragment sentence boundary would let formatRecBody split this into a dangling-reference pair of bullets'
+    }
+
+    It 'Fix wave 1: pins all four Learn-verified facts plus the closing consequence clause' {
+        $s = Get-UnlicensedOneDriveRetentionFact
+        $s | Should -Match 'read-only at 60 days'
+        $s | Should -Match 'archived at 93 days'
+        $s | Should -Match 'USD 0\.05/GB/month'
+        $s | Should -Match 'USD 0\.60/GB to reactivate'
+        $s | Should -Match 'without unlicensed-account billing enabled, the content is eventually deleted'
+    }
+
+    It 'Fragment word count stays well under the old ~70-word run-on (<= 50 words)' {
+        $s = Get-UnlicensedOneDriveRetentionFact
+        $wordCount = @($s -split '\s+' | Where-Object { $_ }).Count
+        $wordCount | Should -BeLessOrEqual 50 -Because "word count was $wordCount"
+    }
+}
+
+Describe 'Test-IdentityOnlyLicenseStack (Task C10, PR C item 29 -- extracted from 050-NoActivity''s identity-only guard)' {
+    It 'true when every paid SKU is identity-class' {
+        (Test-IdentityOnlyLicenseStack -SkuList @('AAD_PREMIUM','FLOW_FREE') -FreeSkuSet ([System.Collections.Generic.HashSet[string]]::new([string[]]@('FLOW_FREE'),[StringComparer]::OrdinalIgnoreCase))) | Should -BeTrue
+    }
+    It 'false when any paid non-identity SKU is held' {
+        (Test-IdentityOnlyLicenseStack -SkuList @('AAD_PREMIUM','STANDARDPACK') -FreeSkuSet ([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase))) | Should -BeFalse
+    }
+    It 'false for an empty/free-only stack (no paid identity license to speak about)' {
+        (Test-IdentityOnlyLicenseStack -SkuList @('FLOW_FREE') -FreeSkuSet ([System.Collections.Generic.HashSet[string]]::new([string[]]@('FLOW_FREE'),[StringComparer]::OrdinalIgnoreCase))) | Should -BeFalse
+    }
+    It 'true for a single standalone identity SKU with no FreeSkuSet supplied (null-tolerant)' {
+        (Test-IdentityOnlyLicenseStack -SkuList @('AAD_PREMIUM_P2') -FreeSkuSet $null) | Should -BeTrue
+    }
+    It 'false for a completely empty SkuList' {
+        (Test-IdentityOnlyLicenseStack -SkuList @() -FreeSkuSet ([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase))) | Should -BeFalse
     }
 }

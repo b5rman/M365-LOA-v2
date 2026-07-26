@@ -242,7 +242,7 @@
             } else { "" }
             $annualCost = [math]::Round($currentPrice * 12, 2)
             # Same guard on the closing figure: no "Annual cost: EUR 0.00" for an unpriced SKU.
-            $annualCostNote = if ($currentPrice -gt 0) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))" } else { "" }
+            $annualCostNote = if ($currentPrice -gt 0) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))." } else { "" }
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$complianceNote$exoTeamsAddonNote$annualCostNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
@@ -289,15 +289,15 @@
                 # price-guard convention already used elsewhere in this codebase, e.g.
                 # 275/026/106's unpriced-target branches).
                 if ($plan2Price -le 0) {
-                    $exoUnverifiedNote = " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, the correct downgrade target is Exchange Online Plan 2 instead; a Plan 2 savings figure is unavailable because it is not in the current price list. Verify before acting."
+                    $exoUnverifiedNote = " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead; a Plan 2 savings figure is unavailable because it is not in the current price list; verify before acting."
                 } else {
                     $plan2GrossDelta = $currentPrice - $plan2Price
                     $plan2NetDelta = $plan2GrossDelta - $compAddon
                     $plan2NetAnnualSave = [math]::Max([decimal]0, [math]::Round($plan2NetDelta * 12, 2))
                     $exoUnverifiedNote = if ($plan2NetAnnualSave -gt 0) {
-                        " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2'))). Verify before acting."
+                        " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2'))); verify before acting."
                     } else {
-                        " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified. If either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- verify before acting."
+                        " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified; if either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- verify before acting."
                     }
                 }
             } else {

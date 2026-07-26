@@ -514,6 +514,289 @@ function Get-StandaloneEntraP1Note {
     return ""
 }
 
+function Get-CopilotCoHeldNote {
+    <#
+    .SYNOPSIS
+        Disclosure for a co-held Microsoft 365 Copilot seat on a base-downgrade
+        assessment card (task C8, 2026-07-25; fix wave 1, 2026-07-25; fix wave 2,
+        2026-07-25). Twin of Get-StandaloneEntraP1Note.
+    .DESCRIPTION
+        FIX WAVE 2 (2026-07-25, CRITICAL): fix wave 1 introduced -TargetKeepsTeams as
+        a tri-state input, but every caller still derived it from the PROPOSED
+        TARGET's own SuiteIncludes bundle alone -- a USER-CAPABILITY claim ("Copilot's
+        Teams surfaces would no longer be available") computed from TARGET-SUITE
+        membership only, blind to whether the user's Teams entitlement survives via
+        some OTHER held SKU the swap does not touch. See Get-TeamsContinuityForSwap
+        (defined just after Get-TeamsDependentAddonNote) for the corrected derivation
+        and the three confirmed false/misleading shapes it closes -- this function's
+        own contract (what it renders given -TargetKeepsTeams) is unchanged; only the
+        VALUE callers now pass changed. Fix wave 2 also shortened the $false-branch
+        Teams tail (FIX 4 below) -- see that section for the word-count rationale.
+
+        Fix wave 1 closed three accuracy gaps found reviewing the original task C8
+        cut of this helper:
+
+        FIX 1 (Teams claim was false on every no-Teams target): the original wording
+        unconditionally claimed "web and Teams Copilot surfaces continue" -- false on
+        090-TeamsUnbundling.ps1's entire trigger population (its whole action IS
+        removing the Teams entitlement) and unstated on the desktop-app variant
+        (silently omitting the one material Copilot consequence of that swap). Teams
+        continuity is now its own tri-state -TargetKeepsTeams input ($true keeps /
+        $false removes / $null unknown -> no Teams claim at all, never a guess).
+        090 passes $false unconditionally (a no-Teams swap is removing TEAMS1 BY
+        DEFINITION -- no lookup needed, and several of its no-Teams targets have no
+        SuiteIncludes entry to look up at all). 145/255 derive it from the PROPOSED
+        target's own SkuData.SuiteIncludes membership of TEAMS1 (mirrors the existing
+        -TargetHasDesktopApps derivation idiom one caller over).
+
+        FIX 2 (Copilot Business eligible-base list is narrower than the full edition's):
+        Learn ("License options for Microsoft 365 Copilot",
+        https://learn.microsoft.com/microsoft-365/copilot/microsoft-365-copilot-licensing,
+        verified 2026-07-25) publishes TWO separate eligible-base lists under one page:
+        "Microsoft 365 Copilot Business" is eligible ONLY on Microsoft 365 Business
+        Basic / Business Standard / Business Premium / Microsoft 365 Apps for Business.
+        "Microsoft 365 Copilot" (the full edition) is eligible on a much broader list
+        that separately names Office 365 E1/E3/E5, Microsoft 365 E3/E5/E7/F1/F3, the
+        same three Business tiers, Apps for business/enterprise, Teams-only plans,
+        and several standalone Exchange/SharePoint/OneDrive/Visio/Project plans. Every
+        target 255/145/090 propose IS on the full edition's broad list (independently
+        checked against the SkuData.CopilotQualifyingSkus set this repo already builds
+        from that same Learn page -- see Initialize-SkuData), so a held
+        Microsoft_365_Copilot seat's entitlement genuinely survives every downgrade
+        here without further checking. A held Microsoft_365_Copilot_Business seat is
+        different: 255's Office 365 E1 target, and several of 090's Enterprise/F-series
+        no-Teams targets, are OUTSIDE the Business edition's narrow list, so the old
+        unconditional reassurance was false for that population. The reassurance now
+        renders for the Business edition ONLY when the caller's -TargetSku is a member
+        of SkuData's BusinessPremiumSkus / BusinessStandardSkus / BusinessNoSecurity
+        sets (the same family lists Get-PremiumSuiteSet -IncludeBusinessFamily draws
+        on, which already carry every no-Teams/EEA spelling these three callers
+        propose); when -TargetSku is absent or SkuData lacks those sets, eligibility
+        cannot be confirmed and the function says nothing rather than assert it.
+
+        FIX 3 (Copilot-add-on identification was a hand-picked 2-of-4 literal list):
+        the add-on set is now derived from SkuData.CopilotProductivitySkus and
+        SkuData.CopilotBusinessSkus (Initialize-SkuData's own canonical lists) via the
+        new -SkuData parameter, minus two DELIBERATE, documented, test-locked
+        exclusions that ride along in those canonical lists for other consumers:
+          - SPE_E3_RPA1: a full E3 Unattended-RPA SUITE, not an interactive add-on --
+            026-NonHumanAddon.ps1's own $notAddOns excludes it for the identical reason.
+          - MICROSOFT_COPILOT: the free/legacy "Microsoft Copilot" product, NOT the
+            paid Microsoft 365 Copilot add-on this note is about -- it carries no price
+            row and no skuFriendlyNames entry anywhere in M365SkuData.json /
+            M365SkuPricing.csv (verified 2026-07-25), and Scenarios.Tests.ps1 already
+            documents it elsewhere as "the free MICROSOFT_COPILOT" distinct from the
+            real priced add-on. A missing -SkuData falls back to the same two-literal
+            list task C8 shipped with, so pre-existing bare calls keep working.
+
+        FIX 4 (fix wave 2, note exceeded the 40-word bullet budget): measured against
+        every real -TargetName these three callers resolve to, the $false-branch
+        Teams tail ("...Copilot's Teams surfaces would no longer be available after
+        this switch", 12 words after its connector) pushed the whole note to 41-45
+        words on 7 of the real firing combinations -- this repo's heatmap/remediation
+        renderers split each sentence into its own bullet, so a 40+-word single
+        sentence is exactly the defect this PR exists to eliminate. Shortened to
+        "...Teams Copilot surfaces end with this switch" (see the $teamsClause
+        assignment below), plus the $false-branch desktop clause shortened from
+        "...desktop-app experiences (Word/Excel/PowerPoint) are not part of this
+        plan" to "...desktop apps (Word/Excel/PowerPoint) are not included" for
+        extra margin; worst real combination measured is now 39 words, worst
+        SYNTHETIC combination (any Desktop x Teams pairing on the single longest
+        real -TargetName, "Microsoft 365 E5 EEA (no Teams) without Audio
+        Conferencing") is 38 (task report, "## Fix wave 2"). The $true-branch tails
+        were already well under budget on every target and are unchanged.
+
+        This is a reassuring disclosure when it fires, never a warning that the
+        downgrade breaks Copilot -- when eligibility cannot be confirmed either way
+        (Teams continuity or, for the Business edition, base eligibility) the function
+        omits that claim rather than assert something that might be false.
+    .PARAMETER SkuList
+        The user's held SKU partnumbers (ctx.SkuList).
+    .PARAMETER TargetSku
+        The downgrade target's raw partnumber. Required to confirm a held
+        Microsoft_365_Copilot_Business seat's eligibility against SkuData's
+        Business-family sets (FIX 2); the full Microsoft_365_Copilot edition does not
+        need it (broadly eligible on every target these callers propose). Optional --
+        a held Business-edition seat with no -TargetSku renders no reassurance rather
+        than an unconfirmed one.
+    .PARAMETER TargetName
+        The downgrade target's resolved friendly name (Resolve-SkuFriendlyName).
+    .PARAMETER TargetHasDesktopApps
+        True when the downgrade target retains desktop Office app entitlement
+        (OFFICESUBSCRIPTION / O365_BUSINESS). Default $false, correct for every
+        255/145 target; 090 callers must compute and pass the real value per-target
+        (derived from the CURRENT/source suite's own SuiteIncludes -- the no-Teams
+        swap never touches desktop-app entitlement, but the target SKU's own
+        SuiteIncludes entry is missing for several no-Teams spellings).
+    .PARAMETER TargetKeepsTeams
+        Tri-state (FIX 1; corrected fix wave 2): $true when Teams (TEAMS1) survives
+        the proposed swap, $false when it is genuinely lost, $null when unknown --
+        omits any Teams claim rather than guess. This is a USER-CAPABILITY claim, not
+        a target-suite-membership claim: it must account for a co-held standalone
+        Teams SKU or a second Teams-bundling suite the swap does not touch, not just
+        the proposed target's own bundle. All three callers (090/145/255) now derive
+        this via Get-TeamsContinuityForSwap (defined just after
+        Get-TeamsDependentAddonNote), which checks the target's own SuiteIncludes
+        membership OR any other held SKU before returning $false -- fix wave 1's
+        target-only derivation was the exact bug fix wave 2 closes.
+    .PARAMETER SkuData
+        The tenant SkuData hashtable (tenant.SkuData) carrying CopilotProductivitySkus,
+        CopilotBusinessSkus, BusinessPremiumSkus, BusinessStandardSkus, and
+        BusinessNoSecurity. Missing keys degrade to the task-C8 hardcoded fallback list
+        for add-on identification, and to "cannot confirm" (no reassurance) for a held
+        Business-edition seat's target-family check.
+    .OUTPUTS
+        string: the disclosure sentence (leading space, ready to append) when a
+        Copilot SKU is held AND its entitlement on the target can be confirmed,
+        otherwise an empty string.
+    #>
+    param(
+        [string[]]$SkuList,
+        [string]$TargetSku,
+        [string]$TargetName,
+        [bool]$TargetHasDesktopApps = $false,
+        [Nullable[bool]]$TargetKeepsTeams = $null,
+        [hashtable]$SkuData
+    )
+    # FIX 3: derive the add-on set from the canonical SkuData lists (falling back to
+    # task C8's original two-literal list when SkuData is absent), minus the two
+    # documented non-add-on exclusions.
+    $notCopilotAddOns = @('SPE_E3_RPA1', 'MICROSOFT_COPILOT')
+    $cpFullSourceSkus = if ($SkuData -and $SkuData.ContainsKey('CopilotProductivitySkus')) { @($SkuData.CopilotProductivitySkus) } else { @('MICROSOFT_COPILOT', 'Microsoft_365_Copilot', 'SPE_E3_RPA1') }
+    $cpBizSourceSkus  = if ($SkuData -and $SkuData.ContainsKey('CopilotBusinessSkus'))  { @($SkuData.CopilotBusinessSkus) }  else { @('Microsoft_365_Copilot_Business') }
+    $cpFullSkus = @($cpFullSourceSkus | Where-Object { $_ -notin $notCopilotAddOns })
+    $cpBizSkus  = @($cpBizSourceSkus  | Where-Object { $_ -notin $notCopilotAddOns })
+
+    $heldFull = @($SkuList | Where-Object { $_ -in $cpFullSkus }) | Select-Object -First 1
+    $heldBiz = $null
+    if (-not $heldFull) {
+        $heldBiz = @($SkuList | Where-Object { $_ -in $cpBizSkus }) | Select-Object -First 1
+    }
+    if (-not $heldFull -and -not $heldBiz) { return '' }
+
+    # FIX 2: the Business edition's eligible-base list is narrower than the full
+    # edition's -- confirm the proposed target is actually in the Business family
+    # before reassuring; when it cannot be confirmed, say nothing rather than risk a
+    # false entitlement claim (the full edition needs no such check -- every target
+    # these callers propose is already on its much broader Learn-published list).
+    if ($heldBiz) {
+        $bizFamily = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        if ($SkuData) {
+            foreach ($key in @('BusinessPremiumSkus', 'BusinessStandardSkus', 'BusinessNoSecurity')) {
+                if ($SkuData.ContainsKey($key)) {
+                    foreach ($s in @($SkuData[$key])) { [void]$bizFamily.Add($s) }
+                }
+            }
+        }
+        if (-not $TargetSku -or -not $bizFamily.Contains($TargetSku)) { return '' }
+    }
+
+    # FIX 5 (fix wave 2, tracked follow-up, comment-only -- do NOT implement a new
+    # finding here): the suppression two lines above is the CORRECT behavior -- it is
+    # never right to assert a false entitlement claim just because it would be
+    # reassuring. But the inverse case is currently unaddressed by any scenario: a
+    # held Microsoft_365_Copilot_Business seat on an Enterprise-family downgrade
+    # target (outside the Business edition's Learn-published eligible-base list) is a
+    # seat the downgrade arguably STRIPS, not merely a seat this note can't confirm
+    # survives. 100-CopilotAdoption.ps1:78 gates its own Copilot-prerequisite check on
+    # the union SkuData.CopilotQualifyingSkus (both editions together), so a
+    # Business-edition holder downgrading off that union's broader membership passes
+    # 100's check silently and no other scenario surfaces the loss either. A future
+    # scenario (or an extension of 090/145/255) would need to positively confirm the
+    # target is OUTSIDE the Business family AND the user holds no other qualifying
+    # base before booking this as a real finding -- out of scope for this fix wave,
+    # which is a text-accuracy pass only (no new findings, no Savings/Tier/Confidence
+    # changes).
+
+    # FIX 1: desktop-app and Teams-continuity are independent, truthful clauses --
+    # neither is asserted unless the caller supplied real data for it.
+    # Fix wave 2 (FIX 4): the $false-branch tail also shortened -- "its desktop-app
+    # experiences (Word/Excel/PowerPoint) are not part of this plan" (10 words) ->
+    # "its desktop apps (Word/Excel/PowerPoint) are not included" (7 words). Gives a
+    # 3-word safety margin on top of the Teams-tail shortening below so the note
+    # stays under budget even on the -TargetHasDesktopApps=$false x -TargetKeepsTeams
+    # =$false combination paired with the single longest real -TargetName in
+    # production (090's "Microsoft 365 E5 EEA (no Teams) without Audio
+    # Conferencing") -- a combination that never actually co-occurs in this
+    # codebase's real call sites (that source is always desktop-entitled) but is
+    # tested as a synthetic worst case (Helpers.Tests.ps1) precisely so the budget
+    # holds regardless of which future caller change might pair them. The $true
+    # branch was already well under budget on every target and is unchanged.
+    $desktopClause = if ($TargetHasDesktopApps) {
+        ", including its desktop-app experiences (Word/Excel/PowerPoint)"
+    } else {
+        "; its desktop apps (Word/Excel/PowerPoint) are not included"
+    }
+    # Fix wave 2 (FIX 4): the "false" Teams tail ("Copilot's Teams surfaces would no
+    # longer be available after this switch", 12 words after the connector) pushed
+    # the note to 41-45 words on several real -TargetName values, exceeding this
+    # PR's 40-word bullet budget. Shortened to "Teams Copilot surfaces end with this
+    # switch" -- word-for-word measured against every real target name these three
+    # callers resolve to (task report, "## Fix wave 2"): worst real case is 39
+    # words, worst SYNTHETIC (any Desktop x Teams combo, longest real name) is 38
+    # after the desktop-clause shortening above. The $true branch was already well
+    # under budget on every target and is unchanged, keeping the same "Teams
+    # Copilot surfaces" subject phrasing for both branches.
+    $teamsClause = if ($null -eq $TargetKeepsTeams) {
+        ""
+    } elseif ($TargetKeepsTeams) {
+        if ($TargetHasDesktopApps) { " and Teams Copilot surfaces" } else { ", but Teams Copilot surfaces continue" }
+    } else {
+        if ($TargetHasDesktopApps) { "; Teams Copilot surfaces end with this switch" } else { ", and Teams Copilot surfaces end with this switch" }
+    }
+
+    return " Note: the co-held Microsoft 365 Copilot add-on remains entitled on $TargetName (a qualifying Copilot base)$desktopClause$teamsClause."
+}
+
+function Test-SkuListHasTeamsBase {
+    <#
+    .SYNOPSIS
+        True when any SKU in the list provides the Teams service plan (TEAMS1) --
+        directly, via SkuCoverageAliases, or via SuiteIncludes bundle membership.
+    .DESCRIPTION
+        Fix wave 2 (task C8, 2026-07-25): extracted from Get-TeamsDependentAddonNote's
+        own -ReplacedSku walk (added PR #83, Finding 1) into a single reusable
+        predicate. That walk was the ONLY place in this module that correctly asked
+        "does the user retain a Teams entitlement from some OTHER held SKU" -- but
+        Get-CopilotCoHeldNote's -TargetKeepsTeams callers (090/145/255) never used it,
+        instead reading only the PROPOSED TARGET's own SuiteIncludes bundle. That is a
+        USER-CAPABILITY claim ("Copilot's Teams surfaces would no longer be
+        available") computed from TARGET-SUITE membership alone, blind to a co-held
+        standalone Teams SKU (e.g. Microsoft_Teams_EEA_New, aliasing to TEAMS1) or a
+        second, untouched Teams-bundling suite -- both of which keep Teams alive
+        regardless of what the swap's target itself bundles. This predicate is now
+        shared by both consumers (see Get-TeamsContinuityForSwap immediately below
+        Get-TeamsDependentAddonNote, which composes it into the tri-state
+        -TargetKeepsTeams derivation).
+    .PARAMETER SkuList
+        The user's held SKU partnumbers to search.
+    .PARAMETER SkuData
+        The tenant SkuData hashtable carrying SkuCoverageAliases and SuiteIncludes.
+        Missing keys degrade to "no match" for that lookup, so an absent entry never
+        invents a Teams base. Scoped caveat: this is an entitlement-ASSIGNMENT read, so
+        an assigned-but-service-plan-disabled TEAMS1, or a co-held Teams SKU another
+        assessment flags for removal, both still count as surviving. Same exposure and
+        same direction of error as Get-TeamsDependentAddonNote's own walk (PR #83) and
+        as 080/082/279's $coHeldAppsSku disabled-plan blind spot -- documented, not fixed.
+    .PARAMETER ExcludeSkus
+        SKUs to skip while searching -- typically the SKU(s) an assessment proposes
+        to remove, since they will no longer be held after the change and must not
+        count as "another" surviving base.
+    .OUTPUTS
+        bool
+    #>
+    param([string[]]$SkuList, [hashtable]$SkuData, [string[]]$ExcludeSkus = @())
+    $aliases = if ($SkuData -and $SkuData.ContainsKey('SkuCoverageAliases')) { $SkuData.SkuCoverageAliases } else { @{} }
+    $suiteIncludes = if ($SkuData -and $SkuData.ContainsKey('SuiteIncludes')) { $SkuData.SuiteIncludes } else { @{} }
+    foreach ($sku in @($SkuList)) {
+        if ($sku -in $ExcludeSkus) { continue }
+        $canonical = if ($aliases.ContainsKey($sku)) { $aliases[$sku] } else { $null }
+        if ($sku -eq 'TEAMS1' -or $canonical -eq 'TEAMS1') { return $true }
+        if ($suiteIncludes.ContainsKey($sku) -and (@($suiteIncludes[$sku]) -contains 'TEAMS1')) { return $true }
+    }
+    return $false
+}
+
 function Get-TeamsDependentAddonNote {
     <#
     .SYNOPSIS
@@ -593,17 +876,11 @@ function Get-TeamsDependentAddonNote {
     # Teams-bundling suite keeps the add-ons' base alive -- the unconditional warning
     # would be false for that user (real-tenant reference case: STANDARDPACK + MCOEV +
     # standalone Microsoft_Teams_EEA_New keeps Teams after the E1-no-Teams swap).
+    # Fix wave 2 (task C8, 2026-07-25): the walk itself is now the shared
+    # Test-SkuListHasTeamsBase predicate (also consumed by Get-TeamsContinuityForSwap,
+    # below) -- behavior here is unchanged, only the walk moved.
     if ($ReplacedSku) {
-        $tdaAliases = if ($SkuData -and $SkuData.ContainsKey('SkuCoverageAliases')) { $SkuData.SkuCoverageAliases } else { @{} }
-        $tdaSuiteIncludes = if ($SkuData -and $SkuData.ContainsKey('SuiteIncludes')) { $SkuData.SuiteIncludes } else { @{} }
-        $otherBaseRemains = $false
-        foreach ($sku in @($SkuList)) {
-            if ($sku -eq $ReplacedSku) { continue }
-            if ($dependent.Contains($sku)) { continue }
-            $canonical = if ($tdaAliases.ContainsKey($sku)) { $tdaAliases[$sku] } else { $null }
-            if ($sku -eq 'TEAMS1' -or $canonical -eq 'TEAMS1') { $otherBaseRemains = $true; break }
-            if ($tdaSuiteIncludes.ContainsKey($sku) -and (@($tdaSuiteIncludes[$sku]) -contains 'TEAMS1')) { $otherBaseRemains = $true; break }
-        }
+        $otherBaseRemains = Test-SkuListHasTeamsBase -SkuList $SkuList -SkuData $SkuData -ExcludeSkus (@($ReplacedSku) + @($dependent))
         if ($otherBaseRemains) { return "" }
     }
 
@@ -612,6 +889,82 @@ function Get-TeamsDependentAddonNote {
         return " Note: this account also holds $names -- this standalone add-on requires a Teams-capable base license, which the proposed target does not provide; verify how it would be re-based (or whether it should be reviewed separately) before any change."
     }
     return " Note: this account also holds $names -- these standalone add-ons require a Teams-capable base license, which the proposed target does not provide; verify how they would be re-based (or whether they should be reviewed separately) before any change."
+}
+
+function Get-TeamsContinuityForSwap {
+    <#
+    .SYNOPSIS
+        Tri-state: does the user's Teams (TEAMS1) entitlement survive a proposed
+        base-suite swap -- the correct input for Get-CopilotCoHeldNote's
+        -TargetKeepsTeams parameter.
+    .DESCRIPTION
+        Fix wave 2 (task C8, 2026-07-25): fix wave 1 introduced -TargetKeepsTeams as a
+        tri-state input, but every caller (090/145/255) derived it from the PROPOSED
+        TARGET's own SuiteIncludes bundle alone -- a USER-CAPABILITY claim computed
+        from TARGET-SUITE membership only, blind to whether the user's Teams
+        entitlement actually survives via some OTHER held SKU the swap does not
+        touch. Three confirmed false/misleading shapes this closes (live-rendered
+        proof in the task report):
+          1. A no-Teams swap (090) when a co-held standalone Teams SKU (e.g.
+             Microsoft_Teams_EEA_New, aliasing to TEAMS1 via SkuCoverageAliases)
+             survives untouched -- Get-TeamsDependentAddonNote's own docstring names
+             this exact configuration as its real-tenant reference case, and this
+             module's own PR history documents it as an INTENTIONAL 070/090 co-fire.
+             The pre-fix wording was TRUE for this population; the fix-wave-1 wording
+             was FALSE. A regression.
+          2. A no-Teams swap (090) when a second, untouched Teams-bundling suite
+             (e.g. a co-held STANDARDPACK) survives the swap.
+          3. A no-Teams-source-to-no-Teams-target downgrade (145) where the user
+             never had Teams before the switch -- attributing a "loss" to the switch
+             misstates the cause even though the post-state claim (no Teams after)
+             is literally true.
+        Basis: $true when either the proposed TARGET's own bundle carries TEAMS1
+        (SuiteIncludes membership), or any OTHER held SKU -- excluding -ReplacedSku,
+        which will no longer be held after the swap -- still provides it
+        (Test-SkuListHasTeamsBase, the same walk Get-TeamsDependentAddonNote's
+        -ReplacedSku parameter already used before this fix wave extracted it into
+        that shared predicate). Otherwise: $null when -RequireSourceHadTeams is set
+        AND -ReplacedSku itself never carried TEAMS1 (closes shape 3 above -- no loss
+        is attributable to a switch that never had Teams to lose), else $false (a
+        genuine loss claim).
+    .PARAMETER SkuList
+        The user's held SKU partnumbers (ctx.SkuList), BEFORE the swap.
+    .PARAMETER ReplacedSku
+        The current base SKU the assessment proposes to remove/replace. Excluded from
+        the "other held SKU" search (it will not survive the swap) and, with
+        -RequireSourceHadTeams, used to test whether the user had Teams at all before
+        the switch.
+    .PARAMETER TargetSku
+        The proposed swap target's partnumber. Optional -- when its SuiteIncludes
+        entry is absent (several no-Teams spellings have none), the target simply
+        contributes nothing to the $true case; the OTHER-held-SKU check still runs.
+    .PARAMETER SkuData
+        The tenant SkuData hashtable (tenant.SkuData) carrying SkuCoverageAliases and
+        SuiteIncludes.
+    .PARAMETER RequireSourceHadTeams
+        When set, a $false result additionally requires -ReplacedSku to have
+        genuinely carried TEAMS1 -- otherwise returns $null (no claim) instead, per
+        shape 3 above. 090 omits this switch: every trigger SKU in its own list is
+        independently a verified Teams-bundling base (that IS the scenario's
+        precondition), so the source-never-had-Teams case cannot arise there and the
+        documented call contract is a plain $true/$false.
+    .OUTPUTS
+        [Nullable[bool]]
+    #>
+    param(
+        [string[]]$SkuList,
+        [string]$ReplacedSku,
+        [string]$TargetSku,
+        [hashtable]$SkuData,
+        [switch]$RequireSourceHadTeams
+    )
+    if ($TargetSku -and (Test-SkuListHasTeamsBase -SkuList @($TargetSku) -SkuData $SkuData)) { return $true }
+    $excludeList = if ($ReplacedSku) { @($ReplacedSku) } else { @() }
+    if (Test-SkuListHasTeamsBase -SkuList $SkuList -SkuData $SkuData -ExcludeSkus $excludeList) { return $true }
+    if ($RequireSourceHadTeams -and $ReplacedSku -and -not (Test-SkuListHasTeamsBase -SkuList @($ReplacedSku) -SkuData $SkuData)) {
+        return $null
+    }
+    return $false
 }
 
 function Get-AppsForBusinessScaNote {
@@ -665,6 +1018,62 @@ function Test-HasHumanTeamsSignal {
         [int]$TeamsMeetingsOrganized = 0
     )
     return ($TeamsCalls -gt 0 -or $TeamsPrivateMsg -gt 0 -or $TeamsMeetingsOrganized -gt 0)
+}
+
+function Test-IdentityOnlyLicenseStack {
+    <#
+    .SYNOPSIS
+        True when the user's PAID SKUs are all identity-class (Entra ID P1/P2, Entra ID
+        Governance, Entra Suite, EMS/EMS E5, Identity Threat Protection) -- licenses that
+        grant NO Exchange/Teams/OneDrive/SharePoint workload, so zero workload activity is
+        the EXPECTED state, not a waste signal.
+    .DESCRIPTION
+        Single source of truth for the identity-class SKU list, extracted from
+        050-NoActivity.ps1's identity-only suppression guard (PR C, Task C10, 2026-07-24,
+        item 29 -- "when a user only has an entra-id p1 we do not have to state the obvious
+        like: emails sent = 0, teams 0 -- because that license does not carry those
+        services"). Also consumed by 030-NeverSignedIn.ps1 and 040-Dormant.ps1 to swap
+        their "0 sent, 0 received, Teams 0, ..." evidence sentence for one naming the held
+        license instead of restating meaningless zeros -- money/Savings/Tier/Confidence are
+        untouched there; 030/040 still reclaim an unused identity license on the sign-in/
+        dormancy basis, per 050's own documented split.
+        Requires at least one PAID identity SKU: an all-free or empty SkuList returns
+        false (there is no paid identity license to name). 050's own guard separately
+        covers the all-free/no-paid-SKU case via its own free-only fallback check -- this
+        helper deliberately does not, so callers must not assume false here means "safe to
+        proceed" without their own free-only handling if that matters to them.
+    .PARAMETER SkuList
+        The user's held SKU partnumbers (ctx.SkuList).
+    .PARAMETER FreeSkuSet
+        Tenant-wide set of zero-priced SKU partnumbers (tenant.SkuData.FreeSkuSet). A free
+        SKU is excluded from the paid-SKU test either way. $null-tolerant -- treated as an
+        empty set when not supplied.
+    .OUTPUTS
+        bool
+    #>
+    param([string[]]$SkuList, [System.Collections.Generic.HashSet[string]]$FreeSkuSet)
+    $identitySkus = [System.Collections.Generic.HashSet[string]]::new(
+        [string[]]@('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
+                    'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5'),
+        [StringComparer]::OrdinalIgnoreCase)
+    # Deliberately a STATEMENT-form if/else, not `$free = if (...) {...} else {...}` --
+    # verified during Task C10 that an if/else used as a TAIL EXPRESSION pipeline-enumerates
+    # whichever branch returns the HashSet value: an EMPTY HashSet enumerates to nothing and
+    # collapses the assignment to $null (reproduced directly -- an empty
+    # [HashSet[string]]::new(...) returned from a tail-expression branch assigns $null every
+    # time), and a non-empty one silently degrades into a plain Object[] instead of staying a
+    # HashSet. A plain if/else statement assigning inside each branch avoids the pipeline
+    # capture entirely. HashSet fallback via New-Object, not [Type]::new(), for the same
+    # by-design, version-independent tail-expression quirk 100-CopilotAdoption.ps1's
+    # CopilotQualifyingSkus fallback avoids.
+    if ($null -ne $FreeSkuSet) {
+        $free = $FreeSkuSet
+    } else {
+        $free = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+    }
+    $paid = @($SkuList | Where-Object { $_ -and -not $free.Contains($_) })
+    $paidIdentity = @($paid | Where-Object { $identitySkus.Contains($_) })
+    return ($paid.Count -gt 0 -and $paidIdentity.Count -eq $paid.Count)
 }
 
 function Get-CopilotActiveApps {
@@ -2262,13 +2671,13 @@ function Get-HoldDisclosure {
             return @{ Suffix = ""; Demote = $false }
         }
         return @{
-            Suffix = " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account. Confirm no hold applies before removing the license."
+            Suffix = " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account -- confirm no hold applies before removing the license."
             Demote = $true
         }
     }
     if ($Ctx.IsLitigationHold) {
         return @{
-            Suffix = " -- CAUTION: this mailbox is on litigation hold. Removing the license starts Microsoft's 30-day grace period toward permanent deletion; the hold requires the license (or an Inactive Mailbox conversion on a qualifying plan) to be preserved. Resolve the hold question before reclaiming."
+            Suffix = " -- CAUTION: this mailbox is on litigation hold, and removing the license starts Microsoft's 30-day grace period toward permanent deletion; the hold requires the license (or an Inactive Mailbox conversion on a qualifying plan) to be preserved -- resolve the hold question before reclaiming."
             Demote = $true
         }
     }
@@ -2291,7 +2700,7 @@ function Get-UnlicensedOneDriveRetentionFact {
         first). Returned as a composable fragment: no leading space, no trailing period.
         Rates are Microsoft USD list prices -- do not convert to EUR.
     #>
-    return "an unlicensed OneDrive becomes read-only after 60 days and is archived after 93 days; retaining the archived data is not free -- with unlicensed-account billing enabled it is charged at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus USD 0.60/GB to reactivate), and without billing enabled the content is eventually deleted"
+    return "an unlicensed OneDrive becomes read-only at 60 days and is archived at 93 days; retaining the archive is billed at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus USD 0.60/GB to reactivate); without unlicensed-account billing enabled, the content is eventually deleted"
 }
 
 function Test-FullCostRemovalClaimed {
@@ -2361,9 +2770,13 @@ Export-ModuleMember -Function @(
     'Get-WindowsStandaloneSkus',
     'Get-IntuneStandaloneSkus',
     'Get-StandaloneEntraP1Note',
+    'Get-CopilotCoHeldNote',
+    'Test-SkuListHasTeamsBase',
     'Get-TeamsDependentAddonNote',
+    'Get-TeamsContinuityForSwap',
     'Get-AppsForBusinessScaNote',
     'Test-HasHumanTeamsSignal',
+    'Test-IdentityOnlyLicenseStack',
     'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',
     'Get-CombinedArbitrageSeats',

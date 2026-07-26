@@ -105,7 +105,7 @@
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $backupParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             if ($backupParts.Count -gt 0) {
                 $odSuffix = if ($hasOdBackupData) { "; $(Get-UnlicensedOneDriveRetentionFact)." } else { "." }
-                $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- consider backing up or migrating this content before removing the license$odSuffix"
+                $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- back up or migrate this content before removing the license$odSuffix"
             }
         }
         # SHARED_MBX_CANDIDATE preserves the mailbox via conversion -- only OneDrive is at
@@ -114,7 +114,7 @@
         $odConversionNote = ""
         if ($hasOdBackupData) {
             $odGB = [math]::Round($ctx.ODStorageMB / 1024, 1)
-            $odConversionNote = " IMPORTANT: the mailbox is preserved by conversion, but this account's OneDrive has data ($odGB GB); consider backing up or migrating this content before removing the license, as $(Get-UnlicensedOneDriveRetentionFact)."
+            $odConversionNote = " IMPORTANT: the mailbox is preserved by conversion, but this account's OneDrive has data ($odGB GB) -- back up or migrate this content before removing the license; $(Get-UnlicensedOneDriveRetentionFact)."
         }
 
         # run-review item D: both AUTOMATION_ACCOUNT card families share one skeleton
@@ -124,7 +124,41 @@
         # (which fires in the truly-dormant path) can render section [3] too -- its all-zero
         # counters are informative there ("Workload activity (last 90d): 0 emails sent, ...").
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
-        $wlSummary = " Workload activity (last ${rpDays}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
+        # Task C10 (PR C, 2026-07-24, item 29): identity-class SKUs (Entra P1/P2, EMS, ITP
+        # -- Helpers.psm1 Test-IdentityOnlyLicenseStack, single source of truth extracted
+        # from 050-NoActivity's identical guard) grant no Exchange/Teams/OneDrive/SharePoint
+        # workload, so the "0 emails sent, 0 received, Teams 0, ..." line below just
+        # restates what the license already guarantees for a user with none of those
+        # services. Additionally gated on -not HasAnyActivity (not identity-only alone):
+        # Test-IdentityOnlyLicenseStack only inspects PAID SkuList entries, so a
+        # paid-identity-only stack can still show real measured activity via a co-held FREE
+        # workload-granting SKU (e.g. a viral Teams grant -- 165-ViralCleanup.ps1 exists
+        # precisely because this combination occurs in real tenants); without this guard the
+        # override could render "no M365 workloads to measure" in the interactive-activity
+        # branches below (STALE_SIGNIN, verdict-Automation), directly contradicting their
+        # own headline naming the detected activity. Deliberately a STATEMENT-form if/else
+        # for $freeSkuSet040, not a tail-expression assignment -- verified during this task
+        # that PowerShell's pipeline unrolls an IEnumerable returned from an if/else used as
+        # a tail expression (a by-design, version-independent semantic, not a bug that might
+        # be fixed upstream): an empty HashSet collapses the assignment to $null, a
+        # non-empty one silently degrades to Object[]. The statement form avoids that
+        # capture entirely.
+        if ($tenant -and $tenant.SkuData) {
+            $freeSkuSet040 = $tenant.SkuData.FreeSkuSet
+        } else {
+            $freeSkuSet040 = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+        }
+        $identityOnly040 = Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet040
+        if ($identityOnly040) {
+            $idNames040 = ($ctx.SkuList | Where-Object { $_ -and -not $freeSkuSet040.Contains($_) } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
+        } else {
+            $idNames040 = ''
+        }
+        if ($identityOnly040 -and -not $ctx.HasAnyActivity) {
+            $wlSummary = " Holds only identity-class paid licenses ($idNames040) -- no M365 workloads to measure."
+        } else {
+            $wlSummary = " Workload activity (last ${rpDays}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
+        }
         # $staleNiCite is the shared section [2] non-interactive citation used by the
         # verdict-Automation card family. Legitimately empty when no non-interactive sign-in
         # date is on record (plan-review fix #5) -- callers must not assume it is present.
@@ -182,7 +216,7 @@
                     $rec.Confidence = 'Review'
                     $rec.Tier       = 2
                 } else {
-                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)$dataBackupNote"
+                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$($hold.Suffix)$dataBackupNote"
                     $rec.Savings    = $ctx.AnnualCost
                     # RC3/Task 4-consistent: this is the same AUTOMATION_ACCOUNT non-admin
                     # Tier-1 full-savings tag the hold-disclosure guard below already
@@ -238,7 +272,6 @@
             }
         } else {
             # Truly dormant -- build base rec but defer adding until we know if a sub-tag fires
-            $costSuffix = if ($ctx.IsAdmin) { "" } else { " Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))." }
             $niNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
                 " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
             } else { "" }
@@ -249,7 +282,7 @@
             # the same property the Entra admin center shows. For very old dates, surface a
             # note explaining the data source so the reader doesn't distrust an accurate date.
             $retentionNote = if ([int]$daysSinceSignIn -gt 365) {
-                ' Note: the last-sign-in date comes from the Entra signInActivity property, which is retained for the life of the account -- dates older than a year remain reliable, though the property only reflects sign-in attempts recorded since April 2020.'
+                ' Note: the last-sign-in date is stored on the account itself, not in the sign-in log, so dates older than a year remain accurate.'
             } else { '' }
             # Hold-safety disclosure guard: removing a license from a mailbox under
             # litigation hold triggers Microsoft's 30-day grace period, after which content
@@ -301,12 +334,14 @@
             # shape (HasAnyActivity true blocks every sub-tag, EmailReceive below the
             # SHARED_MBX_CANDIDATE gate) and on licensed dormant guests (IsGuest blocks the
             # AUTOMATION_ACCOUNT sub-tag), breaking the byte-identical-to-master contract.
-            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$costSuffix$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$($hold.Suffix)$dataBackupNote"
+            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$($hold.Suffix)$dataBackupNote"
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
             $baseRec.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
             # Tier is admin-aware (D5 checkpoint, 2026-07-21): an admin's base DORMANT card
-            # deliberately shows NO euro figure ($costSuffix is blanked for admins above) --
-            # the admin's money path is the DORMANT_ADMIN sub-tag, not this base card. At
+            # deliberately books NO savings -- the admin's money path is the DORMANT_ADMIN
+            # sub-tag, not this base card (Task C4, 2026-07-25, later removed the base card's
+            # own "Annual cost: EUR..." bullet entirely, for admin and non-admin alike, as a
+            # duplicate of the card header -- unrelated to this Tier/Savings split). At
             # Tier 1 the OutputWriter Tier-1 fallback would book the full AnnualCost this card
             # never claims (Savings is already 0 for admins). Tier 2 keeps the rec out of that
             # override so the money column matches the card (admins book 0 here). Non-admin is
@@ -354,7 +389,7 @@
                 $rec2.Confidence = 'Review'
                 $rec2.Tier       = 2
             } else {
-                $rec2.Text = "No interactive sign-in for $daysSinceSignIn days. Last non-interactive sign-in: $lastNI ($daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago).$wlSummary $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)$dataBackupNote"
+                $rec2.Text = "No interactive sign-in for $daysSinceSignIn days. Last non-interactive sign-in: $lastNI ($daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago).$wlSummary $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
                 $rec2.Savings = $ctx.AnnualCost
                 # NiSignatureVerdict 'Automation' is direct sign-in log evidence (vs. the
                 # indirect NI-recency heuristic alone) -- bump Confidence to High, but
@@ -374,7 +409,7 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'AUTOMATION_ACCOUNT'
             $rec2.Category   = 'Automation Account'
-            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))$($hold.Suffix)$dataBackupNote"
+            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'Medium' }
             $rec2.Tier       = 1
@@ -390,10 +425,16 @@
             $adminNiNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
                 " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
             } else { " No non-interactive sign-in record found." }
+            # Repo convention: never render a false EUR 0,00 -- an admin whose SKUs are
+            # all free (AnnualCost 0) has no "unused license spend" to name, so that
+            # money-specific fragment is gated on AnnualCost > 0 (mirrors
+            # 256-ExoOnlyDowngrade's $annualCostNote/$suitePriceLabel -gt-0 gate); the
+            # access-control-review advice is true either way and stays in both branches.
+            $admSpendClause = if ($ctx.AnnualCost -gt 0) { " This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls." } else { " This is an opportunity to tighten access controls." }
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'DORMANT_ADMIN'
             $rec2.Category   = 'Dormant Admin Review'
-            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls. Consider removing the admin role or reassigning the license.$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
+            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote$admSpendClause Consider removing the admin role or reassigning the license.$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
             $rec2.Tier       = 1
@@ -461,13 +502,29 @@
             }
             $mdoP1CostB   = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
             $mdoP1AnnualB = [math]::Round($mdoP1CostB * 12, 2)
+            # Final whole-branch review FIX 4: both legs below built their reclaim figure(s)
+            # directly from $ctx.AnnualCost with no -gt-0 guard -- reachable whenever a held
+            # SKU has no pricing row (Get-SkuMonthlyPrice returns 0; SkuInventory's own
+            # pricing-coverage warning confirms this happens on real tenants), which would
+            # render a false "EUR 0,00/yr" claim. Mirrors the $admSpendClause guard one
+            # clause away (this file's DORMANT_ADMIN branch) -- omit the money fragment and
+            # keep a grammatically complete, honest alternative when the figure is unpriced.
+            $hasPricedAnnualCostB = $ctx.AnnualCost -gt 0
             if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1AnnualB -gt 0) {
-                $rawNetB = [math]::Round($ctx.AnnualCost - $mdoP1AnnualB, 2)
-                $netB = if ($rawNetB -lt [decimal]0) { [decimal]0 } else { $rawNetB }
-                $reclaimOption = "if not, conversion while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1AnnualB.ToString('N2'))/yr, so the MDO policy remains enforceable) would free approximately $([char]0x20AC)$($netB.ToString('N2'))/yr, or excluding the mailbox from MDO policy scope would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                if ($hasPricedAnnualCostB) {
+                    $rawNetB = [math]::Round($ctx.AnnualCost - $mdoP1AnnualB, 2)
+                    $netB = if ($rawNetB -lt [decimal]0) { [decimal]0 } else { $rawNetB }
+                    $reclaimOption = "if not, conversion while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1AnnualB.ToString('N2'))/yr, so the MDO policy remains enforceable) would free approximately $([char]0x20AC)$($netB.ToString('N2'))/yr, or excluding the mailbox from MDO policy scope would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                } else {
+                    $reclaimOption = "if not, conversion would still leave a choice between keeping a standalone Defender for O365 P1 add-on or excluding the mailbox from MDO policy scope -- current pricing data does not show an annual cost to quote for either path"
+                }
                 $mdoRetainNote = " Note: the retain-an-Exchange-license path also requires a standalone Defender for O365 P1 add-on while the mailbox remains in MDO policy scope."
             } else {
-                $reclaimOption = "if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                $reclaimOption = if ($hasPricedAnnualCostB) {
+                    "if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                } else {
+                    "if not, conversion would free the license, though current pricing data does not show an annual cost to quote"
+                }
                 $mdoRetainNote = ""
             }
             $rec2 = [Recommendation]::new()

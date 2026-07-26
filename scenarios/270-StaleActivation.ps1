@@ -59,7 +59,7 @@
         if ($ctx.SignInDataLoaded -and $ctx.LastSignIn) { $saParts += "last interactive sign-in $($ctx.DaysSinceSignIn) days ago" }
         $saContrastNote = if ($saParts.Count -gt 0) { " The user remains active elsewhere ($($saParts -join ', ')), which points to stale device activations rather than an unused account." } else { "" }
         $rec = [Recommendation]::new()
-        $rec.Text = "Has M365 Apps activated on $platformLabel but shows zero app usage in the last $rpDays days. The activations may be on devices no longer in active use.$saContrastNote Desktop app access may be worth reviewing for this user. Annual license cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+        $rec.Text = "Has M365 Apps activated on $platformLabel but shows zero app usage in the last $rpDays days. The activations may be on devices no longer in active use.$saContrastNote Desktop app access may be worth reviewing for this user."
         $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

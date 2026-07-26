@@ -155,10 +155,44 @@
             }
         } else { "" }
 
-        $closingText = if ($tradeoffs.Count -gt 0) {
-            " Right-size candidate: E1 or Business Basic (web apps only). Trade-offs vs. that target: $($tradeoffs -join '; ').$verifyClause$naCoHeldNote"
+        # Item 6 (PR C 2026-07-24): when another scenario already named and priced a
+        # concrete downgrade target for this user, 271's generic "E1 or Business Basic"
+        # closing duplicated the advice with a vaguer list and no price -- the evidence
+        # half (activation data) stays, the closing defers. Savings-aware where the
+        # sibling hedges (a Review/0 prior does not suppress the generic option list) --
+        # this is a tag-presence defer keyed to "did another scenario already price A
+        # target for this user", not a SKU-precise claim on one specific SKU, so
+        # Test-SkuClaimedByPrior is not the fitting idiom here.
+        $naPriorTargetTags = @('BIZ_DOWNGRADE','E3_TO_E1','FRONTLINE_DOWNGRADE','E1_TO_BASIC','E3_TO_BP','EXO_ONLY_DOWNGRADE','STANDALONE_APPS')
+        $naPriorTarget = $false
+        foreach ($naPt in $naPriorTargetTags) {
+            if ($priorResults.ContainsKey($naPt) -and @($priorResults[$naPt] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { $naPriorTarget = $true; break }
+        }
+        # (STANDALONE_APPS recs are Savings=0 informational today -- it will never trip
+        # this gate; kept in the list so a future savings-bearing branch is covered
+        # automatically. It also runs at Priority 279, AFTER this scenario's Priority
+        # 271, so it can never be present in priorResults at evaluation time either way
+        # -- doubly inert today, harmless, kept for the same forward-looking reason.)
+
+        # Price-guard (repo convention): resolve both closing targets' names/prices once
+        # through the single source of truth (Resolve-SkuFriendlyName / Get-SkuMonthlyPrice
+        # against M365SkuData.json / M365SkuPricing.csv -- never hand-written), omitting
+        # the parenthetical price when a target is unpriced rather than rendering a false
+        # EUR 0.00. STANDARDPACK resolves to "Office 365 E1" (there is no "Microsoft 365
+        # E1" product); O365_BUSINESS_ESSENTIALS resolves to "Microsoft 365 Business Basic".
+        $naE1Price = Get-SkuMonthlyPrice 'STANDARDPACK'
+        $naE1Name  = Resolve-SkuFriendlyName 'STANDARDPACK'
+        $naE1Label = if ($naE1Price -gt 0) { "$naE1Name ($([char]0x20AC)$($naE1Price.ToString('N2'))/mo)" } else { $naE1Name }
+        $naBasicPrice = Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS'
+        $naBasicName  = Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS'
+        $naBasicLabel = if ($naBasicPrice -gt 0) { "$naBasicName ($([char]0x20AC)$($naBasicPrice.ToString('N2'))/mo)" } else { $naBasicName }
+
+        $closingText = if ($naPriorTarget) {
+            " A specific right-size target for this user is assessed separately on this user's card -- the no-activation evidence above supports that assessment; review the two together rather than choosing a target from this finding alone.$verifyClause$naCoHeldNote"
+        } elseif ($tradeoffs.Count -gt 0) {
+            " Right-size candidates: $naE1Label or $naBasicLabel -- web apps only; the two differ in price and family, so compare both against current cost. Trade-offs vs. that class of target: $($tradeoffs -join '; ').$verifyClause$naCoHeldNote"
         } else {
-            " Right-size candidate: E1 or Business Basic, if desktop apps are not needed.$verifyClause$naCoHeldNote"
+            " Right-size candidates, if desktop apps are not needed: $naE1Label or $naBasicLabel -- the two differ in price and family, so compare both against current cost.$verifyClause$naCoHeldNote"
         }
 
         $rec = [Recommendation]::new()

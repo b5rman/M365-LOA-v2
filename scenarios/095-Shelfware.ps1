@@ -78,10 +78,10 @@
                     $rec = [Recommendation]::new()
                     $rec.Tier = 2
                     if ($hasAttendeeActivity) {
-                        $rec.Text = "Add-on license assigned but $mtgNote in the last $rpDays days. Premium features are largely organizer-driven, though some (live-translated captions, personalized timeline markers) are available to attendees.$swActNote Attendee-level usage cannot be confirmed with the reports this tool collects -- verify before removing. Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                        $rec.Text = "Add-on license assigned but $mtgNote in the last $rpDays days. Premium features are largely organizer-driven, though some (live-translated captions, personalized timeline markers) are available to attendees.$swActNote Attendee-level usage cannot be confirmed with the reports this tool collects -- verify before removing. Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
                         $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
                     } else {
-                        $rec.Text = "Add-on license assigned but $mtgNote in the last $rpDays days. Premium features are organizer-driven.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                        $rec.Text = "Add-on license assigned but $mtgNote in the last $rpDays days. Premium features are organizer-driven.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
                         $rec.Savings = $shelfCost; $rec.Confidence = 'High'
                     }
                     $rec.Tag = 'INACTIVE_ADDON'
@@ -167,7 +167,7 @@
                     # Authoritative confirmed-zero conference dial-in. Medium (not High): Audio
                     # Conferencing is sporadic and getPstnCalls is capped at ~90 days -- matching
                     # 250's Medium-on-authoritative stance.
-                    $rec.Text = "$acName add-on assigned but no Audio Conferencing dial-in activity was recorded in the PSTN call log this tool collects (dial-in and dial-out conference rows are included; the log covers up to the last 90 days).$acCallCtx Audio Conferencing lets participants join Teams meetings by phone -- with no dial-in usage, this add-on may be a candidate for reclaim.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Text = "$acName add-on assigned but no Audio Conferencing dial-in activity was recorded in the PSTN call log this tool collects (dial-in and dial-out conference rows are included; the log covers up to the last 90 days).$acCallCtx Audio Conferencing lets participants join Teams meetings by phone -- with no dial-in usage, this add-on may be a candidate for reclaim.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
                     $rec.Savings = $shelfCost; $rec.Confidence = 'Medium'
                 } else {
                     # Proxy fallback or incomplete PSTN data: idle status is unverified, so
@@ -245,10 +245,14 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
                     if ($activationsVerifiable -and $dgPrice -gt 0 -and $dgAnnualSave -gt 0 -and -not $alreadyHoldsTarget) {
+                        # Task C2 (item 7): the sentence splitter is (?<=[.!?])\s+(?=[A-Z]) --
+                        # a sentence starting "(1)" can never split since "(" is not [A-Z].
+                        # Reshaped from "Options: (1) ... or (2) ..." into two Option N:
+                        # sentences so each remedy renders as its own bullet.
                         if ($isVisioDowngrade) {
-                            $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Options: (1) downgrade to $(Resolve-SkuFriendlyName $dgTarget) ($([char]0x20AC)$($dgPrice.ToString('N2'))/mo), which keeps the licensed web app -- saves $([char]0x20AC)$($dgAnnualSave.ToString('N2'))/yr; or (2) remove entirely ($([char]0x20AC)$($shelfCost.ToString('N2'))/yr) if the web app is also unused -- web usage cannot be verified with the reports this tool collects.$seededNote$swActNote"
+                            $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Option 1: downgrade to $(Resolve-SkuFriendlyName $dgTarget) ($([char]0x20AC)$($dgPrice.ToString('N2'))/mo), which keeps the licensed web app -- saves $([char]0x20AC)$($dgAnnualSave.ToString('N2'))/yr. Option 2: remove entirely ($([char]0x20AC)$($shelfCost.ToString('N2'))/yr) if the web app is also unused -- web usage cannot be verified with the reports this tool collects.$seededNote$swActNote"
                         } else {
-                            $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Options: (1) downgrade to $(Resolve-SkuFriendlyName $dgTarget) ($([char]0x20AC)$($dgPrice.ToString('N2'))/mo), which keeps basic web-based task updates but drops full Project Online access and Roadmap editing$projectPlan5ExtraNote -- saves $([char]0x20AC)$($dgAnnualSave.ToString('N2'))/yr; or (2) remove entirely ($([char]0x20AC)$($shelfCost.ToString('N2'))/yr) if Project Online access is also unused -- web usage cannot be verified with the reports this tool collects.$swActNote"
+                            $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Option 1: downgrade to $(Resolve-SkuFriendlyName $dgTarget) ($([char]0x20AC)$($dgPrice.ToString('N2'))/mo), which keeps basic web-based task updates but drops full Project Online access and Roadmap editing$projectPlan5ExtraNote -- saves $([char]0x20AC)$($dgAnnualSave.ToString('N2'))/yr. Option 2: remove entirely ($([char]0x20AC)$($shelfCost.ToString('N2'))/yr) if Project Online access is also unused -- web usage cannot be verified with the reports this tool collects.$swActNote"
                         }
                         $rec.Savings = $dgAnnualSave; $rec.Confidence = 'Review'
                     } elseif ($activationsVerifiable) {
@@ -269,7 +273,7 @@
                         }
                         $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
                     } else {
-                        $rec.Text = "Add-on license assigned; the activations report was unavailable for this run, so $targetProduct shelfware cannot be confirmed -- verify activation manually before reclaiming.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                        $rec.Text = "Add-on license assigned; the activations report was unavailable for this run, so $targetProduct shelfware cannot be confirmed -- verify activation manually before reclaiming.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
                         $rec.Savings = 0; $rec.Confidence = 'Review'
                     }
                     # Single-claimant metadata: name the SKU this branch claimed so later
@@ -305,7 +309,7 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'INACTIVE_ADDON'; $rec.Tier = 2
                 if ($sku -in @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')) {
-                    $rec.Text = "Add-on license assigned but $appActivityClaim. Power BI Service usage is not captured by the reports this tool collects -- verify in the Power BI admin usage metrics before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Text = "Add-on license assigned but $appActivityClaim. Power BI Service usage is not captured by the reports this tool collects -- verify in the Power BI admin usage metrics before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
                     $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
                 } elseif ($sku -eq 'VISIOONLINE_PLAN1') {
                     # RC2 (finding #33): a web-only Visio plan can't show a desktop
@@ -313,15 +317,15 @@
                     # activity report (see the VISIOCLIENT/PROJECTPROFESSIONAL branch's own
                     # comment above) -- the same blind spot the PBI branch already accounts
                     # for. Demote to Review rather than asserting High on unmeasured usage.
-                    $rec.Text = "Add-on license assigned but $appActivityClaim. Visio web app usage is not captured by the reports this tool collects -- verify before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Text = "Add-on license assigned but $appActivityClaim. Visio web app usage is not captured by the reports this tool collects -- verify before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
                     $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
                 } elseif ($sku -eq 'PROJECTESSENTIALS') {
                     # RC2 (finding #33): same blind spot as VISIOONLINE_PLAN1 above, for
                     # Project Online Essentials' web-based task updates.
-                    $rec.Text = "Add-on license assigned but $appActivityClaim. Project Online web app usage is not captured by the reports this tool collects -- verify before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Text = "Add-on license assigned but $appActivityClaim. Project Online web app usage is not captured by the reports this tool collects -- verify before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
                     $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
                 } else {
-                    $rec.Text = "Add-on license assigned but $appActivityClaim.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))"
+                    $rec.Text = "Add-on license assigned but $appActivityClaim.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
                     $rec.Savings = $shelfCost
                     $rec.Confidence = if ($m365AppMeasured095) { 'High' } else { 'Review' }
                 }

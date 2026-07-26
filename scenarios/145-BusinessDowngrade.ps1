@@ -103,7 +103,15 @@
             $teamsDesktopNote = if ($ctx.TeamsUsesDesktop -and $isNoTeams) {
                 " Note: the target Business Basic SKU does NOT include Teams -- verify this user's Teams desktop usage is accounted for (e.g. a separate Teams license) before downgrading."
             } elseif ($ctx.TeamsUsesDesktop) {
-                " The Teams desktop client is unaffected by this downgrade -- Business Basic still includes it."
+                # Task C9 fix wave 1 (FIX 2): resolved via Resolve-SkuFriendlyName -- $basicSku
+                # is already in scope on this branch and is resolved dynamically two sentences
+                # later in this same rec.Text ("A downgrade to $(Resolve-SkuFriendlyName
+                # $basicSku)..."); the prior hardcoded literal named the same product two
+                # different ways in one card, exactly the naming-drift class this repo's
+                # resolver-only rule exists to prevent (WIN_DEF_ATP/MDATP_XPLAT P1/P2 swap
+                # precedent). Text is byte-identical today -- Resolve-SkuFriendlyName
+                # 'O365_BUSINESS_ESSENTIALS' already returns "Microsoft 365 Business Basic".
+                " The Teams desktop client is unaffected by this downgrade -- $(Resolve-SkuFriendlyName $basicSku) still includes it."
             } else { "" }
 
             # Price-guard (repo convention 106/232/026): the EEA no-Teams Standard variants have
@@ -131,8 +139,35 @@
             if ($ctx.ODTotal -gt 0) { [void]$bdActParts.Add("$($ctx.ODTotal) OneDrive actions") }
             $bdActNote = if ($bdActParts.Count -gt 0) { " Activity: $($bdActParts -join ', ')." } else { "" }
 
+            # Task C8 (2026-07-25) / fix wave 1 (2026-07-25): a co-held Microsoft 365
+            # Copilot seat is disclosed on this priced branch. Microsoft 365 Business
+            # Basic (either Teams variant) never carries desktop Office apps, so the
+            # default (no-desktop) wording applies to both -- and both variants are
+            # eligible Copilot bases for EITHER edition (full or Business), so
+            # -TargetSku/-SkuData (FIX 2/3) always confirm eligibility for a held
+            # Business-edition seat here, unlike 090's Enterprise/F-series targets.
+            #
+            # Fix wave 2 (CRITICAL, FIX 1): fix wave 1 read -TargetKeepsTeams from
+            # ONLY $basicSku's own SkuData.SuiteIncludes membership of TEAMS1, not from
+            # $isNoTeams directly -- correct for the with-Teams branch (with-Teams
+            # Standard source -> with-Teams Basic target, both TRUE claims regardless
+            # of anything else held), but wrong for the no-Teams branch: a no-Teams
+            # Standard SOURCE ($stdSku, when $isNoTeams) never had Teams to begin with,
+            # so a no-Teams Basic TARGET reading as "Teams surfaces would no longer be
+            # available" misattributed a loss to a switch that took nothing away -- the
+            # account never had it, and it was also blind to a co-held standalone Teams
+            # SKU that would keep the account's Teams entitlement alive regardless of
+            # $basicSku's own bundle. Get-TeamsContinuityForSwap -RequireSourceHadTeams
+            # closes both: it checks the target's own bundle OR any other held SKU
+            # (excluding $stdSku, which will not survive the downgrade) first (still
+            # $true whenever it was before), and only when NEITHER survives does it
+            # additionally ask whether $stdSku itself ever carried TEAMS1 -- $null (no
+            # claim) when it did not, $false (a genuine loss) when it did.
+            $bdTargetKeepsTeams = Get-TeamsContinuityForSwap -SkuList $ctx.SkuList -ReplacedSku $stdSku -TargetSku $basicSku -SkuData $tenant.SkuData -RequireSourceHadTeams
+            $copilotNote145 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku $basicSku -TargetName (Resolve-SkuFriendlyName $basicSku) -TargetKeepsTeams $bdTargetKeepsTeams -SkuData $tenant.SkuData
+
             $rec = [Recommendation]::new()
-            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$securityForkNote$coHeldBasicNote"
+            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$securityForkNote$coHeldBasicNote$copilotNote145"
             $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
             return $rec
         }

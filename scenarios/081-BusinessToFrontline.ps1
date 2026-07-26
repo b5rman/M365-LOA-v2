@@ -137,7 +137,7 @@
         #    the figure as advisory context (mirrors 265:70-72). --
         if (-not $isF1 -and $ctx.SPTotal -gt 0) {
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) candidate.$activityNote The $($ctx.SPTotal) SharePoint actions in the period suggest the user is working with content. Frontline (F3) web and mobile apps do support editing, but F3 provides only Kiosk-tier SharePoint and OneDrive (no personal site, no site mailbox, 2 GB OneDrive cap), so the user may rely on capabilities the Frontline plan does not carry -- review that activity before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a candidate for $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo).$activityNote The $($ctx.SPTotal) SharePoint actions in the period suggest the user is working with content. Frontline (F3) web and mobile apps do support editing, but F3 provides only Kiosk-tier SharePoint and OneDrive (no personal site, no site mailbox, 2 GB OneDrive cap), so the user may rely on capabilities the Frontline plan does not carry -- review that activity before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
             return $rec
@@ -152,7 +152,7 @@
         $mailboxMeasured = ($null -ne $ctx.MailboxSizeMB) -or -not (@($ctx.MissingDataSources) -contains 'MailboxUsage')
         if (-not $mailboxMeasured -and -not $isF1) {
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) candidate.$activityNote The mailbox size could not be measured this run, so the 2 GB Frontline kiosk ceiling cannot be verified -- confirm the mailbox is under 2 GB before considering any change. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a candidate for $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo).$activityNote The mailbox size could not be measured this run, so the 2 GB Frontline kiosk ceiling cannot be verified -- confirm the mailbox is under 2 GB before considering any change. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
             return $rec

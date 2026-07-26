@@ -97,7 +97,12 @@
                         $rec.Tag = 'FRANKENSTEIN_FRONTLINE'
                         if ($uncoveredAddOns.Count -gt 0) {
                             $uncoveredNames = ($uncoveredAddOns | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
-                            $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo. Excluding $uncoveredNames ($([char]0x20AC)$($uncoveredAddOnCost.ToString('N2'))/mo, not included in E3), the remaining $([char]0x20AC)$($consolidatableCost.ToString('N2'))/mo still meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate the E3-covered add-ons into 1 SKU with full desktop apps and 1 TB OneDrive is an option -- $uncoveredNames would remain as separate add-on cost on top of E3."
+                            # Task C9 fix wave 1 (FIX 1 re-sweep): "not included in E3" was the
+                            # FIRST mention of "E3" in this sentence, a bare abbreviation with
+                            # no antecedent until "M365 E3" appeared later in the same clause.
+                            # Minimal fix: name it "M365 E3" here too (matches the existing
+                            # convention already used one clause later, no new naming introduced).
+                            $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo. Excluding $uncoveredNames ($([char]0x20AC)$($uncoveredAddOnCost.ToString('N2'))/mo, not included in M365 E3), the remaining $([char]0x20AC)$($consolidatableCost.ToString('N2'))/mo still meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate the E3-covered add-ons into 1 SKU with full desktop apps and 1 TB OneDrive is an option -- $uncoveredNames would remain as separate add-on cost on top of E3."
                         } else {
                             $rec.Text = "$fBaseName plus $([char]0x20AC)$($addOnCost.ToString('N2'))/mo in add-ons totals $([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo, which meets or exceeds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Upgrading to E3 to eliminate F-series restrictions (2 GB storage cap, 10.9-inch mobile screen limit) and consolidate into 1 SKU with full desktop apps and 1 TB OneDrive is an option."
                         }

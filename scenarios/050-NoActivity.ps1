@@ -46,15 +46,18 @@
         # meaningless "no workload activity" review with an implicit E1 comparison). A
         # genuinely unused identity license is still caught by the sign-in-based scenarios:
         # 030 (never signed in) and 040 (dormant) stay live for these users.
-        $identityOnlySkus = [System.Collections.Generic.HashSet[string]]::new(
-            [string[]]@('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
-                        'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5'),
-            [StringComparer]::OrdinalIgnoreCase)
+        # Task C10 (PR C, 2026-07-24, item 29): the identity-class SKU list moved to the
+        # single-source-of-truth Helpers.psm1 export Test-IdentityOnlyLicenseStack (also
+        # consumed by 030/040 for their own identity-only evidence-sentence wording). This
+        # guard keeps its own free-only-stack fallback below (unchanged) -- the helper
+        # deliberately requires at least one PAID identity SKU and returns false on an
+        # all-free/empty stack, which must still be suppressed here (no paid workload-bearing
+        # license either).
         # HashSet fallback via New-Object, not [Type]::new() -- see 100-CopilotAdoption.ps1's
         # CopilotQualifyingSkus fallback for the PowerShell 7.6.2 quirk this avoids.
         $freeSkuSet = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase) }
-        $paidNonIdentitySkus = @($ctx.SkuList | Where-Object { -not $identityOnlySkus.Contains($_) -and -not $freeSkuSet.Contains($_) })
-        if ($paidNonIdentitySkus.Count -eq 0) { return $null }
+        if ((Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet) -or
+            (@($ctx.SkuList | Where-Object { -not $freeSkuSet.Contains($_) }).Count -eq 0)) { return $null }
 
         # Check for any workload activity
         if ($ctx.HasAnyActivity) {
@@ -66,7 +69,7 @@
             if ($isPassiveSyncOnly -and $ctx.AnnualCost -gt 0 -and $ctx.ActiveUser) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'No Activity'
-                $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. This usually indicates an abandoned, powered-on device. Review device status and whether the account is actively used before considering license removal. Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. This usually indicates an abandoned, powered-on device. Review device status and whether the account is actively used before considering license removal."
                 $rec.Savings = $ctx.AnnualCost; $rec.Confidence = 'Medium'; $rec.Tier = 1
                 return $rec
             }
@@ -193,7 +196,7 @@
                     $rec.Savings = $netSave
                     $rec.Metadata['NoActRightsizeSave'] = $netSave
                 } else {
-                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license includes Windows 365 Enterprise prerequisites -- review whether the usage pattern justifies the current suite.$storageWarning$powerPlatNote$copilotNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license includes Windows 365 Enterprise prerequisites -- review whether the usage pattern justifies the current suite.$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                 }
@@ -230,7 +233,7 @@
                     if ($ctx.IsLitigationHold) { $blockers.Add("the mailbox is on litigation hold (Office 365 E1 does not support Litigation Hold without a separate Exchange Online Archiving add-on)") }
                     if ($hasArchive) { $blockers.Add("an active archive mailbox is provisioned (Office 365 E1's archive is bounded, not the auto-expanding archive the current suite may provide)") }
                     if ($mailboxOverE1Quota) { $blockers.Add("the primary mailbox ($([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB) exceeds Office 365 E1's $([math]::Round($e1QuotaMB / 1024, 1)) GB quota") }
-                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). A downgrade to Office 365 E1 is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or a hold/archive-capable target (e.g. the current-tier suite), would open a downgrade path.$storageWarning$powerPlatNote$copilotNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). A downgrade to Office 365 E1 is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or a hold/archive-capable target (e.g. the current-tier suite), would open a downgrade path.$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     $e1ReviewOnly = $true
@@ -281,7 +284,7 @@
                         $rec.Metadata['NoActRightsizeSave'] = $rec.Savings
                     } else {
                         if (-not $exoDataVerified050) { $e1ReviewOnly = $true }
-                        $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+                        $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
                         $rec.Savings = 0
                         $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     }
@@ -332,7 +335,7 @@
             }
             $rec = [Recommendation]::new()
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
-            $rec.Text = "No M365 workload activity detected in report period. The license may be a candidate for removal or reassignment.$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning Annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))"
+            $rec.Text = "No M365 workload activity detected in report period. The license may be a candidate for removal or reassignment.$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning"
             $rec.Savings = $ctx.AnnualCost
             $rec.Confidence = if ($hold050.Demote) { 'Review' } elseif ($powerPlatNote -or $copilotDemotes) { 'Review' } else { 'High' }
             $rec.Tier = 1
@@ -372,7 +375,7 @@
             # does not have to track the flat-removal branch's now-helper-driven
             # unverified-EXO-first priority for the same synthetic edge case.
             if ($ctx.IsLitigationHold) {
-                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). This mailbox is on litigation hold -- the license cannot be safely removed while the hold is active (removing it does not lift the hold and may leave the account in an inconsistent state); review the hold before any change. Migrating OneDrive content to a SharePoint Archive site may still be worth considering independently of the hold."
+                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). This mailbox is on litigation hold -- the license cannot be safely removed while the hold is active (removing it does not lift the hold and may leave the account in an inconsistent state); review the hold before any change. Migrating OneDrive content to a SharePoint Archive site may still be worth considering independently of the hold."
                 $rec2.Confidence = 'Review'
             } else {
                 # cubic round-1 (P2, item 2): this branch previously rendered High-confidence
@@ -384,9 +387,9 @@
                 # a >10 GB mailbox or >50 GB OneDrive, so real mailbox/OD evidence always exists.
                 $coldNoteEligible = (-not $exoDataVerified050 -and (Test-HasMailboxEvidence -Ctx $ctx))
                 $coldNoteSuffix = if ($coldNoteEligible) {
-                    " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account. Confirm no hold applies before removing the license."
+                    " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account -- confirm no hold applies before removing the license."
                 } else { "" }
-                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Current annual cost: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license.$coldNoteSuffix"
+                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license.$coldNoteSuffix"
                 $rec2.Confidence = if ($coldNoteEligible) { 'Review' } else { 'High' }
             }
             $rec2.Savings = 0; $rec2.Tier = 1

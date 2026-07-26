@@ -125,7 +125,6 @@
             # no extra action needed.
         }
 
-        $E = [char]0x20AC
         $rec = [Recommendation]::new()
         $rec.Tag        = 'DEVICE_ACCOUNT'
         $rec.Category   = 'Device Account Review'
@@ -133,7 +132,7 @@
         $rec.Tier       = 2
         $rec.Confidence = 'Review'
         $rec.Savings    = 0
-        $rec.Text       = "Device-managed account$deviceFragment$scopeFragment.$pathFragment$actionFragment Annual cost: $E$($ctx.AnnualCost.ToString('N2'))."
+        $rec.Text       = "Device-managed account$deviceFragment$scopeFragment.$pathFragment$actionFragment"
 
         return $rec
     }
