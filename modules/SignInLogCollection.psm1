@@ -199,6 +199,181 @@ function New-PaceStopwatch {
     [System.Diagnostics.Stopwatch]::StartNew()
 }
 
+function Get-BatchPaceSleepMs {
+    <#
+    .SYNOPSIS
+        Aggregate pacing for a wave of CONCURRENT requests: how long to wait after a wave
+        of BatchSize requests that took ElapsedMs, before the next wave may fire.
+    .DESCRIPTION
+        Graph's documented signIn limit is 5 requests per 10 seconds per app per tenant --
+        a limit on the REQUEST RATE, not on concurrency. Serially, Get-PaceSleepMs honours
+        it by spacing single requests MinRequestIntervalMs apart. That is correct but it
+        also caps throughput at one round-trip at a time, and a signIns round-trip measures
+        4-9 seconds against a 2.2 second floor -- so the serial stage ran at roughly a
+        fifth of the permitted rate and the pacing sleep computed to zero on every single
+        request (it never once fired). Firing BatchSize requests at once and then owing
+        BatchSize intervals of wall time keeps the SAME average rate while hiding the
+        latency behind concurrency, which makes the rate limit -- not the round-trip --
+        the binding constraint.
+    .PARAMETER BatchSize
+        Number of requests issued concurrently in the wave that just completed.
+    .PARAMETER ElapsedMs
+        Wall-clock milliseconds the wave itself took (its slowest request).
+    .OUTPUTS
+        [int] milliseconds to sleep; 0 when the wave already spanned its allowance.
+    #>
+    param(
+        [int]$BatchSize,
+        [long]$ElapsedMs,
+        [int]$MinRequestIntervalMs = 2200
+    )
+    if ($BatchSize -le 0) { return 0 }
+    $required = [long]$BatchSize * [long]$MinRequestIntervalMs
+    $remaining = $required - $ElapsedMs
+    if ($remaining -le 0) { return 0 }
+    return [int]$remaining
+}
+
+function Get-SignInQueryUri {
+    <#
+    .SYNOPSIS
+        Builds the per-candidate beta auditLogs/signIns query URI.
+    .DESCRIPTION
+        Single source of truth for the filter, its encoding, and the page size, shared by
+        the serial structural probe and the concurrent workers so the two can never drift.
+        The UPN's apostrophes are doubled for OData, then the whole $filter VALUE is
+        URL-encoded: a guest UPN contains '#' (user_domain.com#EXT#@tenant...) and a raw
+        '#' starts a URI fragment, truncating the query string. $select and $top are
+        literal query-string syntax and stay unencoded.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$BaseUri,
+        [Parameter(Mandatory)][string]$Upn,
+        [Parameter(Mandatory)][string]$FromIso,
+        [int]$Top = 999
+    )
+    $upnEsc = $Upn -replace "'", "''"
+    $filter = "userPrincipalName eq '$upnEsc' and signInEventTypes/any(t: t eq 'nonInteractiveUser') and createdDateTime ge $FromIso"
+    $filterEsc = [uri]::EscapeDataString($filter)
+    return "$BaseUri/auditLogs/signIns?`$filter=$filterEsc&`$select=appDisplayName,deviceDetail,ipAddress,clientAppUsed,createdDateTime&`$top=$Top"
+}
+
+function Hide-SignInSecret {
+    <#
+    .SYNOPSIS
+        Redacts bearer tokens / JWTs from a message before it reaches a log.
+    .DESCRIPTION
+        The concurrent requests below carry an Authorization header explicitly, so a
+        transport-level error message can embed it. Same redaction GraphCollection.psm1
+        applies to its runspace error messages, kept local to this module for the same
+        reason: it must work without taking a dependency on another collection module.
+    #>
+    param([string]$Message)
+    return "$Message" -replace '(Bearer\s+)[A-Za-z0-9\-_\.]{20,}', '$1[REDACTED]' -replace '(eyJ[A-Za-z0-9\-_=]{10,}\.[A-Za-z0-9\-_=]+\.[A-Za-z0-9\-_=]*)', '[REDACTED-JWT]'
+}
+
+function Get-SignInGraphToken {
+    <#
+    .SYNOPSIS
+        Lifts the bearer token of the current Graph connection, for the concurrent requests.
+    .DESCRIPTION
+        Mockable seam (like New-PaceStopwatch): issues one minimal GET and reads the
+        Authorization header the SDK attached to the outgoing request -- the same
+        piggyback pattern GraphCollection.psm1 uses to hand a token to its runspaces.
+        The request is a real (tiny) Graph call, so it is only worth making when there is
+        more than one candidate to profile.
+    #>
+    param([Parameter(Mandatory)][string]$Uri)
+    $resp = $null
+    try {
+        $resp = Invoke-MgGraphRequest -Method GET -Uri $Uri -OutputType HttpResponseMessage
+        return $resp.RequestMessage.Headers.Authorization.Parameter
+    } finally {
+        if ($resp -is [System.IDisposable]) { $resp.Dispose() }
+    }
+}
+
+function Invoke-SignInBatch {
+    <#
+    .SYNOPSIS
+        Issues a wave of signIns GET requests CONCURRENTLY and returns one record per item.
+    .DESCRIPTION
+        Concurrency is achieved with HttpClient async tasks from the CURRENT runspace, not
+        with ForEach-Object -Parallel or a runspace pool. That is deliberate: a separate
+        runspace cannot see this module's functions (so retry, redaction and the profile
+        builder would have to be duplicated into it) and, more importantly, Pester mocks do
+        not cross runspaces -- the pacing, soft-fail and URI contracts pinned by this
+        module's tests would silently stop being exercised on the path that actually ships.
+        Staying in one runspace keeps every one of those seams mockable.
+
+        Never throws for a per-request failure: each record reports Success plus a
+        StatusCode so the caller can decide what is retryable. Errors are redacted.
+    .PARAMETER Items
+        Work items, each with Upn, Uri, and (carried through untouched) Page and Attempt.
+    .OUTPUTS
+        One hashtable per item: Upn, Uri, Page, Attempt, Success, Rows, NextLink,
+        StatusCode, Error.
+    #>
+    param(
+        [object[]]$Items = @(),
+        [Parameter(Mandatory)][string]$Token,
+        [int]$TimeoutSec = 120
+    )
+    $out = [System.Collections.Generic.List[object]]::new()
+    if (@($Items).Count -eq 0) { return $out.ToArray() }
+    # One HttpClient per wave, disposed here. Creating a client per call is the classic
+    # socket-exhaustion antipattern, but it needs thousands of instances to bite: the cap of
+    # 300 candidates at 4 per wave bounds this run at ~75 clients over several minutes, each
+    # opening at most 4 connections. Keeping the lifetime inside this function keeps the
+    # function self-contained and mockable, which is worth more here than pooling.
+    $client = [System.Net.Http.HttpClient]::new()
+    try {
+        $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
+        $inflight = [System.Collections.Generic.List[object]]::new()
+        foreach ($item in @($Items)) {
+            $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, [string]$item.Uri)
+            $req.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $Token)
+            # SendAsync starts the request immediately; the whole wave is in flight before
+            # the first response is read below.
+            [void]$inflight.Add(@{ Item = $item; Task = $client.SendAsync($req) })
+        }
+        foreach ($f in $inflight) {
+            $rec = @{
+                Upn = $f.Item.Upn; Uri = $f.Item.Uri; Page = $f.Item.Page; Attempt = $f.Item.Attempt
+                Success = $false; Rows = @(); NextLink = $null; StatusCode = 0; Error = $null
+            }
+            $resp = $null
+            try {
+                $resp = $f.Task.GetAwaiter().GetResult()
+                $rec.StatusCode = [int]$resp.StatusCode
+                $bodyText = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                if ($resp.IsSuccessStatusCode) {
+                    if ($bodyText) {
+                        $obj = $bodyText | ConvertFrom-Json
+                        $vp = $obj.PSObject.Properties['value']
+                        if ($vp -and $vp.Value) { $rec.Rows = @($vp.Value) }
+                        $np = $obj.PSObject.Properties['@odata.nextLink']
+                        if ($np -and $np.Value) { $rec.NextLink = [string]$np.Value }
+                    }
+                    $rec.Success = $true
+                } else {
+                    $rec.Error = "HTTP $([int]$resp.StatusCode) $(Hide-SignInSecret -Message $bodyText)".Trim()
+                }
+            } catch {
+                # StatusCode stays 0 = transport/timeout failure, which the caller treats as
+                # retryable (unlike a definitive 4xx).
+                $rec.Error = Hide-SignInSecret -Message "$($_.Exception.Message)"
+            } finally {
+                if ($resp -is [System.IDisposable]) { $resp.Dispose() }
+            }
+            [void]$out.Add($rec)
+        }
+    } finally {
+        $client.Dispose()
+    }
+    return $out.ToArray()
+}
+
 function Get-SignInLogData {
     <#
     .SYNOPSIS
@@ -241,11 +416,33 @@ function Get-SignInLogData {
         [System.Collections.Generic.List[string]]$SkippedWarnings,
         [datetime]$Now = [datetime]::UtcNow,
         [string]$BaseUri = 'https://graph.microsoft.com/beta',
-        [int]$MinRequestIntervalMs = 2200
+        [int]$MinRequestIntervalMs = 2200,
+        # 4 concurrent requests is the measured setting (probe 2026-07-26: 3.0-4.2x faster
+        # than serial, zero 429s). Tunable rather than hardcoded because the burst measured
+        # was 8 requests, not a full stage -- if a large tenant ever starts drawing 429s,
+        # this comes down without a code change. 1 disables concurrency entirely.
+        # ValidateRange is load-bearing, not hygiene (cubic P1): at 0 or negative, the
+        # batch-fill loop's `$batch.Count -lt $MaxConcurrency` is false on the first
+        # iteration, so nothing is ever dequeued while `while ($queue.Count -gt 0)` stays
+        # true -- and Get-BatchPaceSleepMs returns 0 for an empty batch, so it spins at full
+        # CPU forever instead of even sleeping. Fail fast at the boundary instead. The
+        # orchestrator caps its own switch at 1-8, but this function is exported and callable
+        # directly, so the guard belongs here too.
+        [ValidateRange(1, [int]::MaxValue)]
+        [int]$MaxConcurrency = 4,
+        [ValidateRange(1, [int]::MaxValue)]
+        [int]$MaxRequestAttempts = 3
     )
     $result = @{ UserNiAssessment = @{}; UserNiProfile = @{}; SignInLogLoaded = $false; CandidateCount = @($CandidateUpns).Count; QueriedCount = 0 }
     if (@($CandidateUpns).Count -eq 0) { $result.SignInLogLoaded = $true; return $result }
-    $toQuery = @($CandidateUpns)
+    # De-duplicate before capping. Get-NiCandidateUpns enumerates a hashtable so it cannot
+    # emit a UPN twice, but this parameter is caller-supplied and a repeat would now be
+    # actively harmful rather than merely wasteful: the concurrent path accumulates rows per
+    # UPN across pages, so two chains for one account would MERGE their rows and inflate its
+    # EventCount -- the figure the Automation verdict keys on (>=5 events) and the one quoted
+    # in the customer-facing evidence sentence. Capping distinct UPNs also makes
+    # MaxCandidates mean what it says: distinct accounts queried.
+    $toQuery = @(@($CandidateUpns) | Select-Object -Unique)
     if ($toQuery.Count -gt $MaxCandidates) {
         Write-Log "Sign-in log profiling: $($toQuery.Count) candidates exceed the $MaxCandidates cap -- profiling the first $MaxCandidates only (remaining candidates keep pre-existing hedged wording)" -Level WARN
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Sign-in log profiling - truncated at $MaxCandidates of $($toQuery.Count) candidates") }
@@ -257,26 +454,36 @@ function Get-SignInLogData {
     $paceStopwatch = $null
     $progressStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $doneCount = 0
-    foreach ($upn in $toQuery) {
-        $upnEsc = $upn -replace "'", "''"
-        $filter = "userPrincipalName eq '$upnEsc' and signInEventTypes/any(t: t eq 'nonInteractiveUser') and createdDateTime ge $fromIso"
-        # cubic r1 (F6): guest UPNs contain '#' (e.g. user_domain.com#EXT#@tenant...), and '#'
-        # starts a URI fragment -- spliced in raw, it truncates the query string and would
-        # soft-fail the whole collection on the very first candidate. URL-encode the filter
-        # VALUE only; $select and $top are literal query-string syntax and stay unencoded.
-        $filterEsc = [uri]::EscapeDataString($filter)
-        # $top=999: Graph documents the signIns max page size as 1,000 (999 keeps one row
-        # of margin under the documented boundary) and its throttle counts REQUESTS, not
-        # rows -- at the old $top=100, candidates (who have recent NI activity BY
-        # CONSTRUCTION, i.e. hourly token-refresh traffic) nearly all paged to the
-        # MaxPagesPerUser cap, tripling the paced request count and the stage's wall time.
-        # One big page is both faster and a larger classification sample.
-        $uri = "$BaseUri/auditLogs/signIns?`$filter=$filterEsc&`$select=appDisplayName,deviceDetail,ipAddress,clientAppUsed,createdDateTime&`$top=999"
+    # Counted so the completion line below reports what this stage actually did. Two prior
+    # attempts to speed this stage up shipped without any per-run evidence of their effect,
+    # and the only way to measure them afterwards was to bracket the stage between adjacent
+    # log timestamps. One INFO line closes that gap for every future run, without needing
+    # -VerboseLog (DEBUG is suppressed by default, so a DEBUG-only figure would not appear
+    # on the runs that matter).
+    $requestCount = 0
+    $waveCount = 0
+    # The FIRST candidate is profiled SERIALLY, and doubles as the structural probe: if this
+    # query fails, the failure is a property of the tenant/app (consent, Entra ID P1/P2,
+    # endpoint availability) rather than of one account, and the whole collection soft-fails
+    # below. Only once it has succeeded do the remaining candidates go out concurrently --
+    # so a structural failure still costs exactly one request, exactly as before, and the
+    # "first query failed" contract is preserved verbatim under concurrency.
+    foreach ($upn in @($toQuery[0])) {
+        $uri = Get-SignInQueryUri -BaseUri $BaseUri -Upn $upn -FromIso $fromIso
+        # $top=999 is set by Get-SignInQueryUri. NOTE, measured 2026-07-26 and corrected
+        # here: raising the page size 100 -> 999 did NOT reduce this stage's wall time.
+        # It genuinely cut requests-per-candidate 2.33 -> 1.11, but per-request latency
+        # rose 3.95s -> 8.67s because a 999-row page costs proportionally more to serve,
+        # and the two effects cancelled (941s -> 997s on consecutive real runs). Page size
+        # is zero-sum on this endpoint; its real benefit is that the classifier no longer
+        # sees a sample truncated at the MaxPagesPerUser cap (300 events where the true
+        # figure was 411+). Wall time is fixed by concurrency below, not by page size.
         try {
             $rows = [System.Collections.Generic.List[object]]::new()
             $page = 0
             while ($uri -and $page -lt $MaxPagesPerUser) {
                 $page++
+                $requestCount++
                 # Pace every individual request (not just once per candidate) -- a
                 # multi-page candidate's 2nd/3rd page counts against the same signIn
                 # throttle ceiling as the next candidate's first page. The clock marks
@@ -335,11 +542,101 @@ function Get-SignInLogData {
         $etaSec = [int][math]::Round($avgSecPerCandidate * ($toQuery.Count - $doneCount))
         Write-Progress -Activity 'Profiling non-interactive sign-ins' -Status "$doneCount / $($toQuery.Count) candidates ($LookbackDays-day window), ~${etaSec}s left" -PercentComplete $pct -SecondsRemaining $etaSec
     }
+
+    # ---- Remaining candidates: concurrent waves --------------------------------------
+    # Measured 2026-07-26 on a live tenant: a single signIns round-trip takes 4-9s, so a
+    # strictly serial stage spent ~997s issuing ~115 requests = 0.10-0.31 req/s against a
+    # documented ceiling of 5 requests / 10s (0.5 req/s). Zero 429s were logged across two
+    # full runs -- we were never rate-limited, only latency-bound, and Get-PaceSleepMs
+    # returned 0 on every single request because each round-trip already exceeded the
+    # 2200ms floor. A read-only probe confirmed 4 concurrent requests complete in 4.6-6.4s
+    # versus 19.4s serial-equivalent with no throttling. Concurrency hides the latency;
+    # Get-BatchPaceSleepMs then holds the AVERAGE rate at or under the documented limit,
+    # so the limiter becomes the binding constraint instead of the round-trip.
+    $rest = if ($toQuery.Count -gt 1) { @($toQuery[1..($toQuery.Count - 1)]) } else { @() }
+    if ($rest.Count -gt 0) {
+        # One extra minimal request ($top=1) lifts the bearer token the concurrent requests
+        # need. It cannot be piggybacked off the probe above: that goes through
+        # Invoke-GraphWithRetry, which returns parsed JSON rather than the response message.
+        # ~3s to unlock ~700s of savings, and only when there is more than one candidate.
+        $token = $null
+        try {
+            $token = Get-SignInGraphToken -Uri (Get-SignInQueryUri -BaseUri $BaseUri -Upn $toQuery[0] -FromIso $fromIso -Top 1)
+        } catch {
+            $token = $null
+            Write-Log "Sign-in log profiling: could not obtain a bearer token for concurrent profiling -- the remaining $($rest.Count) candidate(s) keep pre-existing hedged wording" -Level WARN -ErrorRecord $_
+            if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Sign-in log profiling - concurrent profiling unavailable, $($rest.Count) of $($toQuery.Count) candidate(s) unprofiled") }
+        }
+        if ($token) {
+            $queue = [System.Collections.Generic.Queue[object]]::new()
+            foreach ($u in $rest) {
+                $queue.Enqueue(@{ Upn = $u; Uri = (Get-SignInQueryUri -BaseUri $BaseUri -Upn $u -FromIso $fromIso); Page = 1; Attempt = 1 })
+            }
+            $rowsByUpn = @{}
+            $extraBackoffMs = 0
+            while ($queue.Count -gt 0) {
+                $batch = [System.Collections.Generic.List[object]]::new()
+                while ($batch.Count -lt $MaxConcurrency -and $queue.Count -gt 0) { [void]$batch.Add($queue.Dequeue()) }
+                if ($extraBackoffMs -gt 0) { Start-Sleep -Milliseconds $extraBackoffMs; $extraBackoffMs = 0 }
+                $waveSw = [System.Diagnostics.Stopwatch]::StartNew()
+                $waveResults = Invoke-SignInBatch -Items $batch.ToArray() -Token $token
+                $waveSw.Stop()
+                $waveCount++
+                $requestCount += $batch.Count
+                Write-Log "Sign-in log wave: $($batch.Count) concurrent request(s) in $($waveSw.ElapsedMilliseconds)ms" -Level DEBUG
+                foreach ($r in @($waveResults)) {
+                    $upn = [string]$r.Upn
+                    $finished = $false
+                    if (-not $r.Success) {
+                        # 401 is deliberately NOT retryable: these requests carry a fixed
+                        # token with no refresh path, so a retry cannot succeed (the same
+                        # call GraphCollection.psm1 makes for its runspace downloads).
+                        $retryable = ($r.StatusCode -eq 429) -or ($r.StatusCode -ge 500) -or ($r.StatusCode -eq 0)
+                        if ($retryable -and [int]$r.Attempt -lt $MaxRequestAttempts) {
+                            if ($r.StatusCode -eq 429) { $extraBackoffMs = [math]::Max($extraBackoffMs, $MinRequestIntervalMs * 2) }
+                            $queue.Enqueue(@{ Upn = $upn; Uri = $r.Uri; Page = [int]$r.Page; Attempt = ([int]$r.Attempt + 1) })
+                            continue
+                        }
+                        # Give up on this candidate: it keeps pre-existing hedged wording,
+                        # exactly as a per-candidate failure does on the serial path. No
+                        # partial profile is recorded -- a half-paged candidate would
+                        # understate its own event count.
+                        Write-Log "Sign-in log query failed for one candidate -- that account keeps pre-existing hedged wording ($($r.Error))" -Level WARN
+                        $rowsByUpn.Remove($upn)
+                        $finished = $true
+                    } else {
+                        if (-not $rowsByUpn.ContainsKey($upn)) { $rowsByUpn[$upn] = [System.Collections.Generic.List[object]]::new() }
+                        foreach ($row in @($r.Rows)) { [void]$rowsByUpn[$upn].Add($row) }
+                        if ($r.NextLink -and ([int]$r.Page) -lt $MaxPagesPerUser) {
+                            $queue.Enqueue(@{ Upn = $upn; Uri = [string]$r.NextLink; Page = ([int]$r.Page + 1); Attempt = 1 })
+                        } else {
+                            $userProfile = ConvertTo-NiUserProfile -Rows $rowsByUpn[$upn].ToArray()
+                            $result.UserNiProfile[$upn] = $userProfile
+                            $result.UserNiAssessment[$upn] = Get-NiSignatureAssessment -NiProfile $userProfile -WindowDays $LookbackDays
+                            $result.QueriedCount++
+                            $rowsByUpn.Remove($upn)
+                            $finished = $true
+                        }
+                    }
+                    if ($finished) { $doneCount++ }
+                }
+                $pct = [int](100.0 * $doneCount / $toQuery.Count)
+                $avgSecPerCandidate = $progressStopwatch.Elapsed.TotalSeconds / [math]::Max(1, $doneCount)
+                $etaSec = [int][math]::Round($avgSecPerCandidate * ($toQuery.Count - $doneCount))
+                Write-Progress -Activity 'Profiling non-interactive sign-ins' -Status "$doneCount / $($toQuery.Count) candidates ($LookbackDays-day window), ~${etaSec}s left" -PercentComplete $pct -SecondsRemaining $etaSec
+                $sleepMs = Get-BatchPaceSleepMs -BatchSize $batch.Count -ElapsedMs $waveSw.ElapsedMilliseconds -MinRequestIntervalMs $MinRequestIntervalMs
+                if ($sleepMs -gt 0) { Start-Sleep -Milliseconds $sleepMs }
+            }
+        }
+    }
     Write-Progress -Activity 'Profiling non-interactive sign-ins' -Completed
     $result.SignInLogLoaded = $true
     Write-Host "    auditLogs/signIns : $($result.QueriedCount) candidate(s) profiled" -ForegroundColor DarkGreen
-    Write-Log "Sign-in log profiling: $($result.QueriedCount) of $($result.CandidateCount) candidates profiled ($LookbackDays-day window)"
+    $progressStopwatch.Stop()
+    $elapsedSec = [math]::Round($progressStopwatch.Elapsed.TotalSeconds, 1)
+    $ratePerSec = if ($elapsedSec -gt 0) { [math]::Round($requestCount / $elapsedSec, 3) } else { 0 }
+    Write-Log "Sign-in log profiling: $($result.QueriedCount) of $($result.CandidateCount) candidates profiled ($LookbackDays-day window) -- $requestCount request(s) in $waveCount concurrent wave(s) of up to $MaxConcurrency, ${elapsedSec}s elapsed, $ratePerSec req/s (Graph documents 0.5 req/s for this endpoint)"
     return $result
 }
 
-Export-ModuleMember -Function Get-NiCandidateUpns, ConvertTo-NiUserProfile, Get-NiSignatureAssessment, Get-SignInLogData, Get-PaceSleepMs
+Export-ModuleMember -Function Get-NiCandidateUpns, ConvertTo-NiUserProfile, Get-NiSignatureAssessment, Get-SignInLogData, Get-PaceSleepMs, Get-BatchPaceSleepMs, Get-SignInQueryUri, Invoke-SignInBatch

@@ -59,6 +59,13 @@ param(
     [string]$ReportPeriod = 'D90',
     [ValidateRange(1, 365)]   # 0/negative would flag every user as dormant
     [int]$InactiveSignInDays = 30,
+    # Concurrent sign-in log queries. 4 is the measured setting (see SignInLogCollection.psm1);
+    # 1 restores one-request-at-a-time behaviour if a tenant ever starts returning 429s on
+    # this endpoint. Upper bound is deliberately low: Graph documents 5 requests per 10
+    # seconds for the signIn resource, so more workers cannot buy more throughput -- they
+    # would only queue behind the rate limiter.
+    [ValidateRange(1, 8)]
+    [int]$SignInMaxConcurrency = 4,
     [switch]$SkipEXO,
     [switch]$SkipCompliance,
     [switch]$VerboseLog,
@@ -218,7 +225,7 @@ $PstnData = Get-PstnData -ReportPeriod $ReportPeriod -SkippedWarnings $SkippedWa
 $SignInLogData = @{ UserNiAssessment = @{}; UserNiProfile = @{}; SignInLogLoaded = $false; CandidateCount = 0; QueriedCount = 0 }
 if ($SkuInventoryData.SignInDataLoaded -eq $true) {
     $niCandidates = Get-NiCandidateUpns -UserLicenseMap $SkuInventoryData.UserLicenseMap -LkpSignIn $SkuInventoryData.LkpSignIn -InactiveSignInDays $InactiveSignInDays
-    $SignInLogData = Get-SignInLogData -CandidateUpns $niCandidates -SkippedWarnings $SkippedWarnings
+    $SignInLogData = Get-SignInLogData -CandidateUpns $niCandidates -SkippedWarnings $SkippedWarnings -MaxConcurrency $SignInMaxConcurrency
 } else {
     Write-Log "Sign-in log profiling skipped -- signInActivity data was not loaded (candidate selection depends on it)" -Level WARN
 }
