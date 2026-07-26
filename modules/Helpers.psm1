@@ -487,6 +487,184 @@ function Get-IntuneStandaloneSkus {
     return @("INTUNE_A","INTUNE_A_D","EMS","EMSPREMIUM","INTUNE_SMB","INTUNE_P1","INTUNE_EDU","INTUNE_A_GOV","INTUNE_A_D_GOV","INTUNE_A_VL")
 }
 
+function Get-MdoDependencyFinding {
+    <#
+    .SYNOPSIS
+        States what the audit DETERMINED about a user's Defender for Office 365 dependency
+        on an E3 -> E1 downgrade, instead of asking the reader to go and find out.
+    .DESCRIPTION
+        Both E3->E1 recommendations (255-E3ToE1Downgrade and 190-Arbitrage's mirrored O365
+        leg) used to close with "Review whether any Safe Links / Safe Attachments /
+        anti-phishing dependency exists before downgrading" -- on BOTH branches. That is a
+        question the audit has already answered: MDO policy scope per user is collected from
+        Exchange Online into ctx.MdoCoverageNonBuiltIn / ctx.MdoPolicyCoverage, and the
+        caller has just used that very signal to decide whether to net the replacement MDO
+        P1 cost. On the in-scope branch the ask directly contradicted the sentence before it
+        ("this user appears to be in Defender for Office 365 scope ... review whether a
+        dependency exists"); on the not-in-scope branch it delegated a check that had
+        already come back negative.
+
+        Three states, because "no policy found" only means something when EXO was actually
+        collected -- on a -SkipEXO run MdoCoverageNonBuiltIn is $false for EVERY user, which
+        is indistinguishable from genuinely-not-covered (the RC2 discipline):
+
+          unverified  -> keep the ask, and name the cause (cause-neutral, PR #102 idiom)
+          in scope    -> state the confirmed scope; the caller has netted the replacement
+          not in scope-> state that no policy was found, AND that the downgrade keeps the
+                         built-in mailbox protection (anti-spam, anti-malware, spoof
+                         protection) that ships with every Exchange Online plan including
+                         E1 -- so the reader is not left assuming email protection is lost
+
+        BuiltInProtection is excluded from the policy count for the same reason 110 excludes
+        it: it is Microsoft's free preset applying to all mailboxes and creates no licensing
+        dependency, so counting it would overstate the MDO footprint.
+    .PARAMETER Ctx
+        The [UserContext] -- reads MdoCoverageNonBuiltIn and MdoPolicyCoverage.
+    .PARAMETER Tenant
+        TenantContext, for the Test-ExoDataVerified gate.
+    .OUTPUTS
+        [string] a single sentence (leading space) to append to the compliance note.
+    #>
+    param(
+        [Parameter(Mandatory)]$Ctx,
+        [Parameter(Mandatory)][hashtable]$Tenant
+    )
+    if (-not (Test-ExoDataVerified -Tenant $Tenant)) {
+        return " Exchange Online data was not collected this run, so Defender for Office 365 policy scope could not be checked -- review whether any Safe Links / Safe Attachments / anti-phishing dependency exists before downgrading."
+    }
+    if ($Ctx.MdoCoverageNonBuiltIn) {
+        # NEVER print a count that came back 0 here. MdoCoverageNonBuiltIn true with no
+        # nameable non-built-in entry should not happen in production (the orchestrator
+        # derives the flag from the same Coverage string, and even the domain-scope fallback
+        # writes a 'DomainScope:<domain>' entry), but printing "in scope of 0 policies" would
+        # assert a confirmation while showing zero evidence for it -- the precise failure
+        # this whole change exists to remove. Fall back to the unquantified statement.
+        $names = @("$($Ctx.MdoPolicyCoverage)" -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' })
+        if ($names.Count -eq 0) {
+            return " The dependency is confirmed, not assumed: this account is in Defender for Office 365 scope."
+        }
+        $pol = if ($names.Count -eq 1) { 'policy' } else { 'policies' }
+        return " The dependency is confirmed, not assumed: this account is in scope of $($names.Count) Defender for Office 365 $pol ($($names -join ', '))."
+    }
+    return " No Safe Links, Safe Attachments or anti-phishing policy was found targeting this account, so no Defender for Office 365 dependency was detected. Office 365 E1 keeps the built-in mailbox protection (anti-spam, anti-malware, spoof protection) that comes with every Exchange Online plan."
+}
+
+function Get-AipDependencyFinding {
+    <#
+    .SYNOPSIS
+        States what the audit can and cannot determine about a user's Microsoft Purview
+        Information Protection (AIP) dependency on an E3 -> E1 downgrade.
+    .DESCRIPTION
+        Third of the three dependency-finding helpers, and the only one where the honest
+        answer still contains a hedge. Label USAGE per user is genuinely unmeasurable at
+        acceptable cost: there is no Graph usage report for it, only the unified audit log
+        (an async query engine needing AuditLogsQuery.Read.All, i.e. re-consent by every
+        existing customer). So this helper cannot say "the user does not apply labels".
+
+        What it CAN say, for free, is whether the tenant has any active sensitivity labels
+        at all -- ComplianceCollection already collects that every run
+        (SensitivityLabels / SensitivityLabelCount / SensitivityLabelsLoaded) and, before
+        this helper, nothing consumed it here. That turns a permanent blanket hedge into
+        three honest states:
+
+          zero labels, measured -> the hedge DISAPPEARS: with no labels configured anywhere
+                                   in the tenant, nobody can be applying one, so the AIP
+                                   entitlement cannot be a blocker for this downgrade
+          N labels, measured    -> names them, and hedges only on the part that is truly
+                                   unmeasurable (whether THIS user applies them)
+          unmeasured            -> says the label configuration could not be measured, and
+                                   keeps the review ask
+
+        Note the asymmetry that makes the zero-label state sound: label availability is a
+        tenant-wide fact, so "no labels exist" is a complete answer for every user, whereas
+        "labels exist" says nothing about any individual. Only the negative closes.
+    .PARAMETER Tenant
+        TenantContext -- reads ComplianceData.SensitivityLabelCount / SensitivityLabels /
+        SensitivityLabelsLoaded. A missing ComplianceData (e.g. -SkipCompliance) is treated
+        as unmeasured, never as zero labels.
+    .PARAMETER SuiteName
+        Friendly name of the suite being downgraded FROM, for the entitlement sentence.
+    .OUTPUTS
+        [string] one or two sentences (leading space) to append to the compliance note.
+    #>
+    param(
+        [Parameter(Mandatory)][hashtable]$Tenant,
+        [string]$SuiteName = 'this suite'
+    )
+    $comp = if ($Tenant.ContainsKey('ComplianceData')) { $Tenant.ComplianceData } else { $null }
+    $measured = $false
+    if ($comp -and $comp.Loaded) {
+        # Back-compat idiom used by 260/285: an absent per-collection flag reads as loaded.
+        $measured = (-not $comp.ContainsKey('SensitivityLabelsLoaded')) -or $comp.SensitivityLabelsLoaded
+    }
+    if (-not $measured) {
+        return " Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading."
+    }
+    $count = 0
+    if ($comp.ContainsKey('SensitivityLabelCount')) { [void][int]::TryParse("$($comp.SensitivityLabelCount)", [ref]$count) }
+    if ($count -le 0) {
+        return " No sensitivity labels are configured in the tenant, so the Microsoft Purview Information Protection (AIP) entitlement included in $SuiteName is not in use by any account and is not a blocker for this downgrade."
+    }
+    $names = @()
+    if ($comp.ContainsKey('SensitivityLabels')) {
+        $names = @(@($comp.SensitivityLabels) | ForEach-Object {
+            if ($_ -and $_.DisplayName) { "$($_.DisplayName)" } elseif ($_ -and $_.Name) { "$($_.Name)" }
+        } | Where-Object { $_ } | Select-Object -First 4)
+    }
+    $which = if ($names.Count -gt 0) { " ($($names -join ', '))" } else { '' }
+    $lbl = if ($count -eq 1) { 'label' } else { 'labels' }
+    return " The tenant has $count active sensitivity $lbl$which, and $SuiteName includes the Microsoft Purview Information Protection (AIP) entitlement that Office 365 E1 does not. Whether this account applies labels is not visible to any report this tool collects, so confirm that dependency before downgrading."
+}
+
+function Get-IntuneDependencyFinding {
+    <#
+    .SYNOPSIS
+        States what the audit DETERMINED about a user's Intune device-management dependency
+        on an M365 E3 -> Office 365 E1 downgrade, instead of asking the reader to find out.
+    .DESCRIPTION
+        Twin of Get-MdoDependencyFinding, same three-state shape and the same reason for
+        existing: 255-E3ToE1Downgrade and 190-Arbitrage closed with "Verify no ... Intune ...
+        dependency exists before downgrading" while containing ZERO references to
+        ctx.ManagedDevice* -- a signal six other scenarios already read. Office 365 E1
+        includes no Intune at all, so enrolled devices are a genuine blocker the audit can
+        detect rather than delegate.
+
+        Gated on tenant.ManagedDevicesLoaded, NOT on EXO: the device inventory comes from
+        Graph (EntraCollection), and on a failed fetch ManagedDeviceCount is 0 for EVERY
+        user -- indistinguishable from genuinely-no-devices. 260-BizPremiumSecurityWaste
+        already treats that flag as load-bearing (it suppresses itself entirely when the
+        fetch failed), so the precedent for not trusting a 0 here is established.
+
+        Deliberately does NOT zero savings or demote confidence -- the caller owns that. An
+        enrolled-device blocker is usually resolvable (a standalone Intune P1 costs far less
+        than a typical E3->E1 delta), so silently zeroing the finding would hide a real
+        saving; naming the blocker lets the reader price it.
+    .PARAMETER Ctx
+        The [UserContext] -- reads ManagedDeviceCount.
+    .PARAMETER Tenant
+        TenantContext -- reads ManagedDevicesLoaded (absent key reads as loaded, for
+        back-compat with fixtures predating the flag).
+    .OUTPUTS
+        [string] a single sentence (leading space) to append to the compliance note.
+    #>
+    param(
+        [Parameter(Mandatory)]$Ctx,
+        [Parameter(Mandatory)][hashtable]$Tenant
+    )
+    $loaded = if ($Tenant.ContainsKey('ManagedDevicesLoaded')) { [bool]$Tenant.ManagedDevicesLoaded } else { $true }
+    if (-not $loaded) {
+        return " The Intune device inventory could not be collected this run, so device-management dependency could not be checked -- review whether this account manages devices through Intune before downgrading."
+    }
+    $count = 0
+    if ($null -ne $Ctx.ManagedDeviceCount) { [void][int]::TryParse("$($Ctx.ManagedDeviceCount)", [ref]$count) }
+    if ($count -gt 0) {
+        $dev  = if ($count -eq 1) { 'device' } else { 'devices' }
+        $verb = if ($count -eq 1) { 'was' } else { 'were' }
+        return " Office 365 E1 includes no Intune: $count Intune-enrolled $dev $verb found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade."
+    }
+    return " No Intune-enrolled devices were found for this account, so no device-management dependency was detected."
+}
+
 function Get-StandaloneEntraP1Note {
     <#
     .SYNOPSIS
@@ -2769,6 +2947,9 @@ Export-ModuleMember -Function @(
     'Get-StandaloneAppsSkus',
     'Get-WindowsStandaloneSkus',
     'Get-IntuneStandaloneSkus',
+    'Get-AipDependencyFinding',
+    'Get-IntuneDependencyFinding',
+    'Get-MdoDependencyFinding',
     'Get-StandaloneEntraP1Note',
     'Get-CopilotCoHeldNote',
     'Test-SkuListHasTeamsBase',

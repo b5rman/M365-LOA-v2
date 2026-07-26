@@ -3335,3 +3335,186 @@ Describe 'Test-IdentityOnlyLicenseStack (Task C10, PR C item 29 -- extracted fro
         (Test-IdentityOnlyLicenseStack -SkuList @() -FreeSkuSet ([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase))) | Should -BeFalse
     }
 }
+
+Describe 'Get-MdoDependencyFinding' {
+    # These two helpers exist to stop the E3->E1 cards asking the reader to establish a fact
+    # the audit already collected. The property under test is therefore not just wording: it
+    # is that a POSITIVE claim is only ever made when the underlying signal was actually
+    # collected, and that no claim is ever quantified with a number the data did not supply.
+    # Pester 5: a Describe-scope variable is NOT visible inside It blocks -- it must go
+    # through BeforeAll with $script: scope, or every It binds $null and the whole
+    # Describe fails on parameter binding rather than on the property under test.
+    BeforeAll { $script:verified = @{ ExoConnected = $true; ExoDataPopulated = $true } }
+
+    It 'States the confirmed scope, naming the policies, when the user IS in non-built-in MDO scope' {
+        $ctx = [PSCustomObject]@{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'SafeLinks-Custom; AntiPhish-Strict' }
+        $t = Get-MdoDependencyFinding -Ctx $ctx -Tenant $script:verified
+        $t | Should -Match 'dependency is confirmed, not assumed'
+        $t | Should -Match 'in scope of 2 Defender for Office 365 policies'
+        $t | Should -Match 'SafeLinks-Custom, AntiPhish-Strict'
+        $t | Should -Not -Match 'Review whether'
+    }
+
+    It 'Excludes BuiltInProtection from the policy count (Microsoft''s free preset creates no licensing dependency)' {
+        $ctx = [PSCustomObject]@{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'SafeLinks-Custom; BuiltInProtection' }
+        $t = Get-MdoDependencyFinding -Ctx $ctx -Tenant $script:verified
+        $t | Should -Match 'in scope of 1 Defender for Office 365 policy\b'
+        $t | Should -Not -Match 'BuiltInProtection'
+    }
+
+    It 'Never prints a fabricated zero count when the flag is set but no policy is nameable' {
+        # Asserting a confirmation while showing zero evidence for it is the exact failure
+        # this change exists to remove, so the count is dropped rather than printed as 0.
+        $ctx = [PSCustomObject]@{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'BuiltInProtection' }
+        $t = Get-MdoDependencyFinding -Ctx $ctx -Tenant $script:verified
+        $t | Should -Match 'is in Defender for Office 365 scope'
+        $t | Should -Not -Match 'in scope of 0'
+        $t | Should -Not -Match '\b0 Defender'
+    }
+
+    It 'States that no policy was found -- and that E1 keeps the built-in mailbox protection -- when not in scope' {
+        $ctx = [PSCustomObject]@{ MdoCoverageNonBuiltIn = $false; MdoPolicyCoverage = 'BuiltInProtection' }
+        $t = Get-MdoDependencyFinding -Ctx $ctx -Tenant $script:verified
+        $t | Should -Match 'no Defender for Office 365 dependency was detected'
+        # Without this half the reader is left assuming email protection disappears on E1.
+        $t | Should -Match 'built-in mailbox protection'
+        $t | Should -Not -Match 'Review whether'
+    }
+
+    It 'Keeps the ask and names the cause when EXO was not collected (a false flag is indistinguishable from not-covered)' {
+        $ctx = [PSCustomObject]@{ MdoCoverageNonBuiltIn = $false; MdoPolicyCoverage = '' }
+        $t = Get-MdoDependencyFinding -Ctx $ctx -Tenant @{ ExoConnected = $false }
+        $t | Should -Match 'Exchange Online data was not collected this run'
+        $t | Should -Match 'review whether'
+        # Must NOT claim a negative finding it cannot support.
+        $t | Should -Not -Match 'no Defender for Office 365 dependency was detected'
+    }
+}
+
+Describe 'Get-IntuneDependencyFinding' {
+    It 'Names the blocker, with agreement, when enrolled devices exist (Office 365 E1 has no Intune)' {
+        $many = Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 3 }) -Tenant @{ ManagedDevicesLoaded = $true }
+        $many | Should -Match '3 Intune-enrolled devices were found'
+        $many | Should -Match 'Office 365 E1 includes no Intune'
+        $one = Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 1 }) -Tenant @{ ManagedDevicesLoaded = $true }
+        $one | Should -Match '1 Intune-enrolled device was found'
+        $one | Should -Not -Match 'device were found'
+    }
+
+    It 'States the negative finding when no devices are enrolled' {
+        $t = Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 0 }) -Tenant @{ ManagedDevicesLoaded = $true }
+        $t | Should -Match 'No Intune-enrolled devices were found'
+        $t | Should -Not -Match 'review whether'
+    }
+
+    It 'Keeps the ask when the device inventory failed to collect (0 for everyone is indistinguishable from none)' {
+        $t = Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 0 }) -Tenant @{ ManagedDevicesLoaded = $false }
+        $t | Should -Match 'could not be collected this run'
+        $t | Should -Match 'review whether'
+        $t | Should -Not -Match 'No Intune-enrolled devices were found'
+    }
+
+    It 'Treats an absent ManagedDevicesLoaded key as loaded (back-compat with pre-flag fixtures)' {
+        $t = Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 2 }) -Tenant @{}
+        $t | Should -Match '2 Intune-enrolled devices were found'
+    }
+
+    It 'Handles a null device count without throwing' {
+        { Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = $null }) -Tenant @{ ManagedDevicesLoaded = $true } } | Should -Not -Throw
+        (Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = $null }) -Tenant @{ ManagedDevicesLoaded = $true }) | Should -Match 'No Intune-enrolled devices were found'
+    }
+}
+
+Describe 'Get-AipDependencyFinding' {
+    # The only one of the three dependency helpers whose honest answer still contains a
+    # hedge: per-user label USAGE is unmeasurable at acceptable cost (unified audit log only,
+    # needing AuditLogsQuery.Read.All and re-consent by every existing customer). The win is
+    # consuming label EXISTENCE, which ComplianceCollection already collects every run and
+    # which nothing consumed here -- on a zero-label tenant that removes the hedge outright.
+    BeforeAll {
+        $script:mkComp = {
+            param($count, $loaded = $true, $names = @())
+            @{ ComplianceData = @{ Loaded = $true; SensitivityLabelsLoaded = $loaded; SensitivityLabelCount = $count
+                                   SensitivityLabels = @($names | ForEach-Object { [PSCustomObject]@{ DisplayName = $_ } }) } }
+        }
+    }
+
+    It 'Drops the hedge entirely when the tenant has no labels (nobody can apply a label that does not exist)' {
+        $t = Get-AipDependencyFinding -Tenant (& $script:mkComp 0) -SuiteName 'Microsoft 365 E3'
+        $t | Should -Match 'No sensitivity labels are configured in the tenant'
+        $t | Should -Match 'not a blocker for this downgrade'
+        # The whole point: no residual ask on a zero-label tenant.
+        $t | Should -Not -Match 'confirm that dependency'
+        $t | Should -Not -Match 'review it separately'
+    }
+
+    It 'Names the labels and hedges ONLY on the unmeasurable part when labels exist' {
+        $t = Get-AipDependencyFinding -Tenant (& $script:mkComp 4 $true @('Public','Internal','Confidential','Highly Confidential')) -SuiteName 'Microsoft 365 E3'
+        $t | Should -Match '4 active sensitivity labels'
+        $t | Should -Match 'Public, Internal, Confidential, Highly Confidential'
+        # Availability is known; usage is not. Only the latter may be hedged.
+        $t | Should -Match 'Whether this account applies labels is not visible'
+        $t | Should -Not -Match 'No sensitivity labels are configured'
+    }
+
+    It 'Agrees in number for a single label' {
+        $t = Get-AipDependencyFinding -Tenant (& $script:mkComp 1 $true @('Confidential')) -SuiteName 'Microsoft 365 E3'
+        $t | Should -Match '1 active sensitivity label \('
+        $t | Should -Not -Match '1 active sensitivity labels'
+    }
+
+    It 'Treats a failed label fetch as unmeasured, never as zero labels' {
+        # A false SensitivityLabelsLoaded means the Get-Label call failed -- reporting that as
+        # "no labels are configured" would turn a collection failure into a confident negative.
+        $t = Get-AipDependencyFinding -Tenant (& $script:mkComp 0 $false) -SuiteName 'Microsoft 365 E3'
+        $t | Should -Match 'could not be measured this run'
+        $t | Should -Not -Match 'No sensitivity labels are configured'
+    }
+
+    It 'Treats absent ComplianceData (e.g. -SkipCompliance) as unmeasured' {
+        $t = Get-AipDependencyFinding -Tenant @{} -SuiteName 'Microsoft 365 E3'
+        $t | Should -Match 'could not be measured this run'
+        $t | Should -Not -Match 'No sensitivity labels are configured'
+    }
+}
+
+Describe 'SKU capability data -- verified against the licensing matrix' {
+    # Cross-checked D:\M365-LOA-v2\docs\Microsoft-365-Matrix (1).xlsx against
+    # M365SkuData.json's planCapabilities: 163 cells across 10 SKUs and 17 capabilities.
+    # Only the M365 F1 entry disagreed. NOTE the Microsoft naming quirk that makes this easy
+    # to get backwards: SPE_F1 is Microsoft 365 *F3*, and M365_F1 is Microsoft 365 F1.
+    BeforeAll {
+        $script:skuData = Get-Content -LiteralPath "$PSScriptRoot\..\M365SkuData.json" -Raw | ConvertFrom-Json
+    }
+
+    It 'Microsoft 365 F1 carries the Information Protection entitlement' {
+        # Two independent sources agree: the licensing matrix marks "Information Protection"
+        # as included for M365 F1, and Microsoft Learn's Purview service description lists
+        # Manual Sensitivity Labeling for "Microsoft 365 E5/A5/G5/E3/A3/G3/F1/F3/Business
+        # Premium". It was modelled false, which let 272-ExternalSharingReview tell an F1
+        # holder they hold NO Information Protection entitlement -- a claim that scenario
+        # states as fact, not as a possibility.
+        $script:skuData.planCapabilities.M365_F1.AIPPlan1 | Should -BeTrue
+    }
+
+    It 'Keeps the F-series identities straight (SPE_F1 is Microsoft 365 F3, not F1)' {
+        # Guards the pairing itself: mapping SPE_F1 to "F1" produces confident but wrong
+        # capability comparisons, which is exactly what happened on the first sweep pass.
+        $script:skuData.skuFriendlyNames.SPE_F1     | Should -Be 'Microsoft 365 F3'
+        $script:skuData.skuFriendlyNames.M365_F1    | Should -Be 'Microsoft 365 F1'
+        $script:skuData.skuFriendlyNames.DESKLESSPACK | Should -Be 'Office 365 F3'
+    }
+
+    It 'Both E3 flavours carry MDO P1, and E1 does not (July 2026 packaging, matrix-confirmed)' {
+        $script:skuData.planCapabilities.ENTERPRISEPACK.MdoP1 | Should -BeTrue
+        $script:skuData.planCapabilities.SPE_E3.MdoP1         | Should -BeTrue
+        $script:skuData.planCapabilities.STANDARDPACK.MdoP1   | Should -Not -BeTrue
+    }
+
+    It 'Models the AIP split between the E3 flavours that the matrix shows' {
+        # Matrix: M365 E3 has Information Protection / Azure RMS / Active Directory RMS;
+        # O365 E3 has none of those (it has "Information Protection for M365" only).
+        $script:skuData.planCapabilities.SPE_E3.AIPPlan1         | Should -BeTrue
+        $script:skuData.planCapabilities.ENTERPRISEPACK.AIPPlan1 | Should -Not -BeTrue
+    }
+}

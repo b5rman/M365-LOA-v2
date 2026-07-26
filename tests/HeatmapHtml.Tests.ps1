@@ -2090,8 +2090,16 @@ Describe 'M365-Heatmap.ps1 -- Confidence chip on the user card (task B3)' {
         $script:heatmapSrcB3 | Should -Match "conf\s*===\s*'Review'"
     }
 
-    It 'confChip is called from the user detail Category field, right after the category badges' {
-        $script:heatmapSrcB3 | Should -Match '\$\{renderCatBadge\(u\.Category\)\}\$\{renderTags\(u\.Tags,\s*99\)\}\$\{confChip\(u\.Conf\)\}'
+    It 'The user detail gives Confidence its OWN labelled field, not one shared with Category' {
+        # 2026-07-26 (Bruno): the confidence chip used to sit inside the Category field,
+        # so the modal rendered 'CATEGORY  [Disabled Account] [HIGH]' -- two different
+        # things under one label. Category keeps its badges; Confidence gets its own.
+        $script:heatmapSrcB3 | Should -Match '\$\{renderCatBadge\(u\.Category\)\}\$\{renderTags\(u\.Tags,\s*99\)\}'
+        $script:heatmapSrcB3 | Should -Not -Match '\$\{renderTags\(u\.Tags,\s*99\)\}\$\{confChip\(u\.Conf\)\}'
+        $script:heatmapSrcB3 | Should -Match "mf-label""\>Confidence\<"
+        # Only rendered when a confidence value exists, so a No Findings / Unlicensed row
+        # never shows an empty labelled field.
+        $script:heatmapSrcB3 | Should -Match '\$\{u\.Conf \?'
     }
 
     It 'The topUsers Select-Object projection carries the new Conf field through to the USERS payload' {

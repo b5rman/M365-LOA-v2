@@ -119,10 +119,14 @@
                     # mirrors 255-E3ToE1Downgrade's identical addition via the shared Helpers.psm1
                     # helper (DRY'd per CodeRabbit -- was near-identically duplicated here).
                     $entraP1Note190 = Get-StandaloneEntraP1Note -SkuList $ctx.SkuList
+                    # TWIN of 255-E3ToE1Downgrade's identical note -- both now state what the
+                    # audit determined about MDO scope (Get-MdoDependencyFinding) instead of
+                    # asking the reader to check a signal already collected from EXO.
+                    $mdoFinding190 = Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant
                     $mdoNote = if ($o365MdoAddon -gt 0) {
-                        " Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which E1 does not, and this user appears to be in MDO scope; the replacement MDO P1 add-on cost ($([char]0x20AC)$($o365MdoAddon.ToString('N2'))/mo) has been netted out of the savings figure below. Review whether any Safe Links / Safe Attachments / anti-phishing dependency exists before downgrading.$entraP1Note190"
+                        " Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which E1 does not. The replacement MDO P1 add-on cost ($([char]0x20AC)$($o365MdoAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$mdoFinding190$entraP1Note190"
                     } else {
-                        " Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which E1 does not. Review whether any Safe Links / Safe Attachments / anti-phishing dependency exists before downgrading.$entraP1Note190"
+                        " Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which E1 does not.$mdoFinding190$entraP1Note190"
                     }
                     $o365MonthlyShown = [math]::Round($o365Delta - $o365MdoAddon, 2)
                     # RC6 ord 66: ctx.UsesDesktop is populated purely from the M365 Apps USAGE

@@ -3796,7 +3796,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $secGap.Tier | Should -Be 3
         $secGap.Confidence | Should -Be 'Review'
         $secGap.Savings | Should -Be 0
-        $secGap.Text | Should -Match 'Business Standard includes no'
+        $secGap.Text | Should -Match 'Business Standard includes only the built-in'
     }
 
     It 'Task C9 (item 11): subject/verb agreement for multiple held no-security SKUs (plural "include")' {
@@ -3814,7 +3814,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $secGap.Tier | Should -Be 3
         $secGap.Confidence | Should -Be 'Review'
         $secGap.Savings | Should -Be 0
-        $secGap.Text | Should -Match 'Business Basic and Microsoft 365 Business Standard include no'
+        $secGap.Text | Should -Match 'Business Basic and Microsoft 365 Business Standard include only the built-in'
         $secGap.Text | Should -Not -Match '; Microsoft 365 Business Standard includes'
     }
 
@@ -3838,7 +3838,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $secGap.Tier | Should -Be 3
         $secGap.Confidence | Should -Be 'Review'
         $secGap.Savings | Should -Be 0
-        $secGap.Text | Should -Match ([regex]::Escape('Microsoft 365 Business Basic, Microsoft 365 Business Standard and Microsoft 365 Apps for Business include no'))
+        $secGap.Text | Should -Match ([regex]::Escape('Microsoft 365 Business Basic, Microsoft 365 Business Standard and Microsoft 365 Apps for Business include only'))
         $secGap.Text | Should -Not -Match 'Business Basic and Microsoft 365 Business Standard and Microsoft 365 Apps for Business'
     }
 
@@ -7690,7 +7690,13 @@ Describe 'Scenario evaluation -- 190-Arbitrage' {
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -Match 'Defender for Office 365'
         $rec.Text | Should -Match 'netted out'
-        $rec.Text | Should -Match 'Review whether'
+        # 2026-07-26: this used to assert 'Review whether' -- the card asked the reader
+        # to check for an MDO dependency immediately after asserting the user IS in MDO
+        # scope and pricing the replacement. That question is answered from collected EXO
+        # policy scope, so the text now STATES the determination. Asserting the statement
+        # (and that the ask is gone) is strictly stronger than asserting the ask existed.
+        $rec.Text | Should -Match 'dependency is confirmed, not assumed'
+        $rec.Text | Should -Not -Match 'Review whether any Safe Links'
     }
 
     It 'Keeps the full O365 E3->E1 delta (Medium) but adds an MDO awareness note when NOT in MDO scope' {
@@ -7871,7 +7877,13 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -Match 'Defender for Office 365'
         $rec.Text | Should -Match 'netted out'
-        $rec.Text | Should -Match 'Review whether'
+        # 2026-07-26: this used to assert 'Review whether' -- the card asked the reader
+        # to check for an MDO dependency immediately after asserting the user IS in MDO
+        # scope and pricing the replacement. That question is answered from collected EXO
+        # policy scope, so the text now STATES the determination. Asserting the statement
+        # (and that the ask is gone) is strictly stronger than asserting the ask existed.
+        $rec.Text | Should -Match 'dependency is confirmed, not assumed'
+        $rec.Text | Should -Not -Match 'Review whether any Safe Links'
     }
 
     It 'Adds a Defender for Office 365 awareness note (no netting) for an ENTERPRISEPACK holder NOT in MDO scope' {
@@ -17243,7 +17255,7 @@ Describe 'Scenario evaluation -- 272-ExternalSharingReview' {
             # run-review item I: the window renders as "the last N days", never the raw D-token.
             $rec.Text       | Should -Match 'in the last 90 days'
             $rec.Text       | Should -Not -Match 'in D\d+'
-            $rec.Text       | Should -Match 'lacks advanced compliance coverage'
+            $rec.Text       | Should -Match 'holds no DLP or Information Protection entitlement'
         }
 
         It 'Falls back to the 90-day default window when tenant.ReportPeriod is absent' {
@@ -26329,5 +26341,78 @@ Describe 'Task C7 -- 271-NeverActivated resolved-name closing, price guard, prio
             $na.Text | Should -Not -Match '\.\.'
             $na.Savings | Should -Be 0
         }
+    }
+}
+
+Describe '255-E3ToE1Downgrade -- dependency findings replace the reader-side ask (Option 1)' {
+    # Every clause here must be asserted ONLY when the underlying signal was collected. The
+    # sweep that produced this change found the card asking the reader to verify Conditional
+    # Access, Intune and MDO dependencies -- three signals the audit already holds -- while
+    # leaving AIP (genuinely unmeasurable) in the same undifferentiated list.
+    It 'The negative-finding sentence starts with a capital so the dashboards split it into its own bullet' {
+        # Both dashboards split on (?<=[.!?])\s+(?=[A-Z0-9]); a lowercase-initial sentence is
+        # silently glued onto the previous bullet (the PR #107 sentence-boundary class).
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
+        $src | Should -Match 'ToUpperInvariant'
+        $src | Should -Not -Match '\$\(\(\$negParts -join '' and ''\)\) \$negVerb'
+    }
+
+    It 'Sources the CA claim from the flag, never from the netted amount, and gates it on CaDataLoaded' {
+        # $compAddon can be 0 while a dependency flag is TRUE (an unpriced add-on leg), so
+        # keying the wording off the money would assert "nothing found" over a real
+        # dependency. A failed CA fetch empties ctx.CaPolicies for every user, so the negative
+        # CA claim additionally requires CaDataLoaded.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
+        $src | Should -Match 'if \(-not \$addCa -and \$caLoaded255\)'
+        $src | Should -Match 'CaDataLoaded'
+        $src | Should -Match 'Conditional Access policies could not be collected this run'
+    }
+
+    It 'Leaves AIP as the only reader-side ask, and says why it cannot be determined' {
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
+        # The AIP wording moved into Helpers' Get-AipDependencyFinding when Layer 1 landed
+        # (it now has three states instead of one blanket hedge), so assert the call site
+        # here and the wording in the helper's own tests.
+        $src | Should -Match 'Get-AipDependencyFinding'
+        # The old undifferentiated ask must be gone: it lumped three knowable signals in with AIP.
+        $src | Should -Not -Match 'Verify no Conditional Access, Intune, MDO, or AIP dependency'
+        $src | Should -Not -Match 'Verify no other Intune/AIP dependency'
+    }
+
+    It 'Consults the Intune device signal it used to ask the reader about' {
+        # Before this change 255 contained ZERO references to ManagedDevice* while asking the
+        # reader to verify an Intune dependency -- Office 365 E1 includes no Intune at all.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
+        $src | Should -Match 'Get-IntuneDependencyFinding'
+    }
+}
+
+Describe 'Layer 1 -- consuming already-collected sensitivity-label data' {
+    It '255 sources its AIP sentence from the collected label data instead of a permanent blanket hedge' {
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
+        $src | Should -Match 'Get-AipDependencyFinding'
+        # The old always-on hedge must be gone: it was emitted even on tenants where zero
+        # labels exist, i.e. where the AIP entitlement provably cannot be in use.
+        $src | Should -Not -Match 'label usage is not visible to any report this tool collects, so review that dependency separately'
+    }
+
+    It '285 no longer tags MANUAL Information Protection labelling as E5-only' {
+        # Microsoft's Purview service description lists Manual Sensitivity Labeling under
+        # "Microsoft 365 E5/A5/G5/E3/A3/G3/F1/F3/Business Premium", Office 365 E3, EMS E3 and
+        # AIP P1 -- only AUTOMATIC labelling requires E5 (which is how 142 already words it).
+        # Tagging manual labelling E5 pushes an upsell the customer may already own.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\285-PurviewUnderutilized.ps1" -Raw
+        $src | Should -Not -Match 'Information Protection labeling \(E5\)'
+        $src | Should -Match 'manual labelling is included in E3 and above'
+        $src | Should -Match 'automatic labelling requires E5'
+    }
+
+    It '272 states the determined consequence rather than restating its own gate as a possibility' {
+        # Execution only reaches that text when the account holds NO DLP and NO Information
+        # Protection capability, so the exposure is a fact, not a conditional.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\272-ExternalSharingReview.ps1" -Raw
+        $src | Should -Match 'holds no DLP or Information Protection entitlement'
+        $src | Should -Match 'could be label-classified or DLP-inspected'
+        $src | Should -Not -Match 'but lacks advanced compliance coverage'
     }
 }

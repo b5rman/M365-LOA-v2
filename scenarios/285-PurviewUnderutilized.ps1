@@ -257,7 +257,16 @@
                     [void]$gapNotes.Add("This user sent $($ctx.TeamsChatMsg) Teams Chat messages -- Teams Chat DLP (E5-exclusive) is not deployed")
                 }
                 if ($totalExtShared -gt 5) {
-                    [void]$gapNotes.Add("$totalExtShared files were shared externally -- Information Protection labeling (E5) may be relevant")
+                    # 2026-07-26 licensing correction: this said "Information Protection
+                    # labeling (E5)". MANUAL sensitivity labelling is NOT E5-exclusive --
+                    # Microsoft's Purview service description lists it under "Microsoft 365
+                    # E5/A5/G5/E3/A3/G3/F1/F3/Business Premium", Office 365 E3, EMS E3 and
+                    # AIP P1. Only AUTOMATIC / policy-based labelling requires E5, which is
+                    # exactly how 142-ComplianceCoverageReview already words it ("auto-
+                    # labeling" in its advanced list). Tagging manual labelling as E5 pushes
+                    # a customer who already owns the entitlement toward an upsell they do
+                    # not need -- the anti-upsell rule this repo applies elsewhere.
+                    [void]$gapNotes.Add("$totalExtShared files were shared externally -- Information Protection labeling may be relevant (manual labelling is included in E3 and above; automatic labelling requires E5)")
                 }
                 $gapNote = if ($gapNotes.Count -gt 0) { " $($gapNotes -join '. ')." } else { "" }
 
