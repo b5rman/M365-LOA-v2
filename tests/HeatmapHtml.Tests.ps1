@@ -1455,15 +1455,53 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $script:heatmapSrcA3 | Should -Not -Match ([regex]::Escape($curlyApostrophe)) -Because 'a literal curly apostrophe (U+2019) must never appear in this file'
     }
 
-    It 'The KPI reconciliation text also renders as a visible sub-line under the Potential Annual Savings KPI, alongside the existing "% of annual spend" sub-line' {
+    It 'The KPI counting only actionable findings is labelled as such, so it cannot be read against the user tab''s wider count' {
+        # Two visible counters both said "assessments" while measuring different populations:
+        # this KPI excludes Copilot Active rows carrying no savings and no compliance cost,
+        # the "All Users with Assessments" tab does not, so a real run showed 494 vs 529 and
+        # read as a contradiction. Both figures were correct; only the label was wrong.
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
-        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'kpi-subline')
-        $html | Should -Match 'per-user savings \+ &euro;'
-        $html | Should -Match 'tiles overlap by design; this headline never double-counts'
-        $html | Should -Match '% of annual spend' -Because 'the pre-existing sub-line must stay, not be replaced'
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'kpi-actionable-label')
+        $html | Should -Match '<div class="label">With Actionable Findings</div>'
+        $html | Should -Not -Match '<div class="label">With Assessments</div>' -Because 'the ambiguous label must not come back'
+        $html | Should -Match 'All Users with Assessments' -Because 'the tab heading is the deliberately wider count and stays as-is'
     }
 
-    It 'Fix wave 1: the KPI sub-line''s two printed parts sum EXACTLY to the printed headline (independent N0-rounding of each part previously drifted by 1)' {
+    It 'The Assessment Guide explains the confidence chips, using the same CSS classes the user table renders' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'guide-confidence')
+        $html | Should -Match 'Assessment Confidence</h3>'
+        # Real chip classes, not hand-styled swatches -- a legend that restyled its own chips
+        # could drift from the thing it claims to explain.
+        foreach ($cls in @('conf-chip conf-high', 'conf-chip conf-medium', 'conf-chip conf-review')) {
+            $html | Should -Match ([regex]::Escape($cls))
+        }
+        # Review is the hedged tier: the guide must say figures are conditional, matching the
+        # chip's own hover text and the scenarios that demote to Review on an unverified premise.
+        $html | Should -Match 'conditional'
+        $html | Should -Match 'verify before acting'
+        # Advisory tone: the guide must not tell the reader what to do (repo-wide rule).
+        $html | Should -Not -Match 'Assessment Confidence[\s\S]{0,1200}should be removed'
+    }
+
+    It 'The Potential Annual Savings KPI shows ONLY the percentage sub-line; the breakdown lives in its tooltip, not duplicated on the tile' {
+        # 2026-07-26 (Bruno): the breakdown rendered as a SECOND visible sub-line saying the
+        # same thing as the tooltip the tile already carries, so the tile read as a wall of
+        # text. The sub-line went; the tooltip stayed. Both halves are pinned here -- the
+        # negative assertions stop the duplication creeping back, and the tooltip assertions
+        # stop the breakdown being lost altogether (it is the only place the two parts are
+        # shown, and the reconciliation test below depends on it).
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'kpi-subline')
+        $html | Should -Match '% of annual spend' -Because 'the percentage sub-line is the one line this tile keeps'
+        $html | Should -Not -Match 'per-user savings \+ &euro;' -Because 'the breakdown must not render as a visible sub-line again'
+        $html | Should -Not -Match 'tiles overlap by design; this headline never double-counts' -Because 'the overlap caveat is the tooltip''s job'
+        # The tooltip still carries both the breakdown and the overlap caveat.
+        $html | Should -Match 'Per-user savings: &euro;[\d,]+ \+ Unassigned licenses: &euro;[\d,]+'
+        $html | Should -Match 'Individual tiles may overlap'
+    }
+
+    It 'The KPI tooltip''s two printed parts sum EXACTLY to the printed headline (independent N0-rounding of each part previously drifted by 1)' {
         # Chosen to reproduce the real-run class of bug: per-user savings 0.6 + unassigned
         # pool 0.6 = 1.2, which rounds to a headline of 1 -- but rounding EACH part on its
         # own (round(0.6)=1, round(0.6)=1) printed "= 1 + 1" against a headline of 1, an
@@ -1479,8 +1517,12 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $headlineMatch.Success | Should -BeTrue -Because 'the headline value must be present right after its label'
         $headline = [int]($headlineMatch.Groups[1].Value -replace ',','')
 
-        $sublineMatch = [regex]::Match($html, '=\s*&euro;([\d,]+) per-user savings \+ &euro;([\d,]+) unassigned seats')
-        $sublineMatch.Success | Should -BeTrue -Because 'the reconciliation sub-line must be present'
+        # Retargeted 2026-07-26 from the removed visible sub-line to the tile's tooltip,
+        # which is now the only surface printing the two parts. The invariant is unchanged
+        # and still worth pinning: it caught a real run printing "= 1 + 1" under a headline
+        # of 1.
+        $sublineMatch = [regex]::Match($html, 'Per-user savings: &euro;([\d,]+) \+ Unassigned licenses: &euro;([\d,]+)')
+        $sublineMatch.Success | Should -BeTrue -Because 'the tooltip breakdown must be present'
         $perUser = [int]($sublineMatch.Groups[1].Value -replace ',','')
         $pool    = [int]($sublineMatch.Groups[2].Value -replace ',','')
 
@@ -1542,38 +1584,25 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tileStray.countOnly | Should -Be $true
     }
 
-    It 'Fix wave 2 FIX 3: the KPI good tile''s hover tooltip prints the same two rounded numbers as the visible sub-line, both summing exactly to the headline' {
-        # Same 0.6/0.6 fixture as the FIX 3 (fix wave 1) sub-line test above: pre-fix, the
-        # tooltip formatted [decimal]($kpiSavingsPot - $unassignedWaste) and $unassignedWaste
-        # independently (round(0.6)=1 each => "1 + 1"), while the already-fixed sub-line used
-        # the pre-reconciled $_kpiPerUserR/$_kpiPoolR (round(1.2)=1, minus round(0.6)=1 => "0 +
-        # 1") -- same headline, two different-looking breakdowns on one card.
-        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '0.6')
-        $summaryRows = @(
-            [PSCustomObject]@{ Tier = 'Pool'; Category = 'Microsoft 365 E3'; Users = '1'; 'Annual Amount (EUR)' = '0.6' }
-        )
-        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'kpi-tooltip-subline-match') -SummaryRows $summaryRows
-
-        $headlineMatch = [regex]::Match($html, 'Potential Annual Savings</div>\s*<div class="value">&euro;([\d,]+)/yr</div>')
-        $headlineMatch.Success | Should -BeTrue
-        $headline = [int]($headlineMatch.Groups[1].Value -replace ',','')
-
-        $tooltipMatch = [regex]::Match($html, 'title="Per-user savings: &euro;([\d,]+) \+ Unassigned licenses: &euro;([\d,]+)')
-        $tooltipMatch.Success | Should -BeTrue -Because 'the KPI good tile must carry a Per-user savings / Unassigned licenses tooltip'
-        $tooltipPerUser = [int]($tooltipMatch.Groups[1].Value -replace ',','')
-        $tooltipPool    = [int]($tooltipMatch.Groups[2].Value -replace ',','')
-
-        $sublineMatch = [regex]::Match($html, '=\s*&euro;([\d,]+) per-user savings \+ &euro;([\d,]+) unassigned seats')
-        $sublineMatch.Success | Should -BeTrue
-        $sublinePerUser = [int]($sublineMatch.Groups[1].Value -replace ',','')
-        $sublinePool    = [int]($sublineMatch.Groups[2].Value -replace ',','')
-
-        $tooltipPerUser | Should -Be $sublinePerUser -Because 'the tooltip and the sub-line must print the identical per-user figure, not independently-rounded ones'
-        $tooltipPool    | Should -Be $sublinePool -Because 'the tooltip and the sub-line must print the identical pool figure'
-        ($tooltipPerUser + $tooltipPool) | Should -Be $headline -Because 'the tooltip''s two parts must also sum exactly to the printed headline'
-        $headline | Should -Be 1
-        $tooltipPool | Should -Be 1
-        $tooltipPerUser | Should -Be 0
+    It 'Source: the KPI good tile''s tooltip formats the SHARED reconciled figures, never re-deriving them at the call site' {
+        # This started life as a cross-surface test: the tooltip and a visible sub-line each
+        # printed the breakdown, and pre-fix the tooltip re-derived it independently
+        # ([decimal]($kpiSavingsPot - $unassignedWaste) and $unassignedWaste, round(0.6)=1
+        # each => "1 + 1") while the sub-line used the pre-reconciled pair (=> "0 + 1") --
+        # same headline, two different-looking breakdowns on one card. The sub-line was
+        # removed 2026-07-26, so there is no longer a second surface to compare against and
+        # the behavioural half of this test now lives in the reconciliation test above.
+        #
+        # What remains worth guarding is the MECHANISM: with only one surface left, an
+        # independent re-derivation would no longer contradict a sibling on screen, so
+        # nothing visible would give it away -- it would silently reintroduce the off-by-one
+        # against the headline. Assert the tooltip interpolates the shared variables.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $tipLine = @($src -split "`n" | Where-Object { $_ -match 'Per-user savings: &euro;' })
+        $tipLine.Count | Should -Be 1 -Because 'exactly one line should build the savings tooltip'
+        $tipLine[0] | Should -Match '\$_kpiPerUserR' -Because 'the tooltip must print the shared reconciled per-user figure'
+        $tipLine[0] | Should -Match '\$_kpiPoolR'    -Because 'the tooltip must print the shared reconciled pool figure'
+        $tipLine[0] | Should -Not -Match 'kpiSavingsPot\s*-\s*\$unassignedWaste' -Because 'the tooltip must not re-derive the per-user figure with its own subtraction'
     }
 }
 

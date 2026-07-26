@@ -728,6 +728,29 @@ found and fixed, described above), and both dashboards regenerated from
 reference report data with the affected cards inspected directly in the
 rendered output.
 
+### v0.9.81 -- Dashboard headline reads cleanly, and the confidence chips are explained
+
+Three fixes from reading a freshly generated dashboard, all presentation-only -- no figure
+on any deliverable changes.
+
+- **Two counters no longer look like they disagree.** The Overview KPI and the "All Users
+  with Assessments" tab both used the word "assessments" while counting different things:
+  the KPI leaves out Copilot Active users who have no savings or compliance cost attached
+  (they are informational, not something to act on) and the tab does not. On a real report
+  that read as 494 against 529 with nothing to explain the gap. Both figures were correct;
+  the KPI is now labelled **"With Actionable Findings"** so the narrower one says so on its
+  face. Its hover text, which already spelled out the exclusions, is unchanged.
+- **The Potential Annual Savings tile lost its duplicate line.** It printed the per-user /
+  unassigned-seat split as a second line of small print directly beneath the tile, saying
+  the same thing as the tooltip the tile already carries. The tile now shows just the
+  percentage of annual spend; hover for the breakdown.
+- **The Assessment Guide now explains the confidence chips.** High, Medium and Review
+  appeared on every user card with no legend anywhere in the report. The guide has a section
+  describing what each one means -- including that Review is deliberately hedged and its
+  figures are conditional on whatever the assessment text names -- and that confidence
+  describes the strength of the evidence, not the size of the amount. The legend renders the
+  real chips rather than look-alikes, so it cannot drift from what the report shows.
+
 ### v0.9.79 -- Every savings figure is now traceable to the assessment that earns it
 
 A money-display-accuracy pass across all five deliverables. The exact per-user and
