@@ -4538,6 +4538,42 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         $script:tenant = New-TestTenantContext
     }
 
+    It 'Does NOT claim "no litigation hold detected" for an account the EXO sweep never returned' {
+        <#
+        Live finding, SOA People run 20260726_192734: 75 of the 77 Disabled Account cards --
+        the single largest finding category, EUR 8,199.96 -- rendered "Account sign-in is
+        blocked, no litigation hold detected." for mailboxes Exchange Online never looked at.
+        That is an ASSERTED CHECK, not a discussion of holds: ctx.IsLitigationHold is a bare
+        ContainsKey default (UserContext.psm1:341), and on a hybrid tenant the on-premises
+        mailboxes are simply absent from the sweep.
+
+        010 was the file the shared Test-ExoDataVerified was originally DRY'd FROM, but it was
+        never migrated onto it -- it still reads $tenant.ExoConnected directly, so it misses
+        the ExoDataPopulated depth check too. Its existing DISABLED_ACCOUNT_REVIEW branch is
+        already the correct treatment (savings kept at full cost, Confidence Review, hold
+        stated as uncheckable); it just was not reachable for this population.
+        #>
+        $ctx = [UserContext]::new()
+        $ctx.UPN = 'onpremmailbox@contoso.com'
+        $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
+        $ctx.IsLitigationHold = $false; $ctx.IsSharedMailbox = $false
+        $ctx.MailboxType = ''                      # absent from the EXO sweep
+        $ctx.SkuList = @('STANDARDPACK'); $ctx.AnnualCost = 104.40
+        $ctx.LicenseFriendly = 'Office 365 E1'
+        $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$ctx.EffectiveSkuSet.Add('EXCHANGE_S_STANDARD')   # a mailbox WAS expected
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true
+        $tenant.ExoDataPopulated = $true           # sweep returned data -- for other mailboxes
+        $results = Invoke-Scenarios -Scenarios @($script:scenario010) -Context $ctx -TenantContext $tenant
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -BeLike '*no litigation hold detected*'
+        $rec.Text | Should -BeLike '*not available for this account*'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 104.40          # money is unchanged -- only the claim is
+    }
+
     It 'Fires INACTIVE_HOLD for disabled user on litigation hold with expensive SKU' {
         $ctx = [UserContext]::new()
         $ctx.UPN = 'holduser@contoso.com'
@@ -5523,7 +5559,7 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
             $cold | Should -Not -BeNullOrEmpty
             $cold.Savings | Should -Be 0
             $cold.Confidence | Should -Be 'Review'
-            $cold.Text | Should -BeLike '*NOTE: Exchange Online data was not collected*'
+            $cold.Text | Should -BeLike '*NOTE: Exchange Online mailbox data is not available for this account*'
             $cold.Text | Should -Match 'Consider converting the mailbox to Shared or Inactive'
         }
 
@@ -5541,7 +5577,7 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
             $cold | Should -Not -BeNullOrEmpty
             $cold.Confidence | Should -Be 'Review'
             $cold.Text | Should -Match 'litigation hold'
-            $cold.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+            $cold.Text | Should -Not -BeLike '*Exchange Online mailbox data is not available for this account*'
         }
 
         It 'Stays High confidence with no NOTE when Exchange Online was connected (regression pin)' {
@@ -5551,13 +5587,16 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
             $ctx.AnnualCost = 400; $ctx.MailboxSizeMB = 15000; $ctx.ODStorageMB = 100
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $ctx.IsLitigationHold = $false
+            # Per-user EXO depth gate (2026-07-26): "verified" now means this ACCOUNT was
+            # swept. SkuInventory.psm1:687 gives every swept mailbox a MailboxType.
+            $ctx.MailboxType = 'UserMailbox'
             $tenant = New-TestTenantContext
             $tenant.ExoConnected = $true
             $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
             $cold = $results | Where-Object { $_.Tag -eq 'COLD_STORAGE' }
             $cold | Should -Not -BeNullOrEmpty
             $cold.Confidence | Should -Be 'High'
-            $cold.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+            $cold.Text | Should -Not -BeLike '*Exchange Online mailbox data is not available for this account*'
         }
     }
 
@@ -8395,6 +8434,9 @@ Describe 'Scenario evaluation -- 120-ExoRightSizing' {
 
         It 'Stays Medium/full-savings when ExoConnected is true (unchanged behavior)' {
             $ctx = New-Exo120NoExoCtx
+            # Per-user EXO depth gate (2026-07-26): a swept account always carries a
+            # MailboxType (SkuInventory.psm1:687) -- that is what "verified" means per user.
+            $ctx.MailboxType = 'UserMailbox'
             $tenant = New-TestTenantContext
             $tenant.ExoConnected = $true
             $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $tenant
@@ -8965,7 +9007,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
             $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
             $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
             $rec.Text | Should -Match '\d/yr'
-            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Text | Should -BeLike '*Exchange Online mailbox data is not available for this account*'
         }
 
         It 'The unverified check takes precedence over IsLitigationHold state (hold status is unmeasured either way)' {
@@ -8989,6 +9031,9 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
             $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
             $ctx.HasExchangeEntitlement = $true
             $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            # Per-user EXO depth gate (2026-07-26): a swept account always carries a
+            # MailboxType (SkuInventory.psm1:687) -- that is what "verified" means per user.
+            $ctx.MailboxType = 'UserMailbox'
             $tenant = New-TestTenantContext
             $tenant.ExoConnected = $true
             $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
@@ -9703,7 +9748,7 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results[0].Confidence | Should -Be 'Review'
         $results[0].Savings | Should -Be 0
         $results[0].Text | Should -Match 'could not be verified this run'
-        $results[0].Text | Should -Match 'Exchange Online data was not collected this run'
+        $results[0].Text | Should -Match 'Exchange Online mailbox data is not available for this account'
         $results[0].Text | Should -Match 'freeing approximately'
         # Cause-neutral wording -- the PR #102 source-invariant guard bans this parenthetical.
         $results[0].Text | Should -Not -Match 'Exchange Online was not connected'
@@ -9715,6 +9760,9 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('STANDARDPACK')
         $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 100
+        # Per-user EXO depth gate (2026-07-26): a swept account always carries a MailboxType
+        # (SkuInventory.psm1:687) -- that is what "verified" means for this user.
+        $ctx.MailboxType = 'UserMailbox'
         $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
         $results[0].Confidence | Should -Be 'Medium'
@@ -13575,6 +13623,10 @@ Describe 'Scenario evaluation -- 155-UnlicensedData EXO-unverified honesty (deep
         $ctx.MailboxSizeMB = 500
         $ctx.ODStorageMB = $null
         $ctx.IsLitigationHold = $false
+        # Per-user EXO depth gate (2026-07-26): "verified" means this ACCOUNT was swept.
+        # SkuInventory.psm1:687 gives every swept mailbox a MailboxType, so a measured user
+        # always carries one; without it this fixture now describes a mailbox EXO never saw.
+        $ctx.MailboxType = 'UserMailbox'
         $tenant = New-TestTenantContext
         $tenant.ExoConnected = $true
         $results = Invoke-Scenarios -Scenarios @($script:t8s155) -Context $ctx -TenantContext $tenant
@@ -13725,6 +13777,13 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn flat branch hold disclosure (
             # NOTE now gates on real mailbox evidence -- this fixture represents a genuine
             # mailbox-holding user, so give it one.
             $ctx.MailboxSizeMB = 500
+            # Per-user EXO depth gate (2026-07-26): "verified EXO" now means this ACCOUNT was
+            # swept, not merely that the tenant-wide sweep returned something. SkuInventory.psm1
+            # :687 sets MailboxType for every mailbox Get-EXOMailbox returns, so a swept user
+            # always has one -- this fixture's intent was always a measured mailbox, it just
+            # never had to say so while the check was tenant-wide. The ExoConnected=$false test
+            # below short-circuits at the tenant level, so it is unaffected by this.
+            $ctx.MailboxType = 'UserMailbox'
             return $ctx
         }
     }
@@ -13753,7 +13812,10 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn flat branch hold disclosure (
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -BeLike '*NOTE*'
-        $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+        # Cause-neutral since the per-user gate (2026-07-26): the same NOTE now covers both
+        # "EXO never connected" and "EXO connected, this mailbox not in the sweep" (hybrid),
+        # so it can no longer blame collection without being false in the second case.
+        $rec.Text | Should -BeLike '*mailbox data is not available for this account*'
         $rec.Savings | Should -Be 400
         $rec.Tier | Should -Be 1
     }
@@ -13816,7 +13878,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn verdict/pattern hold disclosu
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -BeLike '*NOTE*'
-            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Text | Should -BeLike '*Exchange Online mailbox data is not available for this account*'
             $rec.Savings | Should -Be $ctx.AnnualCost
         }
 
@@ -13867,7 +13929,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn verdict/pattern hold disclosu
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -BeLike '*NOTE*'
-            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Text | Should -BeLike '*Exchange Online mailbox data is not available for this account*'
             $rec.Savings | Should -Be $ctx.AnnualCost
         }
 
@@ -15484,7 +15546,7 @@ Describe 'Scenario evaluation -- 040-Dormant hold disclosure via Get-HoldDisclos
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -BeLike '*NOTE*'
-            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Text | Should -BeLike '*Exchange Online mailbox data is not available for this account*'
             $rec.Savings | Should -Be $ctx.AnnualCost
         }
     }
@@ -15516,7 +15578,7 @@ Describe 'Scenario evaluation -- 040-Dormant hold disclosure via Get-HoldDisclos
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -BeLike '*NOTE*'
-            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Text | Should -BeLike '*Exchange Online mailbox data is not available for this account*'
             $rec.Savings | Should -Be $ctx.AnnualCost
         }
     }
@@ -15546,7 +15608,7 @@ Describe 'Scenario evaluation -- 040-Dormant hold disclosure via Get-HoldDisclos
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -BeLike '*NOTE*'
-            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Text | Should -BeLike '*Exchange Online mailbox data is not available for this account*'
             $rec.Savings | Should -Be $ctx.AnnualCost
         }
     }
@@ -15575,7 +15637,7 @@ Describe 'Scenario evaluation -- 040-Dormant hold disclosure via Get-HoldDisclos
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -BeLike '*NOTE*'
-            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Text | Should -BeLike '*Exchange Online mailbox data is not available for this account*'
             $rec.Savings | Should -Be $ctx.AnnualCost
         }
     }
@@ -15602,7 +15664,7 @@ Describe 'Scenario evaluation -- 040-Dormant hold disclosure via Get-HoldDisclos
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -BeLike '*NOTE*'
-            $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+            $rec.Text | Should -BeLike '*Exchange Online mailbox data is not available for this account*'
             $rec.Savings | Should -Be $ctx.AnnualCost
         }
     }
@@ -15632,7 +15694,7 @@ Describe 'Scenario evaluation -- 040-Dormant hold disclosure via Get-HoldDisclos
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'High' -Because 'a hold question is meaningless with no mailbox evidence, so the unverified-EXO demotion must not fire'
             $rec.Text | Should -Not -BeLike '*NOTE*'
-            $rec.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+            $rec.Text | Should -Not -BeLike '*Exchange Online mailbox data is not available for this account*'
             $rec.Savings | Should -Be $ctx.AnnualCost
         }
     }
@@ -15802,7 +15864,7 @@ Describe 'Scenario evaluation -- 050-NoActivity EXO-unverified honesty (deep-rev
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -BeLike '*NOTE*'
-        $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+        $rec.Text | Should -BeLike '*Exchange Online mailbox data is not available for this account*'
         $rec.Savings | Should -Be $ctx.AnnualCost
     }
 
@@ -15823,7 +15885,9 @@ Describe 'Scenario evaluation -- 050-NoActivity EXO-unverified honesty (deep-rev
         $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -BeLike '*Exchange Online data was not collected*'
+        # Cause-neutral since the per-user gate (2026-07-26) -- the NOTE now covers both
+        # "EXO never connected" and "EXO connected, this mailbox not swept" (hybrid).
+        $rec.Text | Should -BeLike '*mailbox data is not available for this account*'
         $rec.Text | Should -Not -Match 'litigation hold.*30-day grace period'
         $rec.Savings | Should -Be $ctx.AnnualCost
     }
@@ -15831,13 +15895,16 @@ Describe 'Scenario evaluation -- 050-NoActivity EXO-unverified honesty (deep-rev
     It 'Stays High confidence with no EXO-unverified NOTE when Exchange Online was connected (regression pin)' {
         $ctx = New-B4FlatRemovalContext
         $ctx.IsLitigationHold = $false
+        # Per-user EXO depth gate (2026-07-26): a swept account always has a MailboxType
+        # (SkuInventory.psm1:687), which is what "verified" now means for this user.
+        $ctx.MailboxType = 'UserMailbox'
         $tenant = New-TestTenantContext
         $tenant.ExoConnected = $true
         $results = Invoke-Scenarios -Scenarios @($script:t5s050) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'High'
-        $rec.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+        $rec.Text | Should -Not -BeLike '*mailbox data is not available for this account*'
     }
 
     It 'Stays High confidence with no EXO-unverified NOTE when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
@@ -15848,7 +15915,7 @@ Describe 'Scenario evaluation -- 050-NoActivity EXO-unverified honesty (deep-rev
         $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'High'
-        $rec.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+        $rec.Text | Should -Not -BeLike '*Exchange Online mailbox data is not available for this account*'
     }
 
     # adversarial review item 3 (2026-07-19): the flat-removal branch's EXO-unverified NOTE
@@ -15865,7 +15932,7 @@ Describe 'Scenario evaluation -- 050-NoActivity EXO-unverified honesty (deep-rev
         $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'High' -Because 'a hold question is meaningless with no mailbox evidence, so the unverified-EXO demotion must not fire'
-        $rec.Text | Should -Not -BeLike '*Exchange Online data was not collected*'
+        $rec.Text | Should -Not -BeLike '*Exchange Online mailbox data is not available for this account*'
         $rec.Savings | Should -Be $ctx.AnnualCost
     }
 }
@@ -18521,7 +18588,7 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
-            $r[0].Text | Should -BeLike '*NOTE: Exchange Online data was not collected this run*'
+            $r[0].Text | Should -BeLike '*NOTE: Exchange Online mailbox data is not available for this account*'
             $r[0].Text | Should -BeLike '*correct downgrade target is Exchange Online Plan 2 instead*'
             $standardPrice = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
             $plan1Price = $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD']
@@ -18595,7 +18662,7 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $r.Count | Should -Be 1
             $r[0].Savings | Should -Be 0
             $r[0].Confidence | Should -Be 'Review'
-            $r[0].Text | Should -BeLike '*NOTE: Exchange Online data was not collected this run*'
+            $r[0].Text | Should -BeLike '*NOTE: Exchange Online mailbox data is not available for this account*'
             $r[0].Text | Should -Not -BeLike '*correct downgrade target is Exchange Online Plan 2 instead*'
             $r[0].Text | Should -Not -BeLike '*may not be worthwhile at this price difference*'
             $r[0].Text | Should -Not -BeLike '*rather than*'
@@ -18624,7 +18691,7 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Medium'
-            $r[0].Text | Should -Not -BeLike '*NOTE: Exchange Online data was not collected this run*'
+            $r[0].Text | Should -Not -BeLike '*NOTE: Exchange Online mailbox data is not available for this account*'
         }
 
         It 'Stays unchanged when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
@@ -18634,7 +18701,7 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Medium'
-            $r[0].Text | Should -Not -BeLike '*NOTE: Exchange Online data was not collected this run*'
+            $r[0].Text | Should -Not -BeLike '*NOTE: Exchange Online mailbox data is not available for this account*'
         }
     }
 }
@@ -23767,7 +23834,18 @@ Describe 'PR-4 final-review guard -- no rendered string claims "Exchange Online 
     # exact parenthetical form used in rendered rec text.
     It 'No scenario file carries the "(Exchange Online was not connected)" parenthetical' {
         $hits = Select-String -Path (Join-Path $PSScriptRoot '..\scenarios\*.ps1') -Pattern '\(Exchange Online was not connected\)' -SimpleMatch:$false
-        @($hits | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) | Should -BeNullOrEmpty -Because 'use the cause-neutral "(Exchange Online data was not collected this run)" -- the not-connected claim is false on a connected-but-empty-sweep run'
+        @($hits | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) | Should -BeNullOrEmpty -Because 'use the cause-neutral "(Exchange Online mailbox data is not available for this account)" -- the not-connected claim is false on a connected-but-empty-sweep run'
+    }
+
+    # Second generation of the same class (2026-07-26). Once Test-ExoDataVerified gained the
+    # PER-USER gate, "Exchange Online data was not collected" became false in its own right:
+    # on a hybrid tenant EXO connects and the sweep returns data for hundreds of mailboxes --
+    # just not the on-premises ones. Blaming collection sends the reader to check a fetch that
+    # worked. The surviving wording names the observable fact instead: data is not available
+    # FOR THIS ACCOUNT, true whichever cause applies.
+    It 'No scenario file claims Exchange Online data "was not collected" as the unverified cause' {
+        $hits = Select-String -Path (Join-Path $PSScriptRoot '..\scenarios\*.ps1') -Pattern 'Exchange Online data was not collected' -SimpleMatch:$false
+        @($hits | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) | Should -BeNullOrEmpty -Because 'use the cause-neutral "Exchange Online mailbox data is not available for this account" -- a hybrid tenant DID collect, just not for this mailbox'
     }
 }
 
@@ -24974,7 +25052,7 @@ Describe 'Fix wave 2 -- callout notes render as one self-contained callout (dang
             $idx | Should -BeGreaterThan -1
             $noteFragment = $r[0].Text.Substring($idx)
             $noteFragment | Should -Not -Match $script:fw2SplitRe
-            $noteFragment | Should -Match 'Exchange Online data was not collected this run'
+            $noteFragment | Should -Match 'Exchange Online mailbox data is not available for this account'
             $noteFragment | Should -Match 'the correct downgrade target is Exchange Online Plan 2 instead'
             $noteFragment | Should -Match 'rather than'
             $noteFragment | Should -Match 'verify before acting'
@@ -25049,7 +25127,7 @@ Describe 'Fix wave 2 -- callout notes render as one self-contained callout (dang
             $m.Success | Should -BeTrue -Because 'the exoUnverifiedNote must be present and end at its own natural boundary'
             $noteFragment = $m.Groups[1].Value
             $noteFragment | Should -Not -Match $script:fw2SplitRe
-            $noteFragment | Should -Match 'litigation hold and archive status could not be verified for this mailbox'
+            $noteFragment | Should -Match 'litigation hold and archive status could not be verified'
             $noteFragment | Should -Match 'confirm neither applies before removing the license'
             $rec.Confidence | Should -Be 'Review'
             $rec.Tier | Should -Be 2

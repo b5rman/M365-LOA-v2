@@ -90,7 +90,7 @@
         # never connected, and the Kiosk alt below would offer a target that a real hold/archive
         # would rule out. HasArchiveMailbox (the other half of $hasAnyArchive) is NOT EXO-sourced
         # (mailbox usage report), so it stays reliable either way.
-        $exoDataVerified130 = Test-ExoDataVerified -Tenant $tenant
+        $exoDataVerified130 = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
 
         # Exchange Kiosk supports POP but not IMAP, has NO archive support at all (bounded or
         # unbounded) and no hold support, and a 2 GB cap. A mailbox size that could not be
@@ -122,7 +122,7 @@
             # completely unknown -- zero Savings and keep the euro figure in prose only as a
             # conditional, matching 120-ExoRightSizing's RC2 fix for the identical gap.
             if (-not $exoDataVerified130) {
-                $exoCaveat = " Litigation hold and auto-expanding archive state could not be verified this run (Exchange Online data was not collected this run) -- confirm neither applies before downgrading."
+                $exoCaveat = " Litigation hold and auto-expanding archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading."
                 $savingsNote = if ($lsaSavings -gt 0) { " If clear, would free approximately $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { "" }
                 $lsaSavings = 0
             } else {

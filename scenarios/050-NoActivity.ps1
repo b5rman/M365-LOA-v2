@@ -83,7 +83,7 @@
         # branch and the flat-removal branch below can read it -- Test-ExoDataVerified is
         # a cheap, side-effect-free lookup, so a single computation up front avoids
         # evaluating it twice while keeping both consumers in sync.
-        $exoDataVerified050 = Test-ExoDataVerified -Tenant $tenant
+        $exoDataVerified050 = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
@@ -267,7 +267,7 @@
                     # so this note only ever carries the unverified-EXO half of the pattern.
                     # Behavioral divergence, not a wording-only difference -- stays local.
                     $holdUnverifiedNote = if (-not $exoDataVerified050) {
-                        " Litigation hold status could not be verified this run (Exchange Online data was not collected this run) -- confirm the mailbox is not on hold before downgrading."
+                        " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm the mailbox is not on hold before downgrading."
                     } else { "" }
                     if ($netSave -gt 0) {
                         if ($exoDataVerified050) {
@@ -387,7 +387,7 @@
                 # a >10 GB mailbox or >50 GB OneDrive, so real mailbox/OD evidence always exists.
                 $coldNoteEligible = (-not $exoDataVerified050 -and (Test-HasMailboxEvidence -Ctx $ctx))
                 $coldNoteSuffix = if ($coldNoteEligible) {
-                    " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account -- confirm no hold applies before removing the license."
+                    " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before removing the license."
                 } else { "" }
                 $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license.$coldNoteSuffix"
                 $rec2.Confidence = if ($coldNoteEligible) { 'Review' } else { 'High' }

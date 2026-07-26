@@ -180,7 +180,7 @@
         # -SkipEXO run, so both gates above pass as if the hold/archive risk had been
         # confirmed clear even when it was never checked. "and no archive is in use" is
         # likewise only a confirmed fact when EXO was actually connected.
-        $exoDataVerified255 = Test-ExoDataVerified -Tenant $tenant
+        $exoDataVerified255 = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
 
         # Task C8 (2026-07-25) / fix wave 1 (2026-07-25): a co-held Microsoft 365 Copilot
         # seat is disclosed on the PRICED branch only (the unverified-EXO fallback below
@@ -215,7 +215,7 @@
             $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use.$e1ActNote Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2')).$copilotNote255"
             $rec.Savings = $netAnnualSave
         } else {
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online data was not collected this run) -- confirm neither applies before downgrading. If clear, Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
             $rec.Savings = 0
         }
         $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not $exoDataVerified255) { 'Review' } else { 'Medium' }

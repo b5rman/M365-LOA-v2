@@ -97,9 +97,9 @@
                 #   2. ctx.IsLitigationHold true (confirmed positive) -- CAUTION wording,
                 #      Savings zeros.
                 #   3. Neither -- today's clean-case behavior, byte-identical.
-                $exoVerified = Test-ExoDataVerified -Tenant $tenant
+                $exoVerified = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
                 if (-not $exoVerified) {
-                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and no archive has been provisioned. Exchange Online data was not collected during this run, so litigation or in-place hold status could not be verified for this mailbox -- if no hold applies, removing the add-on would free approximately $([char]0x20AC)$($eoaCost.ToString('N2'))/yr. Confirm hold status before treating this as reclaimable."
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and no archive has been provisioned. Exchange Online mailbox data is not available for this account, so litigation or in-place hold status could not be verified -- if no hold applies, removing the add-on would free approximately $([char]0x20AC)$($eoaCost.ToString('N2'))/yr. Confirm hold status before treating this as reclaimable."
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                 } elseif ($ctx.IsLitigationHold) {
                     # Self-review correction: removing this add-on does NOT cleanly lift the
