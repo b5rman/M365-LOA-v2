@@ -141,13 +141,13 @@
                     # are EXO-sourced and silently read "clear" on a -SkipEXO run, so the outer gate
                     # above passes as if the hold/archive risk had been confirmed clear even when it
                     # was never checked. Hedge instead of asserting the E1 fit as confirmed.
-                    $exoDataVerified190 = Test-ExoDataVerified -Tenant $tenant
+                    $exoDataVerified190 = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
                     if ($exoDataVerified190) {
                         $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days). Mailbox ($($ctx.MailboxSizeMB) MB) is under Office 365 E1's 50 GB limit. A downgrade to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) may be worth considering.$mdoNote Potential savings: $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
                         $rec.Savings = $o365E3Save
                         $rec.Confidence = if ($o365MdoAddon -gt 0) { 'Review' } else { 'Medium' }
                     } else {
-                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days). Mailbox ($($ctx.MailboxSizeMB) MB) is under Office 365 E1's 50 GB limit. Litigation hold and archive state could not be verified this run (Exchange Online data was not collected this run) -- confirm neither applies before downgrading.$mdoNote If clear, Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
+                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days). Mailbox ($($ctx.MailboxSizeMB) MB) is under Office 365 E1's 50 GB limit. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading.$mdoNote If clear, Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
                         $rec.Savings = 0
                         $rec.Confidence = 'Review'
                     }
