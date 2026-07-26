@@ -3335,3 +3335,92 @@ Describe 'Test-IdentityOnlyLicenseStack (Task C10, PR C item 29 -- extracted fro
         (Test-IdentityOnlyLicenseStack -SkuList @() -FreeSkuSet ([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase))) | Should -BeFalse
     }
 }
+
+Describe 'Get-MdoDependencyFinding' {
+    # These two helpers exist to stop the E3->E1 cards asking the reader to establish a fact
+    # the audit already collected. The property under test is therefore not just wording: it
+    # is that a POSITIVE claim is only ever made when the underlying signal was actually
+    # collected, and that no claim is ever quantified with a number the data did not supply.
+    # Pester 5: a Describe-scope variable is NOT visible inside It blocks -- it must go
+    # through BeforeAll with $script: scope, or every It binds $null and the whole
+    # Describe fails on parameter binding rather than on the property under test.
+    BeforeAll { $script:verified = @{ ExoConnected = $true; ExoDataPopulated = $true } }
+
+    It 'States the confirmed scope, naming the policies, when the user IS in non-built-in MDO scope' {
+        $ctx = [PSCustomObject]@{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'SafeLinks-Custom; AntiPhish-Strict' }
+        $t = Get-MdoDependencyFinding -Ctx $ctx -Tenant $script:verified
+        $t | Should -Match 'dependency is confirmed, not assumed'
+        $t | Should -Match 'in scope of 2 Defender for Office 365 policies'
+        $t | Should -Match 'SafeLinks-Custom, AntiPhish-Strict'
+        $t | Should -Not -Match 'Review whether'
+    }
+
+    It 'Excludes BuiltInProtection from the policy count (Microsoft''s free preset creates no licensing dependency)' {
+        $ctx = [PSCustomObject]@{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'SafeLinks-Custom; BuiltInProtection' }
+        $t = Get-MdoDependencyFinding -Ctx $ctx -Tenant $script:verified
+        $t | Should -Match 'in scope of 1 Defender for Office 365 policy\b'
+        $t | Should -Not -Match 'BuiltInProtection'
+    }
+
+    It 'Never prints a fabricated zero count when the flag is set but no policy is nameable' {
+        # Asserting a confirmation while showing zero evidence for it is the exact failure
+        # this change exists to remove, so the count is dropped rather than printed as 0.
+        $ctx = [PSCustomObject]@{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'BuiltInProtection' }
+        $t = Get-MdoDependencyFinding -Ctx $ctx -Tenant $script:verified
+        $t | Should -Match 'is in Defender for Office 365 scope'
+        $t | Should -Not -Match 'in scope of 0'
+        $t | Should -Not -Match '\b0 Defender'
+    }
+
+    It 'States that no policy was found -- and that E1 keeps the built-in mailbox protection -- when not in scope' {
+        $ctx = [PSCustomObject]@{ MdoCoverageNonBuiltIn = $false; MdoPolicyCoverage = 'BuiltInProtection' }
+        $t = Get-MdoDependencyFinding -Ctx $ctx -Tenant $script:verified
+        $t | Should -Match 'no Defender for Office 365 dependency was detected'
+        # Without this half the reader is left assuming email protection disappears on E1.
+        $t | Should -Match 'built-in mailbox protection'
+        $t | Should -Not -Match 'Review whether'
+    }
+
+    It 'Keeps the ask and names the cause when EXO was not collected (a false flag is indistinguishable from not-covered)' {
+        $ctx = [PSCustomObject]@{ MdoCoverageNonBuiltIn = $false; MdoPolicyCoverage = '' }
+        $t = Get-MdoDependencyFinding -Ctx $ctx -Tenant @{ ExoConnected = $false }
+        $t | Should -Match 'Exchange Online data was not collected this run'
+        $t | Should -Match 'review whether'
+        # Must NOT claim a negative finding it cannot support.
+        $t | Should -Not -Match 'no Defender for Office 365 dependency was detected'
+    }
+}
+
+Describe 'Get-IntuneDependencyFinding' {
+    It 'Names the blocker, with agreement, when enrolled devices exist (Office 365 E1 has no Intune)' {
+        $many = Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 3 }) -Tenant @{ ManagedDevicesLoaded = $true }
+        $many | Should -Match '3 Intune-enrolled devices were found'
+        $many | Should -Match 'Office 365 E1 includes no Intune'
+        $one = Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 1 }) -Tenant @{ ManagedDevicesLoaded = $true }
+        $one | Should -Match '1 Intune-enrolled device was found'
+        $one | Should -Not -Match 'device were found'
+    }
+
+    It 'States the negative finding when no devices are enrolled' {
+        $t = Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 0 }) -Tenant @{ ManagedDevicesLoaded = $true }
+        $t | Should -Match 'No Intune-enrolled devices were found'
+        $t | Should -Not -Match 'review whether'
+    }
+
+    It 'Keeps the ask when the device inventory failed to collect (0 for everyone is indistinguishable from none)' {
+        $t = Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 0 }) -Tenant @{ ManagedDevicesLoaded = $false }
+        $t | Should -Match 'could not be collected this run'
+        $t | Should -Match 'review whether'
+        $t | Should -Not -Match 'No Intune-enrolled devices were found'
+    }
+
+    It 'Treats an absent ManagedDevicesLoaded key as loaded (back-compat with pre-flag fixtures)' {
+        $t = Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 2 }) -Tenant @{}
+        $t | Should -Match '2 Intune-enrolled devices were found'
+    }
+
+    It 'Handles a null device count without throwing' {
+        { Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = $null }) -Tenant @{ ManagedDevicesLoaded = $true } } | Should -Not -Throw
+        (Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = $null }) -Tenant @{ ManagedDevicesLoaded = $true }) | Should -Match 'No Intune-enrolled devices were found'
+    }
+}

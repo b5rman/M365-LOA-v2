@@ -86,10 +86,40 @@
             $addMdo = [bool]$ctx.MdoCoverageNonBuiltIn
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $addCa -AddMdoLeg $addMdo
             $compAddon = $netInfo.MonthlyAddon; $depParts = $netInfo.DepParts
+            # Option 1 (2026-07-26): this branch asked the reader to "Verify no Conditional
+            # Access, Intune, MDO, or AIP dependency exists" -- but three of those four are
+            # signals the audit holds. CA is $addCa (ctx.CaPolicies), MDO is $addMdo
+            # (ctx.MdoCoverageNonBuiltIn) and both were just used to compute the netting;
+            # Intune is ctx.ManagedDeviceCount, which this file did not read at all. Only
+            # AIP is genuinely unmeasurable -- there is no per-user label-usage signal in any
+            # report this tool collects -- so it is the only item left as an ask, and it now
+            # says WHY rather than implying the reader should have expected an answer.
+            $intuneFinding = Get-IntuneDependencyFinding -Ctx $ctx -Tenant $tenant
+            $aipAsk = " Microsoft Purview Information Protection (AIP) label usage is not visible to any report this tool collects, so review that dependency separately before downgrading."
+            # Build the CA/MDO clause from the FLAGS, never from $compAddon: a priced-at-zero
+            # add-on makes MonthlyAddon 0 even when the dependency flag is true, so keying the
+            # wording off the money would assert "nothing found" over a real dependency. The
+            # CA claim is additionally gated on CaDataLoaded -- a failed CA fetch empties
+            # ctx.CaPolicies for EVERY user, indistinguishable from genuinely-unscoped
+            # (200-EntraP2Downgrade hedges on the same flag, same reason).
+            $caLoaded255 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+            $negParts = [System.Collections.Generic.List[string]]::new()
+            if (-not $addCa -and $caLoaded255) { [void]$negParts.Add('no Conditional Access policy scope') }
+            if (-not $addMdo) { [void]$negParts.Add('no Defender for Office 365 policy scope') }
+            $caUnknownNote = if (-not $caLoaded255) { " Conditional Access policies could not be collected this run, so CA dependency could not be checked." } else { "" }
+            $negVerb = if ($negParts.Count -gt 1) { 'were' } else { 'was' }
+            # Capitalise the leading word. Both dashboards split assessment prose into bullets
+            # on (?<=[.!?])\s+(?=[A-Z0-9]) -- a sentence beginning lowercase ("no Conditional
+            # Access policy scope ...") does not match, so it would be glued onto the previous
+            # bullet instead of rendering as its own (the PR #107 sentence-boundary class).
+            $negFinding = if ($negParts.Count -gt 0) {
+                $negJoined = ($negParts -join ' and ')
+                " $($negJoined.Substring(0,1).ToUpperInvariant())$($negJoined.Substring(1)) $negVerb found for this account."
+            } else { "" }
             if ($compAddon -gt 0) {
-                $complianceNote = " Note: $e3Name also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below. Verify no other Intune/AIP dependency exists before downgrading."
+                $complianceNote = " Note: $e3Name also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$intuneFinding$caUnknownNote$aipAsk"
             } else {
-                $complianceNote = " Note: $e3Name also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. Verify no Conditional Access, Intune, MDO, or AIP dependency exists before downgrading."
+                $complianceNote = " Note: $e3Name also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1.$negFinding$intuneFinding$caUnknownNote$aipAsk"
             }
         } elseif ($userE3 -eq 'ENTERPRISEPACK' -and $ctx.MdoCoverageNonBuiltIn) {
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg $true

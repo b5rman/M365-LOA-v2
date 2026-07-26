@@ -549,6 +549,55 @@ function Get-MdoDependencyFinding {
     return " No Safe Links, Safe Attachments or anti-phishing policy was found targeting this account, so no Defender for Office 365 dependency was detected. Office 365 E1 keeps the built-in mailbox protection (anti-spam, anti-malware, spoof protection) that comes with every Exchange Online plan."
 }
 
+function Get-IntuneDependencyFinding {
+    <#
+    .SYNOPSIS
+        States what the audit DETERMINED about a user's Intune device-management dependency
+        on an M365 E3 -> Office 365 E1 downgrade, instead of asking the reader to find out.
+    .DESCRIPTION
+        Twin of Get-MdoDependencyFinding, same three-state shape and the same reason for
+        existing: 255-E3ToE1Downgrade and 190-Arbitrage closed with "Verify no ... Intune ...
+        dependency exists before downgrading" while containing ZERO references to
+        ctx.ManagedDevice* -- a signal six other scenarios already read. Office 365 E1
+        includes no Intune at all, so enrolled devices are a genuine blocker the audit can
+        detect rather than delegate.
+
+        Gated on tenant.ManagedDevicesLoaded, NOT on EXO: the device inventory comes from
+        Graph (EntraCollection), and on a failed fetch ManagedDeviceCount is 0 for EVERY
+        user -- indistinguishable from genuinely-no-devices. 260-BizPremiumSecurityWaste
+        already treats that flag as load-bearing (it suppresses itself entirely when the
+        fetch failed), so the precedent for not trusting a 0 here is established.
+
+        Deliberately does NOT zero savings or demote confidence -- the caller owns that. An
+        enrolled-device blocker is usually resolvable (a standalone Intune P1 costs far less
+        than a typical E3->E1 delta), so silently zeroing the finding would hide a real
+        saving; naming the blocker lets the reader price it.
+    .PARAMETER Ctx
+        The [UserContext] -- reads ManagedDeviceCount.
+    .PARAMETER Tenant
+        TenantContext -- reads ManagedDevicesLoaded (absent key reads as loaded, for
+        back-compat with fixtures predating the flag).
+    .OUTPUTS
+        [string] a single sentence (leading space) to append to the compliance note.
+    #>
+    param(
+        [Parameter(Mandatory)]$Ctx,
+        [Parameter(Mandatory)][hashtable]$Tenant
+    )
+    $loaded = if ($Tenant.ContainsKey('ManagedDevicesLoaded')) { [bool]$Tenant.ManagedDevicesLoaded } else { $true }
+    if (-not $loaded) {
+        return " The Intune device inventory could not be collected this run, so device-management dependency could not be checked -- review whether this account manages devices through Intune before downgrading."
+    }
+    $count = 0
+    if ($null -ne $Ctx.ManagedDeviceCount) { [void][int]::TryParse("$($Ctx.ManagedDeviceCount)", [ref]$count) }
+    if ($count -gt 0) {
+        $dev  = if ($count -eq 1) { 'device' } else { 'devices' }
+        $verb = if ($count -eq 1) { 'was' } else { 'were' }
+        return " Office 365 E1 includes no Intune: $count Intune-enrolled $dev $verb found for this account, so device management would need to be replaced (for example a standalone Intune Plan 1) before this downgrade."
+    }
+    return " No Intune-enrolled devices were found for this account, so no device-management dependency was detected."
+}
+
 function Get-StandaloneEntraP1Note {
     <#
     .SYNOPSIS
@@ -2831,6 +2880,7 @@ Export-ModuleMember -Function @(
     'Get-StandaloneAppsSkus',
     'Get-WindowsStandaloneSkus',
     'Get-IntuneStandaloneSkus',
+    'Get-IntuneDependencyFinding',
     'Get-MdoDependencyFinding',
     'Get-StandaloneEntraP1Note',
     'Get-CopilotCoHeldNote',

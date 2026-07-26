@@ -26343,3 +26343,43 @@ Describe 'Task C7 -- 271-NeverActivated resolved-name closing, price guard, prio
         }
     }
 }
+
+Describe '255-E3ToE1Downgrade -- dependency findings replace the reader-side ask (Option 1)' {
+    # Every clause here must be asserted ONLY when the underlying signal was collected. The
+    # sweep that produced this change found the card asking the reader to verify Conditional
+    # Access, Intune and MDO dependencies -- three signals the audit already holds -- while
+    # leaving AIP (genuinely unmeasurable) in the same undifferentiated list.
+    It 'The negative-finding sentence starts with a capital so the dashboards split it into its own bullet' {
+        # Both dashboards split on (?<=[.!?])\s+(?=[A-Z0-9]); a lowercase-initial sentence is
+        # silently glued onto the previous bullet (the PR #107 sentence-boundary class).
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
+        $src | Should -Match 'ToUpperInvariant'
+        $src | Should -Not -Match '\$\(\(\$negParts -join '' and ''\)\) \$negVerb'
+    }
+
+    It 'Sources the CA claim from the flag, never from the netted amount, and gates it on CaDataLoaded' {
+        # $compAddon can be 0 while a dependency flag is TRUE (an unpriced add-on leg), so
+        # keying the wording off the money would assert "nothing found" over a real
+        # dependency. A failed CA fetch empties ctx.CaPolicies for every user, so the negative
+        # CA claim additionally requires CaDataLoaded.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
+        $src | Should -Match 'if \(-not \$addCa -and \$caLoaded255\)'
+        $src | Should -Match 'CaDataLoaded'
+        $src | Should -Match 'Conditional Access policies could not be collected this run'
+    }
+
+    It 'Leaves AIP as the only reader-side ask, and says why it cannot be determined' {
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
+        $src | Should -Match 'label usage is not visible to any report this tool collects'
+        # The old undifferentiated ask must be gone: it lumped three knowable signals in with AIP.
+        $src | Should -Not -Match 'Verify no Conditional Access, Intune, MDO, or AIP dependency'
+        $src | Should -Not -Match 'Verify no other Intune/AIP dependency'
+    }
+
+    It 'Consults the Intune device signal it used to ask the reader about' {
+        # Before this change 255 contained ZERO references to ManagedDevice* while asking the
+        # reader to verify an Intune dependency -- Office 365 E1 includes no Intune at all.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
+        $src | Should -Match 'Get-IntuneDependencyFinding'
+    }
+}
