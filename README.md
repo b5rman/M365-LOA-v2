@@ -698,6 +698,13 @@ actually produces it, rather than borrowed from a co-fired finding on the same u
   shows roughly 86/yr, its own genuinely-earned share, rather than the unfiltered total
   of every row sharing that category). The Dormant tab also no longer lists users who
   are workload-active despite carrying a stale sign-in record.
+- **A category still gets credit for money its own finding earned.** Deciding whether a
+  row's savings belong to its category is now based on the finding that actually won the
+  row, not simply the first finding listed on it. A newly-provisioned account still inside
+  its onboarding grace window, for example, can also carry a genuine licensing finding --
+  and that finding's savings now appear under its own category instead of being withheld.
+  The dashboard, its tile detail view and the workbook all apply the identical rule, so the
+  three can never disagree about which category owns a figure.
 - **Plain-text summary reconciles exactly.** A new "Other savings" line accounts for
   the remainder so the visible lines always sum to the headline figure, and the
   add-on shelfware row now names Audio Conferencing specifically instead of a
