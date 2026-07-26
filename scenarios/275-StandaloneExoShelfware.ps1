@@ -114,12 +114,12 @@
         # zero-email-activity premise is Graph-measured and independent of EXO, so the savings
         # stay booked -- but demote to Review and disclose the gap so the finding is not read as
         # a confirmed-clear hold/archive check.
-        $exoVerified = Test-ExoDataVerified -Tenant $tenant
+        $exoVerified = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
         $exoUnverifiedNote = ""
         if (-not $exoVerified) {
             $tier = 2
             $confidence = 'Review'
-            $exoUnverifiedNote = " -- NOTE: Exchange Online data was not collected during this run, so litigation hold and archive status could not be verified for this mailbox -- confirm neither applies before removing the license."
+            $exoUnverifiedNote = " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- confirm neither applies before removing the license."
         }
 
         # DR-002 compound: an active archive requires the license (or Exchange Online Plan 2) to

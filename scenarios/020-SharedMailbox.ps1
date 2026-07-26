@@ -157,7 +157,12 @@
         # -SkipEXO the hold/archive fields silently read clear, and the MDO half must not
         # claim "no scope" when coverage exists (guard can pass via the shared-domain
         # heuristic) or when MDO coverage was not checked at all.
-        $smExoVerified = Test-ExoDataVerified -Tenant $tenant
+        # -Ctx (2026-07-26 per-user depth gate): a structural no-op HERE -- this branch is
+        # only reachable for a shared mailbox, and ctx.IsSharedMailbox derives from
+        # MailboxType, so the account is always one the EXO sweep returned. Passed anyway so
+        # every call site carries the same contract and a future non-shared branch cannot
+        # silently inherit the tenant-wide check.
+        $smExoVerified = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
         # cubic r1: an empty ArchiveStatus means "not verified" (see $archiveWarning
         # above) -- the archive claim must not contradict that warning on the same card.
         $smArchiveKnown = [bool]$ctx.ArchiveStatus

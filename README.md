@@ -616,7 +616,38 @@ App registration\
 
 ## Version
 
-Current: **v0.9.85**
+Current: **v0.9.86**
+
+### v0.9.86 -- Hold checks are reported per mailbox, so hybrid tenants stop reading as "checked and clear"
+
+Assessments that advise removing a licence tell you whether a litigation hold stands in the
+way. On a tenant whose mailboxes are mostly on-premises, most of those accounts were never
+returned by the Exchange Online lookup at all -- and the report was presenting that silence
+as a completed check.
+
+- **What was wrong.** The audit decided "was Exchange Online data collected?" once for the
+  whole tenant, as a simple did-anything-come-back test. A hybrid tenant answers yes -- data
+  came back for the cloud mailboxes -- so every account was treated as verified, including
+  the on-premises ones Exchange Online had never been asked about. Those accounts default to
+  "no hold", which then read as a confirmed clean check. On the run that surfaced this, 70 of
+  77 disabled-account cards stated *"no litigation hold detected"* for mailboxes the audit had
+  never seen.
+- **What changed.** The check is now made per account: an assessment only claims the hold was
+  checked when that specific mailbox was actually returned. Where it was not, the card says
+  the mailbox data is not available for that account and asks you to confirm before acting.
+  Accounts with no mailbox at all -- identity-only licences, for instance -- stay silent
+  rather than collecting a caveat about a mailbox that does not exist, and accounts that
+  genuinely were checked keep full confidence.
+- **No savings figures change.** This affects what the report claims to have verified, not
+  what it estimates: every euro stays booked exactly as before. The affected cards move to
+  "Review" and gain a line naming what could not be confirmed.
+- **The wording no longer blames collection.** Cards used to say Exchange Online data "was not
+  collected this run", which is simply untrue on a hybrid tenant where it was collected for
+  hundreds of other mailboxes -- and it sent readers to investigate a fetch that had worked.
+  They now name the observable fact instead: the mailbox data is not available for that
+  account, which holds whichever cause applies.
+
+
 
 ### v0.9.85 -- The workbook no longer loses three sheets when an audit is re-run in the same window
 

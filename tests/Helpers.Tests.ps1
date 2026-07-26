@@ -1230,6 +1230,99 @@ Describe 'Test-ExoDataVerified (RC2 -- shared EXO-connection-state check)' {
     It 'Returns $false when ExoConnected is $false regardless of ExoDataPopulated' {
         Test-ExoDataVerified -Tenant @{ ExoConnected = $false; ExoDataPopulated = $true } | Should -BeFalse
     }
+
+    <#
+    PER-USER DEPTH (Bruno decision 2026-07-26, from the SOA People hybrid run).
+    ExoDataPopulated is a bare `LkpMailboxType.Count -gt 0` emptiness test, so a hybrid
+    tenant whose sweep returned 69 mailboxes against 1,057 paying users was stamped
+    "verified" for EVERY user -- including the 988 with no mailbox record at all, whose
+    IsLitigationHold is a ContainsKey default of $false (UserContext.psm1:341), not an
+    observation. 150 removal-class findings worth EUR 16,086.84 rested on that default.
+
+    The tenant-level bool cannot express "non-empty but 6.5% covered", so the real gate is
+    per user: this user had no mailbox record, AND we had reason to expect one. The second
+    half reuses Test-HasMailboxEvidence so an identity-only account (no mailbox to hold
+    anything) stays silent instead of collecting a meaningless caveat.
+    #>
+    It 'Returns $false for an Exchange-entitled user with NO mailbox record, even on a populated tenant' {
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD') }
+        Test-ExoDataVerified -Tenant $tenant -Ctx $ctx | Should -BeFalse
+    }
+    It 'Returns $false for a user with mailbox USAGE evidence but no mailbox record' {
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ MailboxType = ''; EmailTotal = 42 }
+        Test-ExoDataVerified -Tenant $tenant -Ctx $ctx | Should -BeFalse
+    }
+    It 'Returns $true for a user who DOES have a mailbox record (genuinely swept)' {
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ MailboxType = 'UserMailbox'; EffectiveSkuSet = @('EXCHANGE_S_STANDARD') }
+        Test-ExoDataVerified -Tenant $tenant -Ctx $ctx | Should -BeTrue
+    }
+    It 'Returns $true for an identity-only user with no mailbox record and no mailbox evidence (nothing to verify)' {
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ MailboxType = ''; EffectiveSkuSet = @('AAD_PREMIUM') }
+        Test-ExoDataVerified -Tenant $tenant -Ctx $ctx | Should -BeTrue
+    }
+    It 'Still returns $false on a disconnected tenant regardless of the user having a mailbox record' {
+        $tenant = @{ ExoConnected = $false; ExoDataPopulated = $true }
+        $ctx    = @{ MailboxType = 'UserMailbox' }
+        Test-ExoDataVerified -Tenant $tenant -Ctx $ctx | Should -BeFalse
+    }
+    It 'Is unchanged when -Ctx is omitted (every pre-existing call site and fixture)' {
+        Test-ExoDataVerified -Tenant @{ ExoConnected = $true;  ExoDataPopulated = $true }  | Should -BeTrue
+        Test-ExoDataVerified -Tenant @{ ExoConnected = $true;  ExoDataPopulated = $false } | Should -BeFalse
+        Test-ExoDataVerified -Tenant @{ ExoConnected = $true }                             | Should -BeTrue
+        Test-ExoDataVerified -Tenant @{ ExoConnected = $false }                            | Should -BeFalse
+        Test-ExoDataVerified -Tenant $null                                                 | Should -BeTrue
+    }
+    It 'Treats a whitespace-only MailboxType as no record' {
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ MailboxType = '   '; EffectiveSkuSet = @('EXCHANGE_S_STANDARD') }
+        Test-ExoDataVerified -Tenant $tenant -Ctx $ctx | Should -BeFalse
+    }
+}
+
+Describe 'Get-HoldDisclosure honours the per-user EXO depth gate (hybrid-tenant blind spot)' {
+    <#
+    The precise check was sitting behind the imprecise one: Get-HoldDisclosure already gates
+    its unverified state on Test-HasMailboxEvidence, which WOULD have caught these accounts
+    (132 of the 150 hold Office 365 E1 or Business Standard) -- but that state was
+    unreachable, because the tenant-level Test-ExoDataVerified had already returned $true.
+    #>
+    It 'Fires the unverified NOTE for an Exchange-entitled user with no mailbox record on a populated tenant' {
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD') }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $result.Demote | Should -BeTrue
+        $result.Suffix | Should -BeLike '*could not be verified*'
+    }
+    It 'Does NOT claim Exchange Online went uncollected when it was collected but missed this mailbox' {
+        # False-provenance class (cubic PR #108 P1 / PR #102's cause-neutral sweep): on a
+        # hybrid tenant EXO IS connected and the sweep DOES return data -- just not for the
+        # on-premises mailboxes. A note blaming "Exchange Online data was not collected this
+        # run" is simply untrue there, and points the reader at the wrong thing to go fix.
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD') }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $result.Suffix | Should -Not -BeLike '*was not collected*'
+        $result.Suffix | Should -Not -BeLike '*was not connected*'
+        $result.Suffix | Should -BeLike '*not available for this account*'
+    }
+    It 'Stays silent for an identity-only user with no mailbox record (no hold question to ask)' {
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('AAD_PREMIUM') }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $result.Demote | Should -BeFalse
+        $result.Suffix | Should -Be ''
+    }
+    It 'Still reports a CONFIRMED hold as confirmed, not as unverified, when the user was swept' {
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ IsLitigationHold = $true; MailboxType = 'UserMailbox' }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $result.Demote | Should -BeTrue
+        $result.Suffix | Should -BeLike '*CAUTION*litigation hold*'
+    }
 }
 
 Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for Tier-1 hold safety disclosure)' {
@@ -1264,7 +1357,7 @@ Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for T
         $tenant = @{ ExoConnected = $false }
         $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
         $result.Suffix | Should -BeLike '*NOTE*'
-        $result.Suffix | Should -BeLike '*Exchange Online data was not collected*'
+        $result.Suffix | Should -BeLike '*Exchange Online mailbox data is not available for this account*'
         $result.Suffix | Should -Not -BeLike '*CAUTION*'
         $result.Demote | Should -BeTrue
     }
@@ -1365,12 +1458,14 @@ Describe 'Get-HoldDisclosure (deep-review Task 3 -- single source of truth for T
             $suffix = (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix
             $suffix | Should -Not -Match '[.!?]\s+[A-Z0-9]'
         }
-        It 'The unverified-EXO NOTE suffix keeps every fact: not collected, litigation hold status, confirm no hold applies' {
+        It 'The unverified-EXO NOTE suffix keeps every fact: data unavailable, litigation hold status, confirm no hold applies' {
             $ctx = @{ IsLitigationHold = $false; MailboxSizeMB = 500 }
             $tenant = @{ ExoConnected = $false }
             $suffix = (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix
-            $suffix | Should -Match 'Exchange Online data was not collected during this run'
-            $suffix | Should -Match 'litigation hold status could not be verified for this account'
+            $suffix | Should -Match 'Exchange Online mailbox data is not available for this account'
+            # "for this account" moved to the opening clause when the wording went
+            # cause-neutral -- repeating it on the hold clause read as a stutter.
+            $suffix | Should -Match 'litigation hold status could not be verified'
             $suffix | Should -Match 'confirm no hold applies before removing the license'
         }
     }
@@ -3384,6 +3479,13 @@ Describe 'Get-MdoDependencyFinding' {
     It 'Keeps the ask and names the cause when EXO was not collected (a false flag is indistinguishable from not-covered)' {
         $ctx = [PSCustomObject]@{ MdoCoverageNonBuiltIn = $false; MdoPolicyCoverage = '' }
         $t = Get-MdoDependencyFinding -Ctx $ctx -Tenant @{ ExoConnected = $false }
+        # Deliberately NOT rebaselined to the cause-neutral wording the scenario cards now use:
+        # this helper's gate is still tenant-only (no -Ctx), so it fires only when EXO was
+        # genuinely not connected or the sweep came back globally empty -- "was not collected"
+        # is accurate for both. Whether Defender policy scope degrades per user on a hybrid
+        # tenant (tenant-wide MDO rules seed from swept mailboxes, but a domain-scope fallback
+        # can still cover a non-swept account) is unverified, so the per-user gate was NOT
+        # extended here on a guess. Tracked as a follow-up.
         $t | Should -Match 'Exchange Online data was not collected this run'
         $t | Should -Match 'review whether'
         # Must NOT claim a negative finding it cannot support.

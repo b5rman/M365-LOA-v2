@@ -148,12 +148,17 @@
             return $results.ToArray()
         }
 
-        # EXO not connected - can't verify hold status
-        $exoConnected = if ($tenant -and $tenant.ContainsKey('ExoConnected')) { $tenant.ExoConnected } else { $true }
-        if (-not $exoConnected) {
+        # Hold status can't be verified -- either Exchange Online was never connected, or it
+        # was and this specific mailbox was absent from the sweep (the hybrid/on-premises
+        # case). This file is where the shared Test-ExoDataVerified idiom originally came
+        # from, but it kept its own inline $tenant.ExoConnected read and so never picked up
+        # the ExoDataPopulated depth check -- nor, until now, the per-user one. Without it the
+        # fall-through branch below asserts "no litigation hold detected" for accounts EXO
+        # never looked at (75 of 77 cards on the run that surfaced this).
+        if (-not (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx)) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
-            $rec.Text       = "Account sign-in is blocked. Cannot check litigation hold status (EXO not connected). Review whether active holds exist before removing the license to avoid data loss.$dataBackupNote"
+            $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so litigation hold status could not be checked. Review whether active holds exist before removing the license to avoid data loss.$dataBackupNote"
             $rec.Confidence = 'Review'
             $rec.Tier       = 1
             $rec.Savings    = $userAnnualCost

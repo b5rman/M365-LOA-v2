@@ -2764,12 +2764,34 @@ function Test-ExoDataVerified {
         also carries ExoDataPopulated ([bool], stamped by the orchestrator from
         LkpMailboxType.Count -gt 0). Same absent-key back-compat idiom as ExoConnected
         itself: a $Tenant without the key (every pre-existing fixture) is unaffected.
+
+        PER-USER DEPTH (optional -Ctx; Bruno decision 2026-07-26, from a hybrid-Exchange
+        run): ExoDataPopulated is a bare emptiness test, so it cannot express "the sweep
+        returned data, but not for THIS user". On a hybrid tenant whose mailboxes are
+        mostly on-premises it returned 69 records against 1,057 paying users and stamped
+        the whole run verified -- while the other 988 carried IsLitigationHold = $false
+        purely as UserContext.psm1:341's ContainsKey default, i.e. never observed. 150
+        removal-class findings rested on that default.
+
+        A coverage RATIO was considered and rejected: the threshold would be arbitrary,
+        and being tenant-wide it would also flip the users who genuinely WERE swept to
+        unverified. The per-user gate is exact -- it demotes only accounts the sweep
+        actually missed, and leaves the measured ones at full confidence.
+
+        Two conditions, both required, so the gate stays conservative in the right
+        direction: this user has no mailbox record (ctx.MailboxType empty -- the same
+        absence that makes the hold/archive fields defaults), AND Test-HasMailboxEvidence
+        says a mailbox was expected. Without the second half an identity-only account
+        (Entra ID P1, no mailbox at all) would collect a hold caveat about a mailbox that
+        does not exist. Omitting -Ctx is byte-identical to the tenant-only behaviour, so
+        every pre-existing call site and fixture is unaffected until it opts in.
     #>
-    param($Tenant)
+    param($Tenant, $Ctx)
     if ($null -eq $Tenant -or -not $Tenant.ContainsKey('ExoConnected')) { return $true }
     if (-not [bool]$Tenant.ExoConnected) { return $false }
-    if (-not $Tenant.ContainsKey('ExoDataPopulated')) { return $true }
-    return [bool]$Tenant.ExoDataPopulated
+    if ($Tenant.ContainsKey('ExoDataPopulated') -and -not [bool]$Tenant.ExoDataPopulated) { return $false }
+    if ($null -ne $Ctx -and -not "$($Ctx.MailboxType)".Trim() -and (Test-HasMailboxEvidence -Ctx $Ctx)) { return $false }
+    return $true
 }
 
 function Test-HasMailboxEvidence {
@@ -2829,10 +2851,16 @@ function Get-HoldDisclosure {
         gap, not a premise gap -- the booked Savings stays, but Confidence demotes to
         'Review' and the text gains a disclosure naming what could not be confirmed.
         Two demoting states, checked in this order:
-          1. Exchange Online was not connected this run (Test-ExoDataVerified false) --
-             the hold question itself is unmeasured, not just unanswered; this wins
-             over whatever IsLitigationHold happens to hold (UserContext defaults it to
-             false/"not blocked" on a -SkipEXO run, which is not a confirmed clean read).
+          1. Exchange Online mailbox data is unavailable for this account
+             (Test-ExoDataVerified false) -- the hold question itself is unmeasured, not
+             just unanswered; this wins over whatever IsLitigationHold happens to hold
+             (UserContext defaults it to false/"not blocked" whenever the lookup has no
+             entry, which is not a confirmed clean read). Since the -Ctx per-user gate
+             (2026-07-26) that covers TWO causes -- EXO never connected, and EXO connected
+             but this mailbox absent from the sweep (the hybrid/on-premises case) -- so the
+             wording is deliberately CAUSE-NEUTRAL. Claiming "Exchange Online data was not
+             collected this run" is plainly false on a hybrid tenant where it was collected
+             for a thousand other mailboxes, and sends the reader to fix the wrong thing.
              Adversarial review item 3 (2026-07-19): this state is now gated on
              Test-HasMailboxEvidence -- evidence-based, so it stays conservative (fires)
              for any account with a real mailbox signal, and silent for an account with
@@ -2844,12 +2872,12 @@ function Get-HoldDisclosure {
         byte-identical).
     #>
     param($Ctx, $Tenant)
-    if (-not (Test-ExoDataVerified -Tenant $Tenant)) {
+    if (-not (Test-ExoDataVerified -Tenant $Tenant -Ctx $Ctx)) {
         if (-not (Test-HasMailboxEvidence -Ctx $Ctx)) {
             return @{ Suffix = ""; Demote = $false }
         }
         return @{
-            Suffix = " -- NOTE: Exchange Online data was not collected during this run, so litigation hold status could not be verified for this account -- confirm no hold applies before removing the license."
+            Suffix = " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before removing the license."
             Demote = $true
         }
     }

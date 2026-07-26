@@ -154,7 +154,7 @@
         # DR-014 (deep-review Task 6): whether Exchange Online was connected this run --
         # gates both the archive/hold routing below and the Plan-2-alternative disclosure
         # appended near the end of this scriptblock.
-        $exoVerified = Test-ExoDataVerified -Tenant $tenant
+        $exoVerified = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
 
         # Archive/hold routing: Plan 1 (EXCHANGESTANDARD) supports neither Litigation Hold
         # nor Exchange Online Archiving, and its mailbox limit is 50 GB -- any of these push
@@ -289,19 +289,19 @@
                 # price-guard convention already used elsewhere in this codebase, e.g.
                 # 275/026/106's unpriced-target branches).
                 if ($plan2Price -le 0) {
-                    $exoUnverifiedNote = " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead; a Plan 2 savings figure is unavailable because it is not in the current price list; verify before acting."
+                    $exoUnverifiedNote = " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead; a Plan 2 savings figure is unavailable because it is not in the current price list; verify before acting."
                 } else {
                     $plan2GrossDelta = $currentPrice - $plan2Price
                     $plan2NetDelta = $plan2GrossDelta - $compAddon
                     $plan2NetAnnualSave = [math]::Max([decimal]0, [math]::Round($plan2NetDelta * 12, 2))
                     $exoUnverifiedNote = if ($plan2NetAnnualSave -gt 0) {
-                        " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2'))); verify before acting."
+                        " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2'))); verify before acting."
                     } else {
-                        " -- NOTE: Exchange Online data was not collected this run, so litigation hold and archive status could not be verified; if either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- verify before acting."
+                        " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified; if either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- verify before acting."
                     }
                 }
             } else {
-                $exoUnverifiedNote = " -- NOTE: Exchange Online data was not collected this run; litigation hold and archive status could not be verified."
+                $exoUnverifiedNote = " -- NOTE: Exchange Online mailbox data is not available for this account; litigation hold and archive status could not be verified."
             }
             $rec.Text += $exoUnverifiedNote
             $rec.Confidence = 'Review'
