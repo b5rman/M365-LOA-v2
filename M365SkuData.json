@@ -969,7 +969,7 @@
       "Xdr": true
     },
     "M365_F1": {
-      "AIPPlan1": false,
+      "AIPPlan1": true,
       "AIPPlan2": false,
       "AudioConf": false,
       "AuditPremium": false,

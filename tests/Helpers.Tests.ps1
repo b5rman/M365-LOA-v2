@@ -3477,3 +3477,44 @@ Describe 'Get-AipDependencyFinding' {
         $t | Should -Not -Match 'No sensitivity labels are configured'
     }
 }
+
+Describe 'SKU capability data -- verified against the licensing matrix' {
+    # Cross-checked D:\M365-LOA-v2\docs\Microsoft-365-Matrix (1).xlsx against
+    # M365SkuData.json's planCapabilities: 163 cells across 10 SKUs and 17 capabilities.
+    # Only the M365 F1 entry disagreed. NOTE the Microsoft naming quirk that makes this easy
+    # to get backwards: SPE_F1 is Microsoft 365 *F3*, and M365_F1 is Microsoft 365 F1.
+    BeforeAll {
+        $script:skuData = Get-Content -LiteralPath "$PSScriptRoot\..\M365SkuData.json" -Raw | ConvertFrom-Json
+    }
+
+    It 'Microsoft 365 F1 carries the Information Protection entitlement' {
+        # Two independent sources agree: the licensing matrix marks "Information Protection"
+        # as included for M365 F1, and Microsoft Learn's Purview service description lists
+        # Manual Sensitivity Labeling for "Microsoft 365 E5/A5/G5/E3/A3/G3/F1/F3/Business
+        # Premium". It was modelled false, which let 272-ExternalSharingReview tell an F1
+        # holder they hold NO Information Protection entitlement -- a claim that scenario
+        # states as fact, not as a possibility.
+        $script:skuData.planCapabilities.M365_F1.AIPPlan1 | Should -BeTrue
+    }
+
+    It 'Keeps the F-series identities straight (SPE_F1 is Microsoft 365 F3, not F1)' {
+        # Guards the pairing itself: mapping SPE_F1 to "F1" produces confident but wrong
+        # capability comparisons, which is exactly what happened on the first sweep pass.
+        $script:skuData.skuFriendlyNames.SPE_F1     | Should -Be 'Microsoft 365 F3'
+        $script:skuData.skuFriendlyNames.M365_F1    | Should -Be 'Microsoft 365 F1'
+        $script:skuData.skuFriendlyNames.DESKLESSPACK | Should -Be 'Office 365 F3'
+    }
+
+    It 'Both E3 flavours carry MDO P1, and E1 does not (July 2026 packaging, matrix-confirmed)' {
+        $script:skuData.planCapabilities.ENTERPRISEPACK.MdoP1 | Should -BeTrue
+        $script:skuData.planCapabilities.SPE_E3.MdoP1         | Should -BeTrue
+        $script:skuData.planCapabilities.STANDARDPACK.MdoP1   | Should -Not -BeTrue
+    }
+
+    It 'Models the AIP split between the E3 flavours that the matrix shows' {
+        # Matrix: M365 E3 has Information Protection / Azure RMS / Active Directory RMS;
+        # O365 E3 has none of those (it has "Information Protection for M365" only).
+        $script:skuData.planCapabilities.SPE_E3.AIPPlan1         | Should -BeTrue
+        $script:skuData.planCapabilities.ENTERPRISEPACK.AIPPlan1 | Should -Not -BeTrue
+    }
+}
