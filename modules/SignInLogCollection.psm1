@@ -445,6 +445,14 @@ function Get-SignInLogData {
     $paceStopwatch = $null
     $progressStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $doneCount = 0
+    # Counted so the completion line below reports what this stage actually did. Two prior
+    # attempts to speed this stage up shipped without any per-run evidence of their effect,
+    # and the only way to measure them afterwards was to bracket the stage between adjacent
+    # log timestamps. One INFO line closes that gap for every future run, without needing
+    # -VerboseLog (DEBUG is suppressed by default, so a DEBUG-only figure would not appear
+    # on the runs that matter).
+    $requestCount = 0
+    $waveCount = 0
     # The FIRST candidate is profiled SERIALLY, and doubles as the structural probe: if this
     # query fails, the failure is a property of the tenant/app (consent, Entra ID P1/P2,
     # endpoint availability) rather than of one account, and the whole collection soft-fails
@@ -466,6 +474,7 @@ function Get-SignInLogData {
             $page = 0
             while ($uri -and $page -lt $MaxPagesPerUser) {
                 $page++
+                $requestCount++
                 # Pace every individual request (not just once per candidate) -- a
                 # multi-page candidate's 2nd/3rd page counts against the same signIn
                 # throttle ceiling as the next candidate's first page. The clock marks
@@ -563,6 +572,8 @@ function Get-SignInLogData {
                 $waveSw = [System.Diagnostics.Stopwatch]::StartNew()
                 $waveResults = Invoke-SignInBatch -Items $batch.ToArray() -Token $token
                 $waveSw.Stop()
+                $waveCount++
+                $requestCount += $batch.Count
                 Write-Log "Sign-in log wave: $($batch.Count) concurrent request(s) in $($waveSw.ElapsedMilliseconds)ms" -Level DEBUG
                 foreach ($r in @($waveResults)) {
                     $upn = [string]$r.Upn
@@ -612,7 +623,10 @@ function Get-SignInLogData {
     Write-Progress -Activity 'Profiling non-interactive sign-ins' -Completed
     $result.SignInLogLoaded = $true
     Write-Host "    auditLogs/signIns : $($result.QueriedCount) candidate(s) profiled" -ForegroundColor DarkGreen
-    Write-Log "Sign-in log profiling: $($result.QueriedCount) of $($result.CandidateCount) candidates profiled ($LookbackDays-day window)"
+    $progressStopwatch.Stop()
+    $elapsedSec = [math]::Round($progressStopwatch.Elapsed.TotalSeconds, 1)
+    $ratePerSec = if ($elapsedSec -gt 0) { [math]::Round($requestCount / $elapsedSec, 3) } else { 0 }
+    Write-Log "Sign-in log profiling: $($result.QueriedCount) of $($result.CandidateCount) candidates profiled ($LookbackDays-day window) -- $requestCount request(s) in $waveCount concurrent wave(s) of up to $MaxConcurrency, ${elapsedSec}s elapsed, $ratePerSec req/s (Graph documents 0.5 req/s for this endpoint)"
     return $result
 }
 

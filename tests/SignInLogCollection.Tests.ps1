@@ -791,6 +791,29 @@ Describe 'Get-SignInLogData' {
         $r.UserNiProfile['b@x.com'].EventCount | Should -Be 1
     }
 
+    It 'Reports request count, wave count and achieved request rate at INFO so a normal run is self-verifying' {
+        # Two earlier attempts to speed this stage up shipped with no per-run evidence of
+        # their effect; the only way to measure them afterwards was to bracket the stage
+        # between adjacent log timestamps. This line closes that gap -- and it must be INFO,
+        # because DEBUG is suppressed unless -VerboseLog, which is exactly the mode a large
+        # tenant will not use.
+        $script:logged = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Log -ModuleName SignInLogCollection {
+            param($Message, $Level)
+            if ($Level -ne 'DEBUG') { [void]$script:logged.Add("$Message") }
+        }
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
+        $upns = 1..9 | ForEach-Object { "u$_@x.com" }
+        Get-SignInLogData -CandidateUpns $upns -MaxConcurrency 4 | Out-Null
+        $summary = @($script:logged | Where-Object { $_ -match 'candidates profiled' })[-1]
+        $summary | Should -Not -BeNullOrEmpty
+        # 1 serial probe request + 8 concurrent across 2 waves of 4.
+        $summary | Should -Match '9 request\(s\) in 2 concurrent wave\(s\) of up to 4'
+        $summary | Should -Match '\d+(\.\d+)?s elapsed'
+        $summary | Should -Match 'req/s'
+    }
+
     It 'Only asks for a bearer token when there is more than one candidate' {
         Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
         Mock Write-Log  -ModuleName SignInLogCollection {}
