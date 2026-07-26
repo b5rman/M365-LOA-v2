@@ -514,3 +514,53 @@ Describe 'ComplianceDLP token logic (inline-replicated, since the orchestrator c
         $str | Should -Be 'ActiveUserDetail; EntraCA; ComplianceDLP'
     }
 }
+
+Describe 'M365-LOA-v08.ps1 stale-[UserContext]-class probe stays in step with the class' {
+    <#
+    REGRESSION, live runs 20260726_230414 and 20260726_232042. PowerShell pins a class
+    loaded via `using module` to the session at first parse, and Import-Module -Force
+    reloads FUNCTIONS but NOT CLASSES -- so in a long-lived pwsh session a newly added
+    [UserContext] property simply does not exist, and Build-UserContext throws
+    "The property 'X' cannot be found on this object" for every user in the tenant
+    (3,388 of 3,388 on the run that surfaced this, aborting the whole audit).
+
+    The orchestrator already guards this by constructing a probe [UserContext] and checking
+    a list of recently added property names, failing fast with "restart pwsh" instead of
+    limping. The guard is only as good as that list, and its own comment says "append to
+    this list when adding more" -- which is exactly the step that was missed. These tests
+    make the omission visible in CI rather than on a customer's tenant.
+    #>
+    BeforeAll {
+        $script:probeList = & {
+            # Extract the literal $_requiredCtxProps array from the orchestrator source, so
+            # the assertions below read the REAL list rather than a copy that could drift.
+            $m = [regex]::Match($script:orchestratorSource, '\$_requiredCtxProps\s*=\s*@\((?<body>[^)]*)\)')
+            if (-not $m.Success) { return @() }
+            [regex]::Matches($m.Groups['body'].Value, "'(?<n>[^']+)'") | ForEach-Object { $_.Groups['n'].Value }
+        }
+    }
+
+    It 'Extracts a non-empty probe list (guards the extraction itself, not just its contents)' {
+        $script:probeList.Count | Should -BeGreaterThan 0
+    }
+
+    It 'Lists every property the probe names as a real [UserContext] property' {
+        # Catches a typo or a renamed/removed field, which would make the guard fire on
+        # every run (or, worse, be quietly edited out to make the noise stop).
+        # Read from Classes.psm1 SOURCE rather than [UserContext]::new(): this file has no
+        # `using module`, and relying on a live class here would make the test vulnerable to
+        # the very session-staleness it exists to guard against.
+        $classSource = Get-Content "$PSScriptRoot\..\modules\Classes.psm1" -Raw
+        $declared = [regex]::Matches($classSource, '(?m)^\s*\[[^\]\r\n]+\]\$(?<n>\w+)') |
+            ForEach-Object { $_.Groups['n'].Value }
+        $declared.Count | Should -BeGreaterThan 0
+        foreach ($p in $script:probeList) {
+            $declared | Should -Contain $p -Because "the probe names '$p', so Classes.psm1 must declare it"
+        }
+    }
+
+    It 'Includes the mailbox-location fields added for hybrid on-premises detection' {
+        $script:probeList | Should -Contain 'MailboxLocation'
+        $script:probeList | Should -Contain 'HasCrossPremisesArchive'
+    }
+}
