@@ -17255,7 +17255,7 @@ Describe 'Scenario evaluation -- 272-ExternalSharingReview' {
             # run-review item I: the window renders as "the last N days", never the raw D-token.
             $rec.Text       | Should -Match 'in the last 90 days'
             $rec.Text       | Should -Not -Match 'in D\d+'
-            $rec.Text       | Should -Match 'lacks advanced compliance coverage'
+            $rec.Text       | Should -Match 'holds no DLP or Information Protection entitlement'
         }
 
         It 'Falls back to the 90-day default window when tenant.ReportPeriod is absent' {
@@ -26370,7 +26370,10 @@ Describe '255-E3ToE1Downgrade -- dependency findings replace the reader-side ask
 
     It 'Leaves AIP as the only reader-side ask, and says why it cannot be determined' {
         $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
-        $src | Should -Match 'label usage is not visible to any report this tool collects'
+        # The AIP wording moved into Helpers' Get-AipDependencyFinding when Layer 1 landed
+        # (it now has three states instead of one blanket hedge), so assert the call site
+        # here and the wording in the helper's own tests.
+        $src | Should -Match 'Get-AipDependencyFinding'
         # The old undifferentiated ask must be gone: it lumped three knowable signals in with AIP.
         $src | Should -Not -Match 'Verify no Conditional Access, Intune, MDO, or AIP dependency'
         $src | Should -Not -Match 'Verify no other Intune/AIP dependency'
@@ -26381,5 +26384,35 @@ Describe '255-E3ToE1Downgrade -- dependency findings replace the reader-side ask
         # reader to verify an Intune dependency -- Office 365 E1 includes no Intune at all.
         $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
         $src | Should -Match 'Get-IntuneDependencyFinding'
+    }
+}
+
+Describe 'Layer 1 -- consuming already-collected sensitivity-label data' {
+    It '255 sources its AIP sentence from the collected label data instead of a permanent blanket hedge' {
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
+        $src | Should -Match 'Get-AipDependencyFinding'
+        # The old always-on hedge must be gone: it was emitted even on tenants where zero
+        # labels exist, i.e. where the AIP entitlement provably cannot be in use.
+        $src | Should -Not -Match 'label usage is not visible to any report this tool collects, so review that dependency separately'
+    }
+
+    It '285 no longer tags MANUAL Information Protection labelling as E5-only' {
+        # Microsoft's Purview service description lists Manual Sensitivity Labeling under
+        # "Microsoft 365 E5/A5/G5/E3/A3/G3/F1/F3/Business Premium", Office 365 E3, EMS E3 and
+        # AIP P1 -- only AUTOMATIC labelling requires E5 (which is how 142 already words it).
+        # Tagging manual labelling E5 pushes an upsell the customer may already own.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\285-PurviewUnderutilized.ps1" -Raw
+        $src | Should -Not -Match 'Information Protection labeling \(E5\)'
+        $src | Should -Match 'manual labelling is included in E3 and above'
+        $src | Should -Match 'automatic labelling requires E5'
+    }
+
+    It '272 states the determined consequence rather than restating its own gate as a possibility' {
+        # Execution only reaches that text when the account holds NO DLP and NO Information
+        # Protection capability, so the exposure is a fact, not a conditional.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\272-ExternalSharingReview.ps1" -Raw
+        $src | Should -Match 'holds no DLP or Information Protection entitlement'
+        $src | Should -Match 'could be label-classified or DLP-inspected'
+        $src | Should -Not -Match 'but lacks advanced compliance coverage'
     }
 }

@@ -549,6 +549,73 @@ function Get-MdoDependencyFinding {
     return " No Safe Links, Safe Attachments or anti-phishing policy was found targeting this account, so no Defender for Office 365 dependency was detected. Office 365 E1 keeps the built-in mailbox protection (anti-spam, anti-malware, spoof protection) that comes with every Exchange Online plan."
 }
 
+function Get-AipDependencyFinding {
+    <#
+    .SYNOPSIS
+        States what the audit can and cannot determine about a user's Microsoft Purview
+        Information Protection (AIP) dependency on an E3 -> E1 downgrade.
+    .DESCRIPTION
+        Third of the three dependency-finding helpers, and the only one where the honest
+        answer still contains a hedge. Label USAGE per user is genuinely unmeasurable at
+        acceptable cost: there is no Graph usage report for it, only the unified audit log
+        (an async query engine needing AuditLogsQuery.Read.All, i.e. re-consent by every
+        existing customer). So this helper cannot say "the user does not apply labels".
+
+        What it CAN say, for free, is whether the tenant has any active sensitivity labels
+        at all -- ComplianceCollection already collects that every run
+        (SensitivityLabels / SensitivityLabelCount / SensitivityLabelsLoaded) and, before
+        this helper, nothing consumed it here. That turns a permanent blanket hedge into
+        three honest states:
+
+          zero labels, measured -> the hedge DISAPPEARS: with no labels configured anywhere
+                                   in the tenant, nobody can be applying one, so the AIP
+                                   entitlement cannot be a blocker for this downgrade
+          N labels, measured    -> names them, and hedges only on the part that is truly
+                                   unmeasurable (whether THIS user applies them)
+          unmeasured            -> says the label configuration could not be measured, and
+                                   keeps the review ask
+
+        Note the asymmetry that makes the zero-label state sound: label availability is a
+        tenant-wide fact, so "no labels exist" is a complete answer for every user, whereas
+        "labels exist" says nothing about any individual. Only the negative closes.
+    .PARAMETER Tenant
+        TenantContext -- reads ComplianceData.SensitivityLabelCount / SensitivityLabels /
+        SensitivityLabelsLoaded. A missing ComplianceData (e.g. -SkipCompliance) is treated
+        as unmeasured, never as zero labels.
+    .PARAMETER SuiteName
+        Friendly name of the suite being downgraded FROM, for the entitlement sentence.
+    .OUTPUTS
+        [string] one or two sentences (leading space) to append to the compliance note.
+    #>
+    param(
+        [Parameter(Mandatory)][hashtable]$Tenant,
+        [string]$SuiteName = 'this suite'
+    )
+    $comp = if ($Tenant.ContainsKey('ComplianceData')) { $Tenant.ComplianceData } else { $null }
+    $measured = $false
+    if ($comp -and $comp.Loaded) {
+        # Back-compat idiom used by 260/285: an absent per-collection flag reads as loaded.
+        $measured = (-not $comp.ContainsKey('SensitivityLabelsLoaded')) -or $comp.SensitivityLabelsLoaded
+    }
+    if (-not $measured) {
+        return " Sensitivity label configuration could not be measured this run, so the Microsoft Purview Information Protection (AIP) dependency could not be assessed -- review it separately before downgrading."
+    }
+    $count = 0
+    if ($comp.ContainsKey('SensitivityLabelCount')) { [void][int]::TryParse("$($comp.SensitivityLabelCount)", [ref]$count) }
+    if ($count -le 0) {
+        return " No sensitivity labels are configured in the tenant, so the Microsoft Purview Information Protection (AIP) entitlement included in $SuiteName is not in use by any account and is not a blocker for this downgrade."
+    }
+    $names = @()
+    if ($comp.ContainsKey('SensitivityLabels')) {
+        $names = @(@($comp.SensitivityLabels) | ForEach-Object {
+            if ($_ -and $_.DisplayName) { "$($_.DisplayName)" } elseif ($_ -and $_.Name) { "$($_.Name)" }
+        } | Where-Object { $_ } | Select-Object -First 4)
+    }
+    $which = if ($names.Count -gt 0) { " ($($names -join ', '))" } else { '' }
+    $lbl = if ($count -eq 1) { 'label' } else { 'labels' }
+    return " The tenant has $count active sensitivity $lbl$which, and $SuiteName includes the Microsoft Purview Information Protection (AIP) entitlement that Office 365 E1 does not. Whether this account applies labels is not visible to any report this tool collects, so confirm that dependency before downgrading."
+}
+
 function Get-IntuneDependencyFinding {
     <#
     .SYNOPSIS
@@ -2880,6 +2947,7 @@ Export-ModuleMember -Function @(
     'Get-StandaloneAppsSkus',
     'Get-WindowsStandaloneSkus',
     'Get-IntuneStandaloneSkus',
+    'Get-AipDependencyFinding',
     'Get-IntuneDependencyFinding',
     'Get-MdoDependencyFinding',
     'Get-StandaloneEntraP1Note',

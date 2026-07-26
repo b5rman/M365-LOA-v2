@@ -3424,3 +3424,56 @@ Describe 'Get-IntuneDependencyFinding' {
         (Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = $null }) -Tenant @{ ManagedDevicesLoaded = $true }) | Should -Match 'No Intune-enrolled devices were found'
     }
 }
+
+Describe 'Get-AipDependencyFinding' {
+    # The only one of the three dependency helpers whose honest answer still contains a
+    # hedge: per-user label USAGE is unmeasurable at acceptable cost (unified audit log only,
+    # needing AuditLogsQuery.Read.All and re-consent by every existing customer). The win is
+    # consuming label EXISTENCE, which ComplianceCollection already collects every run and
+    # which nothing consumed here -- on a zero-label tenant that removes the hedge outright.
+    BeforeAll {
+        $script:mkComp = {
+            param($count, $loaded = $true, $names = @())
+            @{ ComplianceData = @{ Loaded = $true; SensitivityLabelsLoaded = $loaded; SensitivityLabelCount = $count
+                                   SensitivityLabels = @($names | ForEach-Object { [PSCustomObject]@{ DisplayName = $_ } }) } }
+        }
+    }
+
+    It 'Drops the hedge entirely when the tenant has no labels (nobody can apply a label that does not exist)' {
+        $t = Get-AipDependencyFinding -Tenant (& $script:mkComp 0) -SuiteName 'Microsoft 365 E3'
+        $t | Should -Match 'No sensitivity labels are configured in the tenant'
+        $t | Should -Match 'not a blocker for this downgrade'
+        # The whole point: no residual ask on a zero-label tenant.
+        $t | Should -Not -Match 'confirm that dependency'
+        $t | Should -Not -Match 'review it separately'
+    }
+
+    It 'Names the labels and hedges ONLY on the unmeasurable part when labels exist' {
+        $t = Get-AipDependencyFinding -Tenant (& $script:mkComp 4 $true @('Public','Internal','Confidential','Highly Confidential')) -SuiteName 'Microsoft 365 E3'
+        $t | Should -Match '4 active sensitivity labels'
+        $t | Should -Match 'Public, Internal, Confidential, Highly Confidential'
+        # Availability is known; usage is not. Only the latter may be hedged.
+        $t | Should -Match 'Whether this account applies labels is not visible'
+        $t | Should -Not -Match 'No sensitivity labels are configured'
+    }
+
+    It 'Agrees in number for a single label' {
+        $t = Get-AipDependencyFinding -Tenant (& $script:mkComp 1 $true @('Confidential')) -SuiteName 'Microsoft 365 E3'
+        $t | Should -Match '1 active sensitivity label \('
+        $t | Should -Not -Match '1 active sensitivity labels'
+    }
+
+    It 'Treats a failed label fetch as unmeasured, never as zero labels' {
+        # A false SensitivityLabelsLoaded means the Get-Label call failed -- reporting that as
+        # "no labels are configured" would turn a collection failure into a confident negative.
+        $t = Get-AipDependencyFinding -Tenant (& $script:mkComp 0 $false) -SuiteName 'Microsoft 365 E3'
+        $t | Should -Match 'could not be measured this run'
+        $t | Should -Not -Match 'No sensitivity labels are configured'
+    }
+
+    It 'Treats absent ComplianceData (e.g. -SkipCompliance) as unmeasured' {
+        $t = Get-AipDependencyFinding -Tenant @{} -SuiteName 'Microsoft 365 E3'
+        $t | Should -Match 'could not be measured this run'
+        $t | Should -Not -Match 'No sensitivity labels are configured'
+    }
+}

@@ -35,7 +35,12 @@
 
         $rpDays = if ($tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $rec = [Recommendation]::new()
-        $rec.Text = "User shared $totalExtShared files externally in the last $rpDays days but lacks advanced compliance coverage (DLP/Information Protection). If this volume or data sensitivity warrants compliance controls, adding Purview add-ons (DLP/Information Protection) may be appropriate."
+        # The gate above already established that this account holds NO DLP and NO
+        # Information Protection entitlement -- that is the only way execution reaches here.
+        # So the consequence is a determined fact, not a possibility: none of the externally
+        # shared content could have been label-classified or DLP-inspected. Stating it gives
+        # the reader the actual exposure instead of a conditional that restates the gate.
+        $rec.Text = "User shared $totalExtShared files externally in the last $rpDays days and holds no DLP or Information Protection entitlement, so none of that content could be label-classified or DLP-inspected. If this volume or data sensitivity warrants compliance controls, adding Purview add-ons (DLP/Information Protection) may be appropriate."
         $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
         return $rec
     }

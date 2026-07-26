@@ -95,7 +95,12 @@
             # report this tool collects -- so it is the only item left as an ask, and it now
             # says WHY rather than implying the reader should have expected an answer.
             $intuneFinding = Get-IntuneDependencyFinding -Ctx $ctx -Tenant $tenant
-            $aipAsk = " Microsoft Purview Information Protection (AIP) label usage is not visible to any report this tool collects, so review that dependency separately before downgrading."
+            # AIP: label USAGE per user is genuinely unmeasurable (audit-log only), but label
+            # EXISTENCE is already collected every run and was going unused here. On a tenant
+            # with no labels configured the hedge disappears entirely -- nobody can be
+            # applying a label that does not exist -- which is the whole free win from
+            # consuming data the tool already pays for.
+            $aipAsk = Get-AipDependencyFinding -Tenant $tenant -SuiteName $e3Name
             # Build the CA/MDO clause from the FLAGS, never from $compAddon: a priced-at-zero
             # add-on makes MonthlyAddon 0 even when the dependency flag is true, so keying the
             # wording off the money would assert "nothing found" over a real dependency. The
