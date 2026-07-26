@@ -1,5 +1,12 @@
 ﻿# RemediationPlanHtml.Tests.ps1 -- smoke tests for the M365-RemediationPlan.ps1 renderer.
 # Fixture-driven: tiny CSVs in TestDrive (must NOT depend on the gitignored output/ folder).
+
+# node is an OPTIONAL dependency, needed only for the emitted-JavaScript syntax guard
+# (task B6) near the bottom of this file -- evaluated at Pester DISCOVERY time (file
+# scope, not inside BeforeAll) so the -Skip parameter on that Describe block can
+# actually see it. Mirrors SummaryXLS.Tests.ps1's ImportExcel self-skip idiom.
+$script:hasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
+
 BeforeAll {
     $script:scriptPath = "$PSScriptRoot\..\M365-RemediationPlan.ps1"
 
@@ -238,8 +245,12 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*de-risk, not savings*'
     }
     It 'Guide modal explains BOTH money figures: savings (single-claimant attribution) and compliance (Bruno 2026-07-20)' {
-        $script:html | Should -BeLike '*Savings and compliance figures*'
-        $script:html | Should -BeLike '*attributed to exactly one*'
+        # Task B2 (2026-07-25): section retitled "Figures" as part of the one-legend-
+        # language rewrite; the single-claimant framing moved to "counts in exactly one".
+        # (m-label div matched exactly, not just the bare word -- "figures" already
+        # appears in unrelated inline-JS comments elsewhere in the rendered page.)
+        $script:html | Should -BeLike '*<div class="m-label">Figures</div>*'
+        $script:html | Should -BeLike '*counts in exactly one*'
         # The de-risk framing survives inside the combined section (and the lane header).
         $script:html | Should -BeLike '*de-risk, not savings*'
     }
@@ -254,8 +265,11 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*The three phases*'
         # auto-open once per browser (localStorage flag), like the heatmap welcome
         $script:html | Should -BeLike '*loa_remplan_guide_seen*'
-        # cross-track section describes the lane-named column, not the retired "Other track"
-        $script:html | Should -BeLike '*Cross-track status*'
+        # Task B2 (2026-07-25): "Tracking your progress" and "Cross-track status" were
+        # merged into one "Tracking" legend section (one visual language, one screen);
+        # the merged done/open row still names the lane-named column, never the retired
+        # "Other track" wording.
+        $script:html | Should -BeLike '*<div class="m-label">Tracking</div>*'
         $script:html | Should -Not -BeLike '*The "Other track" column*'
     }
     It 'Guide modal explains risk chips (verified against RemediationActions.json RiskClass semantics)' {
@@ -269,7 +283,9 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*Low*'
         $script:html | Should -BeLike '*Medium*'
         $script:html | Should -BeLike '*High*'
-        $script:html | Should -BeLike '*compliance or security gap*'
+        # Task B2 (2026-07-25): tightened to one line per row; "compliance or security
+        # gap" reworded to "compliance/security gap" (same claim, terser).
+        $script:html | Should -BeLike '*compliance/security gap*'
         $script:html | Should -Not -BeLike '*telephony*'
         # Task-7 review finding: "redundant or zero-activity license" is not the
         # cause of ALL 37 Low actions (APPS_ARBITRAGE is a cost-arbitrage swap on
@@ -290,9 +306,51 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         # Build-RemediationPlan (RemediationEngine.psm1): DeadlineDate is populated
         # ONLY on the unassigned-license pool package (earliest Enabled subscription's
         # Next Lifecycle Date); every per-user package hardcodes DeadlineDate = $null.
-        $script:html | Should -BeLike '*Deadline chips*'
-        $script:html | Should -BeLike '*unassigned-license pool package*'
+        # Task B2 (2026-07-25): heading tightened to singular "Deadline chip" (there is
+        # only one deadline chip variant, unlike the three risk chips); row wording
+        # tightened to "Pool package only" (same fact, terser).
+        $script:html | Should -BeLike '*<div class="m-label">Deadline chip</div>*'
+        $script:html | Should -BeLike '*Pool package only*'
         $script:html | Should -BeLike '*renewal*'
+    }
+    It 'Guide modal defines "package" where the reader first meets the term (fix wave 1, review finding 1)' {
+        # Task B2's rewrite used "package" throughout without ever defining it. The
+        # lead paragraph is the reader's first encounter with the word, so the
+        # definition belongs there, not as a separate new block.
+        $script:html | Should -BeLike '*Every package (a card grouping users or SKUs behind one action) is <strong>advisory</strong>*'
+    }
+    It 'Guide modal scopes the risk chip to the action class, not the individual user (fix wave 1, review finding 2)' {
+        # Without this, a High chip reads as a judgement of a specific person
+        # rather than a property of the action class shared by the package.
+        $script:html | Should -BeLike '*Reflects the action class, not the individual*'
+    }
+    It 'Guide modal explains an ABSENT deadline chip, not just a present one (fix wave 1, review finding 3)' {
+        # A package with no deadline chip has no known renewal constraint --
+        # absence is information, not an oversight in the deliverable.
+        $script:html | Should -BeLike '*No chip means no known renewal constraint*'
+    }
+    It 'Guide modal keeps the policy-scope-exclusion alternative to licensing a compliance gap (fix wave 1, review finding 4)' {
+        # The product's own assessments (e.g. 110-ComplianceGaps) present policy-scope
+        # exclusion as a real alternative to buying a license -- the guide must not
+        # imply licensing is the only path to closing a compliance gap.
+        $script:html | Should -BeLike '*Excluding the gap from policy scope avoids licensing it*'
+    }
+    It 'Guide modal copy stays within the ~250-word restoration budget (fix wave 1)' {
+        # Same extraction method as the Task B2 report's word count: the JS string
+        # literal concatenation building `var h`, tags stripped, whitespace-split.
+        $match = [regex]::Match(
+            $script:html,
+            "function showHowItWorks\(\)[\s\S]*?var h = (?<lit>[\s\S]*?);\s*\r?\n\s*document\.getElementById\('modal-content'\)\.innerHTML = h;"
+        )
+        $match.Success | Should -BeTrue
+        $literal = $match.Groups['lit'].Value
+        # Concatenated single-quoted JS string literal -> decode to plain text:
+        # drop the `+` joiners and surrounding quotes on each line, then strip HTML tags.
+        $decoded = ($literal -split "(?:'\s*\+\s*\r?\n?\s*')") -join ''
+        $decoded = $decoded.Trim() -replace "^'", '' -replace "'$", ''
+        $plain = [regex]::Replace($decoded, '<[^>]+>', ' ')
+        $words = $plain -split '\s+' | Where-Object { $_ -ne '' }
+        $words.Count | Should -BeLessOrEqual 250
     }
     It 'Renders the unplanned appendix section markup with a customer-facing heading' {
         $script:html | Should -BeLike '*unplanned*'
@@ -990,5 +1048,137 @@ Describe 'M365-RemediationPlan.ps1 -- Task C6: advisory-lead vocabulary widened 
         @{ label = '050 "The current license (X/mo) may be oversized..." -- parenthetical breaks the literal lead, compound sentence already ends on its own advice, does NOT float'; s = 'The current license (X/mo) may be oversized -- consider replacing with Office 365 E1 (Y/mo) for basic web/mobile access.' }
     ) {
         $script:isAdvisoryRegexRp.IsMatch($s) | Should -BeFalse -Because "'$s' is a finding/explanatory sentence, not a suggested-action lead -- wrongly floating it would tear it out of context"
+    }
+}
+
+Describe 'M365-RemediationPlan.ps1 -- self-hosted font embedding (task B5: mechanism + CDN fallback)' {
+    BeforeAll {
+        # $PSScriptRoot inside the INVOKED M365-RemediationPlan.ps1 resolves to the repo root
+        # (the script's own directory) -- not this test file's directory -- since the generator
+        # is dot-run via `& $script:scriptPath`. So the font source dir it reads from is the
+        # real repo-adjacent assets/fonts, never anything under $TestDrive. The embed test
+        # below must create it there and remove it in a `finally` so it never leaks into
+        # the working tree (PR B does not ship font binaries -- see pr-b-constraints.md).
+        $script:repoRoot    = Split-Path $script:scriptPath -Parent
+        $script:repoFontDir = Join-Path $script:repoRoot 'assets' 'fonts'
+    }
+
+    It 'Ships today''s CDN fallback -- Google Fonts <link> + permissive CSP -- when assets/fonts is absent (the shipped state on this branch)' {
+        Test-Path $script:repoFontDir | Should -BeFalse -Because 'assets/fonts must not exist on this branch (PR B ships the mechanism, not font binaries); if this fails, the fallback premise no longer holds'
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'font-fallback')
+        $html = Invoke-Renderer -Folder $folder
+        $html | Should -Match ([regex]::Escape('<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet">'))
+        $html | Should -Match ([regex]::Escape("style-src 'unsafe-inline' https://fonts.googleapis.com data:"))
+        $html | Should -Match ([regex]::Escape("font-src 'self' data: https://fonts.gstatic.com"))
+        $html | Should -Not -Match '@font-face'
+    }
+
+    It 'Embeds @font-face data: URIs and tightens the CSP once matching files exist in assets/fonts (dormant mechanism activating)' {
+        New-Item -ItemType Directory -Path $script:repoFontDir -Force | Out-Null
+        try {
+            $bytesA = [byte[]](1..16)
+            $bytesB = [byte[]](200..215)
+            # Two candidates for the SAME slot (Sora weight 400) prove the -First 1 pick is
+            # deterministic (alphabetically-first "v13" wins over "v27"), not filesystem-order
+            # dependent.
+            [IO.File]::WriteAllBytes((Join-Path $script:repoFontDir 'sora-v27-latin-regular.woff2'), $bytesA)
+            [IO.File]::WriteAllBytes((Join-Path $script:repoFontDir 'sora-v13-latin-regular.woff2'), $bytesB)
+            foreach ($f in @(
+                'sora-v27-latin-600.woff2', 'sora-v27-latin-700.woff2', 'sora-v27-latin-800.woff2',
+                'jetbrains-mono-v13-latin-regular.woff2', 'jetbrains-mono-v13-latin-500.woff2',
+                'jetbrains-mono-v13-latin-600.woff2', 'jetbrains-mono-v13-latin-700.woff2'
+            )) {
+                [IO.File]::WriteAllBytes((Join-Path $script:repoFontDir $f), $bytesA)
+            }
+
+            $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'font-embed')
+            $html = Invoke-Renderer -Folder $folder
+
+            $html | Should -Not -Match 'fonts\.googleapis\.com' -Because 'the CDN link must be replaced entirely once fonts are embedded'
+            $html | Should -Not -Match 'fonts\.gstatic\.com'     -Because 'the font-src CDN origin must be dropped once fonts are embedded'
+
+            $expectedSora400 = "@font-face{font-family:'Sora';font-style:normal;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,$([Convert]::ToBase64String($bytesB))) format('woff2')}"
+            $html | Should -Match ([regex]::Escape($expectedSora400)) -Because 'the alphabetically-first matching file (v13) must win deterministically over v27'
+
+            $expectedJbm700Prefix = "@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:700;font-display:swap;src:url(data:font/woff2;base64,"
+            $html | Should -Match ([regex]::Escape($expectedJbm700Prefix))
+
+            $html | Should -Match ([regex]::Escape("style-src 'unsafe-inline' data:"))
+            $html | Should -Match ([regex]::Escape("font-src 'self' data:"))
+        } finally {
+            Remove-Item -Path $script:repoFontDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Test-Path $script:repoFontDir | Should -BeFalse -Because 'the temporary fixture directory must never leak into the working tree'
+    }
+}
+
+# Task B6 (2026-07-25) -- same defect class + guard as M365-Heatmap.ps1's
+# "emitted JavaScript syntax guard" Describe block in HeatmapHtml.Tests.ps1 (read
+# that block's header comment for the full story: a PowerShell '' escape, valid
+# only inside a REGULAR quoted string, does not collapse inside a here-string and
+# silently corrupted a JS string literal, killing all client-side JS on the page).
+# This dashboard emits its script the same way (interpolated @"..."@ head +
+# appended literal @'...'@ body, concatenated at generation time inside
+# New-RemediationPlanScriptHead + $literalJsBlock), so it carries the identical
+# exposure and gets the identical guard.
+#
+# WHAT THIS GUARDS: every inline <script>...</script> block in the ACTUAL rendered
+# (non-demo) HTML, parsed with `node --check`.
+#
+# WHAT THIS DOES NOT GUARD: `node --check` is SYNTAX-ONLY -- it never executes the
+# script, so it cannot catch wrong variable/function names, runtime errors, or any
+# logic bug that is grammatically valid JavaScript. It also does not cover inline
+# HTML event-handler attributes (onclick="...") outside a <script> tag, and it is
+# only run against the real (non -DemoOutput) file -- the demo file shares the same
+# $literalJsBlock verbatim, so it is not independently exercised here.
+Describe 'M365-RemediationPlan.ps1 -- emitted JavaScript syntax guard (node --check)' -Skip:(-not $script:hasNode) {
+
+    BeforeAll {
+        function script:Get-InlineScriptBlocks {
+            param([string]$Html)
+            # Matches <script> AND an attributed opening tag (e.g. <script type="module">,
+            # <script defer>) so a future block using either never silently escapes this
+            # guard's count/syntax check. Empty bodies are skipped explicitly -- an
+            # external <script src="..."></script> reference would otherwise match with
+            # a blank capture, trivially pass `node --check` (an empty file is valid JS),
+            # and inflate $blocks.Count past the pinned "exactly 2 blocks" invariant.
+            [regex]::Matches($Html, '(?s)<script[^>]*>(.*?)</script>') |
+                ForEach-Object { $_.Groups[1].Value } |
+                Where-Object { $_.Trim().Length -gt 0 }
+        }
+
+        # Real temp file OUTSIDE of TestDrive -- the finally block's explicit
+        # Remove-Item is what proves no temp file can leak into the repo, not
+        # Pester's TestDrive auto-cleanup.
+        function script:Test-NodeScriptSyntax {
+            param([string]$JsSource)
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-jscheck-$([guid]::NewGuid().ToString('N')).js")
+            try {
+                [System.IO.File]::WriteAllText($tmp, $JsSource, [System.Text.Encoding]::UTF8)
+                $out = & node --check $tmp 2>&1
+                return @{ ExitCode = $LASTEXITCODE; Output = ($out | Out-String) }
+            } finally {
+                Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'Emits exactly the two expected inline <script> blocks (pre-paint theme boot + main dashboard script)' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'jsguard-count')
+        $html = Invoke-Renderer -Folder $folder
+        $blocks = @(Get-InlineScriptBlocks -Html $html)
+        $blocks.Count | Should -Be 2 -Because 'the pre-paint theme boot script and the main dashboard script are the only two inline <script> blocks this file emits'
+    }
+
+    It 'Every inline <script> block is syntactically valid JavaScript (node --check)' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'jsguard-syntax')
+        $html = Invoke-Renderer -Folder $folder
+        $blocks = @(Get-InlineScriptBlocks -Html $html)
+        $blocks.Count | Should -BeGreaterThan 0 -Because 'the extraction regex must actually find the inline script blocks or this test proves nothing'
+
+        foreach ($js in $blocks) {
+            $result = Test-NodeScriptSyntax -JsSource $js
+            $result.ExitCode | Should -Be 0 -Because "node --check reported a syntax error -- this only checks parseability, not runtime behavior:`n$($result.Output)"
+        }
     }
 }

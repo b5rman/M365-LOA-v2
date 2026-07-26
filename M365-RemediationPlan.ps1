@@ -302,6 +302,49 @@ $safeReportDate = ConvertTo-HtmlSafe $reportDate
 # content). $htmlHead runs up to end of <h1>; $htmlTail picks up right after the
 # tenant-label line; the two per-output header lines ($realHeaderLine /
 # $demoHeaderLine, below) are assembled between them per-output.
+
+# ── Self-hosted fonts (PR B): embed woff2 as data: URIs so client-site laptops with ──
+# blocked/slow CDN access render identically offline. Falls back to the Google Fonts
+# CDN link (today's shipped behavior) when assets/fonts is absent -- this ships dormant
+# until approved font files are dropped into assets/fonts/, at which point embedding
+# turns on automatically with no further code change.
+# KEEP IN SYNC with the identical block in M365-Heatmap.ps1.
+$_fontCss = ''
+$_fontDir = Join-Path $PSScriptRoot 'assets' 'fonts'
+$_fontMap = @(
+    @{File='sora-v*-latin-regular.woff2';           Family='Sora';           Weight=400},
+    @{File='sora-v*-latin-600.woff2';                Family='Sora';           Weight=600},
+    @{File='sora-v*-latin-700.woff2';                Family='Sora';           Weight=700},
+    @{File='sora-v*-latin-800.woff2';                Family='Sora';           Weight=800},
+    @{File='jetbrains-mono-v*-latin-regular.woff2';  Family='JetBrains Mono'; Weight=400},
+    @{File='jetbrains-mono-v*-latin-500.woff2';      Family='JetBrains Mono'; Weight=500},
+    @{File='jetbrains-mono-v*-latin-600.woff2';      Family='JetBrains Mono'; Weight=600},
+    @{File='jetbrains-mono-v*-latin-700.woff2';      Family='JetBrains Mono'; Weight=700}
+)
+foreach ($_f in $_fontMap) {
+    # Sort-Object Name makes the -First 1 pick deterministic if more than one file
+    # ever matches the wildcard (e.g. two vendored versions left in assets/fonts).
+    # -ErrorAction SilentlyContinue means a missing assets/fonts directory produces
+    # no error output at all -- this is the shipped-today state, not an edge case.
+    $_hit = @(Get-ChildItem -Path $_fontDir -Filter $_f.File -ErrorAction SilentlyContinue | Sort-Object Name) | Select-Object -First 1
+    if ($_hit) {
+        $_b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_hit.FullName))
+        $_fontCss += "@font-face{font-family:'$($_f.Family)';font-style:normal;font-weight:$($_f.Weight);font-display:swap;src:url(data:font/woff2;base64,$_b64) format('woff2')}`n"
+    }
+}
+$_fontsEmbedded = [bool]$_fontCss
+$_fontBlock = if ($_fontsEmbedded) {
+    "<style>`n$_fontCss</style>"
+} else {
+    '<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet">'
+}
+# CSP is built from these pieces so the embed path can drop both font-CDN origins
+# entirely (data: is already allowed for the base64 src on both directives); the
+# CDN-fallback path keeps them, byte-identical to the CSP shipped before this change.
+$_cspStyleSrc = if ($_fontsEmbedded) { "'unsafe-inline' data:" } else { "'unsafe-inline' https://fonts.googleapis.com data:" }
+$_cspFontSrc  = if ($_fontsEmbedded) { "'self' data:" } else { "'self' data: https://fonts.gstatic.com" }
+$_cspContent  = "default-src 'self'; script-src 'unsafe-inline'; style-src $_cspStyleSrc; img-src 'self' data:; font-src $_cspFontSrc; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+
 $htmlHead = @"
 <!DOCTYPE html>
 <html lang="en">
@@ -312,10 +355,10 @@ $htmlHead = @"
      is escHtml() (JS layer) + ConvertTo-HtmlSafe (PS layer). This header removes cheap
      escalation surfaces: no plugins, no remote/base-tag hijack, no outbound calls.
      KEEP IN SYNC with CSP block in M365-Heatmap.ps1 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com data:; img-src 'self' data:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="$_cspContent">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>M365 Remediation Plan</title>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet">
+$_fontBlock
 <style>
 /* Base CSS -- KEEP IN SYNC with :root / base styles in M365-Heatmap.ps1 */
 :root{
@@ -381,6 +424,8 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
 .guide-legend li:last-child{border-bottom:none}
 .guide-legend .chip{justify-self:start;margin-top:2px;white-space:nowrap}
 .guide-legend .trk{justify-self:start;margin-top:1px}
+.guide-legend .glabel{font-weight:700;color:var(--text-primary);justify-self:start}
+.guide-legend .glabel-multi{display:flex;gap:6px;justify-self:start;flex-wrap:wrap}
 .guide-note{font-size:11.5px;color:var(--text-dim);margin:4px 0 2px}
 .trk{font-family:'Sora',sans-serif;font-weight:700}
 .trk-sav{color:var(--p-teal)}
@@ -482,6 +527,16 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .guide-lead{font-size:13px;color:var(--text-secondary);line-height:1.6;margin-bottom:14px}
 .guide-modal .m-label{color:var(--p-teal)}
 .guide-modal ul.lic-list li strong{color:var(--text-primary)}
+/* Task B2 (2026-07-25): tighter vertical rhythm so 5 legend sections + 12 rows
+   fit one screen without the modal box scrolling -- scoped to .guide-modal only,
+   the shared .modal-section/.guide-legend spacing used by the package/user-detail
+   modals (which hold far less content per screen) is untouched.
+   Fix wave 1 (2026-07-25): restoring 4 review-flagged facts pushed 3 rows to a
+   second line; tightened further (row padding 5px->3px, section gap 8px->6px)
+   rather than shortening those facts back out -- still comfortably readable, and
+   still scoped to .guide-modal only. */
+.guide-modal .modal-section{margin-bottom:6px}
+.guide-modal .guide-legend li{padding:3px 0}
 /* Demo share-safety banner (DR-012) -- shown only while the page is in demo mode */
 .demo-banner{margin-top:14px;padding:10px 16px;border-radius:10px;font-size:12px;font-weight:600;line-height:1.5;position:relative}
 .demo-banner-unsafe{background:var(--pink-dim);border:1px solid var(--p-pink);color:var(--p-pink)}
@@ -1565,48 +1620,32 @@ document.getElementById('modal-content').addEventListener('input', function(e) {
 function showHowItWorks() {
   _modalPkg = null; _modalIsComp = false;   // not a package view -- keeps Reset/Import from refreshing it
   var h = '<h3>How this remediation plan works</h3>'
-    + '<p class="guide-lead">This dashboard turns the License Optimization Assessment into a phased, actionable worklist. Each card is a work package -- users or SKUs that share one remediation action. Click any card for its steps, prerequisites, the verification question to ask, and the affected users.</p>'
+    + '<p class="guide-lead">Every package (a card grouping users or SKUs behind one action) is <strong>advisory</strong> -- it presents options from observed usage; each decision stays with your organization.</p>'
     + '<div class="guide-modal">'
-    + '<div class="modal-section"><div class="m-label">The three phases</div><ul class="lic-list">'
-    +   '<li><strong>Phase 1</strong> -- quick wins that need no end-user interaction (reclaim disabled / never-used licenses, true down unassigned seats).</li>'
-    +   '<li><strong>Phase 2</strong> -- right-sizing that must be confirmed per user before any change; each package carries a verification question.</li>'
-    +   '<li><strong>Phase 3</strong> -- structural changes (suite consolidations, mailbox conversions) planned alongside your broader roadmap.</li>'
+    + '<div class="modal-section"><div class="m-label">The three phases</div><ul class="guide-legend">'
+    +   '<li><span class="glabel">Phase 1</span><span>Quick wins -- no end-user interaction needed.</span></li>'
+    +   '<li><span class="glabel">Phase 2</span><span>Right-sizing -- confirm per user first; each package carries a verification question.</span></li>'
+    +   '<li><span class="glabel">Phase 3</span><span>Structural changes -- plan alongside your broader roadmap.</span></li>'
     + '</ul></div>'
-    + '<div class="modal-section"><div class="m-label">Risk chips</div>'
-    +   '<p class="guide-note">Each package carries a risk chip. It reflects the action class, not any individual user.</p>'
-    +   '<ul class="guide-legend">'
-    +     '<li><span class="chip chip-risk-low">risk: Low</span><span>No end-user impact expected when the prerequisites listed on the package hold.</span></li>'
-    +     '<li><span class="chip chip-risk-medium">risk: Medium</span><span>Changes what the user is licensed for and needs a case-by-case check (a downgrade, a suite consolidation, or a reclaim on a dormant or held account) -- confirm with the affected user or owner before acting.</span></li>'
-    +     '<li><span class="chip chip-risk-high">risk: High</span><span>Either closes a licensing compliance or security gap (Conditional Access, Defender for Office, PIM, Intune enrollment) or converts a mailbox under litigation hold -- coordinate with the compliance or security owner first.</span></li>'
-    +   '</ul></div>'
-    + '<div class="modal-section"><div class="m-label">Deadline chips</div>'
-    +   '<p class="guide-note">A <span class="chip chip-deadline">true-down before [date]</span> chip appears only on the unassigned-license pool package, taken from the earliest renewal date among its enabled subscriptions.</p>'
-    +   '<ul class="lic-list">'
-    +     '<li>Annual subscriptions generally only true down seat counts at renewal -- act before the date shown to avoid paying for the seats another year.</li>'
-    +     '<li>A package with no deadline chip -- including every per-user right-sizing, consolidation, or compliance package -- has no known renewal constraint.</li>'
-    +   '</ul></div>'
-    + '<div class="modal-section"><div class="m-label">Savings and compliance figures</div>'
-    +   '<p class="guide-note">Every figure on this dashboard belongs to one of two tracks. The two are never mixed: compliance figures are not subtracted from, or added to, the recoverable-spend totals.</p>'
-    +   '<ul class="guide-legend">'
-    +     '<li><span class="trk trk-sav">Savings</span><span>The teal amount on a package card is the estimated annual spend that could be recovered by that package. Each user is attributed to exactly one savings package, so package totals and the header total never double-count anyone.</span></li>'
-    +     '<li><span class="trk trk-comp">Compliance</span><span>The peach figure is the opposite direction -- de-risk, not savings: an estimated annual <em>cost</em> to close licensing gaps (or the gaps can be excluded from policy scope to avoid it).</span></li>'
-    +   '</ul></div>'
-    + '<div class="modal-section"><div class="m-label">Tracking your progress</div><ul class="lic-list">'
-    +   '<li>Tick the box next to a user or SKU as you address them -- each tick <strong>auto-saves to this browser instantly</strong> (no Save button).</li>'
-    +   '<li>Progress survives a reload and the next day on the same machine. Use <strong>Export progress</strong> for a portable backup or to move to another PC; <strong>Import</strong> restores it.</li>'
-    +   '<li>Each package shows an <strong>X / Y addressed</strong> bar; the header shows your overall progress.</li>'
+    + '<div class="modal-section"><div class="m-label">Risk chips</div><ul class="guide-legend">'
+    +   '<li><span class="chip chip-risk-low">risk: Low</span><span>No end-user impact expected when the package prerequisites hold. Reflects the action class, not the individual.</span></li>'
+    +   '<li><span class="chip chip-risk-medium">risk: Medium</span><span>Changes what the user is licensed for -- confirm case by case.</span></li>'
+    +   '<li><span class="chip chip-risk-high">risk: High</span><span>Touches a compliance/security gap or a held mailbox -- involve that owner first.</span></li>'
     + '</ul></div>'
-    + '<div class="modal-section"><div class="m-label">Cross-track status</div>'
-    +   '<p class="guide-note">A user can have both a savings item and a compliance item; the two tracks are tracked independently.</p>'
-    +   '<ul class="lic-list">'
-    +     '<li>In each affected-user table the right-hand column is named after the <em>other</em> track -- <strong>Compliance</strong> in a savings package, <strong>Savings</strong> in a compliance package.</li>'
-    +     '<li>A <span class="xt-bub done">done</span> or <span class="xt-bub open">open</span> bubble shows whether the counterpart item is already handled.</li>'
-    +   '</ul></div>'
-    + '<div class="modal-section"><div class="m-label">Good to know</div><ul class="lic-list">'
-    +   '<li>Every package is <strong>advisory</strong>: it presents options based on observed usage; the decision for each user stays with your organization.</li>'
-    +   '<li>Remediation effort and pricing are scoped <strong>separately</strong>.</li>'
+    + '<div class="modal-section"><div class="m-label">Deadline chip</div><ul class="guide-legend">'
+    +   '<li><span class="chip chip-deadline">true-down before [date]</span><span>Pool package only: annual seats true down at renewal -- act before this date. No chip means no known renewal constraint.</span></li>'
     + '</ul></div>'
-    + '</div>';
+    + '<div class="modal-section"><div class="m-label">Figures</div><ul class="guide-legend">'
+    +   '<li><span class="trk trk-sav">Savings</span><span>Teal: recoverable spend. Each user counts in exactly one package -- never double-counted.</span></li>'
+    +   '<li><span class="trk trk-comp">Compliance</span><span>Peach: cost to close gaps -- de-risk, not savings; never mixed into recoverable totals. Excluding the gap from policy scope avoids licensing it.</span></li>'
+    + '</ul></div>'
+    + '<div class="modal-section"><div class="m-label">Tracking</div><ul class="guide-legend">'
+    +   '<li><span class="glabel">Tick a row</span><span>Auto-saves in this browser instantly; survives reload.</span></li>'
+    +   '<li><span class="glabel">Export / Import</span><span>Portable backup, or move progress to another PC.</span></li>'
+    +   '<li><span class="glabel-multi"><span class="xt-bub done">done</span><span class="xt-bub open">open</span></span><span>Shows whether that user is already handled on the other track (savings vs compliance).</span></li>'
+    + '</ul></div>'
+    + '</div>'
+    + '<p class="guide-note">Remediation effort and pricing are scoped <strong>separately</strong>.</p>';
   document.getElementById('modal-content').innerHTML = h;
   document.getElementById('modal-root').classList.add('open');
 }

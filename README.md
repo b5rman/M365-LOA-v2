@@ -610,7 +610,70 @@ App registration\
 
 ## Version
 
-Current: **v0.9.80**
+Current: **v0.9.81**
+
+### v0.9.81 -- The two dashboards read like a manual, not a wall of text
+
+A presentation pass on the heatmap and remediation plan's explanatory surfaces,
+prompted by feedback that the welcome overlay was "way too much text ... like a
+wall that I am staring at":
+
+- **Welcome overlay rewritten as numbered steps.** The connective prose dropped
+  from 153 words to 52 while keeping every fact, and the worked example still
+  computes its prices live at generation time -- it can never show a false
+  EUR 0.00.
+- **The remediation plan's "How it works" guide rebuilt on one legend
+  pattern.** Word count dropped from 537 to 226, and it now fits on one screen
+  at 1280x800 in both light and dark theme with no scrolling required. It
+  spells out what a "package" is, makes clear the risk chip reflects the
+  action class rather than the individual user, explains what it means when a
+  package has no deadline chip at all, and keeps the reminder that closing a
+  compliance gap by narrowing policy scope is a real alternative to buying a
+  license.
+- **A new assessment Confidence chip** (High / Medium / Review) on the
+  heatmap's user card. It is drawn as an outline, deliberately different from
+  the filled tag and category bubbles beside it, so the two are easy to tell
+  apart at a glance. Review is the visually quietest of the three, because it
+  marks a hedged finding whose figures are conditional.
+- **A new "only savings-bearing findings" toggle** on the user analysis
+  table, composing with the existing category and text filters.
+- **Groundwork for self-hosted fonts.** Both dashboards can now embed their
+  Sora / JetBrains Mono font files directly, with a tightened
+  Content-Security-Policy, whenever approved font files are present under
+  `assets/fonts/`. No font files are included in this release -- that is a
+  deliberate supply-chain decision, not an oversight -- so every deliverable
+  generated today still loads fonts from the Google Fonts CDN exactly as
+  before. Nothing about font loading changes until the approved files are
+  added; this mechanism only activates that future switch, it does not flip
+  it.
+- **A raw Graph API method name that had leaked into customer-visible
+  assessment text is now plain English.** "getPstnCalls" read as an internal
+  implementation detail with no meaning to a reader; it now says "Microsoft's
+  PSTN call log" in the calling-plan right-sizing assessment and its matching
+  guide entry (three occurrences, not the one originally expected).
+- **A defect caught in review before it shipped.** One guide-text string
+  escaped an apostrophe using PowerShell's own convention rather than
+  JavaScript's; because that text lives inside a PowerShell here-string, the
+  two literal apostrophes passed straight through into the dashboard's inline
+  script. That broke the script's syntax outright and would have silently
+  disabled every piece of client-side interactivity on the page -- no tiles,
+  no filters, no sorting, no modals -- while every existing automated test
+  still passed, since none of them execute the generated script. It is fixed,
+  and both HTML-generating test files now run a real JavaScript syntax check
+  over every emitted script block. The guard needs `node` on PATH; CI now
+  provisions it explicitly (see the workflow), so this class of defect cannot
+  recur unnoticed there. Locally, the guard self-skips silently if `node`
+  isn't installed -- it is a safety net, not a substitute for CI.
+
+Verified with the full automated test suite green (3003 tests), both
+dashboards regenerated from reference report data, and confirmed directly in
+a browser in both light and dark theme: the welcome overlay's numbered steps
+and worked example render with real prices, the How-it-works modal fits
+without scrolling in either theme, the confidence chip is visually distinct
+from the tag and category bubbles by direct style comparison, the
+savings-only toggle correctly reduces the user table and composes with the
+category filter, and both dashboards stayed fully interactive throughout with
+zero console errors.
 
 ### v0.9.80 -- Assessment cards read as clean prose, top to bottom
 

@@ -320,6 +320,7 @@ $userData = foreach ($r in $rows) {
         Rec      = $rec
         AdminPriv = if ($r.'Admin Privilege Level') { $r.'Admin Privilege Level' } else { '' }
         CpApps   = if ($r.'Copilot Active Apps') { $r.'Copilot Active Apps' } else { '' }
+        Conf     = if ($r.'Assessment Confidence') { $r.'Assessment Confidence' } else { '' }
     }
 }
 $userData = @($userData)
@@ -909,7 +910,7 @@ function To-JsonString([object]$obj) {
 
 # ── Prepare JS data ───────────────────────────────────────────────────────────
 $topUsers = @($userData | Sort-Object Savings -Descending |
-    Select-Object Name, UPN, Dept, Cost, Savings, CompCost, Category, Tags, RawTags, Licenses, Rec, AdminPriv, CpApps)
+    Select-Object Name, UPN, Dept, Cost, Savings, CompCost, Category, Tags, RawTags, Licenses, Rec, AdminPriv, CpApps, Conf)
 
 $skuJs = @($skuData | ForEach-Object {
     $catArr = @($_.Categories.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 5 |
@@ -1223,6 +1224,48 @@ $jsTagRouteMap = To-JsonString $_td.RouteMap
 # taking RawTags[0] verbatim and blanking money the row's real primary finding earned.
 $jsNeverPrimaryTags = To-JsonString @($_td.NeverPrimaryWithPeers)
 
+# ── Self-hosted fonts (PR B): embed woff2 as data: URIs so client-site laptops with ──
+# blocked/slow CDN access render identically offline. Falls back to the Google Fonts
+# CDN link (today's shipped behavior) when assets/fonts is absent -- this ships dormant
+# until approved font files are dropped into assets/fonts/, at which point embedding
+# turns on automatically with no further code change.
+# KEEP IN SYNC with the identical block in M365-RemediationPlan.ps1.
+$_fontCss = ''
+$_fontDir = Join-Path $PSScriptRoot 'assets' 'fonts'
+$_fontMap = @(
+    @{File='sora-v*-latin-regular.woff2';           Family='Sora';           Weight=400},
+    @{File='sora-v*-latin-600.woff2';                Family='Sora';           Weight=600},
+    @{File='sora-v*-latin-700.woff2';                Family='Sora';           Weight=700},
+    @{File='sora-v*-latin-800.woff2';                Family='Sora';           Weight=800},
+    @{File='jetbrains-mono-v*-latin-regular.woff2';  Family='JetBrains Mono'; Weight=400},
+    @{File='jetbrains-mono-v*-latin-500.woff2';      Family='JetBrains Mono'; Weight=500},
+    @{File='jetbrains-mono-v*-latin-600.woff2';      Family='JetBrains Mono'; Weight=600},
+    @{File='jetbrains-mono-v*-latin-700.woff2';      Family='JetBrains Mono'; Weight=700}
+)
+foreach ($_f in $_fontMap) {
+    # Sort-Object Name makes the -First 1 pick deterministic if more than one file
+    # ever matches the wildcard (e.g. two vendored versions left in assets/fonts).
+    # -ErrorAction SilentlyContinue means a missing assets/fonts directory produces
+    # no error output at all -- this is the shipped-today state, not an edge case.
+    $_hit = @(Get-ChildItem -Path $_fontDir -Filter $_f.File -ErrorAction SilentlyContinue | Sort-Object Name) | Select-Object -First 1
+    if ($_hit) {
+        $_b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_hit.FullName))
+        $_fontCss += "@font-face{font-family:'$($_f.Family)';font-style:normal;font-weight:$($_f.Weight);font-display:swap;src:url(data:font/woff2;base64,$_b64) format('woff2')}`n"
+    }
+}
+$_fontsEmbedded = [bool]$_fontCss
+$_fontBlock = if ($_fontsEmbedded) {
+    "<style>`n$_fontCss</style>"
+} else {
+    '<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet">'
+}
+# CSP is built from these pieces so the embed path can drop both font-CDN origins
+# entirely (data: is already allowed for the base64 src on both directives); the
+# CDN-fallback path keeps them, byte-identical to the CSP shipped before this change.
+$_cspStyleSrc = if ($_fontsEmbedded) { "'unsafe-inline' data:" } else { "'unsafe-inline' https://fonts.googleapis.com data:" }
+$_cspFontSrc  = if ($_fontsEmbedded) { "'self' data:" } else { "'self' data: https://fonts.gstatic.com" }
+$_cspContent  = "default-src 'self'; script-src 'unsafe-inline'; style-src $_cspStyleSrc; img-src 'self' data:; font-src $_cspFontSrc; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+
 # ── HTML generation ───────────────────────────────────────────────────────────
 Write-Host "  Building HTML..." -ForegroundColor Gray
 
@@ -1236,10 +1279,10 @@ $html = @"
      nonce/external-script CSP would require rewriting every handler). The real XSS mitigation
      is escHtml() (JS layer) + ConvertTo-HtmlSafe (PS layer); this header just removes the
      cheap escalation surface -- no plugins, no remote/base-tag hijack, no outbound calls. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com data:; img-src 'self' data:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="$_cspContent">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>M365 License Optimization Assessment</title>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet">
+$_fontBlock
 <style>
 :root{
   --p-dark-navy:#111125;--p-purple:#48349a;--p-teal:#3ddad7;--p-pink:#ef6ea7;--p-peach:#ff9f80;--p-steel:#5b89b6;
@@ -1373,6 +1416,16 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 .savings-cell{font-family:'JetBrains Mono',monospace;font-weight:600;border-radius:4px;padding:3px 8px;display:inline-block;font-size:12px}
 .compcost-cell{font-family:'JetBrains Mono',monospace;font-weight:600;border-radius:4px;padding:3px 8px;display:inline-block;font-size:12px;background:var(--p-peach);color:#0a1628}
 .cat-badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:500;background:var(--purple-dim);color:#d0d0e8}
+/* Assessment confidence chip -- deliberately OUTLINE-ONLY (transparent/near-transparent
+   fill, visible border, 4px near-square corners) so it can never be mistaken for a tag
+   bubble (renderTags/renderCatBadge: solid tinted fill, fully-rounded 20px pill, no
+   border). Prominence steps down High > Medium > Review through border weight and text
+   weight; Review is deliberately the quietest of the three (dashed, no crisp border, its
+   own neutral wash) so a hedged finding never reads as settled as High/Medium. */
+.conf-chip{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:4px;font-size:10px;letter-spacing:.4px;text-transform:uppercase;background:transparent}
+.conf-high{border:2px solid var(--p-teal);color:var(--p-teal);font-weight:700}
+.conf-medium{border:1px solid var(--p-steel);color:var(--p-steel);font-weight:600}
+.conf-review{background:var(--overlay-soft);color:var(--text-dim);border:1px dashed var(--navy-border);font-weight:500}
 /* SKU bars */
 .sku-row{display:flex;align-items:center;gap:12px;margin-bottom:10px}
 .sku-name{width:220px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0;color:var(--text-secondary)}
@@ -1404,6 +1457,8 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 .filter-row input,.filter-row select{padding:7px 12px;border:1px solid var(--navy-border);border-radius:6px;font-size:13px;outline:none;background:var(--navy-surface);color:var(--text-primary)}
 .filter-row input:focus,.filter-row select:focus{border-color:var(--p-teal)}
 .filter-row input::placeholder{color:var(--text-dim)}
+.filter-row input[type=checkbox]{width:auto;padding:0;border:none;background:none;accent-color:var(--p-teal)}
+.filter-toggle{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-secondary);cursor:pointer;user-select:none;white-space:nowrap}
 .badge-count{background:var(--p-purple);color:#fff;border-radius:10px;padding:1px 8px;font-size:11px;margin-left:6px}
 /* Welcome overlay */
 .welcome-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:2000;align-items:center;justify-content:center}
@@ -1414,6 +1469,9 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 .welcome-box p,.welcome-box li{font-size:13px;line-height:1.7;color:var(--text-secondary)}
 .welcome-box ul{margin:4px 0 0 18px;padding:0}
 .welcome-box li{margin-bottom:2px}
+.welcome-step{display:flex;gap:12px;align-items:flex-start;margin:10px 0}
+.welcome-step .ws-n{flex:0 0 22px;height:22px;border-radius:50%;background:var(--p-teal);color:var(--p-dark-navy);font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center}
+.welcome-step .ws-cap{display:block;font-size:12px;color:var(--text-dim);margin-top:2px}
 .welcome-paths{display:flex;gap:16px;margin:14px 0}
 .welcome-path{flex:1;background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:10px;padding:16px}
 .welcome-path h4{margin:0 0 8px;font-size:13px;font-weight:700}
@@ -1466,8 +1524,10 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 <div class="welcome-overlay" id="welcome-overlay" onclick="if(event.target===this)closeWelcome()">
   <div class="welcome-box">
     <h2>Understanding This Assessment</h2>
-    <p>This assessment presents <strong>options, not decisions</strong>. Most users flagged in the analysis sit at a decision point where one path leads to a cost saving and the other leads to a compliance investment; a smaller share of findings are purely informational, carrying no savings or compliance cost on either path, and simply flag something worth a closer look. The financial outcome depends entirely on the decisions your organization makes for each user.</p>
-    <p>The two headline figures in this report are <strong>not additive</strong>. They represent the outer bounds of a decision matrix:</p>
+    <div class="welcome-step"><span class="ws-n">1</span><div><strong>Every finding is an option, not a decision.</strong>
+    <span class="ws-cap">Some findings are purely informational -- no saving, no cost, just worth a closer look.</span></div></div>
+    <div class="welcome-step"><span class="ws-n">2</span><div><strong>The two headline figures are not additive.</strong>
+    <span class="ws-cap">They are the outer bounds of a decision matrix:</span></div></div>
     <div class="welcome-paths">
       <div class="welcome-path save">
         <h4>PATH A &mdash; Optimize &amp; Save</h4>
@@ -1488,10 +1548,11 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
         </ul>
       </div>
     </div>
-    <p>In practice, most organizations apply a mix: optimizing some users while remediating others. The actual financial outcome is unique to your organization and will emerge from the decisions made on a per-user or per-group basis.</p>
+    <div class="welcome-step"><span class="ws-n">3</span><div><strong>Most organizations land in between.</strong>
+    <span class="ws-cap">The real outcome emerges from your per-user decisions.</span></div></div>
 
     <div class="welcome-example">
-      <h4>Example: Exchange Online Plan 1 User</h4>
+      <h4>Worked example &mdash; one user, two outcomes</h4>
       <p style="font-size:12px;color:var(--text-dim);margin:0 0 10px">A user holds Exchange Online Plan 1$welcomeExoIntro and is in scope of Conditional Access and Defender for Office 365 policies, but has neither entitlement assigned.</p>
       <div class="ex-cols">
         <div class="ex-col save">
@@ -1512,7 +1573,6 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
         </div>
       </div>
     </div>
-    <p style="font-size:12px;color:var(--text-dim);margin-top:10px">Same user. Same data. Two very different financial outcomes. Every finding in this report carries this duality. We present the data and options; the choices are yours.</p>
 
     <div class="welcome-footer">
       <label><input type="checkbox" id="welcome-hide-cb"> Don't show this again</label>
@@ -1598,6 +1658,7 @@ $(if ($kpiCompCost -gt 0) {
         <input type="text" id="user-filter" placeholder="Filter by name / UPN" oninput="renderUserTable()" style="max-width:300px">
         <select id="dept-filter" onchange="renderUserTable()"><option value="">All departments</option></select>
         <select id="cat-filter" onchange="renderUserTable()"><option value="">All categories</option></select>
+        <label class="filter-toggle"><input type="checkbox" id="flt-savings-only" onchange="renderUserTable()"> Only savings-bearing findings</label>
       </div>
     </div>
     <div class="tbl-wrap">
@@ -1798,6 +1859,13 @@ function routeBadge(rawTags, savings) {
   const hasCompliance = tags.some(t => TAG_ROUTE_MAP[t] === 'compliance');
   if (!hasSavings || !hasCompliance) return '';
   return ' <span data-tip="Savings route AND compliance route assessed -- a per-user decision is needed" style="display:inline-block;font-size:9px;font-weight:700;color:var(--p-purple);border:1px solid var(--p-purple);border-radius:3px;padding:0 3px;vertical-align:middle;margin-left:4px">route</span>';
+}
+function confChip(conf) {
+  // Confidence chip: Review is visually demoted -- it flags hedged findings whose figures
+  // are conditional, distinct from money-bearing High/Medium assessments.
+  if (!conf) return '';
+  var hedge = conf === 'Review' ? ' -- verify before acting; figures are conditional' : '';
+  return '<span class="conf-chip conf-' + escHtml(conf.toLowerCase()) + '" title="Assessment confidence: ' + escHtml(conf) + hedge + '">' + escHtml(conf) + '</span>';
 }
 function renderCatBadge(category) {
   if (!category) return '';
@@ -2956,12 +3024,21 @@ function renderUserTable() {
   const q    = document.getElementById('user-filter').value.toLowerCase();
   const cat  = document.getElementById('cat-filter').value;
   const dept = document.getElementById('dept-filter') ? document.getElementById('dept-filter').value : '';
-  const isFiltered = q || cat || dept;
+  const savOnly = document.getElementById('flt-savings-only') ? document.getElementById('flt-savings-only').checked : false;
+  const isFiltered = q || cat || dept || savOnly;
   let data = USERS.filter(u => {
     // All users with assessments are shown -- zero-impact rows included for completeness
     if (q && !(u.Name||'').toLowerCase().includes(q) && !(u.UPN||'').toLowerCase().includes(q) && !(u.Dept||'').toLowerCase().includes(q)) return false;
     if (cat && u.Category !== cat) return false;
     if (dept && (u.Dept||'') !== dept) return false;
+    // The row's OWN attributed money figure -- already the sum of every fired finding for
+    // this user (Tier-1 supersede/cap-at-AnnualCost applied), the same value rendered in the
+    // Savings/yr cell and used for row-color scaling and the default sort. Deliberately NOT a
+    // Category-name check: a row's primary Category can be a zero-savings finding (e.g. a
+    // Stale Sign-In review) while its Savings figure is honestly zero too, or -- on a
+    // different user -- a co-fired tag can carry real money under a different-looking
+    // Category; the numeric field is the only reliable "does this row carry money" signal.
+    if (savOnly && !(u.Savings > 0)) return false;
     return true;
   });
   data.sort((a,b) => {
@@ -3012,7 +3089,7 @@ function showUserDetail(u) {
       </div>
       <div class="modal-field">
         <div class="mf-label">Category</div>
-        <div class="mf-value">${renderCatBadge(u.Category)}${renderTags(u.Tags, 99)}</div>
+        <div class="mf-value">${renderCatBadge(u.Category)}${renderTags(u.Tags, 99)}${confChip(u.Conf)}</div>
       </div>
       <div class="modal-field">
         <div class="mf-label">Annual License Cost</div>
@@ -3456,7 +3533,7 @@ function showTileGuide() {
     'Standalone Licenses':'Individual product licenses (e.g., Exchange, SharePoint) that could be consolidated into a suite (e.g., M365 E3) for better value or simpler management.',
     'Inactive Teams Entitlement':'Suite bundles Teams but zero Teams activity detected. A "Without Teams" variant may reduce cost.',
     'Inactive Audio Conferencing':'No calling or conferencing usage detected. The "No Audio Conferencing" variant is typically lower cost.',
-    'Calling Plan Right-Sizing':'User holds the Domestic and International Calling Plan but every PSTN call in the reporting window was confirmed domestic. The domestic-only plan may fit -- verify whether occasional international calling is required before downgrading. Note: getPstnCalls does not report Telstra calling plans.',
+    'Calling Plan Right-Sizing':'User holds the Domestic and International Calling Plan but every PSTN call in the reporting window was confirmed domestic. The domestic-only plan may fit -- verify whether occasional international calling is required before downgrading. Note: Microsoft\'s PSTN call log does not include Telstra calling plans.',
     'Bundle Opportunity':'Multiple standalone licenses assigned separately. Combining them into a single suite (e.g., M365 E3 or Business Premium) may reduce overall cost.',
     'Web-Only Mailbox':'Web-only access with minimal mailbox usage. A lighter plan provides the same functionality at lower cost.',
     'Forwarding Mailbox Review':'All inbound email is forwarded. Consider whether a Mail Contact or shared mailbox would suffice.',

@@ -18998,6 +18998,22 @@ Describe 'PR5 -- 106-PstnCallingPlanRightsize (international calling plan, domes
         $rec.Text | Should -Not -Match '^[A-Z_]{3,}:'
     }
 
+    It 'Task B6: names Microsoft''s PSTN call log in plain English, never the raw Graph function getPstnCalls (priced branch)' {
+        $ctx = New-Pstn106Ctx -Sku 'MCOPSTN2'
+        Set-PstnProfile -Domestic 12 -International 0 -Upn $ctx.UPN
+        $rec = & $script:s106.Evaluate $ctx @{} $script:pstnTenant
+        $rec.Text | Should -Not -Match 'getPstnCalls' -Because 'a customer reading the assessment does not know what a Graph API function is'
+        $rec.Text | Should -Match "Microsoft's PSTN call log does not include Telstra calling plans"
+    }
+
+    It 'Task B6: names Microsoft''s PSTN call log in plain English, never the raw Graph function getPstnCalls (unpriced GOV branch)' {
+        $ctx = New-Pstn106Ctx -Sku 'MCOPSTN_2_GOV'
+        Set-PstnProfile -Domestic 12 -International 0 -Upn $ctx.UPN
+        $rec = & $script:s106.Evaluate $ctx @{} $script:pstnTenant
+        $rec.Text | Should -Not -Match 'getPstnCalls' -Because 'a customer reading the assessment does not know what a Graph API function is'
+        $rec.Text | Should -Match "Microsoft's PSTN call log does not include Telstra calling plans"
+    }
+
     It 'DependsOn gate: skipped when PstnData is not advertised, fires when it is' {
         $ctx = New-Pstn106Ctx -Sku 'MCOPSTN2'
         Set-PstnProfile -Domestic 12 -International 0 -Upn $ctx.UPN

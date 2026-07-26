@@ -231,4 +231,14 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide tone guard (actionMap / $_autoTil
         $offenders = @($script:autoTileDescValues | Where-Object { $_ -match "[$([char]0x2014)$([char]0x2013)]" })
         $offenders | Should -BeNullOrEmpty -Because "use ASCII '--' per repo convention, not a literal em/en-dash glyph: $($offenders -join ' | ')"
     }
+
+    It 'No actionMap value names the raw Graph API method (task B6: customer text describes what was checked, not the function that checked it)' {
+        $offenders = @($script:actionMapValues | Where-Object { $_ -match 'getPstnCalls' })
+        $offenders | Should -BeNullOrEmpty -Because "customer-facing guide copy must describe Microsoft's PSTN call log in plain English, never the raw Graph function name 'getPstnCalls': $($offenders -join ' | ')"
+    }
+
+    It 'No $_autoTileDesc value names the raw Graph API method (task B6)' {
+        $offenders = @($script:autoTileDescValues | Where-Object { $_ -match 'getPstnCalls' })
+        $offenders | Should -BeNullOrEmpty -Because "customer-facing guide copy must describe Microsoft's PSTN call log in plain English, never the raw Graph function name 'getPstnCalls': $($offenders -join ' | ')"
+    }
 }

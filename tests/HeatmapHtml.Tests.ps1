@@ -3,6 +3,13 @@
 # Covers audit #4 (Copilot-Active rows with secondary savings must count in the headline
 # savings KPI) and crit gap 6 (the same rows' Tier-3 compliance cost must count too), so
 # the heatmap reconciles with the exec summary and remediation plan.
+
+# node is an OPTIONAL dependency, needed only for the emitted-JavaScript syntax guard
+# (task B6) near the bottom of this file -- evaluated at Pester DISCOVERY time (file
+# scope, not inside BeforeAll) so the -Skip parameter on that Describe block can
+# actually see it. Mirrors SummaryXLS.Tests.ps1's ImportExcel self-skip idiom.
+$script:hasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
+
 BeforeAll {
     $script:scriptPath = "$PSScriptRoot\..\M365-Heatmap.ps1"
 
@@ -14,13 +21,15 @@ BeforeAll {
             [string]$Savings = '0', [string]$CompCost = '0', [string]$Cost = '0',
             [string]$Recommendation = 'Review whether the license is still needed.',
             [string]$Licenses = 'Microsoft 365 E3',
-            [string]$Tier = ''
+            [string]$Tier = '',
+            [string]$Confidence = ''
         )
         [PSCustomObject][ordered]@{
             'User Principal Name'              = $Upn
             'Display Name'                     = $Name
             'Department'                       = 'IT'
             'Assessment Category'              = $Category
+            'Assessment Confidence'            = $Confidence
             'Assessment'                       = $Recommendation
             'Assessment Tier'                  = $Tier
             'All Tags'                         = $AllTags
@@ -1807,6 +1816,54 @@ Describe 'M365-Heatmap.ps1 -- Welcome overlay (guide-refresh Task 4: live pricin
     }
 }
 
+Describe 'M365-Heatmap.ps1 -- Welcome overlay (Task B1: numbered manual-steps restructure)' {
+    BeforeAll {
+        $script:heatmapSrcB1 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $rowsB1 = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Accounts' -AllTags 'DORMANT')
+        $script:htmlB1 = Invoke-Heatmap -Rows $rowsB1 -Folder (Join-Path $TestDrive 'welcome-b1-steps')
+    }
+
+    It 'Contains the three numbered step headings' {
+        $script:heatmapSrcB1 | Should -Match ([regex]::Escape('Every finding is an option, not a decision.'))
+        $script:heatmapSrcB1 | Should -Match ([regex]::Escape('The two headline figures are not additive.'))
+        $script:heatmapSrcB1 | Should -Match ([regex]::Escape('Most organizations land in between.'))
+    }
+
+    It 'Does NOT contain the closing-homily sentence' {
+        $script:heatmapSrcB1 | Should -Not -Match ([regex]::Escape('Every finding in this report carries this duality'))
+    }
+
+    It 'Renders all three step markers (ws-n) in the generated HTML' {
+        $script:htmlB1 | Should -Match ([regex]::Escape('<span class="ws-n">1</span>'))
+        $script:htmlB1 | Should -Match ([regex]::Escape('<span class="ws-n">2</span>'))
+        $script:htmlB1 | Should -Match ([regex]::Escape('<span class="ws-n">3</span>'))
+    }
+
+    It 'Retitles the worked-example heading using the mdash entity, not a literal glyph' {
+        $script:htmlB1 | Should -Match ([regex]::Escape('<h4>Worked example &mdash; one user, two outcomes</h4>'))
+    }
+
+    It 'Keeps the path cards and worked-example structure intact (not deleted by the rewrite)' {
+        $script:htmlB1 | Should -Match ([regex]::Escape('PATH A &mdash; Optimize &amp; Save'))
+        $script:htmlB1 | Should -Match ([regex]::Escape('PATH B &mdash; Remediate &amp; Comply'))
+        $script:htmlB1 | Should -Match ([regex]::Escape('Option A &mdash; Optimize &amp; Save'))
+        $script:htmlB1 | Should -Match ([regex]::Escape('Option B &mdash; Remediate &amp; Comply'))
+    }
+
+    It 'Still renders the live worked-example price (never a false EUR 0.00, no leaked $welcome... literal)' {
+        $exoRow = Import-Csv "$PSScriptRoot\..\M365SkuPricing.csv" | Where-Object { $_.SkuPartNumber -eq 'EXCHANGESTANDARD' } | Select-Object -First 1
+        $expectedAnnual = [int][math]::Round([decimal]$exoRow.MonthlyPriceEUR * 12, 0)
+        $script:htmlB1 | Should -Match ([regex]::Escape("Exchange Online Plan 1 (&euro;$expectedAnnual/yr)"))
+        $script:htmlB1 | Should -Not -Match '\$welcome[A-Za-z]+' -Because 'an unexpanded PowerShell variable must never leak into rendered HTML'
+    }
+
+    It 'Adds the .welcome-step CSS rule' {
+        $script:heatmapSrcB1 | Should -Match ([regex]::Escape('.welcome-step{display:flex'))
+        $script:heatmapSrcB1 | Should -Match ([regex]::Escape('.welcome-step .ws-n{'))
+        $script:heatmapSrcB1 | Should -Match ([regex]::Escape('.welcome-step .ws-cap{'))
+    }
+}
+
 Describe 'M365-Heatmap.ps1 -- disclaimer4 usage window (guide-refresh Task 4: reuse $usagePeriodDays, no third derivation)' {
     BeforeAll {
         $script:heatmapSrc4b = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
@@ -1966,5 +2023,349 @@ Describe 'M365-Heatmap.ps1 -- Task C6: advisory-lead vocabulary widened (51-card
         @{ label = '050 "The current license (X/mo) may be oversized..." -- parenthetical breaks the literal lead, compound sentence already ends on its own advice, does NOT float'; s = 'The current license (X/mo) may be oversized -- consider replacing with Office 365 E1 (Y/mo) for basic web/mobile access.' }
     ) {
         $script:isAdvisoryRegexHm.IsMatch($s) | Should -BeFalse -Because "'$s' is a finding/explanatory sentence, not a suggested-action lead -- wrongly floating it would tear it out of context"
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- Confidence chip on the user card (task B3)' {
+    BeforeAll {
+        $script:heatmapSrcB3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+    }
+
+    function script:Get-UsersB3([string]$Html) {
+        $m = [regex]::Match($Html, 'const USERS\s*=\s*(\[.*?\]);')
+        $m.Success | Should -BeTrue
+        return ($m.Groups[1].Value | ConvertFrom-Json)
+    }
+
+    It 'Defines a confChip() render helper alongside admBadge()/routeBadge()' {
+        $script:heatmapSrcB3 | Should -Match 'function confChip\(conf\)'
+    }
+
+    It 'confChip() returns an empty string for a falsy conf -- an absent value renders no chip, not "undefined"' {
+        $script:heatmapSrcB3 | Should -Match 'if\s*\(!conf\)\s*return\s*'''';'
+    }
+
+    It 'Declares the conf-chip CSS class and one variant per confidence value' {
+        $script:heatmapSrcB3 | Should -Match '\.conf-chip\{'
+        $script:heatmapSrcB3 | Should -Match '\.conf-high\{'
+        $script:heatmapSrcB3 | Should -Match '\.conf-medium\{'
+        $script:heatmapSrcB3 | Should -Match '\.conf-review\{'
+    }
+
+    It 'Builds the chip''s CSS class from the lower-cased confidence value, so it can only ever match a declared conf-* class' {
+        $script:heatmapSrcB3 | Should -Match "conf-'\s*\+\s*escHtml\(conf\.toLowerCase\(\)\)"
+    }
+
+    It 'Review carries a distinct hedge tooltip -- visually and semantically demoted vs High/Medium' {
+        $script:heatmapSrcB3 | Should -Match 'verify before acting; figures are conditional'
+        $script:heatmapSrcB3 | Should -Match "conf\s*===\s*'Review'"
+    }
+
+    It 'confChip is called from the user detail Category field, right after the category badges' {
+        $script:heatmapSrcB3 | Should -Match '\$\{renderCatBadge\(u\.Category\)\}\$\{renderTags\(u\.Tags,\s*99\)\}\$\{confChip\(u\.Conf\)\}'
+    }
+
+    It 'The topUsers Select-Object projection carries the new Conf field through to the USERS payload' {
+        $script:heatmapSrcB3 | Should -Match 'Select-Object[^\r\n]*\bConf\b'
+    }
+
+    It 'The USERS payload carries the row''s Confidence value under Conf, for each of the three confidence levels' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'high@c.com'   -Name 'Hi'  -Category 'Dormant Account'      -AllTags 'DORMANT'              -Savings '100' -Confidence 'High'),
+            (New-HeatmapUserRow -Upn 'medium@c.com' -Name 'Med' -Category 'Dormant Account'       -AllTags 'DORMANT'              -Savings '50'  -Confidence 'Medium'),
+            (New-HeatmapUserRow -Upn 'review@c.com' -Name 'Rev' -Category 'Frontline Downgrade'    -AllTags 'FRONTLINE_DOWNGRADE'  -Savings '0'   -Confidence 'Review')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'conf-chip-values')
+        $users = Get-UsersB3 $html
+        ($users | Where-Object { $_.UPN -eq 'high@c.com' }).Conf   | Should -Be 'High'
+        ($users | Where-Object { $_.UPN -eq 'medium@c.com' }).Conf | Should -Be 'Medium'
+        ($users | Where-Object { $_.UPN -eq 'review@c.com' }).Conf | Should -Be 'Review'
+    }
+
+    It 'A row with no Confidence value carries an empty Conf rather than a fabricated one' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'noconf@c.com' -Name 'NoConf' -Category 'Dormant Account' -AllTags 'DORMANT' -Savings '20' -Confidence '')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'conf-chip-absent')
+        $users = Get-UsersB3 $html
+        ($users | Where-Object { $_.UPN -eq 'noconf@c.com' }).Conf | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- Confidence chip reads as an outline, never a tag bubble (fix wave 1)' {
+    BeforeAll {
+        $script:heatmapSrcB3Fix = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+
+        function script:Get-CssRuleBody([string]$Selector) {
+            $m = [regex]::Match($script:heatmapSrcB3Fix, [regex]::Escape($Selector) + '\{([^}]*)\}')
+            $m.Success | Should -BeTrue -Because "the CSS selector '$Selector' must exist as its own rule"
+            return $m.Groups[1].Value
+        }
+    }
+
+    It 'Tag bubbles (renderTags) are a fully-rounded, solid-filled pill with no border -- the shape confidence chips must never match' {
+        # This pins the actual tag-bubble treatment so the divergence asserted below is
+        # measured against reality, not an assumption.
+        $script:heatmapSrcB3Fix | Should -Match "renderTags\._colorCache\[t\][\s\S]{0,400}border-radius:20px"
+    }
+
+    It 'The conf-chip base rule uses a small, non-pill border-radius distinct from the tag bubble''s 20px full round' {
+        $body = Get-CssRuleBody '.conf-chip'
+        $body | Should -Not -Match 'border-radius:\s*20px'
+        $body | Should -Match 'border-radius:\s*4px'
+    }
+
+    It 'The conf-chip base rule defaults to a transparent fill, so only an explicit border can ever read as the chip' {
+        $body = Get-CssRuleBody '.conf-chip'
+        $body | Should -Match 'background:\s*transparent'
+    }
+
+    It 'conf-high is outline-only -- a visible border and no solid tinted background fill' {
+        $body = Get-CssRuleBody '.conf-high'
+        $body | Should -Match 'border:\s*\S*\s*solid'
+        $body | Should -Not -Match 'background:\s*rgba\('
+    }
+
+    It 'conf-medium is outline-only -- a visible border and no solid tinted background fill' {
+        $body = Get-CssRuleBody '.conf-medium'
+        $body | Should -Match 'border:\s*\S*\s*solid'
+        $body | Should -Not -Match 'background:\s*rgba\('
+    }
+
+    It 'Neither conf-high nor conf-medium reuses a tag bubble''s exact fill colour as a background (teal/steel palette entries)' {
+        $high = Get-CssRuleBody '.conf-high'
+        $medium = Get-CssRuleBody '.conf-medium'
+        foreach ($body in @($high, $medium)) {
+            $body | Should -Not -Match 'background:\s*rgba\(61,\s*218,\s*215'
+            $body | Should -Not -Match 'background:\s*rgba\(91,\s*137,\s*182'
+        }
+    }
+
+    It 'Prominence ordering is visible structurally: High''s border is thicker (heavier) than Medium''s' {
+        $high = Get-CssRuleBody '.conf-high'
+        $medium = Get-CssRuleBody '.conf-medium'
+        $highMatch = [regex]::Match($high, 'border:\s*(\d+(?:\.\d+)?)px\s+solid')
+        $medMatch = [regex]::Match($medium, 'border:\s*(\d+(?:\.\d+)?)px\s+solid')
+        $highMatch.Success | Should -BeTrue -Because 'conf-high must declare a solid border width'
+        $medMatch.Success | Should -BeTrue -Because 'conf-medium must declare a solid border width'
+        [double]$highMatch.Groups[1].Value | Should -BeGreaterThan ([double]$medMatch.Groups[1].Value)
+    }
+
+    It 'conf-review keeps its dashed, no-crisp-border treatment as the quietest of the three' {
+        $body = Get-CssRuleBody '.conf-review'
+        $body | Should -Match 'border:\s*1px\s+dashed\s+var\(--navy-border\)'
+    }
+
+    It 'conf-review''s original, already-approved fill token is preserved byte-for-byte (no regression to the dark-theme literal or the light-theme ink-tint fix)' {
+        $script:heatmapSrcB3Fix | Should -Match ([regex]::Escape('background:var(--overlay-soft);color:var(--text-dim);border:1px dashed var(--navy-border)'))
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- "only savings-bearing" toggle on the User Analysis table (task B4)' {
+    BeforeAll {
+        $script:heatmapSrcB4 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+    }
+
+    It 'Adds a savings-only checkbox to the filter bar, wired to the same re-render call the text/dept/category filters already use' {
+        $script:heatmapSrcB4 | Should -Match '<label class="filter-toggle"><input type="checkbox" id="flt-savings-only" onchange="renderUserTable\(\)"> Only savings-bearing findings</label>'
+    }
+
+    It 'Reads the checkbox state defensively, mirroring the existing null-guarded dept-filter read' {
+        $script:heatmapSrcB4 | Should -Match "const savOnly = document\.getElementById\('flt-savings-only'\) \? document\.getElementById\('flt-savings-only'\)\.checked : false;"
+    }
+
+    It 'The savings-only predicate lives inside the SAME USERS.filter(u => {...}) block as the name/category/department filters -- one single-pass composition, not a second filtering mechanism' {
+        $m = [regex]::Match($script:heatmapSrcB4, 'let data = USERS\.filter\(u => \{([\s\S]*?)return true;\s*\}\);')
+        $m.Success | Should -BeTrue -Because 'renderUserTable must still build its row set via one single-pass filter callback'
+        $block = $m.Groups[1].Value
+        $block | Should -Match 'if\s*\(q\s*&&'
+        $block | Should -Match 'if\s*\(cat\s*&&'
+        $block | Should -Match 'if\s*\(dept\s*&&'
+        $block | Should -Match 'if\s*\(savOnly\s*&&\s*!\(u\.Savings\s*>\s*0\)\)\s*return false;'
+    }
+
+    It 'The predicate reads u.Savings -- the same numeric field already rendered in the Savings/yr cell and used for row-color scaling and default sort -- not a category-name heuristic' {
+        # Guards against the naive-but-wrong alternative: inferring "savings-bearing" from
+        # Category text (the exact per-primary-category undercount bug class this bundle's
+        # tag-based-counting predecessors fixed elsewhere). The toggle must gate on the row's
+        # own attributed money figure, which already accounts for co-fired/secondary tags.
+        $script:heatmapSrcB4 | Should -Not -Match "savOnly\s*&&\s*.*u\.Category"
+    }
+
+    It 'Declares theme-safe CSS for the toggle label (resolves via existing --text-secondary/--p-teal tokens, defined in both the dark default and the light override)' {
+        $script:heatmapSrcB4 | Should -Match '\.filter-toggle\{[^}]*color:var\(--text-secondary\)'
+        $script:heatmapSrcB4 | Should -Match '\.filter-toggle\{[^}]*cursor:pointer'
+    }
+
+    It 'Resets the checkbox out of the generic ".filter-row input" text-box styling (padding/border/background), so it renders as a native checkbox, not a broken text field' {
+        $script:heatmapSrcB4 | Should -Match '\.filter-row input\[type=checkbox\]\{[^}]*width:auto'
+        $script:heatmapSrcB4 | Should -Match '\.filter-row input\[type=checkbox\]\{[^}]*accent-color:var\(--p-teal\)'
+    }
+
+    It 'Introduces no literal em-dash or curly apostrophe -- ASCII-only source (task B4 contributes zero new violations to the file-wide guard)' {
+        $script:heatmapSrcB4 | Should -Not -Match [char]0x2014
+        $script:heatmapSrcB4 | Should -Not -Match "Only savings-bearing findings[$([char]0x2018)$([char]0x2019)]"
+    }
+
+    It 'The USERS payload carries the true per-row Savings figure the predicate reads: zero for a savings-free finding, nonzero for a money-bearing one' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'zero@c.com'  -Name 'ZeroSav' -Category 'Sign-In Hygiene'  -AllTags 'STALE_SIGNIN' -Savings '0'),
+            (New-HeatmapUserRow -Upn 'money@c.com'  -Name 'HasSav'  -Category 'Dormant Account'  -AllTags 'DORMANT'     -Savings '240')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'savings-only-filter')
+        $m = [regex]::Match($html, 'const USERS\s*=\s*(\[.*?\]);')
+        $m.Success | Should -BeTrue
+        $users = $m.Groups[1].Value | ConvertFrom-Json
+        ($users | Where-Object { $_.UPN -eq 'zero@c.com' }).Savings  | Should -Be 0
+        ($users | Where-Object { $_.UPN -eq 'money@c.com' }).Savings | Should -Be 240
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- self-hosted font embedding (task B5: mechanism + CDN fallback)' {
+    BeforeAll {
+        # $PSScriptRoot inside the INVOKED M365-Heatmap.ps1 resolves to the repo root (the
+        # script's own directory) -- not this test file's directory -- since the generator
+        # is dot-run via `& $script:scriptPath`. So the font source dir it reads from is the
+        # real repo-adjacent assets/fonts, never anything under $TestDrive. The embed test
+        # below must create it there and remove it in a `finally` so it never leaks into
+        # the working tree (PR B does not ship font binaries -- see pr-b-constraints.md).
+        $script:repoRoot    = Split-Path $script:scriptPath -Parent
+        $script:repoFontDir = Join-Path $script:repoRoot 'assets' 'fonts'
+    }
+
+    It 'Ships today''s CDN fallback -- Google Fonts <link> + permissive CSP -- when assets/fonts is absent (the shipped state on this branch)' {
+        Test-Path $script:repoFontDir | Should -BeFalse -Because 'assets/fonts must not exist on this branch (PR B ships the mechanism, not font binaries); if this fails, the fallback premise no longer holds'
+        $rows = @(New-HeatmapUserRow -Upn 'a@contoso.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'font-fallback')
+        $html | Should -Match ([regex]::Escape('<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet">'))
+        $html | Should -Match ([regex]::Escape("style-src 'unsafe-inline' https://fonts.googleapis.com data:"))
+        $html | Should -Match ([regex]::Escape("font-src 'self' data: https://fonts.gstatic.com"))
+        $html | Should -Not -Match '@font-face'
+    }
+
+    It 'Embeds @font-face data: URIs and tightens the CSP once matching files exist in assets/fonts (dormant mechanism activating)' {
+        New-Item -ItemType Directory -Path $script:repoFontDir -Force | Out-Null
+        try {
+            $bytesA = [byte[]](1..16)
+            $bytesB = [byte[]](200..215)
+            # Two candidates for the SAME slot (Sora weight 400) prove the -First 1 pick is
+            # deterministic (alphabetically-first "v13" wins over "v27"), not filesystem-order
+            # dependent.
+            [IO.File]::WriteAllBytes((Join-Path $script:repoFontDir 'sora-v27-latin-regular.woff2'), $bytesA)
+            [IO.File]::WriteAllBytes((Join-Path $script:repoFontDir 'sora-v13-latin-regular.woff2'), $bytesB)
+            foreach ($f in @(
+                'sora-v27-latin-600.woff2', 'sora-v27-latin-700.woff2', 'sora-v27-latin-800.woff2',
+                'jetbrains-mono-v13-latin-regular.woff2', 'jetbrains-mono-v13-latin-500.woff2',
+                'jetbrains-mono-v13-latin-600.woff2', 'jetbrains-mono-v13-latin-700.woff2'
+            )) {
+                [IO.File]::WriteAllBytes((Join-Path $script:repoFontDir $f), $bytesA)
+            }
+
+            $rows = @(New-HeatmapUserRow -Upn 'a@contoso.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT')
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'font-embed')
+
+            $html | Should -Not -Match 'fonts\.googleapis\.com' -Because 'the CDN link must be replaced entirely once fonts are embedded'
+            $html | Should -Not -Match 'fonts\.gstatic\.com'     -Because 'the font-src CDN origin must be dropped once fonts are embedded'
+
+            $expectedSora400 = "@font-face{font-family:'Sora';font-style:normal;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,$([Convert]::ToBase64String($bytesB))) format('woff2')}"
+            $html | Should -Match ([regex]::Escape($expectedSora400)) -Because 'the alphabetically-first matching file (v13) must win deterministically over v27'
+
+            $expectedJbm700Prefix = "@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:700;font-display:swap;src:url(data:font/woff2;base64,"
+            $html | Should -Match ([regex]::Escape($expectedJbm700Prefix))
+
+            $html | Should -Match ([regex]::Escape("style-src 'unsafe-inline' data:"))
+            $html | Should -Match ([regex]::Escape("font-src 'self' data:"))
+        } finally {
+            Remove-Item -Path $script:repoFontDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Test-Path $script:repoFontDir | Should -BeFalse -Because 'the temporary fixture directory must never leak into the working tree'
+    }
+}
+
+# Task B6 (2026-07-25) -- REGRESSION GUARD for a real defect that shipped past every
+# other test in this file. The whole client-side dashboard (tiles, filters, sorting,
+# modals -- everything) is driven by inline <script> blocks built inside PowerShell
+# here-strings. Someone wrote `Microsoft''s` in a JS string literal there, using
+# PowerShell's doubled-single-quote escape convention -- which only collapses '' -> '
+# inside a REGULAR quoted string ('...'), NOT inside a here-string (@'...'@ / @"..."@).
+# The here-string passed the two literal apostrophes straight through into the
+# generated HTML, which closed the JS string one character early and opened a second,
+# unterminated one right after it -- a SyntaxError that killed ALL JavaScript on the
+# page. Every test above this point asserts via regex against extracted TEXT and has
+# no JavaScript-EXECUTION harness, so this shipped past 2999 green tests.
+#
+# WHAT THIS GUARDS: extracts every inline <script>...</script> block from the ACTUAL
+# rendered HTML (i.e. post-concatenation of the interpolated @"..."@ head and the
+# appended literal @'...'@ body that together make up the main dashboard script --
+# so a bug sitting exactly at the seam between the two here-strings is caught too,
+# not just a bug fully inside one or the other) and runs `node --check` against each
+# extracted block as its own file.
+#
+# WHAT THIS DOES NOT GUARD: `node --check` is a SYNTAX-ONLY parse -- it never
+# executes a single line of the script. It cannot catch wrong variable/function
+# names, runtime TypeErrors, incorrect DOM references, off-by-one logic bugs, or
+# anything that is grammatically valid JavaScript but wrong at runtime (the browser
+# globals `document`/`window`/`localStorage` the boot script references are never
+# resolved or even looked at by `--check`, which is exactly why a self-contained
+# syntax check works at all here). It also does not cover inline HTML event-handler
+# attributes (e.g. onclick="...") living outside a <script> tag -- a broken quote
+# there is a different failure class (HTML-attribute-quoting, not JS-string-literal
+# syntax) and is not exercised by this guard. A future maintainer should read a green
+# run here as "the emitted script can be parsed", not as "the dashboard works".
+Describe 'M365-Heatmap.ps1 -- emitted JavaScript syntax guard (node --check)' -Skip:(-not $script:hasNode) {
+
+    BeforeAll {
+        function script:Get-InlineScriptBlocks {
+            param([string]$Html)
+            # Matches <script> AND an attributed opening tag (e.g. <script type="module">,
+            # <script defer>) so a future block using either never silently escapes this
+            # guard's count/syntax check. Empty bodies are skipped explicitly -- an
+            # external <script src="..."></script> reference would otherwise match with
+            # a blank capture, trivially pass `node --check` (an empty file is valid JS),
+            # and inflate $blocks.Count past the pinned "exactly 2 blocks" invariant.
+            [regex]::Matches($Html, '(?s)<script[^>]*>(.*?)</script>') |
+                ForEach-Object { $_.Groups[1].Value } |
+                Where-Object { $_.Trim().Length -gt 0 }
+        }
+
+        # Writes the extracted JS to a real temp file (node needs a path, not stdin
+        # piping semantics we want to rely on cross-platform) OUTSIDE of TestDrive, so
+        # the finally block's explicit Remove-Item is the thing actually proving no
+        # temp file can leak into the repo -- not Pester's TestDrive auto-cleanup.
+        function script:Test-NodeScriptSyntax {
+            param([string]$JsSource)
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-jscheck-$([guid]::NewGuid().ToString('N')).js")
+            try {
+                [System.IO.File]::WriteAllText($tmp, $JsSource, [System.Text.Encoding]::UTF8)
+                $out = & node --check $tmp 2>&1
+                return @{ ExitCode = $LASTEXITCODE; Output = ($out | Out-String) }
+            } finally {
+                Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'Emits exactly the two expected inline <script> blocks (pre-paint theme boot + main dashboard script)' {
+        # If a third inline <script> is ever added, this guard must be extended to
+        # cover it too -- this assertion makes that omission loud instead of silent.
+        $rows = @((New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500'))
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'jsguard-count')
+        $blocks = @(Get-InlineScriptBlocks -Html $html)
+        $blocks.Count | Should -Be 2 -Because 'the pre-paint theme boot script and the main dashboard script are the only two inline <script> blocks this file emits'
+    }
+
+    It 'Every inline <script> block is syntactically valid JavaScript (node --check)' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'jsguard-syntax')
+        $blocks = @(Get-InlineScriptBlocks -Html $html)
+        $blocks.Count | Should -BeGreaterThan 0 -Because 'the extraction regex must actually find the inline script blocks or this test proves nothing'
+
+        foreach ($js in $blocks) {
+            $result = Test-NodeScriptSyntax -JsSource $js
+            $result.ExitCode | Should -Be 0 -Because "node --check reported a syntax error -- this only checks parseability, not runtime behavior:`n$($result.Output)"
+        }
     }
 }
