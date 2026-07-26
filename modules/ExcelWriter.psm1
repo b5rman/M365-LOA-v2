@@ -19,14 +19,27 @@ if (-not (Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue)) {
 }
 
 # PR A item 23: same conditional-import guard idiom as the Helpers guard above (module
-# scope, NOT -Force [would reset another module's script-scope state], NOT -Global
-# [would leak into the caller's session]) -- brings in Get-LoaTagDisplay's RouteMap,
-# used by the Assessments pivot below to blank money for non-savings-route categories.
+# scope, NOT -Global [would leak into the caller's session]) -- brings in
+# Get-LoaTagDisplay's RouteMap, used by the Assessments pivot below to blank money for
+# non-savings-route categories.
 # Guard keys on Get-LoaPrimaryTag, not Get-LoaTagDisplay: an older TagDisplay already
 # loaded in the caller's session would satisfy a Get-LoaTagDisplay probe while lacking
 # the primary-tag helper the pivot below calls (CommandNotFound at Stage 6).
+#
+# -Force, and DELIBERATELY unlike the Helpers guard above (live LOA run 20260726_185131):
+# the probe alone was necessary but not sufficient, because `Import-Module <path>` without
+# -Force is a NO-OP against an already-loaded module of the same name -- so on a session
+# holding an older TagDisplay the guard detected the miss and then silently failed to fix
+# it, and Stage 6 aborted at the pivot's Get-LoaPrimaryTag call. That state is reached by
+# ordinary use: M365-Heatmap.ps1 (:274) imports TagDisplay IN-PROCESS after Stage 6 and
+# leaves it loaded, so a long-lived session carries it into the next run.
+# -Force is safe HERE and not above because (a) this branch only runs once the function is
+# already proven absent, so it either loads a module nothing has yet or replaces one proven
+# stale, (b) TagDisplay.psm1 holds no script-scope state to reset (contrast Helpers'
+# log path / VerboseLog, the reason that guard stays non-forced), and (c) -Force is already
+# the established idiom for this module in M365-Heatmap.ps1 and M365-RemediationPlan.ps1.
 if (-not (Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue)) {
-    Import-Module "$PSScriptRoot\TagDisplay.psm1"
+    Import-Module "$PSScriptRoot\TagDisplay.psm1" -Force
 }
 
 # ── Private helper: locale-robust decimal parse ─────────────────────────────────
