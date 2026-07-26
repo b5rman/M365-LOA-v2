@@ -27,15 +27,37 @@ jobs:
         with:
           node-version: 'lts/*'
 
+      # Both installs retry: the PowerShell Gallery is intermittently unreachable
+      # ("Unable to resolve package source 'https://www.powershellgallery.com/api/v2'"),
+      # which reds an otherwise-passing build. Retrying survives that blip, but a genuine
+      # install failure still fails the job after the last attempt -- deliberately, since
+      # ExcelWriter.Tests.ps1 SELF-SKIPS when ImportExcel is missing, so swallowing the
+      # error would silently drop that coverage instead of reporting it.
       - name: Install Pester
         shell: pwsh
         run: |
-          Install-Module -Name Pester -MinimumVersion 5.0 -Force -Scope CurrentUser
+          $ErrorActionPreference = 'Stop'
+          for ($i = 1; $i -le 3; $i++) {
+            try { Install-Module -Name Pester -MinimumVersion 5.0 -Force -Scope CurrentUser; break }
+            catch {
+              if ($i -eq 3) { throw }
+              Write-Host "::warning::Pester install attempt $i failed ($($_.Exception.Message)); retrying in $(10 * $i)s"
+              Start-Sleep -Seconds (10 * $i)
+            }
+          }
 
       - name: Install ImportExcel (optional dependency -- ExcelWriter.Tests.ps1 self-skips without it)
         shell: pwsh
         run: |
-          Install-Module -Name ImportExcel -Force -Scope CurrentUser
+          $ErrorActionPreference = 'Stop'
+          for ($i = 1; $i -le 3; $i++) {
+            try { Install-Module -Name ImportExcel -Force -Scope CurrentUser; break }
+            catch {
+              if ($i -eq 3) { throw }
+              Write-Host "::warning::ImportExcel install attempt $i failed ($($_.Exception.Message)); retrying in $(10 * $i)s"
+              Start-Sleep -Seconds (10 * $i)
+            }
+          }
 
       - name: Run Pester Tests
         shell: pwsh
