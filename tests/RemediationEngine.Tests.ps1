@@ -1022,6 +1022,57 @@ Describe 'Build-RemediationPlan -- hold-verification prerequisite state (dynamic
         ($pkg.Prerequisites -join ' | ') | Should -Match 'already verified by the audit'
     }
 
+    It 'A user whose own assessment says the mailbox was never swept also flips the wording' {
+        <#
+        Bruno decision 2026-07-26. EXOConfig only fires when the mailbox sweep came back
+        GLOBALLY empty, so on a hybrid tenant -- where Exchange Online connects and returns
+        the cloud mailboxes but never sees the on-premises ones -- it never fires, and this
+        checklist kept telling the operator the hold was "already verified by the audit" for
+        accounts the audit had not looked at. On the run that surfaced this that was 70 of 77
+        disabled-account cards.
+
+        Keyed on the marker the assessment ITSELF emits (Helpers.psm1's Get-HoldDisclosure and
+        the scenario notes), not on a re-derivation from licence names or mailbox columns: the
+        logic that decided the mailbox was unverified is the same logic that wrote that
+        sentence, so the two can never disagree. A drift-guard below pins the literal.
+        #>
+        $row = New-HoldRow 'onprem@c.com' 'DORMANT' '500' ''
+        $row | Add-Member -NotePropertyName 'Assessment' -NotePropertyValue `
+            'Dormant for 200 days. -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before removing the license.'
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim dormant-user licenses' })
+        ($pkg.Prerequisites -join ' | ') | Should -Match 'could not be verified'
+        ($pkg.Prerequisites -join ' | ') | Should -Not -Match 'already verified by the audit'
+    }
+
+    It 'An assessment WITHOUT the marker still keeps the verified wording (guard against firing on every run)' {
+        # Most rows legitimately have no mailbox -- unlicensed accounts, identity-only
+        # licences. If this fired on mailbox-absence alone it would soften every package on
+        # every tenant, which is the same as saying nothing.
+        $row = New-HoldRow 'cloud@c.com' 'DORMANT' '500' ''
+        $row | Add-Member -NotePropertyName 'Assessment' -NotePropertyValue `
+            'Dormant for 200 days. Review whether the license can be removed to reduce costs.'
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim dormant-user licenses' })
+        ($pkg.Prerequisites -join ' | ') | Should -Match 'already verified by the audit'
+    }
+
+    It 'The swapped wording does not blame collection (false on a hybrid tenant that DID collect)' {
+        $row = New-HoldRow 'onprem@c.com' 'DORMANT' '500' ''
+        $row | Add-Member -NotePropertyName 'Assessment' -NotePropertyValue `
+            '-- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified.'
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim dormant-user licenses' })
+        ($pkg.Prerequisites -join ' | ') | Should -Not -Match 'was not collected'
+    }
+
+    It 'Drift guard: Helpers.psm1 still emits the marker this engine keys on' {
+        # If Get-HoldDisclosure's wording changes without this literal moving with it, the
+        # swap above silently stops firing and the checklist quietly resumes over-claiming.
+        $helpers = Get-Content -Raw (Join-Path $PSScriptRoot '..\modules\Helpers.psm1')
+        $helpers | Should -Match 'Exchange Online mailbox data is not available for this account'
+    }
+
     It 'Non-hold prerequisites survive the swap verbatim' {
         $rows = @( (New-HoldRow 'a@c.com' 'DORMANT' '500' 'EXOConfig') )
         $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg

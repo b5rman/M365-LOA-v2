@@ -138,8 +138,26 @@ function Build-RemediationPlan {
     # that claim is false (IsLitigationHold silently reads $false for everyone), so the
     # whole parenthetical swaps to an explicit could-not-be-verified instruction. Rows
     # without the column (trimmed CSVs) keep the verified wording (back-compat idiom).
+    # Second trigger (2026-07-26, hybrid tenants): EXOConfig only fires when the mailbox
+    # sweep came back GLOBALLY empty. On a hybrid tenant Exchange Online connects and returns
+    # the cloud mailboxes but never sees the on-premises ones, so EXOConfig never fires and
+    # this checklist kept claiming the hold was "already verified by the audit" for accounts
+    # the audit had not looked at (70 of 77 disabled-account cards on the run that surfaced
+    # it). Keyed on the marker the ASSESSMENT ITSELF emits rather than a re-derivation from
+    # mailbox columns or licence names: the logic that decided the mailbox was unverified is
+    # the logic that wrote that sentence, so the two cannot disagree. Deliberately NOT keyed
+    # on mailbox-absence alone -- most rows legitimately have no mailbox (unlicensed accounts,
+    # identity-only licences), and that would soften every package on every tenant, which
+    # says nothing. Drift-guarded in tests/RemediationEngine.Tests.ps1.
+    $exoUnverifiedMarker = 'Exchange Online mailbox data is not available for this account'
     $exoVerified = $true
     foreach ($r in $UserRows) {
+        $recText = if ($r.PSObject.Properties['Assessment']) { "$($r.'Assessment')" }
+                   elseif ($r.PSObject.Properties['Recommendation']) { "$($r.'Recommendation')" } else { '' }
+        if ($recText -and $recText.Contains($exoUnverifiedMarker)) {
+            $exoVerified = $false
+            break
+        }
         if ($r.PSObject.Properties['Missing Data Sources'] -and "$($r.'Missing Data Sources')" -match 'EXOConfig') {
             $exoVerified = $false
             break
@@ -368,8 +386,11 @@ function Build-RemediationPlan {
             # trailing clauses ("hold-bound users are flagged Review...", "excluded from
             # this package") describe guards that never fired on a no-EXO run.
             $prereqs = @($prereqs | ForEach-Object {
+                # Cause-neutral (2026-07-26): "was not collected" is false on a hybrid tenant
+                # that DID collect, for hundreds of other mailboxes -- and it sends the
+                # operator to investigate a fetch that worked. Covers both triggers.
                 "$_" -replace '\(already verified by the audit[^)]*\)',
-                    '(could not be verified -- Exchange Online data was not collected during this audit; check manually before acting)'
+                    '(could not be verified by the audit -- Exchange Online mailbox data is unavailable for some or all of these accounts; check manually before acting)'
             })
         }
         [PSCustomObject]@{
