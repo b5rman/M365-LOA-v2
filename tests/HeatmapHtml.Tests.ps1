@@ -154,9 +154,21 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
         $html | Should -BeLike '*&euro;88/yr*'
     }
 
-    It 'A Copilot-Active row''s secondary savings are traceable in a tile (not just the KPI)' {
-        # audit #4/gap6 completion: the KPI counts the 234, so a tile must account for it too --
-        # otherwise the headline shows euros that no tile/drill-down can explain.
+    It 'A Copilot-Active row''s secondary savings are NOT booked onto the tile''s own badge (task A3 route gate) -- still traceable via the per-user drill-down' {
+        # REBASELINED for task A3 (route gate, items 19a/23): this test previously asserted
+        # that a Copilot-Active row's co-fired secondary savings must sum INTO the "Copilot
+        # Active" tile badge. That is precisely the Stale-Sign-In-EUR414 class of bug task A3
+        # closes -- 100-CopilotAdoption.ps1's COPILOT_ACTIVE branch is unconditionally
+        # Savings=0 (an informational signal, same shape as STALE_SIGNIN/COPILOT_WATCHLIST), so
+        # the 234 here is DEFENDER_OVERLAP's money riding on this user's per-user CSV total, not
+        # Copilot Active's own. COPILOT_ACTIVE routes 'info' in TagDisplay's RouteMap (same as
+        # STALE_SIGNIN/SECURITY_GAP/COMPLIANCE_GAP -- it has no COPILOT_WATCHLIST-style advisory
+        # carve-out), so the tile is now countOnly and books no money of its own. The user is
+        # still counted (users=1) and their real Savings=234 remains in the USERS drill-down
+        # data the tile modal reads from -- traceable by clicking in, just no longer falsely
+        # attributed to Copilot Active itself. The KPI-inclusion test above (audit #4/gap6) is
+        # untouched: the headline still counts the 234 via the whole-CSV sum, independent of
+        # tile-level attribution.
         $rows = @(
             (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
             (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE;DEFENDER_OVERLAP' -Savings '234' -Tier '2' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
@@ -166,8 +178,17 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
         $m.Success | Should -BeTrue
         $tiles = $m.Groups[1].Value | ConvertFrom-Json
         $cpTile = $tiles | Where-Object { $_.label -eq 'Copilot Active' } | Select-Object -First 1
-        $cpTile | Should -Not -BeNullOrEmpty -Because 'Copilot-Active rows must surface as a tile'
-        [decimal]$cpTile.savings | Should -Be 234 -Because 'the secondary savings must be traceable in the tile'
+        $cpTile | Should -Not -BeNullOrEmpty -Because 'Copilot-Active rows must still surface as a tile'
+        $cpTile.users | Should -Be 1 -Because 'the user is still counted, only the tile-level money badge is suppressed'
+        [decimal]$cpTile.savings | Should -Be 0 -Because 'COPILOT_ACTIVE routes info in RouteMap -- this money belongs to the co-fired DEFENDER_OVERLAP finding, not to Copilot Active'
+        $cpTile.countOnly | Should -Be $true
+
+        $um = [regex]::Match($html, 'const USERS\s*=\s*(\[.*?\]);')
+        $um.Success | Should -BeTrue
+        $users = $um.Groups[1].Value | ConvertFrom-Json
+        $bob = $users | Where-Object { $_.UPN -eq 'b@c.com' } | Select-Object -First 1
+        $bob | Should -Not -BeNullOrEmpty
+        [decimal]$bob.Savings | Should -Be 234 -Because 'traceability is preserved at the per-user drill-down level even though the tile badge no longer shows it'
     }
 
     It 'Header date shows month + year only, no day-of-month (Bruno, 2026-07-16: "15 Jul 2026" -> "July 2026")' {
@@ -1126,11 +1147,21 @@ Describe 'M365-Heatmap.ps1 -- tile modal savings attribution (DR-006)' {
     It 'showTileModal sums totalSav from primary-category matches only, not every tile-matched row' {
         $script:heatmapSrc | Should -Match 'const isPrimaryMatch\s*=\s*u\s*=>\s*!!\(tileRx\s*&&\s*tileRx\.test\(u\.Category\)\)'
         $script:heatmapSrc | Should -Match 'const primaryMatched\s*=\s*matched\.filter\(isPrimaryMatch\)'
-        $script:heatmapSrc | Should -Match 'const totalSav\s*=\s*primaryMatched\.reduce\(\(s,\s*u\)\s*=>\s*s\s*\+\s*u\.Savings,\s*0\)'
     }
 
     It 'No longer sums every tile-matched row (primary + tag-only carriers) into the tile total -- the DR-006 double-count bug' {
         $script:heatmapSrc | Should -Not -Match 'const totalSav\s*=\s*matched\.reduce\(\(s,\s*u\)\s*=>\s*s\s*\+\s*u\.Savings,\s*0\)'
+    }
+
+    It 'Fix wave 1: totalSav is ALSO route-gated (not a raw primaryMatched.reduce over every primary row) -- the modal must not contradict the countOnly card it was opened from' {
+        # Pre-fix-wave-1, this file summed EVERY primary row's raw Savings unconditionally
+        # (const totalSav = primaryMatched.reduce((s,u) => s + u.Savings, 0)), which double-
+        # counted a route-gated row's money (already suppressed on the card) into the modal
+        # total. The route gate must now run before the sum.
+        $script:heatmapSrc | Should -Not -Match 'const totalSav\s*=\s*primaryMatched\.reduce\(\(s,\s*u\)\s*=>\s*s\s*\+\s*u\.Savings,\s*0\)'
+        $script:heatmapSrc | Should -Match 'const totalSav\s*=\s*tileAmount\s*\+\s*advAmount'
+        $script:heatmapSrc | Should -Match "firstTag\s*===\s*'COPILOT_WATCHLIST'"
+        $script:heatmapSrc | Should -Match "route\s*===\s*'savings'"
     }
 
     It 'Renders an unattributed marker in the Savings cell for a tag-only carrier row instead of double-booking their euros' {
@@ -1138,8 +1169,9 @@ Describe 'M365-Heatmap.ps1 -- tile modal savings attribution (DR-006)' {
         $script:heatmapSrc | Should -Match '\\u2014</span>'
     }
 
-    It 'Footer discloses that tag-only carriers'' savings live under their primary tile when the tile total itself is zero' {
-        $script:heatmapSrc | Should -Match 'Users marked \\u2014 have their savings attributed under their primary category tile\.'
+    It 'Fix wave 1: the footer no longer claims a listed user''s missing savings appear in "another tile" -- true for tag-only carriers but false for a route-gated primary row (its own tile IS the primary tile)' {
+        $script:heatmapSrc | Should -Not -Match 'Users marked \\u2014 have their savings attributed under their primary category tile\.'
+        $script:heatmapSrc | Should -Match "Some users listed above have savings not counted in the total shown here"
         $script:heatmapSrc | Should -Match 'hasUnattributedSavings'
     }
 
@@ -1158,6 +1190,381 @@ Describe 'M365-Heatmap.ps1 -- tile modal savings attribution (DR-006)' {
     It 'showTileModal keeps its own "Total potential savings" label untouched (only the SKU modals get relabeled)' {
         $tileLabelCount = [regex]::Matches($script:heatmapSrc, [regex]::Escape('Total potential savings:')).Count
         $tileLabelCount | Should -Be 1 -Because 'the two SKU modals switch to the combined-figure relabel; only showTileModal keeps this exact label'
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3, items 19a/23)' {
+
+    function script:Get-TilesA3([string]$Html) {
+        $m = [regex]::Match($Html, 'const TILES\s*=\s*(\[.*?\]);')
+        $m.Success | Should -BeTrue
+        return ($m.Groups[1].Value | ConvertFrom-Json)
+    }
+
+    function script:Get-UsersA3([string]$Html) {
+        $m = [regex]::Match($Html, 'const USERS\s*=\s*(\[.*?\]);')
+        $m.Success | Should -BeTrue
+        return ($m.Groups[1].Value | ConvertFrom-Json)
+    }
+
+    # Fix wave 1 helper: mirrors showTileModal's JS route-gate logic (routeOf/tileAmount/
+    # advAmount) exactly, against the SAME embedded USERS data and the SAME RouteMap the
+    # real JS receives as TAG_ROUTE_MAP -- lets Pester (which has no JS execution harness)
+    # assert what the modal total would be for a real generated report, without the source
+    # -pattern assertions alone having to carry the whole weight of proving no contradiction.
+    function script:Get-ModalTotalA3([array]$Users, [string]$CategoryRegex, [hashtable]$RouteMap) {
+        $primary = @($Users | Where-Object { $_.Category -match $CategoryRegex })
+        $tileAmount = 0; $advAmount = 0
+        foreach ($u in $primary) {
+            $tags = @($u.RawTags)
+            $firstTag = if ($tags.Count -gt 0) { [string]$tags[0] } else { '' }
+            $route = if ($firstTag -and $RouteMap.ContainsKey($firstTag)) { $RouteMap[$firstTag] } else { 'savings' }
+            if ($firstTag -eq 'COPILOT_WATCHLIST') { $advAmount += $u.Savings }
+            elseif ($route -eq 'savings')           { $tileAmount += $u.Savings }
+        }
+        return $tileAmount + $advAmount
+    }
+
+    It 'Fix wave 1: the modal total (mirroring showTileModal''s route gate against real generated data) is 0 for Stale Sign-In and unchanged for Dormant -- the modal can no longer contradict the card it opened from' {
+        Import-Module "$PSScriptRoot\..\modules\TagDisplay.psm1" -Force
+        $routeMap = (Get-LoaTagDisplay).RouteMap
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Stale Sign-In' -AllTags 'STALE_SIGNIN' -Savings '414' -Tier '2'),
+            (New-HeatmapUserRow -Upn 'e@c.com' -Name 'Eve' -Category 'Dormant' -AllTags 'DORMANT' -Savings '500' -Tier '1')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'modal-gate-mirror')
+        $users = Get-UsersA3 $html
+
+        (Get-ModalTotalA3 -Users $users -CategoryRegex '^Stale Sign-In$' -RouteMap $routeMap) | Should -Be 0 -Because 'STALE_SIGNIN routes info -- the modal must match the card, which shows a bare dash'
+        (Get-ModalTotalA3 -Users $users -CategoryRegex '^Dormant$' -RouteMap $routeMap) | Should -Be 500 -Because 'DORMANT routes savings -- unaffected by the gate, matches the card'
+    }
+
+    It 'A Stale Sign-In primary row with nonzero total savings (money earned by a co-fired finding) is stripped from the tile -- countOnly true, savings 0' {
+        # The Stale Sign-In EUR414 class: a user whose PRIMARY category is Stale Sign-In
+        # (STALE_SIGNIN wins on priority) can still carry a nonzero per-user total savings
+        # figure attributed from a DIFFERENT co-fired finding. STALE_SIGNIN's own rec is
+        # unconditionally Savings=0 -- the money is not this tile's to show.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Stale Sign-In' -AllTags 'STALE_SIGNIN' -Savings '414' -Tier '2')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'route-stale')
+        $tiles = Get-TilesA3 $html
+        $tile = $tiles | Where-Object { $_.label -eq 'Stale Sign-In' }
+        $tile | Should -Not -BeNullOrEmpty
+        $tile.users | Should -Be 1 -Because 'the user is still counted, only the money is suppressed'
+        [decimal]$tile.savings | Should -Be 0
+        $tile.countOnly | Should -Be $true
+        $tile.advisory | Should -Be $false
+    }
+
+    It 'cubic PR #114 P1: a row led by ONBOARDING_WATCH still books the money its real primary finding earned' {
+        # 'All Tags'[0] is only a PROXY for the primary tag. 030-NeverSignedIn emits
+        # ONBOARDING_WATCH at Priority 9999 from FILE position 030, so it leads 'All Tags'
+        # while a later, LOWER-Priority finding (here DUPLICATE at 70) owns the row's real
+        # primary category -- proven end-to-end through the live scenario chain. Gating on
+        # the leading tag applied ONBOARDING_WATCH's 'info' route and hid EUR 271.80 of real
+        # savings. Get-LoaPrimaryTag skips tags that cannot be primary alongside a peer.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'new@c.com' -Name 'New Hire' -Category 'Duplicate Coverage' -AllTags 'ONBOARDING_WATCH;DUPLICATE' -Savings '271.80' -Tier '2')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'route-onboarding-peer')
+        $tiles = Get-TilesA3 $html
+        $tile = $tiles | Where-Object { $_.label -eq 'Duplicate Coverage' }
+        $tile | Should -Not -BeNullOrEmpty
+        $tile.users | Should -Be 1
+        [decimal]$tile.savings | Should -Be 272 -Because 'DUPLICATE is the row''s primary finding and genuinely earned this money (tile savings round to whole euros)'
+        $tile.countOnly | Should -Be $false -Because 'nothing was route-suppressed on this row'
+    }
+
+    It 'cubic PR #114 P1: a LONE ONBOARDING_WATCH row still classifies under its own info route' {
+        # The fallback half of the same fix -- when every tag is never-primary-with-peers the
+        # row genuinely IS that finding, so it must keep the info route (money suppressed),
+        # not fall through to the 'savings' default and show a figure it did not earn.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'lone@c.com' -Name 'Lone Watch' -Category 'Onboarding Watch' -AllTags 'ONBOARDING_WATCH' -Savings '400' -Tier '2')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'route-onboarding-lone')
+        $tiles = Get-TilesA3 $html
+        $tile = $tiles | Where-Object { $_.label -eq 'Onboarding Watch' }
+        $tile | Should -Not -BeNullOrEmpty
+        $tile.users | Should -Be 1
+        [decimal]$tile.savings | Should -Be 0
+        $tile.countOnly | Should -Be $true
+    }
+
+    It 'A Security Gap primary row is route-gated compliance -- countOnly true, savings 0' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'Security Gap' -AllTags 'SECURITY_GAP' -Savings '200' -Tier '3')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'route-secgap')
+        $tiles = Get-TilesA3 $html
+        $tile = $tiles | Where-Object { $_.label -eq 'Security Gap' }
+        $tile | Should -Not -BeNullOrEmpty
+        $tile.users | Should -Be 1
+        [decimal]$tile.savings | Should -Be 0
+        $tile.countOnly | Should -Be $true
+        $tile.advisory | Should -Be $false
+    }
+
+    It 'A Compliance Gap primary row is route-gated compliance -- countOnly true, savings 0 (lands on the Licensing Compliance tile)' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'c@c.com' -Name 'Cara' -Category 'Compliance Gap' -AllTags 'COMPLIANCE_GAP' -Savings '300' -Tier '3')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'route-compgap')
+        $tiles = Get-TilesA3 $html
+        $tile = $tiles | Where-Object { $_.label -eq 'Licensing Compliance' }
+        $tile | Should -Not -BeNullOrEmpty
+        [decimal]$tile.savings | Should -Be 0
+        $tile.countOnly | Should -Be $true
+    }
+
+    It 'A Copilot At Risk primary row keeps its figure but is flagged advisory, not countOnly (PR #31/#113 precedent carve-out)' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'd@c.com' -Name 'Dana' -Category 'Copilot At Risk' -AllTags 'COPILOT_WATCHLIST' -Savings '150' -Tier '2')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'route-copilotwatch')
+        $tiles = Get-TilesA3 $html
+        $tile = $tiles | Where-Object { $_.label -eq 'Copilot At Risk' }
+        $tile | Should -Not -BeNullOrEmpty
+        [decimal]$tile.savings | Should -Be 150 -Because 'the carve-out keeps the figure visible instead of hiding it like the compliance/info route'
+        $tile.advisory | Should -Be $true
+        $tile.countOnly | Should -Be $false
+    }
+
+    It 'A Dormant primary row is unaffected -- a savings-route tag keeps its full money, neither flag set' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'e@c.com' -Name 'Eve' -Category 'Dormant' -AllTags 'DORMANT' -Savings '500' -Tier '1')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'route-dormant')
+        $tiles = Get-TilesA3 $html
+        $tile = $tiles | Where-Object { $_.label -eq 'Dormant Accounts' }
+        $tile | Should -Not -BeNullOrEmpty
+        [decimal]$tile.savings | Should -Be 500
+        $tile.advisory | Should -Be $false
+        $tile.countOnly | Should -Be $false
+    }
+
+    It 'The pool tile always carries advisory=false and countOnly=false' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'route-pool')
+        $tiles = Get-TilesA3 $html
+        $poolTile = $tiles | Where-Object { $_.label -eq 'Unassigned Licenses' }
+        $poolTile | Should -Not -BeNullOrEmpty
+        $poolTile.advisory | Should -Be $false
+        $poolTile.countOnly | Should -Be $false
+    }
+
+    It 'A tag-driven tile (no primary rows by construction) carries countOnly=false, not true' {
+        # CatKey='' tag-tiles never have primaryMatched rows, so countOnly must evaluate
+        # false by construction (resolution #5) rather than true from an empty-primary edge case.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'bd1@c.com' -Name 'One' -Category 'Security Gap' -AllTags 'SECURITY_GAP; BIZ_DOWNGRADE' -Savings '70' -Tier '3')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'route-tagtile')
+        $tiles = Get-TilesA3 $html
+        $bdTile = $tiles | Where-Object { $_.label -eq 'Business Downgrade' }
+        $bdTile | Should -Not -BeNullOrEmpty
+        $bdTile.countOnly | Should -Be $false
+        $bdTile.advisory | Should -Be $false
+    }
+
+    It 'Fix wave 1: a genuinely-zero savings-route tile (Frontline Downgrade netting to 0 this run) stays countOnly=false, not mislabeled as a route-suppressed tile' {
+        # The old formula (primaryMatched.Count -gt 0 -and tileAmount -eq 0 -and advAmount
+        # -eq 0) could not distinguish "the route gate withheld money" from "there was
+        # never any money" -- on real data this misfired on Frontline Downgrade, a genuine
+        # savings-route category (FRONTLINE_DOWNGRADE routes 'savings' in RouteMap) that
+        # simply netted to 0 on a given run, mislabeling it with the false
+        # "Hygiene/compliance review" tooltip. countOnly must now come from what the route
+        # gate actually suppressed (suppressedAmount), not from tileAmount/advAmount alone.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'f1@c.com' -Name 'Finn' -Category 'Frontline Downgrade' -AllTags 'FRONTLINE_DOWNGRADE' -Savings '0' -Tier '2')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'route-frontline-zero')
+        $tiles = Get-TilesA3 $html
+        $tile = $tiles | Where-Object { $_.label -eq 'Frontline Downgrade' }
+        $tile | Should -Not -BeNullOrEmpty
+        $tile.users | Should -Be 1
+        [decimal]$tile.savings | Should -Be 0
+        $tile.countOnly | Should -Be $false -Because 'FRONTLINE_DOWNGRADE routes savings -- this is a genuinely-zero tile, not a route-gated one'
+        $tile.advisory | Should -Be $false
+    }
+
+    It 'Source: the route gate binds the RouteMap next to the existing DisplayMap binding, ahead of the tile-build loop (not the later :1156 binding)' {
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 | Should -Match '\(Get-LoaTagDisplay\)\.RouteMap'
+        $bindIdx = $script:heatmapSrcA3.IndexOf('(Get-LoaTagDisplay).RouteMap')
+        $loopIdx = $script:heatmapSrcA3.IndexOf('$tileData = @($tileDefs | ForEach-Object')
+        $bindIdx | Should -BeGreaterThan 0
+        $loopIdx | Should -BeGreaterThan 0
+        $bindIdx | Should -BeLessThan $loopIdx -Because 'the RouteMap must be bound before the tile-build loop that consumes it, near the existing :275 DisplayMap binding'
+    }
+
+    It 'Source: the COPILOT_WATCHLIST carve-out comment ships with the route-gate code' {
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 | Should -Match "COPILOT_WATCHLIST"
+        $script:heatmapSrcA3 | Should -Match 'firstTag -eq .COPILOT_WATCHLIST.'
+    }
+
+    It 'Source: the JS tile card branches on countOnly with an explanatory tooltip instead of a bare dash' {
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 | Should -Match 't\.countOnly' -Because 'the JS tile-card renderer must branch on the countOnly flag'
+        $script:heatmapSrcA3 | Should -Match 'Hygiene/compliance review'
+    }
+
+    It 'Source: the JS tile card renders an "(advisory)" marker when a tile''s savings figure is advisory' {
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 | Should -Match 't\.advisory'
+        $script:heatmapSrcA3 | Should -Match '\(advisory\)'
+    }
+
+    It 'Source: the opportunity bar chart (dash-breakdown) marks an advisory tile''s bar consistently with its card (FIX 5, whole-branch review)' {
+        # TILES.filter(t => t.savings > 0) in renderDashboard's bar chart also matches an
+        # advisory-only tile (e.g. Copilot At Risk -- advAmount is rolled into t.savings by
+        # the tile-build loop), so without its own marker the bar was indistinguishable from
+        # a genuine booked-savings bar. Scoped to the dash-breakdown block specifically (not
+        # a whole-file match) so this cannot pass merely because the tile card above it
+        # already carries the marker.
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $breakdownStart = $script:heatmapSrcA3.IndexOf("const breakdown = document.getElementById('dash-breakdown')")
+        $breakdownEnd   = $script:heatmapSrcA3.IndexOf('breakdown.innerHTML = bars;')
+        $breakdownStart | Should -BeGreaterThan 0
+        $breakdownEnd   | Should -BeGreaterThan $breakdownStart
+        $breakdownBlock = $script:heatmapSrcA3.Substring($breakdownStart, $breakdownEnd - $breakdownStart)
+        $breakdownBlock | Should -Match 't\.advisory' -Because 'the bar chart must branch on the same advisory flag the tile card already uses'
+        $breakdownBlock | Should -Match '\(advisory\)' -Because 'the bar must carry the same "(advisory)" marker the card renders, not a silent bare figure'
+    }
+
+    It 'Source: no literal em-dash or curly apostrophe was introduced -- JS keeps the escape-text convention' {
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 | Should -Match '&#39;' -Because 'the countOnly tooltip apostrophe must be the HTML entity, not a curly glyph'
+        # FIX 4 (whole-branch review): the title claimed both em-dash AND curly-apostrophe
+        # coverage, but only the apostrophe half was ever asserted here. The em-dash half is
+        # genuinely covered by the separate whole-file U+2014 ban Describe block below (task
+        # A4) -- this line closes the other half so the title matches what actually runs.
+        # Probe character built at runtime, never pasted as a literal glyph into this file.
+        $curlyApostrophe = [string][char]0x2019
+        $script:heatmapSrcA3 | Should -Not -Match ([regex]::Escape($curlyApostrophe)) -Because 'a literal curly apostrophe (U+2019) must never appear in this file'
+    }
+
+    It 'The KPI reconciliation text also renders as a visible sub-line under the Potential Annual Savings KPI, alongside the existing "% of annual spend" sub-line' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'kpi-subline')
+        $html | Should -Match 'per-user savings \+ &euro;'
+        $html | Should -Match 'tiles overlap by design; this headline never double-counts'
+        $html | Should -Match '% of annual spend' -Because 'the pre-existing sub-line must stay, not be replaced'
+    }
+
+    It 'Fix wave 1: the KPI sub-line''s two printed parts sum EXACTLY to the printed headline (independent N0-rounding of each part previously drifted by 1)' {
+        # Chosen to reproduce the real-run class of bug: per-user savings 0.6 + unassigned
+        # pool 0.6 = 1.2, which rounds to a headline of 1 -- but rounding EACH part on its
+        # own (round(0.6)=1, round(0.6)=1) printed "= 1 + 1" against a headline of 1, an
+        # off-by-one the reader could see with their own eyes. Deriving the per-user part
+        # from the rounded whole minus the rounded pool must make the parts sum exactly.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '0.6')
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Pool'; Category = 'Microsoft 365 E3'; Users = '1'; 'Annual Amount (EUR)' = '0.6' }
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'kpi-subline-arithmetic') -SummaryRows $summaryRows
+
+        $headlineMatch = [regex]::Match($html, 'Potential Annual Savings</div>\s*<div class="value">&euro;([\d,]+)/yr</div>')
+        $headlineMatch.Success | Should -BeTrue -Because 'the headline value must be present right after its label'
+        $headline = [int]($headlineMatch.Groups[1].Value -replace ',','')
+
+        $sublineMatch = [regex]::Match($html, '=\s*&euro;([\d,]+) per-user savings \+ &euro;([\d,]+) unassigned seats')
+        $sublineMatch.Success | Should -BeTrue -Because 'the reconciliation sub-line must be present'
+        $perUser = [int]($sublineMatch.Groups[1].Value -replace ',','')
+        $pool    = [int]($sublineMatch.Groups[2].Value -replace ',','')
+
+        ($perUser + $pool) | Should -Be $headline -Because 'the two printed parts must sum exactly to the printed headline, never off by a rounding unit'
+        $headline | Should -Be 1
+        $pool | Should -Be 1
+        $perUser | Should -Be 0
+    }
+
+    It 'Fix wave 2 FIX 1: Source -- the JS route lookup builds a case-insensitive (upper-cased) copy of TAG_ROUTE_MAP instead of indexing the raw case-sensitive object directly' {
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $script:heatmapSrcA3 | Should -Match 'const TAG_ROUTE_MAP_UC\s*=\s*\{\}' -Because 'a derived upper-cased map must exist so lookups no longer depend on the CSV''s tag casing matching the RouteMap keys exactly'
+        $script:heatmapSrcA3 | Should -Match 'TAG_ROUTE_MAP_UC\[k\.toUpperCase\(\)\]\s*=\s*TAG_ROUTE_MAP\[k\]'
+    }
+
+    It 'Fix wave 2 FIX 1: Source -- firstTag is normalized with .toUpperCase() before both the map lookup and the COPILOT_WATCHLIST comparisons, whose literal text stays unchanged' {
+        $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        # Rebaselined for cubic PR #114 P1: firstTag is no longer uTags[0] verbatim -- it now
+        # skips tags that provably cannot be the row's primary (TAG_NEVER_PRIMARY_WITH_PEERS,
+        # mirroring TagDisplay's Get-LoaPrimaryTag on the PS side). The ASSERTED INTENT is
+        # unchanged and still fully pinned: every tag is trimmed and upper-cased BEFORE
+        # firstTag is chosen from it, so the literal COPILOT_WATCHLIST comparisons below stay
+        # case-insensitive without rewording. Both halves are asserted separately so a future
+        # edit cannot drop the normalization while keeping the skip (or vice versa).
+        $script:heatmapSrcA3 | Should -Match "const norm\s*=\s*uTags\.map\(t\s*=>\s*String\(t\)\.trim\(\)\.toUpperCase\(\)\)\.filter\(t\s*=>\s*t\)" -Because 'every tag must be trimmed and upper-cased (and empty segments dropped) before firstTag is chosen from the normalized list'
+        $script:heatmapSrcA3 | Should -Match "const firstTag\s*=\s*norm\.find\(" -Because 'firstTag must be derived from the already-normalized list, so it is upper-cased by construction'
+        $script:heatmapSrcA3 | Should -Match "\(norm\.length\s*\?\s*norm\[0\]\s*:\s*''\)" -Because 'the fallback (every tag is never-primary, e.g. a lone ONBOARDING_WATCH row) must also come from the normalized list, never the raw uTags'
+        # The pre-existing fix-wave-1 pins (still present, unmoved) already assert these two
+        # comparisons are literally 'firstTag === ''COPILOT_WATCHLIST''' /
+        # 'firstTag !== ''COPILOT_WATCHLIST''' -- re-asserted here as the explicit fix-wave-2
+        # regression guard tying the two facts together (normalize once, compare literally).
+        $script:heatmapSrcA3 | Should -Match "firstTag\s*===\s*'COPILOT_WATCHLIST'"
+        $script:heatmapSrcA3 | Should -Match "firstTag\s*!==\s*'COPILOT_WATCHLIST'"
+    }
+
+    It 'Fix wave 2 FIX 2: a row whose "All Tags" starts with a stray "; " segment before the real first tag produces the identical tile amount as a clean row (mirrors the :307 filtered-split idiom)' {
+        # Pre-fix, ($m.'All Tags' -split ';')[0] on '; STALE_SIGNIN' yields the leading empty
+        # segment '' (unfiltered), which fell through to the 'savings' default route and
+        # wrongly counted the row's money -- exactly the divergence class FIX 1 closes for
+        # casing, applied here to tag-array derivation instead.
+        $cleanRows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Stale Sign-In' -AllTags 'STALE_SIGNIN' -Savings '414' -Tier '2')
+        )
+        $strayRows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Stale Sign-In' -AllTags '; STALE_SIGNIN' -Savings '414' -Tier '2')
+        )
+        $htmlClean = Invoke-Heatmap -Rows $cleanRows -Folder (Join-Path $TestDrive 'firsttag-clean')
+        $htmlStray = Invoke-Heatmap -Rows $strayRows -Folder (Join-Path $TestDrive 'firsttag-stray')
+
+        $tileClean = (Get-TilesA3 $htmlClean) | Where-Object { $_.label -eq 'Stale Sign-In' }
+        $tileStray = (Get-TilesA3 $htmlStray) | Where-Object { $_.label -eq 'Stale Sign-In' }
+        $tileClean | Should -Not -BeNullOrEmpty
+        $tileStray | Should -Not -BeNullOrEmpty
+
+        [decimal]$tileStray.savings | Should -Be ([decimal]$tileClean.savings) -Because 'a stray leading empty tag segment must not change the route-gate outcome'
+        $tileStray.countOnly | Should -Be $tileClean.countOnly
+        $tileStray.users | Should -Be $tileClean.users
+        [decimal]$tileStray.savings | Should -Be 0 -Because 'STALE_SIGNIN routes info -- both rows must suppress the money'
+        $tileStray.countOnly | Should -Be $true
+    }
+
+    It 'Fix wave 2 FIX 3: the KPI good tile''s hover tooltip prints the same two rounded numbers as the visible sub-line, both summing exactly to the headline' {
+        # Same 0.6/0.6 fixture as the FIX 3 (fix wave 1) sub-line test above: pre-fix, the
+        # tooltip formatted [decimal]($kpiSavingsPot - $unassignedWaste) and $unassignedWaste
+        # independently (round(0.6)=1 each => "1 + 1"), while the already-fixed sub-line used
+        # the pre-reconciled $_kpiPerUserR/$_kpiPoolR (round(1.2)=1, minus round(0.6)=1 => "0 +
+        # 1") -- same headline, two different-looking breakdowns on one card.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '0.6')
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Pool'; Category = 'Microsoft 365 E3'; Users = '1'; 'Annual Amount (EUR)' = '0.6' }
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'kpi-tooltip-subline-match') -SummaryRows $summaryRows
+
+        $headlineMatch = [regex]::Match($html, 'Potential Annual Savings</div>\s*<div class="value">&euro;([\d,]+)/yr</div>')
+        $headlineMatch.Success | Should -BeTrue
+        $headline = [int]($headlineMatch.Groups[1].Value -replace ',','')
+
+        $tooltipMatch = [regex]::Match($html, 'title="Per-user savings: &euro;([\d,]+) \+ Unassigned licenses: &euro;([\d,]+)')
+        $tooltipMatch.Success | Should -BeTrue -Because 'the KPI good tile must carry a Per-user savings / Unassigned licenses tooltip'
+        $tooltipPerUser = [int]($tooltipMatch.Groups[1].Value -replace ',','')
+        $tooltipPool    = [int]($tooltipMatch.Groups[2].Value -replace ',','')
+
+        $sublineMatch = [regex]::Match($html, '=\s*&euro;([\d,]+) per-user savings \+ &euro;([\d,]+) unassigned seats')
+        $sublineMatch.Success | Should -BeTrue
+        $sublinePerUser = [int]($sublineMatch.Groups[1].Value -replace ',','')
+        $sublinePool    = [int]($sublineMatch.Groups[2].Value -replace ',','')
+
+        $tooltipPerUser | Should -Be $sublinePerUser -Because 'the tooltip and the sub-line must print the identical per-user figure, not independently-rounded ones'
+        $tooltipPool    | Should -Be $sublinePool -Because 'the tooltip and the sub-line must print the identical pool figure'
+        ($tooltipPerUser + $tooltipPool) | Should -Be $headline -Because 'the tooltip''s two parts must also sum exactly to the printed headline'
+        $headline | Should -Be 1
+        $tooltipPool | Should -Be 1
+        $tooltipPerUser | Should -Be 0
     }
 }
 

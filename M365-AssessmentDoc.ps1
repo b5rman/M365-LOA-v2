@@ -119,10 +119,16 @@ $result = @{
     tenantId             = ''
     totalAnnualSpend     = ''
     optimizationPotential = ''
+    # Fix wave 1 (FIX 1): the .txt-parsed exact-cents value, kept separate from
+    # optimizationPotential (below) which the heatmap KPI override (whole euros) overwrites
+    # -- the reconciliation line's RHS must equal the sum of its four named parts exactly,
+    # which only the .txt-parsed figure does.
+    optimizationPotentialExact = ''
     optimizationPct      = ''
     complianceCost       = ''
     tier1                = @{ items = @(); subtotal = '' }
     tier2                = @{ items = @(); subtotal = '' }
+    otherSavings         = ''
     poolWaste            = @{ items = @(); total = '' }
     accountFlags         = @()
     activityFlags        = @()
@@ -183,7 +189,20 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             }
             if ($trimmed -match 'Estimated Optimization Potential\s*:\s*(€[\d.,]+)\s*\((.+?)\)') {
                 $result.optimizationPotential = $Matches[1]
+                # Fix wave 1 (FIX 1): seed the exact-cents twin from the same capture, before
+                # the heatmap KPI override (below) can overwrite optimizationPotential with a
+                # whole-euro figure -- this field is never touched by that override.
+                $result.optimizationPotentialExact = $Matches[1]
                 $result.optimizationPct = $Matches[2]
+            }
+            # "Other savings" (Task A5) is appended after the Tier 2 Subtotal line, which
+            # already flips $currentSection to 'EXEC' on the line before this one is read --
+            # so this line is genuinely processed here, not under 'TIER2'. Adding this check
+            # to 'TIER2' instead would require the Subtotal handler to delay its own section
+            # flip, and this exact line also matches 'TIER2''s generic ':\s*€' item capture,
+            # which would swallow it as a bogus extra Tier 2 row. 'EXEC' has no such catch-all.
+            if ($trimmed -match 'Other savings [^:]*:\s*(.+?)/yr') {
+                $result.otherSavings = $Matches[1].Trim()
             }
             # Tier 1 items
             if ($trimmed -match 'TIER 1') { $currentSection = 'TIER1'; continue }
@@ -456,36 +475,54 @@ if ($heatmapHtml) {
             [decimal]$tier1Sum = 0
             [decimal]$tier2Sum = 0
             foreach ($t in $tiles) {
-                if ($t.savings -gt 0 -and $t.label -ne 'Unassigned Licenses') {
+                # countOnly/advisory (Task A3): a countOnly tile books no savings of its
+                # own (its money is earned by another, co-fired finding) -- it must still
+                # surface here as a '--' row rather than silently vanishing. An advisory
+                # tile keeps its real amount (informational, e.g. Copilot At Risk) but must
+                # not be double-counted into the display sums below, which are diagnostics
+                # only now (see the "tile rows (display)" note after this loop).
+                $isCountOnly = [bool]($t.PSObject.Properties['countOnly'] -and $t.countOnly)
+                $isAdvisory  = [bool]($t.PSObject.Properties['advisory'] -and $t.advisory)
+                if (($t.savings -gt 0 -or $isCountOnly) -and $t.label -ne 'Unassigned Licenses') {
                     $item = @{
-                        category = $t.label
-                        amount   = '€' + ([decimal]$t.savings).ToString('N2', $deDE)
-                        count    = [string]$t.users
+                        category  = $t.label
+                        amount    = if ($isCountOnly) { '--' } else { '€' + ([decimal]$t.savings).ToString('N2', $deDE) }
+                        count     = [string]$t.users
+                        countOnly = $isCountOnly
+                        advisory  = $isAdvisory
                     }
                     if ($t.tier -eq 1) {
                         $heatmapTier1 += $item
-                        $tier1Sum += [decimal]$t.savings
+                        if (-not $isAdvisory) { $tier1Sum += [decimal]$t.savings }
                     } elseif ($t.tier -eq 2) {
                         $heatmapTier2 += $item
-                        $tier2Sum += [decimal]$t.savings
+                        if (-not $isAdvisory) { $tier2Sum += [decimal]$t.savings }
                     }
                 }
             }
             if ($heatmapTier1.Count -gt 0) {
                 $result.tier1.items = $heatmapTier1
-                $result.tier1.subtotal = '€' + $tier1Sum.ToString('N2', $deDE)
             }
             if ($heatmapTier2.Count -gt 0) {
                 $result.tier2.items = $heatmapTier2
-                $result.tier2.subtotal = '€' + $tier2Sum.ToString('N2', $deDE)
             }
-            Write-Host "  Tier 1: $($heatmapTier1.Count) tile(s), €$($tier1Sum.ToString('N2', $deDE))" -ForegroundColor DarkGray
-            Write-Host "  Tier 2: $($heatmapTier2.Count) tile(s), €$($tier2Sum.ToString('N2', $deDE))" -ForegroundColor DarkGray
+            # tile rows (display): the .txt-parsed partition subtotals (Tier N Subtotal,
+            # matched above from the summary text) stay authoritative -- they are the real
+            # per-user savings partition. These tile sums are primary-category-attributed
+            # display totals only (a countOnly/advisory row structurally cannot sum to the
+            # real subtotal by design) and are NEVER written back into $result.
+            Write-Host "  Tier 1 tile rows (display): $($heatmapTier1.Count) tile(s), €$($tier1Sum.ToString('N2', $deDE))" -ForegroundColor DarkGray
+            Write-Host "  Tier 2 tile rows (display): $($heatmapTier2.Count) tile(s), €$($tier2Sum.ToString('N2', $deDE))" -ForegroundColor DarkGray
         }
 
         # ── POOL_SKUS → Pool waste ───────────────────────────────────────────
         if ($htmlContent -match 'const POOL_SKUS\s*=\s*(\[.*\]);') {
-            $poolSkus = $Matches[1] | ConvertFrom-Json
+            # @(...) wrap (Fix wave 1, FIX 4): '[]' | ConvertFrom-Json returns $null (not an
+            # empty array), and $null.Count throws PropertyNotFoundException under this
+            # script's Set-StrictMode -Version Latest -- confirmed to fire on a real run (a
+            # healthy tenant with zero unassigned-seat SKUs), which aborts the WHOLE try block
+            # and silently strands SUB_ALERTS/COPILOT_ROI/USERS on stale .txt values below.
+            $poolSkus = @($Matches[1] | ConvertFrom-Json)
             if ($poolSkus.Count -gt 0) {
                 $poolItems = @()
                 [decimal]$poolTotal = 0
@@ -505,7 +542,11 @@ if ($heatmapHtml) {
 
         # ── SUB_ALERTS → Subscription alerts ─────────────────────────────────
         if ($htmlContent -match 'const SUB_ALERTS\s*=\s*(\[.*\]);') {
-            $subAlerts = $Matches[1] | ConvertFrom-Json
+            # @(...) wrap (Fix wave 1, FIX 4): same null-safety exposure as POOL_SKUS above --
+            # this is the site that fired for real (reference-run preview heatmap carries
+            # 'const SUB_ALERTS = []' for a healthy tenant), silently skipping COPILOT_ROI and
+            # USERS/recDistribution.
+            $subAlerts = @($Matches[1] | ConvertFrom-Json)
             if ($subAlerts.Count -gt 0) {
                 $alertItems = @()
                 foreach ($a in $subAlerts) {

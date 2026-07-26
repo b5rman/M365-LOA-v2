@@ -18,6 +18,17 @@ if (-not (Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue)) {
     Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
 }
 
+# PR A item 23: same conditional-import guard idiom as the Helpers guard above (module
+# scope, NOT -Force [would reset another module's script-scope state], NOT -Global
+# [would leak into the caller's session]) -- brings in Get-LoaTagDisplay's RouteMap,
+# used by the Assessments pivot below to blank money for non-savings-route categories.
+# Guard keys on Get-LoaPrimaryTag, not Get-LoaTagDisplay: an older TagDisplay already
+# loaded in the caller's session would satisfy a Get-LoaTagDisplay probe while lacking
+# the primary-tag helper the pivot below calls (CommandNotFound at Stage 6).
+if (-not (Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue)) {
+    Import-Module "$PSScriptRoot\TagDisplay.psm1"
+}
+
 # ── Private helper: locale-robust decimal parse ─────────────────────────────────
 # KEEP IN SYNC with the identical copy in M365-SummaryXLS.ps1 (that standalone
 # post-processor cannot import this module, so the function is duplicated).
@@ -122,6 +133,22 @@ function Export-LicenseOptimizationXlsx {
     }
     Import-Module ImportExcel -DisableNameChecking -Force
 
+    # PR A item 23: bound once at function top, consumed by the Assessments pivot ([9/9]
+    # below) to decide whether a category's primary tag books real money of its own.
+    $_routeMap = (Get-LoaTagDisplay).RouteMap
+
+    # FIX 1 (whole-branch review): column 98 'Savings Breakdown' (OutputWriter.psm1) carries
+    # RAW per-assessment TAG=amount figures -- pre-cap (OutputWriter.psm1:142) and pre-Tier-1
+    # supersede (a Tier-1 full removal REPLACES, never adds to, a co-fired Tier-2 delta) -- so
+    # it does not reconcile with 'Estimated Annual Savings (EUR)' displayed right next to it
+    # in this customer-facing workbook (e.g. DORMANT=104.40;INACTIVE_ADDON=27.72 sums to
+    # 132.12 next to a displayed 104.40). It stays in the per-user CSV, where
+    # RemediationEngine.psm1 is its intended consumer, but is excluded from every
+    # Export-Excel row-object site below that exports $UserRows wholesale (the "User Report"
+    # sheet and the category tabs) -- Select-Object -ExcludeProperty on an absent property is
+    # a documented no-op, not a throw, and preserves every other column's order.
+    $xlsxUserRows = @($UserRows | Select-Object -ExcludeProperty 'Savings Breakdown')
+
     $xlFile = Join-Path $OutputFolder "M365_LicenseOptimization_$Timestamp.xlsx"
     Write-Host "[INFO] Output XLSX: $([System.IO.Path]::GetFileName($xlFile))" -ForegroundColor Cyan
 
@@ -134,7 +161,8 @@ function Export-LicenseOptimizationXlsx {
     Write-Host "[3/9] Building User Report sheet..." -ForegroundColor Cyan
     # ConvertTo-XlsxSafeRows (DR-008): neutralizes a leading-'=' string property before
     # Export-Excel's row-object path can store it as a live formula (Helpers.psm1).
-    (ConvertTo-XlsxSafeRows -Rows $UserRows) | Export-Excel -Path $xlFile -WorksheetName "User Report" `
+    # $xlsxUserRows (FIX 1 above), not raw $UserRows -- excludes 'Savings Breakdown'.
+    (ConvertTo-XlsxSafeRows -Rows $xlsxUserRows) | Export-Excel -Path $xlFile -WorksheetName "User Report" `
         -TableName "UserReport" -TableStyle Medium6 `
         -FreezeTopRow -AutoFilter -AutoSize -PassThru | ForEach-Object {
         $ws = $_.Workbook.Worksheets["User Report"]
@@ -224,7 +252,9 @@ function Export-LicenseOptimizationXlsx {
     )
 
     foreach ($catTab in $categoryTabs) {
-        $filtered = @($UserRows | Where-Object {
+        # $xlsxUserRows (FIX 1 above), not raw $UserRows -- these category tabs also export
+        # the full row shape, so they need the same 'Savings Breakdown' exclusion.
+        $filtered = @($xlsxUserRows | Where-Object {
             $cat = $_.'Assessment Category'
             if ($catTab.ContainsKey('CategoryMatch')) { $cat -match $catTab.CategoryMatch }
             else { $cat -eq $catTab.Category }
@@ -396,15 +426,76 @@ function Export-LicenseOptimizationXlsx {
         Where-Object { $_.'Assessment Category' -and $_.'Assessment Category' -ne 'No Findings' } |
         Group-Object -Property 'Assessment Category' |
         ForEach-Object {
-            $annualCost = ($_.Group | ForEach-Object {
-                ConvertTo-LoaDecimal $_.'Estimated Annual Savings (EUR)'
-            } | Measure-Object -Sum).Sum
+            # PR A item 23: a category whose primary tag routes 'compliance' or 'info' books no
+            # money of its own -- summing member rows' savings under the column "Estimated Annual
+            # Savings (EUR)" presented other findings' money as this category's savings (the
+            # Stale Sign-In 414,12 / Security Gap 2.609,76 class). Blank the cell instead
+            # (exec-CSV count-only precedent, PR #113 item B). COPILOT_WATCHLIST keeps its figure
+            # (advisory display precedent, PR #31).
+            #
+            # Fix wave 1 (CRITICAL): route is classified PER ROW, not once from $_.Group[0].
+            # ScenarioEngine.psm1:154 gives a rec the scenario's static Category unless a branch
+            # overrides it, so ONE Assessment Category can legitimately hold rows whose OWN first
+            # tag routes DIFFERENTLY (verified on the real 20260724_215811 run: 'Suite Inversion'
+            # has 8 E5_CONSOLIDATION/info rows + 1 SUITE_INVERSION/savings row worth EUR 86.40).
+            # Deciding the whole group's route from Group[0] alone hid that EUR 86.40 whenever
+            # the group's FIRST row happened to be an info row -- an order-dependent bug that
+            # silently discarded real, earned savings. Mirrors M365-Heatmap.ps1's per-row tile
+            # model (~:733-764) -- the CLASSIFICATION SHAPE (per row, keyed on that row's OWN
+            # first tag) matches in both files, and the exact split/filter/trim expression that
+            # derives a row's first tag is a documented KEEP-IN-SYNC copy between the two files
+            # (Fix wave 2, see the derivation below), guarded by a drift-guard test in
+            # tests/ExcelWriter.Tests.ps1. That is a guarantee the copies are KEPT in sync, not
+            # a proof they cannot diverge -- "cannot disagree" overstated it; a future edit to
+            # only one copy now fails that test instead of silently drifting.
+            $sumSavings = [decimal]0
+            $anyContributed = $false
+            foreach ($row in $_.Group) {
+                # Property-guarded (StrictMode-safe) read: a trimmed/legacy CSV missing the
+                # 'All Tags' column must not throw -- PSObject.Properties[...] returns $null
+                # for an absent property instead of the throw a bare .'All Tags' dot-access
+                # would raise under this module's Set-StrictMode -Version Latest.
+                $allTagsProp = $row.PSObject.Properties['All Tags']
+                $rawAllTags = if ($allTagsProp) { "$($allTagsProp.Value)" } else { '' }
+                # Primary-tag derivation lives in modules/TagDisplay.psm1's Get-LoaPrimaryTag --
+                # the SINGLE implementation shared with M365-Heatmap.ps1's tile-savings gate
+                # (~:758). This was previously a hand-maintained KEEP-IN-SYNC copy in both
+                # files; the shared helper removes the duplication class outright, so the two
+                # customer-facing surfaces cannot classify the same row's money differently.
+                #
+                # It also closes the FIX 3 hole this comment used to merely document (cubic
+                # PR #114 P1): 'All Tags'[0] is only a PROXY for the primary (winning) tag, and
+                # 030-NeverSignedIn's ONBOARDING_WATCH -- emitted at Priority 9999 from file
+                # position 030, with no deference in 15 savings-booking scenarios -- appears
+                # FIRST while a later, lower-Priority finding owns the row's real primary
+                # category. Classifying on it applied ONBOARDING_WATCH's own 'info' route and
+                # BLANKED savings the row genuinely earned (reproduced end-to-end through the
+                # real scenario chain: 'ONBOARDING_WATCH; DUPLICATE', primary category
+                # 'Duplicate Coverage', EUR 271.80 hidden). Get-LoaPrimaryTag skips tags that
+                # provably cannot be primary alongside a peer; see its docstring for why the
+                # 'Savings Breakdown' column is deliberately NOT the signal used here.
+                $firstTag = Get-LoaPrimaryTag -AllTags $rawAllTags
+                # A tag absent from RouteMap (never expected once TagDisplay.Tests.ps1's
+                # lockstep guard is honored, but not this module's contract to enforce), or a
+                # missing/empty primary tag, defaults to 'savings' -- fail-open FOR THAT CASE,
+                # since a false positive there would wrongly hide a real, earned savings figure
+                # from the customer.
+                $rowRoute = if ($firstTag -and $_routeMap.ContainsKey($firstTag)) { $_routeMap[$firstTag] } else { 'savings' }
+                if ($rowRoute -eq 'savings' -or $firstTag -eq 'COPILOT_WATCHLIST') {
+                    $sumSavings += ConvertTo-LoaDecimal $row.'Estimated Annual Savings (EUR)'
+                    $anyContributed = $true
+                }
+            }
             [PSCustomObject]@{
                 'Assessment Category'            = $_.Name
                 'User Count'                      = $_.Count
                 # Header must say what the value IS: this sums Estimated Annual Savings,
-                # not license cost -- the old 'Annual Cost (EUR)' label misled customers
-                'Estimated Annual Savings (EUR)' = [math]::Round($annualCost, 2)
+                # not license cost -- the old 'Annual Cost (EUR)' label misled customers.
+                # Blank (genuine $null, never 0) ONLY when the category has rows but NONE
+                # of them contributed -- i.e. every row was route-suppressed. [math]::Round
+                # on $null silently returns 0, which would render a false EUR 0,00, so the
+                # null-aware assignment below is load-bearing and must not be simplified away.
+                'Estimated Annual Savings (EUR)' = if ($anyContributed) { [math]::Round($sumSavings, 2) } else { $null }
             }
         } | Sort-Object 'Estimated Annual Savings (EUR)' -Descending)
 

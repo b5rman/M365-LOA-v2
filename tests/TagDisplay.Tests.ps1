@@ -136,3 +136,67 @@ Describe 'M365-Heatmap.ps1 -- Shared Mailbox tile TagKey lockstep (adversarial r
         $script:heatmapSrc | Should -BeLike "*TagKey=@('SHARED_MAILBOX','SHARED_MAILBOX_HOLD','SHARED_MAILBOX_RETAIN')*"
     }
 }
+
+Describe 'Get-LoaPrimaryTag / Get-LoaNeverPrimaryWithPeersTags (cubic PR #114 P1)' {
+    <#
+    'All Tags' lists a user's fired tags in EMISSION order (scenario file order), which is
+    only a PROXY for rec-Priority order -- and the primary (winning) category is the category
+    of the LOWEST-Priority fired rec. The proxy breaks for a rec parked at a Priority above
+    every peer's: 030-NeverSignedIn emits ONBOARDING_WATCH at Priority 9999 from file position
+    030, so it leads 'All Tags' while a later, lower-Priority finding owns the row's real
+    primary category. Consumers that route-gate money on the leading tag then applied
+    ONBOARDING_WATCH's 'info' route and BLANKED savings the row genuinely earned.
+    #>
+    BeforeAll {
+        $script:derivedNeverPrimary = @(Get-OutrankedByAnyPeerTags -ScenarioDir "$PSScriptRoot\..\scenarios")
+    }
+
+    It 'Get-LoaTagDisplay exposes NeverPrimaryWithPeers' {
+        (Get-LoaTagDisplay).NeverPrimaryWithPeers | Should -Not -BeNullOrEmpty
+    }
+
+    It 'The declared never-primary set matches the set derived mechanically from scenario sources (drift guard)' {
+        # Re-derives from scenarios\*.ps1: a tag whose LOWEST emitted rec Priority exceeds the
+        # HIGHEST Priority any OTHER tag can emit loses the primary slot to every possible peer
+        # by construction. A future scenario parking another rec above the pack fails here
+        # instead of silently reopening the hidden-savings bug.
+        $declared = @(Get-LoaNeverPrimaryWithPeersTags) | Sort-Object
+        $script:derivedNeverPrimary.Count | Should -BeGreaterThan 0 -Because 'the scanner must find at least the known ONBOARDING_WATCH case, else it is silently matching nothing'
+        ($declared -join ',') | Should -BeExactly (($script:derivedNeverPrimary | Sort-Object) -join ',')
+    }
+
+    It 'ONBOARDING_WATCH is the known member (Priority 9999, emitted from file position 030)' {
+        @(Get-LoaNeverPrimaryWithPeersTags) | Should -Contain 'ONBOARDING_WATCH'
+    }
+
+    It 'Skips a never-primary leading tag when a real peer follows it' {
+        Get-LoaPrimaryTag -AllTags 'ONBOARDING_WATCH; DUPLICATE' | Should -BeExactly 'DUPLICATE'
+    }
+
+    It 'Returns the tag itself when it fires ALONE (a lone Onboarding Watch row IS an Onboarding Watch row)' {
+        Get-LoaPrimaryTag -AllTags 'ONBOARDING_WATCH' | Should -BeExactly 'ONBOARDING_WATCH'
+    }
+
+    It 'Leaves an ordinary leading tag untouched (STALE_SIGNIN stays primary over a later INACTIVE_ADDON)' {
+        # The core PR #114 behaviour: STALE_SIGNIN (Priority 45) genuinely outranks
+        # INACTIVE_ADDON (95), so the row's money is a co-fired finding's and must stay
+        # suppressed. This is exactly what "use the earning tag from Savings Breakdown"
+        # would have broken.
+        Get-LoaPrimaryTag -AllTags 'STALE_SIGNIN; INACTIVE_ADDON' | Should -BeExactly 'STALE_SIGNIN'
+    }
+
+    It 'Drops empty/whitespace-only segments (stray leading semicolon) and trims' {
+        Get-LoaPrimaryTag -AllTags '; DUPLICATE; NO_ACTIVITY' | Should -BeExactly 'DUPLICATE'
+        Get-LoaPrimaryTag -AllTags '   E5_CONSOLIDATION;OTHER' | Should -BeExactly 'E5_CONSOLIDATION'
+    }
+
+    It 'Returns an empty string (never $null) for blank, whitespace-only and null input' {
+        Get-LoaPrimaryTag -AllTags ''    | Should -BeExactly ''
+        Get-LoaPrimaryTag -AllTags '   ' | Should -BeExactly ''
+        Get-LoaPrimaryTag -AllTags $null | Should -BeExactly ''
+    }
+
+    It 'Matches never-primary tags case-insensitively (parity with the hashtable RouteMap lookup)' {
+        Get-LoaPrimaryTag -AllTags 'Onboarding_Watch; DUPLICATE' | Should -BeExactly 'DUPLICATE'
+    }
+}

@@ -273,6 +273,11 @@ Write-Host "  Processing users..." -ForegroundColor Gray
 # Maps rec.Tag values from the 'All Tags' CSV column to friendly display names.
 Import-Module "$PSScriptRoot\modules\TagDisplay.psm1" -Force
 $_tagDisplayMap = (Get-LoaTagDisplay).DisplayMap
+# Route gate (PR A 2026-07-24, task A3, items 19a/23): bound here, ahead of the tile-build
+# loop at :713-728 that consumes it, next to the existing DisplayMap binding. A second
+# Get-LoaTagDisplay call exists later (:1156-area, feeds the JS route-choice badge) --
+# that one runs AFTER the tile build and is left untouched.
+$_tagRouteMap = (Get-LoaTagDisplay).RouteMap
 
 $userData = foreach ($r in $rows) {
     $cat  = $r.'Assessment Category'
@@ -710,21 +715,58 @@ $tileData = @($tileDefs | ForEach-Object {
     }
     $matched = @($primaryMatched) + @($secondaryMatched)
 
-    # Savings: only sum from primary matches (prevents double-counting across tiles)
+    # Savings: only sum from primary matches (prevents double-counting across tiles).
+    # Route gate (PR A 2026-07-24, items 19a/23): a row whose PRIMARY tag (first entry of
+    # All Tags, scenario-priority order) routes 'compliance' or 'info' in TagDisplay's
+    # RouteMap books no money of its own -- its row savings are co-fired findings' euros
+    # and must not render as this tile's savings (the Stale Sign-In EUR414 class).
+    # COPILOT_WATCHLIST carve-out: exec/.txt display it advisory-style (PR #31/#113
+    # precedent), so the tile keeps the figure but flags it advisory.
     $tileAmount = [decimal]0
+    $advAmount  = [decimal]0
+    # Fix wave 1: track what the route gate actually withheld, separately from what was
+    # never any money to begin with -- the old countOnly formula (tileAmount -eq 0 -and
+    # advAmount -eq 0) could not tell those apart, and mislabeled a genuinely-zero
+    # savings-route tile (e.g. Frontline Downgrade netting to 0 on a given run) with the
+    # "Hygiene/compliance review" tooltip, which is false for that population.
+    $suppressedAmount = [decimal]0
     foreach ($m in $primaryMatched) {
-        $tileAmount += if ($m.'Estimated Annual Savings (EUR)') { Parse-Decimal $m.'Estimated Annual Savings (EUR)' } else { [decimal]0 }
+        $rowSav = if ($m.'Estimated Annual Savings (EUR)') { Parse-Decimal $m.'Estimated Annual Savings (EUR)' } else { [decimal]0 }
+        # Primary-tag derivation lives in modules/TagDisplay.psm1's Get-LoaPrimaryTag -- the
+        # SINGLE implementation shared with modules/ExcelWriter.psm1's Assessments pivot
+        # (~:434-456). Both surfaces were previously hand-maintained KEEP-IN-SYNC copies of
+        # the same split/filter/trim expression (which had already drifted once on the .Trim()
+        # and once on the empty-segment filter); the shared helper removes the duplication
+        # class outright. The inline JS twin in showTileModal() mirrors it from the same
+        # injected data -- see the routeOf() comment there.
+        #
+        # It also closes the hole this comment used to merely document (cubic PR #114 P1):
+        # 'All Tags'[0] is only a PROXY for the primary tag, and 030-NeverSignedIn's
+        # ONBOARDING_WATCH -- emitted at Priority 9999 from file position 030, undeferred by
+        # 15 savings-booking scenarios -- appears FIRST while a later, lower-Priority finding
+        # owns the row's real primary category, so the route gate below blanked savings the
+        # row genuinely earned. Get-LoaPrimaryTag skips tags that provably cannot be primary
+        # alongside a peer (and still returns one when it fires alone).
+        $rawAllTags = "$($m.'All Tags')"
+        $firstTag = Get-LoaPrimaryTag -AllTags $rawAllTags
+        $route = if ($firstTag -and $_tagRouteMap.ContainsKey($firstTag)) { $_tagRouteMap[$firstTag] } else { 'savings' }
+        if ($firstTag -eq 'COPILOT_WATCHLIST')  { $advAmount  += $rowSav }
+        elseif ($route -eq 'savings')            { $tileAmount += $rowSav }
+        else                                      { $suppressedAmount += $rowSav }
+        # compliance/info-route primary rows: counted in users, suppressed from money
     }
 
     [PSCustomObject]@{
-        label   = $def.Label
-        desc    = $def.Desc
-        color   = $def.Color
-        key     = $def.CatKey
-        tags    = $defTags
-        users   = $matched.Count
-        savings = [math]::Round($tileAmount, 0)
-        tier    = if ($def.PSObject.Properties['Tier']) { $def.Tier } else { 2 }
+        label     = $def.Label
+        desc      = $def.Desc
+        color     = $def.Color
+        key       = $def.CatKey
+        tags      = $defTags
+        users     = $matched.Count
+        savings   = [math]::Round($tileAmount + $advAmount, 0)
+        advisory  = [bool]($advAmount -gt 0 -and $tileAmount -eq 0)
+        countOnly = [bool]($suppressedAmount -gt 0 -and $tileAmount -eq 0 -and $advAmount -eq 0)
+        tier      = if ($def.PSObject.Properties['Tier']) { $def.Tier } else { 2 }
     }
 })
 
@@ -743,14 +785,16 @@ foreach ($pr in $poolDataRows) {
     if ($w -gt 0) { $unassignedWaste += $w; $unassignedSKUs++ }
 }
 $poolTile = [PSCustomObject]@{
-    label   = 'Unassigned Licenses'
-    desc    = 'Licenses not assigned to any user'
-    color   = '#3ddad7'
-    key     = ''
-    tags    = @()
-    users   = $unassignedSKUs
-    savings = [math]::Round($unassignedWaste, 0)
-    tier    = 1
+    label     = 'Unassigned Licenses'
+    desc      = 'Licenses not assigned to any user'
+    color     = '#3ddad7'
+    key       = ''
+    tags      = @()
+    users     = $unassignedSKUs
+    savings   = [math]::Round($unassignedWaste, 0)
+    advisory  = $false
+    countOnly = $false
+    tier      = 1
 }
 $tileData = @($poolTile) + @($tileData)
 
@@ -836,6 +880,20 @@ $kpiTotalSpendWithPool = $kpiTotalSpend
 $kpiSavingsPct = if ($kpiTotalSpendWithPool -gt 0) { [math]::Round($kpiSavingsPot / $kpiTotalSpendWithPool * 100, 1) } else { 0 }
 $kpiCompCost  = [decimal](($rows | ForEach-Object { Parse-Decimal $_.'Estimated Compliance Cost (EUR)' } | Measure-Object -Sum).Sum)
 $kpiCompUsers = @($rows | Where-Object { (Parse-Decimal $_.'Estimated Compliance Cost (EUR)') -gt 0 }).Count
+
+# Fix wave 1: the "Potential Annual Savings" KPI sub-line prints two rounded parts
+# (per-user savings + unassigned pool) that must sum EXACTLY to the printed whole
+# (kpiSavingsPot, also independently rounded) -- rounding each part on its own can be
+# off by 1 from rounding the sum (a real run printed 24249 + 83412 = 107661 against a
+# headline of 107660, since each part was N0-rounded independently). Deriving the
+# per-user part from the rounded whole minus the rounded pool guarantees the printed
+# parts always reconcile to the printed headline.
+# Fix wave 2 FIX 3: also consumed by the KPI good tile's hover title= tooltip, which used
+# to format its own two independently-N0-rounded expressions and could disagree with this
+# sub-line by the same rounding unit. Both surfaces must read from these two variables so
+# they always print the identical pair.
+$_kpiPoolR    = [math]::Round($unassignedWaste, 0)
+$_kpiPerUserR = [math]::Round($kpiSavingsPot, 0) - $_kpiPoolR
 
 # ── JSON helpers ──────────────────────────────────────────────────────────────
 function To-JsonString([object]$obj) {
@@ -1159,6 +1217,11 @@ $_tagColorAssignment = $_td.ColorAssignment
 $_tagStyleMap        = $_td.StyleMap
 $jsTagLabelStyleMap = To-JsonString $_tagStyleMap
 $jsTagRouteMap = To-JsonString $_td.RouteMap
+# Tags that can only be a row's primary when they fire ALONE (TagDisplay's
+# Get-LoaNeverPrimaryWithPeersTags -- rec Priority above every peer's). Injected so the
+# inline JS routeOf() below can mirror Get-LoaPrimaryTag's skip exactly, instead of
+# taking RawTags[0] verbatim and blanking money the row's real primary finding earned.
+$jsNeverPrimaryTags = To-JsonString @($_td.NeverPrimaryWithPeers)
 
 # ── HTML generation ───────────────────────────────────────────────────────────
 Write-Host "  Building HTML..." -ForegroundColor Gray
@@ -1478,10 +1541,11 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
       <div class="value">&euro;$([string]::Format('{0:N0}', $kpiTotalSpendWithPool))/yr</div>
       <div class="sub">assigned + unassigned</div>
     </div>
-    <div class="kpi good" title="Per-user savings: &euro;$([string]::Format('{0:N0}', [decimal]($kpiSavingsPot - $unassignedWaste))) + Unassigned licenses: &euro;$([string]::Format('{0:N0}', $unassignedWaste))&#10;&#10;Individual tiles may overlap (users can appear in multiple tiles), so tile totals do not sum to this figure.">
+    <div class="kpi good" title="Per-user savings: &euro;$([string]::Format('{0:N0}', $_kpiPerUserR)) + Unassigned licenses: &euro;$([string]::Format('{0:N0}', $_kpiPoolR))&#10;&#10;Individual tiles may overlap (users can appear in multiple tiles), so tile totals do not sum to this figure.">
       <div class="label">Potential Annual Savings</div>
       <div class="value">&euro;$([string]::Format('{0:N0}', $kpiSavingsPot))/yr</div>
       <div class="sub">$kpiSavingsPct% of annual spend</div>
+      <div class="sub">= &euro;$([string]::Format('{0:N0}', $_kpiPerUserR)) per-user savings + &euro;$([string]::Format('{0:N0}', $_kpiPoolR)) unassigned seats &mdash; tiles overlap by design; this headline never double-counts</div>
     </div>
 $(if ($kpiCompCost -gt 0) {
     "    <div class=`"kpi`" title=`"Cost to close compliance gaps (CA P1, MDO P1, PIM P2) for users covered by security policies but missing the required license entitlement.&#10;&#10;This figure is not additive with savings -- see the How It Works guide for details.`">
@@ -1678,6 +1742,7 @@ const CP_HOLDERS  = $jsCpHolders;
 const COPILOT_TREND = $jsCopilotTrend;
 const TAG_DISPLAY_LABELS = $jsTagDisplayLabels;
 const TAG_ROUTE_MAP = $jsTagRouteMap;
+const TAG_NEVER_PRIMARY_WITH_PEERS = $jsNeverPrimaryTags;
 const TAG_LABEL_STYLE_MAP = $jsTagLabelStyleMap;
 "@
 
@@ -2635,7 +2700,11 @@ function renderDashboard() {
       <div class="dt-label">${escHtml(t.label)}</div>
       <div class="dt-desc">${escHtml(t.desc)}</div>
       <div class="dt-count" style="color:${hasData ? '#3ddad7' : 'var(--text-dim)'}">${t.users}</div>
-      <div class="dt-savings" style="color:${hasData ? '#3ddad7' : 'var(--text-dim)'}">${t.savings > 0 ? fmtEur(t.savings)+'/yr' : '\u2014'}</div>
+      <div class="dt-savings" style="color:${hasData ? '#3ddad7' : 'var(--text-dim)'}">${t.savings > 0
+        ? fmtEur(t.savings)+'/yr' + (t.advisory ? ' <span style="font-size:10px;color:var(--text-dim)" title="Advisory -- at-risk spend, not booked into subtotals">(advisory)</span>' : '')
+        : (t.countOnly
+            ? '<span title="Hygiene/compliance review -- this category books no savings of its own; these users&#39; euros belong to their other findings and are shown in the per-user detail">\u2014</span>'
+            : '\u2014')}</div>
       <div class="dt-bar" style="background:${accent}"></div>
     </div>`;
   }).join('');
@@ -2644,13 +2713,20 @@ function renderDashboard() {
   const tilesWithSavings = TILES.filter(t => t.savings > 0).sort((a,b) => b.savings - a.savings);
   if (!tilesWithSavings.length) { breakdown.innerHTML = '<p class="text-muted">No potential savings data available.</p>'; return; }
   const maxSav = tilesWithSavings[0].savings;
+  // FIX 5 (whole-branch review): this chart filters on t.savings > 0 alone, which an
+  // advisory tile (e.g. Copilot At Risk -- advAmount rolled into t.savings, see the
+  // tile-build loop's `savings = tileAmount + advAmount` above) also satisfies. Without
+  // this marker an advisory bar rendered indistinguishable from a genuine booked-savings
+  // bar. Reuses the exact same marker markup/tooltip as the dt-savings tile card above,
+  // so the two surfaces cannot disagree about which tiles are advisory.
   const bars = tilesWithSavings.map(t => {
     const pct = (t.savings / maxSav * 100).toFixed(1);
     const idx = TILES.indexOf(t);
+    const advMark = t.advisory ? ' <span style="font-size:10px;color:var(--text-dim)" title="Advisory -- at-risk spend, not booked into subtotals">(advisory)</span>' : '';
     return `<div class="bd-row" onclick="clickTile(${idx})" style="cursor:pointer">
       <div class="bd-label">${escHtml(t.label)}</div>
       <div class="bd-track"><div class="bd-fill" style="width:${pct}%;background:#5b89b6"></div></div>
-      <div class="bd-amt">${fmtEur(t.savings)}</div>
+      <div class="bd-amt">${fmtEur(t.savings)}${advMark}</div>
     </div>`;
   }).join('');
   breakdown.innerHTML = bars;
@@ -2696,12 +2772,62 @@ function showTileModal(idx) {
   // counted under their OWN primary category's tile; summing every matched row here
   // silently double-booked the same euros across tiles (DR-006).
   const primaryMatched = matched.filter(isPrimaryMatch);
-  const totalSav = primaryMatched.reduce((s,u) => s + u.Savings, 0);
+  // Route gate (fix wave 1): mirrors the PS-side tile-card gate at :725-747 exactly --
+  // a primary row whose FIRST tag (RawTags[0], scenario-priority order) routes
+  // 'compliance'/'info' in TAG_ROUTE_MAP books no money of its own, so this modal total
+  // can no longer contradict the card it was opened from (the Stale Sign-In
+  // total-vs-dash class -- previously the card correctly showed a bare dash while the
+  // modal it opened claimed a nonzero total). COPILOT_WATCHLIST is the one carve-out --
+  // its money is kept, matching the card's own advAmount handling.
+  // Fix wave 2 FIX 1: TAG_ROUTE_MAP lookups here must be case-insensitive to match the
+  // PS-side gate at :743-745 (a plain PowerShell hashtable's ContainsKey/-eq are
+  // case-insensitive by default) -- TAG_ROUTE_MAP is a plain JS object, so bracket lookup
+  // and === are case-SENSITIVE, and a tag emitted in any casing other than the map's key
+  // would gate on the card but not in this modal, reopening the card-vs-modal
+  // contradiction fix wave 1 closed. Unreachable on today's SCREAMING_SNAKE tag data (this
+  // is a standalone script that reads arbitrary CSVs). firstTag is normalized to upper
+  // case up front so the existing 'COPILOT_WATCHLIST' comparisons below stay
+  // case-insensitive too, without changing their literal text.
+  const TAG_ROUTE_MAP_UC = {};
+  Object.keys(TAG_ROUTE_MAP).forEach(k => { TAG_ROUTE_MAP_UC[k.toUpperCase()] = TAG_ROUTE_MAP[k]; });
+  // cubic PR #114 P1: mirrors TagDisplay's Get-LoaPrimaryTag, which the PS-side tile gate
+  // calls -- RawTags[0] is only a PROXY for the primary tag, and a tag emitted at a rec
+  // Priority above every peer's (TAG_NEVER_PRIMARY_WITH_PEERS, today ONBOARDING_WATCH at
+  // 9999) leads the list while a later, lower-Priority finding owns the row's real primary
+  // category. Skipping it here keeps this modal total equal to the card it was opened from;
+  // the fallback returns the first tag when EVERY tag is in the set (a lone ONBOARDING_WATCH
+  // row genuinely IS an Onboarding Watch row). Uppercased for the same case-insensitivity
+  // reason as TAG_ROUTE_MAP_UC above.
+  const NEVER_PRIMARY_UC = (Array.isArray(TAG_NEVER_PRIMARY_WITH_PEERS) ? TAG_NEVER_PRIMARY_WITH_PEERS : [])
+    .map(t => String(t).toUpperCase());
+  const routeOf = u => {
+    const uTags = Array.isArray(u.RawTags) ? u.RawTags : (u.RawTags ? [u.RawTags] : []);
+    const norm = uTags.map(t => String(t).trim().toUpperCase()).filter(t => t);
+    const firstTag = norm.find(t => NEVER_PRIMARY_UC.indexOf(t) === -1) || (norm.length ? norm[0] : '');
+    const route = (firstTag && TAG_ROUTE_MAP_UC[firstTag]) ? TAG_ROUTE_MAP_UC[firstTag] : 'savings';
+    return { firstTag, route };
+  };
+  let tileAmount = 0, advAmount = 0;
+  primaryMatched.forEach(u => {
+    const rowSav = Number(u.Savings) || 0;
+    const { firstTag, route } = routeOf(u);
+    if (firstTag === 'COPILOT_WATCHLIST') { advAmount += rowSav; }
+    else if (route === 'savings')          { tileAmount += rowSav; }
+    // compliance/info-route primary rows: counted in users, suppressed from money
+  });
+  const totalSav = tileAmount + advAmount;
   const totalComp = matched.reduce((s,u) => s + (u.CompCost||0), 0);
-  // Adversarial-review LOW: the em-dash placeholder renders for EVERY tag-only carrier
-  // row, so the explanatory footer must accompany it whenever such rows exist -- not
-  // only when the primary-summed total happens to be exactly zero.
-  const hasUnattributedSavings = matched.some(u => !isPrimaryMatch(u) && u.Savings > 0);
+  // A listed user's savings can be missing from the total above for two different
+  // reasons -- a tag-only carrier's money is booked under their OWN primary tile (dash
+  // cell below), or a route-gated primary row's money belongs to a different, co-fired
+  // finding on the same account and is not booked in ANY tile (real cell value, just
+  // excluded from this sum). The footer below deliberately makes no claim about WHERE
+  // the money lives -- only that it is not counted in the total shown here.
+  const hasUnattributedSavings = matched.some(u => {
+    if (!isPrimaryMatch(u)) return u.Savings > 0;
+    const { firstTag, route } = routeOf(u);
+    return firstTag !== 'COPILOT_WATCHLIST' && route !== 'savings' && u.Savings > 0;
+  });
   const tableRows = matched.map((u, i) => {
     const savCell = isPrimaryMatch(u)
       ? fmtEur(u.Savings)
@@ -2731,7 +2857,7 @@ function showTileModal(idx) {
       <tbody>${tableRows || '<tr><td colspan="6" style="padding:16px;text-align:center;color:var(--text-dim)">No matching users found</td></tr>'}</tbody>
     </table>
     ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
-    ${hasUnattributedSavings ? `<div style="margin-top:12px;text-align:right;font-size:12px;color:var(--text-dim)">Users marked \u2014 have their savings attributed under their primary category tile.</div>` : ''}
+    ${hasUnattributedSavings ? `<div style="margin-top:12px;text-align:right;font-size:12px;color:var(--text-dim)">Some users listed above have savings not counted in the total shown here -- see each user's full assessment for the figure.</div>` : ''}
     ${totalComp > 0 ? `<div style="margin-top:4px;text-align:right;font-size:13px;font-weight:700;color:var(--p-peach)">Total potential compliance cost: ${fmtEur(totalComp)}/yr</div>` : ''}
     <div style="margin-top:8px;font-size:11px;color:var(--text-dim)">Click any row to view the full assessment.</div>`;
   document.getElementById('modal-overlay').classList.add('open');

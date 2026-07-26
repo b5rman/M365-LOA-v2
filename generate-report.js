@@ -266,7 +266,7 @@ coverChildren.push(para([
   txt('About the figures in this report', { bold: true, color: GREY, size: 22 })
 ]));
 coverChildren.push(para([
-  txt('This report and the interactive HTML dashboard use primary-category attribution: each user is counted once under their most significant finding, providing a clear, non-overlapping view of the optimization landscape. The Excel workbook contains the full per-user detail where a user may appear under multiple findings. Totals in the Excel executive summary may therefore differ slightly from this report and the dashboard.', {
+  txt('This report and the interactive HTML dashboard attribute each user\'s findings to one primary category. Category rows show that attribution; tier subtotals are computed from the per-user savings partition, so rows marked \'—\' or \'(advisory)\' are excluded and displayed rows need not sum to the subtotal. The Excel workbook carries the full per-user detail, where a user may appear under multiple findings.', {
     color: GREY, size: 22, italics: true
   })
 ]));
@@ -337,6 +337,17 @@ if (d.totalAnnualSpend || d.optimizationPotential) {
   coverChildren.push(emptyPara());
 }
 
+// A countOnly row books no savings of its own (its euros are earned by another,
+// co-fired finding on the same users) -- render a dash rather than a false amount.
+// An advisory row keeps its real amount (informational, e.g. Copilot At Risk) but is
+// excluded from the tier subtotal, so it's marked as such. See M365-AssessmentDoc.ps1's
+// TILES parse (countOnly/advisory, sourced from M365-Heatmap.ps1's route-gated tiles).
+function tierAmountCell(item) {
+  if (item.countOnly) return '—';
+  if (item.advisory) return `${item.amount} (advisory — not in subtotal)`;
+  return item.amount;
+}
+
 // Tier 1 Quick Wins
 const tier1Items = d.tier1 ? asArray(d.tier1.items) : [];
 if (tier1Items.length > 0) {
@@ -344,7 +355,7 @@ if (tier1Items.length > 0) {
   coverChildren.push(para('Potential license cost that may be recoverable by reviewing dormant, disabled, or unused licenses.', { color: GREY, size: 18 }));
   coverChildren.push(dataTable(
     ['Category', 'Potential Annual Savings', 'Users'],
-    tier1Items.map(i => [i.category, i.amount, i.count]),
+    tier1Items.map(i => [i.category, tierAmountCell(i), i.count]),
     [5000, 2500, 1860]
   ));
   if (d.tier1.subtotal) {
@@ -362,7 +373,7 @@ if (tier2Items.length > 0) {
   coverChildren.push(para('Potential savings identified through SKU downgrades, consolidation, and plan alignment. These opportunities should be reviewed with stakeholders before implementation.', { color: GREY, size: 18 }));
   coverChildren.push(dataTable(
     ['Opportunity', 'Potential Annual Savings', 'Users'],
-    tier2Items.map(i => [i.category, i.amount, i.count]),
+    tier2Items.map(i => [i.category, tierAmountCell(i), i.count]),
     [5000, 2500, 1860]
   ));
   if (d.tier2.subtotal) {
@@ -371,6 +382,25 @@ if (tier2Items.length > 0) {
       txt(d.tier2.subtotal, { bold: true, color: PURPLE, size: 20 })
     ], { after: 200 }));
   }
+}
+
+// Other savings + reconciliation (Fix wave 1, FIX 3): deliberately OUTSIDE the Tier 2
+// items gate above -- a tenant can have Other savings (secondary findings on
+// compliance/hygiene-primary users) with zero Tier 2 tile rows, and the reconciliation
+// line's meaning does not depend on Tier 2 having any rows to show either.
+if (d.otherSavings) {
+  // FIX 2: append the /yr unit so this figure matches its Tier 1/Tier 2 subtotal siblings,
+  // which already carry it in the captured .txt value (e.g. "Tier 2 Subtotal: €4.745,64/yr").
+  coverChildren.push(para([
+    txt('Other savings (secondary findings on compliance/hygiene-primary users): ', { size: 20 }),
+    txt(`${d.otherSavings}/yr`, { bold: true, color: PURPLE, size: 20 })
+  ], { after: 80 }));
+  // FIX 1: prefer the .txt-parsed exact-cents figure so this equation's two sides actually
+  // balance; fall back to the (whole-euro, heatmap-KPI-derived) optimizationPotential for an
+  // older output folder whose .txt predates the exact field.
+  coverChildren.push(para([
+    txt(`Tier 1 + Tier 2 + Other savings + Unassigned pool = ${d.optimizationPotentialExact || d.optimizationPotential || '—'}`, { color: GREY, size: 16, italics: true })
+  ], { after: 200 }));
 }
 
 // Pool waste

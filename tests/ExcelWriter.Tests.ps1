@@ -334,3 +334,540 @@ Describe 'cubic PR #95 P1 -- ExcelWriter resolves ConvertTo-XlsxSafeRows standal
         $probe | Should -Contain 'True'
     }
 }
+
+Describe 'Assessments pivot blanks money for non-savings-route categories (PR A item 23)' -Skip:(-not $script:hasImportExcel) {
+    # A category whose primary (first) tag routes 'compliance' or 'info' (TagDisplay.psm1
+    # RouteMap) structurally books no money of its own -- the pivot previously summed member
+    # rows' 'Estimated Annual Savings (EUR)' regardless, presenting OTHER findings' money as
+    # this category's own (the real Stale Sign-In 414,12 / Security Gap 2.609,76 class on the
+    # shipped reference run). This blanks the cell for those categories, except the deliberate
+    # COPILOT_WATCHLIST carve-out (advisory display precedent, PR #31), which keeps its figure.
+    BeforeAll {
+        # Shared column/row lookup helper -- raw EPPlus (not Import-Excel) so a blank cell
+        # can be distinguished from a coerced 0 (self-review requirement: genuinely null,
+        # not "" or 0). Defined in BeforeAll (not directly in the Describe body) so it is
+        # available in the Run phase inside every It block below -- Pester's Discovery
+        # phase (where bare Describe-body code executes) does not carry function
+        # definitions forward into Run-phase It blocks.
+        function Get-XlCellForCategory {
+            param($Worksheet, [string]$Category, [string]$Header)
+            $headerColIdx = 1..$Worksheet.Dimension.End.Column | Where-Object { $Worksheet.Cells[1, $_].Text -eq $Header }
+            $catColIdx    = 1..$Worksheet.Dimension.End.Column | Where-Object { $Worksheet.Cells[1, $_].Text -eq 'Assessment Category' }
+            $rowIdx = 2..$Worksheet.Dimension.End.Row | Where-Object { $Worksheet.Cells[$_, $catColIdx].Text -eq $Category }
+            if (-not $rowIdx) { return $null }
+            $range = $Worksheet.Cells[$rowIdx, $headerColIdx]
+            # Returns a plain wrapper object -- NEVER the raw EPPlus ExcelRange -- because
+            # OfficeOpenXml.ExcelRange implements IEnumerable/ICollection and reports Count=0 /
+            # enumerates to zero items for a genuinely blank cell (no stored value, exactly the
+            # case this Describe block exists to test). That makes both PowerShell's own
+            # pipeline unwrapping AND Pester's `Should -Not -BeNullOrEmpty` read a real, found
+            # row as "empty" -- confirmed via a standalone probe: `$range | Should -Not
+            # -BeNullOrEmpty` fails on a blank cell even though `$null -eq $range` is genuinely
+            # False. A plain PSCustomObject has no Count/enumeration semantics, so it carries
+            # only true null-vs-found ambiguity, which is what these tests actually assert on.
+            return [PSCustomObject]@{ Value = $range.Value; Text = $range.Text }
+        }
+
+        $ctxStale = New-MinimalUserContext -UPN 'stale@contoso.com' -AnnualCost 1000.00 -MonthlyCost 83.33
+        $recStale = [Recommendation]::new()
+        $recStale.Tag = 'STALE_SIGNIN'
+        $recStale.Text = 'STALE_SIGNIN - sign-in record is stale'
+        $recStale.Category = 'Stale Sign-In'
+        $recStale.Savings = 414.12
+        $recStale.Tier = 2
+        $recStale.Priority = 45
+        $recStale.Confidence = 'Review'
+        $staleRow = Build-UserRow -Context $ctxStale -Recommendations @($recStale) -PrimaryCategory 'Stale Sign-In' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $ctxDormant = New-MinimalUserContext -UPN 'dormant@contoso.com' -AnnualCost 300.00 -MonthlyCost 25.00
+        $recDormant = [Recommendation]::new()
+        $recDormant.Tag = 'DORMANT'
+        $recDormant.Text = 'DORMANT - no sign-in beyond threshold'
+        $recDormant.Category = 'Dormant'
+        $recDormant.Savings = 104.40
+        $recDormant.Tier = 1
+        $recDormant.Priority = 40
+        $recDormant.Confidence = 'High'
+        $dormantRow = Build-UserRow -Context $ctxDormant -Recommendations @($recDormant) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $ctxWatch = New-MinimalUserContext -UPN 'watch@contoso.com' -AnnualCost 500.00 -MonthlyCost 41.67
+        $recWatch = [Recommendation]::new()
+        $recWatch.Tag = 'COPILOT_WATCHLIST'
+        $recWatch.Text = 'COPILOT_WATCHLIST - active Copilot license, at-risk spend'
+        $recWatch.Category = 'Copilot Watchlist'
+        $recWatch.Savings = 250.00
+        $recWatch.Tier = 2
+        $recWatch.Priority = 100
+        $recWatch.Confidence = 'Medium'
+        $watchRow = Build-UserRow -Context $ctxWatch -Recommendations @($recWatch) -PrimaryCategory 'Copilot Watchlist' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 1800; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 768.52; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-pivot-route-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $script:xlOut = Export-LicenseOptimizationXlsx -UserRows @($staleRow, $dormantRow, $watchRow) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260725_000000'
+    }
+
+    It 'Blanks the savings cell for Stale Sign-In (STALE_SIGNIN routes info)' {
+        $pkg = Open-ExcelPackage -Path $script:xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Stale Sign-In' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Stale Sign-In pivot row must exist'
+        $cell.Value | Should -BeNullOrEmpty -Because 'a category routing info must not display another finding''s money as its own'
+        $cell.Text | Should -BeNullOrEmpty -Because 'a blank cell must render as blank, not a coerced 0,00'
+        $pkg.Dispose()
+    }
+
+    It 'Keeps the real figure for Dormant (a genuine savings-route category), unchanged' {
+        $pkg = Open-ExcelPackage -Path $script:xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Dormant' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Dormant pivot row must exist'
+        [double]$cell.Value | Should -Be 104.40
+        $pkg.Dispose()
+    }
+
+    It 'Keeps the figure for Copilot Watchlist despite COPILOT_WATCHLIST routing info (advisory-display carve-out, PR #31)' {
+        $pkg = Open-ExcelPackage -Path $script:xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Copilot Watchlist' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Copilot Watchlist pivot row must exist'
+        [double]$cell.Value | Should -Be 250.00
+        $pkg.Dispose()
+    }
+
+    # ── Fix wave 1: mixed-route category (CRITICAL finding) ────────────────────
+    # ScenarioEngine.psm1:154 gives a rec the scenario's static Category unless a branch
+    # overrides it, so ONE Assessment Category can legitimately hold rows whose OWN first
+    # tag routes DIFFERENTLY -- 'Suite Inversion' mixes E5_CONSOLIDATION (info, Savings 0)
+    # rows with a SUITE_INVERSION (savings) row. The old code read only $_.Group[0]'s first
+    # tag to decide the WHOLE group's route -- when the group's first row happened to be an
+    # info-route row, the group blanked even though another row in the SAME group genuinely
+    # earned savings. Verified on the real 20260724_215811 reference run: 'Suite Inversion'
+    # has 9 rows (8 E5_CONSOLIDATION + 1 SUITE_INVERSION/86.40) and Group[0] lands on an
+    # info row, hiding EUR 86.40 of real, earned savings with no warning.
+    It 'Sums the real earned savings when the savings-route row is ordered AFTER info-route rows in the same category' {
+        $ctxInfo = New-MinimalUserContext -UPN 'e5consolidation@contoso.com' -AnnualCost 600.00 -MonthlyCost 50.00
+        $recInfo = [Recommendation]::new()
+        $recInfo.Tag = 'E5_CONSOLIDATION'
+        $recInfo.Text = 'E5_CONSOLIDATION - add-ons do not exceed E5 cost, single-SKU consolidation possible'
+        $recInfo.Category = 'Suite Inversion'
+        $recInfo.Savings = 0
+        $recInfo.Tier = 2
+        $recInfo.Priority = 85
+        $recInfo.Confidence = 'High'
+        $infoRow = Build-UserRow -Context $ctxInfo -Recommendations @($recInfo) -PrimaryCategory 'Suite Inversion' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $ctxSavings = New-MinimalUserContext -UPN 'suiteinversion@contoso.com' -AnnualCost 700.00 -MonthlyCost 58.33
+        $recSavings = [Recommendation]::new()
+        $recSavings.Tag = 'SUITE_INVERSION'
+        $recSavings.Text = 'SUITE_INVERSION - E3 + qualifying add-ons exceed E5 cost'
+        $recSavings.Category = 'Suite Inversion'
+        $recSavings.Savings = 86.40
+        $recSavings.Tier = 2
+        $recSavings.Priority = 85
+        $recSavings.Confidence = 'High'
+        $savingsRow = Build-UserRow -Context $ctxSavings -Recommendations @($recSavings) -PrimaryCategory 'Suite Inversion' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 1300; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 86.40; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-mixed-route-order1-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        # Info-route row FIRST, savings-route row SECOND -- exactly the ordering that broke
+        # the old $_.Group[0]-only code (Group[0] would be the info row).
+        $xlOut = Export-LicenseOptimizationXlsx -UserRows @($infoRow, $savingsRow) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260725_000002'
+
+        $pkg = Open-ExcelPackage -Path $xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Suite Inversion' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Suite Inversion pivot row must exist'
+        $cell.Value | Should -Not -BeNullOrEmpty -Because 'the group has ONE row that genuinely earns savings -- the cell must not go blank just because another row in the same group routes info'
+        [double]$cell.Value | Should -Be 86.40
+        $pkg.Dispose()
+    }
+
+    It 'Produces the identical 86.40 total when the savings-route row is ordered FIRST (order-independence proof)' {
+        $ctxInfo = New-MinimalUserContext -UPN 'e5consolidation2@contoso.com' -AnnualCost 600.00 -MonthlyCost 50.00
+        $recInfo = [Recommendation]::new()
+        $recInfo.Tag = 'E5_CONSOLIDATION'
+        $recInfo.Text = 'E5_CONSOLIDATION - add-ons do not exceed E5 cost, single-SKU consolidation possible'
+        $recInfo.Category = 'Suite Inversion'
+        $recInfo.Savings = 0
+        $recInfo.Tier = 2
+        $recInfo.Priority = 85
+        $recInfo.Confidence = 'High'
+        $infoRow = Build-UserRow -Context $ctxInfo -Recommendations @($recInfo) -PrimaryCategory 'Suite Inversion' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $ctxSavings = New-MinimalUserContext -UPN 'suiteinversion2@contoso.com' -AnnualCost 700.00 -MonthlyCost 58.33
+        $recSavings = [Recommendation]::new()
+        $recSavings.Tag = 'SUITE_INVERSION'
+        $recSavings.Text = 'SUITE_INVERSION - E3 + qualifying add-ons exceed E5 cost'
+        $recSavings.Category = 'Suite Inversion'
+        $recSavings.Savings = 86.40
+        $recSavings.Tier = 2
+        $recSavings.Priority = 85
+        $recSavings.Confidence = 'High'
+        $savingsRow = Build-UserRow -Context $ctxSavings -Recommendations @($recSavings) -PrimaryCategory 'Suite Inversion' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 1300; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 86.40; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-mixed-route-order2-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        # Savings-route row FIRST this time -- the result must not depend on row order.
+        $xlOut = Export-LicenseOptimizationXlsx -UserRows @($savingsRow, $infoRow) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260725_000003'
+
+        $pkg = Open-ExcelPackage -Path $xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Suite Inversion' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Suite Inversion pivot row must exist'
+        [double]$cell.Value | Should -Be 86.40
+        $pkg.Dispose()
+    }
+
+    # ── Fix wave 2: fail-open regression tests (Finding 2) ──────────────────────
+    # These three fail-open paths were verified only by an ad-hoc dev script during Fix
+    # wave 2's development and never committed. Fail-open is the requirement here: when
+    # the per-row first-tag read cannot classify a row (missing property / empty value /
+    # a tag RouteMap doesn't know about), the category must still SHOW its real, earned
+    # money -- a false positive on the route gate is worse than an occasional false
+    # negative (over-broad display), since hiding real money from the customer is the
+    # one outcome this whole pivot must never produce.
+    It 'Shows the real savings figure when a row is entirely missing the All Tags property (fail-open)' {
+        $ctx = New-MinimalUserContext -UPN 'notagsprop@contoso.com' -AnnualCost 900.00 -MonthlyCost 75.00
+        $rec = [Recommendation]::new()
+        $rec.Tag = 'DORMANT'
+        $rec.Text = 'DORMANT - no sign-in beyond threshold'
+        $rec.Category = 'Dormant'
+        $rec.Savings = 900.00
+        $rec.Tier = 1
+        $rec.Priority = 40
+        $rec.Confidence = 'High'
+        $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+        # Simulates a trimmed/legacy CSV that never had the column at all -- PSObject.Properties
+        # is the only way to actually remove a NoteProperty, not just blank its value.
+        $row.PSObject.Properties.Remove('All Tags')
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 900; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 900; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-failopen-noprop-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $xlOut = Export-LicenseOptimizationXlsx -UserRows @($row) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260725_000004'
+
+        $pkg = Open-ExcelPackage -Path $xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Dormant' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Dormant pivot row must exist'
+        [double]$cell.Value | Should -Be 900.00 -Because 'a row missing the All Tags property entirely must fail OPEN and still show its real money, never hide it'
+        $pkg.Dispose()
+    }
+
+    It 'Shows the real savings figure when All Tags is present but empty (fail-open)' {
+        $ctx = New-MinimalUserContext -UPN 'emptytags@contoso.com' -AnnualCost 725.00 -MonthlyCost 60.42
+        $rec = [Recommendation]::new()
+        $rec.Tag = 'DORMANT'
+        $rec.Text = 'DORMANT - no sign-in beyond threshold'
+        $rec.Category = 'Dormant'
+        $rec.Savings = 725.00
+        $rec.Tier = 1
+        $rec.Priority = 40
+        $rec.Confidence = 'High'
+        $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $row.'All Tags' = ''
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 725; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 725; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-failopen-emptytags-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $xlOut = Export-LicenseOptimizationXlsx -UserRows @($row) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260725_000005'
+
+        $pkg = Open-ExcelPackage -Path $xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Dormant' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Dormant pivot row must exist'
+        [double]$cell.Value | Should -Be 725.00 -Because 'an empty All Tags value must fail OPEN and still show its real money, never hide it'
+        $pkg.Dispose()
+    }
+
+    It 'Shows the real savings figure when the first tag is not a RouteMap key (fail-open)' {
+        $ctx = New-MinimalUserContext -UPN 'unknowntag@contoso.com' -AnnualCost 640.00 -MonthlyCost 53.33
+        $rec = [Recommendation]::new()
+        $rec.Tag = 'DORMANT'
+        $rec.Text = 'DORMANT - no sign-in beyond threshold'
+        $rec.Category = 'Dormant'
+        $rec.Savings = 640.00
+        $rec.Tier = 1
+        $rec.Priority = 40
+        $rec.Confidence = 'High'
+        $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+        # A tag deliberately absent from TagDisplay.psm1's RouteMap (never expected once
+        # TagDisplay.Tests.ps1's own lockstep guard is honored, but not this module's contract
+        # to enforce) -- the read must default to 'savings', not silently hide the money.
+        $row.'All Tags' = 'NOT_A_REAL_ROUTEMAP_TAG'
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 640; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 640; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-failopen-unknowntag-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $xlOut = Export-LicenseOptimizationXlsx -UserRows @($row) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260725_000006'
+
+        $pkg = Open-ExcelPackage -Path $xlOut
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-XlCellForCategory -Worksheet $ws -Category 'Dormant' -Header 'Estimated Annual Savings (EUR)'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Dormant pivot row must exist'
+        [double]$cell.Value | Should -Be 640.00 -Because 'a first tag absent from RouteMap must fail OPEN and still show its real money, never hide it'
+        $pkg.Dispose()
+    }
+}
+
+Describe 'Savings Breakdown column excluded from the customer workbook (FIX 1, whole-branch review)' -Skip:(-not $script:hasImportExcel) {
+    # Column 98 'Savings Breakdown' (OutputWriter.psm1) carries RAW per-assessment TAG=amount
+    # figures -- pre-cap, pre-Tier-1-supersede -- so it does not reconcile with 'Estimated
+    # Annual Savings (EUR)' displayed next to it. Reproduces the exact concrete failure named
+    # in the review: a DORMANT (Tier 1, 104.40) + INACTIVE_ADDON (Tier 2, 27.72) user shows
+    # 'Estimated Annual Savings (EUR)' = 104.40 (Tier-1 MAX-supersede -- OutputWriter.psm1
+    # :126-129, a full removal REPLACES a co-fired Tier-2 delta, never adds to it) while the
+    # raw breakdown sums to 132.12 -- the exact divergence this column must not surface next
+    # to in a customer-facing workbook.
+    BeforeAll {
+        $ctx = New-MinimalUserContext -UPN 'dual@contoso.com' -AnnualCost 200.00 -MonthlyCost 16.67
+
+        $recDormant = [Recommendation]::new()
+        $recDormant.Tag = 'DORMANT'
+        $recDormant.Text = 'DORMANT - no sign-in beyond threshold'
+        $recDormant.Category = 'Dormant'
+        $recDormant.Savings = 104.40
+        $recDormant.Tier = 1
+        $recDormant.Priority = 40
+        $recDormant.Confidence = 'High'
+
+        $recAddon = [Recommendation]::new()
+        $recAddon.Tag = 'INACTIVE_ADDON'
+        $recAddon.Text = 'INACTIVE_ADDON - Visio unused'
+        $recAddon.Category = 'Shelfware'
+        $recAddon.Savings = 27.72
+        $recAddon.Tier = 2
+        $recAddon.Priority = 95
+        $recAddon.Confidence = 'High'
+
+        # This is the SAME row object OutputWriter.psm1's Build-UserRow contributes to the
+        # per-user CSV (Export-LicenseOptimizationCsv streams these exact objects) -- asserting
+        # against it directly is equivalent to asserting against the CSV, without needing a
+        # separate CSV round-trip.
+        $script:userRow = Build-UserRow -Context $ctx -Recommendations @($recDormant, $recAddon) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 200; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 104.40; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-savings-breakdown-excluded-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $script:xlOut = Export-LicenseOptimizationXlsx -UserRows @($script:userRow) -SummaryRows $summaryRows `
+            -OutputFolder $outFolder -Timestamp '20260725_000010'
+    }
+
+    It 'The per-user CSV row (Build-UserRow''s own output) still carries the raw, non-reconciling breakdown' {
+        $script:userRow.PSObject.Properties.Name | Should -Contain 'Savings Breakdown'
+        $script:userRow.'Savings Breakdown' | Should -Be 'DORMANT=104.40;INACTIVE_ADDON=27.72'
+        $script:userRow.'Estimated Annual Savings (EUR)' | Should -Be 104.40 -Because 'Tier-1 supersede -- the displayed figure does not sum the breakdown (132.12)'
+    }
+
+    It 'Is absent from the User Report sheet, without disturbing any other column' {
+        $pkg = Open-ExcelPackage -Path $script:xlOut
+        $ws = $pkg.Workbook.Worksheets['User Report']
+        $headers = 1..$ws.Dimension.End.Column | ForEach-Object { $ws.Cells[1, $_].Text }
+        $headers | Should -Not -Contain 'Savings Breakdown'
+        $headers | Should -Contain 'Estimated Annual Savings (EUR)'
+        $headers | Should -Contain 'DLP User Scope' -Because 'the column immediately before it in OutputWriter.psm1 must be unaffected'
+        $pkg.Dispose()
+    }
+
+    It 'Is absent from a rebuilt category tab (Dormant)' {
+        $rows = @(Import-Excel -Path $script:xlOut -WorksheetName 'Dormant')
+        $rows | Should -Not -BeNullOrEmpty
+        $rows[0].PSObject.Properties.Name | Should -Not -Contain 'Savings Breakdown'
+    }
+}
+
+Describe 'Primary-tag derivation is a SHARED helper, not a KEEP-IN-SYNC copy (cubic PR #114 P1)' {
+    <#
+    modules/ExcelWriter.psm1's Assessments-pivot gate and M365-Heatmap.ps1's tile-savings
+    gate used to carry hand-maintained copies of the same split/filter/trim expression,
+    guarded by a "the two literals must be textually identical" test. That guard was only
+    ever as good as the copies staying in one shape (they had already drifted twice -- once
+    on .Trim(), once on the empty-segment filter), and it could not police the third surface
+    (the inline JS twin in showTileModal()).
+
+    Both PowerShell surfaces now call TagDisplay's Get-LoaPrimaryTag, so the duplication
+    class is gone by construction. These assertions are the stronger replacement: each file
+    must CALL the shared helper, and neither may re-inline its own derivation. Source-presence
+    guards, matching this suite's house convention (no JS harness).
+    #>
+    BeforeAll {
+        $script:excelWriterText = Get-Content -Raw "$PSScriptRoot\..\modules\ExcelWriter.psm1"
+        $script:heatmapText     = Get-Content -Raw "$PSScriptRoot\..\M365-Heatmap.ps1"
+        # A re-inlined derivation would split 'All Tags' locally instead of delegating.
+        $script:inlineDerivationRx = '(?m)^[ \t]*\$firstTag\s*=\s*"\$\(\$rawAllTags\s*-split'
+    }
+
+    It 'modules/ExcelWriter.psm1 derives the primary tag via the shared Get-LoaPrimaryTag helper' {
+        $script:excelWriterText | Should -Match '\$firstTag\s*=\s*Get-LoaPrimaryTag\s+-AllTags\s+\$rawAllTags'
+    }
+
+    It 'M365-Heatmap.ps1 derives the primary tag via the shared Get-LoaPrimaryTag helper' {
+        $script:heatmapText | Should -Match '\$firstTag\s*=\s*Get-LoaPrimaryTag\s+-AllTags\s+\$rawAllTags'
+    }
+
+    It 'Neither file re-inlines its own first-tag split (the drift class the shared helper removes)' {
+        $script:excelWriterText | Should -Not -Match $script:inlineDerivationRx
+        $script:heatmapText     | Should -Not -Match $script:inlineDerivationRx
+    }
+
+    It 'ExcelWriter.psm1 conditionally imports TagDisplay keyed on the helper it actually calls' {
+        # Keying the guard on Get-LoaTagDisplay would be satisfied by an older TagDisplay
+        # already in the caller's session, leaving Get-LoaPrimaryTag undefined at Stage 6.
+        $script:excelWriterText | Should -Match 'Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue'
+    }
+
+    It 'The heatmap JS twin mirrors the skip from the same injected never-primary set' {
+        # showTileModal()'s routeOf() cannot call PowerShell, so it consumes the same set via
+        # TAG_NEVER_PRIMARY_WITH_PEERS -- injected from TagDisplay's NeverPrimaryWithPeers.
+        $script:heatmapText | Should -Match 'const TAG_NEVER_PRIMARY_WITH_PEERS\s*='
+        $script:heatmapText | Should -Match '\$jsNeverPrimaryTags\s*=\s*To-JsonString\s+@\(\$_td\.NeverPrimaryWithPeers\)'
+        $script:heatmapText | Should -Match 'NEVER_PRIMARY_UC\.indexOf\(t\)\s*===\s*-1'
+    }
+}
+
+Describe 'Assessments pivot credits savings the row''s PRIMARY finding earned (cubic PR #114 P1)' -Skip:(-not $script:hasImportExcel) {
+    <#
+    'All Tags'[0] is only a PROXY for the primary (winning) tag. 030-NeverSignedIn emits
+    ONBOARDING_WATCH at Priority 9999 from FILE position 030, so it leads 'All Tags' while a
+    later, lower-Priority finding owns the row's actual primary category -- and 15
+    savings-booking scenarios (070/230/240/210/100/125/135/150/160/175/215/232/025/026/080)
+    carry no ONBOARDING_WATCH deference. Gating on the leading tag applied ONBOARDING_WATCH's
+    'info' route and BLANKED real, earned savings.
+
+    Reachability was proven end-to-end through the real scenario chain before this test was
+    written: a 33-day-old never-signed-in account holding SPE_E3 + UNIVERSAL_PRINT (a
+    suite-covered standalone) fires ONBOARDING_WATCH (9999) then DUPLICATE (70), yielding
+    All Tags 'ONBOARDING_WATCH; DUPLICATE', Assessment Category 'Duplicate Coverage',
+    Savings EUR 271.80 -- which the pivot blanked.
+    #>
+    BeforeAll {
+        function Get-PivotSavingsCell {
+            param($Worksheet, [string]$Category)
+            $headerColIdx = 1..$Worksheet.Dimension.End.Column | Where-Object { $Worksheet.Cells[1, $_].Text -eq 'Estimated Annual Savings (EUR)' }
+            $catColIdx    = 1..$Worksheet.Dimension.End.Column | Where-Object { $Worksheet.Cells[1, $_].Text -eq 'Assessment Category' }
+            $rowIdx = 2..$Worksheet.Dimension.End.Row | Where-Object { $Worksheet.Cells[$_, $catColIdx].Text -eq $Category }
+            if (-not $rowIdx) { return $null }
+            $range = $Worksheet.Cells[$rowIdx, $headerColIdx]
+            # Plain wrapper, never the raw EPPlus ExcelRange -- see the sibling Describe's note
+            # (a blank cell's range reports Count=0 and reads as "empty" to Pester).
+            return [PSCustomObject]@{ Value = $range.Value; Text = $range.Text }
+        }
+
+        # REQUIREMENT 1 -- primary finding earns the money: must contribute.
+        $ctxOnb = New-MinimalUserContext -UPN 'newhire@contoso.com' -AnnualCost 703.80 -MonthlyCost 58.65
+        $recWatch = [Recommendation]::new()
+        $recWatch.Tag = 'ONBOARDING_WATCH'; $recWatch.Category = 'Onboarding Watch'
+        $recWatch.Text = 'Account was created 33 days ago and has not signed in yet.'
+        $recWatch.Savings = 0; $recWatch.Tier = 2; $recWatch.Priority = 9999; $recWatch.Confidence = 'Review'
+        $recDup = [Recommendation]::new()
+        $recDup.Tag = 'DUPLICATE'; $recDup.Category = 'Duplicate Coverage'
+        $recDup.Text = 'Standalone Universal Print is already included in Microsoft 365 E3.'
+        $recDup.Savings = 271.80; $recDup.Tier = 2; $recDup.Priority = 70; $recDup.Confidence = 'High'
+        # Emission order is scenario file order: 030 before 070.
+        $onbRow = Build-UserRow -Context $ctxOnb -Recommendations @($recWatch, $recDup) -PrimaryCategory 'Duplicate Coverage' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        # REQUIREMENT 2 -- primary books nothing, money is a co-fired finding's: must stay blank.
+        # This is exactly what "use the earning tag from Savings Breakdown" would have broken.
+        $ctxSt = New-MinimalUserContext -UPN 'stale2@contoso.com' -AnnualCost 900.00 -MonthlyCost 75.00
+        $recSt = [Recommendation]::new()
+        $recSt.Tag = 'STALE_SIGNIN'; $recSt.Category = 'Stale Sign-In'
+        $recSt.Text = 'No interactive sign-in, however workload activity was detected.'
+        $recSt.Savings = 0; $recSt.Tier = 2; $recSt.Priority = 45; $recSt.Confidence = 'Review'
+        $recAddon = [Recommendation]::new()
+        $recAddon.Tag = 'INACTIVE_ADDON'; $recAddon.Category = 'Shelfware'
+        $recAddon.Text = 'Audio Conferencing add-on shows no dial-in activity.'
+        $recAddon.Savings = 27.72; $recAddon.Tier = 2; $recAddon.Priority = 95; $recAddon.Confidence = 'Medium'
+        $staleRow = Build-UserRow -Context $ctxSt -Recommendations @($recSt, $recAddon) -PrimaryCategory 'Stale Sign-In' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        # Control -- a lone ONBOARDING_WATCH row is genuinely an Onboarding Watch row.
+        $ctxLone = New-MinimalUserContext -UPN 'lonewatch@contoso.com' -AnnualCost 400.00 -MonthlyCost 33.33
+        $recLone = [Recommendation]::new()
+        $recLone.Tag = 'ONBOARDING_WATCH'; $recLone.Category = 'Onboarding Watch'
+        $recLone.Text = 'Account was created 41 days ago and has not signed in yet.'
+        $recLone.Savings = 0; $recLone.Tier = 2; $recLone.Priority = 9999; $recLone.Confidence = 'Review'
+        $loneRow = Build-UserRow -Context $ctxLone -Recommendations @($recLone) -PrimaryCategory 'Onboarding Watch' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 2003.80; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-primary-tag'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $script:xlPrimary = Export-LicenseOptimizationXlsx -UserRows @($onbRow, $staleRow, $loneRow) -SummaryRows $summaryRows -OutputFolder $outFolder -Timestamp '20260726_000000'
+
+        # REQUIREMENT 3 -- a legacy CSV predating column 98 'Savings Breakdown'.
+        $legacyOnb   = $onbRow.PSObject.Copy();   $legacyOnb.PSObject.Properties.Remove('Savings Breakdown')
+        $legacyStale = $staleRow.PSObject.Copy(); $legacyStale.PSObject.Properties.Remove('Savings Breakdown')
+        $legacyFolder = Join-Path $TestDrive 'xlsx-primary-tag-legacy'
+        New-Item -Path $legacyFolder -ItemType Directory -Force | Out-Null
+        $script:xlLegacy = Export-LicenseOptimizationXlsx -UserRows @($legacyOnb, $legacyStale) -SummaryRows $summaryRows -OutputFolder $legacyFolder -Timestamp '20260726_000001'
+    }
+
+    It 'REQUIREMENT 1: credits EUR 271.80 to Duplicate Coverage when ONBOARDING_WATCH merely leads All Tags' {
+        $pkg = Open-ExcelPackage -Path $script:xlPrimary
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-PivotSavingsCell -Worksheet $ws -Category 'Duplicate Coverage'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Duplicate Coverage pivot row must exist'
+        [double]$cell.Value | Should -Be 271.80 -Because 'DUPLICATE (Priority 70) is the row''s primary finding and genuinely earned this money'
+        $pkg.Dispose()
+    }
+
+    It 'REQUIREMENT 2: still blanks Stale Sign-In whose money comes only from a co-fired INACTIVE_ADDON' {
+        $pkg = Open-ExcelPackage -Path $script:xlPrimary
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-PivotSavingsCell -Worksheet $ws -Category 'Stale Sign-In'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Stale Sign-In pivot row must exist'
+        $cell.Value | Should -BeNullOrEmpty -Because 'STALE_SIGNIN (45) outranks INACTIVE_ADDON (95), so this row''s primary books nothing -- crediting the earning tag here is the defect PR #114 removes'
+        $cell.Text  | Should -BeNullOrEmpty -Because 'a blank cell must render as blank, not a coerced 0,00'
+        $pkg.Dispose()
+    }
+
+    It 'A lone ONBOARDING_WATCH row still classifies under its own info route (blank, not a false figure)' {
+        $pkg = Open-ExcelPackage -Path $script:xlPrimary
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-PivotSavingsCell -Worksheet $ws -Category 'Onboarding Watch'
+        $cell | Should -Not -BeNullOrEmpty
+        $cell.Value | Should -BeNullOrEmpty
+        $pkg.Dispose()
+    }
+
+    It 'REQUIREMENT 3: a legacy CSV with no ''Savings Breakdown'' column behaves identically' {
+        # The fix reads only 'All Tags', so a pre-column-98 report gets the same answers.
+        $pkg = Open-ExcelPackage -Path $script:xlLegacy
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $dup   = Get-PivotSavingsCell -Worksheet $ws -Category 'Duplicate Coverage'
+        $stale = Get-PivotSavingsCell -Worksheet $ws -Category 'Stale Sign-In'
+        [double]$dup.Value  | Should -Be 271.80
+        $stale.Value        | Should -BeNullOrEmpty
+        $pkg.Dispose()
+    }
+}
