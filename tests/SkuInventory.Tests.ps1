@@ -349,6 +349,15 @@ Describe 'Get-TenantSkuInventory recipient sweep (hybrid on-premises detection)'
         # gate that stops a blanket suppression hiding a live hold on a licensed archive.
         $script:rcptBlock | Should -Match "-PropertySets\s+Minimum\s*,\s*Archive"
     }
+    It 'Logs an archive CONTROL count so a zero cross-premises result is falsifiable' {
+        # "0 cross-premises archive(s)" alone cannot distinguish a genuine zero from an
+        # Archive property set that returned nothing, and those have opposite consequences
+        # for whether the hold suppression is safe. The control count is measured across
+        # every recipient, so a non-zero value proves the property populates.
+        $script:rcptBlock | Should -Match '\$archiveAnySeen\s*=\s*0'
+        $script:rcptBlock | Should -Match '\$archiveAnySeen\+\+'
+        $script:rcptBlock | Should -Match 'reporting any archive state'
+    }
     It 'Records the sweep outcome so a FAILED sweep is distinguishable from an empty one' {
         # RC2 discipline. Without this flag, Get-LoaMailboxLocation cannot tell "no recipient
         # record exists" from "we never asked", and the second must never suppress.

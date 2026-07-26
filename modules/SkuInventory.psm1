@@ -755,7 +755,7 @@ function Get-TenantSkuInventory {
         Write-Log "[7b/12] Fetching recipient types (EXO)"
         $script:_FetchRecipientTypes = {
             $allRecipients = @(Get-EXORecipient -ResultSize Unlimited -PropertySets Minimum,Archive -ErrorAction Stop)
-            $archiveSeen = 0
+            $archiveSeen = 0; $archiveAnySeen = 0
             for ($i = 0; $i -lt $allRecipients.Count; $i++) {
                 $rcp = $allRecipients[$i]
                 # Get-EXORecipient's Minimum set has no UserPrincipalName; the stable join key
@@ -765,6 +765,9 @@ function Get-TenantSkuInventory {
                 if (-not $rcpId -or -not $idToUpn.ContainsKey($rcpId)) { $allRecipients[$i] = $null; continue }
                 $rcpUpnLower = $idToUpn[$rcpId].ToString().Trim().ToLower()
                 if ($rcp.RecipientTypeDetails) { $lkpRecipientType[$rcpUpnLower] = $rcp.RecipientTypeDetails.ToString() }
+                # Counted for EVERY recipient regardless of mailbox location -- this is the
+                # control that tells a real zero from a dead property (see the log line below).
+                if ($rcp.PSObject.Properties['ArchiveStatus'] -and "$($rcp.ArchiveStatus)".Trim() -and "$($rcp.ArchiveStatus)" -ne 'None') { $archiveAnySeen++ }
                 # 'Active' is the provisioned state Microsoft documents for a cloud archive on
                 # an on-premises primary mailbox. Only recorded when the account has NO cloud
                 # mailbox record -- for a normal cloud mailbox the archive is already covered
@@ -779,7 +782,15 @@ function Get-TenantSkuInventory {
             # INFO, not DEBUG: a 3,000-user tenant will not be run with -VerboseLog, and this
             # line is the evidence that the Archive property set actually populates for a
             # cross-premises MailUser -- doc-verified but not yet live-verified.
-            Write-Log "[7b/12] Recipient sweep: $($lkpRecipientType.Count) typed, $archiveSeen cross-premises archive(s)"
+            #
+            # $archiveAnySeen is the FALSIFIABILITY half, and it is the whole point of logging
+            # two numbers instead of one. On its own, "0 cross-premises archive(s)" cannot
+            # distinguish "no on-premises mailbox here has a cloud archive" from "the Archive
+            # property set silently returned nothing and the detection is dead" -- and those
+            # two have opposite consequences for whether the hold suppression is safe. A
+            # non-zero $archiveAnySeen proves the property populates; zero across a whole
+            # tenant says the signal itself is suspect and the 0 above means nothing.
+            Write-Log "[7b/12] Recipient sweep: $($lkpRecipientType.Count) typed, $archiveSeen cross-premises archive(s), $archiveAnySeen recipient(s) reporting any archive state"
         }
 
         $exoRcptRetried = $false
