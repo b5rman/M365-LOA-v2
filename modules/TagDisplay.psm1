@@ -401,12 +401,103 @@ function Get-LoaTagDisplay {
     }
 
     return @{
-        DisplayMap      = $_tagDisplayMap
-        Palette         = $_colorPalette
-        ColorAssignment = $_tagColorAssignment
-        StyleMap        = $_tagStyleMap
-        RouteMap        = $_tagRouteMap
+        DisplayMap            = $_tagDisplayMap
+        Palette               = $_colorPalette
+        ColorAssignment       = $_tagColorAssignment
+        StyleMap              = $_tagStyleMap
+        RouteMap              = $_tagRouteMap
+        NeverPrimaryWithPeers = Get-LoaNeverPrimaryWithPeersTags
     }
 }
 
-Export-ModuleMember -Function Get-LoaTagDisplay
+function Get-LoaNeverPrimaryWithPeersTags {
+    <#
+    .SYNOPSIS
+        Tags that can only ever hold a row's PRIMARY (winning) slot when they are that
+        row's ONLY tag -- i.e. any co-fired finding outranks them by construction.
+    .DESCRIPTION
+        Membership rule (structural, not a taste call): a tag qualifies when the
+        Recommendation that carries it is emitted at a rec Priority STRICTLY GREATER
+        than every rec Priority any other scenario can emit. The primary category is
+        the category of the LOWEST-Priority fired rec (ScenarioEngine's
+        Get-PrimaryCategory / OutputWriter's Get-WinningRecommendation), so such a tag
+        loses the primary slot to ANY peer -- it can never be primary unless it fires
+        alone. That is a proof, not an observation, and it is enforced mechanically:
+        tests/TagDisplay.Tests.ps1 re-derives this set straight from scenarios\*.ps1
+        (rec .Priority literals paired with their .Tag) and fails if a future scenario
+        introduces another such tag without listing it here.
+
+        Today the set has exactly one member. 030-NeverSignedIn.ps1 emits
+        ONBOARDING_WATCH at Priority 9999 (deliberately parked far above the 270-285
+        informational band so a savings-0 onboarding review can never outrank a
+        co-fired money finding -- see that file's own comment) while sitting at
+        FILE position 030, so OutputWriter emits its tag FIRST in 'All Tags' while a
+        later, lower-Priority scenario owns the row's actual primary category. Every
+        other rec-level Priority override in the catalogue was checked and is safe:
+        030's SHARED_MBX_CANDIDATE (42) and 040's sub-tags (38/39/42/45) cannot be
+        followed by a lower-Priority peer (030 requires no sign-in record, 040
+        requires IsDormant which needs one -- mutually exclusive; and within 040 the
+        STALE_SIGNIN branch implies $clearlyActive, which suppresses the card), and
+        260's BIZ_PURVIEW_* (261) always trails its own unconditional base rec (260).
+    .OUTPUTS
+        [string[]] -- tag names, uppercase, matching the CSV 'All Tags' spelling.
+    #>
+    [CmdletBinding()]
+    param()
+    return @('ONBOARDING_WATCH')
+}
+
+function Get-LoaPrimaryTag {
+    <#
+    .SYNOPSIS
+        SINGLE SOURCE OF TRUTH for deriving a CSV row's primary (winning) tag from its
+        raw 'All Tags' cell. Consumed by modules/ExcelWriter.psm1's Assessments pivot
+        and M365-Heatmap.ps1's tile-savings gate (its inline JS twin mirrors this in
+        routeOf(), fed by the same injected data -- see that file).
+    .DESCRIPTION
+        'All Tags' lists a user's fired tags in EMISSION order (scenario file order),
+        which is a proxy for Priority order -- the primary category is the lowest-rec-
+        Priority finding. The proxy is exact except for tags emitted at a Priority above
+        every peer's (Get-LoaNeverPrimaryWithPeersTags): those appear first while a
+        later tag genuinely owns the primary slot. Taking 'All Tags'[0] verbatim then
+        classified the row under a tag that is provably NOT its primary -- and because
+        those tags route 'info', a route gate keyed on the result blanked real, EARNED
+        savings that belonged to the row's actual primary finding (cubic PR #114 P1;
+        reproduced end-to-end: a 30-59-day-old never-signed-in account holding a suite
+        plus a suite-covered standalone yields 'ONBOARDING_WATCH; DUPLICATE', primary
+        category 'Duplicate Coverage', EUR 271.80 earned -- and hidden).
+
+        Deliberately NOT keyed on the 'Savings Breakdown' column (the reviewer's
+        suggested fix, "use the actual earning tag"): that answers "did ANY tag on this
+        row earn money", not "did the row's PRIMARY finding earn it". Applying it would
+        credit 'STALE_SIGNIN; INACTIVE_ADDON' (breakdown INACTIVE_ADDON=27.72) to the
+        Stale Sign-In category -- precisely the defect PR #114 exists to remove. Only a
+        Priority-derived signal separates the two cases, so that is what this uses; it
+        reads nothing but 'All Tags', so a legacy CSV predating 'Savings Breakdown'
+        behaves identically.
+    .PARAMETER AllTags
+        The raw 'All Tags' cell value (semicolon-separated, emission order). Empty,
+        whitespace-only, $null and single-tag values are all safe.
+    .OUTPUTS
+        [string] -- the primary tag, or '' when the row carries no usable tag. Never $null.
+    #>
+    [CmdletBinding()]
+    param([Parameter()][AllowNull()][AllowEmptyString()][string]$AllTags)
+
+    # Filtered split (drops empty/whitespace-only segments -- a stray leading ';' left a
+    # blank first segment that fell through to callers' fail-open 'savings' default even
+    # though a real tag followed it) then trimmed.
+    $tags = @("$AllTags" -split '\s*;\s*' | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    if ($tags.Count -eq 0) { return '' }
+
+    # Skip provably-non-primary leading tags -- but ONLY while a peer remains. A row whose
+    # ONLY tag is one of them genuinely IS primary (a lone ONBOARDING_WATCH row is an
+    # Onboarding Watch row), so the fallback below returns it rather than ''.
+    $neverPrimary = @(Get-LoaNeverPrimaryWithPeersTags)
+    foreach ($t in $tags) {
+        if ($neverPrimary -notcontains $t) { return $t }
+    }
+    return $tags[0]
+}
+
+Export-ModuleMember -Function Get-LoaTagDisplay, Get-LoaNeverPrimaryWithPeersTags, Get-LoaPrimaryTag

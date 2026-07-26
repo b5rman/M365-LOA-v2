@@ -22,7 +22,10 @@ if (-not (Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue)) {
 # scope, NOT -Force [would reset another module's script-scope state], NOT -Global
 # [would leak into the caller's session]) -- brings in Get-LoaTagDisplay's RouteMap,
 # used by the Assessments pivot below to blank money for non-savings-route categories.
-if (-not (Get-Command Get-LoaTagDisplay -ErrorAction SilentlyContinue)) {
+# Guard keys on Get-LoaPrimaryTag, not Get-LoaTagDisplay: an older TagDisplay already
+# loaded in the caller's session would satisfy a Get-LoaTagDisplay probe while lacking
+# the primary-tag helper the pivot below calls (CommandNotFound at Stage 6).
+if (-not (Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue)) {
     Import-Module "$PSScriptRoot\TagDisplay.psm1"
 }
 
@@ -454,41 +457,29 @@ function Export-LicenseOptimizationXlsx {
                 # would raise under this module's Set-StrictMode -Version Latest.
                 $allTagsProp = $row.PSObject.Properties['All Tags']
                 $rawAllTags = if ($allTagsProp) { "$($allTagsProp.Value)" } else { '' }
-                # KEEP-IN-SYNC with M365-Heatmap.ps1's tile first-tag derivation (~:758) -- both
-                # copies must split/filter/trim a row's 'All Tags' value IDENTICALLY, or the
-                # XLSX pivot and the heatmap tile grid can classify the same row's money
-                # differently (Fix wave 2 finding). Filtered split (drops empty/whitespace-only
-                # segments -- a plain ';' split left a leading stray ';' as a blank first
-                # segment, which fell through to the fail-open default below even though a real
-                # tag followed it) then trimmed. Deliberately a string-interpolation wrap
-                # ("$(...)".Trim()), NOT a [string](...) cast: casting an EMPTY filtered
-                # pipeline (every segment dropped by Where-Object, e.g. a blank/whitespace-only
-                # raw value) to [string] yields a genuine PowerShell $null under this module's
-                # Set-StrictMode -Version Latest -- not an empty string -- and chaining .Trim()
-                # directly onto that throws (verified live). String interpolation always yields
-                # a real string, so .Trim() on it is always safe. Guarded by this file's own
-                # 'first-tag derivation KEEP-IN-SYNC' drift-guard test.
-                $firstTag = "$($rawAllTags -split '\s*;\s*' | Where-Object { $_ } | Select-Object -First 1)".Trim()
+                # Primary-tag derivation lives in modules/TagDisplay.psm1's Get-LoaPrimaryTag --
+                # the SINGLE implementation shared with M365-Heatmap.ps1's tile-savings gate
+                # (~:758). This was previously a hand-maintained KEEP-IN-SYNC copy in both
+                # files; the shared helper removes the duplication class outright, so the two
+                # customer-facing surfaces cannot classify the same row's money differently.
+                #
+                # It also closes the FIX 3 hole this comment used to merely document (cubic
+                # PR #114 P1): 'All Tags'[0] is only a PROXY for the primary (winning) tag, and
+                # 030-NeverSignedIn's ONBOARDING_WATCH -- emitted at Priority 9999 from file
+                # position 030, with no deference in 15 savings-booking scenarios -- appears
+                # FIRST while a later, lower-Priority finding owns the row's real primary
+                # category. Classifying on it applied ONBOARDING_WATCH's own 'info' route and
+                # BLANKED savings the row genuinely earned (reproduced end-to-end through the
+                # real scenario chain: 'ONBOARDING_WATCH; DUPLICATE', primary category
+                # 'Duplicate Coverage', EUR 271.80 hidden). Get-LoaPrimaryTag skips tags that
+                # provably cannot be primary alongside a peer; see its docstring for why the
+                # 'Savings Breakdown' column is deliberately NOT the signal used here.
+                $firstTag = Get-LoaPrimaryTag -AllTags $rawAllTags
                 # A tag absent from RouteMap (never expected once TagDisplay.Tests.ps1's
                 # lockstep guard is honored, but not this module's contract to enforce), or a
-                # missing/empty first tag, defaults to 'savings' -- fail-open FOR THAT CASE,
+                # missing/empty primary tag, defaults to 'savings' -- fail-open FOR THAT CASE,
                 # since a false positive there would wrongly hide a real, earned savings figure
                 # from the customer.
-                #
-                # NOT a blanket guarantee, though (FIX 3, whole-branch review): $firstTag is a
-                # proxy for the PRIMARY (winning) tag -- it holds on current data because
-                # OutputWriter.psm1 emits tags in scenario-priority order and the primary
-                # category is the lowest-Priority fired scenario, EXCEPT 030-NeverSignedIn's
-                # ONBOARDING_WATCH, which is emitted at Priority 9999 while sitting at file
-                # position 030 -- it can appear FIRST in 'All Tags' without ever being the
-                # primary category, and 15 savings-booking scenarios (070/230/240/210/100/125/
-                # 135/150/160/175/215/232/025/026/080) carry no ONBOARDING_WATCH deference. When
-                # that happens this classifies the row under ONBOARDING_WATCH's own 'info' route
-                # and blanks a savings figure that genuinely belongs to a different, co-fired
-                # tag -- money hidden, not shown. Column 98 'Savings Breakdown'
-                # (OutputWriter.psm1) is the precise per-tag signal that would close this gap;
-                # not changed here -- comment only. Mirrors the identical note in
-                # M365-Heatmap.ps1 (~:735-742) -- keep both honest in substance.
                 $rowRoute = if ($firstTag -and $_routeMap.ContainsKey($firstTag)) { $_routeMap[$firstTag] } else { 'savings' }
                 if ($rowRoute -eq 'savings' -or $firstTag -eq 'COPILOT_WATCHLIST') {
                     $sumSavings += ConvertTo-LoaDecimal $row.'Estimated Annual Savings (EUR)'

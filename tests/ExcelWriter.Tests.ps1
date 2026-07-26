@@ -706,42 +706,168 @@ Describe 'Savings Breakdown column excluded from the customer workbook (FIX 1, w
     }
 }
 
-Describe 'First-tag derivation KEEP-IN-SYNC drift-guard (Fix wave 2)' {
+Describe 'Primary-tag derivation is a SHARED helper, not a KEEP-IN-SYNC copy (cubic PR #114 P1)' {
     <#
-    modules/ExcelWriter.psm1's Assessments-pivot first-tag read (~:434-456) and
-    M365-Heatmap.ps1's tile first-tag read (~:757-771) are a documented KEEP-IN-SYNC pair --
-    both must split/filter/trim a row's 'All Tags' value IDENTICALLY (drop empty/whitespace-only
-    segments, then trim the winning segment), or the XLSX pivot and the heatmap tile grid can
-    classify the SAME row's money differently. Both copies were deliberately written to share
-    the same local variable name ($rawAllTags) feeding an identical
-    "$($rawAllTags -split '\s*;\s*' | Where-Object { $_ } | Select-Object -First 1)".Trim()
-    expression, so this extracts that literal `$firstTag = ...` statement from both files'
-    sources (regex-anchored on the shared $rawAllTags name, tolerant of each site's own
-    indentation and CRLF line endings) and asserts the extracted text is identical after
-    whitespace normalization -- a future edit to only one copy fails this test instead of
-    silently drifting.
+    modules/ExcelWriter.psm1's Assessments-pivot gate and M365-Heatmap.ps1's tile-savings
+    gate used to carry hand-maintained copies of the same split/filter/trim expression,
+    guarded by a "the two literals must be textually identical" test. That guard was only
+    ever as good as the copies staying in one shape (they had already drifted twice -- once
+    on .Trim(), once on the empty-segment filter), and it could not police the third surface
+    (the inline JS twin in showTileModal()).
+
+    Both PowerShell surfaces now call TagDisplay's Get-LoaPrimaryTag, so the duplication
+    class is gone by construction. These assertions are the stronger replacement: each file
+    must CALL the shared helper, and neither may re-inline its own derivation. Source-presence
+    guards, matching this suite's house convention (no JS harness).
     #>
     BeforeAll {
-        function script:Get-FirstTagDerivationLine {
-            param([string]$Text)
-            $m = [regex]::Match($Text, '(?m)^[ \t]*\$firstTag\s*=\s*"\$\(\$rawAllTags.*?\)"\.Trim\(\)[ \t]*\r?$')
-            if (-not $m.Success) { return $null }
-            return ($m.Value.Trim() -replace '\s+', ' ')
-        }
         $script:excelWriterText = Get-Content -Raw "$PSScriptRoot\..\modules\ExcelWriter.psm1"
         $script:heatmapText     = Get-Content -Raw "$PSScriptRoot\..\M365-Heatmap.ps1"
+        # A re-inlined derivation would split 'All Tags' locally instead of delegating.
+        $script:inlineDerivationRx = '(?m)^[ \t]*\$firstTag\s*=\s*"\$\(\$rawAllTags\s*-split'
     }
 
-    It 'The $firstTag derivation is extractable from both ExcelWriter.psm1 and M365-Heatmap.ps1' {
-        $a = Get-FirstTagDerivationLine -Text $script:excelWriterText
-        $b = Get-FirstTagDerivationLine -Text $script:heatmapText
-        $a | Should -Not -BeNullOrEmpty -Because 'the $firstTag derivation must be present (and shaped as documented) in modules/ExcelWriter.psm1'
-        $b | Should -Not -BeNullOrEmpty -Because 'the $firstTag derivation must be present (and shaped as documented) in M365-Heatmap.ps1'
+    It 'modules/ExcelWriter.psm1 derives the primary tag via the shared Get-LoaPrimaryTag helper' {
+        $script:excelWriterText | Should -Match '\$firstTag\s*=\s*Get-LoaPrimaryTag\s+-AllTags\s+\$rawAllTags'
     }
 
-    It 'The $firstTag derivation (whitespace-normalized) is identical between ExcelWriter.psm1 and M365-Heatmap.ps1' {
-        $a = Get-FirstTagDerivationLine -Text $script:excelWriterText
-        $b = Get-FirstTagDerivationLine -Text $script:heatmapText
-        $a | Should -BeExactly $b -Because 'the two customer-facing surfaces (XLSX pivot and heatmap tile grid) must classify a row''s first tag identically -- this is a documented KEEP-IN-SYNC copy and has drifted'
+    It 'M365-Heatmap.ps1 derives the primary tag via the shared Get-LoaPrimaryTag helper' {
+        $script:heatmapText | Should -Match '\$firstTag\s*=\s*Get-LoaPrimaryTag\s+-AllTags\s+\$rawAllTags'
+    }
+
+    It 'Neither file re-inlines its own first-tag split (the drift class the shared helper removes)' {
+        $script:excelWriterText | Should -Not -Match $script:inlineDerivationRx
+        $script:heatmapText     | Should -Not -Match $script:inlineDerivationRx
+    }
+
+    It 'ExcelWriter.psm1 conditionally imports TagDisplay keyed on the helper it actually calls' {
+        # Keying the guard on Get-LoaTagDisplay would be satisfied by an older TagDisplay
+        # already in the caller's session, leaving Get-LoaPrimaryTag undefined at Stage 6.
+        $script:excelWriterText | Should -Match 'Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue'
+    }
+
+    It 'The heatmap JS twin mirrors the skip from the same injected never-primary set' {
+        # showTileModal()'s routeOf() cannot call PowerShell, so it consumes the same set via
+        # TAG_NEVER_PRIMARY_WITH_PEERS -- injected from TagDisplay's NeverPrimaryWithPeers.
+        $script:heatmapText | Should -Match 'const TAG_NEVER_PRIMARY_WITH_PEERS\s*='
+        $script:heatmapText | Should -Match '\$jsNeverPrimaryTags\s*=\s*To-JsonString\s+@\(\$_td\.NeverPrimaryWithPeers\)'
+        $script:heatmapText | Should -Match 'NEVER_PRIMARY_UC\.indexOf\(t\)\s*===\s*-1'
+    }
+}
+
+Describe 'Assessments pivot credits savings the row''s PRIMARY finding earned (cubic PR #114 P1)' -Skip:(-not $script:hasImportExcel) {
+    <#
+    'All Tags'[0] is only a PROXY for the primary (winning) tag. 030-NeverSignedIn emits
+    ONBOARDING_WATCH at Priority 9999 from FILE position 030, so it leads 'All Tags' while a
+    later, lower-Priority finding owns the row's actual primary category -- and 15
+    savings-booking scenarios (070/230/240/210/100/125/135/150/160/175/215/232/025/026/080)
+    carry no ONBOARDING_WATCH deference. Gating on the leading tag applied ONBOARDING_WATCH's
+    'info' route and BLANKED real, earned savings.
+
+    Reachability was proven end-to-end through the real scenario chain before this test was
+    written: a 33-day-old never-signed-in account holding SPE_E3 + UNIVERSAL_PRINT (a
+    suite-covered standalone) fires ONBOARDING_WATCH (9999) then DUPLICATE (70), yielding
+    All Tags 'ONBOARDING_WATCH; DUPLICATE', Assessment Category 'Duplicate Coverage',
+    Savings EUR 271.80 -- which the pivot blanked.
+    #>
+    BeforeAll {
+        function Get-PivotSavingsCell {
+            param($Worksheet, [string]$Category)
+            $headerColIdx = 1..$Worksheet.Dimension.End.Column | Where-Object { $Worksheet.Cells[1, $_].Text -eq 'Estimated Annual Savings (EUR)' }
+            $catColIdx    = 1..$Worksheet.Dimension.End.Column | Where-Object { $Worksheet.Cells[1, $_].Text -eq 'Assessment Category' }
+            $rowIdx = 2..$Worksheet.Dimension.End.Row | Where-Object { $Worksheet.Cells[$_, $catColIdx].Text -eq $Category }
+            if (-not $rowIdx) { return $null }
+            $range = $Worksheet.Cells[$rowIdx, $headerColIdx]
+            # Plain wrapper, never the raw EPPlus ExcelRange -- see the sibling Describe's note
+            # (a blank cell's range reports Count=0 and reads as "empty" to Pester).
+            return [PSCustomObject]@{ Value = $range.Value; Text = $range.Text }
+        }
+
+        # REQUIREMENT 1 -- primary finding earns the money: must contribute.
+        $ctxOnb = New-MinimalUserContext -UPN 'newhire@contoso.com' -AnnualCost 703.80 -MonthlyCost 58.65
+        $recWatch = [Recommendation]::new()
+        $recWatch.Tag = 'ONBOARDING_WATCH'; $recWatch.Category = 'Onboarding Watch'
+        $recWatch.Text = 'Account was created 33 days ago and has not signed in yet.'
+        $recWatch.Savings = 0; $recWatch.Tier = 2; $recWatch.Priority = 9999; $recWatch.Confidence = 'Review'
+        $recDup = [Recommendation]::new()
+        $recDup.Tag = 'DUPLICATE'; $recDup.Category = 'Duplicate Coverage'
+        $recDup.Text = 'Standalone Universal Print is already included in Microsoft 365 E3.'
+        $recDup.Savings = 271.80; $recDup.Tier = 2; $recDup.Priority = 70; $recDup.Confidence = 'High'
+        # Emission order is scenario file order: 030 before 070.
+        $onbRow = Build-UserRow -Context $ctxOnb -Recommendations @($recWatch, $recDup) -PrimaryCategory 'Duplicate Coverage' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        # REQUIREMENT 2 -- primary books nothing, money is a co-fired finding's: must stay blank.
+        # This is exactly what "use the earning tag from Savings Breakdown" would have broken.
+        $ctxSt = New-MinimalUserContext -UPN 'stale2@contoso.com' -AnnualCost 900.00 -MonthlyCost 75.00
+        $recSt = [Recommendation]::new()
+        $recSt.Tag = 'STALE_SIGNIN'; $recSt.Category = 'Stale Sign-In'
+        $recSt.Text = 'No interactive sign-in, however workload activity was detected.'
+        $recSt.Savings = 0; $recSt.Tier = 2; $recSt.Priority = 45; $recSt.Confidence = 'Review'
+        $recAddon = [Recommendation]::new()
+        $recAddon.Tag = 'INACTIVE_ADDON'; $recAddon.Category = 'Shelfware'
+        $recAddon.Text = 'Audio Conferencing add-on shows no dial-in activity.'
+        $recAddon.Savings = 27.72; $recAddon.Tier = 2; $recAddon.Priority = 95; $recAddon.Confidence = 'Medium'
+        $staleRow = Build-UserRow -Context $ctxSt -Recommendations @($recSt, $recAddon) -PrimaryCategory 'Stale Sign-In' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        # Control -- a lone ONBOARDING_WATCH row is genuinely an Onboarding Watch row.
+        $ctxLone = New-MinimalUserContext -UPN 'lonewatch@contoso.com' -AnnualCost 400.00 -MonthlyCost 33.33
+        $recLone = [Recommendation]::new()
+        $recLone.Tag = 'ONBOARDING_WATCH'; $recLone.Category = 'Onboarding Watch'
+        $recLone.Text = 'Account was created 41 days ago and has not signed in yet.'
+        $recLone.Savings = 0; $recLone.Tier = 2; $recLone.Priority = 9999; $recLone.Confidence = 'Review'
+        $loneRow = Build-UserRow -Context $ctxLone -Recommendations @($recLone) -PrimaryCategory 'Onboarding Watch' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 2003.80; 'Pct of Spend' = '' }
+        )
+        $outFolder = Join-Path $TestDrive 'xlsx-primary-tag'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $script:xlPrimary = Export-LicenseOptimizationXlsx -UserRows @($onbRow, $staleRow, $loneRow) -SummaryRows $summaryRows -OutputFolder $outFolder -Timestamp '20260726_000000'
+
+        # REQUIREMENT 3 -- a legacy CSV predating column 98 'Savings Breakdown'.
+        $legacyOnb   = $onbRow.PSObject.Copy();   $legacyOnb.PSObject.Properties.Remove('Savings Breakdown')
+        $legacyStale = $staleRow.PSObject.Copy(); $legacyStale.PSObject.Properties.Remove('Savings Breakdown')
+        $legacyFolder = Join-Path $TestDrive 'xlsx-primary-tag-legacy'
+        New-Item -Path $legacyFolder -ItemType Directory -Force | Out-Null
+        $script:xlLegacy = Export-LicenseOptimizationXlsx -UserRows @($legacyOnb, $legacyStale) -SummaryRows $summaryRows -OutputFolder $legacyFolder -Timestamp '20260726_000001'
+    }
+
+    It 'REQUIREMENT 1: credits EUR 271.80 to Duplicate Coverage when ONBOARDING_WATCH merely leads All Tags' {
+        $pkg = Open-ExcelPackage -Path $script:xlPrimary
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-PivotSavingsCell -Worksheet $ws -Category 'Duplicate Coverage'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Duplicate Coverage pivot row must exist'
+        [double]$cell.Value | Should -Be 271.80 -Because 'DUPLICATE (Priority 70) is the row''s primary finding and genuinely earned this money'
+        $pkg.Dispose()
+    }
+
+    It 'REQUIREMENT 2: still blanks Stale Sign-In whose money comes only from a co-fired INACTIVE_ADDON' {
+        $pkg = Open-ExcelPackage -Path $script:xlPrimary
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-PivotSavingsCell -Worksheet $ws -Category 'Stale Sign-In'
+        $cell | Should -Not -BeNullOrEmpty -Because 'the Stale Sign-In pivot row must exist'
+        $cell.Value | Should -BeNullOrEmpty -Because 'STALE_SIGNIN (45) outranks INACTIVE_ADDON (95), so this row''s primary books nothing -- crediting the earning tag here is the defect PR #114 removes'
+        $cell.Text  | Should -BeNullOrEmpty -Because 'a blank cell must render as blank, not a coerced 0,00'
+        $pkg.Dispose()
+    }
+
+    It 'A lone ONBOARDING_WATCH row still classifies under its own info route (blank, not a false figure)' {
+        $pkg = Open-ExcelPackage -Path $script:xlPrimary
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $cell = Get-PivotSavingsCell -Worksheet $ws -Category 'Onboarding Watch'
+        $cell | Should -Not -BeNullOrEmpty
+        $cell.Value | Should -BeNullOrEmpty
+        $pkg.Dispose()
+    }
+
+    It 'REQUIREMENT 3: a legacy CSV with no ''Savings Breakdown'' column behaves identically' {
+        # The fix reads only 'All Tags', so a pre-column-98 report gets the same answers.
+        $pkg = Open-ExcelPackage -Path $script:xlLegacy
+        $ws = $pkg.Workbook.Worksheets['Assessments']
+        $dup   = Get-PivotSavingsCell -Worksheet $ws -Category 'Duplicate Coverage'
+        $stale = Get-PivotSavingsCell -Worksheet $ws -Category 'Stale Sign-In'
+        [double]$dup.Value  | Should -Be 271.80
+        $stale.Value        | Should -BeNullOrEmpty
+        $pkg.Dispose()
     }
 }
