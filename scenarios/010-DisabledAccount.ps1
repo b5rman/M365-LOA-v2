@@ -155,7 +155,16 @@
         # the ExoDataPopulated depth check -- nor, until now, the per-user one. Without it the
         # fall-through branch below asserts "no litigation hold detected" for accounts EXO
         # never looked at (75 of 77 cards on the run that surfaced this).
-        if (-not (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx)) {
+        # ...unless we now know WHY it was absent. The recipient sweep (SkuInventory [7b/12])
+        # distinguishes "Exchange Online has no mailbox for this account" from "we never
+        # looked". For the former, removing the licence endangers no mailbox -- it lives in
+        # the customer's own Exchange server, outside this licence's authority -- so the
+        # hedge below is a pointless errand rather than a safety net, and the card is better
+        # SHORTER. Positive-form predicate so any context predating the sweep ('Unknown', or
+        # the field absent) keeps the hedge. The cross-premises archive is the one genuine
+        # exception: it IS licensed and cloud-resident, so those accounts keep the hedge.
+        $noCloudMailbox = ($ctx.MailboxLocation -in @('OnPremises', 'None')) -and -not $ctx.HasCrossPremisesArchive
+        if (-not (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -and -not $noCloudMailbox) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
             $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so litigation hold status could not be checked. Review whether active holds exist before removing the license to avoid data loss.$dataBackupNote"
@@ -285,7 +294,18 @@
 
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT'
-            $rec.Text       = "Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed to reduce costs.$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$dataBackupNote"
+            # Three states, not two. "No litigation hold detected" is only honest when a
+            # mailbox was actually inspected; when Exchange Online holds no mailbox for this
+            # account there is nothing for a hold to attach to, and saying so is both shorter
+            # and more useful than either the false claim or a hedge. Wording stays
+            # location-neutral -- the classifier cannot prove on-premises hosting (MailUser is
+            # also a cloud-native / cross-tenant-migration recipient type).
+            $daHoldLead = if ($noCloudMailbox) {
+                "Account sign-in is blocked. There is no Exchange Online mailbox for this account, so removing the license does not affect a mailbox."
+            } else {
+                "Account sign-in is blocked, no litigation hold detected."
+            }
+            $rec.Text       = "$daHoldLead Review whether the license can be removed to reduce costs.$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$dataBackupNote"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1

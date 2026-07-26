@@ -616,7 +616,37 @@ App registration\
 
 ## Version
 
-Current: **v0.9.87**
+Current: **v0.9.88**
+
+### v0.9.88 -- Hybrid tenants: the hold question is answered instead of asked
+
+The last step of the v0.9.86/87 pair. Those two stopped the report claiming a litigation-hold
+check it had not made on tenants whose mailboxes live on their own Exchange server. They
+replaced a false claim with an honest one -- "could not be verified, check before acting".
+
+Honest, but still an errand nobody can run. **Removing a Microsoft 365 licence does not
+delete or endanger a mailbox hosted on your own Exchange server.** That mailbox lives in
+your database, the licence has no authority over it, and Microsoft's 30-day-grace-then-
+deletion clock is an Exchange *Online* rule. Nor can any cloud API read a hold on it. So for
+those accounts the sentence was noise sitting on top of the advice that actually mattered.
+
+- **The audit now establishes where each mailbox lives.** A second, cheap Exchange Online
+  sweep sees the accounts the mailbox sweep cannot: in a hybrid tenant, directory sync
+  represents an on-premises mailbox in Exchange Online as a mail-enabled user. No new
+  permission and no re-consent -- the app already holds the recipient read it needs.
+- **The result is a shorter card, not a longer one.** Where there is no Exchange Online
+  mailbox, the hold line is dropped and the disabled-account assessment says plainly that
+  removing the licence does not affect a mailbox. The OneDrive data warning is untouched --
+  that content *is* cloud-hosted, *is* covered by the licence, and *does* get deleted.
+- **One exception, and it is the reason this is not a blanket rule.** An on-premises mailbox
+  can still have a cloud archive (Microsoft's "Exchange Online Archiving for Exchange
+  Server"). That archive is licensed, lives in Exchange Online, and can be under hold. Those
+  accounts keep a warning -- now naming the archive rather than the mailbox. The remediation
+  checklist follows the same distinction.
+- **A failed sweep is never read as "no mailbox".** If the sweep does not run, every account
+  stays unclassified and nothing is suppressed -- the report simply behaves as it did before.
+  The same applies to `-SkipEXO` runs.
+- **No change to any euro figure**, on any tenant. This is a claims-and-confidence change.
 
 ### v0.9.87 -- The remediation checklist stops claiming a hold check it did not make
 

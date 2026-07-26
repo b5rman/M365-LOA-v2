@@ -4574,6 +4574,66 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         $rec.Savings | Should -Be 104.40          # money is unchanged -- only the claim is
     }
 
+    It 'Drops the hold errand entirely once the mailbox is known to be outside Exchange Online' {
+        <#
+        The follow-up to the test above. #123 replaced a false claim ("no litigation hold
+        detected") with an honest hedge, but on a hybrid tenant the hedge is itself noise:
+        removing an M365 licence cannot delete or endanger a mailbox that lives in the
+        customer's own Exchange server, and no cloud API can read a hold on it. Once the
+        recipient sweep tells us there is no Exchange Online mailbox at all, the honest card
+        is the SHORTER one -- it neither claims a check it did not make, nor sends the admin
+        on an errand that cannot be completed and would not matter if it were.
+        #>
+        $ctx = [UserContext]::new()
+        $ctx.UPN = 'onprem@contoso.com'
+        $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
+        $ctx.IsLitigationHold = $false; $ctx.IsSharedMailbox = $false
+        $ctx.MailboxType = ''
+        $ctx.MailboxLocation = 'OnPremises'; $ctx.HasCrossPremisesArchive = $false
+        $ctx.SkuList = @('STANDARDPACK'); $ctx.AnnualCost = 104.40
+        $ctx.LicenseFriendly = 'Office 365 E1'
+        $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$ctx.EffectiveSkuSet.Add('EXCHANGE_S_STANDARD')
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario010) -Context $ctx -TenantContext $tenant
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        # Neither the false claim nor the pointless errand.
+        $rec.Text | Should -Not -BeLike '*no litigation hold detected*'
+        $rec.Text | Should -Not -BeLike '*litigation hold status could not be checked*'
+        $rec.Text | Should -BeLike '*no Exchange Online mailbox*'
+        # Location-neutral: MailUser is also a cloud-native / cross-tenant-migration type,
+        # so the card must not assert on-premises hosting.
+        $rec.Text | Should -Not -BeLike '*on-premises*'
+        $rec.Savings | Should -Be 104.40          # money unchanged
+        $rec.Tier | Should -Be 1
+    }
+
+    It 'KEEPS the hold caveat for an on-premises account that has a licensed cloud archive' {
+        # The exception that makes a blanket suppression unsafe: "Exchange Online Archiving
+        # for Exchange Server" puts a licensed, cloud-resident archive behind an on-premises
+        # primary mailbox, and hold state reaches it via directory sync.
+        $ctx = [UserContext]::new()
+        $ctx.UPN = 'onpremarchive@contoso.com'
+        $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
+        $ctx.IsLitigationHold = $false; $ctx.IsSharedMailbox = $false
+        $ctx.MailboxType = ''
+        $ctx.MailboxLocation = 'OnPremises'; $ctx.HasCrossPremisesArchive = $true
+        $ctx.SkuList = @('STANDARDPACK'); $ctx.AnnualCost = 104.40
+        $ctx.LicenseFriendly = 'Office 365 E1'
+        $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$ctx.EffectiveSkuSet.Add('EXCHANGE_S_STANDARD')
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario010) -Context $ctx -TenantContext $tenant
+        $rec = $results | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Not -BeLike '*no litigation hold detected*'
+        $rec.Savings | Should -Be 104.40
+    }
+
     It 'Fires INACTIVE_HOLD for disabled user on litigation hold with expensive SKU' {
         $ctx = [UserContext]::new()
         $ctx.UPN = 'holduser@contoso.com'

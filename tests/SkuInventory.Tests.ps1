@@ -320,3 +320,54 @@ Describe 'Review 2026-07 -- Cloud Licensing sub-fetch failures are never silent 
             Should -BeGreaterOrEqual 3
     }
 }
+
+# ============================================================
+# Hybrid on-premises detection -- the Get-EXORecipient sweep (source-shape assertions)
+# ============================================================
+# Same constraint as the CPC block above: Get-TenantSkuInventory is a large orchestrating
+# function over live Graph/EXO cmdlets and is not structured for isolated invocation, and
+# this file deliberately contains no Mock calls. These pin the SHAPE of the new sweep --
+# the parameters that make it correct and cheap, and the soft-fail contract that keeps a
+# failed sweep from ever being read as "this mailbox is on-premises".
+Describe 'Get-TenantSkuInventory recipient sweep (hybrid on-premises detection)' {
+    BeforeAll {
+        $script:skuInvSrc = Get-Content "$PSScriptRoot\..\modules\SkuInventory.psm1" -Raw
+        $startIdx = $script:skuInvSrc.IndexOf('_FetchRecipientTypes')
+        $endIdx   = $script:skuInvSrc.IndexOf('    return @{')
+        $script:rcptBlock = if ($startIdx -ge 0 -and $endIdx -gt $startIdx) {
+            $script:skuInvSrc.Substring($startIdx, $endIdx - $startIdx)
+        } else { $script:skuInvSrc }
+    }
+
+    It 'Sweeps every recipient rather than paging by hand' {
+        $script:rcptBlock | Should -Match 'Get-EXORecipient\s+-ResultSize\s+Unlimited'
+    }
+    It 'Requests the Archive property set, which is what makes the cross-premises archive detectable' {
+        # Get-EXORecipient's Minimum set carries RecipientTypeDetails; Archive carries
+        # ArchiveStatus/ArchiveGuid. Microsoft blesses ArchiveStatus specifically for the
+        # cross-premises case (primary on-premises, archive in Microsoft 365), and it is the
+        # gate that stops a blanket suppression hiding a live hold on a licensed archive.
+        $script:rcptBlock | Should -Match "-PropertySets\s+Minimum\s*,\s*Archive"
+    }
+    It 'Records the sweep outcome so a FAILED sweep is distinguishable from an empty one' {
+        # RC2 discipline. Without this flag, Get-MailboxLocation cannot tell "no recipient
+        # record exists" from "we never asked", and the second must never suppress.
+        $script:rcptBlock | Should -Match '\$recipientSweepLoaded\s*=\s*\$true'
+        $script:skuInvSrc | Should -Match '\$recipientSweepLoaded\s*=\s*\$false'
+    }
+    It 'Soft-fails like every sibling EXO stage instead of aborting the run' {
+        $script:rcptBlock | Should -Match 'Write-Log[^\r\n]*-Level ERROR'
+        $script:rcptBlock | Should -Match '\$null -ne \$SkippedWarnings'
+        $script:rcptBlock | Should -Match '\bbreak exoRcptRetry\b'
+    }
+    It 'Exposes both contract keys on the return hashtable' {
+        $script:skuInvSrc | Should -Match 'LkpRecipientType\s*=\s*\$lkpRecipientType'
+        $script:skuInvSrc | Should -Match 'RecipientSweepLoaded\s*=\s*\$recipientSweepLoaded'
+        $script:skuInvSrc | Should -Match 'LkpCrossPremisesArchive\s*=\s*\$lkpCrossPremisesArchive'
+    }
+    It 'Never reads a failed sweep as a successful one (the flag defaults to false)' {
+        # Declaration must initialise to $false, so any early return or thrown path leaves
+        # the run in the conservative state.
+        $script:skuInvSrc | Should -Match '\$recipientSweepLoaded\s*=\s*\$false\s*[\r\n]'
+    }
+}

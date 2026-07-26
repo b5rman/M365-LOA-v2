@@ -736,6 +736,85 @@ function Get-TenantSkuInventory {
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Mailbox types & Litigation Hold - skipped") }
     }
 
+    # -- [7b/12] EXO recipient sweep (hybrid on-premises mailbox detection) --
+    # Get-EXOMailbox above returns CLOUD mailboxes only, so on a hybrid tenant it is silent
+    # about the majority of the estate (69 of 1,057 paying users on the run that surfaced
+    # this). Directory sync represents an on-premises mailbox in Exchange Online as a
+    # MailUser, which Get-EXORecipient DOES return -- so this second, cheap sweep is what
+    # lets the assessment tell "this mailbox is elsewhere" from "we never looked".
+    #
+    # No new permission: the app already holds View-Only Recipients, and ExoCollection.psm1
+    # already calls Get-EXORecipient successfully in live runs. The bulk form is the change.
+    # PropertySets Minimum,Archive is deliberate and minimal: Minimum carries
+    # RecipientTypeDetails, Archive carries ArchiveStatus/ArchiveGuid -- the cross-premises
+    # archive signal that gates the hold suppression downstream (Helpers Get-HoldDisclosure).
+    $lkpRecipientType = @{}; $lkpCrossPremisesArchive = @{}
+    $recipientSweepLoaded = $false
+    if ($exoConnected) {
+        Write-Host "`n[7b/12] Fetching recipient types (EXO) ..." -ForegroundColor Cyan
+        Write-Log "[7b/12] Fetching recipient types (EXO)"
+        $script:_FetchRecipientTypes = {
+            $allRecipients = @(Get-EXORecipient -ResultSize Unlimited -PropertySets Minimum,Archive -ErrorAction Stop)
+            $archiveSeen = 0
+            for ($i = 0; $i -lt $allRecipients.Count; $i++) {
+                $rcp = $allRecipients[$i]
+                # Get-EXORecipient's Minimum set has no UserPrincipalName; the stable join key
+                # to the Graph-sourced user map is ExternalDirectoryObjectId (the Entra object
+                # id), resolved through the IdToUpn map SkuInventory already built.
+                $rcpId = if ($rcp.ExternalDirectoryObjectId) { $rcp.ExternalDirectoryObjectId.ToString() } else { $null }
+                if (-not $rcpId -or -not $idToUpn.ContainsKey($rcpId)) { $allRecipients[$i] = $null; continue }
+                $rcpUpnLower = $idToUpn[$rcpId].ToString().Trim().ToLower()
+                if ($rcp.RecipientTypeDetails) { $lkpRecipientType[$rcpUpnLower] = $rcp.RecipientTypeDetails.ToString() }
+                # 'Active' is the provisioned state Microsoft documents for a cloud archive on
+                # an on-premises primary mailbox. Only recorded when the account has NO cloud
+                # mailbox record -- for a normal cloud mailbox the archive is already covered
+                # by LkpArchiveStatus and this flag would be redundant noise.
+                if ($rcp.ArchiveStatus -and "$($rcp.ArchiveStatus)" -eq 'Active' -and -not $lkpMailboxType.ContainsKey($rcpUpnLower)) {
+                    $lkpCrossPremisesArchive[$rcpUpnLower] = $true
+                    $archiveSeen++
+                }
+                $allRecipients[$i] = $null
+            }
+            $allRecipients = $null; [System.GC]::Collect()
+            # INFO, not DEBUG: a 3,000-user tenant will not be run with -VerboseLog, and this
+            # line is the evidence that the Archive property set actually populates for a
+            # cross-premises MailUser -- doc-verified but not yet live-verified.
+            Write-Log "[7b/12] Recipient sweep: $($lkpRecipientType.Count) typed, $archiveSeen cross-premises archive(s)"
+        }
+
+        $exoRcptRetried = $false
+        :exoRcptRetry while ($true) {
+            try {
+                & $script:_FetchRecipientTypes
+                $recipientSweepLoaded = $true
+                Write-Host "  $($lkpRecipientType.Count) recipient(s) typed." -ForegroundColor Green
+                break exoRcptRetry
+            } catch {
+                if (-not $exoRcptRetried -and $_.Exception.Message -match '401|Unauthorized') {
+                    $exoRcptRetried = $true
+                    Write-Host "  EXO token expired - reconnecting ..." -ForegroundColor Yellow
+                    try {
+                        Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue
+                        if (-not $orgDomain) {
+                            $orgDomain = @((Get-MgOrganization).VerifiedDomains) | Where-Object { $_.IsInitial -eq $true } | Select-Object -First 1 -ExpandProperty Name
+                        }
+                        Connect-ExchangeOnline -AppId $ClientId -CertificateThumbprint $CertificateThumbprint -Organization $orgDomain -ShowBanner:$false
+                        continue exoRcptRetry
+                    } catch { Write-Log "EXO reconnect failed" -Level ERROR -ErrorRecord $_ }
+                }
+                # Soft-fail: $recipientSweepLoaded stays $false, so every user classifies as
+                # 'Unknown' and NOTHING is suppressed -- the run degrades to pre-sweep
+                # behaviour rather than silently reading a failure as "no mailbox exists".
+                Write-Log "Recipient type retrieval failed" -Level ERROR -ErrorRecord $_
+                Write-Warning "  Could not retrieve recipient types: $($_.Exception.Message)"
+                if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Recipient types (EXO) - $($_.Exception.Message)") }
+                break exoRcptRetry
+            }
+        }
+    } else {
+        Write-Host "`n[7b/12] Recipient types - skipped (EXO not connected)." -ForegroundColor DarkGray
+    }
+
     return @{
         SubscribedSkus        = $subscribedSkus
         SkuIdToPartNumber     = $skuIdToPartNumber
@@ -777,6 +856,9 @@ function Get-TenantSkuInventory {
         LkpCloudPcLastActive  = $lkpCloudPcLastActive
         LkpCloudPcDeviceName  = $lkpCloudPcDeviceName
         LkpMailboxType        = $lkpMailboxType
+        LkpRecipientType      = $lkpRecipientType
+        RecipientSweepLoaded  = $recipientSweepLoaded
+        LkpCrossPremisesArchive = $lkpCrossPremisesArchive
         LkpLitigationHold     = $lkpLitigationHold
         LkpMailboxPrimarySmtp = $lkpMailboxPrimarySmtp
         LkpSmtpToUpn          = $lkpSmtpToUpn

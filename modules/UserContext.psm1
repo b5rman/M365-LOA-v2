@@ -336,6 +336,22 @@ function Build-UserContext {
 
     # ── Mailbox type ──
     $ctx.MailboxType       = if ($SkuInventoryData.LkpMailboxType.ContainsKey($upn)) { $SkuInventoryData.LkpMailboxType[$upn] } else { "" }
+    # WHERE the mailbox lives (hybrid on-premises detection). Both contract keys are read
+    # defensively: a fixture or trimmed contract that predates the Get-EXORecipient sweep
+    # yields RecipientSweepLoaded=$false, so Get-MailboxLocation returns 'Unknown' and every
+    # existing consumer keeps its pre-sweep behaviour. Deliberately NOT fail-safe-to-'None':
+    # reading a missing sweep as "no mailbox exists" would suppress a genuine hold warning.
+    $recipientType = if ($SkuInventoryData.LkpRecipientType -and $SkuInventoryData.LkpRecipientType.ContainsKey($upn)) { $SkuInventoryData.LkpRecipientType[$upn] } else { "" }
+    # Graph-sourced contradiction guard. MailboxUsage and EmailActivity only ever have rows
+    # for EXCHANGE ONLINE mailboxes, so a positive reading here proves a cloud mailbox exists
+    # even if the recipient object says MailUser (a cross-tenant migration remnant, or a
+    # cloud-native mail user). Both fields are assigned above (:178, :225).
+    $cloudMailboxEvidence = ($ctx.MailboxSizeMB -gt 0) -or ($ctx.EmailTotal -gt 0)
+    $ctx.MailboxLocation   = Get-MailboxLocation -MailboxType $ctx.MailboxType -RecipientType $recipientType -SweepLoaded ([bool]$SkuInventoryData.RecipientSweepLoaded) -HasCloudMailboxEvidence $cloudMailboxEvidence
+    # An Exchange Online archive on an account with no Exchange Online primary mailbox: the
+    # one thing licence removal genuinely endangers for this population, so it gates the
+    # hold suppression in Get-HoldDisclosure rather than being suppressed with everything else.
+    $ctx.HasCrossPremisesArchive = [bool]($SkuInventoryData.LkpCrossPremisesArchive -and $SkuInventoryData.LkpCrossPremisesArchive.ContainsKey($upn))
     $ctx.IsSharedMailbox   = ($ctx.MailboxType -eq "SharedMailbox")
     $ctx.IsRoomOrEquipment = ($ctx.MailboxType -eq "RoomMailbox" -or $ctx.MailboxType -eq "EquipmentMailbox")
     $ctx.IsLitigationHold  = $SkuInventoryData.LkpLitigationHold.ContainsKey($upn)

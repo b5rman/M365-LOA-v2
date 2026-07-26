@@ -126,6 +126,19 @@ class UserContext {
 
     # â”€â”€ Mailbox properties â”€â”€
     [string]$MailboxType
+    # WHERE the mailbox lives: 'Cloud' | 'OnPremises' | 'None' | 'Unknown'. Stamped by
+    # UserContext.psm1 from SkuInventory's Get-EXORecipient sweep; see Helpers.psm1
+    # Get-MailboxLocation for the classification rules. Defaults to 'Unknown' -- NOT '' and
+    # never 'None' -- so a directly-constructed context (every fixture predating the sweep,
+    # and any -SkipEXO run) can never accidentally satisfy the on-premises hold suppression.
+    [string]$MailboxLocation = 'Unknown'
+    # An Exchange Online archive provisioned for an account whose PRIMARY mailbox is not in
+    # Exchange Online (Microsoft's "Exchange Online Archiving for Exchange Server" plan).
+    # That archive is licensed and cloud-resident, so it is the one thing licence removal
+    # genuinely endangers for an on-premises user -- it gates the hold suppression in
+    # Helpers.psm1 Get-HoldDisclosure. Distinct from HasArchiveMailbox, which comes from the
+    # Graph MailboxUsage report and has no row at all for these accounts.
+    [bool]$HasCrossPremisesArchive
     [object]$MailboxSizeMB
     [int]$MailboxItemCount
     [string]$MailboxHasArchive

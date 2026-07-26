@@ -610,3 +610,57 @@ Describe 'Build-UserContext -- forwarding target external/internal classificatio
         $ctx.ForwardingIsExternal | Should -BeFalse
     }
 }
+
+Describe 'Build-UserContext stamps MailboxLocation (hybrid on-premises detection)' {
+    <#
+    Wires the Get-EXORecipient sweep through to the per-user context so scenarios can tell a
+    genuinely-absent Exchange Online mailbox (on-premises, or none at all) from one the
+    audit simply failed to look at. See Helpers.psm1 Get-MailboxLocation for the
+    Learn-verified detection rules and the deliberate OnPremises/None distinction.
+    #>
+    It 'Stamps Cloud for a user with a mailbox record' {
+        $sku = New-MockSkuInventoryData
+        $sku.LkpMailboxType = @{ 'user@contoso.com' = 'UserMailbox' }
+        $sku.LkpRecipientType = @{ 'user@contoso.com' = 'UserMailbox' }
+        $sku.RecipientSweepLoaded = $true
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+            -SkuInventoryData $sku -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        $ctx.MailboxLocation | Should -Be 'Cloud'
+    }
+    It 'Stamps OnPremises for a mail-enabled user with no cloud mailbox' {
+        $sku = New-MockSkuInventoryData
+        $sku.LkpRecipientType = @{ 'user@contoso.com' = 'MailUser' }
+        $sku.RecipientSweepLoaded = $true
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+            -SkuInventoryData $sku -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        $ctx.MailboxLocation | Should -Be 'OnPremises'
+    }
+    It 'Stamps None for an account absent from a successful recipient sweep' {
+        $sku = New-MockSkuInventoryData
+        $sku.LkpRecipientType = @{}
+        $sku.RecipientSweepLoaded = $true
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+            -SkuInventoryData $sku -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        $ctx.MailboxLocation | Should -Be 'None'
+    }
+    It 'Stamps Unknown when the recipient sweep failed, so a failed sweep is never read as on-premises' {
+        $sku = New-MockSkuInventoryData
+        $sku.LkpRecipientType = @{}
+        $sku.RecipientSweepLoaded = $false
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+            -SkuInventoryData $sku -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        $ctx.MailboxLocation | Should -Be 'Unknown'
+    }
+    It 'Stamps Unknown when the contract keys are absent entirely (back-compat for pre-sweep fixtures)' {
+        # New-MockSkuInventoryData deliberately carries neither key -- every fixture that
+        # predates the sweep must keep behaving exactly as it did, i.e. never suppress.
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+            -SkuInventoryData (New-MockSkuInventoryData) -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        $ctx.MailboxLocation | Should -Be 'Unknown'
+    }
+}

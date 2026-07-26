@@ -149,12 +149,25 @@ function Build-RemediationPlan {
     # on mailbox-absence alone -- most rows legitimately have no mailbox (unlicensed accounts,
     # identity-only licences), and that would soften every package on every tenant, which
     # says nothing. Drift-guarded in tests/RemediationEngine.Tests.ps1.
-    $exoUnverifiedMarker = 'Exchange Online mailbox data is not available for this account'
+    # Third trigger (2026-07-26, the on-premises suppression): once the recipient sweep can
+    # prove a mailbox is not in Exchange Online, Get-HoldDisclosure stops emitting the first
+    # marker -- correctly, because licence removal cannot endanger a mailbox Microsoft 365
+    # does not host, so there is nothing left unchecked. But the ONE case that still matters
+    # keeps a disclosure with DIFFERENT wording: an on-premises primary mailbox with a
+    # licensed, cloud-resident Exchange Online archive, whose hold state is equally
+    # unreadable. Without the second marker that account's package would claim "already
+    # verified by the audit" -- a WORSE claim than before the suppression existed, for
+    # exactly the population that still needs the warning. Both literals are drift-guarded
+    # in tests/RemediationEngine.Tests.ps1.
+    $exoUnverifiedMarkers = @(
+        'Exchange Online mailbox data is not available for this account'
+        'its hold state cannot be read from Microsoft 365'
+    )
     $exoVerified = $true
     foreach ($r in $UserRows) {
         $recText = if ($r.PSObject.Properties['Assessment']) { "$($r.'Assessment')" }
                    elseif ($r.PSObject.Properties['Recommendation']) { "$($r.'Recommendation')" } else { '' }
-        if ($recText -and $recText.Contains($exoUnverifiedMarker)) {
+        if ($recText -and ($exoUnverifiedMarkers | Where-Object { $recText.Contains($_) })) {
             $exoVerified = $false
             break
         }

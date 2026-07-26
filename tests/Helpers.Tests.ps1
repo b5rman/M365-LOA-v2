@@ -3620,3 +3620,183 @@ Describe 'SKU capability data -- verified against the licensing matrix' {
         $script:skuData.planCapabilities.ENTERPRISEPACK.AIPPlan1 | Should -Not -BeTrue
     }
 }
+
+Describe 'Get-MailboxLocation (hybrid on-premises mailbox classifier)' {
+    <#
+    Three-state classifier behind the on-premises suppression. #123 made
+    Test-ExoDataVerified per-user aware, which correctly stopped 010/030/040 asserting
+    "no litigation hold detected" for mailboxes Exchange Online never looked at -- but on a
+    hybrid tenant that trades a false claim for a pointless errand: removing an M365 licence
+    cannot delete or endanger an ON-PREMISES mailbox (it lives in the customer's own
+    database, and Microsoft's 30-day-grace-then-permanent-deletion clock is an Exchange
+    ONLINE rule), and no cloud API can read an on-premises hold anyway.
+
+    Detection is Learn-verified: in a hybrid deployment, directory synchronisation
+    represents an on-premises mailbox in Exchange Online as a MailUser -- Microsoft's own
+    hybrid free/busy article ("creates mail-enabled users in Exchange Online") and the
+    on-premises-room-mailbox KB ("After directory synchronization occurs, the
+    recipientTypeDetails property of on-premises room mailboxes is set to MailUser"). The
+    Remote*Mailbox values are the mirror image -- what the ON-PREMISES organisation reports
+    for a mailbox that lives in the cloud -- so they are accepted here defensively but are
+    not the expected Exchange Online reading.
+
+    KNOWN AMBIGUITY, deliberately not resolved here: MailUser is also the type of a
+    genuinely EXTERNAL mail-enabled user (Exchange's recipient-types reference: "represents
+    a user outside the Exchange organization"). The classifier cannot separate the two from
+    RecipientTypeDetails alone. That is behaviourally safe for the suppression this feeds --
+    OnPremises and None both mean "no Exchange Online mailbox exists, so licence removal
+    endangers no mailbox", and both suppress identically. The two states are still kept
+    DISTINCT because prose that positively asserts "hosted on-premises" needs corroboration
+    the classifier does not have.
+    #>
+
+    It 'Classifies a user with a cloud mailbox record as Cloud' {
+        Get-MailboxLocation -MailboxType 'UserMailbox' -RecipientType 'UserMailbox' -SweepLoaded $true | Should -Be 'Cloud'
+    }
+    It 'Classifies a mail-enabled user with no cloud mailbox as OnPremises' {
+        Get-MailboxLocation -MailboxType '' -RecipientType 'MailUser' -SweepLoaded $true | Should -Be 'OnPremises'
+    }
+    It 'Classifies an account absent from the recipient sweep as None' {
+        Get-MailboxLocation -MailboxType '' -RecipientType '' -SweepLoaded $true | Should -Be 'None'
+    }
+    It 'Classifies as Unknown when the recipient sweep did not run, so a failed sweep is never read as on-premises' {
+        # RC2 discipline: unmeasured must stay distinguishable from measured-absent. Reading
+        # a failed sweep as OnPremises would silently suppress a genuine hold warning.
+        Get-MailboxLocation -MailboxType '' -RecipientType '' -SweepLoaded $false | Should -Be 'Unknown'
+    }
+    It 'Still classifies a swept cloud mailbox as Cloud even when the recipient sweep failed' {
+        # The mailbox record itself is proof of a cloud mailbox; it does not need the sweep.
+        Get-MailboxLocation -MailboxType 'UserMailbox' -RecipientType '' -SweepLoaded $false | Should -Be 'Cloud'
+    }
+    It 'Treats every cloud mailbox recipient type as Cloud even without a mailbox-sweep record' {
+        foreach ($t in 'UserMailbox', 'SharedMailbox', 'RoomMailbox', 'EquipmentMailbox') {
+            Get-MailboxLocation -MailboxType '' -RecipientType $t -SweepLoaded $true | Should -Be 'Cloud'
+        }
+    }
+    It 'Treats the Remote*Mailbox family as OnPremises' {
+        foreach ($t in 'RemoteUserMailbox', 'RemoteSharedMailbox', 'RemoteRoomMailbox', 'RemoteEquipmentMailbox') {
+            Get-MailboxLocation -MailboxType '' -RecipientType $t -SweepLoaded $true | Should -Be 'OnPremises'
+        }
+    }
+    It 'Treats a non-mailbox recipient type as None, not OnPremises' {
+        foreach ($t in 'MailContact', 'MailUniversalDistributionGroup', 'GroupMailbox', 'DynamicDistributionGroup') {
+            Get-MailboxLocation -MailboxType '' -RecipientType $t -SweepLoaded $true | Should -Be 'None'
+        }
+    }
+    It 'Is case-insensitive on recipient type' {
+        Get-MailboxLocation -MailboxType '' -RecipientType 'mailuser' -SweepLoaded $true | Should -Be 'OnPremises'
+    }
+    It 'Treats whitespace-only values as absent' {
+        Get-MailboxLocation -MailboxType '   ' -RecipientType '   ' -SweepLoaded $true | Should -Be 'None'
+    }
+    It 'Defaults to Unknown when SweepLoaded is omitted (back-compat for callers predating the sweep)' {
+        Get-MailboxLocation -MailboxType '' -RecipientType '' | Should -Be 'Unknown'
+    }
+
+    <#
+    The MailUser ambiguity above is not only about on-premises: Microsoft documents that a
+    CROSS-TENANT mailbox migration converts the SOURCE mailbox to a MailUser, and that
+    cloud-native mail users exist in tenants with no Exchange Server at all. Those cases are
+    still "no Exchange Online mailbox in THIS tenant", so suppression remains correct -- but
+    if Graph independently reports a real cloud mailbox for the account, the two signals
+    contradict each other and the safe reading is Cloud (keep the disclosure).
+    #>
+    It 'Prefers Cloud over OnPremises when Graph independently evidences a cloud mailbox' {
+        Get-MailboxLocation -MailboxType '' -RecipientType 'MailUser' -SweepLoaded $true -HasCloudMailboxEvidence $true | Should -Be 'Cloud'
+    }
+    It 'Is byte-identical when HasCloudMailboxEvidence is omitted' {
+        Get-MailboxLocation -MailboxType '' -RecipientType 'MailUser' -SweepLoaded $true | Should -Be 'OnPremises'
+    }
+    It 'Classifies the cloud-only mail-user variants as None, not OnPremises' {
+        # GuestMailUser (B2B) and SharedWithMailUser are cloud-native object types with no
+        # on-premises mailbox behind them; only the bare MailUser value is the hybrid marker.
+        foreach ($t in 'GuestMailUser', 'SharedWithMailUser') {
+            Get-MailboxLocation -MailboxType '' -RecipientType $t -SweepLoaded $true | Should -Be 'None'
+        }
+    }
+}
+
+Describe 'Get-HoldDisclosure suppresses the hold errand when no Exchange Online mailbox exists' {
+    <#
+    THE POINT OF THE WHOLE FEATURE. PR #123 stopped 010/030/040 asserting "no litigation hold
+    detected" for mailboxes Exchange Online never inspected -- correct, but on a hybrid tenant
+    it replaced a false claim with a pointless errand: removing an M365 licence cannot delete
+    or endanger an ON-PREMISES mailbox, and the admin cannot check a hold we cannot read.
+
+    THE EXCEPTION THAT MAKES A BLANKET SUPPRESSION UNSAFE (Learn-verified, and the reason the
+    approved plan's "no cloud API can read an on-prem hold" premise is only half right): an
+    on-premises primary mailbox CAN have an Exchange Online ARCHIVE -- the "Exchange Online
+    Archiving for Exchange Server" plan. That archive is licensed, cloud-resident, and its
+    hold state propagates from on-premises via directory sync. For those accounts the hold
+    question is genuinely live, so suppression must be gated on the archive being absent.
+
+    FAIL-SAFE BY CONSTRUCTION: the predicate is positive-form (MailboxLocation -in
+    OnPremises/None). Every fixture predating this field yields $null, which matches nothing,
+    so nothing is suppressed. 'Unknown' likewise never suppresses.
+    #>
+    It 'Stays silent for an on-premises mailbox with no cloud archive' {
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD')
+                     MailboxLocation = 'OnPremises'; HasCrossPremisesArchive = $false }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $result.Suffix | Should -Be ''
+        $result.Demote | Should -BeFalse
+    }
+    It 'Stays silent for an account with no mailbox anywhere' {
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD')
+                     MailboxLocation = 'None'; HasCrossPremisesArchive = $false }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $result.Suffix | Should -Be ''
+        $result.Demote | Should -BeFalse
+    }
+    It 'KEEPS the #123 caveat when the recipient sweep failed (Unknown must never suppress)' {
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD')
+                     MailboxLocation = 'Unknown' }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $result.Demote | Should -BeTrue
+        $result.Suffix | Should -BeLike '*could not be verified*'
+    }
+    It 'KEEPS the #123 caveat when MailboxLocation is absent entirely (every pre-sweep fixture)' {
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD') }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $result.Demote | Should -BeTrue
+        $result.Suffix | Should -BeLike '*could not be verified*'
+    }
+    It 'Warns about the CLOUD ARCHIVE instead of the mailbox when an on-premises account has one' {
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD')
+                     MailboxLocation = 'OnPremises'; HasCrossPremisesArchive = $true }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $result.Demote | Should -BeTrue
+        $result.Suffix | Should -BeLike '*archive*'
+        # It must not fall back to the mailbox-flavoured wording, which is wrong here.
+        $result.Suffix | Should -Not -BeLike '*mailbox data is not available*'
+    }
+    It 'Never states a deletion timeline for a cross-premises archive (no Learn source for one)' {
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD')
+                     MailboxLocation = 'OnPremises'; HasCrossPremisesArchive = $true }
+        (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix | Should -Not -BeLike '*30-day*'
+    }
+    It 'Still reports a CONFIRMED hold as confirmed even if MailboxLocation says on-premises' {
+        # Defence in depth. IsLitigationHold is only ever set from the Get-EXOMailbox sweep
+        # (UserContext.psm1), so true implies a cloud mailbox and this combination should be
+        # unreachable -- pin it so a future contract change cannot silently drop a real hold.
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ IsLitigationHold = $true; MailboxType = 'UserMailbox'; MailboxLocation = 'OnPremises' }
+        $result = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $result.Demote | Should -BeTrue
+        $result.Suffix | Should -BeLike '*CAUTION*litigation hold*'
+    }
+    It 'Does not claim on-premises hosting, which the classifier cannot prove' {
+        # MailUser is also the type of a cloud-native or cross-tenant-migration mail user, so
+        # customer-facing text must stay location-neutral.
+        $tenant = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $ctx    = @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD')
+                     MailboxLocation = 'OnPremises'; HasCrossPremisesArchive = $true }
+        (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix | Should -Not -BeLike '*on-premises*'
+    }
+}
