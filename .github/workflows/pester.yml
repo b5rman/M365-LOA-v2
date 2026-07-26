@@ -3,8 +3,11 @@ name: Pester Tests
 on:
   push:
     branches: [master]
+  # No base-branch filter: a stacked PR targets the branch below it in the stack, not
+  # master, so a `branches: [master]` filter here silently skips CI on every PR except
+  # the bottom one. That happened to the run-review bundle -- two of its three PRs sat
+  # green-looking with no test run at all until each retargeted to master at merge time.
   pull_request:
-    branches: [master]
 
 jobs:
   test:
