@@ -616,7 +616,30 @@ App registration\
 
 ## Version
 
-Current: **v0.9.86**
+Current: **v0.9.87**
+
+### v0.9.87 -- The remediation checklist stops claiming a hold check it did not make
+
+Companion to v0.9.86, for the other deliverable. Each action in the remediation plan lists
+what the audit already confirmed, so the person doing the work knows what they can skip.
+One of those lines said litigation hold was "already verified by the audit".
+
+- **When that was wrong.** The plan only downgraded that claim if Exchange Online had
+  returned *nothing at all*. On a tenant whose mailboxes are mostly on-premises it returns
+  plenty -- just not those mailboxes -- so the claim stood for accounts that were never
+  checked. On the run that surfaced this, that covered 70 of 77 disabled accounts.
+- **What changed.** The plan now also listens to the assessments themselves. If any account
+  in an action carries the "mailbox data is not available" note, that action's prerequisite
+  says the hold could not be verified and asks for a manual check. Deliberately keyed to what
+  the assessment already concluded rather than worked out a second time, so the two
+  deliverables cannot contradict each other.
+- **It does not fire on every tenant.** Plenty of accounts have no mailbox at all -- unlicensed
+  accounts, identity-only licences -- and treating that as unverified would soften every
+  action everywhere, which is the same as saying nothing.
+- **Wording no longer blames collection**, for the same reason as v0.9.86: on a hybrid tenant
+  the data *was* collected, just not for that mailbox.
+
+
 
 ### v0.9.86 -- Hold checks are reported per mailbox, so hybrid tenants stop reading as "checked and clear"
 
