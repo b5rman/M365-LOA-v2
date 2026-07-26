@@ -733,43 +733,23 @@ $tileData = @($tileDefs | ForEach-Object {
     $suppressedAmount = [decimal]0
     foreach ($m in $primaryMatched) {
         $rowSav = if ($m.'Estimated Annual Savings (EUR)') { Parse-Decimal $m.'Estimated Annual Savings (EUR)' } else { [decimal]0 }
-        # NOTE (fix wave 1, comment-only): 'All Tags'[0] is a proxy for the primary tag --
-        # it holds on current data (OutputWriter emits tags in scenario-priority order, and
-        # the primary category is the lowest-Priority fired scenario), but 030-NeverSignedIn's
-        # ONBOARDING_WATCH is emitted at Priority 9999 while sitting at file position 030, so
-        # it can appear FIRST in 'All Tags' without being the primary category -- and 32 of 66
-        # scenarios carry no ONBOARDING_WATCH deference. Column 98 'Savings Breakdown' (added
-        # earlier in this same PR) is the precise per-tag signal that would replace this proxy
-        # once audit CSVs carry it. Not changed here -- comment only.
-        # Fix wave 2 FIX 2: derive the first tag the same way :307 builds RawTags -- split on
-        # '\s*;\s*' and drop empty segments -- instead of a plain ';' split. A plain split left
-        # a leading empty/whitespace-only segment (e.g. an 'All Tags' value starting with a
-        # stray '; ') as firstTag='', which fell through to the 'savings' default and showed
-        # money that the JS side (which reads the already-filtered RawTags[0] built at :307)
-        # correctly suppressed -- the same PS-vs-JS divergence class as FIX 1, on the tag
-        # derivation instead of the map lookup.
-        # Deliberately NOT `$mTagArr = if (...) { @(...) } else { @() }` then `$mTagArr[0]`:
-        # under Set-StrictMode -Version 2 that idiom collapses a ONE-element array to a bare
-        # scalar across the if/else return (the same class of pitfall Helpers.psm1's
-        # Get-AvailableDataTokens `,[string[]]` comment warns about), and `.Count` on that
-        # scalar then throws PropertyNotFoundException -- verified live, every single-tag row
-        # crashed the tile loop. Piping straight to Select-Object -First 1 sidesteps it: the
-        # single-item-or-nothing result is cast straight to [string], never indexed as an array.
-        # Fix wave 2 PARITY FIX: this copy dropped modules/ExcelWriter.psm1's own .Trim() when
-        # the split-filter rewrite above (FIX 2) landed, so a value with leading whitespace
-        # before its first real tag (e.g. '  E5_CONSOLIDATION;OTHER') matched RouteMap in
-        # ExcelWriter.psm1 (still trimmed there) but not here -- the two customer-facing
-        # surfaces disagreed. Restored via a string-interpolation wrap ("$(...)".Trim()),
-        # deliberately NOT the [string](...) cast used just below: casting an EMPTY filtered
-        # pipeline (every segment dropped by Where-Object, e.g. a blank/whitespace-only raw
-        # value) to [string] yields a genuine PowerShell $null, not an empty string, and
-        # chaining .Trim() directly onto that throws "cannot call a method on a null-valued
-        # expression" (verified live) -- string interpolation always yields a real string, so
-        # .Trim() on it is always safe. KEEP-IN-SYNC with ExcelWriter.psm1's Assessments-pivot
-        # first-tag read (~:434-448) -- both copies must derive a row's first tag identically.
-        # Guarded by tests/ExcelWriter.Tests.ps1's 'first-tag derivation KEEP-IN-SYNC' test.
+        # Primary-tag derivation lives in modules/TagDisplay.psm1's Get-LoaPrimaryTag -- the
+        # SINGLE implementation shared with modules/ExcelWriter.psm1's Assessments pivot
+        # (~:434-456). Both surfaces were previously hand-maintained KEEP-IN-SYNC copies of
+        # the same split/filter/trim expression (which had already drifted once on the .Trim()
+        # and once on the empty-segment filter); the shared helper removes the duplication
+        # class outright. The inline JS twin in showTileModal() mirrors it from the same
+        # injected data -- see the routeOf() comment there.
+        #
+        # It also closes the hole this comment used to merely document (cubic PR #114 P1):
+        # 'All Tags'[0] is only a PROXY for the primary tag, and 030-NeverSignedIn's
+        # ONBOARDING_WATCH -- emitted at Priority 9999 from file position 030, undeferred by
+        # 15 savings-booking scenarios -- appears FIRST while a later, lower-Priority finding
+        # owns the row's real primary category, so the route gate below blanked savings the
+        # row genuinely earned. Get-LoaPrimaryTag skips tags that provably cannot be primary
+        # alongside a peer (and still returns one when it fires alone).
         $rawAllTags = "$($m.'All Tags')"
-        $firstTag = "$($rawAllTags -split '\s*;\s*' | Where-Object { $_ } | Select-Object -First 1)".Trim()
+        $firstTag = Get-LoaPrimaryTag -AllTags $rawAllTags
         $route = if ($firstTag -and $_tagRouteMap.ContainsKey($firstTag)) { $_tagRouteMap[$firstTag] } else { 'savings' }
         if ($firstTag -eq 'COPILOT_WATCHLIST')  { $advAmount  += $rowSav }
         elseif ($route -eq 'savings')            { $tileAmount += $rowSav }
@@ -1238,6 +1218,11 @@ $_tagColorAssignment = $_td.ColorAssignment
 $_tagStyleMap        = $_td.StyleMap
 $jsTagLabelStyleMap = To-JsonString $_tagStyleMap
 $jsTagRouteMap = To-JsonString $_td.RouteMap
+# Tags that can only be a row's primary when they fire ALONE (TagDisplay's
+# Get-LoaNeverPrimaryWithPeersTags -- rec Priority above every peer's). Injected so the
+# inline JS routeOf() below can mirror Get-LoaPrimaryTag's skip exactly, instead of
+# taking RawTags[0] verbatim and blanking money the row's real primary finding earned.
+$jsNeverPrimaryTags = To-JsonString @($_td.NeverPrimaryWithPeers)
 
 # ── Self-hosted fonts (PR B): embed woff2 as data: URIs so client-site laptops with ──
 # blocked/slow CDN access render identically offline. Falls back to the Google Fonts
@@ -1818,6 +1803,7 @@ const CP_HOLDERS  = $jsCpHolders;
 const COPILOT_TREND = $jsCopilotTrend;
 const TAG_DISPLAY_LABELS = $jsTagDisplayLabels;
 const TAG_ROUTE_MAP = $jsTagRouteMap;
+const TAG_NEVER_PRIMARY_WITH_PEERS = $jsNeverPrimaryTags;
 const TAG_LABEL_STYLE_MAP = $jsTagLabelStyleMap;
 "@
 
@@ -2886,9 +2872,20 @@ function showTileModal(idx) {
   // case-insensitive too, without changing their literal text.
   const TAG_ROUTE_MAP_UC = {};
   Object.keys(TAG_ROUTE_MAP).forEach(k => { TAG_ROUTE_MAP_UC[k.toUpperCase()] = TAG_ROUTE_MAP[k]; });
+  // cubic PR #114 P1: mirrors TagDisplay's Get-LoaPrimaryTag, which the PS-side tile gate
+  // calls -- RawTags[0] is only a PROXY for the primary tag, and a tag emitted at a rec
+  // Priority above every peer's (TAG_NEVER_PRIMARY_WITH_PEERS, today ONBOARDING_WATCH at
+  // 9999) leads the list while a later, lower-Priority finding owns the row's real primary
+  // category. Skipping it here keeps this modal total equal to the card it was opened from;
+  // the fallback returns the first tag when EVERY tag is in the set (a lone ONBOARDING_WATCH
+  // row genuinely IS an Onboarding Watch row). Uppercased for the same case-insensitivity
+  // reason as TAG_ROUTE_MAP_UC above.
+  const NEVER_PRIMARY_UC = (Array.isArray(TAG_NEVER_PRIMARY_WITH_PEERS) ? TAG_NEVER_PRIMARY_WITH_PEERS : [])
+    .map(t => String(t).toUpperCase());
   const routeOf = u => {
     const uTags = Array.isArray(u.RawTags) ? u.RawTags : (u.RawTags ? [u.RawTags] : []);
-    const firstTag = (uTags.length ? String(uTags[0]).trim() : '').toUpperCase();
+    const norm = uTags.map(t => String(t).trim().toUpperCase()).filter(t => t);
+    const firstTag = norm.find(t => NEVER_PRIMARY_UC.indexOf(t) === -1) || (norm.length ? norm[0] : '');
     const route = (firstTag && TAG_ROUTE_MAP_UC[firstTag]) ? TAG_ROUTE_MAP_UC[firstTag] : 'savings';
     return { firstTag, route };
   };

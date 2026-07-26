@@ -1266,6 +1266,41 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tile.advisory | Should -Be $false
     }
 
+    It 'cubic PR #114 P1: a row led by ONBOARDING_WATCH still books the money its real primary finding earned' {
+        # 'All Tags'[0] is only a PROXY for the primary tag. 030-NeverSignedIn emits
+        # ONBOARDING_WATCH at Priority 9999 from FILE position 030, so it leads 'All Tags'
+        # while a later, LOWER-Priority finding (here DUPLICATE at 70) owns the row's real
+        # primary category -- proven end-to-end through the live scenario chain. Gating on
+        # the leading tag applied ONBOARDING_WATCH's 'info' route and hid EUR 271.80 of real
+        # savings. Get-LoaPrimaryTag skips tags that cannot be primary alongside a peer.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'new@c.com' -Name 'New Hire' -Category 'Duplicate Coverage' -AllTags 'ONBOARDING_WATCH;DUPLICATE' -Savings '271.80' -Tier '2')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'route-onboarding-peer')
+        $tiles = Get-TilesA3 $html
+        $tile = $tiles | Where-Object { $_.label -eq 'Duplicate Coverage' }
+        $tile | Should -Not -BeNullOrEmpty
+        $tile.users | Should -Be 1
+        [decimal]$tile.savings | Should -Be 272 -Because 'DUPLICATE is the row''s primary finding and genuinely earned this money (tile savings round to whole euros)'
+        $tile.countOnly | Should -Be $false -Because 'nothing was route-suppressed on this row'
+    }
+
+    It 'cubic PR #114 P1: a LONE ONBOARDING_WATCH row still classifies under its own info route' {
+        # The fallback half of the same fix -- when every tag is never-primary-with-peers the
+        # row genuinely IS that finding, so it must keep the info route (money suppressed),
+        # not fall through to the 'savings' default and show a figure it did not earn.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'lone@c.com' -Name 'Lone Watch' -Category 'Onboarding Watch' -AllTags 'ONBOARDING_WATCH' -Savings '400' -Tier '2')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'route-onboarding-lone')
+        $tiles = Get-TilesA3 $html
+        $tile = $tiles | Where-Object { $_.label -eq 'Onboarding Watch' }
+        $tile | Should -Not -BeNullOrEmpty
+        $tile.users | Should -Be 1
+        [decimal]$tile.savings | Should -Be 0
+        $tile.countOnly | Should -Be $true
+    }
+
     It 'A Security Gap primary row is route-gated compliance -- countOnly true, savings 0' {
         $rows = @(
             (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'Security Gap' -AllTags 'SECURITY_GAP' -Savings '200' -Tier '3')
@@ -1463,7 +1498,16 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
 
     It 'Fix wave 2 FIX 1: Source -- firstTag is normalized with .toUpperCase() before both the map lookup and the COPILOT_WATCHLIST comparisons, whose literal text stays unchanged' {
         $script:heatmapSrcA3 = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
-        $script:heatmapSrcA3 | Should -Match "const firstTag\s*=\s*\(uTags\.length\s*\?\s*String\(uTags\[0\]\)\.trim\(\)\s*:\s*''\)\.toUpperCase\(\)" -Because 'normalizing firstTag itself keeps the existing literal COPILOT_WATCHLIST comparisons (below) case-insensitive without rewording them'
+        # Rebaselined for cubic PR #114 P1: firstTag is no longer uTags[0] verbatim -- it now
+        # skips tags that provably cannot be the row's primary (TAG_NEVER_PRIMARY_WITH_PEERS,
+        # mirroring TagDisplay's Get-LoaPrimaryTag on the PS side). The ASSERTED INTENT is
+        # unchanged and still fully pinned: every tag is trimmed and upper-cased BEFORE
+        # firstTag is chosen from it, so the literal COPILOT_WATCHLIST comparisons below stay
+        # case-insensitive without rewording. Both halves are asserted separately so a future
+        # edit cannot drop the normalization while keeping the skip (or vice versa).
+        $script:heatmapSrcA3 | Should -Match "const norm\s*=\s*uTags\.map\(t\s*=>\s*String\(t\)\.trim\(\)\.toUpperCase\(\)\)\.filter\(t\s*=>\s*t\)" -Because 'every tag must be trimmed and upper-cased (and empty segments dropped) before firstTag is chosen from the normalized list'
+        $script:heatmapSrcA3 | Should -Match "const firstTag\s*=\s*norm\.find\(" -Because 'firstTag must be derived from the already-normalized list, so it is upper-cased by construction'
+        $script:heatmapSrcA3 | Should -Match "\(norm\.length\s*\?\s*norm\[0\]\s*:\s*''\)" -Because 'the fallback (every tag is never-primary, e.g. a lone ONBOARDING_WATCH row) must also come from the normalized list, never the raw uTags'
         # The pre-existing fix-wave-1 pins (still present, unmoved) already assert these two
         # comparisons are literally 'firstTag === ''COPILOT_WATCHLIST''' /
         # 'firstTag !== ''COPILOT_WATCHLIST''' -- re-asserted here as the explicit fix-wave-2
