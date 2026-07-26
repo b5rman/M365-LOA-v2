@@ -777,6 +777,20 @@ Describe 'Get-SignInLogData' {
         Should -Invoke Invoke-SignInBatch -ModuleName SignInLogCollection -Times 0 -Exactly
     }
 
+    It 'A repeated candidate UPN is queried once, so its event count cannot be inflated by merged pages' {
+        # The concurrent path accumulates rows per UPN across pages, so two chains for one
+        # account would merge their rows and double its EventCount -- the figure the
+        # Automation verdict keys on (>=5 events) and the one quoted in the evidence
+        # sentence. One row per response here, so a de-duplicated run must report exactly 1.
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
+        Mock Write-Log  -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $r = Get-SignInLogData -CandidateUpns @('a@x.com', 'b@x.com', 'b@x.com', 'b@x.com')
+        Should -Invoke Invoke-SignInBatch -ModuleName SignInLogCollection -Times 1 -Exactly
+        $r.QueriedCount | Should -Be 2
+        $r.UserNiProfile['b@x.com'].EventCount | Should -Be 1
+    }
+
     It 'Only asks for a bearer token when there is more than one candidate' {
         Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
         Mock Write-Log  -ModuleName SignInLogCollection {}

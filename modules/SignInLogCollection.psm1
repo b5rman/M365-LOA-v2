@@ -321,6 +321,11 @@ function Invoke-SignInBatch {
     )
     $out = [System.Collections.Generic.List[object]]::new()
     if (@($Items).Count -eq 0) { return $out.ToArray() }
+    # One HttpClient per wave, disposed here. Creating a client per call is the classic
+    # socket-exhaustion antipattern, but it needs thousands of instances to bite: the cap of
+    # 300 candidates at 4 per wave bounds this run at ~75 clients over several minutes, each
+    # opening at most 4 connections. Keeping the lifetime inside this function keeps the
+    # function self-contained and mockable, which is worth more here than pooling.
     $client = [System.Net.Http.HttpClient]::new()
     try {
         $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
@@ -421,7 +426,14 @@ function Get-SignInLogData {
     )
     $result = @{ UserNiAssessment = @{}; UserNiProfile = @{}; SignInLogLoaded = $false; CandidateCount = @($CandidateUpns).Count; QueriedCount = 0 }
     if (@($CandidateUpns).Count -eq 0) { $result.SignInLogLoaded = $true; return $result }
-    $toQuery = @($CandidateUpns)
+    # De-duplicate before capping. Get-NiCandidateUpns enumerates a hashtable so it cannot
+    # emit a UPN twice, but this parameter is caller-supplied and a repeat would now be
+    # actively harmful rather than merely wasteful: the concurrent path accumulates rows per
+    # UPN across pages, so two chains for one account would MERGE their rows and inflate its
+    # EventCount -- the figure the Automation verdict keys on (>=5 events) and the one quoted
+    # in the customer-facing evidence sentence. Capping distinct UPNs also makes
+    # MaxCandidates mean what it says: distinct accounts queried.
+    $toQuery = @(@($CandidateUpns) | Select-Object -Unique)
     if ($toQuery.Count -gt $MaxCandidates) {
         Write-Log "Sign-in log profiling: $($toQuery.Count) candidates exceed the $MaxCandidates cap -- profiling the first $MaxCandidates only (remaining candidates keep pre-existing hedged wording)" -Level WARN
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Sign-in log profiling - truncated at $MaxCandidates of $($toQuery.Count) candidates") }
