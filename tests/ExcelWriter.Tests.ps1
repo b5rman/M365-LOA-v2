@@ -746,6 +746,50 @@ Describe 'Primary-tag derivation is a SHARED helper, not a KEEP-IN-SYNC copy (cu
         $script:excelWriterText | Should -Match 'Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue'
     }
 
+    It 'A STALE TagDisplay already loaded in the session is reloaded, not silently reused' {
+        # Regression, live LOA run 20260726_185131. The probe above is necessary but was not
+        # sufficient: `Import-Module <path>` WITHOUT -Force is a NO-OP against an
+        # already-loaded module of the same name, so on a session holding a pre-change
+        # TagDisplay the guard correctly detected the miss and then silently failed to fix it.
+        #
+        # That session state is reached by ordinary use, not by misuse: M365-Heatmap.ps1
+        # (Stage 6 post-processor, :274) imports TagDisplay IN-PROCESS and leaves it loaded,
+        # so any long-lived session that ran an audit before a TagDisplay change carries the
+        # old module into the next run. Stage 6 then aborted at the Get-LoaPrimaryTag call --
+        # taking the Assessments, Intensity Analysis and Executive Summary sheets plus every
+        # downstream deliverable with it, since all of them are produced after that line.
+        #
+        # Clean pwsh: the parent test session imports the CURRENT TagDisplay, which would mask
+        # the whole failure mode. Probe from inside ExcelWriter's module scope -- that is where
+        # the pivot's call site executes.
+        $modDir = (Resolve-Path "$PSScriptRoot\..\modules").Path
+        $childPath = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-stale-tagdisplay-{0}.ps1" -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $childBody = @'
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('loa-stale-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+New-Item -ItemType Directory -Path $tmp | Out-Null
+Copy-Item (Join-Path '__MODDIR__' '*.psm1') $tmp
+# 1. the session already holds a TagDisplay predating Get-LoaPrimaryTag
+Set-Content -Path (Join-Path $tmp 'TagDisplay.psm1') -Encoding UTF8 -Value @(
+    'function Get-LoaTagDisplay { @{ DisplayMap = @{}; RouteMap = @{} } }'
+    'Export-ModuleMember -Function Get-LoaTagDisplay'
+)
+Import-Module (Join-Path $tmp 'TagDisplay.psm1') -Force -WarningAction SilentlyContinue
+# 2. the current TagDisplay lands on disk (git pull / edit between runs)
+Copy-Item (Join-Path '__MODDIR__' 'TagDisplay.psm1') (Join-Path $tmp 'TagDisplay.psm1') -Force
+# 3. the next run re-imports ExcelWriter and its dependency guard fires
+Import-Module (Join-Path $tmp 'ExcelWriter.psm1') -Force -DisableNameChecking -WarningAction SilentlyContinue
+& (Get-Module ExcelWriter) { [bool](Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue) }
+Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+'@
+        Set-Content -Path $childPath -Value $childBody.Replace('__MODDIR__', $modDir) -Encoding UTF8
+        try {
+            $probe = pwsh -NoProfile -NonInteractive -File $childPath
+            $probe | Should -Contain 'True'
+        } finally {
+            Remove-Item $childPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     It 'The heatmap JS twin mirrors the skip from the same injected never-primary set' {
         # showTileModal()'s routeOf() cannot call PowerShell, so it consumes the same set via
         # TAG_NEVER_PRIMARY_WITH_PEERS -- injected from TagDisplay's NeverPrimaryWithPeers.

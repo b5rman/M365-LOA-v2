@@ -616,7 +616,34 @@ App registration\
 
 ## Version
 
-Current: **v0.9.84**
+Current: **v0.9.85**
+
+### v0.9.85 -- The workbook no longer loses three sheets when an audit is re-run in the same window
+
+A crash at the very last step of workbook generation ("[9/9] Building Assessments pivot and
+Intensity Analysis"), reported as `The term 'Get-LoaPrimaryTag' is not recognized`. It cost
+considerably more than that single error line suggested, so it is worth describing in full.
+
+- **When it happened.** Only when an audit ran in a PowerShell window that had already run
+  one earlier, across a version update. A first run in a fresh window was never affected,
+  which is why it surfaced intermittently rather than on every run.
+- **Why.** The workbook builder shares its category-labelling component with the HTML
+  dashboard, and loads it on demand if the session does not already have it. The dashboard
+  loads that same component in-process at the end of every audit and leaves it in memory --
+  so the next audit in that window found a copy already loaded and skipped its own load,
+  even when the copy was older than the version now on disk and no longer had the part the
+  workbook needed.
+- **What it cost.** The step is near the end, but three sheets are produced after it: the
+  workbook was written **without Executive Summary, Assessments and Intensity Analysis**,
+  and the audit then stopped before generating the optimization heatmap, the remediation
+  dashboard, the assessment document and the remediation proposal. The CSV exports were
+  unaffected -- they are written earlier and were complete and correct.
+- **The fix** reloads the shared component from disk whenever the required part is missing,
+  instead of accepting whatever an earlier run left behind. A regression test reproduces the
+  stale-session sequence end to end.
+- **Recovering an affected run:** the audit does not need to be repeated. Open a new
+  PowerShell window and re-run the post-processors against the existing CSVs -- start with
+  `pwsh -File M365-MakeXLS.ps1` for the workbook, then the dashboard and document scripts.
 
 ### v0.9.84 -- Assessments state what the audit found, instead of asking you to check it
 
