@@ -616,7 +616,47 @@ App registration\
 
 ## Version
 
-Current: **v0.9.83**
+Current: **v0.9.84**
+
+### v0.9.84 -- Assessments state what the audit found, instead of asking you to check it
+
+An accuracy pass on assessment wording. Several cards asked the reader to go and verify
+something the audit had already determined from data it collects -- and in one case asked
+immediately after asserting the opposite in the previous sentence. No savings figure
+changes anywhere in this release.
+
+- **The E3 to E1 cards now report their own findings.** They used to close with "review
+  whether any Safe Links / Safe Attachments / anti-phishing dependency exists" on *every*
+  card -- including cards that had just stated the account IS covered by Defender for
+  Office 365 and priced the replacement. Defender policy scope, Conditional Access scope
+  and Intune enrolment are all collected per user, so the card now names what was found:
+  which Defender policies cover the account, or that none do (and that Office 365 E1 keeps
+  the built-in mailbox protection that comes with every Exchange plan, so email protection
+  does not simply disappear). Where a signal genuinely could not be collected on that run,
+  the card says which one and keeps the review note rather than reporting a false negative.
+- **Intune is now checked rather than delegated.** Office 365 E1 includes no Intune at all,
+  and the report can see how many devices an account has enrolled -- it now names the count
+  and the replacement to price (a standalone Intune Plan 1) instead of asking whether a
+  dependency exists.
+- **Sensitivity labels: the report now uses what it already collects.** Label configuration
+  was being read every run and never used in the downgrade assessments. On a tenant with no
+  labels configured, the Information Protection caveat now disappears entirely -- nobody can
+  be applying a label that does not exist. Where labels do exist they are named, and the
+  caveat narrows to the one thing genuinely not measurable: whether that specific person
+  applies them.
+- **Two licensing corrections.** Microsoft 365 Business Standard was described as including
+  "no endpoint or email threat protection" -- the email half was wrong, since every
+  Microsoft 365 business subscription includes built-in mailbox protection (anti-spam,
+  anti-malware and spoof protection) switched on by default. The card now names the real
+  gap: the advanced Defender for Office 365 layer (Safe Links, Safe Attachments,
+  impersonation protection). Separately, manual sensitivity labelling was tagged as an E5
+  feature; it is included from E3 upwards, and only automatic labelling requires E5.
+- **External sharing** reads as a finding rather than a hypothetical: where an account holds
+  no Information Protection or DLP entitlement at all, the card now says plainly that none
+  of the externally shared content could be classified or inspected.
+- **The user detail panel gives Confidence its own heading.** It previously shared the
+  "Category" label, so a card read "CATEGORY  Disabled Account  HIGH" -- two different
+  things under one heading.
 
 ### v0.9.83 -- Dashboard headline reads cleanly, and the confidence chips are explained
 
