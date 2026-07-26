@@ -814,6 +814,25 @@ Describe 'Get-SignInLogData' {
         $summary | Should -Match 'req/s'
     }
 
+    It 'Rejects a non-positive MaxConcurrency / MaxRequestAttempts at the parameter boundary (guards an infinite loop)' {
+        # cubic P1. At MaxConcurrency 0 or below, the batch-fill loop's
+        # `$batch.Count -lt $MaxConcurrency` is false on its first iteration, so nothing is
+        # ever dequeued while `while ($queue.Count -gt 0)` stays true -- and
+        # Get-BatchPaceSleepMs returns 0 for an empty batch, so the stage spins at full CPU
+        # forever rather than even sleeping between rounds.
+        #
+        # Asserted against parameter METADATA rather than by calling the function with 0.
+        # That is deliberate: a behavioural test would pass only while the guard exists and
+        # would HANG THE ENTIRE SUITE the moment someone removed it -- turning the exact
+        # failure mode being guarded into an un-debuggable CI timeout. Metadata can never hang.
+        $cmd = Get-Command Get-SignInLogData
+        foreach ($p in @('MaxConcurrency', 'MaxRequestAttempts')) {
+            $range = @($cmd.Parameters[$p].Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateRangeAttribute] })
+            $range.Count | Should -Be 1 -Because "$p must carry a ValidateRange so a non-positive value fails fast"
+            $range[0].MinRange | Should -Be 1 -Because "$p below 1 is nonsense and must be rejected, not interpreted"
+        }
+    }
+
     It 'Only asks for a bearer token when there is more than one candidate' {
         Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
         Mock Write-Log  -ModuleName SignInLogCollection {}

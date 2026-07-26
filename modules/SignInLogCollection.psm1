@@ -421,7 +421,16 @@ function Get-SignInLogData {
         # than serial, zero 429s). Tunable rather than hardcoded because the burst measured
         # was 8 requests, not a full stage -- if a large tenant ever starts drawing 429s,
         # this comes down without a code change. 1 disables concurrency entirely.
+        # ValidateRange is load-bearing, not hygiene (cubic P1): at 0 or negative, the
+        # batch-fill loop's `$batch.Count -lt $MaxConcurrency` is false on the first
+        # iteration, so nothing is ever dequeued while `while ($queue.Count -gt 0)` stays
+        # true -- and Get-BatchPaceSleepMs returns 0 for an empty batch, so it spins at full
+        # CPU forever instead of even sleeping. Fail fast at the boundary instead. The
+        # orchestrator caps its own switch at 1-8, but this function is exported and callable
+        # directly, so the guard belongs here too.
+        [ValidateRange(1, [int]::MaxValue)]
         [int]$MaxConcurrency = 4,
+        [ValidateRange(1, [int]::MaxValue)]
         [int]$MaxRequestAttempts = 3
     )
     $result = @{ UserNiAssessment = @{}; UserNiProfile = @{}; SignInLogLoaded = $false; CandidateCount = @($CandidateUpns).Count; QueriedCount = 0 }
