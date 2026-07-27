@@ -85,15 +85,32 @@
         # evaluating it twice while keeping both consumers in sync.
         $exoDataVerified050 = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
 
+        # Determined-inapplicable is not the same as unmeasured (PR #125 sweep): an account
+        # with no Exchange Online mailbox cannot carry an M365 hold or cloud archive at all,
+        # so the hold question below is CLOSED for it rather than genuinely unanswered.
+        $holdAnswered050 = Test-HoldQuestionAnswered -Ctx $ctx
+
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         # -- Build contextual notes --
         # Storage warning
         $storageWarning = ""
-        if (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100) -or ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100)) {
+        # Task 7 fabricated-measurement guard (mirrors 190's identical fix): the mailbox
+        # component is suppressed UNCONDITIONALLY once $holdAnswered050 is true, not only
+        # when MailboxSizeMB happens to be null -- nothing in Build-UserContext's real
+        # pipeline can produce a non-null MailboxSizeMB alongside a determined no-cloud-
+        # mailbox account (MailboxSizeMB > 0 forces Get-LoaMailboxLocation to 'Cloud'
+        # before recipient type is ever consulted), but a hand-built context could still
+        # carry a leftover value, and rendering "user has data (mailbox: X GB)" beside
+        # Get-NoCloudMailboxHoldNote's "no ... cloud archive applies to it" would
+        # self-contradict it. The OneDrive component is untouched -- OneDrive storage is
+        # independent of the Exchange Online mailbox determination.
+        $mailboxHasData050 = (-not $holdAnswered050) -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100
+        $odHasData050 = $null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100
+        if ($mailboxHasData050 -or $odHasData050) {
             $storageParts = @()
-            if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) { $storageParts += "mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
-            if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $storageParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
+            if ($mailboxHasData050) { $storageParts += "mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
+            if ($odHasData050) { $storageParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             if ($storageParts.Count -gt 0) {
                 $storageWarning = " Note: user has data ($($storageParts -join ', ')) - verify data retention before removing the license."
             }
@@ -266,12 +283,30 @@
                     # (a true $e1Blocked already routed it to the "not viable" branch above),
                     # so this note only ever carries the unverified-EXO half of the pattern.
                     # Behavioral divergence, not a wording-only difference -- stays local.
-                    $holdUnverifiedNote = if (-not $exoDataVerified050) {
+                    # Task 7: PR #125's recipient sweep can now answer the question this note
+                    # used to ask. An account with no Exchange Online mailbox cannot carry an
+                    # M365 hold, so state that instead; only a genuinely unmeasured account
+                    # keeps the ask. Checked FIRST (ahead of -not $exoDataVerified050) because
+                    # $exoDataVerified050 is false in exactly the cases this refines.
+                    $holdUnverifiedNote = if ($holdAnswered050) {
+                        Get-NoCloudMailboxHoldNote
+                    } elseif (-not $exoDataVerified050) {
                         " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm the mailbox is not on hold before downgrading."
                     } else { "" }
                     if ($netSave -gt 0) {
-                        if ($exoDataVerified050) {
-                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                        # Task 7 mandatory check: this sub-branch IS reachable for a
+                        # determined no-cloud-mailbox account (unlike 130's EmailTotal-gated
+                        # population, 050's HasAnyActivity==false gate says nothing about
+                        # MailboxSizeMB, so a no-activity account with an unmeasured/absent
+                        # mailbox size can land here). Option A (locked): the determined
+                        # state takes the same confident form the verified path already
+                        # does -- books $netSave, "Potential savings:" wording. $holdUnverifiedNote
+                        # already resolves to Get-NoCloudMailboxHoldNote when $holdAnswered050
+                        # is true and to "" when only $exoDataVerified050 is true (its elseif
+                        # requires -not $exoDataVerified050), so reusing it here needs no
+                        # separate variable and stays byte-identical for the pure-verified case.
+                        if ($exoDataVerified050 -or $holdAnswered050) {
+                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                             $rec.Savings = $netSave
                         } else {
                             # RC2 (finding #43 twin): hold status unconfirmed -- keep the euro
@@ -283,7 +318,11 @@
                         }
                         $rec.Metadata['NoActRightsizeSave'] = $rec.Savings
                     } else {
-                        if (-not $exoDataVerified050) { $e1ReviewOnly = $true }
+                        # Task 7: text-only per the brief (Savings stays 0 regardless of hold
+                        # state on this branch -- there is no positive netSave to book either
+                        # way), but Confidence must not stay demoted once the question is
+                        # determined rather than merely unmeasured (mirrors 130's Check 3).
+                        if (-not $exoDataVerified050 -and -not $holdAnswered050) { $e1ReviewOnly = $true }
                         $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
                         $rec.Savings = 0
                         $rec.Metadata['NoActRightsizeSave'] = [decimal]0

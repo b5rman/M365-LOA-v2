@@ -27156,3 +27156,143 @@ Describe '130-LegacyServiceAccount: no-cloud-mailbox determination' {
         $rec[0].Confidence | Should -Be 'Review'
     }
 }
+
+Describe '050-NoActivity: no-cloud-mailbox determination' {
+    <#
+    Sibling of the 255/190/081/120/130 fix in this same chain: 050's own EXO-unverified
+    hedge ($holdUnverifiedNote, previously :270) asked the reader to confirm a litigation
+    hold that PR #125's recipient sweep can already rule out for an account with no
+    Exchange Online mailbox at all.
+
+    UNLIKE 130 (whose EmailTotal>0 gate forces Cloud classification before its branch can
+    ever be reached, making its determined state unreachable in production today), 050's
+    own outer gates say nothing about MailboxSizeMB: reaching the E1-downgrade "Standard
+    path" only requires ctx.HasAnyActivity == false (a workload-activity aggregate that
+    does not include mailbox SIZE) plus a recent sign-in or Cloud PC signal, so an account
+    with zero workload activity and an unmeasured/absent cloud mailbox CAN and DOES land
+    on the netSave>0 sub-branch the brief called "text-only". A direct probe against a
+    corrected version of the brief's own literal fixture (which omitted ctx.ActiveUser --
+    without it, `-not $ctx.ActiveUser` short-circuits the whole scenario to $null before
+    the branch under test is ever reached, the same class of gap 120's fixture had)
+    confirmed this reachability. Option A (locked): the determined state on that
+    sub-branch takes the same confident form the verified path already does -- books
+    $netSave, "Potential savings" wording, NoActRightsizeSave = $netSave.
+
+    The netSave<=0 branch stays genuinely text-only for Savings (there is no positive
+    delta to book on it either way, verified or not), but Confidence must not stay
+    demoted to Review once the question is determined rather than merely unmeasured
+    (mirrors 130's Check 3).
+
+    Fabricated-measurement guard (mirrors 190/120/255): $storageWarning's mailbox
+    component is suppressed UNCONDITIONALLY once determined, not only when MailboxSizeMB
+    happens to be null -- nothing in Build-UserContext's real pipeline can produce a
+    non-null MailboxSizeMB alongside a determined no-cloud-mailbox account (MailboxSizeMB
+    > 0 forces Get-LoaMailboxLocation to 'Cloud' before recipient type is ever consulted),
+    but this test's own hand-built context bypasses that guard the same way 190's did, and
+    rendering "user has data (mailbox: X GB)" beside Get-NoCloudMailboxHoldNote's "no ...
+    cloud archive applies to it" would self-contradict it. The OneDrive component is
+    independent of the Exchange Online mailbox determination and stays live.
+    #>
+    BeforeAll {
+        $script:sc050  = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:tenant = New-TestTenantContext
+        $script:tenant.ExoConnected     = $true
+        $script:tenant.ExoDataPopulated = $true
+
+        function script:New-Noact050Ctx {
+            param(
+                [string]$Location = 'Cloud',
+                [bool]$Archive = $false,
+                [double]$AnnualCost = 400,
+                $MailboxSizeMB = $null,
+                $ODStorageMB = $null
+            )
+            $c = New-BaseUserContext
+            $c.SkuList          = @('ENTERPRISEPACK')
+            $c.IsLicensed       = $true
+            $c.IsAccountEnabled = $true
+            # Task-runner fix: the brief's own fixture omitted ctx.ActiveUser -- 050's own
+            # outer gate (`-not $ctx.ActiveUser -or $ctx.AnnualCost -le 0`) returns $null
+            # without it, so the fixture never reached the NO_ACTIVITY branch at all
+            # (confirmed by direct probe against the brief's literal fixture: Count was 0
+            # before this addition).
+            $c.ActiveUser       = $true
+            $c.AnnualCost       = $AnnualCost
+            $c.MonthlyCost      = [math]::Round($AnnualCost / 12, 2)
+            $c.LastSignIn       = (Get-Date).AddDays(-5).ToString('yyyy-MM-dd')
+            $c.DaysSinceSignIn  = 5
+            $c.MailboxType      = ''
+            $c.MailboxLocation  = $Location
+            $c.HasCrossPremisesArchive = $Archive
+            $c.MailboxSizeMB    = $MailboxSizeMB
+            $c.ODStorageMB      = $ODStorageMB
+            $c.EffectiveSkuSet  = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            [void]$c.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+            $c
+        }
+        function script:Get-Noact050Rec {
+            param($Ctx)
+            @(Invoke-Scenarios -Scenarios @($script:sc050) -Context $Ctx -TenantContext $script:tenant |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        }
+    }
+
+    It 'States the determination instead of asking, for an on-premises mailbox, and books the savings' {
+        $rec = Get-Noact050Rec -Ctx (New-Noact050Ctx -Location 'OnPremises')
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the NO_ACTIVITY branch'
+        $rec[0].Text | Should -Not -BeLike '*Litigation hold status could not be verified*'
+        $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
+        # Dangling-conditional check: the confident branch states "Potential savings", never
+        # the hedge branch's "If clear, would free approximately ...".
+        $rec[0].Text | Should -Not -BeLike '*If clear*'
+        # Option A (locked): the determined state books the same savings the verified path
+        # books, not the unmeasured path's withheld/conditional figure.
+        $rec[0].Savings | Should -BeGreaterThan 0
+        # An inapplicable hold question must not demote Confidence (mirrors 130's Check 3).
+        $rec[0].Confidence | Should -Be 'Medium'
+    }
+
+    It 'Fabricated-measurement guard: omits the mailbox-size clause unconditionally once determined, but keeps the independent OneDrive clause' {
+        $rec = Get-Noact050Rec -Ctx (New-Noact050Ctx -Location 'OnPremises' -MailboxSizeMB 5000 -ODStorageMB 3000)
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the NO_ACTIVITY branch'
+        $rec[0].Text | Should -Not -BeLike '*mailbox:*' -Because 'a mailbox-size figure beside "no Exchange Online mailbox" would self-contradict it'
+        $rec[0].Text | Should -BeLike '*OneDrive: 2.9 GB*' -Because 'OneDrive storage is independent of the Exchange Online mailbox determination'
+    }
+
+    It 'Keeps hedging when a cross-premises archive makes the question genuinely live' {
+        $rec = Get-Noact050Rec -Ctx (New-Noact050Ctx -Location 'OnPremises' -Archive $true)
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the NO_ACTIVITY branch'
+        $rec[0].Text | Should -BeLike '*could not be verified this run*'
+        $rec[0].Text | Should -BeLike '*If clear*' -Because 'the hedge branch is byte-identical and keeps the conditional framing'
+        $rec[0].Savings | Should -Be 0
+        $rec[0].Confidence | Should -Be 'Review'
+    }
+
+    It 'Keeps hedging when the recipient sweep failed (Unknown is unmeasured, not answered)' {
+        $rec = Get-Noact050Rec -Ctx (New-Noact050Ctx -Location 'Unknown')
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the NO_ACTIVITY branch'
+        $rec[0].Text | Should -BeLike '*could not be verified this run*'
+        $rec[0].Savings | Should -Be 0
+        $rec[0].Confidence | Should -Be 'Review'
+    }
+
+    It 'On the netSave<=0 branch, states the determination without demoting Confidence (text-only for Savings)' {
+        # Mandatory-check case: the brief called this branch "text-only" because Savings is
+        # 0 regardless (there is no positive netSave to book either way) -- but Confidence
+        # must still reflect that the question was determined, not merely left unmeasured.
+        $rec = Get-Noact050Rec -Ctx (New-Noact050Ctx -Location 'OnPremises' -AnnualCost 110)
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the NO_ACTIVITY branch'
+        $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
+        $rec[0].Text | Should -Not -BeLike '*could not be verified*'
+        $rec[0].Savings | Should -Be 0
+        $rec[0].Confidence | Should -Be 'Medium'
+    }
+
+    It 'On the netSave<=0 branch, keeps hedging and demoting Confidence when genuinely unverified' {
+        $rec = Get-Noact050Rec -Ctx (New-Noact050Ctx -Location 'Unknown' -AnnualCost 110)
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the NO_ACTIVITY branch'
+        $rec[0].Text | Should -BeLike '*could not be verified this run*'
+        $rec[0].Savings | Should -Be 0
+        $rec[0].Confidence | Should -Be 'Review'
+    }
+}
