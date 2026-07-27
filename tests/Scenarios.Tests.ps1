@@ -26938,12 +26938,14 @@ Describe '081-BusinessToFrontline: no-cloud-mailbox determination on both legs' 
     and, until now, one hedge sentence -- the same false ask 255/190 already dropped.
 
     Human decision (2026-07-27, superseding the earlier text-only Task-4 treatment): Option A
-    applies here too, mirroring 255/190/120/130/050. 081's storage (:~89), price (:~115), and
-    measured-mailbox (:~152) gates are all EARLY RETURNS above this hold branch -- by the time
-    it is reached, EXO-unverified is the only thing left zeroing Savings, exactly the gap the
-    other five siblings already closed. The determined state now books the same $delta the
-    verified path books, at Confidence 'Medium'; only a genuinely unmeasured account keeps the
-    Savings=0/Review hedge.
+    applies here too, mirroring 255/190/120/130/050. 081's storage (:~89) and price (:~115)
+    gates are EARLY RETURNS above the hold branch; the measured-mailbox (RC2) gate exempts
+    the determined state (a no-cloud account ALWAYS has null size + the MailboxUsage token --
+    the Graph report has no row for a mailbox EXO does not host -- and the 2 GB kiosk ceiling
+    applies to an EXO mailbox it does not have; found live on run 20260727_222321, where the
+    gate intercepted before the determination and made the determined leg unreachable). The
+    determined state books the same $delta the verified path books, at Confidence 'Medium';
+    only a genuinely unmeasured account keeps the Savings=0/Review hedge.
     #>
     BeforeAll {
         $script:sc081  = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }
@@ -26995,6 +26997,52 @@ Describe '081-BusinessToFrontline: no-cloud-mailbox determination on both legs' 
         $rec[0].Text | Should -BeLike '*If clear*' -Because 'the hedge branch is byte-identical and keeps the conditional framing'
         # Negative control: a genuinely unmeasured account must stay withheld, not fall through
         # to the confident leg by accident.
+        $rec[0].Savings    | Should -Be 0
+        $rec[0].Confidence | Should -Be 'Review'
+    }
+
+    # -- REAL data shape (post-#131 run 20260727_222321 finding): every genuine on-prem-mailbox
+    #    account has MailboxSizeMB = $null AND the 'MailboxUsage' missing-data token (the Graph
+    #    MailboxUsage report has no row for a mailbox EXO does not host), so the RC2 size hedge
+    #    at :152 -- an EARLY RETURN -- intercepted before the $holdAnswered081 selector ever ran,
+    #    making the determined leg above unreachable in production. The Task-4 fixture missed it
+    #    because New-F3Ctx leaves MissingDataSources empty (the measured-absent path, a shape no
+    #    real on-prem account has). These tests pin the real shape. --
+    It 'Books the determination for an on-premises mailbox with the REAL data shape (null size + MailboxUsage token)' {
+        $ctx = New-F3Ctx -Location 'OnPremises'
+        $ctx.MailboxSizeMB      = $null
+        $ctx.MissingDataSources = @('EmailActivity', 'MailboxUsage', 'EmailAppUsage')
+        $rec = Get-F3Rec -Ctx $ctx
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach a downgrade leg'
+        $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
+        # The 2 GB kiosk ceiling applies to an EXO mailbox this account does not have -- the
+        # size ask is inapplicable for the same reason 255 drops its 50 GB ask when determined.
+        $rec[0].Text | Should -Not -BeLike '*could not be measured*'
+        $rec[0].Text | Should -Not -BeLike '*If clear*'
+        $expectedDelta = [math]::Round(((Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'DESKLESSPACK')) * 12, 2)
+        $expectedDelta | Should -BeGreaterThan 0
+        $rec[0].Savings    | Should -Be $expectedDelta
+        $rec[0].Confidence | Should -Be 'Medium'
+    }
+
+    It 'Keeps the size hedge for an unmeasured CLOUD mailbox (the bypass is no-cloud-only)' {
+        $ctx = New-F3Ctx -Location 'Cloud'
+        $ctx.MailboxSizeMB      = $null
+        $ctx.MissingDataSources = @('MailboxUsage')
+        $rec = Get-F3Rec -Ctx $ctx
+        $rec.Count | Should -BeGreaterThan 0
+        $rec[0].Text       | Should -BeLike '*could not be measured*'
+        $rec[0].Savings    | Should -Be 0
+        $rec[0].Confidence | Should -Be 'Review'
+    }
+
+    It 'Keeps the size hedge when a cross-premises archive keeps the question live (real shape)' {
+        $ctx = New-F3Ctx -Location 'OnPremises' -Archive $true
+        $ctx.MailboxSizeMB      = $null
+        $ctx.MissingDataSources = @('EmailActivity', 'MailboxUsage', 'EmailAppUsage')
+        $rec = Get-F3Rec -Ctx $ctx
+        $rec.Count | Should -BeGreaterThan 0
+        $rec[0].Text       | Should -BeLike '*could not be measured*'
         $rec[0].Savings    | Should -Be 0
         $rec[0].Confidence | Should -Be 'Review'
     }
