@@ -26935,9 +26935,15 @@ Describe '190-Arbitrage: E3_TO_E1 no-cloud-mailbox determination (255 twin)' {
 Describe '081-BusinessToFrontline: no-cloud-mailbox determination on both legs' {
     <#
     081's F1 leg (:180) and F3 leg (:182) share one `else` gate (Test-ExoDataVerified false)
-    and, until now, one hedge sentence -- the same false ask 255/190 already dropped. Scope is
-    narrower here than in 255/190: 081's Savings/Confidence are already gated on separate
-    storage and price checks (Option A does not apply), so only the hold clause changes.
+    and, until now, one hedge sentence -- the same false ask 255/190 already dropped.
+
+    Human decision (2026-07-27, superseding the earlier text-only Task-4 treatment): Option A
+    applies here too, mirroring 255/190/120/130/050. 081's storage (:~89), price (:~115), and
+    measured-mailbox (:~152) gates are all EARLY RETURNS above this hold branch -- by the time
+    it is reached, EXO-unverified is the only thing left zeroing Savings, exactly the gap the
+    other five siblings already closed. The determined state now books the same $delta the
+    verified path books, at Confidence 'Medium'; only a genuinely unmeasured account keeps the
+    Savings=0/Review hedge.
     #>
     BeforeAll {
         $script:sc081  = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }
@@ -26967,7 +26973,7 @@ Describe '081-BusinessToFrontline: no-cloud-mailbox determination on both legs' 
         }
     }
 
-    It 'States the determination for an on-premises mailbox' {
+    It 'States the determination for an on-premises mailbox and books the savings' {
         $rec = Get-F3Rec -Ctx (New-F3Ctx -Location 'OnPremises')
         $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach a downgrade leg'
         $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
@@ -26977,16 +26983,20 @@ Describe '081-BusinessToFrontline: no-cloud-mailbox determination on both legs' 
         # incoherence. The follow-on clause must start directly with the target plan once the
         # hold/archive question is answered.
         $rec[0].Text | Should -Not -BeLike '*If clear*'
-        # Scope guard: this task changes only the hold clause -- 081's Savings/Confidence stay
-        # gated on the storage/price checks above this branch, unlike 255/190's Option A.
-        $rec[0].Savings    | Should -Be 0
-        $rec[0].Confidence | Should -Be 'Review'
+        # Option A (locked, 2026-07-27): the determined state books the same savings the
+        # verified path books, not the unmeasured path's withheld/conditional figure.
+        $rec[0].Savings    | Should -BeGreaterThan 0
+        $rec[0].Confidence | Should -Be 'Medium'
     }
 
     It 'Keeps hedging on a cross-premises archive' {
         $rec = Get-F3Rec -Ctx (New-F3Ctx -Location 'OnPremises' -Archive $true)
         $rec[0].Text | Should -BeLike '*could not be verified*'
         $rec[0].Text | Should -BeLike '*If clear*' -Because 'the hedge branch is byte-identical and keeps the conditional framing'
+        # Negative control: a genuinely unmeasured account must stay withheld, not fall through
+        # to the confident leg by accident.
+        $rec[0].Savings    | Should -Be 0
+        $rec[0].Confidence | Should -Be 'Review'
     }
 }
 
@@ -26995,8 +27005,9 @@ Describe '120-ExoRightSizing: no-cloud-mailbox determination' {
     Sibling of the 255/190/081 fix in this same chain: 120's own hold hedge asked the reader
     to confirm a litigation hold and archive state that PR #125's recipient sweep can already
     rule out for an account with no Exchange Online mailbox at all. Option A (locked): the
-    determined state books the same savings the verified path would, unlike 081 (which keeps
-    Savings=0 -- 120 has no independent storage/price gate downstream of the hold check).
+    determined state books the same savings the verified path would (081 was brought onto
+    this same rule 2026-07-27, closing the gap this comment used to carve out for it -- see
+    081's own Describe block above).
 
     120's own outer gate (:58) already requires a non-null MailboxSizeMB before $mbDisplay is
     ever computed or this branch is even reached (`$null -ne $mbSizeMB` guards the PowerShell
