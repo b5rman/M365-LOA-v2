@@ -26969,6 +26969,11 @@ Describe '081-BusinessToFrontline: no-cloud-mailbox determination on both legs' 
         $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach a downgrade leg'
         $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
         $rec[0].Text | Should -Not -BeLike '*could not be verified*'
+        # Coordinator catch: the determined-state card must not dangle "If clear, ..." off a
+        # sentence that just closed the question -- "clear of WHAT?" is customer-facing
+        # incoherence. The follow-on clause must start directly with the target plan once the
+        # hold/archive question is answered.
+        $rec[0].Text | Should -Not -BeLike '*If clear*'
         # Scope guard: this task changes only the hold clause -- 081's Savings/Confidence stay
         # gated on the storage/price checks above this branch, unlike 255/190's Option A.
         $rec[0].Savings    | Should -Be 0
@@ -26978,5 +26983,6 @@ Describe '081-BusinessToFrontline: no-cloud-mailbox determination on both legs' 
     It 'Keeps hedging on a cross-premises archive' {
         $rec = Get-F3Rec -Ctx (New-F3Ctx -Location 'OnPremises' -Archive $true)
         $rec[0].Text | Should -BeLike '*could not be verified*'
+        $rec[0].Text | Should -BeLike '*If clear*' -Because 'the hedge branch is byte-identical and keeps the conditional framing'
     }
 }

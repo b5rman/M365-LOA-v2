@@ -184,10 +184,16 @@
             } else {
                 " Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before considering a downgrade."
             }
+            # Coordinator catch: "If clear, ..." dangles once the preceding sentence has
+            # already CLOSED the hold/archive question -- clear of what? Only the genuinely
+            # unmeasured (hedge) branch keeps the conditional lead-in; the determined branch
+            # starts the follow-on sentence directly with the target plan (capitalized, so the
+            # dashboard sentence-splitter still sees a clean new bullet).
+            $followOn081 = if ($holdAnswered081) { '' } else { 'If clear, ' }
             if ($isF1) {
-                $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) with no mailbox, OneDrive or SharePoint activity in the last $rpDays days.$holdClause081 If clear, $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) would provide calendar-only Exchange access (no mailbox), a 2 GB OneDrive kiosk, and view-only Office web apps, freeing approximately $([char]0x20AC)$($delta.ToString('N2'))/yr. Note: F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on these before any change."
+                $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) with no mailbox, OneDrive or SharePoint activity in the last $rpDays days.$holdClause081 $followOn081$targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) would provide calendar-only Exchange access (no mailbox), a 2 GB OneDrive kiosk, and view-only Office web apps, freeing approximately $([char]0x20AC)$($delta.ToString('N2'))/yr. Note: F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on these before any change."
             } else {
-                $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) but uses web/mobile apps only (no desktop Office or Teams desktop usage in the last $rpDays days).$activityNote$holdClause081 If clear, $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) would provide the same web/mobile access with a 2 GB kiosk mailbox and OneDrive, freeing approximately $([char]0x20AC)$($delta.ToString('N2'))/yr. Frontline plans include no desktop Office apps and no archive; confirm the user does not need these before any change."
+                $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) but uses web/mobile apps only (no desktop Office or Teams desktop usage in the last $rpDays days).$activityNote$holdClause081 $followOn081$targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) would provide the same web/mobile access with a 2 GB kiosk mailbox and OneDrive, freeing approximately $([char]0x20AC)$($delta.ToString('N2'))/yr. Frontline plans include no desktop Office apps and no archive; confirm the user does not need these before any change."
             }
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
