@@ -23,6 +23,24 @@
             $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
             $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
 
+        # 081-BusinessToFrontline (Priority 81) proposes an F3/F1 replacement for the SAME seat
+        # this scenario would swap to a no-Teams variant. They are mutually exclusive -- and the
+        # targets even disagree about Teams, since F3 bundles it while the no-Teams variant
+        # removes it -- but both recs are Tier 2, so OutputWriter SUMS them. On the run that
+        # surfaced this (2026-07-27) that booked EUR 94.08 against a EUR 104.40 Office 365 E1
+        # seat, implying it costs EUR 10.32/yr afterwards: cheaper than either target really is,
+        # when the best any single action achieves is EUR 60.24. This list gained ten tags over
+        # time but never gained FRONTLINE_DOWNGRADE when 081 was introduced in PR #111.
+        #
+        # SAVINGS-AWARE, mirroring 190-Arbitrage.ps1:56-57's guard for this exact tag: 081 also
+        # emits Review/Savings=0 cards when it is BLOCKED (archive, hold, oversize mailbox,
+        # price inversion, EXO unverified). Those are hedges, not claims on the seat, and must
+        # not suppress a still-valid no-Teams switch. Dictionary indexer throws on a missing
+        # key, so ContainsKey has to be tested first.
+        $frontlineDowngradeClaimed = $priorResults.ContainsKey('FRONTLINE_DOWNGRADE') -and
+            (@($priorResults['FRONTLINE_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        if ($frontlineDowngradeClaimed) { return $null }
+
         # MICROSOFT365_E5 added 2026-07-12 (external-review money batch): the modern E5
         # partnumber was the ONE E5 spelling missing here while 250-AudioConfShelfware and
         # 256-ExoOnlyDowngrade both recognize it -- so this scenario (the interceptor whose
