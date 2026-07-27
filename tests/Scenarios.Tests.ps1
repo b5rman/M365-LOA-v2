@@ -26840,6 +26840,10 @@ Describe '255-E3ToE1Downgrade: no Exchange Online mailbox closes the hold questi
     It 'Drops the 50 GB quota question too -- there is no mailbox to measure' {
         $rec = Get-E3Rec -Ctx (New-E3Ctx -Location 'OnPremises')
         $rec[0].Text | Should -Not -BeLike "*verify it is under*"
+        # Task reviewer catch (RC2 class): a null MailboxSizeMB must not render as a fabricated
+        # measured figure ("mailbox is 0 MB") just because the hedge phrase above is absent --
+        # the mailbox-size clause must be OMITTED entirely, not replaced with a false positive.
+        $rec[0].Text | Should -Not -BeLike '*mailbox is*'
     }
 
     It 'Books the savings it previously withheld on a false premise' {

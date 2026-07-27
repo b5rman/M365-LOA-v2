@@ -169,7 +169,20 @@
         # With no Exchange Online mailbox there is nothing to hold against E1's 50 GB quota,
         # so the size question is inapplicable rather than unanswered.
         $mailboxSizeUnknown = ($null -eq $ctx.MailboxSizeMB) -and -not $holdAnswered255
-        $mbxNote = if ($mailboxSizeUnknown) {
+
+        # Task reviewer fix (Critical, RC2 class): this MUST be a genuine three-way branch.
+        # $holdAnswered255 is checked FIRST and short-circuits to an empty clause -- with only
+        # the two branches below, a determined-no-mailbox account (MailboxSizeMB null,
+        # $mailboxSizeUnknown forced false by the AND above) fell into the "else" measured
+        # branch and rendered "mailbox is 0 MB (under ... 50 GB limit)", a fabricated figure
+        # that then sat two sentences before "This account has no Exchange Online mailbox" --
+        # self-contradictory customer-facing text. The size question is INAPPLICABLE for a
+        # determined account, not answered with a false zero, so the clause is omitted
+        # entirely. The other two states (genuinely unknown / genuinely measured) are
+        # byte-identical to before.
+        $mbxNote = if ($holdAnswered255) {
+            ""
+        } elseif ($mailboxSizeUnknown) {
             " -- mailbox size could not be measured; verify it is under $e1Name's 50 GB quota before downgrading"
         } else {
             $mbD = if ($ctx.MailboxSizeMB -ge 1024) { "$([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([math]::Round($ctx.MailboxSizeMB, 0)) MB" }
