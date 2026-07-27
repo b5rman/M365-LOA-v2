@@ -27063,3 +27063,82 @@ Describe '120-ExoRightSizing: no-cloud-mailbox determination' {
         $rec[0].Savings | Should -Be 0
     }
 }
+
+Describe '130-LegacyServiceAccount: no-cloud-mailbox determination' {
+    <#
+    Sibling of the 255/190/081/120 fix in this same chain: 130's own EXO-unverified hedge
+    ($exoCaveat, previously :125) asked the reader to confirm a litigation hold and
+    auto-expanding archive state that PR #125's recipient sweep can already rule out for an
+    account with no Exchange Online mailbox at all. Option A (locked): the determined state
+    books the same savings the verified path would, not the unmeasured path's withheld
+    figure. 130's own archive-size ($archiveCaveat) and mailbox-size ($sizeCaveat) caveats
+    are additionally suppressed unconditionally on determination (255's $mbxNote rule) --
+    either would otherwise render beside Get-NoCloudMailboxHoldNote's "no ... cloud archive
+    applies to it" and self-contradict it.
+    #>
+    BeforeAll {
+        $script:sc130          = $script:allScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $script:tenant130nombx = New-TestTenantContext
+        $script:tenant130nombx.ExoConnected     = $true
+        $script:tenant130nombx.ExoDataPopulated = $true
+
+        function script:New-Lsa130NoMbxCtx {
+            param([string]$Location = 'Cloud', [bool]$Archive = $false)
+            $c = New-BaseUserContext
+            $c.IsAdmin                = $false
+            $c.SkuList                = @('EXCHANGEENTERPRISE')
+            $c.AnnualCost             = 400
+            $c.MonthlyCost            = [math]::Round(400 / 12, 2)
+            $c.EmailTotal             = 50
+            $c.CaPolicies             = ''
+            $c.MdoCoverageNonBuiltIn  = $false
+            $c.EmailApp               = [PSCustomObject]@{ 'POP3 App' = 'True' }
+            $c.MailboxType            = ''
+            $c.MailboxLocation        = $Location
+            $c.HasCrossPremisesArchive = $Archive
+            $c.EffectiveSkuSet        = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            [void]$c.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+            $c
+        }
+        function script:Get-Lsa130NoMbxRec {
+            param($Ctx)
+            @(Invoke-Scenarios -Scenarios @($script:sc130) -Context $Ctx -TenantContext $script:tenant130nombx |
+                Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+        }
+    }
+
+    It 'States the determination instead of asking, for an on-premises mailbox, and books the savings' {
+        $rec = Get-Lsa130NoMbxRec -Ctx (New-Lsa130NoMbxCtx -Location 'OnPremises')
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the LEGACY_SERVICE branch'
+        $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
+        $rec[0].Text | Should -Not -BeLike '*could not be verified this run*'
+        # Fabricated-measurement check (255's $mbxNote rule): the archive-size and mailbox-size
+        # caveats must be omitted unconditionally once determined, not rendered beside the
+        # "no ... cloud archive applies to it" note.
+        $rec[0].Text | Should -Not -BeLike '*An archive mailbox is provisioned*'
+        $rec[0].Text | Should -Not -BeLike '*Mailbox size could not be verified*'
+        # Dangling-conditional check: the confident branch states "Potential savings", never
+        # the hedge branch's "If clear, would free approximately ...".
+        $rec[0].Text | Should -Not -BeLike '*If clear*'
+        # Option A (locked): the determined state books the same savings the verified path
+        # books, not the unmeasured path's withheld/conditional figure.
+        $rec[0].Savings | Should -BeGreaterThan 0
+        # Check 3: an inapplicable hold/size/archive question must not demote Confidence.
+        $rec[0].Confidence | Should -Be 'Medium'
+    }
+
+    It 'Keeps hedging when a cross-premises archive makes the question genuinely live' {
+        $rec = Get-Lsa130NoMbxRec -Ctx (New-Lsa130NoMbxCtx -Location 'OnPremises' -Archive $true)
+        $rec[0].Text | Should -BeLike '*could not be verified this run*'
+        $rec[0].Text | Should -BeLike '*If clear*' -Because 'the hedge branch is byte-identical and keeps the conditional framing'
+        $rec[0].Savings | Should -Be 0
+        $rec[0].Confidence | Should -Be 'Review'
+    }
+
+    It 'Keeps hedging when the recipient sweep failed (Unknown is unmeasured, not answered)' {
+        $rec = Get-Lsa130NoMbxRec -Ctx (New-Lsa130NoMbxCtx -Location 'Unknown')
+        $rec[0].Text | Should -BeLike '*could not be verified this run*'
+        $rec[0].Savings | Should -Be 0
+        $rec[0].Confidence | Should -Be 'Review'
+    }
+}
