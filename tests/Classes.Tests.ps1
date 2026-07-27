@@ -52,6 +52,10 @@ Describe 'UserContext class' {
         $ctx.SignInDataLoaded | Should -BeFalse
         $ctx.NiSignatureVerdict | Should -Be ''
         $ctx.NiEvidence     | Should -Be ''
+        # Defaults to 'Unknown', never 'None'/'OnPremises': a directly-constructed context
+        # (every fixture predating the recipient sweep) must not accidentally satisfy the
+        # on-premises hold suppression, which would silently drop a safety disclosure.
+        $ctx.MailboxLocation | Should -Be 'Unknown'
     }
 
     It 'Has EffectiveSkuSet typed as HashSet[string]' {

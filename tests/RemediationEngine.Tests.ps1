@@ -1045,6 +1045,38 @@ Describe 'Build-RemediationPlan -- hold-verification prerequisite state (dynamic
         ($pkg.Prerequisites -join ' | ') | Should -Not -Match 'already verified by the audit'
     }
 
+    It 'A cross-premises ARCHIVE assessment also flips the wording (its hold is equally unreadable)' {
+        <#
+        The gap the on-premises suppression opens. Once a mailbox is known to be outside
+        Exchange Online, Get-HoldDisclosure stops emitting the marker above -- correctly, since
+        licence removal cannot endanger a mailbox we do not host. But the ONE case where it
+        still matters keeps a disclosure with DIFFERENT wording: an on-premises primary mailbox
+        with a licensed, cloud-resident Exchange Online archive, whose hold state is equally
+        unreadable from Microsoft 365. Without this second marker that account's package would
+        silently claim "already verified by the audit" -- a WORSE claim than before the
+        suppression existed, for exactly the population that still needs the warning.
+        #>
+        $row = New-HoldRow 'onpremarchive@c.com' 'DORMANT' '500' ''
+        $row | Add-Member -NotePropertyName 'Assessment' -NotePropertyValue `
+            'Dormant for 200 days. -- NOTE: this account has no Exchange Online mailbox, but an Exchange Online archive is provisioned for it. That archive is licensed and cloud-resident, and its hold state cannot be read from Microsoft 365 -- confirm no hold applies before removing the license.'
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim dormant-user licenses' })
+        ($pkg.Prerequisites -join ' | ') | Should -Match 'could not be verified'
+        ($pkg.Prerequisites -join ' | ') | Should -Not -Match 'already verified by the audit'
+    }
+
+    It 'A suppressed on-premises assessment does NOT flip the wording (nothing was left unchecked)' {
+        # The other half of the same decision: for an on-premises account with no cloud
+        # archive there is no Microsoft 365 mailbox to hold anything, so the checklist should
+        # keep its normal wording rather than hedging about a mailbox that is not there.
+        $row = New-HoldRow 'onprem@c.com' 'DORMANT' '500' ''
+        $row | Add-Member -NotePropertyName 'Assessment' -NotePropertyValue `
+            'Dormant for 200 days. Review whether the license can be removed to reduce costs.'
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $pkg = ($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq 'Reclaim dormant-user licenses' })
+        ($pkg.Prerequisites -join ' | ') | Should -Match 'already verified by the audit'
+    }
+
     It 'An assessment WITHOUT the marker still keeps the verified wording (guard against firing on every run)' {
         # Most rows legitimately have no mailbox -- unlicensed accounts, identity-only
         # licences. If this fired on mailbox-absence alone it would soften every package on

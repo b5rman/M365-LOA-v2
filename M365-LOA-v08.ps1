@@ -111,7 +111,9 @@ $_requiredCtxProps = @(
     'AccountCreatedDate',
     'DaysSinceAccountCreated',
     'NiSignatureVerdict',
-    'NiEvidence'
+    'NiEvidence',
+    'MailboxLocation',
+    'HasCrossPremisesArchive'
 )
 $_probe = [UserContext]::new()
 $_missing = @($_requiredCtxProps | Where-Object { -not $_probe.PSObject.Properties[$_] })
