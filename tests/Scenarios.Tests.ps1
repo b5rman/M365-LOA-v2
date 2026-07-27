@@ -4623,6 +4623,24 @@ Describe 'Mutually exclusive downgrades book savings only once' {
         $inv.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually exercise the inversion branch'
         $inv[0].Savings | Should -Be 0 -Because 'the card itself says the two routes are alternatives'
         $inv[0].Text | Should -BeLike '*no longer applies*' -Because 'the explanatory sentence must survive the money change'
+        # cubic (PR #128): Confidence follows the fork too. Normally Confidence means evidence
+        # strength and a context note must not demote it -- but here the finding's own
+        # APPLICABILITY is conditional, and a High chip beside EUR 0 and an "if that route is
+        # chosen instead" sentence reads as three things disagreeing.
+        $inv[0].Confidence | Should -Be 'Review'
+    }
+
+    It 'M2: 195 keeps High confidence when the consolidation IS the active savings route' {
+        # The other half of the fork -- the demotion must be conditional, not blanket.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A')
+        $ctx.AnnualCost = 300
+        $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $results = Invoke-Scenarios -Scenarios @($script:sc195) -Context $ctx -TenantContext $script:tenant
+        $inv = @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' })
+        $inv.Count | Should -BeGreaterThan 0
+        $inv[0].Savings    | Should -BeGreaterThan 0
+        $inv[0].Confidence | Should -Be 'High'
     }
 }
 

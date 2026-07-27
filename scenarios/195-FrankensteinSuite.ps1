@@ -216,7 +216,17 @@
                     $bizDowngradeClaimed = $priorResults.ContainsKey('BIZ_DOWNGRADE') -and
                         (@($priorResults['BIZ_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
                     $rec.Savings = if ($bizDowngradeClaimed) { 0 } else { $bpInvSavings }
-                    $rec.Confidence = 'High'; $rec.Tier = 2
+                    # Confidence follows the same fork (cubic, PR #128). Normally this repo
+                    # treats Confidence as EVIDENCE STRENGTH, not amount -- so a note that
+                    # merely adds context must NOT demote. This case is different in kind: the
+                    # finding's own APPLICABILITY becomes conditional, since the card states
+                    # the comparison no longer holds if the Basic downgrade route is taken. A
+                    # High chip beside a EUR 0 figure and an "if that route is chosen instead"
+                    # sentence reads as three things disagreeing; Review says "read this
+                    # alongside the other card", which is exactly the intent. High is retained
+                    # whenever this consolidation IS the active savings route.
+                    $rec.Confidence = if ($bizDowngradeClaimed) { 'Review' } else { 'High' }
+                    $rec.Tier = 2
                     $results.Add($rec)
                 }
             }
