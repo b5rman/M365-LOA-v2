@@ -4530,6 +4530,104 @@ Describe 'Scenario evaluation -- 185-BundleConsolidation' {
 }
 
 # ============================================================
+# Copilot on an account with no Exchange Online mailbox
+# ============================================================
+Describe 'Copilot cards disclose the Exchange Online mailbox prerequisite' {
+    <#
+    Assessment review of run 20260727_102555. 18 of 56 Copilot holders on that tenant have no
+    Exchange Online mailbox, and their cards said "Monitor adoption depth for ROI" or offered
+    training -- on seats where a documented prerequisite is unmet.
+
+    Microsoft Learn, "Microsoft 365 Copilot and on-premises mailboxes"
+    (exchange/hybrid-deployment/exchange-hybrid-and-copilot-behaviour) is explicit, and its
+    behaviour table gives two DIFFERENT consequences that the card must not conflate:
+      - in Outlook: "Copilot icon exists but is dimmed / grayed-out and no UX can be called"
+      - outside Outlook: "Copilot available outside Outlook for cloud content; mailbox
+        grounding not supported"
+    So the licence is NOT wasted -- Copilot still works on cloud content elsewhere -- but
+    Outlook Copilot is unusable and nothing anywhere can ground on mail OR CALENDAR.
+    "Minimum requirements" states the rule directly: "User's primary mailbox must be in
+    Exchange Online... On-premises and hybrid mailboxes do not support this grounding."
+
+    The run's own data matches the prediction: of 38 Cloud-mailbox holders 35 show Outlook
+    Copilot activity (92%); of 18 without one, 1 does (6%).
+
+    Two deliberate constraints:
+      - LOCATION-NEUTRAL wording. Get-LoaMailboxLocation cannot prove on-premises hosting
+        (MailUser is also a cloud-native or cross-tenant-migration type), so the card states
+        the fact it can defend -- no Exchange Online mailbox -- exactly as 010 does.
+      - Confidence is NOT demoted. This repo's own report legend defines Confidence as
+        EVIDENCE STRENGTH, and the evidence for "active in these apps" is unchanged; the note
+        changes what to conclude, not how well it is known.
+    #>
+
+    BeforeAll {
+        $script:sc100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:tenant = New-TestTenantContext
+
+        function New-CopilotContext {
+            param([string]$Location)
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+            $c.IsLicensed = $true; $c.IsAccountEnabled = $true
+            $c.MailboxLocation = $Location
+            $c.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            $c
+        }
+        function Get-CopilotRec {
+            param($Ctx, [string]$Tag)
+            $r = Invoke-Scenarios -Scenarios @($script:sc100) -Context $Ctx -TenantContext $script:tenant
+            @($r | Where-Object { $_.Tag -eq $Tag })
+        }
+    }
+
+    It 'COPILOT_ACTIVE names the unmet mailbox prerequisite instead of only reporting adoption' {
+        $ctx = New-CopilotContext -Location 'OnPremises'
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
+        $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_ACTIVE'
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the ACTIVE branch'
+        $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
+        $rec[0].Text | Should -BeLike '*calendar*' -Because 'Learn names calendar grounding explicitly, and readers assume mail only'
+        # Must not overclaim: Copilot still works outside Outlook on cloud content.
+        $rec[0].Text | Should -Not -BeLike '*Copilot cannot be used*'
+        # Must not assert hosting the classifier cannot prove.
+        $rec[0].Text | Should -Not -BeLike '*on-premises*'
+    }
+
+    It 'COPILOT_ACTIVE keeps its Confidence -- the note changes the conclusion, not the evidence' {
+        $ctx = New-CopilotContext -Location 'OnPremises'
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
+        $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_ACTIVE'
+        $rec[0].Confidence | Should -Be 'High'
+        $rec[0].Savings | Should -Be 0
+    }
+
+    It 'COPILOT_WATCHLIST says so too -- training cannot fix a structural prerequisite' {
+        $ctx = New-CopilotContext -Location 'OnPremises'
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '' }
+        $ctx.EmailTotal = 200; $ctx.TeamsChatMsg = 50; $ctx.HasAnyActivity = $true
+        $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_WATCHLIST'
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the WATCHLIST branch'
+        $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
+    }
+
+    It 'Stays silent for a Cloud mailbox -- the prerequisite is met, so there is nothing to say' {
+        $ctx = New-CopilotContext -Location 'Cloud'
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
+        $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_ACTIVE'
+        $rec[0].Text | Should -Not -BeLike '*Exchange Online mailbox*'
+    }
+
+    It 'Stays silent when the mailbox location is Unknown (RC2: unmeasured is not a finding)' {
+        # A failed recipient sweep must never manufacture a prerequisite warning.
+        $ctx = New-CopilotContext -Location 'Unknown'
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
+        $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_ACTIVE'
+        $rec[0].Text | Should -Not -BeLike '*Exchange Online mailbox*'
+    }
+}
+
+# ============================================================
 # 010-DisabledAccount (extended)
 # ============================================================
 Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
