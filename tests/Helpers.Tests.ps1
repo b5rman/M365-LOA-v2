@@ -3908,8 +3908,19 @@ Describe 'M365SkuData.json planCapabilities matches the 27/7/2026 licensing matr
         # every compliance add-on carries RMS_S_PREMIUM2 and none carries RMS_S_PREMIUM,
         # because they layer on a base that already has it. Asserting P1 on the ADD-ON is
         # wrong even though the holder's effective entitlement includes it.
-        $script:capJson.planCapabilities.PURVIEW_SUITE_FLW.AIPPlan1 | Should -BeFalse
-        $script:capJson.planCapabilities.PURVIEW_SUITE_FLW.AIPPlan2 | Should -BeTrue
+        #
+        # The same catalogue evidence settles the other three compliance ADD-ONS, which is
+        # why none of them is exempted from the suiteIncludes/planCapabilities guard below:
+        # SPE_F5_SECCOMP is the Microsoft 365 F5 Security + Compliance add-on and
+        # INFORMATION_PROTECTION_COMPLIANCE is Microsoft 365 E5 Compliance -- both layer on
+        # a base, neither ships RMS_S_PREMIUM. Note SPE_F5_SECCOMP is the one SKU where the
+        # matrix's two Information-Protection rows disagree with each other (blank vs tick);
+        # the catalogue breaks that tie, the matrix alone could not.
+        foreach ($addon in 'PURVIEW_SUITE_FLW', 'M365_PURVIEW_SUITE_BUSINESS',
+                           'SPE_F5_SECCOMP', 'INFORMATION_PROTECTION_COMPLIANCE') {
+            $script:capJson.planCapabilities.$addon.AIPPlan1 | Should -BeFalse -Because "$addon is a compliance add-on: it carries RMS_S_PREMIUM2, not RMS_S_PREMIUM"
+            $script:capJson.planCapabilities.$addon.AIPPlan2 | Should -BeTrue  -Because "$addon is what ADDS AIP P2 on top of the base licence"
+        }
     }
     It 'Purview add-on suites include Defender for Cloud Apps' {
         # Frontline matrix ticks "Defender for Cloud Apps" AND "App Governance" for the
@@ -3949,10 +3960,17 @@ Describe 'M365SkuData.json AIP coverage agrees with itself' {
     "Information Protection for M365"), because PR #119 established that pairing that matrix's
     columns by label alone is wrong -- SPE_F1 is Microsoft 365 *F3*, M365_F1 is F1.
 
-    Five are matrix-confirmed and fixed. Four are NOT, and are listed as pending below rather
-    than guessed at: SPE_F5_SECCOMP because the two matrix rows disagree with each other
-    (blank vs tick), and three Purview/Information-Protection add-on bundles that are not
-    matrix rows at all. Guessing on those would repeat the very mistake this fixes.
+    Five are matrix-confirmed suites, fixed by adding RIGHTSMANAGEMENT to suiteIncludes.
+    The other two are neither suites nor matrix rows: SPE_F5_SECCOMP (Microsoft 365 F5
+    Security + Compliance add-on) and INFORMATION_PROTECTION_COMPLIANCE (Microsoft 365 E5
+    Compliance), joined later by the two Purview add-on bundles. Those four were resolved
+    in the OPPOSITE direction -- by clearing planCapabilities.AIPPlan1 rather than adding
+    RIGHTSMANAGEMENT -- once Microsoft's own product catalogue showed why: every compliance
+    ADD-ON carries RMS_S_PREMIUM2 (AIP P2) and none carries RMS_S_PREMIUM (P1). The base
+    licence supplies P1; the add-on layers P2 on top. Claiming P1 for an add-on that never
+    ships it is the same class of error as the original drift, in a different structure.
+
+    The pending set is therefore empty, and the guard below is unconditional.
     #>
     BeforeAll {
         $script:aipJson = Get-Content "$PSScriptRoot\..\M365SkuData.json" -Raw | ConvertFrom-Json
@@ -3983,17 +4001,11 @@ Describe 'M365SkuData.json AIP coverage agrees with itself' {
 
     It 'suiteIncludes and planCapabilities agree about AIP for every SKU that declares both' {
         # The general guard: this drift existed because two structures could disagree with
-        # nothing watching. New disagreements now fail here. The pending set is explicit --
-        # if one is resolved, delete it from this list and the guard tightens automatically.
-        $pending = @(
-            'SPE_F5_SECCOMP'                    # matrix rows disagree: 'Information Protection' blank, '...for M365' ticked
-            'INFORMATION_PROTECTION_COMPLIANCE' # add-on bundle, not a matrix row
-            'M365_PURVIEW_SUITE_BUSINESS'       # add-on bundle, not a matrix row
-            'PURVIEW_SUITE_FLW'                 # add-on bundle, not a matrix row
-        )
+        # nothing watching. Every SKU declaring both now agrees, so there is no allowlist --
+        # any new disagreement, in either direction, fails here.
         $suites = $script:aipJson.suiteIncludes.PSObject.Properties.Name
         $caps   = $script:aipJson.planCapabilities.PSObject.Properties.Name
-        $bad = foreach ($s in ($suites | Where-Object { $caps -contains $_ -and $_ -notin $pending })) {
+        $bad = foreach ($s in ($suites | Where-Object { $caps -contains $_ })) {
             $hasRm  = [bool]($script:aipJson.suiteIncludes.$s -contains 'RIGHTSMANAGEMENT')
             $capAip = [bool]$script:aipJson.planCapabilities.$s.AIPPlan1
             if ($hasRm -ne $capAip) { "$s (planCapabilities.AIPPlan1=$capAip, suiteIncludes RIGHTSMANAGEMENT=$hasRm)" }

@@ -629,9 +629,18 @@ could be dropped reported that Information Protection had no replacement and wou
 Microsoft 365 Business Premium includes it, so the warning was wrong -- and wrong in the
 direction that makes a saving look riskier than it is. The reference data contradicted itself:
 two places already recorded Business Premium as including it; only the entry the assessment
-reads disagreed. Seven plans had the same internal disagreement. Five are confirmed and
-corrected; four are recorded as unresolved rather than guessed at, because the sources either
-disagree about them or do not cover them.
+reads disagreed.
+
+Nine plans had the same internal disagreement, and all nine are now resolved -- but not all in
+the same direction, which is the point. Five are suites the matrix confirms as including
+Information Protection, so the missing entry was added. The other four are compliance *add-ons*
+rather than suites, and there the reference data was wrong the other way round: an add-on layers
+the advanced tier on top of a base licence that already provides the basic one, so recording the
+basic tier against the add-on itself overstates what the add-on contributes. Microsoft's own
+service-plan catalogue settles this consistently -- every one of these add-ons ships the advanced
+plan and none ships the basic one -- including for the single plan where the matrix's own two
+Information Protection rows disagree with each other. A new check now requires the two halves of
+the reference data to agree for every plan, with no exemptions.
 
 **Plan capability flags.** A sweep of every capability flag against the same matrix found
 thirteen corrections, clustered in two places:
@@ -644,14 +653,12 @@ thirteen corrections, clustered in two places:
   Windows Enterprise (it includes Windows Business, a lower tier), while Frontline F3 -- which
   does include Windows Enterprise, bar one servicing option -- was recorded as not having it.
 
-Also: the two Purview add-on suites claimed the base level of Information Protection, which
-comes from the underlying licence rather than the add-on, and omitted Defender for Cloud Apps,
-which the add-on genuinely provides.
+Also: the two Purview add-on suites omitted Defender for Cloud Apps, which the add-on genuinely
+provides. Their Information Protection entries are part of the nine described above.
 
 **No assessment output changes.** None of these flags is consumed by an assessment today; they
-are corrected so that the first one to use them inherits accurate data. New checks keep the
-Frontline F1/F3 distinction from collapsing again, and require the two halves of the licensing
-model to agree with each other.
+are corrected so that the first one to use them inherits accurate data. A new check keeps the
+Frontline F1/F3 distinction from collapsing again.
 
 ### v0.9.89 -- The report says where each mailbox lives
 
