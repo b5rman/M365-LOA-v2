@@ -26928,3 +26928,55 @@ Describe '190-Arbitrage: E3_TO_E1 no-cloud-mailbox determination (255 twin)' {
         $rec[0].Savings | Should -Be 0
     }
 }
+
+Describe '081-BusinessToFrontline: no-cloud-mailbox determination on both legs' {
+    <#
+    081's F1 leg (:180) and F3 leg (:182) share one `else` gate (Test-ExoDataVerified false)
+    and, until now, one hedge sentence -- the same false ask 255/190 already dropped. Scope is
+    narrower here than in 255/190: 081's Savings/Confidence are already gated on separate
+    storage and price checks (Option A does not apply), so only the hold clause changes.
+    #>
+    BeforeAll {
+        $script:sc081  = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }
+        $script:tenant = New-TestTenantContext
+        $script:tenant.ExoConnected     = $true
+        $script:tenant.ExoDataPopulated = $true
+
+        function New-F3Ctx {
+            param([string]$Location = 'Cloud', [bool]$Archive = $false)
+            $c = New-BaseUserContext
+            $c.SkuList          = @('STANDARDPACK')
+            $c.IsLicensed       = $true
+            $c.IsAccountEnabled = $true
+            $c.UsesDesktop      = $false
+            $c.UsesWeb          = $true
+            $c.MailboxType      = ''
+            $c.MailboxLocation  = $Location
+            $c.HasCrossPremisesArchive = $Archive
+            $c.EffectiveSkuSet  = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            [void]$c.EffectiveSkuSet.Add('EXCHANGESTANDARD')
+            $c
+        }
+        function Get-F3Rec {
+            param($Ctx)
+            @(Invoke-Scenarios -Scenarios @($script:sc081) -Context $Ctx -TenantContext $script:tenant |
+                Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+        }
+    }
+
+    It 'States the determination for an on-premises mailbox' {
+        $rec = Get-F3Rec -Ctx (New-F3Ctx -Location 'OnPremises')
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach a downgrade leg'
+        $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
+        $rec[0].Text | Should -Not -BeLike '*could not be verified*'
+        # Scope guard: this task changes only the hold clause -- 081's Savings/Confidence stay
+        # gated on the storage/price checks above this branch, unlike 255/190's Option A.
+        $rec[0].Savings    | Should -Be 0
+        $rec[0].Confidence | Should -Be 'Review'
+    }
+
+    It 'Keeps hedging on a cross-premises archive' {
+        $rec = Get-F3Rec -Ctx (New-F3Ctx -Location 'OnPremises' -Archive $true)
+        $rec[0].Text | Should -BeLike '*could not be verified*'
+    }
+}
