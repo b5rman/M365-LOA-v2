@@ -27011,7 +27011,7 @@ Describe '120-ExoRightSizing: no-cloud-mailbox determination' {
         $script:tenant.ExoDataPopulated = $true
 
         function New-Exo120Ctx {
-            param([string]$Location = 'Cloud', [bool]$Archive = $false)
+            param([string]$Location = 'Cloud', [bool]$Archive = $false, [bool]$HasArchiveMailbox = $false)
             $c = New-BaseUserContext
             $c.SkuList          = @('EXCHANGEENTERPRISE')
             $c.IsLicensed       = $true
@@ -27020,6 +27020,7 @@ Describe '120-ExoRightSizing: no-cloud-mailbox determination' {
             $c.MailboxType      = ''
             $c.MailboxLocation  = $Location
             $c.HasCrossPremisesArchive = $Archive
+            $c.HasArchiveMailbox = $HasArchiveMailbox
             # Task-runner fix: the brief's own fixture omitted these two -- 120's outer gate
             # (:43) requires BOTH ctx.Mailbox and ctx.Email to be truthy report rows before the
             # size gate is even consulted. Every other 120 fixture in this file sets both; an
@@ -27057,11 +27058,36 @@ Describe '120-ExoRightSizing: no-cloud-mailbox determination' {
         $rec[0].Savings | Should -BeGreaterThan 0
     }
 
+    # F2 (final whole-branch review): ctx.HasArchiveMailbox on a determined no-cloud-mailbox
+    # account is at best a stale/leftover value the real Build-UserContext pipeline cannot
+    # produce (MailboxSizeMB/EmailTotal evidence forces 'Cloud' before recipient type is
+    # ever consulted, mirroring 130's identical reachability note) -- rendering "archive
+    # mailbox active" beside $holdNote120's "no ... cloud archive applies to it" would
+    # self-contradict, and the archive question is just as inapplicable as the mailbox-size
+    # one, so it must not demote Confidence either.
+    It 'Determined state: suppresses the archive clause unconditionally and does not demote Confidence for it' {
+        $rec = Get-Exo120Rec -Ctx (New-Exo120Ctx -Location 'OnPremises' -HasArchiveMailbox $true)
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the downgrade branch'
+        $rec[0].Text | Should -Not -BeLike '*archive mailbox active*'
+        $rec[0].Confidence | Should -Not -Be 'Review' -Because 'an inapplicable archive question must not demote Confidence'
+        $rec[0].Confidence | Should -Be 'Medium'
+    }
+
     It 'Keeps hedging on a cross-premises archive' {
         $rec = Get-Exo120Rec -Ctx (New-Exo120Ctx -Location 'OnPremises' -Archive $true)
         $rec[0].Text | Should -BeLike '*could not be verified*'
         $rec[0].Savings | Should -Be 0
     }
+
+    # F2 byte-identical check: the genuinely-verified archive-present case (holdAnswered120
+    # false, exoDataVerified true) is already pinned in the "Scenario evaluation --
+    # 120-ExoRightSizing" Describe above ("Drops confidence to Review when archive present")
+    # -- $archiveQuestionOpen120's -not $holdAnswered120 factor reduces to a no-op there, so
+    # that pre-existing test doubles as the regression pin for this fix leaving the verified
+    # path untouched. Not duplicated here because this Describe's own MailboxType='' + always-
+    # present MailboxSizeMB fixture shape makes exoDataVerified false everywhere except the
+    # holdAnswered120 branch (see New-Exo120Ctx), so a same-shaped "verified but not
+    # determined" case cannot be built with this helper.
 }
 
 Describe '130-LegacyServiceAccount: no-cloud-mailbox determination' {

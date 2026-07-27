@@ -76,11 +76,22 @@
                 $holdNote120 = if ($holdAnswered120) { Get-NoCloudMailboxHoldNote } else { "" }
                 # When archive is present we drop confidence to Review (size unknown -- consultant
                 # must verify the archive fits Plan 1's 50 GB ceiling before acting).
-                if ($ctx.HasArchiveMailbox) {
+                #
+                # F2 (final whole-branch review, mirrors 130's $archiveQuestionOpen130): once the
+                # recipient sweep has determined this account has no Exchange Online mailbox, no
+                # cloud archive applies to it either -- ctx.HasArchiveMailbox on a determined
+                # account is at best a stale/leftover value the real Build-UserContext pipeline
+                # cannot produce (MailboxSizeMB/EmailTotal evidence forces 'Cloud' before recipient
+                # type is ever consulted). Rendering "archive mailbox active" beside $holdNote120's
+                # "no ... cloud archive applies to it" would self-contradict, and an inapplicable
+                # archive question must not demote Confidence either. Suppressed unconditionally on
+                # determination, not only when ctx.HasArchiveMailbox happens to be false.
+                $archiveQuestionOpen120 = $ctx.HasArchiveMailbox -and -not $holdAnswered120
+                if ($archiveQuestionOpen120) {
                     $archiveNote = ", archive mailbox active (verify total archive size <50 GB before downgrading -- Plan 1's archive ceiling is 50 GB and content above the ceiling is at risk of permanent loss when the entitlement is reduced)"
                     $exoConfidence = 'Review'
                 } else {
-                    $archiveNote = ", no archive mailbox"
+                    $archiveNote = if ($holdAnswered120) { "" } else { ", no archive mailbox" }
                     $exoConfidence = 'Medium'
                 }
 
