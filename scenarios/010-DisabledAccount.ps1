@@ -163,7 +163,7 @@
         # SHORTER. Positive-form predicate so any context predating the sweep ('Unknown', or
         # the field absent) keeps the hedge. The cross-premises archive is the one genuine
         # exception: it IS licensed and cloud-resident, so those accounts keep the hedge.
-        $noCloudMailbox = ($ctx.MailboxLocation -in @('OnPremises', 'None')) -and -not $ctx.HasCrossPremisesArchive
+        $noCloudMailbox = (Test-NoCloudMailbox -Ctx $ctx) -and -not $ctx.HasCrossPremisesArchive
         if (-not (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -and -not $noCloudMailbox) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
