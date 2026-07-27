@@ -142,12 +142,28 @@
                     # above passes as if the hold/archive risk had been confirmed clear even when it
                     # was never checked. Hedge instead of asserting the E1 fit as confirmed.
                     $exoDataVerified190 = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
-                    if ($exoDataVerified190) {
-                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days). Mailbox ($($ctx.MailboxSizeMB) MB) is under Office 365 E1's 50 GB limit. A downgrade to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) may be worth considering.$mdoNote Potential savings: $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
+                    # Twin of 255-E3ToE1Downgrade: the recipient sweep can now say WHY the
+                    # fields are unmeasured, and "no Exchange Online mailbox" closes the
+                    # question rather than leaving it open (PR #125). Refines the existing
+                    # $exoDataVerified190 gate; a measured account is untouched.
+                    $holdAnswered190 = Test-HoldQuestionAnswered -Ctx $ctx
+                    # RC2 (twin of 255's identical fix): 190's own outer gate requires a
+                    # non-null MailboxSizeMB just to reach this inner block at all, so a
+                    # literal null can never land in the interpolation below -- but nothing
+                    # stops MailboxSizeMB from holding a real, non-null leftover number on a
+                    # determined no-cloud-mailbox account (this fixture's own 1024 is exactly
+                    # that shape). Rendering "Mailbox (1024 MB) is under ..." beside "this
+                    # account has no Exchange Online mailbox" would self-contradict, so the
+                    # clause is omitted unconditionally once the question is determined, not
+                    # merely when the number happens to be null.
+                    $o365MbxNote190 = if ($holdAnswered190) { "" } else { " Mailbox ($($ctx.MailboxSizeMB) MB) is under Office 365 E1's 50 GB limit." }
+                    if ($exoDataVerified190 -or $holdAnswered190) {
+                        $holdNote190 = if ($holdAnswered190) { Get-NoCloudMailboxHoldNote } else { "" }
+                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190$holdNote190 A downgrade to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) may be worth considering.$mdoNote Potential savings: $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
                         $rec.Savings = $o365E3Save
                         $rec.Confidence = if ($o365MdoAddon -gt 0) { 'Review' } else { 'Medium' }
                     } else {
-                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days). Mailbox ($($ctx.MailboxSizeMB) MB) is under Office 365 E1's 50 GB limit. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading.$mdoNote If clear, Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
+                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190 Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading.$mdoNote If clear, Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
                         $rec.Savings = 0
                         $rec.Confidence = 'Review'
                     }

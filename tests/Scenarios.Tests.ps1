@@ -26863,3 +26863,68 @@ Describe '255-E3ToE1Downgrade: no Exchange Online mailbox closes the hold questi
         $rec[0].Savings | Should -Be 0
     }
 }
+
+Describe '190-Arbitrage: E3_TO_E1 no-cloud-mailbox determination (255 twin)' {
+    <#
+    190's O365 E3 -> E1 branch is the documented twin of 255-E3ToE1Downgrade -- the same
+    rule that governed the RC5 MDO-netting change across this pair. It must move with 255
+    or the finding half-closes.
+    #>
+    BeforeAll {
+        $script:sc190  = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        $script:tenant = New-TestTenantContext
+        $script:tenant.ExoConnected     = $true
+        $script:tenant.ExoDataPopulated = $true
+
+        function New-Arb190Ctx {
+            param([string]$Location = 'Cloud', [bool]$Archive = $false)
+            $c = New-BaseUserContext
+            $c.SkuList          = @('ENTERPRISEPACK')
+            $c.IsLicensed       = $true
+            $c.IsAccountEnabled = $true
+            $c.UsesDesktop      = $false
+            $c.UsesWeb          = $true
+            $c.MailboxSizeMB    = 1024
+            $c.MailboxType      = ''
+            $c.MailboxLocation  = $Location
+            $c.HasCrossPremisesArchive = $Archive
+            # 190's own outer gate (unlike 255's) requires $ctx.M365App to be truthy just to
+            # reach the E3_TO_E1 branch at all -- without this the fixture never fires.
+            $c.M365App          = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.EffectiveSkuSet  = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            [void]$c.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+            $c
+        }
+        function Get-Arb190Rec {
+            param($Ctx)
+            @(Invoke-Scenarios -Scenarios @($script:sc190) -Context $Ctx -TenantContext $script:tenant |
+                Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        }
+    }
+
+    It 'States the determination and books the savings for an on-premises mailbox' {
+        $rec = Get-Arb190Rec -Ctx (New-Arb190Ctx -Location 'OnPremises')
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the E3_TO_E1 branch'
+        $rec[0].Text    | Should -BeLike '*no Exchange Online mailbox*'
+        $rec[0].Text    | Should -Not -BeLike '*could not be verified*'
+        # MailboxSizeMB is 1024 in this fixture (a real, non-null number -- 190's own outer
+        # gate requires a non-null size just to reach this branch at all, unlike 255). Once
+        # the sweep has determined there is no Exchange Online mailbox, that number belongs
+        # to nothing this account has; rendering it beside "no Exchange Online mailbox" would
+        # self-contradict (the same RC2 class Task 2 fixed in 255). The clause must be
+        # omitted unconditionally on the determined branch, not merely when the number is null.
+        $rec[0].Text    | Should -Not -BeLike '*Mailbox (*'
+        $rec[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Keeps hedging on a cross-premises archive' {
+        $rec = Get-Arb190Rec -Ctx (New-Arb190Ctx -Location 'OnPremises' -Archive $true)
+        $rec[0].Text    | Should -BeLike '*could not be verified*'
+        $rec[0].Savings | Should -Be 0
+    }
+
+    It 'Keeps hedging when the sweep failed' {
+        $rec = Get-Arb190Rec -Ctx (New-Arb190Ctx -Location 'Unknown')
+        $rec[0].Savings | Should -Be 0
+    }
+}
