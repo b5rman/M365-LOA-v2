@@ -70,6 +70,10 @@
                 # so it stays reliable either way -- only the hold/auto-expanding-archive state
                 # is unverifiable here, not archive presence in general.
                 $exoDataVerified = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
+                # Determined-inapplicable is not the same as unmeasured (PR #125 sweep): an
+                # account with no Exchange Online mailbox cannot carry an M365 hold at all.
+                $holdAnswered120 = Test-HoldQuestionAnswered -Ctx $ctx
+                $holdNote120 = if ($holdAnswered120) { Get-NoCloudMailboxHoldNote } else { "" }
                 # When archive is present we drop confidence to Review (size unknown -- consultant
                 # must verify the archive fits Plan 1's 50 GB ceiling before acting).
                 if ($ctx.HasArchiveMailbox) {
@@ -101,8 +105,8 @@
                 }
 
                 $rec = [Recommendation]::new()
-                if ($exoDataVerified) {
-                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned but mailbox is $mbDisplay (under 45 GB), $emailNote$archiveNote. Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote"
+                if ($exoDataVerified -or $holdAnswered120) {
+                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned but mailbox is $mbDisplay (under 45 GB), $emailNote$archiveNote.$holdNote120 Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote"
                     $rec.Savings = $exoAnnualSavings
                 } else {
                     # RC2 (finding #43): litigation hold and auto-expanding archive state could

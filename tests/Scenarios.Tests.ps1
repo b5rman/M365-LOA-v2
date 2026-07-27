@@ -26986,3 +26986,71 @@ Describe '081-BusinessToFrontline: no-cloud-mailbox determination on both legs' 
         $rec[0].Text | Should -BeLike '*If clear*' -Because 'the hedge branch is byte-identical and keeps the conditional framing'
     }
 }
+
+Describe '120-ExoRightSizing: no-cloud-mailbox determination' {
+    <#
+    Sibling of the 255/190/081 fix in this same chain: 120's own hold hedge asked the reader
+    to confirm a litigation hold and archive state that PR #125's recipient sweep can already
+    rule out for an account with no Exchange Online mailbox at all. Option A (locked): the
+    determined state books the same savings the verified path would, unlike 081 (which keeps
+    Savings=0 -- 120 has no independent storage/price gate downstream of the hold check).
+
+    120's own outer gate (:58) already requires a non-null MailboxSizeMB before $mbDisplay is
+    ever computed or this branch is even reached (`$null -ne $mbSizeMB` guards the PowerShell
+    "$null -lt N is true" trap) -- unlike 255, where the mailbox-size clause had its own
+    separate tri-state note independent of the branch's outer gate. A determined-no-mailbox
+    account with a null MailboxSizeMB therefore cannot reach $mbDisplay here at all; it falls
+    through to the pre-existing "data missing from reports" fallback (:123-127, untouched by
+    this task). The fixture below sets a real MailboxSizeMB (matching the sibling tasks'
+    fixture shape) purely to satisfy that outer gate so the branch under test is reachable.
+    #>
+    BeforeAll {
+        $script:sc120  = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
+        $script:tenant = New-TestTenantContext
+        $script:tenant.ExoConnected     = $true
+        $script:tenant.ExoDataPopulated = $true
+
+        function New-Exo120Ctx {
+            param([string]$Location = 'Cloud', [bool]$Archive = $false)
+            $c = New-BaseUserContext
+            $c.SkuList          = @('EXCHANGEENTERPRISE')
+            $c.IsLicensed       = $true
+            $c.IsAccountEnabled = $true
+            $c.MailboxSizeMB    = 2048
+            $c.MailboxType      = ''
+            $c.MailboxLocation  = $Location
+            $c.HasCrossPremisesArchive = $Archive
+            # Task-runner fix: the brief's own fixture omitted these two -- 120's outer gate
+            # (:43) requires BOTH ctx.Mailbox and ctx.Email to be truthy report rows before the
+            # size gate is even consulted. Every other 120 fixture in this file sets both; an
+            # omission here would silently fall through to the "data missing from reports"
+            # branch (:123-127) instead of the branch under test.
+            $c.Mailbox          = $true
+            $c.Email            = $true
+            $c.EffectiveSkuSet  = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            [void]$c.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+            $c
+        }
+        function Get-Exo120Rec {
+            param($Ctx)
+            @(Invoke-Scenarios -Scenarios @($script:sc120) -Context $Ctx -TenantContext $script:tenant |
+                Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
+        }
+    }
+
+    It 'States the determination for an on-premises mailbox and books the savings' {
+        $rec = Get-Exo120Rec -Ctx (New-Exo120Ctx -Location 'OnPremises')
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the downgrade branch'
+        $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
+        $rec[0].Text | Should -Not -BeLike '*could not be verified*'
+        # Option A (locked): the determined state books the same savings the verified path
+        # books, not the unmeasured path's withheld/conditional figure.
+        $rec[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Keeps hedging on a cross-premises archive' {
+        $rec = Get-Exo120Rec -Ctx (New-Exo120Ctx -Location 'OnPremises' -Archive $true)
+        $rec[0].Text | Should -BeLike '*could not be verified*'
+        $rec[0].Savings | Should -Be 0
+    }
+}
