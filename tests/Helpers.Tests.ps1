@@ -4022,3 +4022,79 @@ Describe 'M365SkuData.json AIP coverage agrees with itself' {
         $script:aipJson.suiteIncludes.SPB | Should -Contain 'RIGHTSMANAGEMENT'
     }
 }
+
+Describe 'Test-HoldQuestionAnswered' {
+    <#
+    Strict refinement of Test-ExoDataVerified's negative case. That gate says "this user's
+    hold state is not measured"; the recipient sweep added in PR #125 can now say WHY. When
+    the reason is "there is no Exchange Online mailbox", the question is ANSWERED, not open --
+    M365 cannot hold a mailbox it does not host. Positive form throughout: anything unknown
+    returns $false and the caller keeps its existing hedge.
+    #>
+    BeforeAll {
+        function New-HoldCtx {
+            param([string]$Location = 'Cloud', [bool]$Archive = $false, [bool]$Hold = $false)
+            [pscustomobject]@{
+                MailboxLocation         = $Location
+                HasCrossPremisesArchive = $Archive
+                IsLitigationHold        = $Hold
+            }
+        }
+    }
+
+    It 'Answers the question for an on-premises mailbox with no cloud archive' {
+        Test-HoldQuestionAnswered -Ctx (New-HoldCtx -Location 'OnPremises') | Should -BeTrue
+    }
+
+    It 'Answers the question for an account with no mailbox anywhere' {
+        Test-HoldQuestionAnswered -Ctx (New-HoldCtx -Location 'None') | Should -BeTrue
+    }
+
+    It 'Leaves the question OPEN when a cross-premises archive exists' {
+        # That archive IS cloud-resident and hold-capable, so the hold question is live.
+        # Mirrors Get-HoldDisclosure's own documented exception.
+        Test-HoldQuestionAnswered -Ctx (New-HoldCtx -Location 'OnPremises' -Archive $true) | Should -BeFalse
+    }
+
+    It 'Leaves the question OPEN for a cloud mailbox' {
+        Test-HoldQuestionAnswered -Ctx (New-HoldCtx -Location 'Cloud') | Should -BeFalse
+    }
+
+    It 'Leaves the question OPEN when the sweep failed (Unknown must never read as no mailbox)' {
+        Test-HoldQuestionAnswered -Ctx (New-HoldCtx -Location 'Unknown') | Should -BeFalse
+    }
+
+    It 'Never overrides a CONFIRMED hold' {
+        # Defence in depth: IsLitigationHold true implies a cloud mailbox, so this should be
+        # unreachable -- the guard keeps it that way.
+        Test-HoldQuestionAnswered -Ctx (New-HoldCtx -Location 'OnPremises' -Hold $true) | Should -BeFalse
+    }
+
+    It 'Returns false for a null context and for a context with no location field' {
+        Test-HoldQuestionAnswered -Ctx $null | Should -BeFalse
+        Test-HoldQuestionAnswered -Ctx ([pscustomobject]@{}) | Should -BeFalse
+    }
+}
+
+Describe 'Get-NoCloudMailboxHoldNote' {
+    It 'Is one sentence that can survive the dashboard bullet splitter' {
+        $n = Get-NoCloudMailboxHoldNote
+        $n | Should -Match '^ [A-Z]'   -Because 'both dashboards split on (?<=[.!?])\s+(?=[A-Z0-9])'
+        $n | Should -Match '\.$'       -Because 'the next appended note starts with a space'
+        $n | Should -Not -Match '[–—€]' -Because 'no Unicode in PowerShell strings'
+    }
+
+    It 'States the determination and does NOT ask the reader to verify it' {
+        $n = Get-NoCloudMailboxHoldNote
+        $n | Should -BeLike '*no Exchange Online mailbox*'
+        $n | Should -Not -BeLike '*could not be verified*'
+        $n | Should -Not -BeLike '*confirm*'
+        $n | Should -Not -BeLike '*verify*'
+    }
+
+    It 'Stays location-neutral -- the classifier cannot prove on-premises hosting' {
+        # MailUser is also a cloud-native / cross-tenant-migration recipient type, so the
+        # wording must claim only the fact it can defend. Same rule as 010 and 100.
+        Get-NoCloudMailboxHoldNote | Should -Not -BeLike '*on-premises*'
+    }
+}

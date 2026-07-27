@@ -2936,6 +2936,63 @@ function Test-NoCloudMailbox {
     return [bool]($Ctx.MailboxLocation -in @('OnPremises', 'None'))
 }
 
+function Test-HoldQuestionAnswered {
+    <#
+    .SYNOPSIS
+        True when the litigation-hold / archive question is DETERMINED inapplicable for this
+        account, as opposed to merely unmeasured.
+    .DESCRIPTION
+        Test-ExoDataVerified answers "are this user's EXO-sourced fields real data?". When it
+        says no, the six inline hold sites hedge -- correctly, until PR #125's recipient sweep
+        gave us the REASON. If the reason is "this account has no Exchange Online mailbox",
+        the question is closed: Microsoft 365 cannot place a litigation hold on a mailbox it
+        does not host, so asking the reader to confirm one is asking them to establish a fact
+        the audit already has. See memory project_hybrid_onprem_mailbox_hold.
+
+        This is a strict REFINEMENT, never a widening. Callers must only consult it inside a
+        branch Test-ExoDataVerified already routed to the hedge, so an account whose data was
+        genuinely collected is untouched.
+
+        THE EXCEPTION mirrors Get-HoldDisclosure exactly: an on-premises primary mailbox can
+        still carry a cloud archive (Exchange Online Archiving for Exchange Server). That
+        archive IS licensed and cloud-resident and hold state reaches it via directory sync,
+        so for those accounts the question is genuinely live and this returns $false. Keeping
+        the two paths on the same rule is the point -- a future fifth mailbox state then has
+        one place to be considered, not two that can silently disagree.
+
+        Positive form, like Test-NoCloudMailbox: null, an absent field, and 'Unknown' (the
+        sweep failed) all return $false, so every pre-existing fixture and every -SkipEXO run
+        keeps its current hedge. Reading unmeasured as "no mailbox" is the one mistake that
+        could drop a real warning.
+    #>
+    param($Ctx)
+    if ($null -eq $Ctx) { return $false }
+    # A confirmed hold is a verified positive and must always be reported, whatever the
+    # location says. Should be unreachable (IsLitigationHold is only ever set from the
+    # Get-EXOMailbox sweep, so true implies a cloud mailbox) -- this keeps it that way.
+    if ($Ctx.IsLitigationHold) { return $false }
+    if ($Ctx.HasCrossPremisesArchive) { return $false }
+    return [bool](Test-NoCloudMailbox -Ctx $Ctx)
+}
+
+function Get-NoCloudMailboxHoldNote {
+    <#
+    .SYNOPSIS
+        The single sentence that replaces an EXO-unverified hold hedge once
+        Test-HoldQuestionAnswered has determined the question inapplicable.
+    .DESCRIPTION
+        One builder so all seven call sites read identically and a future rewording lands
+        everywhere at once. Deliberately LOCATION-NEUTRAL: Get-LoaMailboxLocation cannot prove
+        on-premises hosting (MailUser is also a cloud-native or cross-tenant-migration type),
+        so the note states only the fact it can defend, exactly as 010 and 100 do.
+
+        Leading space and capital initial, trailing period: both dashboards split prose into
+        bullets on (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase start would be glued onto the
+        previous bullet (the PR #107 class).
+    #>
+    return " This account has no Exchange Online mailbox, so no Microsoft 365 litigation hold or cloud archive applies to it."
+}
+
 function Get-HoldDisclosure {
     <#
     .SYNOPSIS
@@ -3141,6 +3198,8 @@ Export-ModuleMember -Function @(
     'Test-ExoDataVerified',
     'Get-LoaMailboxLocation',
     'Test-NoCloudMailbox',
+    'Test-HoldQuestionAnswered',
+    'Get-NoCloudMailboxHoldNote',
     'Get-HoldDisclosure',
     'Get-UnlicensedOneDriveRetentionFact',
     'Test-HasMailboxEvidence',
