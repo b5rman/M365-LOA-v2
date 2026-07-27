@@ -27043,6 +27043,15 @@ Describe '120-ExoRightSizing: no-cloud-mailbox determination' {
         $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the downgrade branch'
         $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
         $rec[0].Text | Should -Not -BeLike '*could not be verified*'
+        # Coordinator catch (mirrors Task 2's strengthened 255 assertion): the mailbox-size
+        # clause must be OMITTED UNCONDITIONALLY once the determination fires, not only when
+        # the size happens to be null -- rendering ANY figure (this fixture's own MailboxSizeMB
+        # = 2048, a genuinely non-null, non-zero value) for an account the determination just
+        # said has no cloud mailbox contradicts the very next sentence. This is the reachable
+        # overlap the null-only check missed: the outer gate at :58 requires a real size to
+        # enter the branch at all, so "determined" and "a size figure" are never mutually
+        # exclusive by construction -- only the text must keep them so.
+        $rec[0].Text | Should -Not -BeLike '*mailbox is*'
         # Option A (locked): the determined state books the same savings the verified path
         # books, not the unmeasured path's withheld/conditional figure.
         $rec[0].Savings | Should -BeGreaterThan 0

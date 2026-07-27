@@ -106,7 +106,16 @@
 
                 $rec = [Recommendation]::new()
                 if ($exoDataVerified -or $holdAnswered120) {
-                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned but mailbox is $mbDisplay (under 45 GB), $emailNote$archiveNote.$holdNote120 Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote"
+                    # Coordinator catch (mirrors Task 2's fix in 255's $mbxNote three-way
+                    # branch): the determined state must drop the mailbox-size clause
+                    # UNCONDITIONALLY, not only when $mbSizeMB happens to be null. The
+                    # determination itself is the reason the clause is inapplicable -- whether
+                    # the report carried a real 2 GB, a stale 0 MB, or anything else for an
+                    # account the sweep says has no cloud mailbox, rendering it as a measured
+                    # fact contradicts the very next sentence ($holdNote120). $mbDisplay itself
+                    # is untouched -- the hedge branch below still needs it unconditionally.
+                    $mbSizeLead120 = if ($holdAnswered120) { "assigned;" } else { "assigned but mailbox is $mbDisplay (under 45 GB)," }
+                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) $mbSizeLead120 $emailNote$archiveNote.$holdNote120 Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote"
                     $rec.Savings = $exoAnnualSavings
                 } else {
                     # RC2 (finding #43): litigation hold and auto-expanding archive state could
