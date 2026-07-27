@@ -616,7 +616,58 @@ App registration\
 
 ## Version
 
-Current: **v0.9.92**
+Current: **v0.9.93**
+
+### v0.9.93 -- The licence reference data is re-verified against the current matrix
+
+Two related corrections to the reference data the tool reasons from, both found by checking it
+against a freshly exported licensing matrix dated 27 July 2026 -- four months newer than the
+copy the tool had been carrying.
+
+**Information Protection.** A card assessing whether an Enterprise Mobility + Security add-on
+could be dropped reported that Information Protection had no replacement and would be lost.
+Microsoft 365 Business Premium includes it, so the warning was wrong -- and wrong in the
+direction that makes a saving look riskier than it is. The reference data contradicted itself:
+two places already recorded Business Premium as including it; only the entry the assessment
+reads disagreed.
+
+Nine plans had the same internal disagreement, and all nine are now resolved -- but not all in
+the same direction, which is the point. Five are suites the matrix confirms as including
+Information Protection, so the missing entry was added. The other four are compliance *add-ons*
+rather than suites, and there the reference data was wrong the other way round: an add-on layers
+the advanced tier on top of a base licence that already provides the basic one, so recording the
+basic tier against the add-on itself overstates what the add-on contributes. Microsoft's own
+service-plan catalogue settles this consistently -- every one of these add-ons ships the advanced
+plan and none ships the basic one -- including for the single plan where the matrix's own two
+Information Protection rows disagree with each other. A new check now requires the two halves of
+the reference data to agree for every plan, with no exemptions.
+
+**Plan capability flags.** A sweep of every capability flag against the same matrix found
+thirteen corrections, clustered in two places:
+
+- **Frontline F1 was described using Frontline F3's capabilities.** F1 was recorded as having a
+  Kiosk mailbox (it is calendar-only), as having no OneDrive (it has the same 2 GB as F3), and
+  as having full web and mobile app access (both are read-only). Those now read *ReadOnly*
+  rather than a yes/no that could only be wrong either way.
+- **Windows entitlements were inverted between two plans.** Business Premium was credited with
+  Windows Enterprise (it includes Windows Business, a lower tier), while Frontline F3 -- which
+  does include Windows Enterprise, bar one servicing option -- was recorded as not having it.
+
+Also: the two Purview add-on suites omitted Defender for Cloud Apps, which the add-on genuinely
+provides. Their Information Protection entries are part of the nine described above.
+
+**What this changes in a report.** Nothing on a tenant that does not hold one of the four
+compliance add-ons, which was verified against a real audit rather than assumed. More
+generally: the mailbox, storage, app-access, Windows and endpoint corrections are reference
+data that no assessment reads yet, so they are fixed now to be right for the first one that
+does. The Information Protection correction is read, but everywhere it is read it sits
+alongside checks for data loss prevention and eDiscovery that these add-ons satisfy on their
+own, so no assessment reaches a different conclusion. The Defender for Cloud Apps correction
+can change a report, and should: a holder of one of the two Purview add-ons may now see that
+product listed among their entitlements, and their security coverage summary may read one
+level higher -- because the add-on does include it and the data previously said otherwise.
+
+A new check keeps the Frontline F1/F3 distinction from collapsing again.
 
 ### v0.9.92 -- Copilot seats that cannot reach the mailbox now say so
 
@@ -679,8 +730,6 @@ It now counts every account the check returns an answer for, whatever the answer
 be compared against what the mailbox check saw and actually settle the question.
 
 No change to any assessment, figure or deliverable -- this is one number in the run log.
-
-### v0.9.89 -- The report says where each mailbox lives
 
 ### v0.9.89 -- The report says where each mailbox lives
 

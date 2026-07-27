@@ -3837,3 +3837,188 @@ Describe 'Get-HoldDisclosure suppresses the hold errand when no Exchange Online 
         (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix | Should -Not -BeLike '*on-premises*'
     }
 }
+
+Describe 'M365SkuData.json planCapabilities matches the 27/7/2026 licensing matrix' {
+    <#
+    Capability sweep, 2026-07-27. Every claim below is corroborated by at least two
+    independent sources: the general matrix (docs export, 27/7/2026), the Frontline-specific
+    matrix export of the same date, and for the Windows items m365maps' Frontline sheet which
+    states it in plain English -- "Microsoft 365 F3 includes Windows Enterprise except for
+    Long Term Servicing Chanel (LTSC)" and "Microsoft 365 F1 does not include Windows".
+
+    ROOT CAUSE of the M365_F1 group: that object was cloned from SPE_F1 and the F1/F3 delta
+    inverted. The three capabilities the matrix genuinely separates (Exchange, Office for the
+    Web, Mobile App) were copied unchanged, and the one it says is IDENTICAL (OneDrive) was
+    the only one differentiated.
+
+    THE NAMING TRAP, restated because it is the reason this went unnoticed: SPE_F1 is
+    Microsoft 365 **F3**, M365_F1 is F1. Pairing these by label is wrong (PR #119).
+
+    All of these flags are currently LATENT -- none appears in Merge-UserCapabilities' field
+    list, so none reaches ctx.Capabilities and no assessment changes today. They are fixed so
+    the first consumer to gate on them inherits correct data rather than a silent lie.
+    #>
+    BeforeAll { $script:capJson = Get-Content "$PSScriptRoot\..\M365SkuData.json" -Raw | ConvertFrom-Json }
+
+    It 'Business Premium does not claim a Windows Enterprise entitlement' {
+        # Matrix "Windows" row gives Business Premium the value 'Business' (Windows 11
+        # Business, a Pro-tier upgrade) against 'E3'/'E5'/'F3' elsewhere, it is blank on all
+        # 13 Enterprise-exclusive Windows features, and its support period reads 24 months
+        # against 36. Not an Enterprise entitlement.
+        $script:capJson.planCapabilities.SPB.WindowsEnterprise | Should -BeFalse
+    }
+    It 'Microsoft 365 F3 does claim one, and F1 does not' {
+        # SPE_F1 IS Microsoft 365 F3. m365maps states it outright; the Frontline matrix gives
+        # "Windows" = F3, ticks the whole Enterprise-exclusive block, and excludes only
+        # Long Term Servicing Channel ('--').
+        $script:capJson.planCapabilities.SPE_F1.WindowsEnterprise  | Should -BeTrue
+        $script:capJson.planCapabilities.M365_F1.WindowsEnterprise | Should -BeFalse
+    }
+    It 'F1 is calendar-only in Exchange, not Kiosk' {
+        # Frontline matrix: "Exchange Online" = Calendaronly (F1) vs Kiosk(2 GB) (F3).
+        # Calendar-only means no mailbox at all -- a materially different claim.
+        $script:capJson.planCapabilities.M365_F1.ExchangeTier | Should -Be 'CalendarOnly'
+        $script:capJson.planCapabilities.SPE_F1.ExchangeTier  | Should -Be 'Kiosk'
+    }
+    It 'F1 and F3 have the SAME OneDrive allowance -- the JSON invented a difference' {
+        # Frontline matrix: "OneDrive" = Kiosk(2 GB) for BOTH. 080-FrontlinePipeline's
+        # customer text agrees ("OneDrive limited to 2 GB (Kiosk)").
+        $script:capJson.planCapabilities.M365_F1.OneDriveStorage | Should -Be '2GB'
+        $script:capJson.planCapabilities.SPE_F1.OneDriveStorage  | Should -Be '2GB'
+    }
+    It 'F1 web and mobile apps are read-only -- a state neither true nor false can express' {
+        # Frontline matrix: "Office for the Web" and "Microsoft 365 Mobile App" both read
+        # 'Readonly' for F1 and tick for F3. true over-claims (no editing); false would
+        # under-claim (access does exist). Three-state is the only honest answer.
+        $script:capJson.planCapabilities.M365_F1.WebApps    | Should -Be 'ReadOnly'
+        $script:capJson.planCapabilities.M365_F1.MobileApps | Should -Be 'ReadOnly'
+        $script:capJson.planCapabilities.SPE_F1.WebApps     | Should -BeTrue
+        $script:capJson.planCapabilities.SPE_F1.MobileApps  | Should -BeTrue
+    }
+    It 'E3 asserts Defender for Endpoint consistently with its own MdeP1' {
+        # Hygiene: SPE_E3 was the only SKU of 38 with MdeP1 true and the rollup false.
+        $script:capJson.planCapabilities.SPE_E3.MdeP1               | Should -BeTrue
+        $script:capJson.planCapabilities.SPE_E3.DefenderForEndpoint | Should -BeTrue
+    }
+
+    It 'Purview add-on suites carry AIP P2 but NOT P1 -- the base licence supplies P1' {
+        # Frontline matrix, Purview column: the "Information Protection" row (AIP P1) is
+        # BLANK, while "Rules-Based Classification (Client & Scanner)" (the P2 capability)
+        # ticks. Microsoft's own service-plan catalogue says the same thing structurally --
+        # every compliance add-on carries RMS_S_PREMIUM2 and none carries RMS_S_PREMIUM,
+        # because they layer on a base that already has it. Asserting P1 on the ADD-ON is
+        # wrong even though the holder's effective entitlement includes it.
+        #
+        # The same catalogue evidence settles the other three compliance ADD-ONS, which is
+        # why none of them is exempted from the suiteIncludes/planCapabilities guard below:
+        # SPE_F5_SECCOMP is the Microsoft 365 F5 Security + Compliance add-on and
+        # INFORMATION_PROTECTION_COMPLIANCE is Microsoft 365 E5 Compliance -- both layer on
+        # a base, neither ships RMS_S_PREMIUM. Note SPE_F5_SECCOMP is the one SKU where the
+        # matrix's two Information-Protection rows disagree with each other (blank vs tick);
+        # the catalogue breaks that tie, the matrix alone could not.
+        foreach ($addon in 'PURVIEW_SUITE_FLW', 'M365_PURVIEW_SUITE_BUSINESS',
+                           'SPE_F5_SECCOMP', 'INFORMATION_PROTECTION_COMPLIANCE') {
+            $script:capJson.planCapabilities.$addon.AIPPlan1 | Should -BeFalse -Because "$addon is a compliance add-on: it carries RMS_S_PREMIUM2, not RMS_S_PREMIUM"
+            $script:capJson.planCapabilities.$addon.AIPPlan2 | Should -BeTrue  -Because "$addon is what ADDS AIP P2 on top of the base licence"
+        }
+    }
+    It 'Purview add-on suites include Defender for Cloud Apps' {
+        # Frontline matrix ticks "Defender for Cloud Apps" AND "App Governance" for the
+        # Purview column; the Business Premium suite diagram shows the same component.
+        # Add-on columns state what the add-on ADDS, so a tick there is authoritative.
+        $script:capJson.planCapabilities.PURVIEW_SUITE_FLW.CloudAppSecurity | Should -BeTrue
+        $script:capJson.planCapabilities.PURVIEW_SUITE_FLW.MdcApps          | Should -BeTrue
+    }
+    It 'The Business Purview suite is corrected the same way as its Frontline sibling' {
+        # No standalone Purview-Suite-for-Business column exists in the general matrix, so
+        # this rests on the product diagram (which shows Defender for Cloud Apps and NO
+        # Information Protection component) plus the catalogue's add-on pattern. Same
+        # product family, same structure -- fixing one and not the other would leave the
+        # file internally inconsistent for no reason.
+        $script:capJson.planCapabilities.M365_PURVIEW_SUITE_BUSINESS.AIPPlan1         | Should -BeFalse
+        $script:capJson.planCapabilities.M365_PURVIEW_SUITE_BUSINESS.AIPPlan2         | Should -BeTrue
+        $script:capJson.planCapabilities.M365_PURVIEW_SUITE_BUSINESS.CloudAppSecurity | Should -BeTrue
+    }
+}
+
+Describe 'M365SkuData.json AIP coverage agrees with itself' {
+    <#
+    Assessment review of run 20260727_102555. A card asserted that Azure Information
+    Protection "has no independently-held replacement detected" for a Microsoft 365 Business
+    Premium holder -- a determined NEGATIVE that is false: Business Premium includes AIP.
+
+    The JSON contradicted ITSELF. planCapabilities.SPB.AIPPlan1 was already $true, and
+    Helpers.psm1's inline suiteIncludes fallback for SPB already listed RIGHTSMANAGEMENT under
+    a header comment reading "Keep in lockstep with M365SkuData.json suiteIncludes" -- only
+    the JSON's own suiteIncludes disagreed. 225-IntuneShelfware reads suiteIncludes, so that
+    was the copy that reached the customer.
+
+    Sweeping the whole file found SEVEN such mismatches, not one, all in the same direction
+    (planCapabilities says AIP, suiteIncludes omits RIGHTSMANAGEMENT) -- so this was
+    systematic, not a typo. Each was then checked INDIVIDUALLY against the repo's own
+    licensing matrix (matrix/Microsoft-365-Matrix.csv, rows "Information Protection" and
+    "Information Protection for M365"), because PR #119 established that pairing that matrix's
+    columns by label alone is wrong -- SPE_F1 is Microsoft 365 *F3*, M365_F1 is F1.
+
+    Five are matrix-confirmed suites, fixed by adding RIGHTSMANAGEMENT to suiteIncludes.
+    The other two are neither suites nor matrix rows: SPE_F5_SECCOMP (Microsoft 365 F5
+    Security + Compliance add-on) and INFORMATION_PROTECTION_COMPLIANCE (Microsoft 365 E5
+    Compliance), joined later by the two Purview add-on bundles. Those four were resolved
+    in the OPPOSITE direction -- by clearing planCapabilities.AIPPlan1 rather than adding
+    RIGHTSMANAGEMENT -- once Microsoft's own product catalogue showed why: every compliance
+    ADD-ON carries RMS_S_PREMIUM2 (AIP P2) and none carries RMS_S_PREMIUM (P1). The base
+    licence supplies P1; the add-on layers P2 on top. Claiming P1 for an add-on that never
+    ships it is the same class of error as the original drift, in a different structure.
+
+    The pending set is therefore empty, and the guard below is unconditional.
+    #>
+    BeforeAll {
+        $script:aipJson = Get-Content "$PSScriptRoot\..\M365SkuData.json" -Raw | ConvertFrom-Json
+    }
+
+    It 'Business Premium carries RIGHTSMANAGEMENT in suiteIncludes, in every spelling' {
+        foreach ($s in 'SPB', 'Microsoft_365_Business_Premium_(no_Teams)', 'Office_365_w/o_Teams_Bundle_Business_Premium') {
+            $script:aipJson.suiteIncludes.$s | Should -Contain 'RIGHTSMANAGEMENT' -Because "$s is Business Premium, which the licensing matrix marks as including Information Protection"
+        }
+    }
+
+    It 'The F-series suites the matrix ticks carry it too' {
+        # M365_F1 = Microsoft 365 F1 (matrix col 7); SPE_F1 = Microsoft 365 F3 (col 8).
+        foreach ($s in 'M365_F1', 'SPE_F1') {
+            $script:aipJson.suiteIncludes.$s | Should -Contain 'RIGHTSMANAGEMENT'
+        }
+    }
+
+    It 'Business Basic and Business Standard do NOT carry it (the boundary the matrix draws)' {
+        # O365_BUSINESS_PREMIUM is Microsoft 365 Business STANDARD despite its part number --
+        # the matrix leaves both it and Basic blank, and planCapabilities already agrees
+        # (O365_BUSINESS_PREMIUM.AIPPlan1 = false). Over-applying the fix would be the same
+        # class of error in the opposite direction.
+        foreach ($s in 'O365_BUSINESS_PREMIUM', 'O365_BUSINESS_ESSENTIALS') {
+            $script:aipJson.suiteIncludes.$s | Should -Not -Contain 'RIGHTSMANAGEMENT'
+        }
+    }
+
+    It 'suiteIncludes and planCapabilities agree about AIP for every SKU that declares both' {
+        # The general guard: this drift existed because two structures could disagree with
+        # nothing watching. Every SKU declaring both now agrees, so there is no allowlist --
+        # any new disagreement, in either direction, fails here.
+        $suites = $script:aipJson.suiteIncludes.PSObject.Properties.Name
+        $caps   = $script:aipJson.planCapabilities.PSObject.Properties.Name
+        $bad = foreach ($s in ($suites | Where-Object { $caps -contains $_ })) {
+            $hasRm  = [bool]($script:aipJson.suiteIncludes.$s -contains 'RIGHTSMANAGEMENT')
+            $capAip = [bool]$script:aipJson.planCapabilities.$s.AIPPlan1
+            if ($hasRm -ne $capAip) { "$s (planCapabilities.AIPPlan1=$capAip, suiteIncludes RIGHTSMANAGEMENT=$hasRm)" }
+        }
+        @($bad) -join '; ' | Should -BeNullOrEmpty
+    }
+
+    It 'Helpers.psm1 inline SPB fallback still agrees with the JSON (the lockstep it claims)' {
+        # The fallback was RIGHT and the JSON was wrong; pin that they now match, so a future
+        # edit to either side cannot silently re-open the gap.
+        $helpersSrc = Get-Content "$PSScriptRoot\..\modules\Helpers.psm1" -Raw
+        $spbLine = [regex]::Match($helpersSrc, '(?m)^\s*"SPB"\s*=\s*@\([^\r\n]*').Value
+        $spbLine | Should -Match 'RIGHTSMANAGEMENT'
+        $script:aipJson.suiteIncludes.SPB | Should -Contain 'RIGHTSMANAGEMENT'
+    }
+}
