@@ -148,11 +148,19 @@
                     # $exoDataVerified190 gate; a measured account is untouched.
                     $holdAnswered190 = Test-HoldQuestionAnswered -Ctx $ctx
                     # RC2 (twin of 255's identical fix): 190's own outer gate requires a
-                    # non-null MailboxSizeMB just to reach this inner block at all, so a
-                    # literal null can never land in the interpolation below -- but nothing
-                    # stops MailboxSizeMB from holding a real, non-null leftover number on a
-                    # determined no-cloud-mailbox account (this fixture's own 1024 is exactly
-                    # that shape). Rendering "Mailbox (1024 MB) is under ..." beside "this
+                    # non-null MailboxSizeMB just to reach this inner block at all (:101), so a
+                    # literal null can never land in the interpolation below.
+                    #
+                    # M2 correction (verified against UserContext.psm1:349): only a genuinely 0
+                    # MailboxSizeMB can survive that gate for a DETERMINED account in production
+                    # -- $cloudMailboxEvidence = ($ctx.MailboxSizeMB -gt 0) -or ($ctx.EmailTotal
+                    # -gt 0) forces Get-LoaMailboxLocation to 'Cloud' the instant MailboxSizeMB is
+                    # positive, before recipient type is ever consulted, so no value above 0 can
+                    # reach here alongside a determined no-cloud-mailbox account. This test's own
+                    # 1024 is a hand-built fixture value for branch-logic coverage (mirroring the
+                    # 255/081/120/130 sibling tests in this same chain), not a shape the real
+                    # pipeline can produce here -- see the matching correction on 120's identical
+                    # test comment. Rendering "Mailbox (1024 MB) is under ..." beside "this
                     # account has no Exchange Online mailbox" would self-contradict, so the
                     # clause is omitted unconditionally once the question is determined, not
                     # merely when the number happens to be null.

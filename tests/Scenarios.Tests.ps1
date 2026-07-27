@@ -27051,10 +27051,17 @@ Describe '120-ExoRightSizing: no-cloud-mailbox determination' {
         # clause must be OMITTED UNCONDITIONALLY once the determination fires, not only when
         # the size happens to be null -- rendering ANY figure (this fixture's own MailboxSizeMB
         # = 2048, a genuinely non-null, non-zero value) for an account the determination just
-        # said has no cloud mailbox contradicts the very next sentence. This is the reachable
-        # overlap the null-only check missed: the outer gate at :58 requires a real size to
-        # enter the branch at all, so "determined" and "a size figure" are never mutually
-        # exclusive by construction -- only the text must keep them so.
+        # said has no cloud mailbox contradicts the very next sentence.
+        #
+        # M2 correction (verified against UserContext.psm1:349, same fix as 190's identical
+        # comment): the outer gate at :58 requires a real (non-null) size to enter the branch
+        # at all, but "determined" and "a size figure" are NOT unrestrictedly compatible by
+        # construction -- in production only a genuinely 0 MailboxSizeMB can coexist with the
+        # determined state here, since the classifier forces 'Cloud' the instant MailboxSizeMB
+        # is positive, before recipient type is ever consulted. This fixture's 2048 is a
+        # hand-built value for branch-logic coverage (mirroring the 255/190/081/130 sibling
+        # tests in this same chain), not a shape the real pipeline can produce alongside this
+        # determination.
         $rec[0].Text | Should -Not -BeLike '*mailbox is*'
         # Option A (locked): the determined state books the same savings the verified path
         # books, not the unmeasured path's withheld/conditional figure.
