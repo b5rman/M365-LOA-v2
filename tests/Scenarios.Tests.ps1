@@ -26923,8 +26923,11 @@ Describe '190-Arbitrage: E3_TO_E1 no-cloud-mailbox determination (255 twin)' {
         $rec[0].Savings | Should -Be 0
     }
 
-    It 'Keeps hedging when the sweep failed' {
+    It 'Keeps hedging when the sweep failed (Unknown is unmeasured, not answered)' {
         $rec = Get-Arb190Rec -Ctx (New-Arb190Ctx -Location 'Unknown')
+        # M1 (final whole-branch review): this test only asserted Savings -Be 0, unlike its
+        # 255 twin, which also pins the hedge text itself.
+        $rec[0].Text    | Should -BeLike '*could not be verified*'
         $rec[0].Savings | Should -Be 0
     }
 }
