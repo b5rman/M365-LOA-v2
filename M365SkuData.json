@@ -983,26 +983,27 @@
       "eDiscoveryPremium": false,
       "eDiscoveryStandard": false,
       "EntraIdTier": "P1",
-      "ExchangeTier": "Kiosk",
+      "ExchangeTier": "CalendarOnly",
       "Family": "M365 F1",
       "InsiderRisk": false,
       "IntunePlan1": true,
       "MaxUsers": 0,
-      "MobileApps": true,
-      "OneDriveStorage": "None",
+      "MobileApps": "ReadOnly",
+      "OneDriveStorage": "2GB",
       "PhoneSystem": false,
       "PowerBIPro": false,
       "SharePointTier": "Kiosk",
       "TeamsFullDesktop": false,
       "Tier": "Frontline",
-      "WebApps": true,
+      "WebApps": "ReadOnly",
       "WindowsEnterprise": false
     },
     "M365_PURVIEW_SUITE_BUSINESS": {
-      "AIPPlan1": true,
+      "AIPPlan1": false,
       "AIPPlan2": true,
       "AuditPremium": true,
       "AuditStandard": true,
+      "CloudAppSecurity": true,
       "DLP": true,
       "DlpEmailFiles": true,
       "DlpTeams": true,
@@ -1011,6 +1012,7 @@
       "EndpointDlp": true,
       "Family": "Purview Suite Business",
       "InsiderRisk": true,
+      "MdcApps": true,
       "Tier": "Add-on"
     },
     "MDATP_XPLAT": {
@@ -1153,10 +1155,11 @@
       "WindowsEnterprise": false
     },
     "PURVIEW_SUITE_FLW": {
-      "AIPPlan1": true,
+      "AIPPlan1": false,
       "AIPPlan2": true,
       "AuditPremium": true,
       "AuditStandard": true,
+      "CloudAppSecurity": true,
       "DLP": true,
       "DlpEmailFiles": true,
       "DlpTeams": true,
@@ -1165,6 +1168,7 @@
       "EndpointDlp": true,
       "Family": "Purview Suite FLW",
       "InsiderRisk": true,
+      "MdcApps": true,
       "Tier": "Add-on"
     },
     "SPB": {
@@ -1198,7 +1202,7 @@
       "TeamsFullDesktop": true,
       "Tier": "Business",
       "WebApps": true,
-      "WindowsEnterprise": true
+      "WindowsEnterprise": false
     },
     "SPE_E3": {
       "AIPPlan1": true,
@@ -1207,7 +1211,7 @@
       "AuditPremium": false,
       "AuditStandard": true,
       "CloudAppSecurity": false,
-      "DefenderForEndpoint": false,
+      "DefenderForEndpoint": true,
       "DefenderForIdentity": false,
       "DefenderForO365": true,
       "DesktopApps": true,
@@ -1301,7 +1305,7 @@
       "TeamsFullDesktop": false,
       "Tier": "Frontline",
       "WebApps": true,
-      "WindowsEnterprise": false
+      "WindowsEnterprise": true
     },
     "SPE_F5_SEC": {
       "CloudAppSecurity": true,

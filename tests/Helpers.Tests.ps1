@@ -3838,6 +3838,98 @@ Describe 'Get-HoldDisclosure suppresses the hold errand when no Exchange Online 
     }
 }
 
+Describe 'M365SkuData.json planCapabilities matches the 27/7/2026 licensing matrix' {
+    <#
+    Capability sweep, 2026-07-27. Every claim below is corroborated by at least two
+    independent sources: the general matrix (docs export, 27/7/2026), the Frontline-specific
+    matrix export of the same date, and for the Windows items m365maps' Frontline sheet which
+    states it in plain English -- "Microsoft 365 F3 includes Windows Enterprise except for
+    Long Term Servicing Chanel (LTSC)" and "Microsoft 365 F1 does not include Windows".
+
+    ROOT CAUSE of the M365_F1 group: that object was cloned from SPE_F1 and the F1/F3 delta
+    inverted. The three capabilities the matrix genuinely separates (Exchange, Office for the
+    Web, Mobile App) were copied unchanged, and the one it says is IDENTICAL (OneDrive) was
+    the only one differentiated.
+
+    THE NAMING TRAP, restated because it is the reason this went unnoticed: SPE_F1 is
+    Microsoft 365 **F3**, M365_F1 is F1. Pairing these by label is wrong (PR #119).
+
+    All of these flags are currently LATENT -- none appears in Merge-UserCapabilities' field
+    list, so none reaches ctx.Capabilities and no assessment changes today. They are fixed so
+    the first consumer to gate on them inherits correct data rather than a silent lie.
+    #>
+    BeforeAll { $script:capJson = Get-Content "$PSScriptRoot\..\M365SkuData.json" -Raw | ConvertFrom-Json }
+
+    It 'Business Premium does not claim a Windows Enterprise entitlement' {
+        # Matrix "Windows" row gives Business Premium the value 'Business' (Windows 11
+        # Business, a Pro-tier upgrade) against 'E3'/'E5'/'F3' elsewhere, it is blank on all
+        # 13 Enterprise-exclusive Windows features, and its support period reads 24 months
+        # against 36. Not an Enterprise entitlement.
+        $script:capJson.planCapabilities.SPB.WindowsEnterprise | Should -BeFalse
+    }
+    It 'Microsoft 365 F3 does claim one, and F1 does not' {
+        # SPE_F1 IS Microsoft 365 F3. m365maps states it outright; the Frontline matrix gives
+        # "Windows" = F3, ticks the whole Enterprise-exclusive block, and excludes only
+        # Long Term Servicing Channel ('--').
+        $script:capJson.planCapabilities.SPE_F1.WindowsEnterprise  | Should -BeTrue
+        $script:capJson.planCapabilities.M365_F1.WindowsEnterprise | Should -BeFalse
+    }
+    It 'F1 is calendar-only in Exchange, not Kiosk' {
+        # Frontline matrix: "Exchange Online" = Calendaronly (F1) vs Kiosk(2 GB) (F3).
+        # Calendar-only means no mailbox at all -- a materially different claim.
+        $script:capJson.planCapabilities.M365_F1.ExchangeTier | Should -Be 'CalendarOnly'
+        $script:capJson.planCapabilities.SPE_F1.ExchangeTier  | Should -Be 'Kiosk'
+    }
+    It 'F1 and F3 have the SAME OneDrive allowance -- the JSON invented a difference' {
+        # Frontline matrix: "OneDrive" = Kiosk(2 GB) for BOTH. 080-FrontlinePipeline's
+        # customer text agrees ("OneDrive limited to 2 GB (Kiosk)").
+        $script:capJson.planCapabilities.M365_F1.OneDriveStorage | Should -Be '2GB'
+        $script:capJson.planCapabilities.SPE_F1.OneDriveStorage  | Should -Be '2GB'
+    }
+    It 'F1 web and mobile apps are read-only -- a state neither true nor false can express' {
+        # Frontline matrix: "Office for the Web" and "Microsoft 365 Mobile App" both read
+        # 'Readonly' for F1 and tick for F3. true over-claims (no editing); false would
+        # under-claim (access does exist). Three-state is the only honest answer.
+        $script:capJson.planCapabilities.M365_F1.WebApps    | Should -Be 'ReadOnly'
+        $script:capJson.planCapabilities.M365_F1.MobileApps | Should -Be 'ReadOnly'
+        $script:capJson.planCapabilities.SPE_F1.WebApps     | Should -BeTrue
+        $script:capJson.planCapabilities.SPE_F1.MobileApps  | Should -BeTrue
+    }
+    It 'E3 asserts Defender for Endpoint consistently with its own MdeP1' {
+        # Hygiene: SPE_E3 was the only SKU of 38 with MdeP1 true and the rollup false.
+        $script:capJson.planCapabilities.SPE_E3.MdeP1               | Should -BeTrue
+        $script:capJson.planCapabilities.SPE_E3.DefenderForEndpoint | Should -BeTrue
+    }
+
+    It 'Purview add-on suites carry AIP P2 but NOT P1 -- the base licence supplies P1' {
+        # Frontline matrix, Purview column: the "Information Protection" row (AIP P1) is
+        # BLANK, while "Rules-Based Classification (Client & Scanner)" (the P2 capability)
+        # ticks. Microsoft's own service-plan catalogue says the same thing structurally --
+        # every compliance add-on carries RMS_S_PREMIUM2 and none carries RMS_S_PREMIUM,
+        # because they layer on a base that already has it. Asserting P1 on the ADD-ON is
+        # wrong even though the holder's effective entitlement includes it.
+        $script:capJson.planCapabilities.PURVIEW_SUITE_FLW.AIPPlan1 | Should -BeFalse
+        $script:capJson.planCapabilities.PURVIEW_SUITE_FLW.AIPPlan2 | Should -BeTrue
+    }
+    It 'Purview add-on suites include Defender for Cloud Apps' {
+        # Frontline matrix ticks "Defender for Cloud Apps" AND "App Governance" for the
+        # Purview column; the Business Premium suite diagram shows the same component.
+        # Add-on columns state what the add-on ADDS, so a tick there is authoritative.
+        $script:capJson.planCapabilities.PURVIEW_SUITE_FLW.CloudAppSecurity | Should -BeTrue
+        $script:capJson.planCapabilities.PURVIEW_SUITE_FLW.MdcApps          | Should -BeTrue
+    }
+    It 'The Business Purview suite is corrected the same way as its Frontline sibling' {
+        # No standalone Purview-Suite-for-Business column exists in the general matrix, so
+        # this rests on the product diagram (which shows Defender for Cloud Apps and NO
+        # Information Protection component) plus the catalogue's add-on pattern. Same
+        # product family, same structure -- fixing one and not the other would leave the
+        # file internally inconsistent for no reason.
+        $script:capJson.planCapabilities.M365_PURVIEW_SUITE_BUSINESS.AIPPlan1         | Should -BeFalse
+        $script:capJson.planCapabilities.M365_PURVIEW_SUITE_BUSINESS.AIPPlan2         | Should -BeTrue
+        $script:capJson.planCapabilities.M365_PURVIEW_SUITE_BUSINESS.CloudAppSecurity | Should -BeTrue
+    }
+}
+
 Describe 'M365SkuData.json AIP coverage agrees with itself' {
     <#
     Assessment review of run 20260727_102555. A card asserted that Azure Information
