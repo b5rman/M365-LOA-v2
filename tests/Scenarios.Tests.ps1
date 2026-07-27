@@ -4611,6 +4611,34 @@ Describe 'Copilot cards disclose the Exchange Online mailbox prerequisite' {
         $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
     }
 
+    It 'Says it on the UNMEASURED watchlist card too -- mailbox location does not depend on the Copilot report' {
+        # cubic (PR #129): the note was only on the $copilotMeasured branch, so a no-mailbox
+        # user on a run where the Copilot report failed to download got a training suggestion
+        # with no mention of the prerequisite. The two signals are independent -- mailbox
+        # location comes from the recipient sweep, not from Copilot usage data.
+        $ctx = New-CopilotContext -Location 'OnPremises'
+        $ctx.CopilotUsage = $null
+        $ctx.EmailTotal = 200; $ctx.TeamsChatMsg = 50; $ctx.HasAnyActivity = $true
+        $tenantNoCopilotData = New-TestTenantContext
+        $tenantNoCopilotData.AvailableData = @('ActivityData')   # CopilotData withheld
+        $r = Invoke-Scenarios -Scenarios @($script:sc100) -Context $ctx -TenantContext $tenantNoCopilotData
+        $rec = @($r | Where-Object { $_.Tag -eq 'COPILOT_WATCHLIST' })
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must reach the unmeasured WATCHLIST branch'
+        $rec[0].Text | Should -BeLike '*could not be measured*' -Because 'this must be the unmeasured branch, not the measured one'
+        $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
+    }
+
+    It 'Offers provisioning as well as migration -- None has no mailbox to migrate' {
+        # cubic (PR #129): Test-NoCloudMailbox covers OnPremises AND None. "until the mailbox
+        # is migrated" is only right for the first; an account with no mailbox anywhere needs
+        # one provisioned. The wording has to cover both, since the gate does.
+        $ctx = New-CopilotContext -Location 'None'
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
+        $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_ACTIVE'
+        $rec.Count | Should -BeGreaterThan 0
+        $rec[0].Text | Should -BeLike '*provisioned or migrated*'
+    }
+
     It 'Stays silent for a Cloud mailbox -- the prerequisite is met, so there is nothing to say' {
         $ctx = New-CopilotContext -Location 'Cloud'
         $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }

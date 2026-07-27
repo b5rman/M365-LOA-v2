@@ -137,7 +137,7 @@
                 # cross-tenant-migration recipient type. Calendar is named explicitly because
                 # Learn does and readers otherwise assume mail only.
                 $copilotMailboxNote = if (Test-NoCloudMailbox -Ctx $ctx) {
-                    " NOTE: this account has no Exchange Online mailbox, and Microsoft supports Copilot mailbox grounding only for primary mailboxes hosted in Exchange Online -- Copilot in Outlook is unavailable to this user, and Copilot elsewhere cannot draw on their mail or calendar. Copilot continues to work outside Outlook on other cloud content, so the license is not idle, but part of what it pays for cannot be delivered until the mailbox is migrated."
+                    " NOTE: this account has no Exchange Online mailbox, and Microsoft supports Copilot mailbox grounding only for primary mailboxes hosted in Exchange Online -- Copilot in Outlook is unavailable to this user, and Copilot elsewhere cannot draw on their mail or calendar. Copilot continues to work outside Outlook on other cloud content, so the license is not idle, but part of what it pays for cannot be delivered until a primary mailbox is provisioned or migrated to Exchange Online."
                 } else { "" }
 
                 if ($copilotClaimedByNonHuman) {
@@ -199,7 +199,7 @@
                         $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned with zero Copilot activity, but user is active in M365 workloads$wlDetail. Candidate for enablement/training before reclaiming. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr).$copilotMailboxNote"
                         $rec.Confidence = 'Medium'
                     } else {
-                        $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned; user is active in M365 workloads$wlDetail. Copilot usage could not be measured this run (the Copilot usage report was unavailable) -- verify actual usage before treating this as a training candidate. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
+                        $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned; user is active in M365 workloads$wlDetail. Copilot usage could not be measured this run (the Copilot usage report was unavailable) -- verify actual usage before treating this as a training candidate. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr).$copilotMailboxNote"
                         $rec.Confidence = 'Review'
                     }
                     $rec.Savings = 0; $rec.Tier = 2
