@@ -616,7 +616,33 @@ App registration\
 
 ## Version
 
-Current: **v0.9.88**
+Current: **v0.9.89**
+
+### v0.9.89 -- The report says where each mailbox lives
+
+v0.9.88 worked out whether an account has an Exchange Online mailbox, and used it to drop a
+hold warning that could not apply. It then threw that answer away. On the tenant that prompted
+the work, **175 licensed users hold an Exchange entitlement with no Exchange Online mailbox** --
+a large part of the estate -- and nothing in any deliverable said so.
+
+- **New column: `Mailbox Location`** on the per-user report (and the workbook it feeds), with
+  one of four values:
+  - `Cloud` -- the mailbox is in Exchange Online and was inspected directly.
+  - `OnPremises` -- the account is mail-enabled but its mailbox is not in Exchange Online.
+  - `None` -- no mailbox anywhere in the tenant.
+  - `Unknown` -- the check could not be made this run. Deliberately distinct from `None`: not
+    looking is not the same as looking and finding nothing, and nothing is ever suppressed on
+    an `Unknown`.
+- **It explains absences.** Mailbox size, email volume and archive state come from reports that
+  only cover Exchange Online, so for a non-`Cloud` account those columns are blank because the
+  data does not exist -- not because the mailbox is empty. The column is what makes that
+  readable rather than looking like missing data.
+- **`Unknown` carries its own meaning**, so unlike the Conditional Access and DLP columns it
+  needs no separate "missing data" marker to be interpreted correctly.
+
+Also in this release: the two places that decide "this account has no Exchange Online mailbox"
+now share one definition rather than each carrying their own copy, so the two can no longer
+drift apart. Behaviour is unchanged.
 
 ### v0.9.88 -- Hybrid tenants: the hold question is answered instead of asked
 

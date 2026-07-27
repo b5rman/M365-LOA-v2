@@ -38,7 +38,7 @@ function Build-UserRow {
         an always-90d label. Optional -- defaults to 'D90' (preserves prior hardcoded behavior
         for callers, including existing tests, that don't pass it).
     .OUTPUTS
-        PSCustomObject with all 98 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown').
+        PSCustomObject with all 99 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location').
     #>
     [CmdletBinding()]
     param(
@@ -336,6 +336,13 @@ function Build-UserRow {
         'CA Policy Scope'                  = $ctx.CaPolicies          # general/P1 CA; already on ctx (M365-LOA-v08.ps1:543)
         'DLP User Scope'                   = $dlpUserScopeStr         # scoped DLP policies + workloads from tenant ComplianceData
         'Savings Breakdown'                = $savingsBreakdown        # per-rec TAG=amount pairs, Savings>0 only, All Tags order (raw, pre-cap/pre-Tier-1-override)
+        # Where the mailbox lives: Cloud | OnPremises | None | Unknown (Helpers Get-LoaMailboxLocation).
+        # Emitted UNCONDITIONALLY -- Export-LicenseOptimizationCsv derives the whole file's header
+        # from row ZERO only, and the orchestrator sorts rows before export, so a conditional
+        # property would silently vanish from the entire CSV depending on which row sorted first.
+        # Needs no Missing-Data token: the unmeasured state is carried IN the value ('Unknown'),
+        # unlike the empty-cell columns 96/97 which cannot express it.
+        'Mailbox Location'                 = $ctx.MailboxLocation
     }
 }
 

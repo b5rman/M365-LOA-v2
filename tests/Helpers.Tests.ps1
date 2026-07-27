@@ -3716,6 +3716,43 @@ Describe 'Get-LoaMailboxLocation (hybrid on-premises mailbox classifier)' {
     }
 }
 
+Describe 'Test-NoCloudMailbox (single consideration point for the mailbox-location states)' {
+    <#
+    The location literal @('OnPremises','None') was hand-duplicated in Helpers.psm1's
+    Get-HoldDisclosure and in 010-DisabledAccount.ps1. Both are POSITIVE form, deliberately --
+    an unrecognised or absent value matches nothing and keeps the hold disclosure, so the
+    fail-safe direction is preserved. But that same property makes a new state a silent no-op
+    at any site the author forgets: adding a fifth value and updating only one of the two
+    literals would leave the other emitting the pre-#123 false claim, with every existing test
+    still green. One shared predicate means a future state has exactly ONE place to be
+    considered instead of two that must be kept in sync by hand.
+
+    Location only, by design: the cross-premises-archive exception is NOT folded in here,
+    because callers do different things with it (Get-HoldDisclosure swaps in archive-specific
+    wording; 010 falls through to its hedge branch). A predicate named for location should
+    answer about location.
+    #>
+    It 'Is true for the two states that mean no Exchange Online mailbox exists' {
+        Test-NoCloudMailbox -Ctx @{ MailboxLocation = 'OnPremises' } | Should -BeTrue
+        Test-NoCloudMailbox -Ctx @{ MailboxLocation = 'None' }       | Should -BeTrue
+    }
+    It 'Is false for Cloud' {
+        Test-NoCloudMailbox -Ctx @{ MailboxLocation = 'Cloud' } | Should -BeFalse
+    }
+    It 'Is false for Unknown, so a failed sweep never suppresses' {
+        Test-NoCloudMailbox -Ctx @{ MailboxLocation = 'Unknown' } | Should -BeFalse
+    }
+    It 'Is false when the field is absent entirely (every fixture predating the sweep)' {
+        Test-NoCloudMailbox -Ctx @{} | Should -BeFalse
+    }
+    It 'Is false for a null context (defensive default, matches sibling Helpers guards)' {
+        Test-NoCloudMailbox -Ctx $null | Should -BeFalse
+    }
+    It 'Is false for an unrecognised value, so a future state fails CLOSED until considered' {
+        Test-NoCloudMailbox -Ctx @{ MailboxLocation = 'SomethingNew' } | Should -BeFalse
+    }
+}
+
 Describe 'Get-HoldDisclosure suppresses the hold errand when no Exchange Online mailbox exists' {
     <#
     THE POINT OF THE WHOLE FEATURE. PR #123 stopped 010/030/040 asserting "no litigation hold

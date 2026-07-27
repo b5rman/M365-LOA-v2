@@ -70,11 +70,46 @@ BeforeAll {
 
 Describe 'Build-UserRow' {
     Context 'Column contract' {
-        It 'Returns PSCustomObject with 98 properties' {
+        It 'Returns PSCustomObject with 99 properties' {
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $propCount = ($row.PSObject.Properties | Measure-Object).Count
-            $propCount | Should -Be 98
+            $propCount | Should -Be 99
+        }
+
+        It 'Emits a Mailbox Location column so the hybrid population is visible in the report' {
+            <#
+            The classification already drives whether a card asks about litigation hold, but it
+            lived only in memory and was thrown away at the end of the run -- on the tenant that
+            motivated this, 175 licensed users hold an Exchange entitlement with no Exchange
+            Online mailbox and that fact reached no deliverable at all.
+
+            It is also the structured replacement for RemediationEngine's prose-grep: keying a
+            decision off a column rather than off a sentence is the PR #116 lesson.
+            #>
+            $ctx = New-MinimalUserContext
+            $ctx.MailboxLocation = 'OnPremises'
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Mailbox Location' | Should -Be 'OnPremises'
+        }
+
+        It 'Emits Mailbox Location unconditionally, including the Unknown default' {
+            # Export-LicenseOptimizationCsv derives the whole file's header from ROW ZERO only,
+            # and the orchestrator sorts rows before export -- so a conditionally-emitted
+            # property would vanish from the entire CSV, silently, depending on who sorts first.
+            $ctx = New-MinimalUserContext
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.PSObject.Properties.Name | Should -Contain 'Mailbox Location'
+            $row.'Mailbox Location' | Should -Be 'Unknown'
+        }
+
+        It 'Appends Mailbox Location after Savings Breakdown (append, never insert)' {
+            # Every positional test in this file is relative-by-name for a reason: an INSERT
+            # shifts them all. Pin the append so a future edit cannot quietly become an insert.
+            $ctx = New-MinimalUserContext
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $names = $row.PSObject.Properties.Name
+            [array]::IndexOf($names, 'Mailbox Location') | Should -Be ([array]::IndexOf($names, 'Savings Breakdown') + 1)
         }
 
         It 'Archive Status and Auto-Expanding Archive appear after Compliance Coverage' {
@@ -542,13 +577,13 @@ Describe 'Export-LicenseOptimizationCsv' {
         $hasBom | Should -BeFalse
     }
 
-    It 'Header row has 98 columns' {
+    It 'Header row has 99 columns' {
         $outFolder = Join-Path $TestDrive 'header-test'
         $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120002'
         $firstLine = [System.IO.File]::ReadAllLines($path)[0]
         # Count quoted column headers
         $columnCount = ($firstLine -split '","').Count
-        $columnCount | Should -Be 98
+        $columnCount | Should -Be 99
     }
 
     It 'Returns null for empty rows' {

@@ -2911,6 +2911,31 @@ function Get-LoaMailboxLocation {
     return 'None'
 }
 
+function Test-NoCloudMailbox {
+    <#
+    .SYNOPSIS
+        True when this account has NO Exchange Online mailbox -- the single consideration
+        point for every consumer of Get-LoaMailboxLocation's non-cloud states.
+    .DESCRIPTION
+        The literal @('OnPremises','None') was hand-duplicated in Get-HoldDisclosure and in
+        010-DisabledAccount.ps1. Both are POSITIVE form on purpose: an absent or unrecognised
+        value matches nothing, so every fixture predating the recipient sweep, every -SkipEXO
+        run, and 'Unknown' (sweep failed) all keep the hold disclosure. That fail-safe property
+        is exactly what makes a duplicated literal dangerous -- add a fifth state, update only
+        one of the two sites, and the other silently keeps emitting the pre-#123 false claim
+        while every existing test stays green. One predicate means a future state has ONE place
+        to be considered.
+
+        LOCATION ONLY, deliberately. The cross-premises-archive exception is not folded in:
+        callers do genuinely different things with it (Get-HoldDisclosure swaps in
+        archive-specific wording, 010 falls through to its hedge branch), and a predicate named
+        for location should answer about location. Callers apply the archive check themselves.
+    #>
+    param($Ctx)
+    if ($null -eq $Ctx) { return $false }
+    return [bool]($Ctx.MailboxLocation -in @('OnPremises', 'None'))
+}
+
 function Get-HoldDisclosure {
     <#
     .SYNOPSIS
@@ -2963,7 +2988,7 @@ function Get-HoldDisclosure {
     # verified positive and must always be reported, whatever the location says. The
     # combination should be unreachable (IsLitigationHold is only ever set from the
     # Get-EXOMailbox sweep, so true implies a cloud mailbox) -- this keeps it that way.
-    if (-not $Ctx.IsLitigationHold -and $Ctx.MailboxLocation -in @('OnPremises', 'None')) {
+    if (-not $Ctx.IsLitigationHold -and (Test-NoCloudMailbox -Ctx $Ctx)) {
         # THE EXCEPTION: an on-premises primary mailbox can still carry a cloud archive
         # (Microsoft's "Exchange Online Archiving for Exchange Server" plan). That archive IS
         # licensed and cloud-resident, and hold state reaches it from on-premises via
@@ -3115,6 +3140,7 @@ Export-ModuleMember -Function @(
     'Test-FullCostRemovalClaimed',
     'Test-ExoDataVerified',
     'Get-LoaMailboxLocation',
+    'Test-NoCloudMailbox',
     'Get-HoldDisclosure',
     'Get-UnlicensedOneDriveRetentionFact',
     'Test-HasMailboxEvidence',
