@@ -26794,3 +26794,68 @@ Describe 'Layer 1 -- consuming already-collected sensitivity-label data' {
         $src | Should -Not -Match 'but lacks advanced compliance coverage'
     }
 }
+
+Describe '255-E3ToE1Downgrade: no Exchange Online mailbox closes the hold question' {
+    <#
+    Real finding from run 20260727_144024: two on-premises-mailbox E3 holders each withheld
+    EUR 226.56/yr and asked the reader to confirm a litigation hold, while their cloud-mailbox
+    counterparts booked the full figure. Test-ExoDataVerified was right that the fields were
+    unmeasured; the recipient sweep now says WHY, and the reason closes the question.
+    #>
+    BeforeAll {
+        $script:sc255   = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $script:tenant  = New-TestTenantContext
+        $script:tenant.ExoConnected    = $true
+        $script:tenant.ExoDataPopulated = $true
+
+        function New-E3Ctx {
+            param([string]$Location = 'Cloud', [bool]$Archive = $false)
+            $c = New-BaseUserContext
+            $c.SkuList          = @('ENTERPRISEPACK')
+            $c.IsLicensed       = $true
+            $c.IsAccountEnabled = $true
+            $c.UsesDesktop      = $false
+            $c.UsesWeb          = $true
+            $c.MailboxType      = ''          # no cloud mailbox record -> ExoDataVerified false
+            $c.MailboxLocation  = $Location
+            $c.HasCrossPremisesArchive = $Archive
+            $c.EffectiveSkuSet  = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            [void]$c.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')   # mailbox EXPECTED -> gate engages
+            $c
+        }
+        function Get-E3Rec {
+            param($Ctx)
+            @(Invoke-Scenarios -Scenarios @($script:sc255) -Context $Ctx -TenantContext $script:tenant |
+                Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        }
+    }
+
+    It 'States the determination instead of asking the reader to confirm a hold' {
+        $rec = Get-E3Rec -Ctx (New-E3Ctx -Location 'OnPremises')
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the E3_TO_E1 branch'
+        $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
+        $rec[0].Text | Should -Not -BeLike '*Litigation hold and archive state could not be verified*'
+    }
+
+    It 'Drops the 50 GB quota question too -- there is no mailbox to measure' {
+        $rec = Get-E3Rec -Ctx (New-E3Ctx -Location 'OnPremises')
+        $rec[0].Text | Should -Not -BeLike "*verify it is under*"
+    }
+
+    It 'Books the savings it previously withheld on a false premise' {
+        $rec = Get-E3Rec -Ctx (New-E3Ctx -Location 'OnPremises')
+        $rec[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Keeps hedging when a cross-premises archive makes the question genuinely live' {
+        $rec = Get-E3Rec -Ctx (New-E3Ctx -Location 'OnPremises' -Archive $true)
+        $rec[0].Text    | Should -BeLike '*could not be verified*'
+        $rec[0].Savings | Should -Be 0
+    }
+
+    It 'Keeps hedging when the recipient sweep failed (Unknown is unmeasured, not answered)' {
+        $rec = Get-E3Rec -Ctx (New-E3Ctx -Location 'Unknown')
+        $rec[0].Text    | Should -BeLike '*could not be verified*'
+        $rec[0].Savings | Should -Be 0
+    }
+}
