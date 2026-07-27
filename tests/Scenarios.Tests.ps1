@@ -4530,6 +4530,103 @@ Describe 'Scenario evaluation -- 185-BundleConsolidation' {
 }
 
 # ============================================================
+# Mutually-exclusive downgrade routes must not both book savings
+# ============================================================
+Describe 'Mutually exclusive downgrades book savings only once' {
+    <#
+    Assessment review of run 20260727_102555, both defects confirmed against the real CSV.
+
+    M1 -- FRONTLINE_DOWNGRADE + TEAMS_UNBUNDLING, 2 users, Office 365 E1 only:
+      annual cost 104.40, savings 94.08, breakdown FRONTLINE_DOWNGRADE=60.24;TEAMS_UNBUNDLING=33.84
+    One seat, two DIFFERENT replacement SKUs -- and the targets disagree about Teams (F3
+    includes it, no-Teams E1 removes it). Both recs are Tier 2, so OutputWriter sums them:
+    EUR 94.08 booked against a EUR 104.40 licence, implying the seat costs EUR 10.32/yr after
+    the work, cheaper than either target actually is. The best any single action achieves is
+    EUR 60.24. 090's suppression list carries ten tags but never gained FRONTLINE_DOWNGRADE
+    when 081 was added in PR #111.
+
+    M2 -- BIZ_DOWNGRADE + BIZ_PREMIUM_INVERSION, 6 users: 76.44 + 0.60 = 77.04, the row total.
+    195 already DETECTS the fork and says so in prose ("assumes the separately-assessed
+    downgrade to Business Basic is not taken") -- it just applies it to the text only. Small
+    money, but a card whose own sentence contradicts its own arithmetic invites the reader to
+    distrust the figures that matter.
+
+    Both fixes are SAVINGS-AWARE (190-Arbitrage.ps1:56-57's idiom): a Review/Savings=0 prior
+    is a hedge, not a claim, and must not suppress a still-valid finding.
+    #>
+
+    BeforeAll {
+        $script:sc090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:sc195 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRANKENSTEIN' }
+        $script:tenant = New-TestTenantContext
+
+        # Priors are produced BY the engine, so a prior is seeded with a stub scenario at a
+        # lower Priority than the scenario under test (the STALE_SIGNIN stub idiom, :1094).
+        function New-PriorStub {
+            param([string]$Tag, [decimal]$Savings, [int]$Priority, [string[]]$FlaggedSkus)
+            @{
+                Tag = $Tag; Category = 'Prior Stub'; Tier = 2; Confidence = 'Medium'; Priority = $Priority
+                DependsOn = @()
+                Evaluate = {
+                    param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                    $r = [Recommendation]::new()
+                    $r.Tag = $Tag; $r.Text = 'prior stub'; $r.Savings = $Savings
+                    $r.Tier = 2; $r.Confidence = 'Medium'; $r.Priority = $Priority
+                    if ($FlaggedSkus) { $r.Metadata = @{ FlaggedSkus = $FlaggedSkus } }
+                    return $r
+                }.GetNewClosure()
+            }
+        }
+
+        # Mirrors the real shape from the run: Office 365 E1 only, zero Teams activity, real
+        # email use. 090 gates on HasTeamsEntitlement AND a present ActiveUser row (:9, :11).
+        function New-E1WebOnlyContext {
+            $c = New-BaseUserContext
+            $c.SkuList = @('STANDARDPACK'); $c.AnnualCost = 104.40
+            $c.LicenseFriendly = 'Office 365 E1'
+            $c.IsLicensed = $true; $c.IsAccountEnabled = $true
+            $c.HasTeamsEntitlement = $true
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.TeamsTotal = 0; $c.EmailTotal = 40; $c.EmailSend = 20; $c.EmailReceive = 20
+            $c.UsesWeb = $true; $c.UsesDesktop = $false
+            $c.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            [void]$c.EffectiveSkuSet.Add('EXCHANGE_S_STANDARD')
+            [void]$c.EffectiveSkuSet.Add('TEAMS1')
+            $c
+        }
+    }
+
+    It 'M1: 090 books no savings when 081 already claimed the same E1 seat' {
+        $ctx = New-E1WebOnlyContext
+        $stub = New-PriorStub -Tag 'FRONTLINE_DOWNGRADE' -Savings 60.24 -Priority 81 -FlaggedSkus @('STANDARDPACK')
+        $results = Invoke-Scenarios -Scenarios @($stub, $script:sc090) -Context $ctx -TenantContext $script:tenant
+        $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' -and $_.Savings -gt 0 })
+        $tu.Count | Should -Be 0 -Because 'one E1 seat cannot fund two different replacement SKUs'
+    }
+
+    It 'M1: 090 still fires when the prior 081 finding booked nothing (a hedge is not a claim)' {
+        $ctx = New-E1WebOnlyContext
+        $stub = New-PriorStub -Tag 'FRONTLINE_DOWNGRADE' -Savings 0 -Priority 81
+        $results = Invoke-Scenarios -Scenarios @($stub, $script:sc090) -Context $ctx -TenantContext $script:tenant
+        @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -BeGreaterThan 0 `
+            -Because 'a Savings=0 Review block leaves the no-Teams switch still valid'
+    }
+
+    It 'M2: 195 zeroes its consolidation savings when the Basic downgrade already booked' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A')
+        $ctx.AnnualCost = 300
+        $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $stub = New-PriorStub -Tag 'BIZ_DOWNGRADE' -Savings 76.44 -Priority 145
+        $results = Invoke-Scenarios -Scenarios @($stub, $script:sc195) -Context $ctx -TenantContext $script:tenant
+        $inv = @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' })
+        $inv.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually exercise the inversion branch'
+        $inv[0].Savings | Should -Be 0 -Because 'the card itself says the two routes are alternatives'
+        $inv[0].Text | Should -BeLike '*no longer applies*' -Because 'the explanatory sentence must survive the money change'
+    }
+}
+
+# ============================================================
 # 010-DisabledAccount (extended)
 # ============================================================
 Describe 'Scenario evaluation -- 010-DisabledAccount extended' {

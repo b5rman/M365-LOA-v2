@@ -201,7 +201,22 @@
                     } else {
                         $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo. M365 Business Premium ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune, Entra ID P1 and Defender for Business -- consolidating may be worth considering. Potential savings: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr).$downgradeForkNote$securityForkNote"
                     }
-                    $rec.Savings = $bpInvSavings; $rec.Confidence = 'High'; $rec.Tier = 2
+                    # $downgradeForkNote (built above) already tells the reader this comparison
+                    # is void if the separately-assessed Business Basic downgrade is taken --
+                    # they are opposite treatments of one seat. The money has to agree with that
+                    # sentence: both recs are Tier 2, so OutputWriter SUMS them, and on the run
+                    # that surfaced this (2026-07-27) six users showed 76.44 + 0.60 = 77.04, a
+                    # card whose own prose contradicted its own arithmetic. The exposure is
+                    # trivial; the credibility cost is not -- a reader who catches a EUR 0.60
+                    # discrepancy will reasonably test whether the larger figures add the same
+                    # wrong way. The finding still renders in full, it just stops claiming euros
+                    # that the alternative route already claimed (the blocked-but-informative
+                    # convention 150/265 use). SAVINGS-AWARE: a Savings=0 BIZ_DOWNGRADE is a
+                    # hedge, not a claim on the seat.
+                    $bizDowngradeClaimed = $priorResults.ContainsKey('BIZ_DOWNGRADE') -and
+                        (@($priorResults['BIZ_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+                    $rec.Savings = if ($bizDowngradeClaimed) { 0 } else { $bpInvSavings }
+                    $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 }
             }
