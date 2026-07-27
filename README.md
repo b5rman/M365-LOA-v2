@@ -669,6 +669,44 @@ level higher -- because the add-on does include it and the data previously said 
 
 A new check keeps the Frontline F1/F3 distinction from collapsing again.
 
+### v0.9.91 -- Two alternative ways to fix one licence are no longer added together
+
+Some licences have more than one sensible right-sizing route, and the report shows them all --
+that is deliberate, so you can choose. But when two routes replace the *same* licence with
+*different* products, only one of them can ever be done. Two cases were adding both figures
+into the same savings total.
+
+- **Office 365 E1 with no Teams use.** One assessment proposed Office 365 F3, another proposed
+  the no-Teams version of E1 -- targets that disagree with each other about Teams -- and both
+  amounts were counted. On a EUR 104.40 licence that came to EUR 94.08, implying the seat
+  would cost EUR 10.32 a year afterwards; the best either route actually achieves is EUR
+  60.24. The F3 route now carries the saving and the other steps aside.
+- **Business Standard heading in opposite directions.** One assessment proposed moving down to
+  Business Basic, another moving up to Business Premium. The card already said in words that
+  these are alternatives -- the arithmetic now agrees with it. The Business Premium comparison
+  still appears in full, it simply stops claiming money the other route already claimed.
+
+Both fixes only step aside for a route that is genuinely booking a saving. A blocked or hedged
+assessment, which books nothing, no longer suppresses a still-valid alternative.
+
+**This lowers a reported total, by design.** On the reference tenant that is EUR 71.28 across
+8 users -- 0.3% -- moving from EUR 23,671.80 to EUR 23,600.52. Nothing was lost; the figure
+was counting one seat twice.
+
+### v0.9.90 -- A diagnostic that could not fail is now able to
+
+v0.9.88 added a second figure to the recipient-sweep log line, so that "0 accounts with a
+cloud archive" could be told apart from "the check silently returned nothing" -- two readings
+with opposite consequences.
+
+The figure was written to ignore accounts reporting *no* archive. Exchange Online reports
+exactly that for accounts without one, so on a tenant where nobody has an archive the number
+was zero either way: it looked like evidence while being incapable of contradicting anything.
+It now counts every account the check returns an answer for, whatever the answer is, so it can
+be compared against what the mailbox check saw and actually settle the question.
+
+No change to any assessment, figure or deliverable -- this is one number in the run log.
+
 ### v0.9.89 -- The report says where each mailbox lives
 
 v0.9.88 worked out whether an account has an Exchange Online mailbox, and used it to drop a
