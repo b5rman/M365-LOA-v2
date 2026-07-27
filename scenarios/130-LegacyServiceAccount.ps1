@@ -92,6 +92,25 @@
         # (mailbox usage report), so it stays reliable either way.
         $exoDataVerified130 = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
 
+        # Determined-inapplicable is not the same as unmeasured (PR #125 sweep): an account
+        # with no Exchange Online mailbox cannot carry an M365 hold or cloud archive at all,
+        # so the question below is CLOSED for it rather than genuinely unanswered.
+        #
+        # Task reviewer note (verified against UserContext.psm1:349-350): under the CURRENT
+        # classifier this branch cannot actually go true for 130's own population, and that is
+        # expected, not a bug. 130 requires $ctx.EmailTotal -ne 0 to fire at all (see the
+        # EmailTotal -eq 0 guard above); UserContext.psm1 sets
+        # $cloudMailboxEvidence = ($ctx.MailboxSizeMB -gt 0) -or ($ctx.EmailTotal -gt 0), and
+        # Get-LoaMailboxLocation returns 'Cloud' the instant that evidence is true -- BEFORE it
+        # ever consults recipient type -- so a 130-firing account's real MailboxLocation can
+        # never come back OnPremises/None, and Test-HoldQuestionAnswered can never be true for
+        # it. This branch exists for symmetry with the identical fix applied to
+        # 255/190/081/120/050 in this same chain, and becomes live only if the classifier's
+        # evidence rule is ever refined (e.g. made time-windowed, so a stale/historical
+        # EmailTotal no longer proves a CURRENT cloud mailbox). The reachable value of this
+        # branch today is that the genuinely-unmeasured hedge path below stays correct.
+        $holdAnswered130 = Test-HoldQuestionAnswered -Ctx $ctx
+
         # Exchange Kiosk supports POP but not IMAP, has NO archive support at all (bounded or
         # unbounded) and no hold support, and a 2 GB cap. A mailbox size that could not be
         # verified means Kiosk fit cannot be confirmed either.
@@ -115,22 +134,37 @@
         } else {
             $exo1Price = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'
             $lsaSavings = [math]::Round(($ctx.MonthlyCost - $exo1Price) * 12, 2)
-            $archiveCaveat = if ($hasAnyArchive) { " An archive mailbox is provisioned -- verify the total archive size fits Plan 1's 50 GB ceiling before downgrading (content above the ceiling is at risk of loss)." } else { "" }
-            $sizeCaveat = if ($sizeUnknown) { " Mailbox size could not be verified -- confirm it fits within Exchange Plan 1's 50 GB quota before downgrading." } else { "" }
+            # Task 6 fix (mirrors 255's $mbxNote three-way rule): once the recipient sweep has
+            # determined this account has no Exchange Online mailbox, the archive-size and
+            # mailbox-size caveats below are INAPPLICABLE, not merely unmeasured -- rendering
+            # either one beside Get-NoCloudMailboxHoldNote's "no ... cloud archive applies to
+            # it" would self-contradict it. Suppressed unconditionally on determination,
+            # regardless of what $hasAnyArchive/$sizeUnknown themselves say.
+            $archiveQuestionOpen130 = $hasAnyArchive -and -not $holdAnswered130
+            $sizeQuestionOpen130 = $sizeUnknown -and -not $holdAnswered130
+            $archiveCaveat = if ($archiveQuestionOpen130) { " An archive mailbox is provisioned -- verify the total archive size fits Plan 1's 50 GB ceiling before downgrading (content above the ceiling is at risk of loss)." } else { "" }
+            $sizeCaveat = if ($sizeQuestionOpen130) { " Mailbox size could not be verified -- confirm it fits within Exchange Plan 1's 50 GB quota before downgrading." } else { "" }
             # RC2 (finding #43 twin): unlike $sizeCaveat/$archiveCaveat (verify-but-keep-money
             # cases), an unverified EXO connection means hold/auto-expanding-archive state is
             # completely unknown -- zero Savings and keep the euro figure in prose only as a
             # conditional, matching 120-ExoRightSizing's RC2 fix for the identical gap.
-            if (-not $exoDataVerified130) {
+            # Task 6 (Option A, locked): a DETERMINED no-cloud-mailbox account is not part of
+            # that unmeasured population -- it takes the confident branch below and books the
+            # same savings the verified path would, via Get-NoCloudMailboxHoldNote instead of
+            # the empty-string clause a genuinely verified account gets.
+            if (-not $exoDataVerified130 -and -not $holdAnswered130) {
                 $exoCaveat = " Litigation hold and auto-expanding archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading."
                 $savingsNote = if ($lsaSavings -gt 0) { " If clear, would free approximately $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { "" }
                 $lsaSavings = 0
             } else {
-                $exoCaveat = ""
+                $exoCaveat = if ($holdAnswered130) { Get-NoCloudMailboxHoldNote } else { "" }
                 $savingsNote = if ($lsaSavings -gt 0) { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { "" }
             }
             $targetNote = "Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
-            $lsaConfidence = if ($sizeUnknown -or $hasAnyArchive -or -not $exoDataVerified130) { 'Review' } else { 'Medium' }
+            # Task 6 (check 3): an inapplicable question must not demote Confidence either --
+            # $archiveQuestionOpen130/$sizeQuestionOpen130 already read false once determined,
+            # and the EXO-unverified leg only applies to the genuinely unmeasured population.
+            $lsaConfidence = if ($sizeQuestionOpen130 -or $archiveQuestionOpen130 -or -not ($exoDataVerified130 -or $holdAnswered130)) { 'Review' } else { 'Medium' }
         }
 
         # Batch 2 (co-held disclosure): $lsaSavings compares the account's ENTIRE stack

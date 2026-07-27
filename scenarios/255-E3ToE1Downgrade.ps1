@@ -155,12 +155,34 @@
         # for the literal "50 GB limit" didn't match this branch's "50 GB E1 limit" order.
         $e1Name = Resolve-SkuFriendlyName 'STANDARDPACK'
 
+        # The hold/archive question is CLOSED, not open, when the recipient sweep determined
+        # this account has no Exchange Online mailbox (PR #125). Refines the existing
+        # $exoDataVerified255 gate rather than replacing it -- a measured account is untouched.
+        $holdAnswered255 = Test-HoldQuestionAnswered -Ctx $ctx
+
         # RC2 (finding #82): a null MailboxSizeMB passes the line-22 gate silently (it only
         # blocks when the value IS known and >= 50000), so the rec previously fired at full
         # confidence/savings while simply omitting the mailbox clause -- an unmeasured size
         # rendered as if E1's 50 GB fit had been confirmed.
-        $mailboxSizeUnknown = ($null -eq $ctx.MailboxSizeMB)
-        $mbxNote = if ($mailboxSizeUnknown) {
+        #
+        # A null mailbox size is only genuinely UNKNOWN when a mailbox exists to be measured.
+        # With no Exchange Online mailbox there is nothing to hold against E1's 50 GB quota,
+        # so the size question is inapplicable rather than unanswered.
+        $mailboxSizeUnknown = ($null -eq $ctx.MailboxSizeMB) -and -not $holdAnswered255
+
+        # Task reviewer fix (Critical, RC2 class): this MUST be a genuine three-way branch.
+        # $holdAnswered255 is checked FIRST and short-circuits to an empty clause -- with only
+        # the two branches below, a determined-no-mailbox account (MailboxSizeMB null,
+        # $mailboxSizeUnknown forced false by the AND above) fell into the "else" measured
+        # branch and rendered "mailbox is 0 MB (under ... 50 GB limit)", a fabricated figure
+        # that then sat two sentences before "This account has no Exchange Online mailbox" --
+        # self-contradictory customer-facing text. The size question is INAPPLICABLE for a
+        # determined account, not answered with a false zero, so the clause is omitted
+        # entirely. The other two states (genuinely unknown / genuinely measured) are
+        # byte-identical to before.
+        $mbxNote = if ($holdAnswered255) {
+            ""
+        } elseif ($mailboxSizeUnknown) {
             " -- mailbox size could not be measured; verify it is under $e1Name's 50 GB quota before downgrading"
         } else {
             $mbD = if ($ctx.MailboxSizeMB -ge 1024) { "$([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([math]::Round($ctx.MailboxSizeMB, 0)) MB" }
@@ -211,14 +233,22 @@
         $copilotNote255 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku 'STANDARDPACK' -TargetName $e1Name -TargetKeepsTeams $e1KeepsTeams -SkuData $tenant.SkuData
 
         $rec = [Recommendation]::new()
-        if ($exoDataVerified255) {
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use.$e1ActNote Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2')).$copilotNote255"
+        if ($exoDataVerified255 -or $holdAnswered255) {
+            $holdNote255 = if ($holdAnswered255) { Get-NoCloudMailboxHoldNote } else { ", and no archive is in use" }
+            # Two shapes on purpose: the verified path folds its clause into the opening
+            # sentence, the determined path appends a full sentence of its own.
+            $lead = if ($holdAnswered255) {
+                "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$($holdNote255)"
+            } else {
+                "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use."
+            }
+            $rec.Text = "$lead$e1ActNote Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2')).$copilotNote255"
             $rec.Savings = $netAnnualSave
         } else {
             $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
             $rec.Savings = 0
         }
-        $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not $exoDataVerified255) { 'Review' } else { 'Medium' }
+        $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not ($exoDataVerified255 -or $holdAnswered255)) { 'Review' } else { 'Medium' }
         $rec.Tier = 2
         return $rec
     }

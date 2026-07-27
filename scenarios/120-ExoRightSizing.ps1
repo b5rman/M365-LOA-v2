@@ -70,13 +70,28 @@
                 # so it stays reliable either way -- only the hold/auto-expanding-archive state
                 # is unverifiable here, not archive presence in general.
                 $exoDataVerified = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
+                # Determined-inapplicable is not the same as unmeasured (PR #125 sweep): an
+                # account with no Exchange Online mailbox cannot carry an M365 hold at all.
+                $holdAnswered120 = Test-HoldQuestionAnswered -Ctx $ctx
+                $holdNote120 = if ($holdAnswered120) { Get-NoCloudMailboxHoldNote } else { "" }
                 # When archive is present we drop confidence to Review (size unknown -- consultant
                 # must verify the archive fits Plan 1's 50 GB ceiling before acting).
-                if ($ctx.HasArchiveMailbox) {
+                #
+                # F2 (final whole-branch review, mirrors 130's $archiveQuestionOpen130): once the
+                # recipient sweep has determined this account has no Exchange Online mailbox, no
+                # cloud archive applies to it either -- ctx.HasArchiveMailbox on a determined
+                # account is at best a stale/leftover value the real Build-UserContext pipeline
+                # cannot produce (MailboxSizeMB/EmailTotal evidence forces 'Cloud' before recipient
+                # type is ever consulted). Rendering "archive mailbox active" beside $holdNote120's
+                # "no ... cloud archive applies to it" would self-contradict, and an inapplicable
+                # archive question must not demote Confidence either. Suppressed unconditionally on
+                # determination, not only when ctx.HasArchiveMailbox happens to be false.
+                $archiveQuestionOpen120 = $ctx.HasArchiveMailbox -and -not $holdAnswered120
+                if ($archiveQuestionOpen120) {
                     $archiveNote = ", archive mailbox active (verify total archive size <50 GB before downgrading -- Plan 1's archive ceiling is 50 GB and content above the ceiling is at risk of permanent loss when the entitlement is reduced)"
                     $exoConfidence = 'Review'
                 } else {
-                    $archiveNote = ", no archive mailbox"
+                    $archiveNote = if ($holdAnswered120) { "" } else { ", no archive mailbox" }
                     $exoConfidence = 'Medium'
                 }
 
@@ -101,8 +116,17 @@
                 }
 
                 $rec = [Recommendation]::new()
-                if ($exoDataVerified) {
-                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned but mailbox is $mbDisplay (under 45 GB), $emailNote$archiveNote. Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote"
+                if ($exoDataVerified -or $holdAnswered120) {
+                    # Coordinator catch (mirrors Task 2's fix in 255's $mbxNote three-way
+                    # branch): the determined state must drop the mailbox-size clause
+                    # UNCONDITIONALLY, not only when $mbSizeMB happens to be null. The
+                    # determination itself is the reason the clause is inapplicable -- whether
+                    # the report carried a real 2 GB, a stale 0 MB, or anything else for an
+                    # account the sweep says has no cloud mailbox, rendering it as a measured
+                    # fact contradicts the very next sentence ($holdNote120). $mbDisplay itself
+                    # is untouched -- the hedge branch below still needs it unconditionally.
+                    $mbSizeLead120 = if ($holdAnswered120) { "assigned;" } else { "assigned but mailbox is $mbDisplay (under 45 GB)," }
+                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) $mbSizeLead120 $emailNote$archiveNote.$holdNote120 Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote"
                     $rec.Savings = $exoAnnualSavings
                 } else {
                     # RC2 (finding #43): litigation hold and auto-expanding archive state could
