@@ -616,7 +616,22 @@ App registration\
 
 ## Version
 
-Current: **v0.9.93**
+Current: **v0.9.94**
+
+### v0.9.94 -- Assessments stop asking about a hold that cannot exist
+
+When an account's mailbox is not hosted in Exchange Online, Microsoft 365 cannot place a
+litigation hold on it. Six assessments were still asking the reader to confirm one before
+acting, because they treated "no mailbox data for this account" as "we could not check" rather
+than "there is nothing to check".
+
+They now state the finding: the account has no Exchange Online mailbox, so no Microsoft 365
+hold or cloud archive applies. Where that was the only thing holding a figure back, the saving
+is now reported instead of withheld -- on the E3-to-E1 downgrade assessment, two accounts in a
+recent review were showing no saving for this reason alone.
+
+One case genuinely stays open: an on-premises mailbox can still have a cloud archive, and that
+archive can be held. Those accounts keep the original wording.
 
 ### v0.9.93 -- The licence reference data is re-verified against the current matrix
 
