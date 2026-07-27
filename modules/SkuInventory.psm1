@@ -767,7 +767,13 @@ function Get-TenantSkuInventory {
                 if ($rcp.RecipientTypeDetails) { $lkpRecipientType[$rcpUpnLower] = $rcp.RecipientTypeDetails.ToString() }
                 # Counted for EVERY recipient regardless of mailbox location -- this is the
                 # control that tells a real zero from a dead property (see the log line below).
-                if ($rcp.PSObject.Properties['ArchiveStatus'] -and "$($rcp.ArchiveStatus)".Trim() -and "$($rcp.ArchiveStatus)" -ne 'None') { $archiveAnySeen++ }
+                # ANY non-empty value counts, INCLUDING 'None'. Excluding 'None' is what made
+                # the first version of this control useless: Exchange Online reports 'None' for
+                # an account with no archive, and the tenant this was built for has zero Active
+                # archives, so the count was 0 whether the property populated perfectly or
+                # returned nothing at all. The question this answers is "did the property come
+                # back", not "is there an archive" -- $archiveSeen above answers the latter.
+                if ($rcp.PSObject.Properties['ArchiveStatus'] -and "$($rcp.ArchiveStatus)".Trim()) { $archiveAnySeen++ }
                 # 'Active' is the provisioned state Microsoft documents for a cloud archive on
                 # an on-premises primary mailbox. Only recorded when the account has NO cloud
                 # mailbox record -- for a normal cloud mailbox the archive is already covered
@@ -790,6 +796,13 @@ function Get-TenantSkuInventory {
             # two have opposite consequences for whether the hold suppression is safe. A
             # non-zero $archiveAnySeen proves the property populates; zero across a whole
             # tenant says the signal itself is suspect and the 0 above means nothing.
+            #
+            # It counts ANY non-empty ArchiveStatus, 'None' included -- see the counter above.
+            # The first version excluded 'None' and was therefore incapable of failing on the
+            # reference tenant (no Active archives anywhere), which is the one property a
+            # control must never lack. Compare it against the mailbox sweep's own coverage:
+            # Get-EXOMailbox populated ArchiveStatus for 75 accounts there, so a comparable
+            # figure here means the property works and 0 against 75 means it does not.
             Write-Log "[7b/12] Recipient sweep: $($lkpRecipientType.Count) typed, $archiveSeen cross-premises archive(s), $archiveAnySeen recipient(s) reporting any archive state"
         }
 

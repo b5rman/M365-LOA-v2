@@ -616,7 +616,23 @@ App registration\
 
 ## Version
 
-Current: **v0.9.89**
+Current: **v0.9.90**
+
+### v0.9.90 -- A diagnostic that could not fail is now able to
+
+v0.9.88 added a second figure to the recipient-sweep log line, so that "0 accounts with a
+cloud archive" could be told apart from "the check silently returned nothing" -- two readings
+with opposite consequences.
+
+The figure was written to ignore accounts reporting *no* archive. Exchange Online reports
+exactly that for accounts without one, so on a tenant where nobody has an archive the number
+was zero either way: it looked like evidence while being incapable of contradicting anything.
+It now counts every account the check returns an answer for, whatever the answer is, so it can
+be compared against what the mailbox check saw and actually settle the question.
+
+No change to any assessment, figure or deliverable -- this is one number in the run log.
+
+### v0.9.89 -- The report says where each mailbox lives
 
 ### v0.9.89 -- The report says where each mailbox lives
 
