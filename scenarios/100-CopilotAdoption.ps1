@@ -112,6 +112,34 @@
                 # and book full savings on unmeasured data. (audit #8)
                 $copilotMeasured = ($tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'CopilotData')
 
+                # UNMET MICROSOFT PREREQUISITE. Microsoft supports Copilot mailbox grounding
+                # only for primary mailboxes hosted in Exchange Online; Learn's dedicated
+                # article "Microsoft 365 Copilot and on-premises mailboxes" gives two DIFFERENT
+                # consequences that must not be conflated -- in Outlook the "Copilot icon exists
+                # but is dimmed / grayed-out and no UX can be called", while outside Outlook
+                # "Copilot available outside Outlook for cloud content; mailbox grounding not
+                # supported". So the seat is NOT wasted and this books no savings: it is a
+                # capability disclosure, not a reclaim.
+                #
+                # On the run that surfaced this, 18 of 56 Copilot holders had no Exchange Online
+                # mailbox and their cards said "Monitor adoption depth for ROI" or offered
+                # training -- training cannot resolve a structural prerequisite. The data agreed
+                # with Learn: 35 of 38 cloud-mailbox holders showed Outlook Copilot activity
+                # (92%), against 1 of 18 without one (6%).
+                #
+                # Test-NoCloudMailbox covers OnPremises AND None -- either way there is no
+                # Exchange Online mailbox to ground on -- and is positive-form, so 'Unknown'
+                # (recipient sweep failed) and any pre-sweep context stay silent rather than
+                # manufacturing a prerequisite warning from unmeasured data.
+                #
+                # Wording is LOCATION-NEUTRAL for the same reason 010's is: the classifier
+                # cannot prove on-premises hosting, since MailUser is also a cloud-native or
+                # cross-tenant-migration recipient type. Calendar is named explicitly because
+                # Learn does and readers otherwise assume mail only.
+                $copilotMailboxNote = if (Test-NoCloudMailbox -Ctx $ctx) {
+                    " NOTE: this account has no Exchange Online mailbox, and Microsoft supports Copilot mailbox grounding only for primary mailboxes hosted in Exchange Online -- Copilot in Outlook is unavailable to this user, and Copilot elsewhere cannot draw on their mail or calendar. Copilot continues to work outside Outlook on other cloud content, so the license is not idle, but part of what it pays for cannot be delivered until a primary mailbox is provisioned or migrated to Exchange Online."
+                } else { "" }
+
                 if ($copilotClaimedByNonHuman) {
                     # 026-NonHumanAddon (Priority 26) already claimed this Copilot seat on a
                     # non-human account -- do not re-assess or re-book it here.
@@ -131,7 +159,7 @@
                     }) -join ", "
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_ACTIVE'; $rec.Category = 'Copilot Active'
-                    $rec.Text = "$copilotVariant license assigned, active in: $annotated. Monitor adoption depth for ROI."
+                    $rec.Text = "$copilotVariant license assigned, active in: $annotated. Monitor adoption depth for ROI.$copilotMailboxNote"
                     $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 } elseif (-not $workloadReady) {
@@ -168,10 +196,10 @@
                     # Copilot activity" is unmeasured, not confirmed, so a genuinely active
                     # Copilot user must not be asserted a non-adopter/training candidate.
                     if ($copilotMeasured) {
-                        $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned with zero Copilot activity, but user is active in M365 workloads$wlDetail. Candidate for enablement/training before reclaiming. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
+                        $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned with zero Copilot activity, but user is active in M365 workloads$wlDetail. Candidate for enablement/training before reclaiming. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr).$copilotMailboxNote"
                         $rec.Confidence = 'Medium'
                     } else {
-                        $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned; user is active in M365 workloads$wlDetail. Copilot usage could not be measured this run (the Copilot usage report was unavailable) -- verify actual usage before treating this as a training candidate. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
+                        $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned; user is active in M365 workloads$wlDetail. Copilot usage could not be measured this run (the Copilot usage report was unavailable) -- verify actual usage before treating this as a training candidate. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr).$copilotMailboxNote"
                         $rec.Confidence = 'Review'
                     }
                     $rec.Savings = 0; $rec.Tier = 2

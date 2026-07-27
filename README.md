@@ -669,6 +669,30 @@ level higher -- because the add-on does include it and the data previously said 
 
 A new check keeps the Frontline F1/F3 distinction from collapsing again.
 
+### v0.9.92 -- Copilot seats that cannot reach the mailbox now say so
+
+Microsoft supports Copilot mailbox grounding only for primary mailboxes hosted in Exchange
+Online. On a tenant whose mailboxes are largely elsewhere that is not a footnote: **18 of 56
+Copilot holders** on the reference tenant have no Exchange Online mailbox, and their cards
+said *"Monitor adoption depth for ROI"* or suggested user training -- neither of which can
+resolve a prerequisite the product itself requires.
+
+The report's own data matched Microsoft's documentation almost exactly: of the holders with a
+cloud mailbox, 35 of 38 showed Outlook Copilot activity; of those without one, 1 of 18 did.
+
+Those cards now carry a note explaining the two consequences separately, because they are easy
+to conflate:
+
+- **Copilot in Outlook is unavailable** to the user -- the icon appears but cannot be opened.
+- **Copilot everywhere else still works** on other cloud content, but cannot draw on that
+  user's mail or calendar.
+
+So the licence is not idle, and the note claims no saving. It explains which part of the spend
+cannot currently be delivered -- a mailbox migration question rather than a licensing one.
+
+The note stays silent when the mailbox is in Exchange Online, and equally when the check could
+not be made: an unanswered question is not a finding.
+
 ### v0.9.91 -- Two alternative ways to fix one licence are no longer added together
 
 Some licences have more than one sensible right-sizing route, and the report shows them all --
