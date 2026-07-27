@@ -616,7 +616,22 @@ App registration\
 
 ## Version
 
-Current: **v0.9.94**
+Current: **v0.9.95**
+
+### v0.9.95 -- The Frontline downgrade assessment recognises accounts without a cloud mailbox
+
+Follow-up to v0.9.94, found by verifying that release against a fresh audit run. An account
+whose mailbox is not hosted in Exchange Online never has a mailbox-size reading -- the usage
+report has no row for a mailbox it does not host -- and the Frontline downgrade assessment was
+reading that as "the mailbox size could not be measured", asking the reader to confirm the
+mailbox is under the 2 GB Frontline ceiling. That ceiling applies to an Exchange Online mailbox
+such an account does not have, so the question had no answer, and the saving stayed withheld
+behind it.
+
+The assessment now recognises this account shape the same way v0.9.94's other assessments do:
+it states that no Exchange Online mailbox exists, and reports the saving. Accounts with a
+cloud archive keep the original cautious wording, and accounts whose mailbox size is genuinely
+unmeasured are still hedged.
 
 ### v0.9.94 -- Assessments stop asking about a hold that cannot exist
 

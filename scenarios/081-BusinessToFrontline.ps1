@@ -148,9 +148,19 @@
         #    the kiosk-viability premise is unverifiable, so the savings figure must not be
         #    booked. A null MailboxSizeMB WITHOUT the MailboxUsage token reads as measured-absent
         #    and keeps the normal path (RC2 token contract). F1 is unaffected: its own gate
-        #    already requires a MEASURED <5 MB mailbox. --
+        #    already requires a MEASURED <5 MB mailbox.
+        #    EXCEPTION (post-#131 run 20260727_222321 finding): a determined no-cloud-mailbox
+        #    account ALWAYS has this shape -- the Graph MailboxUsage report has no row for a
+        #    mailbox EXO does not host, so null size + the token is the NORMAL state of every
+        #    genuine on-prem account, not a data gap. The 2 GB kiosk ceiling applies to an EXO
+        #    mailbox such an account does not have, so the size question is answered-inapplicable
+        #    (same reasoning under which 255 drops its 50 GB ask when determined) and this hedge
+        #    must not intercept the determined leg below. Cross-premises-archive holders keep
+        #    hedging (Test-HoldQuestionAnswered is false for them -- F3 carries no archive at
+        #    all, so their question stays genuinely live). --
+        $holdAnswered081 = Test-HoldQuestionAnswered -Ctx $ctx
         $mailboxMeasured = ($null -ne $ctx.MailboxSizeMB) -or -not (@($ctx.MissingDataSources) -contains 'MailboxUsage')
-        if (-not $mailboxMeasured -and -not $isF1) {
+        if (-not $mailboxMeasured -and -not $isF1 -and -not $holdAnswered081) {
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a candidate for $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo).$activityNote The mailbox size could not be measured this run, so the 2 GB Frontline kiosk ceiling cannot be verified -- confirm the mailbox is under 2 GB before considering any change. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
@@ -171,13 +181,14 @@
         #
         # Human decision (2026-07-27, Option A, mirrors 120-ExoRightSizing/255-E3ToE1Downgrade/
         # 190-Arbitrage/130-LegacyServiceAccount/050-NoActivity): every gate that could zero
-        # Savings for a genuine reason -- archive/hold (:77), storage (:89), price (:115), the
-        # SharePoint-activity hedge (:138), and the unmeasured-mailbox hedge (:152) -- is an
-        # EARLY RETURN above this point, not a condition of this branch. By the time execution
-        # reaches here, EXO-unverified is the ONLY thing left withholding Savings, exactly the
-        # same gap the five siblings already closed, so a determined account takes the same
-        # confident leg an EXO-verified account would, not a separate text-only treatment.
-        $holdAnswered081 = Test-HoldQuestionAnswered -Ctx $ctx
+        # Savings for a genuine reason -- archive/hold (:77), storage (:89), price (:115), and
+        # the SharePoint-activity hedge (:138) -- is an EARLY RETURN above this point, and the
+        # unmeasured-mailbox hedge above exempts the determined state (its size question is
+        # answered-inapplicable for a no-cloud account, see its own comment). By the time
+        # execution reaches here, EXO-unverified is the ONLY thing left withholding Savings,
+        # exactly the same gap the five siblings already closed, so a determined account takes
+        # the same confident leg an EXO-verified account would, not a text-only treatment.
+        # ($holdAnswered081 is computed once, above the unmeasured-mailbox hedge.)
 
         $rec = [Recommendation]::new()
         if ($exoDataVerified -or $holdAnswered081) {
